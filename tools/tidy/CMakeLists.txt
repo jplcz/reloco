@@ -39,6 +39,26 @@ if(NOT _reloco_tidy_root)
 endif()
 
 find_package(LLVM REQUIRED CONFIG PATHS "${_reloco_tidy_root}/lib/cmake/llvm" NO_DEFAULT_PATH)
+# A Clang built with ClangIR references MLIR targets in its exported targets, but the distribution packages MLIR
+# separately (libmlir-N-dev). The plugin never links ClangIR, so stub the missing MLIR targets instead of requiring the
+# package; without this the configure step fails on such a toolchain and the plugin cannot be rebuilt against it.
+file(GLOB _reloco_clang_targets "${_reloco_tidy_root}/lib/cmake/clang/ClangTargets*.cmake")
+set(_mlir_own "")
+set(_mlir_used "")
+foreach(_f ${_reloco_clang_targets})
+  file(READ "${_f}" _text)
+  string(REGEX MATCHALL "add_library\\(MLIR[A-Za-z]+" _own "${_text}")
+  string(REPLACE "add_library(" "" _own "${_own}")
+  list(APPEND _mlir_own ${_own})
+  string(REGEX MATCHALL "MLIR[A-Za-z]+" _used "${_text}")
+  list(APPEND _mlir_used ${_used})
+endforeach()
+list(REMOVE_DUPLICATES _mlir_used)
+foreach(_n ${_mlir_used})
+  if(NOT _n IN_LIST _mlir_own AND NOT TARGET ${_n})
+    add_library(${_n} INTERFACE IMPORTED)
+  endif()
+endforeach()
 find_package(Clang REQUIRED CONFIG PATHS "${_reloco_tidy_root}/lib/cmake/clang" NO_DEFAULT_PATH)
 message(STATUS "reloco-tidy: LLVM ${LLVM_PACKAGE_VERSION} at ${_reloco_tidy_root}")
 
