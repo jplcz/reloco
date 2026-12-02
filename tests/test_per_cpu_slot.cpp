@@ -10,8 +10,8 @@
 #include <reloco/per_cpu_slot.hpp>
 #include <reloco/thread.hpp>
 
-#include <cstdint>
 #include <algorithm>
+#include <cstdint>
 #include <reloco/span.hpp>
 #include <type_traits>
 

@@ -36,9 +36,7 @@ namespace reloco {
 
 template <typename T, typename Tag> struct per_cpu_provider {
   /** The calling CPU's block. Atomic context only. */
-  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept {
-    return *static_cast<T *>(zpcpu_get(base()));
-  }
+  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept { return *static_cast<T *>(zpcpu_get(base())); }
 
   [[nodiscard]] static std::size_t cpu_count() noexcept { return static_cast<std::size_t>(mp_ncpus); }
 
@@ -52,8 +50,8 @@ template <typename T, typename Tag> struct per_cpu_provider {
 
 private:
   static void *base() noexcept {
-    static uma_zone_t zone = uma_zcreate("reloco_pcpu", sizeof(T), nullptr, nullptr, nullptr, nullptr,
-                                         UMA_ALIGN_PTR, UMA_ZONE_PCPU);
+    static uma_zone_t zone =
+        uma_zcreate("reloco_pcpu", sizeof(T), nullptr, nullptr, nullptr, nullptr, UMA_ALIGN_PTR, UMA_ZONE_PCPU);
     static void *block = uma_zalloc_pcpu(zone, M_WAITOK | M_ZERO); // zero-filled on every CPU
     return block;
   }

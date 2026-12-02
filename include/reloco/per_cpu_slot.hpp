@@ -13,8 +13,8 @@
  * access is `with`/`with_mut`, in atomic context only.
  *
  * Rules (the kif checker enforces the same ones, KIFP182/186):
- * - The initialiser returns `T` directly and **cannot fail and cannot allocate**: per-CPU data has no allocator. It runs
- *   in whatever context CPU bring-up provides, before the CPU runs module code.
+ * - The initialiser returns `T` directly and **cannot fail and cannot allocate**: per-CPU data has no allocator. It
+ * runs in whatever context CPU bring-up provides, before the CPU runs module code.
  * - The object is **never destroyed**: a CPU does not exit, so `T`'s destructor does not run (use a trivially
  *   destructible `T` or accept the leak at shutdown). There is deliberately no `destroy()`.
  * - Access is scoped, like every cell: the closure gets `T &` / `const T &`, whose result must not borrow from it.

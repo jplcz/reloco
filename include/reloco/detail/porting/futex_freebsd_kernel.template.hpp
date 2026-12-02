@@ -30,9 +30,9 @@
 
 #include <sys/param.h>
 
-#include <sys/systm.h>
 #include <sys/proc.h>
 #include <sys/sleepqueue.h>
+#include <sys/systm.h>
 
 namespace reloco {
 

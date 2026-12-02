@@ -466,7 +466,8 @@ struct squares_range {
 TEST(IteratorTest, PrvalueYieldingIteratorItemsAreValues) {
   const squares_range r;
   auto it = reloco::iter(r);
-  static_assert(std::is_same_v<decltype(it)::item_type, int>, "a prvalue element is carried by value, not by reference");
+  static_assert(std::is_same_v<decltype(it)::item_type, int>,
+                "a prvalue element is carried by value, not by reference");
   int sum = 0;
   while (auto item = it.next())
     sum += *item;

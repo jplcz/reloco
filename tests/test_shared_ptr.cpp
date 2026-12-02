@@ -424,6 +424,52 @@ TEST(SharedPtrTest, AdoptedObjectSupportsSharedFromThis) {
   EXPECT_EQ(again->get(), ptr->get());
 }
 
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
+TEST(SharedPtrTest, UnsafeReleaseAdoptRoundTripKeepsReference) {
+  widget::live_count = 0;
+  auto created = reloco::try_create_shared<widget>(5);
+  ASSERT_TRUE(created.has_value());
+  reloco::shared_ptr<widget> sp = std::move(*created);
+  auto extra = sp;
+  ASSERT_EQ(sp.use_count(), 2u);
+
+  reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
+  slot = sp.unsafe_release();
+  EXPECT_FALSE(sp);
+  EXPECT_EQ(slot.ptr, extra.get());
+  EXPECT_EQ(extra.use_count(), 2u);
+
+  auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
+  EXPECT_EQ(back.get(), extra.get());
+  EXPECT_EQ(back.use_count(), 2u);
+  back.reset();
+  extra.reset();
+  EXPECT_EQ(widget::live_count, 0);
+}
+
+TEST(SharedPtrTest, UnsafeReleaseKeepsObjectAliveAndEmptyRoundTrips) {
+  widget::live_count = 0;
+  reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
+  {
+    auto created = reloco::try_create_shared<widget>(9);
+    ASSERT_TRUE(created.has_value());
+    slot = created->unsafe_release();
+  }
+  EXPECT_EQ(widget::live_count, 1);
+  auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
+  EXPECT_EQ(back->value, 9);
+  back.reset();
+  EXPECT_EQ(widget::live_count, 0);
+
+  reloco::shared_ptr<widget> empty;
+  auto empty_slot = empty.unsafe_release();
+  EXPECT_EQ(empty_slot.block, nullptr);
+  EXPECT_FALSE(reloco::shared_ptr<widget>::unsafe_adopt(empty_slot));
+}
+
+RELOCO_END_UNSAFE_BUFFER_USAGE
+
 TEST(SharedPtrTest, WithDeleterRunsFinalizerThenDestroysAndFrees) {
   reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
   int seen = 0;

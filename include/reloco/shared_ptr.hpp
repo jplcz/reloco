@@ -60,6 +60,7 @@
 #include "relocatable.hpp"
 #include "rvalue_safety.hpp"
 #include "send_sync.hpp"
+#include "shared_ref.h"
 
 #include <atomic>
 #include <cstddef>
@@ -346,6 +347,32 @@ public:
       block_ = nullptr;
       ptr_ = nullptr;
     }
+  }
+
+  /**
+   * @brief Gives up ownership without releasing it, returning the reference as
+   * a plain-C `reloco_shared_ref` that can live in a legacy C structure.
+   *
+   * The shared count is not changed and this pointer becomes empty. The slot
+   * owns exactly one reference: pair it with exactly one `unsafe_adopt`.
+   * Aliasing pointers round-trip because the object pointer is stored too.
+   */
+  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] reloco_shared_ref unsafe_release() noexcept {
+    reloco_shared_ref ref{const_cast<std::remove_cv_t<T> *>(ptr_), block_};
+    ptr_ = nullptr;
+    block_ = nullptr;
+    return ref;
+  }
+
+  /**
+   * @brief Takes over the reference stored by `unsafe_release()` without
+   * incrementing the shared count. An empty slot yields an empty pointer.
+   *
+   * `T` must be the type the slot was released from (or a base of it that
+   * `ptr` already points to); a slot must be adopted at most once.
+   */
+  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] static shared_ptr unsafe_adopt(reloco_shared_ref ref) noexcept {
+    return shared_ptr(static_cast<detail::sp_control_block *>(ref.block), static_cast<T *>(ref.ptr));
   }
 
   template <typename U> bool owner_before(const shared_ptr<U> &other) const noexcept { return block_ < other.block_; }

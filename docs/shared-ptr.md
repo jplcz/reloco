@@ -1,0 +1,60 @@
+# `shared_ptr`: reference-counted ownership, including inside legacy C structures
+
+Headers: `reloco/shared_ptr.hpp`, `reloco/shared_ref.h`
+
+## Why
+
+`shared_ptr<T>` lets several owners keep one object alive; the object is
+destroyed when the last owner lets go. Allocation goes through an
+`allocator_ref` and every constructor-like entry point returns `result<...>`,
+so out-of-memory is a value, not an exception.
+
+## Storing a reference in a legacy C structure
+
+A C structure (a kernel object, a `void *user_data` callback slot) cannot hold
+a C++ `shared_ptr`, yet it sometimes must keep an object alive until some later
+event. `unsafe_release` / `unsafe_adopt` move one owning reference into plain C
+storage and back, without touching the reference count.
+
+A `shared_ptr` is two pointers: the object it points at and its control block
+(the hidden refcount record). `struct reloco_shared_ref` in `shared_ref.h`
+stores both, so even aliasing pointers (`static_pointer_cast`, the aliasing
+constructor) round-trip exactly.
+
+```c
+#include <reloco/shared_ref.h>
+
+struct legacy_request {
+  int id;
+  struct reloco_shared_ref payload; /* owns one reference while block != NULL */
+};
+```
+
+```cpp
+#include <reloco/shared_ptr.hpp>
+
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+void submit(legacy_request &req, reloco::shared_ptr<job> job) {
+  req.payload = job.unsafe_release();        // job is now empty; count unchanged
+}
+
+void complete(legacy_request &req) {
+  auto job = reloco::shared_ptr<job>::unsafe_adopt(req.payload);  // count unchanged
+  req.payload = RELOCO_SHARED_REF_INIT;      // slot no longer owns anything
+}                                            // job released here
+RELOCO_END_UNSAFE_BUFFER_USAGE
+```
+
+### Rules
+
+- A slot filled by `unsafe_release` owns **exactly one** reference. Adopt it
+  exactly once: a missed adopt leaks the object, a double adopt releases one
+  reference too many and can free the object while others still use it.
+- Copying the struct does **not** add a reference. Clear the slot after
+  adopting so it cannot be adopted twice.
+- C code may read `ptr` while the slot owns a reference, but must never touch
+  `block`.
+- `unsafe_adopt` must be given the same `T` the slot was released from.
+- Both functions are `RELOCO_UNSAFE_BUFFER_USAGE`, so call them inside an
+  unsafe block like the one above. An empty `shared_ptr` releases to
+  `{NULL, NULL}`, and adopting that yields an empty `shared_ptr`.

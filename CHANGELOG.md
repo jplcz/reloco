@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `shared_ptr::unsafe_release()` / `shared_ptr::unsafe_adopt()` and the plain-C `shared_ref.h` (`struct reloco_shared_ref`): store an owning `shared_ptr` reference (object pointer plus control block) inside legacy C structures and take it back later without touching the refcount. Pair every release with exactly one adopt.
+
 ## v0.6.1
 
 ## v0.6.0

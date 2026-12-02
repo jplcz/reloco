@@ -111,8 +111,8 @@
  * `timespec + timespec` normalization helper -- never through `<chrono>`.
  */
 
-#include "detail/assert.hpp"
 #include "atomic_context.hpp"
+#include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "duration.hpp"
 #include "error.hpp"
@@ -302,7 +302,8 @@ public:
 
   [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) & noexcept;
 
-  template <typename Predicate> RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
+  template <typename Predicate>
+  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
     if (!locker.owns_lock())
       return unexpected(error::not_locked);
     while (!pred())
@@ -319,7 +320,8 @@ public:
    * which clock the underlying deadline is measured against.
    */
   template <typename Predicate>
-  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout, Predicate pred) & noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
+                                                         Predicate pred) & noexcept {
     if (!locker.owns_lock())
       return unexpected(error::not_locked);
 
@@ -489,7 +491,8 @@ public:
 
   [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) & noexcept;
 
-  template <typename Predicate> RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
+  template <typename Predicate>
+  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
     if (!locker.owns_lock())
       return unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so
@@ -510,7 +513,8 @@ public:
    * @p pred() still `false`.
    */
   template <typename Predicate>
-  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout, Predicate pred) & noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
+                                                         Predicate pred) & noexcept {
     if (!locker.owns_lock())
       return unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so

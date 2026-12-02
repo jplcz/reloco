@@ -111,7 +111,7 @@ TEST(ErrorErrnoTest, FromErrnoMapsCommonValues) {
 
 TEST(ErrorErrnoTest, FromErrnoUnknownBecomesIoError) {
   EXPECT_EQ(from_errno(0), error::io_error);
-  EXPECT_EQ(from_errno(-EINVAL), error::io_error);  // callers negate first; a negative value is not an errno
+  EXPECT_EQ(from_errno(-EINVAL), error::io_error); // callers negate first; a negative value is not an errno
   EXPECT_EQ(from_errno(99999), error::io_error);
 }
 
@@ -119,8 +119,8 @@ TEST(ErrorErrnoTest, FromErrnoIsConstexprAndRoundTripsOwnedMembers) {
   static_assert(from_errno(ENOMEM) == error::allocation_failed, "from_errno must be constexpr");
   // Lossy in general, but members that own their errno survive the round trip.
   for (error e : {error::allocation_failed, error::invalid_argument, error::already_exists, error::timed_out,
-                  error::try_again, error::not_found, error::interrupted, error::operation_canceled,
-                  error::page_fault, error::busy, error::deadlock, error::integer_overflow}) {
+                  error::try_again, error::not_found, error::interrupted, error::operation_canceled, error::page_fault,
+                  error::busy, error::deadlock, error::integer_overflow}) {
     EXPECT_EQ(from_errno(to_errno(e)), e) << static_cast<int>(e);
   }
 }

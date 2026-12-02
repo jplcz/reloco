@@ -65,7 +65,7 @@
 #define RELOCO_SECURE_WIPE_IMPL(ptr, bytes)                                                                            \
   do {                                                                                                                 \
     volatile unsigned char *reloco_wipe_p_ = static_cast<volatile unsigned char *>(ptr);                               \
-    for (std::size_t reloco_wipe_i_ = 0; reloco_wipe_i_ < (bytes); ++reloco_wipe_i_) {                                \
+    for (std::size_t reloco_wipe_i_ = 0; reloco_wipe_i_ < (bytes); ++reloco_wipe_i_) {                                 \
       reloco_wipe_p_[reloco_wipe_i_] = 0;                                                                              \
     }                                                                                                                  \
   } while (false)
@@ -98,7 +98,8 @@ RELOCO_UNSAFE_BUFFER_USAGE inline void secure_wipe(void *ptr, std::size_t bytes)
  * The object is dead after the call: do not read it back.
  */
 template <typename T> void secure_wipe(T &object) noexcept {
-  static_assert(!std::is_const_v<T>, "secure_wipe: a const object cannot be wiped (modifying it is undefined behaviour)");
+  static_assert(!std::is_const_v<T>,
+                "secure_wipe: a const object cannot be wiped (modifying it is undefined behaviour)");
   static_assert(std::is_trivially_copyable_v<T>,
                 "secure_wipe: byte-wise overwrite of a non-trivially-copyable object is undefined behaviour");
   secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));

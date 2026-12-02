@@ -16,12 +16,12 @@ namespace reloco {
  * `unsigned char` (`uint8_t`), `char8_t` and `std::byte` (cv-qualifiers ignored).
  */
 template <typename T>
-inline constexpr bool is_byte_like_v = sizeof(T) == 1 && (std::is_same_v<std::remove_cv_t<T>, char> ||
-                                                           std::is_same_v<std::remove_cv_t<T>, signed char> ||
-                                                           std::is_same_v<std::remove_cv_t<T>, unsigned char> ||
+inline constexpr bool is_byte_like_v =
+    sizeof(T) == 1 && (std::is_same_v<std::remove_cv_t<T>, char> || std::is_same_v<std::remove_cv_t<T>, signed char> ||
+                       std::is_same_v<std::remove_cv_t<T>, unsigned char> ||
 #if defined(__cpp_char8_t)
-                                                           std::is_same_v<std::remove_cv_t<T>, char8_t> ||
+                       std::is_same_v<std::remove_cv_t<T>, char8_t> ||
 #endif
-                                                           std::is_same_v<std::remove_cv_t<T>, std::byte>);
+                       std::is_same_v<std::remove_cv_t<T>, std::byte>);
 
 } // namespace reloco

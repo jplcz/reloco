@@ -31,8 +31,8 @@
  * struct net_stats { std::uint64_t rx; std::uint64_t tx; };      // zero is a valid state
  * struct net_tag {};
  *
- * void count_rx() noexcept RELOCO_ATOMIC_ONLY {                  // caller disabled preemption (critical_enter(9) on FreeBSD)
- *   per_cpu_provider<net_stats, net_tag>::get().rx++;           // this CPU's block; no lock, no atomic
+ * void count_rx() noexcept RELOCO_ATOMIC_ONLY {                  // caller disabled preemption (critical_enter(9) on
+ * FreeBSD) per_cpu_provider<net_stats, net_tag>::get().rx++;           // this CPU's block; no lock, no atomic
  * }
  * @endcode
  */
@@ -61,7 +61,8 @@ namespace reloco {
 
 #if (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_SINGLE)
 
-/** @brief Single-CPU model: every call returns the one global block. @tparam T zero-valid. @tparam Tag distinguishes providers. */
+/** @brief Single-CPU model: every call returns the one global block. @tparam T zero-valid. @tparam Tag distinguishes
+ * providers. */
 template <typename T, typename Tag> struct per_cpu_provider {
   static_assert(std::is_standard_layout_v<T>, "per_cpu_provider<T>: T must be standard layout (a block of cells)");
 
@@ -86,7 +87,8 @@ private:
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
 
-/** @brief Thread-as-CPU model: each thread has its own zero-filled block. @tparam T zero-valid. @tparam Tag distinguishes providers. */
+/** @brief Thread-as-CPU model: each thread has its own zero-filled block. @tparam T zero-valid. @tparam Tag
+ * distinguishes providers. */
 template <typename T, typename Tag> struct per_cpu_provider {
   static_assert(std::is_standard_layout_v<T>, "per_cpu_provider<T>: T must be standard layout (a block of cells)");
 

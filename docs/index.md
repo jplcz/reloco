@@ -45,7 +45,7 @@ reported. Then pick the container or primitive you need.
   [string view operations](string-view-ops.md), [tuple](tuple.md)
 
 ### Pointers, ownership and memory
-- [Unique pointer](unique-ptr.md), [intrusive pointers](intrusive-ptr.md)
+- [Unique pointer](unique-ptr.md), [shared pointer](shared-ptr.md), [intrusive pointers](intrusive-ptr.md)
 - [Trivial relocation](relocatable.md), [alignment](alignment.md)
 - [Secure wipe](secure-wipe.md)
 - [Allocator capacity absorption](allocator-capacity-absorption.md)

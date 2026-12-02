@@ -13,10 +13,12 @@
  *
  * | Operation | `vector<T>` | `secure_vector<T>` |
  * |-----------|-------------|--------------------|
- * | growth (`try_reserve`, `try_push_back`, `try_insert_at`, `try_resize`) | may `reallocate`, the old block is freed unwiped | allocate a new block, copy, **wipe the whole old block**, free it; never `reallocate` or expand in place |
- * | `try_pop_back`, `pop_back`, `clear`, `try_erase_at`, shrinking `try_resize` | length changes | the vacated element bytes are **wiped** |
- * | destructor, move assignment (the replaced buffer) | free | **wipe all `capacity()` elements** (spare capacity too), then free |
- * | `try_shrink_to_fit` | `reallocate` | copy into a smaller block, wipe the old one |
+ * | growth (`try_reserve`, `try_push_back`, `try_insert_at`, `try_resize`) | may `reallocate`, the old block is freed
+ * unwiped | allocate a new block, copy, **wipe the whole old block**, free it; never `reallocate` or expand in place |
+ * | `try_pop_back`, `pop_back`, `clear`, `try_erase_at`, shrinking `try_resize` | length changes | the vacated element
+ * bytes are **wiped** | | destructor, move assignment (the replaced buffer) | free | **wipe all `capacity()` elements**
+ * (spare capacity too), then free | | `try_shrink_to_fit` | `reallocate` | copy into a smaller block, wipe the old one
+ * |
  *
  * It is a separate type, not a flag on `vector`: `vector<T>` is unchanged,
  * and a secret cannot reach an unwiped buffer by a silent conversion. There
@@ -257,8 +259,8 @@ public:
   }
 
   /** @brief Inserts @p value at @p index, shifting later elements up; wipes @p value after use. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_insert_at(size_type index, T value) & noexcept
-      RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<std::reference_wrapper<T>> try_insert_at(size_type index,
+                                                                T value) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > data_.size()) {
       secure_wipe(value);
       return unexpected(error::out_of_bounds);

@@ -37,7 +37,8 @@ TEST(StringTest, TryConvertToOtherOwners) {
 }
 
 TEST(StringTest, TryConcatJoinsPartsWithOneAllocation) {
-  auto s = reloco::string::try_concat(reloco::string_view("dir"), reloco::string_view("/"), reloco::string_view("file"));
+  auto s =
+      reloco::string::try_concat(reloco::string_view("dir"), reloco::string_view("/"), reloco::string_view("file"));
   ASSERT_TRUE(s);
   EXPECT_EQ(s->view(), reloco::string_view("dir/file"));
 }

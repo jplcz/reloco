@@ -57,7 +57,8 @@ struct move_only {
 
 TEST(InlineVectorTest, InsertSpanEraseRangeSwapRemoveRespectCapacity) {
   inline_vector<int, 6> v;
-  for (int i : {1, 2, 6}) ASSERT_TRUE(v.try_push_back(i));
+  for (int i : {1, 2, 6})
+    ASSERT_TRUE(v.try_push_back(i));
   const int mid[] = {3, 4, 5};
   ASSERT_TRUE(v.try_insert_span(2, reloco::span<const int>(mid, 3)));
   ASSERT_EQ(v.size(), 6u);

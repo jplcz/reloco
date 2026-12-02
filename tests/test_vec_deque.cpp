@@ -15,7 +15,8 @@ TEST(VecDequeTest, SpanFactoriesAppendAssignAndRejectAliasing) {
   ASSERT_EQ(d->size(), 1u);
   // Wrap the ring, then verify a span into its storage is refused and the deque is untouched.
   ASSERT_TRUE(d->try_pop_front());
-  for (int i = 0; i < 3; ++i) ASSERT_TRUE(d->try_push_back(i));
+  for (int i = 0; i < 3; ++i)
+    ASSERT_TRUE(d->try_push_back(i));
   auto slices = std::as_const(*d).as_slices();
   EXPECT_EQ(d->try_append(slices.first).error(), error::invalid_argument);
   EXPECT_EQ(d->try_assign(slices.first).error(), error::invalid_argument);

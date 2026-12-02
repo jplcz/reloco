@@ -489,9 +489,10 @@ namespace detail {
 /** @brief Item type of `range_iterator<It>`: a `std::reference_wrapper` when `*it` yields a reference, the value itself
  * when `*it` yields a prvalue (a proxy-like or computed element), so no reference to a temporary is ever formed. */
 template <typename It>
-using range_item_t = std::conditional_t<std::is_reference_v<decltype(*std::declval<It &>())>,
-                                        std::reference_wrapper<std::remove_reference_t<decltype(*std::declval<It &>())>>,
-                                        std::remove_cv_t<decltype(*std::declval<It &>())>>;
+using range_item_t =
+    std::conditional_t<std::is_reference_v<decltype(*std::declval<It &>())>,
+                       std::reference_wrapper<std::remove_reference_t<decltype(*std::declval<It &>())>>,
+                       std::remove_cv_t<decltype(*std::declval<It &>())>>;
 } // namespace detail
 
 /**
@@ -1031,8 +1032,8 @@ private:
 template <typename F> [[nodiscard]] auto from_fn(F f) noexcept { return from_fn_iterator<F>(std::move(f)); }
 
 /**
- * @brief Rust `std::iter::once()` (named `once_item` to avoid clashing with `reloco::once`): a source iterator yielding exactly one
- * item (a move of @p value), then stopping.
+ * @brief Rust `std::iter::once()` (named `once_item` to avoid clashing with `reloco::once`): a source iterator yielding
+ * exactly one item (a move of @p value), then stopping.
  */
 template <typename T> class once_iterator : public iterator_adaptor<once_iterator<T>, T> {
 public:

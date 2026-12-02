@@ -42,7 +42,7 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
   std::size_t offset = 0;
 
   RELOCO_SANITIZER_CONSTEXPR stack_allocator_context(void *ptr RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_LT(buffer),
-                                    std::size_t size) noexcept
+                                                     std::size_t size) noexcept
       : buffer(static_cast<std::byte *>(ptr)), capacity(size) {
     detail::poison_memory_region(buffer, capacity);
   }

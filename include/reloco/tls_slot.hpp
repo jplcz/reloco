@@ -19,8 +19,9 @@
  *
  * | Call | Initialises | May sleep | Result |
  * |---|---|---|---|
- * | `try_with(init, f)` / `try_with_mut(init, f)` | yes, on first use | yes (`RELOCO_MIGHT_SLEEP`) | `result<R>`: the init error, or `f`'s result |
- * | `with_ready(f)` / `with_ready_mut(f)` | never | no (usable in atomic context) | `optional<R>`: `none` while not ready |
+ * | `try_with(init, f)` / `try_with_mut(init, f)` | yes, on first use | yes (`RELOCO_MIGHT_SLEEP`) | `result<R>`: the
+ * init error, or `f`'s result | | `with_ready(f)` / `with_ready_mut(f)` | never | no (usable in atomic context) |
+ * `optional<R>`: `none` while not ready |
  *
  * `R` is the closure's return type; for `void` the results are `result<void>` and `bool`. The closure's result must not
  * borrow from the object (`R` is checked not to be a reference or pointer).
@@ -51,12 +52,14 @@ namespace reloco {
 
 namespace detail {
 
-template <typename R> inline constexpr bool tls_slot_result_is_owned_v = !std::is_reference_v<R> && !std::is_pointer_v<R>;
+template <typename R>
+inline constexpr bool tls_slot_result_is_owned_v = !std::is_reference_v<R> && !std::is_pointer_v<R>;
 
 } // namespace detail
 
 /**
- * @brief Zero-valid storage for one `T` in a thread-local block; the object is built lazily and destroyed with the thread.
+ * @brief Zero-valid storage for one `T` in a thread-local block; the object is built lazily and destroyed with the
+ * thread.
  *
  * The all-zero byte pattern is the empty state, so a block of `tls_slot`s can be created by zero-filling (or copying a
  * zero image). Not copyable or movable: its address is the address of the thread's storage. Not thread-safe by design:
@@ -70,7 +73,8 @@ template <typename T> class RELOCO_OWNER tls_slot {
   static_assert(std::is_nothrow_destructible_v<T>, "tls_slot<T>: T must be nothrow destructible");
 
 public:
-  /** @brief Initialiser signature: builds the value or reports why it could not (typically `error::allocation_failed`). */
+  /** @brief Initialiser signature: builds the value or reports why it could not (typically `error::allocation_failed`).
+   */
   using init_fn = result<T> (*)() noexcept;
 
   tls_slot() noexcept = default;
@@ -79,7 +83,8 @@ public:
   tls_slot(tls_slot &&) = delete;
   tls_slot &operator=(tls_slot &&) = delete;
 
-  // Not a destructor: the owning block calls destroy() at thread exit; a slot that is part of a zero image must stay trivial.
+  // Not a destructor: the owning block calls destroy() at thread exit; a slot that is part of a zero image must stay
+  // trivial.
   ~tls_slot() = default;
 
   /** @brief True once the object has been built and not yet destroyed. */
@@ -130,7 +135,8 @@ private:
 
   template <typename Access, typename F> [[nodiscard]] auto try_with_impl(init_fn init, F &&f) & noexcept {
     using R = std::invoke_result_t<F, Access &>;
-    static_assert(detail::tls_slot_result_is_owned_v<R>, "tls_slot: the closure must not return a reference or pointer");
+    static_assert(detail::tls_slot_result_is_owned_v<R>,
+                  "tls_slot: the closure must not return a reference or pointer");
     using out_t = result<R>;
     if (state_ == state_initializing) {
       return out_t(unexpected(error::busy));
@@ -155,7 +161,8 @@ private:
 
   template <typename Access, typename F> [[nodiscard]] auto with_ready_impl(F &&f) & noexcept {
     using R = std::invoke_result_t<F, Access &>;
-    static_assert(detail::tls_slot_result_is_owned_v<R>, "tls_slot: the closure must not return a reference or pointer");
+    static_assert(detail::tls_slot_result_is_owned_v<R>,
+                  "tls_slot: the closure must not return a reference or pointer");
     if constexpr (std::is_void_v<R>) {
       if (state_ != state_ready) {
         return false;
