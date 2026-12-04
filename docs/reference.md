@@ -118,6 +118,7 @@ where, not a tutorial.
 | `guarded_mutex.hpp` | `guarded_mutex<T, MutexT>` | A mutex that owns the value it protects, matching Rust's `std::sync::Mutex<T>` |
 | `rw_lock.hpp` | `rw_lock<T, SharedMutexT>` | A reader-writer lock that owns the value it protects, matching Rust's `std::sync::RwLock<T>` |
 | `thread.hpp` | `thread`, `thread_id`, `this_thread::get_id/yield`, `spawn`, `join_handle<R>`, `thread_builder` | Backend-selected (`pthread`/`std`/custom) OS thread primitive plus a Rust-like `spawn`/`JoinHandle<T>` layer built on `is_send`/`is_sync`, and a `thread_builder` for requesting a thread name/stack size, matching Rust's `std::thread::Builder` |
+| `condvar.hpp` | `condvar`, `wait_timeout_result<Guard>` | Waits on a condition protected by a `guarded_mutex<T>`, matching Rust's `std::sync::Condvar` (guard in, guard out) |
 | `spin_lock.hpp` | `spin_lock` | Busy-wait lock that never parks/blocks/syscalls, matching the `spin` crate's `spin::Mutex` (not part of Rust `std`); drop-in `MutexT` for `guarded_mutex<T, MutexT>`; no OS dependency, usable in interrupt handlers/before a scheduler exists/in a freestanding build |
 | `channel.hpp` | `channel<T>`, `sender<T>`, `receiver<T>`, `sync_channel<T>`, `sync_sender<T>` | Multi-producer, single-consumer channel matching Rust's `std::sync::mpsc`, plus a bounded/rendezvous `sync_channel<T>` counterpart, built on `mutex.hpp` + `shared_ptr` + `is_send`/`is_sync` |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
@@ -3839,6 +3840,58 @@ reader/writer locking without an owned value, or `rw_lock<T>` below for an
 owned value with reader/writer locking. This is the thread-safe
 counterpart of [`cell<T>`/`ref_cell<T>`](#celltref_cellt) above, which are
 `!Sync`-equivalent (single-threaded only) by design.
+
+**Constructing the value (and mutex) in place.** `guarded_mutex<T> m(value)`
+moves a ready-made `T` in. When `T` is expensive or non-movable, use
+`guarded_mutex<T> m(std::in_place, args...)` to construct it directly from
+`args...`, or `guarded_mutex<T> m(std::piecewise_construct,
+reloco::forward_as_tuple(value_args...), reloco::forward_as_tuple(mutex_args...))`
+(like `std::pair`) when the mutex backend also takes constructor arguments.
+
+### `condvar` -- waiting for a condition (Rust's `Condvar`)
+
+`include/reloco/condvar.hpp`
+
+**Why:** `guarded_mutex` only lets you reach `T` through a `guard`, so
+"sleep until the protected value satisfies a condition" (a queue becomes
+non-empty, a flag flips) needs a condition variable that understands
+`guard`. `condvar`'s waiting methods take the guard **by value** -- the lock
+is released while the thread sleeps, and no stale guard can touch the value
+in the meantime -- and return a fresh guard once the lock is re-acquired,
+exactly like Rust's `Condvar::wait(guard) -> guard`.
+
+**How:**
+
+```cpp
+reloco::guarded_mutex<std::deque<int>> queue;
+reloco::condvar not_empty;
+
+// consumer: the predicate returns true while we must KEEP waiting
+auto g = not_empty.wait_while(queue.lock(), [](auto &q) { return q.empty(); });
+int v = g->front();
+
+// producer: notify while the lock is held
+auto g = queue.lock();
+g->push_back(1);
+not_empty.notify_one(g);
+```
+
+| Method | Rust equivalent |
+|--------|-----------------|
+| `wait(guard)` | `Condvar::wait` (may wake spuriously -- loop, e.g. `g = cv.wait(std::move(g));`) |
+| `wait_while(guard, pred)` | `Condvar::wait_while` |
+| `wait_timeout(guard, duration)` | `Condvar::wait_timeout` -> `{guard, timed_out}` |
+| `wait_timeout_while(guard, duration, pred)` | `Condvar::wait_timeout_while` -> `{guard, timed_out}` |
+| `notify_one(guard)` / `notify_all(guard)` | `notify_one()` / `notify_all()`, but the live guard is required |
+
+Differences from Rust: `notify_*` require the live guard, because notifying must
+happen with the mutex held (some backends, e.g. the FreeBSD kernel, panic
+otherwise); no lock poisoning (so no `LockResult`); timeouts are
+`reloco::duration`, and the timeout variants return a
+`wait_timeout_result<Guard>` struct rather than a tuple. Only
+`guarded_mutex<T, mutex>` is supported (the underlying `condition_variable`
+works only with `mutex`), and one `condvar` must not be used with several
+different mutexes at the same time.
 
 ## `spin_lock`
 

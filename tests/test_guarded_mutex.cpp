@@ -19,6 +19,17 @@ TEST(GuardedMutexTest, ConstructsFromValue) {
   EXPECT_EQ(*m.lock(), 42);
 }
 
+TEST(GuardedMutexTest, InPlaceConstructsValueFromArgs) {
+  reloco::guarded_mutex<std::string> m(std::in_place, std::size_t{3}, 'x');
+  EXPECT_EQ(*m.lock(), "xxx");
+}
+
+TEST(GuardedMutexTest, PiecewiseConstructsValueAndMutex) {
+  reloco::guarded_mutex<std::string> m(std::piecewise_construct, reloco::forward_as_tuple(std::size_t{2}, 'y'),
+                                       reloco::tuple<>{});
+  EXPECT_EQ(*m.lock(), "yy");
+}
+
 TEST(GuardedMutexTest, LockGrantsMutableAccess) {
   reloco::guarded_mutex<int> m(1);
   {

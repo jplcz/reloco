@@ -338,6 +338,24 @@ public:
     return pred();
   }
 
+  /**
+   * @brief Single bounded wait without a predicate, matching Rust's
+   * `Condvar::wait_timeout`: blocks until notified, woken spuriously, or
+   * @p timeout elapses. Returns `false` only if @p timeout definitely
+   * elapsed (the caller must still re-check its own condition on `true`).
+   */
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
+    if (!locker.owns_lock())
+      return unexpected(error::not_locked);
+
+    struct timespec now{};
+    clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
+    struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
+    int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
+    RELOCO_ASSERT(rc == 0 || rc == ETIMEDOUT, "pthread_cond_timedwait failed");
+    return rc != ETIMEDOUT;
+  }
+
   RELOCO_API void notify_one() & noexcept;
 
   RELOCO_API void notify_all() & noexcept;
@@ -531,6 +549,22 @@ public:
     bool ok = cv_.wait_for(native_lock, rel_time, pred);
     native_lock.release();
     return ok;
+  }
+
+  /**
+   * @brief Single bounded wait without a predicate, matching Rust's
+   * `Condvar::wait_timeout`: blocks until notified, woken spuriously, or
+   * @p timeout elapses. Returns `false` only if @p timeout definitely
+   * elapsed (the caller must still re-check its own condition on `true`).
+   */
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
+    if (!locker.owns_lock())
+      return unexpected(error::not_locked);
+    std::unique_lock<std::mutex> native_lock(*locker.mutex()->native_handle(), std::adopt_lock);
+    auto rel_time = std::chrono::seconds(timeout.as_secs()) + std::chrono::nanoseconds(timeout.subsec_nanos());
+    const bool notified = cv_.wait_for(native_lock, rel_time) != std::cv_status::timeout;
+    native_lock.release();
+    return notified;
   }
 
   RELOCO_API void notify_one() & noexcept;

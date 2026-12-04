@@ -32,11 +32,15 @@
 #include "lifetime.hpp"
 #include "mutex.hpp"
 #include "send_sync.hpp"
+#include "tuple.hpp"
 
+#include <cstddef>
 #include <type_traits>
 #include <utility>
 
 namespace reloco {
+
+class condvar;
 
 /**
  * @brief A mutex that owns the value it protects, matching Rust's
@@ -61,9 +65,22 @@ public:
    */
   class RELOCO_POINTER RELOCO_SCOPED_CAPABILITY guard {
   public:
+    using value_type = T;
+    using mutex_type = MutexT;
+
     guard(guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     guard(const guard &) = delete;
-    guard &operator=(guard &&) = delete;
+    /** @brief Releases the lock this guard still holds (if any), then takes over @p other's; enables Rust's
+     * `g = cv.wait(g)` idiom, where the guard was moved out and is empty at assignment time. */
+    guard &operator=(guard &&other) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+      if (this != &other) {
+        if (cell_ != nullptr)
+          cell_->mutex_.unlock();
+        cell_ = other.cell_;
+        other.cell_ = nullptr;
+      }
+      return *this;
+    }
     guard &operator=(const guard &) = delete;
 
     ~guard() noexcept RELOCO_RELEASE() {
@@ -100,12 +117,27 @@ public:
 
   private:
     friend class guarded_mutex;
+    friend class condvar;
     explicit guard(guarded_mutex *cell) noexcept : cell_(cell) {}
     guarded_mutex *cell_;
   };
 
   guarded_mutex() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
   explicit guarded_mutex(T value) noexcept(std::is_nothrow_move_constructible_v<T>) : value_(std::move(value)) {}
+
+  /** @brief Constructs `T` in place from `args...`, with a default-constructed mutex. */
+  template <typename... Args, typename = std::enable_if_t<std::is_constructible_v<T, Args...>>>
+  explicit guarded_mutex(std::in_place_t, Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
+      : value_(std::forward<Args>(args)...) {}
+
+  /**
+   * @brief Constructs `T` from the elements of `value_args` and the mutex from the elements of `mutex_args`
+   * (like `std::pair`'s piecewise constructor). Use `reloco::forward_as_tuple(...)` to pass arguments by reference.
+   */
+  template <typename... VArgs, typename... MArgs>
+  guarded_mutex(std::piecewise_construct_t, tuple<VArgs...> value_args, tuple<MArgs...> mutex_args)
+      : guarded_mutex(std::move(value_args), std::index_sequence_for<VArgs...>{}, std::move(mutex_args),
+                      std::index_sequence_for<MArgs...>{}) {}
 
   guarded_mutex(const guarded_mutex &) = delete;
   guarded_mutex &operator=(const guarded_mutex &) = delete;
@@ -142,6 +174,12 @@ public:
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
 private:
+  friend class condvar;
+
+  template <typename... VArgs, std::size_t... VI, typename... MArgs, std::size_t... MI>
+  guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt, std::index_sequence<MI...>)
+      : value_(std::move(vt).template get<VI>()...), mutex_(std::move(mt).template get<MI>()...) {}
+
   T value_;
   MutexT mutex_;
 };

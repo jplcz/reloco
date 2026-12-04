@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `condvar` (`condvar.hpp`): Rust's `Condvar` for `guarded_mutex<T>` -- `wait`/`wait_while`/`wait_timeout`/`wait_timeout_while` take the guard by value and return it with the lock re-held; plus `notify_one(guard)`/`notify_all(guard)` (a live guard is required: notifying must happen with the mutex held). `condition_variable` gains a predicate-less `wait_for(locker, timeout)`. See `docs/reference.md`.
+- `guarded_mutex` in-place construction: `guarded_mutex(std::in_place, args...)` and `guarded_mutex(std::piecewise_construct, reloco::tuple<value args...>, reloco::tuple<mutex args...>)`. `guarded_mutex::guard` is now move-assignable (enables `g = cv.wait(std::move(g))`).
+
 ## v0.6.2
 
 ### Added
