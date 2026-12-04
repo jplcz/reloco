@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.7.0
+
 ### Added
 
 - `condvar` (`condvar.hpp`): Rust's `Condvar` for `guarded_mutex<T>` -- `wait`/`wait_while`/`wait_timeout`/`wait_timeout_while` take the guard by value and return it with the lock re-held; plus `notify_one(guard)`/`notify_all(guard)` (a live guard is required: notifying must happen with the mutex held). `condition_variable` gains a predicate-less `wait_for(locker, timeout)`. See `docs/reference.md`.
