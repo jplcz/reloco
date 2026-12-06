@@ -101,13 +101,68 @@ enum class [[nodiscard]] error : int {
                           // as in `reloco_ipc_ring.h`/`.hpp`) failed. Unlike every other member above,
                           // this is not a transient or locally-recoverable condition: the caller must
                           // treat the shared resource as compromised and stop using it rather than retry.
-  page_fault              // Accessing memory across a trust boundary (e.g. a user-space pointer
+  page_fault,             // Accessing memory across a trust boundary (e.g. a user-space pointer
                           // handed to a syscall handler) would require resolving a page fault --
                           // possibly blocking on demand-paging/swap-in -- and the calling context
                           // forbade that (a `_nofault` accessor, used e.g. with page faults
                           // disabled, in interrupt/atomic context, or while holding a spinlock).
                           // Distinct from `security_violation`: the address may be perfectly valid,
                           // just not resident/mapped right now.
+
+  // --- POSIX `errno` counterparts (see `error_errno.hpp` / `error_std.hpp` for the mappings). Appended after the
+  // --- generic members above so existing values keep their numbers.
+
+  // Files and file systems.
+  bad_file_descriptor,  // EBADF: a handle/descriptor is not open or not valid for this operation.
+  not_a_directory,      // ENOTDIR: a path component that must be a directory is not one.
+  is_a_directory,       // EISDIR: the operation is not allowed on a directory.
+  name_too_long,        // ENAMETOOLONG: a file/path name exceeds the system limit.
+  no_space,             // ENOSPC: the device or file system has no space left.
+  file_too_large,       // EFBIG: the file would exceed the maximum file size.
+  too_many_open_files,  // EMFILE: the per-process open-handle limit was reached.
+  read_only_filesystem, // EROFS: a write was attempted on a read-only file system.
+  directory_not_empty,  // ENOTEMPTY: the directory still has entries.
+  cross_device_link,    // EXDEV: a link/rename would cross file-system boundaries.
+  too_many_links,       // EMLINK: the link-count limit of a file was reached.
+  symlink_loop,         // ELOOP: too many levels of symbolic links.
+  text_file_busy,       // ETXTBSY: the executable/text file is being written or executed.
+  invalid_seek,         // ESPIPE: seeking is not possible on this kind of handle (pipe, socket).
+  not_a_tty,            // ENOTTY: a terminal/device control operation was applied to the wrong kind of handle.
+  no_such_device,       // ENODEV: the device does not exist or does not support the operation.
+
+  // Processes and inter-process communication.
+  no_such_process,         // ESRCH: no process (or thread) matches the given id.
+  no_child_process,        // ECHILD: there is no child process to wait for.
+  argument_list_too_long,  // E2BIG: the argument/environment list exceeds the system limit.
+  executable_format_error, // ENOEXEC: a file is not in a recognized executable format.
+  broken_pipe,             // EPIPE: writing to a pipe/socket whose reader is gone.
+  owner_dead,              // EOWNERDEAD: the previous owner of a robust lock died while holding it.
+  state_not_recoverable,   // ENOTRECOVERABLE: protected state is permanently inconsistent after an owner died.
+  no_lock_available,       // ENOLCK: the system has no lock records left.
+  identifier_removed,      // EIDRM: the IPC identifier (queue, semaphore, segment) was removed.
+  no_message,              // ENOMSG: no message of the requested type is available.
+
+  // Networking.
+  connection_refused,           // ECONNREFUSED: the peer actively refused the connection.
+  connection_reset,             // ECONNRESET: the peer reset the connection.
+  connection_aborted,           // ECONNABORTED: the connection was aborted locally.
+  not_connected,                // ENOTCONN: the socket is not connected.
+  already_connected,            // EISCONN: the socket is already connected.
+  address_in_use,               // EADDRINUSE: the address is already bound.
+  address_not_available,        // EADDRNOTAVAIL: the address is not available on this machine.
+  host_unreachable,             // EHOSTUNREACH: no route to the host.
+  network_unreachable,          // ENETUNREACH: no route to the network.
+  network_down,                 // ENETDOWN: the network is down.
+  operation_in_progress,        // EINPROGRESS: a non-blocking operation was started and has not completed yet.
+  message_too_large,            // EMSGSIZE: the message is larger than the protocol/socket allows.
+  not_a_socket,                 // ENOTSOCK: a socket operation was applied to a non-socket.
+  protocol_error,               // EPROTO: a protocol violation was detected.
+  protocol_not_supported,       // EPROTONOSUPPORT: the protocol is not supported.
+  address_family_not_supported, // EAFNOSUPPORT: the address family is not supported.
+
+  // Data.
+  illegal_byte_sequence, // EILSEQ: an invalid or incomplete multibyte/wide character sequence.
+  bad_message            // EBADMSG: a message is malformed or cannot be parsed.
 };
 
 /**

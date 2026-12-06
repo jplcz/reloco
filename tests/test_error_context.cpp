@@ -48,6 +48,8 @@ TEST(ErrorContextTest, NotesAccumulateNewestFirstAndSuccessPassesThrough) {
   EXPECT_FALSE(chain.truncated());
   EXPECT_EQ(render(chain), "error invalid_argument: loading config: reading header");
   EXPECT_STREQ(error_name(error::page_fault), "page_fault");
+  EXPECT_STREQ(error_name(error::connection_refused), "connection_refused");
+  EXPECT_STREQ(error_name(error::bad_message), "bad_message");
 }
 
 TEST(ErrorContextTest, FullChainDropsOldestNoteAndFlagsTruncation) {
