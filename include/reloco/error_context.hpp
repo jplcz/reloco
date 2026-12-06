@@ -10,7 +10,7 @@
  * Why it exists: `reloco::error` is only a code such as `out_of_range`. By the time it reaches the top of a call
  * stack, nobody knows *which* step failed ("reading the header"? "parsing the length"?). `error_chain<Depth>` carries
  * the original code plus a short list of notes that each layer adds on the way up, so a log line can say
- * `error 7: parsing length: reading header`.
+ * `error out_of_range: parsing length: reading header`.
  *
  * ```cpp
  * reloco::chained_result<Header> read_header(Stream &s) {
@@ -28,7 +28,7 @@
  * - `error` converts implicitly into a chain (no notes), and a chain converts explicitly back with `code()`, so
  *   existing `result<T>` code keeps working.
  *
- * Printing: `write_to(sink)` emits `error <code>: <newest note>: ... : <oldest note>` (cause last, like `anyhow`).
+ * Printing: `write_to(sink)` emits `error <name>: <newest note>: ... : <oldest note>` (cause last, like `anyhow`).
  */
 
 #include "array.hpp"
@@ -38,6 +38,7 @@
 #include "fmt.hpp"
 
 #include <cstddef>
+#include <type_traits>
 #include <utility>
 
 namespace reloco {
@@ -49,6 +50,16 @@ template <std::size_t Depth = 4> class error_chain {
 public:
   // NOLINTNEXTLINE(reloco-explicit-conversion): an error is an error_chain with no notes; implicit on purpose.
   constexpr error_chain(error code) noexcept : code_(code) {}
+
+  /** @brief Re-sizes a chain: keeps the newest `Depth` notes of @p other and flags truncation if any were lost. */
+  template <std::size_t Other, std::enable_if_t<Other != Depth, int> = 0>
+  constexpr explicit error_chain(const error_chain<Other> &other) noexcept : code_(other.code()) {
+    const std::size_t kept = other.size() < Depth ? other.size() : Depth;
+    for (std::size_t i = kept; i > 0; --i) {
+      with_context(other.note(i - 1));
+    }
+    truncated_ = other.truncated() || other.size() > Depth;
+  }
 
   /** @brief The original (root cause) error code. */
   [[nodiscard]] constexpr error code() const noexcept { return code_; }
@@ -89,10 +100,10 @@ public:
     return std::move(*this);
   }
 
-  /** @brief Writes `error <code>: <newest note>: ...: <oldest note>` to @p out. */
+  /** @brief Writes `error <name>: <newest note>: ...: <oldest note>` to @p out. */
   void write_to(const sink &out) const noexcept {
     out.write("error ");
-    write_number(out, static_cast<unsigned>(code_));
+    out.write(string_view(error_name(code_)));
     for (std::size_t i = 0; i < count_; ++i) {
       out.write(": ");
       out.write(string_view(note(i)));
@@ -103,18 +114,6 @@ public:
   }
 
 private:
-  static void write_number(const sink &out, unsigned value) noexcept {
-    array<char, 12> digits{};
-    std::size_t n = 0;
-    do {
-      digits[n++] = static_cast<char>('0' + value % 10);
-      value /= 10;
-    } while (value != 0);
-    while (n > 0) {
-      out.put(digits[--n]);
-    }
-  }
-
   error code_;
   array<const char *, Depth> notes_{};
   std::size_t count_{0};
@@ -149,4 +148,50 @@ template <typename T, std::size_t D>
   return unexpected(std::move(chain));
 }
 
+namespace detail {
+// Shared by the RELOCO_*_CTX macros: turns a failed result's error (an `error` or any `error_chain`) into an
+// `unexpected` chain carrying one more note.
+template <typename E> [[nodiscard]] auto context_failure(E &&err, const char *RELOCO_STATIC_STR note) noexcept {
+  if constexpr (std::is_same_v<std::decay_t<E>, error>) {
+    return unexpected(error_chain<4>(err).with_context(note));
+  } else {
+    auto chain = std::decay_t<E>(std::forward<E>(err));
+    chain.with_context(note);
+    return unexpected(std::move(chain));
+  }
+}
+} // namespace detail
+
 } // namespace reloco
+
+/**
+ * @def RELOCO_RETURN_IF_ERROR_CTX(note, expr)
+ * @brief Like `RELOCO_RETURN_IF_ERROR`, but the returned error is a `chained_result` error with @p note (a string
+ * literal) added. The enclosing function must return a `chained_result`.
+ */
+#define RELOCO_RETURN_IF_ERROR_CTX(note, ...)                                                                          \
+  do {                                                                                                                 \
+    auto &&RELOCO_TRY_UNIQUE_NAME(_reloco_res_) = (__VA_ARGS__);                                                       \
+    if (!RELOCO_TRY_UNIQUE_NAME(_reloco_res_)) {                                                                       \
+      return ::reloco::detail::context_failure(std::move(RELOCO_TRY_UNIQUE_NAME(_reloco_res_).error()), note);         \
+    }                                                                                                                  \
+  } while (0)
+
+#if defined(__GNUC__) || defined(__clang__)
+/**
+ * @def RELOCO_TRY_CTX(note, expr)
+ * @brief Like `RELOCO_TRY`, but on failure returns the error with @p note added (see `RELOCO_RETURN_IF_ERROR_CTX`).
+ *
+ * @code
+ * auto header = RELOCO_TRY_CTX("reading header", parse_header(stream));
+ * @endcode
+ */
+#define RELOCO_TRY_CTX(note, ...)                                                                                      \
+  __extension__({                                                                                                      \
+    auto RELOCO_TRY_UNIQUE_NAME(_reloco_res_) = (__VA_ARGS__);                                                         \
+    if (!RELOCO_TRY_UNIQUE_NAME(_reloco_res_)) {                                                                       \
+      return ::reloco::detail::context_failure(std::move(RELOCO_TRY_UNIQUE_NAME(_reloco_res_).error()), note);         \
+    }                                                                                                                  \
+    ::reloco::detail::try_unwrap(std::move(RELOCO_TRY_UNIQUE_NAME(_reloco_res_)));                                     \
+  })
+#endif

@@ -116,6 +116,17 @@ enum class [[nodiscard]] error : int {
  */
 template <typename T> using result = expected<T, error>;
 
+/**
+ * @brief The enumerator's identifier as a static string (e.g. `"out_of_range"`), for logs and diagnostics where a
+ * bare number is unhelpful. Unknown values give `"unknown"`. For a human-readable sentence see
+ * `error_category().message()` in `error_std.hpp`.
+ */
+[[nodiscard]] RELOCO_EXPORT RELOCO_API const char *RELOCO_STATIC_STR error_name(error e) noexcept;
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "error.ipp"
+#endif
+
 } // namespace reloco
 
 // Registered here, alongside `error`'s own definition, matching how this

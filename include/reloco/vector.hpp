@@ -61,6 +61,7 @@
 
 #include "alignment.hpp"
 #include "allocator.hpp"
+#include "array.hpp"
 #include "collection_view.hpp"
 #include "construction_helpers.hpp"
 #include "container_ref.hpp"
@@ -224,6 +225,25 @@ public:
    */
   [[nodiscard]] static result<vector> try_create_from(span<const T> items) noexcept {
     return try_allocate_from(default_allocator(), items);
+  }
+
+  /**
+   * @brief Rust `vec![a, b, c]`: builds a vector from the listed values with one allocation, placement-constructing
+   * each one directly in the reserved storage (so move-only element types work, unlike `try_create_from`). Each
+   * argument must be convertible to `T`.
+   */
+  template <typename... Args> [[nodiscard]] static result<vector> try_of(Args &&...values) noexcept {
+    static_assert((std::is_convertible_v<Args, T> && ...), "every argument must convert to the element type");
+    auto vec = try_create(sizeof...(Args));
+    if (!vec) {
+      return vec;
+    }
+    // Capacity for every element is already reserved, so construct each one straight into the raw storage (no
+    // temporaries, no per-element capacity checks) and publish the size once at the end.
+    [[maybe_unused]] T *slot = static_cast<T *>(vec->data_);
+    ((::new (static_cast<void *>(slot++)) T(std::forward<Args>(values))), ...);
+    vec->size_ = sizeof...(Args);
+    return vec;
   }
 
   /**

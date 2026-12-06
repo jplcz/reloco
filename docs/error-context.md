@@ -30,8 +30,17 @@ reloco::chained_result<Config> load(Stream &s) {
   A plain `error` converts implicitly into a chain with no notes, so `return unexpected(error::out_of_range);` works
   in a function returning `chained_result`.
 - `chain.size()`, `chain.note(i)` (newest first) and `chain.truncated()` let you inspect it.
-- `chain.write_to(sink)` prints `error 5: loading config: reading header` (code, then outermost note, cause last).
-  `sink` is the output type from [fmt.hpp](reference.md); the code is printed as its number.
+- `chain.write_to(sink)` prints `error invalid_argument: loading config: reading header` (code name, then outermost note, cause last). `sink` is the output type from [fmt.hpp](reference.md).
+
+## Shorter spellings
+
+- `parse().context("reading header")` is the member form of `with_context(parse(), "reading header")`; it consumes
+  the result.
+- `RELOCO_TRY_CTX("reading header", parse())` unwraps the value or returns the error with the note added (like
+  `RELOCO_TRY`, GCC/Clang only), and `RELOCO_RETURN_IF_ERROR_CTX(note, expr)` is the statement form. The enclosing
+  function must return a `chained_result`; its depth may differ from the callee's, in which case only the newest
+  notes that fit are kept and `truncated()` is set (`error_chain<A>` converts explicitly to `error_chain<B>`).
+- `error_name(code)` (see [reference](reference.md)) gives the code's identifier, which `write_to` prints.
 
 ## Rules to know
 

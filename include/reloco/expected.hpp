@@ -248,6 +248,15 @@ public:
   }
 
   /**
+   * @brief Rust `anyhow::Context::context`: adds a note (a string literal) to the error, upgrading to a
+   * `chained_result`; see `error_context.hpp` (include it to use this). Consumes the result.
+   */
+  template <typename Self = expected>
+  auto context(const char *RELOCO_STATIC_STR note) && noexcept -> decltype(with_context(std::declval<Self>(), note)) {
+    return with_context(std::move(*this), note);
+  }
+
+  /**
    * @brief Rust `Result::and` equivalent (renamed, since `and` is a reserved alternative token in C++): returns
    * @p other if this holds a value, otherwise this error. Eager; use `and_then` to compute @p other lazily.
    */
@@ -558,6 +567,15 @@ public:
     if (m_has_value)
       return expected<void, NewError>();
     return expected<void, NewError>(unexpected(f(error())));
+  }
+
+  /**
+   * @brief Rust `anyhow::Context::context`: adds a note (a string literal) to the error, upgrading to a
+   * `chained_result`; see `error_context.hpp` (include it to use this). Consumes the result.
+   */
+  template <typename Self = expected>
+  auto context(const char *RELOCO_STATIC_STR note) && noexcept -> decltype(with_context(std::declval<Self>(), note)) {
+    return with_context(std::move(*this), note);
   }
 
   /**

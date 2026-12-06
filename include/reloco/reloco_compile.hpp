@@ -118,6 +118,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 // duplicated inline into every consumer TU. error_std.hpp is deliberately
 // NOT included here -- see this file's doc comment.
 #include "default_allocator.hpp"
+#include "error.hpp"
 #include "heap_allocator.hpp"
 #include "mutex.hpp"
 #include "stack_allocator.hpp"

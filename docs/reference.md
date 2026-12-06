@@ -229,6 +229,11 @@ Rust `Result<T, E>`-parity methods:
 
 `include/reloco/error.hpp`
 
+`error_name(e)` returns the enumerator's identifier as a static string (`"out_of_range"`) for logs; its body lives
+in `error.ipp` so it is emitted once per program. For a descriptive sentence use `error_category().message()`.
+`result<T>::context(note)` and the `RELOCO_TRY_CTX` / `RELOCO_RETURN_IF_ERROR_CTX` macros add a note while
+propagating, see [Error context](error-context.md).
+
 reloco has exactly **one** error type in the entire library: `reloco::error`,
 a plain `enum class`. Every fallible operation anywhere in reloco -- every
 `try_*` container mutator, every allocator call, `weak_ptr::lock()`, the

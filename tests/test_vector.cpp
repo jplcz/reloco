@@ -595,6 +595,22 @@ TEST(VectorTest, RetainAndDedupCompileAndWork) {
   EXPECT_EQ(v.size(), 2u); // {2,4,6}: 4 is 2 apart from 2 (dropped), 6 is 4 apart from 2 (kept)
 }
 
+TEST(VectorTest, TryOfBuildsFromListedValues) {
+  auto v = vector<int>::try_of(1, 2, 3);
+  ASSERT_TRUE(v.has_value());
+  ASSERT_EQ(v.value().size(), 3u);
+  EXPECT_EQ(v.value()[0], 1);
+  EXPECT_EQ(v.value()[2], 3);
+
+  auto empty = vector<int>::try_of();
+  ASSERT_TRUE(empty.has_value());
+  EXPECT_TRUE(empty.value().empty());
+
+  auto mixed = vector<long>::try_of(1, short{2}, 'c');
+  ASSERT_TRUE(mixed.has_value());
+  EXPECT_EQ(mixed.value()[2], 'c');
+}
+
 TEST(VectorTest, RetainMutAndDedupByKey) {
   vector<int> v;
   for (int i : {1, 2, 3, 4, 5, 6})

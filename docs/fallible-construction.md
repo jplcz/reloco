@@ -58,6 +58,7 @@ forward-declare the owner, which keeps them free of include cycles):
 | `span<T>` / `span<const T>` | `vector<T>` | `sp.try_to_vector()` / `sp.try_to_vector(alloc)` | `vector.hpp` |
 | `span<const T>` | any existing `vector`, `sso_vector`, `inline_vector`, `outline_vector` | `v.try_append(sp)`, `v.try_assign(sp)` | the container's header |
 | `span<const T>` | new `vector`, `sso_vector`, `inline_vector`, `secure_vector`, `boxed_slice` | `C::try_create_from(sp)` / `C::try_allocate_from(alloc, sp)` (`inline_vector` has no allocator: only `try_create_from`) | the container's header |
+| listed values `a, b, c` (Rust `vec![..]`, move-only types allowed) | new `vector` | `vector<T>::try_of(a, b, c)` | `vector.hpp` |
 | `span<T>` | any of the above | `sp.try_to_vector<C>()` (e.g. `sp.try_to_vector<reloco::inline_vector<int, 8>>()`) | the container's header |
 | `inline_vector` / `inline_string` | heap `vector` / `string` | `v.try_to_vector()`, `s.try_to_string()` | (already existed) |
 
