@@ -98,3 +98,37 @@ TEST(CondvarTest, NotifyAllWakesEveryWaiter) {
     t.join();
   EXPECT_EQ(woke.load(), 3);
 }
+
+namespace {
+struct queue_state {
+  int unrelated = 0;
+  int ready = 0;
+};
+} // namespace
+
+TEST(CondvarTest, MappedGuardWaitWhileSeesNarrowedValue) {
+  reloco::guarded_mutex<queue_state> state;
+  reloco::condvar cv;
+  std::thread producer([&] {
+    std::this_thread::sleep_for(10ms);
+    {
+      auto g = state.lock().map([](queue_state &s) -> int & { return s.ready; });
+      *g = 3;
+      cv.notify_all(g);
+    }
+  });
+  auto g = state.lock().map([](queue_state &s) -> int & { return s.ready; });
+  auto woken = cv.wait_while(std::move(g), [](int &ready) { return ready == 0; });
+  EXPECT_EQ(*woken, 3);
+  producer.join();
+}
+
+TEST(CondvarTest, MappedGuardWaitTimeoutWhileTimesOutAndKeepsLock) {
+  reloco::guarded_mutex<queue_state> state;
+  reloco::condvar cv;
+  auto g = state.lock().map([](queue_state &s) -> int & { return s.ready; });
+  auto result = cv.wait_timeout_while(std::move(g), short_timeout, [](int &ready) { return ready == 0; });
+  EXPECT_TRUE(result.timed_out);
+  *result.guard = 1;
+  EXPECT_EQ(*result.guard, 1);
+}

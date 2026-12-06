@@ -63,10 +63,61 @@ public:
    * releases the lock automatically on destruction, matching Rust's
    * `MutexGuard<'a, T>`.
    */
+  class guard;
+
+  /**
+   * @brief A guard narrowed to a projection of the protected value, made by
+   * `guard::map`. Holds the lock until destroyed. It can be waited on with a
+   * `condvar` like a `guard`; the predicate of `wait_while` then receives the
+   * narrowed value.
+   */
+  template <typename U> class RELOCO_POINTER RELOCO_SCOPED_CAPABILITY mapped_guard {
+  public:
+    using value_type = U;
+    using mutex_type = MutexT;
+    using cell_type = void; ///< Unused: a mapped guard keeps the mutex and the value directly.
+    static constexpr bool is_mapped = true;
+
+    mapped_guard(mapped_guard &&other) noexcept : mutex_(other.mutex_), value_(other.value_) {
+      other.mutex_ = nullptr;
+      other.value_ = nullptr;
+    }
+    mapped_guard(const mapped_guard &) = delete;
+    mapped_guard &operator=(const mapped_guard &) = delete;
+    mapped_guard &operator=(mapped_guard &&) = delete;
+
+    ~mapped_guard() noexcept RELOCO_RELEASE() {
+      if (mutex_ != nullptr)
+        mutex_->unlock();
+    }
+
+    RELOCO_CHECKED [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSERT(mutex_ != nullptr, "mapped_guard used after being moved from");
+      return *value_;
+    }
+
+    RELOCO_CHECKED [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSERT(mutex_ != nullptr, "mapped_guard used after being moved from");
+      return value_;
+    }
+
+    [[nodiscard]] U &get_mut() const & noexcept RELOCO_LIFETIMEBOUND { return **this; }
+    [[nodiscard]] U &get_mut() const && = delete;
+
+  private:
+    friend class guard;
+    friend class condvar;
+    mapped_guard(MutexT *mutex, U *value) noexcept : mutex_(mutex), value_(value) {}
+    MutexT *mutex_;
+    U *value_;
+  };
+
   class RELOCO_POINTER RELOCO_SCOPED_CAPABILITY guard {
   public:
     using value_type = T;
     using mutex_type = MutexT;
+    using cell_type = guarded_mutex;
+    static constexpr bool is_mapped = false;
 
     guard(guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     guard(const guard &) = delete;
@@ -114,6 +165,26 @@ public:
     }
 
     [[nodiscard]] T &get_mut() const && = delete;
+
+    /**
+     * @brief Narrows this guard to a part of the protected value (Rust's
+     * `MutexGuard::map`). `f` receives `T &` and returns a reference to a
+     * field or element of it; the result keeps the mutex locked and
+     * unlocks it on destruction. Consumes this guard.
+     *
+     * Use it to return "a lock on just this field" from a function
+     * without exposing the rest of the protected value.
+     */
+    template <typename F, typename U = std::remove_reference_t<std::invoke_result_t<F, T &>>,
+              typename = std::enable_if_t<std::is_lvalue_reference_v<std::invoke_result_t<F, T &>>>>
+    [[nodiscard]] mapped_guard<U>
+    map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+      RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
+      U &projected = std::forward<F>(f)(cell_->value_);
+      mapped_guard<U> result(&cell_->mutex_, &projected);
+      cell_ = nullptr;
+      return result;
+    }
 
   private:
     friend class guarded_mutex;
@@ -171,6 +242,13 @@ public:
    * `unsafe_`: nothing stops a caller from also holding a `guard` live at
    * the same time, racing this access against it.
    */
+  /**
+   * @brief Consumes the mutex and returns the protected value (Rust's
+   * `Mutex::into_inner`). Safe without locking because an rvalue mutex
+   * cannot be locked by anyone else.
+   */
+  [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) { return std::move(value_); }
+
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
 private:

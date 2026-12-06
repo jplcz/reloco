@@ -135,6 +135,18 @@ public:
     return vec;
   }
 
+  /**
+   * @brief Creates an inline_vector of @p count **uninitialized** elements; `error::capacity_exceeded` if more than
+   * `Capacity`. See `try_resize_for_overwrite` for the contract and the restrictions on `T`.
+   */
+  [[nodiscard]] static result<inline_vector> try_create_for_overwrite(size_type count) noexcept {
+    inline_vector vec;
+    if (auto res = vec.try_resize_for_overwrite(count); !res) {
+      return unexpected(res.error());
+    }
+    return vec;
+  }
+
   inline_vector(const inline_vector &) = delete;
   inline_vector &operator=(const inline_vector &) = delete;
 

@@ -80,12 +80,15 @@
  */
 
 #include "array.hpp"
+#include "control_flow.hpp"
 #include "error.hpp"
+#include "expected.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
 
 #include <cstddef>
 #include <functional>
+#include <iterator>
 #include <type_traits>
 #include <utility>
 
@@ -154,7 +157,32 @@ unwrap_item(Item &item) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
   }
 }
 
+// An iterator is double-ended when it provides `next_back_impl()`. Adaptors
+// declare it as a constrained template, so the trait is only true when their
+// upstream is double-ended too.
+template <typename T, typename = void> struct is_double_ended : std::false_type {};
+template <typename T>
+struct is_double_ended<T, std::void_t<decltype(std::declval<T &>().next_back_impl())>> : std::true_type {};
+
+// Moves an owned item out, but copies the target of a `std::reference_wrapper`
+// (the element still belongs to the source container).
+template <typename Item> constexpr decltype(auto) forward_item(Item &item) noexcept {
+  if constexpr (is_reference_wrapper_v<Item>) {
+    return item.get();
+  } else {
+    return std::move(item);
+  }
+}
+
+// Return type of a callable that yields `optional<U>` for an upstream item (used by `filter_map`/`map_while`).
+template <typename Upstream, typename F>
+using mapped_option_t =
+    std::decay_t<decltype(std::declval<F &>()(unwrap_item(std::declval<typename Upstream::item_type &>())))>;
+
 } // namespace detail
+
+/** @brief `true` if `It` supports `next_back()` (it is a double-ended iterator, like Rust's `DoubleEndedIterator`). */
+template <typename It> inline constexpr bool is_double_ended_v = detail::is_double_ended<It>::value;
 
 template <typename Upstream> class fuse_iterator;
 template <typename A, typename B> class zip_iterator;
@@ -172,6 +200,12 @@ template <typename Upstream> class dedup_iterator;
 template <typename Upstream> class intersperse_iterator;
 template <typename Upstream, std::size_t N> class windows_iterator;
 template <typename A, typename B> class merge_iterator;
+template <typename Upstream> class rev_iterator;
+template <typename Upstream, typename F> class take_while_iterator;
+template <typename Upstream, typename F> class skip_while_iterator;
+template <typename Upstream, typename F> class map_while_iterator;
+template <typename Upstream, typename F> class filter_map_iterator;
+template <typename Upstream> class cycle_iterator;
 
 /**
  * @brief CRTP base providing Rust's `Iterator` adapter/terminal methods on
@@ -325,6 +359,148 @@ public:
    * same `item_type`. */
   template <typename Other> [[nodiscard]] merge_iterator<Derived, Other> merge(Other other) noexcept;
 
+  /**
+   * @brief Rust `DoubleEndedIterator::next_back()`: takes the last remaining item.
+   * Only available on double-ended iterators (see `is_double_ended_v`).
+   */
+  [[nodiscard]] optional<item_type> next_back() & noexcept { return derived().next_back_impl(); }
+  optional<item_type> next_back() && noexcept = delete;
+
+  /** @brief Rust `Iterator::rev()`: iterates from the back. Requires a double-ended iterator. */
+  [[nodiscard]] rev_iterator<Derived> rev() noexcept;
+
+  /** @brief Rust `DoubleEndedIterator::nth_back(n)`: skips `n` items from the back, then takes the next one. */
+  [[nodiscard]] optional<item_type> nth_back(std::size_t n) noexcept {
+    for (;;) {
+      auto item = next_back();
+      if (!item) {
+        return nullopt;
+      }
+      if (n == 0) {
+        return item;
+      }
+      --n;
+    }
+  }
+
+  /** @brief Rust `DoubleEndedIterator::rfold()`: like `fold()` but from the back. */
+  template <typename Acc, typename F> [[nodiscard]] Acc rfold(Acc acc, F f) noexcept {
+    while (auto item = next_back()) {
+      acc = f(std::move(acc), detail::unwrap_item(*item));
+    }
+    return acc;
+  }
+
+  /** @brief Rust `DoubleEndedIterator::rfind()`: last item matching `pred`, searching from the back. */
+  template <typename F> [[nodiscard]] optional<item_type> rfind(F pred) noexcept {
+    while (auto item = next_back()) {
+      if (pred(detail::unwrap_item(*item))) {
+        return item;
+      }
+    }
+    return nullopt;
+  }
+
+  /** @brief Rust `Iterator::take_while()`: yields items until `pred` first returns false, then stops for good. */
+  template <typename F> [[nodiscard]] take_while_iterator<Derived, F> take_while(F pred) noexcept;
+
+  /** @brief Rust `Iterator::skip_while()`: drops items while `pred` is true, then yields everything else. */
+  template <typename F> [[nodiscard]] skip_while_iterator<Derived, F> skip_while(F pred) noexcept;
+
+  /**
+   * @brief Rust `Iterator::map_while()`: `f` returns an `optional<U>`; yields the contained values
+   * until `f` first returns an empty optional, then stops for good.
+   */
+  template <typename F> [[nodiscard]] map_while_iterator<Derived, F> map_while(F f) noexcept;
+
+  /** @brief Rust `Iterator::filter_map()`: `f` returns an `optional<U>`; yields the contained values, skipping
+   * empties. */
+  template <typename F> [[nodiscard]] filter_map_iterator<Derived, F> filter_map(F f) noexcept;
+
+  /**
+   * @brief Rust `Iterator::cycle()`: repeats the sequence forever. Requires a copyable iterator
+   * (the original is kept to restart from). An empty source stays empty. Pair with `take(n)`.
+   */
+  [[nodiscard]] cycle_iterator<Derived> cycle() noexcept;
+
+  /**
+   * @brief Rust `Iterator::try_fold()`: like `fold()`, but `f(acc, item)` returns a `result<Acc>` and the
+   * first error stops the iteration and is returned. This is the error-handling version of `fold()`.
+   */
+  template <typename Acc, typename F> [[nodiscard]] result<Acc> try_fold(Acc acc, F f) noexcept {
+    while (auto item = next()) {
+      result<Acc> step = f(std::move(acc), detail::unwrap_item(*item));
+      if (!step) {
+        return unexpected(step.error());
+      }
+      acc = std::move(step.value());
+    }
+    return result<Acc>(std::move(acc));
+  }
+
+  /**
+   * @brief Rust `Iterator::try_for_each()`: calls `f(item)` for each item until it asks to stop.
+   *
+   * `f` returns either a `result<void>` (the first error stops the loop and is returned) or a
+   * `control_flow<B>` (the first break stops the loop and is returned; otherwise the result is a continue).
+   * Use it instead of a hand-written loop with an early `return` when the stop is not an error.
+   */
+  template <typename F> [[nodiscard]] auto try_for_each(F f) noexcept {
+    using R = std::decay_t<decltype(f(detail::unwrap_item(std::declval<typename Derived::item_type &>())))>;
+    if constexpr (detail::is_control_flow<R>::value) {
+      while (auto item = next()) {
+        R step = f(detail::unwrap_item(*item));
+        if (step.is_break()) {
+          return step;
+        }
+      }
+      return R::continue_with();
+    } else {
+      while (auto item = next()) {
+        R step = f(detail::unwrap_item(*item));
+        if (!step) {
+          return step;
+        }
+      }
+      return R();
+    }
+  }
+
+  /**
+   * @brief Rust `Iterator::collect()` into a container with `try_push_back` (e.g. `vector<T>`): returns
+   * the container, or the first allocation/capacity error. Reference-wrapper items are copied.
+   */
+  template <typename Container> [[nodiscard]] result<Container> collect() noexcept {
+    Container out;
+    while (auto item = next()) {
+      auto pushed = out.try_push_back(detail::forward_item(*item));
+      if (!pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    return result<Container>(std::move(out));
+  }
+
+  /**
+   * @brief Rust `Iterator::unzip()`: for an iterator of `std::pair<A, B>`, appends every `first` to `a` and every
+   * `second` to `b` (both need `try_push_back`). Stops at the first error.
+   */
+  template <typename ContainerA, typename ContainerB>
+  [[nodiscard]] result<void> unzip(ContainerA &a, ContainerB &b) noexcept {
+    while (auto item = next()) {
+      auto &pair = detail::unwrap_item(*item);
+      auto pushed_a = a.try_push_back(detail::forward_item(pair.first));
+      if (!pushed_a) {
+        return unexpected(pushed_a.error());
+      }
+      auto pushed_b = b.try_push_back(detail::forward_item(pair.second));
+      if (!pushed_b) {
+        return unexpected(pushed_b.error());
+      }
+    }
+    return result<void>();
+  }
+
   /** @brief Rust `Iterator::for_each()`: calls @p f with every (unwrapped)
    * item, in order, draining `*this`. */
   template <typename F> void for_each(F f) noexcept {
@@ -389,6 +565,62 @@ public:
       if (pred(detail::unwrap_item(*item)))
         return item;
     return nullopt;
+  }
+
+  /**
+   * @brief Rust `Iterator::find_map()`: calls @p f (which returns an `optional<U>`) on each remaining item and
+   * returns the first non-empty result, or empty if none; drains every item up to and including the match.
+   */
+  template <typename F>
+  [[nodiscard]] auto find_map(F f) noexcept -> decltype(f(detail::unwrap_item(std::declval<item_type &>()))) {
+    while (auto item = next()) {
+      auto found = f(detail::unwrap_item(*item));
+      if (found.has_value()) {
+        return found;
+      }
+    }
+    return nullopt;
+  }
+
+  /**
+   * @brief Rust `Iterator::collect::<Result<C, E>>()`: for an iterator of `result<T>`, collects the `T` values into
+   * `Container` (needs `try_push_back`) and stops at the first error item, returning that error; an allocation or
+   * capacity error from the container is returned the same way.
+   */
+  template <typename Container> [[nodiscard]] result<Container> try_collect() noexcept {
+    Container out;
+    while (auto item = next()) {
+      auto &step = detail::unwrap_item(*item);
+      if (!step) {
+        return unexpected(step.error());
+      }
+      constexpr bool borrowed = detail::is_reference_wrapper_v<std::remove_reference_t<decltype(*item)>>;
+      auto pushed = [&out, &step]() noexcept {
+        if constexpr (borrowed) {
+          return out.try_push_back(step.value());
+        } else {
+          return out.try_push_back(std::move(step.value()));
+        }
+      }();
+      if (!pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    return result<Container>(std::move(out));
+  }
+
+  /**
+   * @brief Rust `Extend::extend`: appends every remaining item to @p target with `try_push_back`, stopping at the
+   * first error (items already appended stay).
+   */
+  template <typename Container> [[nodiscard]] result<void> into_extend(Container &target) noexcept {
+    while (auto item = next()) {
+      auto pushed = target.try_push_back(detail::forward_item(*item));
+      if (!pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    return result<void>();
   }
 
   /** @brief Rust `Iterator::last()`: the final remaining item, or empty
@@ -486,8 +718,9 @@ private:
 };
 
 namespace detail {
-/** @brief Item type of `range_iterator<It>`: a `std::reference_wrapper` when `*it` yields a reference, the value itself
- * when `*it` yields a prvalue (a proxy-like or computed element), so no reference to a temporary is ever formed. */
+/** @brief Item type of `range_iterator<It>`: a `std::reference_wrapper` when `*it` yields a reference, the value
+ * itself when `*it` yields a prvalue (a proxy-like or computed element), so no reference to a temporary is ever
+ * formed. */
 template <typename It>
 using range_item_t =
     std::conditional_t<std::is_reference_v<decltype(*std::declval<It &>())>,
@@ -516,6 +749,18 @@ public:
     item_type ref(*current_);
     ++current_;
     return ref;
+  }
+
+  template <typename I = It, typename S = Sentinel,
+            typename = std::enable_if_t<std::is_same_v<I, S> &&
+                                        std::is_base_of_v<std::bidirectional_iterator_tag,
+                                                          typename std::iterator_traits<I>::iterator_category>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    if (current_ == last_) {
+      return optional<item_type>();
+    }
+    --last_;
+    return item_type(*last_);
   }
 
 private:
@@ -564,6 +809,18 @@ public:
     auto item = upstream_.next();
     if (!item)
       done_ = true;
+    return item;
+  }
+
+  template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    if (done_) {
+      return nullopt;
+    }
+    auto item = upstream_.next_back();
+    if (!item) {
+      done_ = true;
+    }
     return item;
   }
 
@@ -621,6 +878,15 @@ public:
     return item_type(f_(detail::unwrap_item(*item)));
   }
 
+  template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    auto item = upstream_.next_back();
+    if (!item) {
+      return nullopt;
+    }
+    return item_type(f_(detail::unwrap_item(*item)));
+  }
+
 private:
   Upstream upstream_;
   F f_;
@@ -641,6 +907,19 @@ public:
         return nullopt;
       if (pred_(detail::unwrap_item(*item)))
         return item;
+    }
+  }
+
+  template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    for (;;) {
+      auto item = upstream_.next_back();
+      if (!item) {
+        return nullopt;
+      }
+      if (pred_(detail::unwrap_item(*item))) {
+        return item;
+      }
     }
   }
 
@@ -744,10 +1023,23 @@ public:
     return b_.next();
   }
 
+  template <typename X = A, typename Y = B, typename = std::enable_if_t<is_double_ended_v<X> && is_double_ended_v<Y>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    if (!b_done_) {
+      auto item = b_.next_back();
+      if (item) {
+        return item;
+      }
+      b_done_ = true;
+    }
+    return a_.next_back();
+  }
+
 private:
   A a_;
   B b_;
   bool a_done_{false};
+  bool b_done_{false};
 };
 
 /** @brief Rust `Iterator::peekable()`. See `iterator_adaptor::peekable()`. */
@@ -1032,8 +1324,8 @@ private:
 template <typename F> [[nodiscard]] auto from_fn(F f) noexcept { return from_fn_iterator<F>(std::move(f)); }
 
 /**
- * @brief Rust `std::iter::once()` (named `once_item` to avoid clashing with `reloco::once`): a source iterator yielding
- * exactly one item (a move of @p value), then stopping.
+ * @brief Rust `std::iter::once()` (named `once_item` to avoid clashing with `reloco::once`): a source iterator
+ * yielding exactly one item (a move of @p value), then stopping.
  */
 template <typename T> class once_iterator : public iterator_adaptor<once_iterator<T>, T> {
 public:
@@ -1135,6 +1427,160 @@ public:
 /** @copydoc empty_iterator */
 template <typename T> [[nodiscard]] empty_iterator<T> empty() noexcept { return empty_iterator<T>(); }
 
+/** @brief Rust `Iterator::rev()`. See `iterator_adaptor::rev()`. */
+template <typename Upstream>
+class rev_iterator : public iterator_adaptor<rev_iterator<Upstream>, typename Upstream::item_type> {
+public:
+  static_assert(is_double_ended_v<Upstream>, "rev: the iterator must be double-ended (provide next_back_impl)");
+
+  using item_type = typename Upstream::item_type;
+
+  explicit rev_iterator(Upstream upstream) noexcept : upstream_(std::move(upstream)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept { return upstream_.next_back(); }
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept { return upstream_.next(); }
+
+private:
+  Upstream upstream_;
+};
+
+/** @brief Rust `Iterator::take_while()`. See `iterator_adaptor::take_while()`. */
+template <typename Upstream, typename F>
+class take_while_iterator : public iterator_adaptor<take_while_iterator<Upstream, F>, typename Upstream::item_type> {
+public:
+  using item_type = typename Upstream::item_type;
+
+  take_while_iterator(Upstream upstream, F pred) noexcept : upstream_(std::move(upstream)), pred_(std::move(pred)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    if (done_) {
+      return nullopt;
+    }
+    auto item = upstream_.next();
+    if (!item || !pred_(detail::unwrap_item(*item))) {
+      done_ = true;
+      return nullopt;
+    }
+    return item;
+  }
+
+private:
+  Upstream upstream_;
+  F pred_;
+  bool done_{false};
+};
+
+/** @brief Rust `Iterator::skip_while()`. See `iterator_adaptor::skip_while()`. */
+template <typename Upstream, typename F>
+class skip_while_iterator : public iterator_adaptor<skip_while_iterator<Upstream, F>, typename Upstream::item_type> {
+public:
+  using item_type = typename Upstream::item_type;
+
+  skip_while_iterator(Upstream upstream, F pred) noexcept : upstream_(std::move(upstream)), pred_(std::move(pred)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    auto item = upstream_.next();
+    while (skipping_ && item && pred_(detail::unwrap_item(*item))) {
+      item = upstream_.next();
+    }
+    skipping_ = false;
+    return item;
+  }
+
+private:
+  Upstream upstream_;
+  F pred_;
+  bool skipping_{true};
+};
+
+/** @brief Rust `Iterator::map_while()`. See `iterator_adaptor::map_while()`. */
+template <typename Upstream, typename F>
+class map_while_iterator : public iterator_adaptor<map_while_iterator<Upstream, F>,
+                                                   typename detail::mapped_option_t<Upstream, F>::value_type> {
+public:
+  using item_type = typename detail::mapped_option_t<Upstream, F>::value_type;
+
+  map_while_iterator(Upstream upstream, F f) noexcept : upstream_(std::move(upstream)), f_(std::move(f)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    if (done_) {
+      return nullopt;
+    }
+    auto item = upstream_.next();
+    if (!item) {
+      done_ = true;
+      return nullopt;
+    }
+    auto mapped = f_(detail::unwrap_item(*item));
+    if (!mapped) {
+      done_ = true;
+    }
+    return mapped;
+  }
+
+private:
+  Upstream upstream_;
+  F f_;
+  bool done_{false};
+};
+
+/** @brief Rust `Iterator::filter_map()`. See `iterator_adaptor::filter_map()`. */
+template <typename Upstream, typename F>
+class filter_map_iterator : public iterator_adaptor<filter_map_iterator<Upstream, F>,
+                                                    typename detail::mapped_option_t<Upstream, F>::value_type> {
+public:
+  using item_type = typename detail::mapped_option_t<Upstream, F>::value_type;
+
+  filter_map_iterator(Upstream upstream, F f) noexcept : upstream_(std::move(upstream)), f_(std::move(f)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    for (;;) {
+      auto item = upstream_.next();
+      if (!item) {
+        return nullopt;
+      }
+      auto mapped = f_(detail::unwrap_item(*item));
+      if (mapped) {
+        return mapped;
+      }
+    }
+  }
+
+private:
+  Upstream upstream_;
+  F f_;
+};
+
+/** @brief Rust `Iterator::cycle()`. See `iterator_adaptor::cycle()`. */
+template <typename Upstream>
+class cycle_iterator : public iterator_adaptor<cycle_iterator<Upstream>, typename Upstream::item_type> {
+public:
+  static_assert(std::is_copy_constructible_v<Upstream> && std::is_copy_assignable_v<Upstream>,
+                "cycle: the iterator must be copyable so it can restart");
+
+  using item_type = typename Upstream::item_type;
+
+  explicit cycle_iterator(Upstream upstream) noexcept : original_(upstream), current_(std::move(upstream)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    auto item = current_.next();
+    if (item) {
+      produced_ = true;
+      return item;
+    }
+    if (!produced_) {
+      return nullopt;
+    }
+    current_ = original_;
+    return current_.next();
+  }
+
+private:
+  Upstream original_;
+  Upstream current_;
+  bool produced_{false};
+};
+
 template <typename Derived, typename Item> fuse_iterator<Derived> iterator_adaptor<Derived, Item>::fuse() noexcept {
   return fuse_iterator<Derived>(std::move(derived()));
 }
@@ -1220,6 +1666,38 @@ merge_iterator<Derived, Other> iterator_adaptor<Derived, Item>::merge(Other othe
   return merge_iterator<Derived, Other>(std::move(derived()), std::move(other));
 }
 
+template <typename Derived, typename Item> rev_iterator<Derived> iterator_adaptor<Derived, Item>::rev() noexcept {
+  return rev_iterator<Derived>(std::move(derived()));
+}
+
+template <typename Derived, typename Item>
+template <typename F>
+take_while_iterator<Derived, F> iterator_adaptor<Derived, Item>::take_while(F pred) noexcept {
+  return take_while_iterator<Derived, F>(std::move(derived()), std::move(pred));
+}
+
+template <typename Derived, typename Item>
+template <typename F>
+skip_while_iterator<Derived, F> iterator_adaptor<Derived, Item>::skip_while(F pred) noexcept {
+  return skip_while_iterator<Derived, F>(std::move(derived()), std::move(pred));
+}
+
+template <typename Derived, typename Item>
+template <typename F>
+map_while_iterator<Derived, F> iterator_adaptor<Derived, Item>::map_while(F f) noexcept {
+  return map_while_iterator<Derived, F>(std::move(derived()), std::move(f));
+}
+
+template <typename Derived, typename Item>
+template <typename F>
+filter_map_iterator<Derived, F> iterator_adaptor<Derived, Item>::filter_map(F f) noexcept {
+  return filter_map_iterator<Derived, F>(std::move(derived()), std::move(f));
+}
+
+template <typename Derived, typename Item> cycle_iterator<Derived> iterator_adaptor<Derived, Item>::cycle() noexcept {
+  return cycle_iterator<Derived>(std::move(derived()));
+}
+
 template <typename T> class iota_iterator : public iterator_adaptor<iota_iterator<T>, T> {
 public:
   using item_type = T;
@@ -1239,6 +1717,15 @@ public:
     return optional<T>(); // Sequence exhausted
   }
 
+  /** @brief Takes the largest remaining value (iota is double-ended). */
+  [[nodiscard]] constexpr optional<T> next_back_impl() noexcept {
+    if (m_current < m_end) {
+      --m_end;
+      return optional<T>(m_end);
+    }
+    return optional<T>();
+  }
+
 private:
   T m_current;
   T m_end;
@@ -1254,6 +1741,11 @@ private:
 template <typename T> [[nodiscard]] constexpr iota_iterator<T> iota(T start, T end) noexcept {
   static_assert(std::is_integral_v<T>, "reloco::iota requires an integral type");
   return iota_iterator<T>{start, end};
+}
+
+/** @brief Rust `FromIterator::from_iter`: builds `Container` from an iterator; same as `it.collect<Container>()`. */
+template <typename Container, typename It> [[nodiscard]] result<Container> from_iter(It it) noexcept {
+  return it.template collect<Container>();
 }
 
 template <typename T> auto array<T, 0>::iter() & noexcept { return reloco::iter(*this); }

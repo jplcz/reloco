@@ -28,6 +28,7 @@
  */
 
 #include "construction_helpers.hpp"
+#include "convert.hpp"
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
 #include "error.hpp"
@@ -301,6 +302,19 @@ private:
  * those bytes to a new address and abandoning the old one is always sound.
  */
 template <typename T> struct is_trivially_relocatable<boxed_slice<T>> : std::true_type {};
+
+namespace detail {
+template <typename T, typename Base> Base *vector_base_of(typed_vector_base<T, Base> *) noexcept;
+template <typename T, typename V, typename = void> struct is_vector_of : std::false_type {};
+template <typename T, typename V>
+struct is_vector_of<T, V, std::void_t<decltype(vector_base_of<T>(std::declval<V *>()))>> : std::true_type {};
+} // namespace detail
+
+/** @brief `try_from<boxed_slice<T>>(std::move(vec))` for any vector flavour of `T`, via `try_from_vector`. */
+template <typename T, typename V>
+struct try_from_traits<boxed_slice<T>, V, std::enable_if_t<detail::is_vector_of<T, V>::value>> {
+  static result<boxed_slice<T>> convert(V &&v) noexcept { return boxed_slice<T>::try_from_vector(std::move(v)); }
+};
 
 } // namespace reloco
 

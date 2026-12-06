@@ -174,6 +174,26 @@ public:
     return vec;
   }
 
+  /**
+   * @brief Allocates an sso_vector of @p count **uninitialized** elements (inline when they fit); see
+   * `try_resize_for_overwrite` for the contract and the restrictions on `T`.
+   */
+  [[nodiscard]] static result<sso_vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
+    auto vec = try_allocate(alloc, count);
+    if (!vec) {
+      return vec;
+    }
+    if (auto res = vec->try_resize_for_overwrite(count); !res) {
+      return unexpected(res.error());
+    }
+    return vec;
+  }
+
+  /** @brief `try_allocate_for_overwrite` using the default allocator. */
+  [[nodiscard]] static result<sso_vector> try_create_for_overwrite(size_type count) noexcept {
+    return try_allocate_for_overwrite(default_allocator(), count);
+  }
+
   /** @brief `try_allocate_from` using the default allocator. */
   [[nodiscard]] static result<sso_vector> try_create_from(span<const T> items) noexcept {
     return try_allocate_from(default_allocator(), items);

@@ -92,6 +92,37 @@ std::size_t idx = s.partition_point([](int v) { return v < 5; }); // 3
 bool ok = s.is_sorted();
 ```
 
+## Example 3b: sorting (stable, by key, cached key)
+
+Sorting orders elements in place. A *stable* sort keeps equal elements in
+their original order, which matters when you sort by one field and want ties
+to stay in the order they arrived (for example, jobs of equal priority stay
+first-come-first-served).
+
+```cpp
+struct job { int priority; const char *name; };
+job jobs[] = {{2, "build"}, {9, "deploy"}, {2, "test"}};
+reloco::span<job> js(jobs);
+
+// sort_by_key: stable, key is recomputed on every comparison. Fine for cheap keys.
+js.sort_by_key([](const job &j) { return j.priority; }); // build, test, deploy
+
+// sort_by_cached_key: computes each key once into a scratch buffer. Use it when the
+// key is expensive. The buffer can fail to allocate, so it returns result<void> and
+// leaves the span untouched on failure.
+if (auto r = js.sort_by_cached_key([](const job &j) { return std::strlen(j.name); }); !r) {
+  // handle r.error()
+}
+
+// sort_unstable_by / sort_unstable_by_key: may reorder equal elements but are a bit faster.
+```
+
+`sort`, `sort_by` and `sort_by_key` never allocate: reloco uses its own
+insertion-sort plus in-place merge instead of `std::stable_sort`, which asks
+the heap for a scratch buffer and silently changes behaviour if that fails.
+That makes the cost predictable in kernel and embedded code (O(n log n)
+comparisons, O(n log^2 n) moves).
+
 ## Example 4: finding things (try_find, min/max, any/all)
 
 ```cpp

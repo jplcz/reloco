@@ -356,13 +356,30 @@ public:
 
   /**
    * @brief `*this + rhs`, matching Rust's `Instant::checked_add(Duration)
-   * -> Option<Instant>`. Always succeeds today (`duration`'s own
-   * `operator+` has no overflow detection, see `duration.hpp`); kept
-   * fallible to match Rust's signature and stay forward-compatible if
-   * `duration` grows overflow detection later.
+   * -> Option<Instant>`.
+   * @return The later instant, or `error::integer_overflow` if the result is out of range.
    */
   [[nodiscard]] RELOCO_CONSTEXPR20 result<instant> checked_add(duration rhs) const noexcept {
-    return instant(since_epoch_ + rhs);
+    auto sum = since_epoch_.checked_add(rhs);
+    if (!sum) {
+      return unexpected(sum.error());
+    }
+    return instant(*sum);
+  }
+
+  /** @brief Rust `Instant::saturating_add`-style: `*this + rhs`, clamped to the latest representable instant. */
+  [[nodiscard]] constexpr instant saturating_add(duration rhs) const noexcept {
+    return instant(since_epoch_.saturating_add(rhs));
+  }
+
+  /** @brief `*this - rhs`, clamped to the zero instant when @p rhs is larger than the time since the epoch. */
+  [[nodiscard]] constexpr instant saturating_sub(duration rhs) const noexcept {
+    return instant(since_epoch_.saturating_sub(rhs));
+  }
+
+  /** @brief The distance between two instants, whichever is later (never negative). */
+  [[nodiscard]] constexpr duration abs_diff(const instant &other) const noexcept {
+    return since_epoch_.abs_diff(other.since_epoch_);
   }
 
   /**

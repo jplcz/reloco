@@ -6,9 +6,11 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "detail/pointer_like.hpp"
 #include "lifetime.hpp"
 #include "relocatable.hpp"
 #include "rvalue_safety.hpp"
+#include <functional>
 #include <memory>
 #include <new>
 #include <type_traits>
@@ -246,6 +248,61 @@ public:
   }
 
   /**
+   * @brief Rust `Result::and` equivalent (renamed, since `and` is a reserved alternative token in C++): returns
+   * @p other if this holds a value, otherwise this error. Eager; use `and_then` to compute @p other lazily.
+   */
+  template <typename U> [[nodiscard]] expected<U, E> and_(expected<U, E> other) const noexcept {
+    if (m_has_value) {
+      return other;
+    }
+    return expected<U, E>(unexpected(m_error));
+  }
+
+  /**
+   * @brief Rust `Result::as_deref`: for an `expected` of a pointer-like type, a read-only reference to the pointee,
+   * keeping the error otherwise. A null pointer in a success value is a precondition violation (`RELOCO_ASSERT`).
+   * Borrows from `*this`, so it is lvalue-only.
+   */
+  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0>
+  [[nodiscard]] expected<std::reference_wrapper<const typename detail::pointer_like<Q>::target>, E>
+  as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
+    using result_t = expected<std::reference_wrapper<const typename detail::pointer_like<Q>::target>, E>;
+    if (!m_has_value) {
+      return result_t(unexpected(m_error));
+    }
+    auto *p = detail::pointer_like<Q>::raw(value());
+    RELOCO_ASSERT(p != nullptr, "as_deref on a null pointer");
+    return result_t(std::cref(*p));
+  }
+  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0> void as_deref() const && = delete;
+
+  /** @brief Rust `Result::as_deref_mut`: like `as_deref`, with a writable reference to the pointee. */
+  template <typename Q = T,
+            std::enable_if_t<detail::is_pointer_like_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
+                             int> = 0>
+  [[nodiscard]] expected<std::reference_wrapper<typename detail::pointer_like<Q>::target>, E>
+  as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    using result_t = expected<std::reference_wrapper<typename detail::pointer_like<Q>::target>, E>;
+    if (!m_has_value) {
+      return result_t(unexpected(m_error));
+    }
+    auto *p = detail::pointer_like<Q>::raw(value());
+    RELOCO_ASSERT(p != nullptr, "as_deref_mut on a null pointer");
+    return result_t(std::ref(*p));
+  }
+
+  /**
+   * @brief Rust `Result::or` equivalent (renamed like `and_`): returns this if it holds a value, otherwise
+   * @p other. Eager; use `or_else` for a lazy fallback.
+   */
+  template <typename G> [[nodiscard]] expected<T, G> or_(expected<T, G> other) const noexcept {
+    if (m_has_value) {
+      return expected<T, G>(m_value);
+    }
+    return other;
+  }
+
+  /**
    * @brief Rust `Result::or_else` equivalent: if this holds a value,
    * returns it unchanged (wrapped in @p f's `expected` return type);
    * otherwise invokes @p f with the error and returns its result.
@@ -395,6 +452,11 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
+
+  template <typename G, std::enable_if_t<!std::is_same_v<G, E> && std::is_constructible_v<E, G &&>, int> = 0>
+  // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
+  // NOLINTNEXTLINE(reloco-explicit-conversion)
+  constexpr expected(unexpected<G> &&err) noexcept : m_error(E(std::move(err.value()))), m_has_value(false) {}
 
   RELOCO_CONSTEXPR20 ~expected() noexcept {
     if (!m_has_value)
@@ -575,6 +637,17 @@ public:
 
   constexpr bool operator!=(const expected &other) const noexcept { return !(*this == other); }
 };
+
+/**
+ * @brief Rust `Result::flatten` equivalent: collapses `expected<expected<T, E>, E>` into `expected<T, E>`. Free
+ * function for the same reason as `optional`'s `flatten`.
+ */
+template <typename T, typename E> [[nodiscard]] auto flatten(const expected<expected<T, E>, E> &res) noexcept {
+  if (res.has_value()) {
+    return res.value();
+  }
+  return expected<T, E>(unexpected(res.error()));
+}
 
 template <typename E> expected(unexpected<E>) -> expected<void, E>;
 

@@ -807,6 +807,126 @@ class RelocoAnyPrinter:
             yield ("type_id", type_id)
 
 
+class _RelocoRangePrinter:
+    """Shared base for the `range.hpp` types: prints the bounds in Rust interval notation."""
+
+    kind = ""
+    open_bracket = "["
+    close_bracket = ")"
+    has_start = True
+    has_end = True
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        start = str(self.val["start"]) if self.has_start else ""
+        end = str(self.val["end"]) if self.has_end else ""
+        return "reloco::%s %s%s..%s%s" % (self.kind, self.open_bracket, start, end, self.close_bracket)
+
+
+class RelocoRangePrinter(_RelocoRangePrinter):
+    kind = "range"
+
+
+class RelocoRangeInclusivePrinter(_RelocoRangePrinter):
+    kind = "range_inclusive"
+    close_bracket = "]"
+
+
+class RelocoRangeFromPrinter(_RelocoRangePrinter):
+    kind = "range_from"
+    has_end = False
+
+
+class RelocoRangeToPrinter(_RelocoRangePrinter):
+    kind = "range_to"
+    has_start = False
+
+
+class RelocoRangeToInclusivePrinter(_RelocoRangePrinter):
+    kind = "range_to_inclusive"
+    has_start = False
+    close_bracket = "]"
+
+
+class RelocoRangeFullPrinter:
+    """Pretty printer for `reloco::range_full`."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        return "reloco::range_full [..]"
+
+
+# `once_cell<T>::state_` values.
+_ONCE_EMPTY, _ONCE_INITIALIZING, _ONCE_READY = 0, 1, 2
+
+
+class RelocoOnceCellPrinter:
+    """Pretty printer for `reloco::once_cell<T>`."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        state = int(self.val["state_"])
+        if state == _ONCE_EMPTY:
+            return "reloco::once_cell [empty]"
+        if state == _ONCE_INITIALIZING:
+            return "reloco::once_cell [initializing]"
+        return None
+
+    def children(self):
+        if int(self.val["state_"]) == _ONCE_READY:
+            yield ("value", self.val["storage_"]["value_"])
+
+
+class RelocoLazyCellPrinter:
+    """Pretty printer for `reloco::lazy_cell<T, F>`: the wrapped `once_cell` state."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        if int(self.val["cell_"]["state_"]) == _ONCE_READY:
+            return None
+        return "reloco::lazy_cell [not yet initialized]"
+
+    def children(self):
+        if int(self.val["cell_"]["state_"]) == _ONCE_READY:
+            yield ("value", self.val["cell_"]["storage_"]["value_"])
+
+
+class RelocoPollPrinter:
+    """Pretty printer for `reloco::poll<T>`."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        if not bool(self.val["value_"]["has_value_"]):
+            return "reloco::poll [pending]"
+        return "reloco::poll [ready]"
+
+    def children(self):
+        if bool(self.val["value_"]["has_value_"]):
+            yield ("value", self.val["value_"]["value_"])
+
+
+class RelocoWakerPrinter:
+    """Pretty printer for `reloco::waker`."""
+
+    def __init__(self, val):
+        self.val = val
+
+    def to_string(self):
+        if int(self.val["fn_"]) == 0:
+            return "reloco::waker [noop]"
+        return "reloco::waker (fn=%s, data=%s)" % (self.val["fn_"], self.val["data_"])
+
+
 def _build_pretty_printer():
     pp = gdb.printing.RegexpCollectionPrettyPrinter("reloco")
     pp.add_printer("reloco::array", r"^reloco::array<.*>$", RelocoArrayPrinter)
@@ -847,6 +967,16 @@ def _build_pretty_printer():
     pp.add_printer("reloco::function_ref", r"^reloco::function_ref<.*>$", RelocoFunctionRefPrinter)
     pp.add_printer("reloco::type_id", r"^reloco::type_id$", RelocoTypeIdPrinter)
     pp.add_printer("reloco::any", r"^reloco::any$", RelocoAnyPrinter)
+    pp.add_printer("reloco::range", r"^reloco::range<.*>$", RelocoRangePrinter)
+    pp.add_printer("reloco::range_inclusive", r"^reloco::range_inclusive<.*>$", RelocoRangeInclusivePrinter)
+    pp.add_printer("reloco::range_from", r"^reloco::range_from<.*>$", RelocoRangeFromPrinter)
+    pp.add_printer("reloco::range_to", r"^reloco::range_to<.*>$", RelocoRangeToPrinter)
+    pp.add_printer("reloco::range_to_inclusive", r"^reloco::range_to_inclusive<.*>$", RelocoRangeToInclusivePrinter)
+    pp.add_printer("reloco::range_full", r"^reloco::range_full$", RelocoRangeFullPrinter)
+    pp.add_printer("reloco::once_cell", r"^reloco::once_cell<.*>$", RelocoOnceCellPrinter)
+    pp.add_printer("reloco::lazy_cell", r"^reloco::lazy_cell<.*>$", RelocoLazyCellPrinter)
+    pp.add_printer("reloco::poll", r"^reloco::poll<.*>$", RelocoPollPrinter)
+    pp.add_printer("reloco::waker", r"^reloco::waker$", RelocoWakerPrinter)
     return pp
 
 

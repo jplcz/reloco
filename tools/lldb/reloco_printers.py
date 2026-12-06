@@ -437,6 +437,61 @@ def _any_summary(v):
     return "reloco::any [holds an unnamed type; see RELOCO_TYPE_ID_NAME]"
 
 
+def _range_summary(kind, open_bracket, close_bracket, has_start, has_end):
+    def summary(v):
+        start = _m(v, "start").GetValue() if has_start else ""
+        end = _m(v, "end").GetValue() if has_end else ""
+        return "reloco::%s %s%s..%s%s" % (kind, open_bracket, start, end, close_bracket)
+
+    return summary
+
+
+def _range_full_summary(v):
+    return "reloco::range_full [..]"
+
+
+# `once_cell<T>::state_` values.
+_ONCE_EMPTY, _ONCE_INITIALIZING, _ONCE_READY = 0, 1, 2
+
+
+def _once_cell_summary(v):
+    state = _u(_m(v, "state_"))
+    if state == _ONCE_EMPTY:
+        return "reloco::once_cell [empty]"
+    if state == _ONCE_INITIALIZING:
+        return "reloco::once_cell [initializing]"
+    return None
+
+
+def _once_cell_children(v):
+    if _u(_m(v, "state_")) == _ONCE_READY:
+        return [_named("value", _m(_m(v, "storage_"), "value_"))]
+    return []
+
+
+def _lazy_cell_summary(v):
+    return None if _u(_m(_m(v, "cell_"), "state_")) == _ONCE_READY else "reloco::lazy_cell [not yet initialized]"
+
+
+def _lazy_cell_children(v):
+    return _once_cell_children(_m(v, "cell_"))
+
+
+def _poll_summary(v):
+    return "reloco::poll [ready]" if _u(_m(_m(v, "value_"), "has_value_")) else "reloco::poll [pending]"
+
+
+def _poll_children(v):
+    return _optional_children(_m(v, "value_"))
+
+
+def _waker_summary(v):
+    fn = _u(_m(v, "fn_"))
+    if fn == 0:
+        return "reloco::waker [noop]"
+    return "reloco::waker (fn=0x%x, data=0x%x)" % (fn, _u(_m(v, "data_")))
+
+
 # -- registration -------------------------------------------------------------
 
 # (display name, type regex, summary function or None, children function or None)
@@ -479,6 +534,16 @@ _SPECS = [
     ("function_ref", r"^reloco::function_ref<.*>$", _function_ref_summary, None),
     ("type_id", r"^reloco::type_id$", _type_id_summary, None),
     ("any", r"^reloco::any$", _any_summary, _any_children),
+    ("range", r"^reloco::range<.*>$", _range_summary("range", "[", ")", True, True), None),
+    ("range_inclusive", r"^reloco::range_inclusive<.*>$", _range_summary("range_inclusive", "[", "]", True, True), None),
+    ("range_from", r"^reloco::range_from<.*>$", _range_summary("range_from", "[", ")", True, False), None),
+    ("range_to", r"^reloco::range_to<.*>$", _range_summary("range_to", "[", ")", False, True), None),
+    ("range_to_inclusive", r"^reloco::range_to_inclusive<.*>$", _range_summary("range_to_inclusive", "[", "]", False, True), None),
+    ("range_full", r"^reloco::range_full$", _range_full_summary, None),
+    ("once_cell", r"^reloco::once_cell<.*>$", _once_cell_summary, _once_cell_children),
+    ("lazy_cell", r"^reloco::lazy_cell<.*>$", _lazy_cell_summary, _lazy_cell_children),
+    ("poll", r"^reloco::poll<.*>$", _poll_summary, _poll_children),
+    ("waker", r"^reloco::waker$", _waker_summary, None),
 ]
 
 

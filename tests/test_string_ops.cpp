@@ -331,3 +331,19 @@ TEST(StringOpsWide, Char16AndChar32Encoders) {
   ASSERT_TRUE(w32->try_append_int(-7));
   EXPECT_EQ(w32->size(), 3u);
 }
+
+TYPED_TEST(StringOps, RangeReplaceAndDrain) {
+  auto s = make<TypeParam>("hello world");
+  ASSERT_TRUE(s.try_replace_range(reloco::range(6, 11), "there"));
+  EXPECT_EQ(str(s), "hello there");
+  ASSERT_TRUE(s.try_replace_range(reloco::range_to(5), "yo"));
+  EXPECT_EQ(str(s), "yo there");
+  EXPECT_EQ(s.try_replace_range(reloco::range(4, 99), "x").error(), error::out_of_bounds);
+  EXPECT_EQ(s.try_replace_range(reloco::range(5, 2), "x").error(), error::invalid_argument);
+  EXPECT_EQ(str(s), "yo there");
+
+  auto drained = s.try_drain(reloco::range_inclusive(0, 2));
+  ASSERT_TRUE(drained);
+  EXPECT_EQ(str(*drained), "yo ");
+  EXPECT_EQ(str(s), "there");
+}

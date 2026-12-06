@@ -96,7 +96,19 @@ where, not a tutorial.
 | `wrapping.hpp` | `wrapping<T>` | Integral newtype whose arithmetic operators always wrap on overflow, matching Rust's `std::num::Wrapping<T>` |
 | `saturating.hpp` | `saturating<T>` | Integral newtype whose arithmetic operators always clamp on overflow, matching Rust's `std::num::Saturating<T>` |
 | `checked.hpp` | `checked<T>` | Integral newtype whose arithmetic is always explicitly fallible via `try_add/sub/mul/div/rem/neg/abs` returning `result<checked<T>>` |
+| `bit_ops.hpp` | `count_ones`, `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `rotate_left/right`, `next_power_of_two`, `div_ceil`, `ilog2/ilog10`, `checked_pow`, `checked_shl/shr` | Rust-style integer bit operations (compiler builtins where available); failures are `result` values (see [bit-ops.md](bit-ops.md)) |
 | `int_ops.hpp` | `checked_add/sub/mul/div/rem/neg/abs`, `wrapping_add/sub/mul`, `saturating_add/sub/mul`, `overflowing_add/sub/mul`, `overflowing_result<T>`, `checked_cast<To>` | Free-function Rust-style checked/wrapping/saturating/overflowing integer arithmetic and range-checked numeric casts |
+| `convert.hpp` | `try_from<To>(from)`, `try_into<To>(from)`, `try_from_traits<To, From>`, `try_convertible<To, From>` | Rust `TryFrom`/`TryInto`: one fallible-conversion entry point returning `result<To>`; see [convert.md](convert.md) |
+| `conversions.hpp` | `try_from_traits` specializations, `is_borrowing` (in `convert.hpp`) | Built-in conversions between library types (slices, arrays, vectors, strings, numeric wrappers, `optional`, weak pointers); owning results only, see [convert.md](convert.md) |
+| `from.hpp` | `from<To>(x)`, `into<To>(x)`, `from_traits<To, From>`, `from_convertible<To, From>`, `default_value<T>()`, `default_traits<T>` | Rust `From`/`Into`/`Default`: infallible, lossless-only conversions and default values; owning targets only, see [convert.md](convert.md) |
+| `as_ref.hpp` | `as_span(c)`, `as_mut_span(c)`, `as_bytes(c)`, `as_str(c)` | Rust `AsRef`/`AsMut`: named borrows of an lvalue contiguous container as a view; temporaries are rejected at compile time, see [convert.md](convert.md) |
+| `hash.hpp` | `hash_one<H>(x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant, see [hash.md](hash.md) |
+| `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
+| `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
+| `from_str.hpp` | `from_str<T>(text)`, `from_str_traits<T>`, `from_str_parsable<T>` | Rust `FromStr`/`str::parse`: text to a value (integers, `bool`, user types) returning `result<T>`, see [convert.md](convert.md) |
+| `ordering.hpp` | `ordering`, `compare`, `then`, `then_with`, `reverse`, `min_by`, `max_by`, `min_by_key`, `max_by_key`, `clamp`, `compare_by`, `ordering_to_int`, `ordering_from_int` | Rust `Ordering` and the `cmp` helpers; see `docs/ordering-and-control-flow.md` |
+| `control_flow.hpp` | `control_flow<B, C>`, `control_flow_none`, `iterator::try_for_each` | Rust `ControlFlow`: a loop callback result that either breaks with a value or continues |
+| `range.hpp` | `range`, `range_inclusive`, `range_from`, `range_to`, `range_to_inclusive`, `range_full`, `bound<T>`, `resolve_range`, `is_range_bounds_v` | Rust range types; `span::try_slice(range)`, `vector::try_extend_from_within(range)`; see [range.md](range.md) |
 | `fixed_point.hpp` | `fixed_point<Rep, FracBits>`, `taylor_eval<Rep, FracBits>` | Floating-point-free `Q(bits(Rep)-FracBits).FracBits` binary fixed-point number, with `pow` (exponentiation by squaring), exact integer `sqrt`, range-reduced Taylor-series `exp`, and a generic Horner's-method `taylor_eval(coefficients, x)` for any caller-supplied polynomial/series |
 | `fixed_int.hpp` | `fixed_int<N, Signed>`, `fixed_uint<N>` | Arbitrary fixed-precision integer, `N` bits wide (power of two, >= 8) -- a plain alias for a native/compiler-extension integer type up to 128 bits, falling back to a portable software bignum (`detail::wide_int<N, Signed>`) beyond that; feedable to `fixed_point<Rep, FracBits>` as `Rep` |
 | `atomic_ops.hpp` | `atomic::fetch_max`, `atomic::fetch_min`, `atomic::fetch_update` | Free functions filling the gaps between C++17 `std::atomic<T>` and Rust's `std::sync::atomic::Atomic*` API |
@@ -121,10 +133,19 @@ where, not a tutorial.
 | `condvar.hpp` | `condvar`, `wait_timeout_result<Guard>` | Waits on a condition protected by a `guarded_mutex<T>`, matching Rust's `std::sync::Condvar` (guard in, guard out) |
 | `spin_lock.hpp` | `spin_lock` | Busy-wait lock that never parks/blocks/syscalls, matching the `spin` crate's `spin::Mutex` (not part of Rust `std`); drop-in `MutexT` for `guarded_mutex<T, MutexT>`; no OS dependency, usable in interrupt handlers/before a scheduler exists/in a freestanding build |
 | `channel.hpp` | `channel<T>`, `sender<T>`, `receiver<T>`, `sync_channel<T>`, `sync_sender<T>` | Multi-producer, single-consumer channel matching Rust's `std::sync::mpsc`, plus a bounded/rendezvous `sync_channel<T>` counterpart, built on `mutex.hpp` + `shared_ptr` + `is_send`/`is_sync` |
+| `oneshot.hpp` | `oneshot_channel<T>`, `oneshot_sender<T>`, `oneshot_receiver<T>` | Single-value, single-sender/single-receiver channel; `send` consumes the sender, `recv`/`try_recv`/`recv_timeout` fail with `error::container_empty` if the sender is dropped unsent, so the receiver never blocks forever |
 | `park.hpp` | `thread_handle`, `this_thread::current/park/park_timeout/sleep_for` | Rust-like `thread::park`/`park_timeout`/`sleep`/`Thread`, built on `tls_provider.hpp` + `futex.hpp` + `instant.hpp` + `shared_ptr` |
 | `once_lock.hpp` | `once_lock<T>` | Write-once, read-many-times cell matching Rust's `std::sync::OnceLock<T>`, usable as a plain field/local (unlike `fallible_singleton.hpp`'s static, one-per-`T` global) |
 | `once.hpp` | `once` | Runs a closure exactly once across racing callers, matching Rust's `std::sync::Once`; no heap allocation and no `mutex.hpp` dependency, usable in a freestanding/bare-kernel build |
 | `lazy_lock.hpp` | `lazy_lock<T, F>` | Value lazily initialized at most once from a closure captured at construction, matching Rust's stable `std::sync::LazyLock<T, F>`; built directly on `once_lock<T>` |
+| `once_cell.hpp` | `once_cell<T>` | Single-threaded write-once cell matching Rust's `std::cell::OnceCell<T>`; no atomics, never `Sync` (see [once-cell.md](once-cell.md)) |
+| `markers.hpp` | `manually_drop<T>`, `phantom_data<T>` | Rust `ManuallyDrop` (value whose destructor never runs automatically) and `PhantomData` (zero-size type marker); see [markers.md](markers.md) |
+| `lazy_cell.hpp` | `lazy_cell<T, F>` | Single-threaded lazily initialized value matching Rust's `std::cell::LazyCell<T, F>` (see [once-cell.md](once-cell.md)) |
+| `poll.hpp` | `poll<T>`, `is_future_v`, `future_output_t` | Rust `Poll<T>` and a `Future` trait: ready or pending (see [poll-waker.md](poll-waker.md)) |
+| `waker.hpp` | `waker`, `context` | Allocation-free wake callback and the polling context, matching Rust's `Waker`/`Context` |
+| `poll_task.hpp` | `poll_task<T>`, `waker_slot` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
+| `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
+| `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
 | `hint.hpp` | `hint::spin_loop()` | Architecture spin-wait hint (`pause`/`yield`/...) for busy-wait loops, matching Rust's `std::hint::spin_loop()`; no OS dependency, usable in a freestanding/bare-kernel build |
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
 | `scope.hpp` | `scope`, `thread_scope`, `scoped_join_handle<R>` | Matches Rust's `std::thread::scope`: spawns threads guaranteed to finish before `scope()` returns, so they may safely borrow references to the caller's stack frame |
@@ -193,6 +214,16 @@ Rust `Result<T, E>`-parity methods:
 - `unwrap_or_default()` — returns the value, or a default-constructed `T`
   if in the error state (SFINAE-disabled unless `T` is nothrow default
   constructible; not available on `expected<void, E>`, which has no `T`).
+- `and_(other)`/`or_(other)` — Rust's `Result::and`/`or`, renamed because
+  `and`/`or` are reserved words in C++: return `other` if this is a value
+  (`and_`) or an error (`or_`), otherwise keep this result. They evaluate
+  `other` eagerly; prefer `and_then`/`or_else` when computing it is costly.
+- `flatten(res)` — free function collapsing `expected<expected<T, E>, E>`
+  into `expected<T, E>`.
+- `as_deref()` / `as_deref_mut()` — Rust's `Result::as_deref`/`as_deref_mut`
+  for an `expected` holding a pointer-like value: an
+  `expected<reference_wrapper<Pointee>, E>` that keeps the error as is. A
+  null pointer inside a success value fails `RELOCO_ASSERT`. Lvalue-only.
 
 ## `error`
 
@@ -355,7 +386,12 @@ sort in place with `std::stable_sort` (preserving relative order of equal
 elements); `sort_unstable()` uses `std::sort` when stability isn't needed;
 `binary_search(value)`/`binary_search_by(value, less)` assume the span is
 already sorted and return an `optional<std::size_t>` index of a matching
-element (empty if none is found).
+element (empty if none is found); `binary_search_by_key(wanted, key)` does the
+same on a span sorted by `key(element)` (e.g. structs ordered by an id field).
+`chunk_by(same)` splits the span into maximal runs where `same(previous, next)`
+holds for each neighbouring pair (Rust `slice::chunk_by`): grouping equal
+values, or splitting into ascending runs, without copying. The returned range
+borrows the span and the predicate, so keep the span alive while iterating.
 
 ```cpp
 int values[] = {5, 3, 1, 4, 2};
@@ -542,6 +578,34 @@ trivially default-constructible/trivially copyable, the newly added range
 is bulk zero-filled with a single `std::memset` or filled via a plain
 assignment loop, instead of dispatching `construction_helpers::try_construct`
 per element.
+
+### Uninitialized elements (`*_for_overwrite`)
+
+Zero-filling a buffer that is about to be overwritten anyway (a received
+network packet, a DMA (direct memory access) staging area, an assembled
+frame) wastes time. `try_resize_for_overwrite(count)` sets the size
+**without writing any element**, and `try_append_for_overwrite(count)` does
+the same at the end and returns a `span<T>` over the new tail for you to
+fill. `vector`, `sso_vector` and `inline_vector` also have
+`try_create_for_overwrite(count)` (and `vector`/`sso_vector`
+`try_allocate_for_overwrite(alloc, count)`) which build the container that
+way from the start.
+
+```cpp
+auto buf = reloco::vector<std::uint8_t>::try_create_for_overwrite(1500);
+if (!buf) return buf.error();
+std::size_t n = read_packet(buf->data(), buf->size()); // overwrites the bytes
+buf->try_resize_for_overwrite(n);                      // shrink to what arrived
+```
+
+The contract is **write before you read**: the new elements hold unspecified
+bytes. To keep that safe, `T` must be trivially default-constructible and
+trivially destructible (checked with a `static_assert`), so no object is
+ever half-built and shrinking needs no destructor calls. Debug builds (no
+`NDEBUG`, or `RELOCO_DEBUG`) fill the new elements with the byte `0xA5` so a
+read-before-write shows up in tests; release builds leave them untouched.
+`secure_vector` deliberately has no such operation, because it must always
+hold initialized memory that it can wipe.
 
 Element access follows the same checked/`try_*`/`unsafe_*` tri-tier
 convention as `span`/`array`/`string`: `operator[]`/`front()`/`back()`
@@ -1339,7 +1403,9 @@ source, `key_type == Key`, `element_type == Mapped`), but no
 Because the tree is always kept in ascending `Compare` order over `Key`,
 `tree_map` also exposes Rust `BTreeMap`-flavored `try_first_key_value`/
 `try_last_key_value`/`try_pop_first`/`try_pop_last`, `retain(pred)` (where
-`pred` takes `(const Key &, Mapped &)`), and `append` — see [Tree
+`pred` takes `(const Key &, Mapped &)`), `append`, `lower_bound`/`upper_bound`,
+`range`/`range_mut` (Rust `BTreeMap::range`, taking any [`range`](range.md)
+type) and `into_keys`/`into_values` — see [Tree
 containers](tree-containers.md#rust-btreesetbtreemap-flavored-api-surface)
 for the full table.
 
@@ -1862,6 +1928,58 @@ moved-from and should not be reused):
 | `.intersperse(sep)` | itertools `Itertools::intersperse()` | Inserts a copy of `sep` between every pair of adjacent items; a 0- or 1-item source yields no separator at all. |
 | `.windows<N>()` | Rust slice `windows(N)` | Yields overlapping `std::array<value_type, N>` snapshots (`{0,1,2}`, `{1,2,3}`, ...); yields nothing if fewer than `N` items are available (`N` must be `> 0`; asserted). |
 | `.merge(other)` | itertools `Itertools::merge()` | Merges two already-sorted (ascending, by `<`) same-`item_type` sources into one sorted stream, like the merge step of mergesort. |
+| `.rev()` | `Iterator::rev()` | Iterates from the back. Needs a double-ended source (see below). |
+| `.take_while(pred)` | `Iterator::take_while()` | Yields items until `pred` first returns `false`, then stops for good (the failing item is consumed and dropped). |
+| `.skip_while(pred)` | `Iterator::skip_while()` | Drops the leading items for which `pred` is `true`, then yields everything else without testing again. |
+| `.map_while(f)` | `Iterator::map_while()` | `f` returns an `optional<U>`; yields the contained `U` values until `f` first returns an empty optional, then stops for good. |
+| `.filter_map(f)` | `Iterator::filter_map()` | `f` returns an `optional<U>`; yields the contained `U` values and skips empty results (a `filter` and `map` in one step). |
+| `.cycle()` | `Iterator::cycle()` | Repeats the whole sequence forever; the source must be copyable (a copy is kept to restart from), and an empty source stays empty. Always pair with `.take(n)` or another early stop. |
+
+**Double-ended iteration (backwards).** Some sources know where their end
+is, so you can take items from either side -- the way a deque or `std::vector` lets you
+read the last element. `next_back()` takes the last remaining item, and
+`.rev()`, `.nth_back(n)`, `.rfold(init, f)` and `.rfind(pred)` are the
+backwards versions of `for`-loops, `.nth()`, `.fold()` and `.find()`. An
+iterator is *double-ended* when it provides `next_back_impl()`; the trait
+`is_double_ended_v<It>` tells you at compile time. Sources: `iter(range)` over a
+bidirectional range (all reloco containers, `std::vector`, arrays) and `iota`.
+Adapters that forward it when their source has it: `map`, `filter`, `fuse`,
+`chain` (and `rev` itself). `take`, `skip`, `enumerate`, `zip`, `take_while`
+and friends are *not* double-ended, because they would need to know the
+length; asking for `.rev()` on them is a compile-time error rather than a
+silent wrong answer.
+
+```cpp
+std::vector<int> v{1, 2, 3, 4};
+for (auto &x : reloco::iter(v).rev()) { /* 4, 3, 2, 1 */ }
+auto last_even = reloco::iter(v).rfind([](int x) { return x % 2 == 0; }); // 4
+```
+
+**Error-aware terminal operations.** reloco reports failure with `result<T>`
+instead of exceptions, so these let a pipeline stop at the first error:
+
+- `.try_fold(init, f)`: like `.fold()`, but `f(acc, item)` returns a
+  `result<Acc>`; the first error stops the loop and is returned.
+- `.collect<Container>()`: appends every item to a default-constructed
+  `Container` through `try_push_back` (e.g. `vector<int>`) and returns
+  `result<Container>`, so running out of capacity or memory is an error value,
+  not a crash. Items that are `std::reference_wrapper`s are copied.
+- `.unzip(a, b)`: for an iterator of `std::pair<A, B>` (such as the result of
+  `.zip()`), appends the first halves to `a` and the second halves to `b`,
+  returning `result<void>`.
+- `.try_collect<Container>()`: for an iterator of `result<T>` (for example a
+  `.map()` whose step can fail), collects the `T` values and stops at the first
+  error item, returning it; Rust's `collect::<Result<C, E>>()`.
+- `.into_extend(container)`: appends the remaining items to an existing
+  container (Rust `Extend`); `from_iter<Container>(it)` is the free-function
+  spelling of `.collect<Container>()` (Rust `FromIterator`).
+- `.find_map(f)`: runs `f(item)` (returning an `optional`) and yields the first
+  non-empty result, combining a search with a transformation.
+
+```cpp
+auto total = reloco::iter(v).try_fold(0, [](int acc, int x) { return checked_add(acc, x); });
+auto doubled = reloco::iter(v).map([](int x) { return x * 2; }).collect<reloco::vector<int>>();
+```
 
 **Terminal (consuming) operations**: `.for_each(f)`, `.fold(init, f)`,
 `.count()`, `.nth(n)`, `.all(pred)`, `.any(pred)`, `.find(pred)`,
@@ -2180,6 +2298,25 @@ Further Rust `Option<T>`-parity additions round out the API:
   partially specialize a member function on `T` itself being an
   `optional`) collapsing a nested `optional<optional<T>>` into an
   `optional<T>`, empty if either layer is empty.
+- `is_none_or(f)` — `true` if empty, otherwise whether `f(value)` is `true`
+  (the mirror of `is_some_and`). `inspect(f)` — calls `f(value)` for a side
+  effect such as logging, if present.
+- `take_if(pred)` — like `take()`, but only moves the value out when
+  `pred(value)` returns `true`; otherwise leaves it in place.
+- `and_(other)`/`or_(other)` — Rust's `Option::and`/`or` (renamed, since
+  they are reserved words in C++): `other` if this holds a value (`and_`) or
+  if it is empty (`or_`). Eager; use `and_then`/`or_else` to compute lazily.
+- `ok_or_else(f)` — like `ok_or`, but the error is produced by calling `f()`
+  only when empty.
+- `transpose(x)` — free function swapping the two layers:
+  `optional<expected<T, E>>` becomes `expected<optional<T>, E>` and back.
+  Useful when each step of a loop may be absent or may fail.
+- `as_deref()` / `as_deref_mut()` — Rust's `Option::as_deref`/`as_deref_mut`
+  for an `optional` of a pointer-like type (raw pointer, `unique_ptr`,
+  `value_ptr`, ...): an `optional<reference_wrapper<const Pointee>>` (or a
+  writable one), empty when the optional is empty or the pointer is null.
+  It borrows from the `optional`, so it works on lvalues only. Containers
+  are not dereferenced to views; use `as_span` (`as_ref.hpp`) for that.
 
 ## `variant<Ts...>` / `overloaded<Fs...>`
 
@@ -2529,6 +2666,34 @@ Pick `rc<T>` over `shared_ptr<T>` purely for performance, whenever the
 shared object only ever lives on one thread; switch to `shared_ptr<T>` the
 moment it might cross a thread boundary. The two are unrelated types with
 independent control blocks and cannot share ownership of the same object.
+
+### Rust `Rc` helpers
+
+Why: code ported from Rust, or code that needs "copy only if shared"
+semantics, wants to ask how many owners exist and to mutate in place when it
+is the only one.
+
+```cpp
+auto a = reloco::try_create_combined_rc<config>(...).value();
+auto observer = reloco::downgrade(a);   // weak_rc
+auto b = a;
+a.strong_count();                        // 2
+a.weak_count();                          // 1 (enable_rc_from_this's hidden one is not counted)
+a.is_unique();                           // false
+reloco::ptr_eq(a, b);                    // same allocation?
+
+auto m = a.try_make_mut();               // clone-on-write: copies if shared, in place if unique
+auto v = std::move(b).unwrap_or_clone(); // result<config>: moves out if last owner, else copies
+```
+
+`try_get_mut()` only succeeds when the `rc` is the sole owner;
+`try_unwrap()` moves the value out only for a sole owner (`error::invalid_state`
+otherwise). `try_allocate_cyclic_rc`/`try_create_cyclic_rc` (Rust's
+`Rc::new_cyclic`) pass the constructor a `weak_rc` to the object being built,
+so it can store a back pointer to itself; locking that weak during
+construction fails with `error::pointer_expired`.
+`shared_ptr`/`weak_ptr` gain the same counting subset (`strong_count`,
+`weak_count`, `is_unique`, `ptr_eq`, `downgrade`, `weak_ptr::upgrade`).
 
 ## `byte_reader` / `byte_writer` / `endian.hpp`
 
@@ -3831,6 +3996,16 @@ an exclusive `guarded_mutex&` (Rust's `Mutex::get_mut()`, which borrows
 enforce that exclusivity, hence the `unsafe_` name/annotation. `guard` is move-only and releases the
 lock automatically on destruction, matching Rust's `MutexGuard<'a, T>`.
 
+`std::move(m).into_inner()` consumes the mutex and returns the value (Rust's
+`Mutex::into_inner`); no locking is needed because an rvalue mutex cannot be
+locked by anyone else. `guard::map(f)` narrows a guard to part of the value:
+`f` takes `T&` and returns a reference to a field, and the resulting
+`mapped_guard` keeps the lock held until destroyed. Use it to hand out "a lock
+on just this field" without exposing the rest. A `mapped_guard` can be waited on
+with a `condvar` just like a `guard` (the `wait_while` predicate then receives the narrowed
+value, so a waiter can sleep on one field). There is no poisoning (Rust's `PoisonError`), because reloco
+never unwinds through a held lock.
+
 The lock backend is a template parameter (`MutexT = mutex` by default);
 any type providing `lock()`/`unlock()`/`try_lock()` with the same shape as
 `reloco::mutex` works, including `recursive_mutex`. Only exclusive access
@@ -4152,6 +4327,19 @@ extensibility pattern. `mutex.hpp`'s `condition_variable::wait_for` uses
 `duration`/`duration_cast<struct timespec>` for its timeout parameter and
 deadline computation, rather than `<chrono>`.
 
+### `duration` arithmetic
+
+Time arithmetic must not silently wrap: a timeout that overflows into a tiny
+value fires immediately. Every operation therefore comes in two flavours.
+`checked_add`/`checked_sub`/`checked_mul(u32)` return `result<duration>` and
+fail with `error::integer_overflow`; `saturating_add`/`saturating_sub`/
+`saturating_mul(u32)` clamp to `duration::max()` (the longest representable
+span) or to zero instead. `abs_diff(other)` is the distance between two
+durations whichever is larger, and `operator+` saturates, like the others.
+Everything is integer-only; the `saturating_*` forms and `operator+` work in
+`constexpr` code, the `checked_*` forms only from C++20 (because `result`
+has a non-trivial destructor).
+
 ## `instant`
 
 `include/reloco/instant.hpp`
@@ -4168,7 +4356,10 @@ saturates to zero if `earlier` is actually later), `checked_duration_since
 instead of saturating), `elapsed()` (`now().duration_since(*this)`), and
 `operator-` between two `instant`s (`-> duration`, equivalent to
 `duration_since`). `checked_add`/`checked_sub(duration) -> result<instant>`
-and `operator+`/`operator-(duration)` (saturating) round out arithmetic;
+(`error::integer_overflow` past the latest instant, `error::invalid_argument`
+before the epoch), `saturating_add`/`saturating_sub(duration)`,
+`abs_diff(instant)` (the gap between two instants, whichever is later) and
+`operator+`/`operator-(duration)` (saturating) round out arithmetic;
 full comparison operators are provided since `instant` values are always
 ordered even though their absolute value isn't meaningful.
 

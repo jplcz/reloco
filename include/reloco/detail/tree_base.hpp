@@ -46,6 +46,7 @@
 #include "../error.hpp"
 #include "../expected.hpp"
 #include "../lifetime.hpp"
+#include "../range.hpp"
 #include "flat_container_base.hpp"
 #include "node_base.hpp"
 #include "type_operations.hpp"
@@ -300,6 +301,16 @@ struct unbalanced_policy {
  * `T`, keyed by `KeyOf{}(value)` and ordered by `Compare`. See the
  * file-level comment for the layout/erasure/deletion design.
  */
+// Which end(s) a Rust-style range type has, and whether its end is inclusive. Used by `tree_base::range`.
+template <typename R, typename = void> struct range_has_start : std::false_type {};
+template <typename R>
+struct range_has_start<R, std::void_t<decltype(std::declval<const R &>().start)>> : std::true_type {};
+template <typename R, typename = void> struct range_has_end : std::false_type {};
+template <typename R> struct range_has_end<R, std::void_t<decltype(std::declval<const R &>().end)>> : std::true_type {};
+template <typename R> struct range_end_inclusive : std::false_type {};
+template <typename T> struct range_end_inclusive<range_inclusive<T>> : std::true_type {};
+template <typename T> struct range_end_inclusive<range_to_inclusive<T>> : std::true_type {};
+
 template <typename T, typename Compare, typename KeyOf, typename Balance = unbalanced_policy>
 class RELOCO_EXPORT tree_base {
   using header = node_header;
@@ -549,6 +560,68 @@ public:
     return pop_node(node);
   }
 
+  /**
+   * @brief First element whose key is not less than @p key (C++ `lower_bound`),
+   * or `end()` if every key is smaller. O(height) tree walk.
+   */
+  template <typename Key>
+  [[nodiscard]] const_iterator lower_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
+    return const_iterator(lower_bound_node(key), root_);
+  }
+
+  /** @brief First element whose key is greater than @p key (C++ `upper_bound`), or `end()`. */
+  template <typename Key>
+  [[nodiscard]] const_iterator upper_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
+    return const_iterator(upper_bound_node(key), root_);
+  }
+
+  template <typename Key> auto lower_bound(const Key &) const && = delete;
+  template <typename Key> auto upper_bound(const Key &) const && = delete;
+
+  /** @brief A `[begin(), end())` pair of tree iterators; what `range()` returns. */
+  class RELOCO_POINTER const_range {
+  public:
+    const_range(const_iterator first, const_iterator last) noexcept : first_(first), last_(last) {}
+
+    [[nodiscard]] const_iterator begin() const noexcept { return first_; }
+    [[nodiscard]] const_iterator end() const noexcept { return last_; }
+    [[nodiscard]] bool empty() const noexcept { return first_ == last_; }
+
+  private:
+    const_iterator first_;
+    const_iterator last_;
+  };
+
+  /**
+   * @brief Rust `BTreeMap::range` / `BTreeSet::range`: the elements whose keys lie inside @p bounds, in key order,
+   * found in O(height) plus the length of the range. @p bounds is any `reloco::range`-family type
+   * (`range`, `range_inclusive`, `range_from`, `range_to`, `range_to_inclusive`, `range_full`); the keys are
+   * compared with the tree's `Compare`. Unlike Rust this never panics: a backwards range (start after end)
+   * is simply empty.
+   */
+  template <typename R> [[nodiscard]] const_range range(const R &bounds) const & noexcept RELOCO_LIFETIMEBOUND {
+    static_assert(is_range_bounds_v<R>, "tree range() requires a reloco::range-family bound");
+    header *first = nullptr;
+    if constexpr (range_has_start<R>::value) {
+      first = lower_bound_node(bounds.start);
+    } else {
+      first = first_;
+    }
+    header *last = nullptr;
+    if constexpr (range_has_end<R>::value) {
+      last = range_end_inclusive<R>::value ? upper_bound_node(bounds.end) : lower_bound_node(bounds.end);
+    }
+    const KeyOf key_of{};
+    if (!first) {
+      last = nullptr;
+    } else if (last && comp_(key_of(value_of(last)), key_of(value_of(first)))) {
+      first = last;
+    }
+    return const_range(const_iterator(first, root_), const_iterator(last, root_));
+  }
+
+  template <typename R> auto range(const R &) const && = delete;
+
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(first_, root_); }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(nullptr, root_); }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
@@ -770,6 +843,36 @@ private:
     note_inserted(node, parent, insert_left);
     Balance::after_insert(root_, node);
     ++size_;
+  }
+
+  template <typename Key> [[nodiscard]] header *lower_bound_node(const Key &key) const noexcept {
+    const KeyOf key_of{};
+    header *result = nullptr;
+    header *current = root_;
+    while (current) {
+      if (comp_(key_of(value_of(current)), key)) {
+        current = current->right;
+      } else {
+        result = current;
+        current = current->left;
+      }
+    }
+    return result;
+  }
+
+  template <typename Key> [[nodiscard]] header *upper_bound_node(const Key &key) const noexcept {
+    const KeyOf key_of{};
+    header *result = nullptr;
+    header *current = root_;
+    while (current) {
+      if (comp_(key, key_of(value_of(current)))) {
+        result = current;
+        current = current->left;
+      } else {
+        current = current->right;
+      }
+    }
+    return result;
   }
 
   template <typename Key> [[nodiscard]] header *find_node(const Key &key) const noexcept {

@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+### Fixed
+
+- `span::as_bytes()` and `as_writable_bytes()` no longer claim the result borrows the span object itself; it borrows what the span views, so the result may outlive a temporary span.
+- `duration::operator+` (and so `instant::operator+`) silently wrapped around on overflow, although `instant` documented it as saturating. It now saturates to `duration::max()`.
+- `try_from`'s "implicitly convertible" rule no longer silently narrows an enum or class with `operator int` to a smaller integer, and no longer converts to a view (such as `string` to `string_view`), which could dangle.
+
+### Added
+
+- `hash.hpp`: `Hash`/`Hasher` split (`hash_traits`, `hash_one`, `fnv1a_hasher`, `mix_hasher`, `reloco::hash<T>` functor for the hash containers).
+- `optional::as_deref`, `as_deref_mut` and the same on `expected`: borrow the pointee of a pointer-like value (raw pointer, `unique_ptr`, ...) as a `reference_wrapper`.
+- `error_context.hpp`: `error_chain<Depth>`, `chained_result<T, D>` and `with_context` (Rust `anyhow::Context`): heap-free error notes. `expected<void, E>` also gained the converting `unexpected<G>` constructor that `expected<T, E>` already had.
+- `span::chunk_by`, `vector::retain_mut`/`dedup_by_key`, and iterator `find_map`, `try_collect`, `into_extend` plus free `from_iter<C>(it)`: Rust `slice::chunk_by`, `Vec::retain_mut`/`dedup_by_key`, `Iterator::find_map`, `collect::<Result<..>>()`, `Extend` and `FromIterator`.
+- `from_str.hpp`: `from_str<T>(text)` and `from_str_traits<T>` (Rust `FromStr`) for integers, `bool` and user types.
+- `flag_set.hpp`: `flag_set<E>`, a type-safe set of enum flags with a declared valid-bit mask (Rust `bitflags`).
+- `as_ref.hpp`: `as_span`, `as_mut_span`, `as_bytes`, `as_str` named borrows of lvalue containers (temporaries are rejected).
+- `from.hpp`: `from<To>(x)`, `into<To>(x)` (compile-time-checked lossless conversions, never to a view), `from_traits`, and `default_value<T>()` / `default_traits<T>`.
+- `span::binary_search_by_key`.
+- Uninitialized vectors of trivial data: `try_resize_for_overwrite`, `try_append_for_overwrite` and `try_create_for_overwrite` on `vector`, `sso_vector` and `inline_vector`. Debug builds poison the new elements with 0xA5.
+- `duration`: `max`, `checked_add`, `checked_mul`, `saturating_add/sub/mul` and `abs_diff`. `instant`: `saturating_add`, `saturating_sub` and `abs_diff`; `instant::checked_add` now reports overflow.
+- `optional`: `is_none_or`, `inspect`, `take_if`, `and_`, `or_`, `ok_or_else`, and `transpose` in both directions. `expected`: `and_`, `or_` and `flatten`.
+- `control_flow.hpp`: `control_flow<B, C>` (Rust `ControlFlow`) and `iterator::try_for_each`, which stops at the first break or `result` error.
+- `ordering.hpp`: `min_by`, `max_by`, `min_by_key`, `max_by_key`, `clamp`, `compare_by`, `ordering_to_int` and `ordering_from_int`. See `docs/ordering-and-control-flow.md`.
+- `conversions.hpp`: `try_from`/`try_into` for span/vector to `array`, array/span to vectors, `string_view` to owning strings, integers to and from `non_zero`, `wrapping`, `saturating` and `checked`, `optional<T>` to `T`, and `weak_ptr`/`weak_rc` upgrades. `is_borrowing` marks view types, and `try_from` refuses them as a target. See `docs/convert.md`.
+- GDB and LLDB pretty printers for the `range.hpp` types, `once_cell`, `lazy_cell`, `poll` and `waker`. See `docs/gdb-pretty-printers.md`.
+- `executor.hpp` and `timer_queue.hpp` (C++20): `static_executor<N>` (`try_spawn`, `run_until_idle`, `block_on`) and `timer_queue<N>` with `co_await sleep_until(...)`. See `docs/executor.md`.
+- `task::resume()` now resumes the innermost suspended coroutine, so a task awaiting another task can be driven through the outer task when the inner one waits on an external event.
+- `condvar` accepts a `guarded_mutex::mapped_guard` in `wait`, `wait_while`, `wait_timeout`, `wait_timeout_while`, `notify_one` and `notify_all`; the predicate sees the narrowed value.
+- Range arguments in more APIs: vector `try_erase_range(range)`, new `try_drain<Container>(range)` and `try_splice(range, span)`, string `try_replace_range(range, sv)` and `try_drain(range)`, `span::try_copy_within(range, dest)`. See `docs/range.md`.
+- `oneshot.hpp`: `oneshot_channel<T>()` with `oneshot_sender<T>::send` and `oneshot_receiver<T>::recv`/`try_recv`/`recv_timeout` (a one-value channel; dropping the sender unblocks the receiver with `error::container_empty`).
+- `markers.hpp`: `manually_drop<T>` (Rust `ManuallyDrop`) and `phantom_data<T>` (Rust `PhantomData`). See `docs/markers.md`.
+- `tree_set`/`tree_map`: `lower_bound`, `upper_bound`, `range(bounds)` (Rust `BTreeMap::range`, accepts every `range.hpp` type), `tree_map::range_mut`, `into_keys` and `into_values`. See `docs/tree-containers.md`.
+- `iterator.hpp`: double-ended iteration (`next_back`, `rev`, `nth_back`, `rfold`, `rfind`, trait `is_double_ended_v`; supported by `iter()` over bidirectional ranges, `iota`, `map`, `filter`, `fuse`, `chain`), and new adapters `take_while`, `skip_while`, `map_while`, `filter_map`, `cycle`, plus error-aware `try_fold`, fallible `collect<Container>()` and `unzip`. See `docs/reference.md`.
+- `bit_ops.hpp`: Rust integer bit operations (`count_ones`, `leading_zeros`, `trailing_zeros`, `swap_bytes`, `reverse_bits`, `rotate_left/right`, `next_power_of_two`, `div_ceil`, `ilog2`, `ilog10`, `checked_pow`, `checked_shl/shr`). See `docs/bit-ops.md`.
+- `once_cell.hpp`/`lazy_cell.hpp`: single-threaded `OnceCell`/`LazyCell`. `poll.hpp`/`waker.hpp`/`poll_task.hpp`: `poll<T>`, `waker`, `context`, `is_future_v` and `poll_task` (drives a `task<T>` as a future). `guarded_mutex::into_inner()` and `guard::map()` (`mapped_guard`). `shared_ptr`/`weak_ptr` gain `strong_count`, `weak_count`, `is_unique`, `ptr_eq`, `downgrade`, `weak_ptr::upgrade`. See `docs/once-cell.md`, `docs/poll-waker.md`.
+- `rc`/`weak_rc` Rust `Rc` extras: `strong_count`, `weak_count`, `is_unique`, `try_get_mut`, `try_make_mut` (clone-on-write), `try_unwrap`, `unwrap_or_clone`, `downgrade`, `ptr_eq`, `weak_rc::upgrade`, and `try_allocate_cyclic_rc`/`try_create_cyclic_rc` (Rust `Rc::new_cyclic`). `enable_rc_from_this` no longer counts as a weak reference.
+- `range.hpp`: Rust range types (`range`, `range_inclusive`, `range_from`, `range_to`, `range_to_inclusive`, `range_full`) with `resolve_range`; `span::try_slice(range)` and `vector::try_extend_from_within(range)` (all vector flavours). See `docs/range.md`.
+- `convert.hpp`: Rust `TryFrom`/`TryInto` as `try_from<To>(from)`/`try_into<To>(from)` returning `result<To>`, with a `try_from_traits` customization point; built in for checked integer conversion, infallible implicit conversion and vector to `boxed_slice`. See `docs/convert.md`.
+- `span` sort extras: `sort_by_key`, `sort_by_cached_key` (fallible, uses a caller-selectable allocator), `sort_unstable_by` and `sort_unstable_by_key`. See `docs/span-slice-ops.md`.
+
+### Changed
+
+- `span::sort`/`sort_by` no longer use `std::stable_sort` (which allocates a hidden scratch buffer); they use an allocation-free stable insertion-sort + SymMerge.
+
 ## v0.7.0
 
 ### Added

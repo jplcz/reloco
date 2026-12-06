@@ -45,6 +45,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "detail/pointer_like.hpp"
 #include "detail/sanitizer.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -293,6 +294,22 @@ public:
    * not invoked when empty).
    */
   template <typename F> [[nodiscard]] bool is_some_and(F &&f) const noexcept { return has_value_ && f(value_); }
+
+  /**
+   * @brief Rust `Option::is_none_or` equivalent: `true` if empty, otherwise whether @p f returns `true` for the
+   * value. The mirror of `is_some_and`: use it for "absent, or acceptable" checks.
+   */
+  template <typename F> [[nodiscard]] bool is_none_or(F &&f) const noexcept { return !has_value_ || f(value_); }
+
+  /**
+   * @brief Rust `Option::inspect` equivalent: invokes @p f with the value (if present) without changing `*this`;
+   * for logging or debugging inside a pipeline. Returns nothing, like `expected::inspect`.
+   */
+  template <typename F> void inspect(F &&f) const noexcept {
+    if (has_value_) {
+      f(value_);
+    }
+  }
 
   [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
@@ -569,6 +586,83 @@ public:
   }
 
   /**
+   * @brief Rust `Option::take_if` equivalent: if a value is present and @p pred (given a mutable reference) returns
+   * `true`, moves the value out like `take()`; otherwise leaves `*this` untouched and returns an empty `optional`.
+   */
+  template <typename Pred>
+  [[nodiscard]] optional take_if(Pred &&pred) & noexcept(std::is_nothrow_move_constructible_v<T>) {
+    if (has_value_ && pred(value_)) {
+      return take();
+    }
+    return optional(nullopt);
+  }
+
+  /**
+   * @brief Rust `Option::and` equivalent (renamed, since `and` is a reserved alternative token in C++): returns
+   * @p other if `*this` holds a value, otherwise an empty `optional<U>`. @p other is evaluated eagerly; use
+   * `and_then` to compute it lazily.
+   */
+  template <typename U> [[nodiscard]] optional<U> and_(optional<U> other) const noexcept {
+    if (has_value_) {
+      return other;
+    }
+    return optional<U>(nullopt);
+  }
+
+  /**
+   * @brief Rust `Option::as_deref`: for an `optional` of a pointer-like type (raw pointer, `unique_ptr`,
+   * `value_ptr`, ...), a read-only reference to the pointee. Empty when the optional is empty or the pointer is
+   * null. Borrows from `*this`, so it is lvalue-only.
+   */
+  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0>
+  [[nodiscard]] optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>
+  as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
+    using result_t = optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>;
+    if (has_value_) {
+      if (auto *p = detail::pointer_like<Q>::raw(**this)) {
+        return result_t(std::cref(*p));
+      }
+    }
+    return result_t(nullopt);
+  }
+  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0> void as_deref() const && = delete;
+
+  /** @brief Rust `Option::as_deref_mut`: like `as_deref`, with a writable reference to the pointee. */
+  template <typename Q = T,
+            std::enable_if_t<detail::is_pointer_like_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
+                             int> = 0>
+  [[nodiscard]] optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>
+  as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    using result_t = optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>;
+    if (has_value_) {
+      if (auto *p = detail::pointer_like<Q>::raw(**this)) {
+        return result_t(std::ref(*p));
+      }
+    }
+    return result_t(nullopt);
+  }
+
+  /**
+   * @brief Rust `Option::or` equivalent (renamed, since `or` is a reserved alternative token in C++): returns
+   * `*this` if it holds a value, otherwise @p other. Eager; use `or_else` for a lazy fallback.
+   */
+  [[nodiscard]] optional or_(optional other) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
+    if (has_value_) {
+      return *this;
+    }
+    return other;
+  }
+
+  /** @brief Rust `Option::ok_or_else` equivalent: like `ok_or`, but the error comes from calling @p f lazily. */
+  template <typename F>
+  [[nodiscard]] result<T> ok_or_else(F &&f) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
+    if (has_value_) {
+      return value_;
+    }
+    return unexpected(f());
+  }
+
+  /**
    * @brief Rust `Option::replace` equivalent: moves @p value in, returning
    * whatever `*this` held beforehand (empty or not) as a fresh
    * `optional<T>`.
@@ -800,6 +894,37 @@ template <typename T> [[nodiscard]] auto flatten(optional<optional<T>> &&opt) no
   if (opt.has_value())
     return optional<T>(std::move(opt).value());
   return optional<T>(nullopt);
+}
+
+/**
+ * @brief Rust `Option::transpose` equivalent: turns `optional<expected<T, E>>` into `expected<optional<T>, E>`.
+ * An empty optional becomes a successful empty optional; an error stays an error. Free function for the same
+ * reason as `flatten`.
+ */
+template <typename T, typename E> [[nodiscard]] auto transpose(const optional<expected<T, E>> &opt) noexcept {
+  using Out = expected<optional<T>, E>;
+  if (!opt.has_value()) {
+    return Out(optional<T>(nullopt));
+  }
+  if (opt.value().has_value()) {
+    return Out(optional<T>(opt.value().value()));
+  }
+  return Out(unexpected(opt.value().error()));
+}
+
+/**
+ * @brief Rust `Result::transpose` equivalent: turns `expected<optional<T>, E>` into
+ * `optional<expected<T, E>>`. An error or a present value becomes a present optional; an empty one stays empty.
+ */
+template <typename T, typename E> [[nodiscard]] auto transpose(const expected<optional<T>, E> &res) noexcept {
+  using Out = optional<expected<T, E>>;
+  if (!res.has_value()) {
+    return Out(expected<T, E>(unexpected(res.error())));
+  }
+  if (res.value().has_value()) {
+    return Out(expected<T, E>(res.value().value()));
+  }
+  return Out(nullopt);
 }
 
 } // namespace reloco

@@ -25,6 +25,7 @@
 #include "../fmt.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
+#include "../range.hpp"
 #include "../span.hpp"
 #include "../string_view.hpp"
 #include <algorithm>
@@ -146,6 +147,16 @@ public:
     return self().try_erase(pos + sv.size(), count);
   }
 
+  /// Range flavour of `try_replace_range`: replaces the characters selected by @p r (`range{1, 3}`, `range_from{2}`,
+  /// ...) with @p sv. A bad range fails as in `resolve_range` and leaves the string unchanged.
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<void> try_replace_range(const R &r, view_type sv) & noexcept {
+    auto resolved = resolve_range(r, self().size());
+    if (!resolved)
+      return unexpected(resolved.error());
+    return try_replace_range(resolved->start, resolved->end - resolved->start, sv);
+  }
+
   /// Replaces every non-overlapping occurrence of @p from with @p to. @p from / @p to must not alias this string.
   [[nodiscard]] result<void> try_replace_all(view_type from, view_type to) & noexcept {
     return try_replacen(from, to, npos);
@@ -206,6 +217,15 @@ public:
     if (write != self().size())
       return self().try_resize(write);
     return {};
+  }
+
+  /// Range flavour of `try_drain`: removes the characters selected by @p r and returns them as a new string.
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<Derived> try_drain(const R &r) & noexcept {
+    auto resolved = resolve_range(r, self().size());
+    if (!resolved)
+      return unexpected(resolved.error());
+    return try_drain(resolved->start, resolved->end - resolved->start);
   }
 
   /// Splits off `[pos, size())` into a new string of the same type; this string is truncated to @p pos.

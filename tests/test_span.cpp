@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -245,6 +246,52 @@ TEST(SpanTest, SortUnstable) {
   EXPECT_TRUE(std::is_sorted(view.begin(), view.end()));
 }
 
+TEST(SpanTest, SortIsStableAndMatchesStdForLargeInputs) {
+  struct item {
+    int key;
+    int seq;
+  };
+  std::vector<item> items;
+  unsigned state = 12345;
+  for (int i = 0; i < 1000; ++i) {
+    state = state * 1664525u + 1013904223u;
+    items.push_back({static_cast<int>((state >> 16) % 37), i});
+  }
+  reloco::span<item> view(items.data(), items.size());
+  view.sort_by([](const item &a, const item &b) { return a.key < b.key; });
+  for (std::size_t i = 1; i < items.size(); ++i) {
+    ASSERT_LE(items[i - 1].key, items[i].key);
+    if (items[i - 1].key == items[i].key) {
+      ASSERT_LT(items[i - 1].seq, items[i].seq);
+    }
+  }
+}
+
+TEST(SpanTest, SortByKeyAndCachedKey) {
+  int a[] = {-5, 3, -1, 4, 2, -3};
+  int b[] = {-5, 3, -1, 4, 2, -3};
+  reloco::span<int>(a).sort_by_key([](int v) { return v < 0 ? -v : v; });
+  int calls = 0;
+  ASSERT_TRUE(reloco::span<int>(b).sort_by_cached_key([&calls](int v) {
+    ++calls;
+    return v < 0 ? -v : v;
+  }));
+  EXPECT_EQ(calls, 6);
+  reloco::span<int> sa(a);
+  reloco::span<int> sb(b);
+  const std::vector<int> expected = {-1, 2, 3, -3, 4, -5};
+  EXPECT_TRUE(std::equal(sa.begin(), sa.end(), expected.begin()));
+  EXPECT_TRUE(std::equal(sb.begin(), sb.end(), expected.begin()));
+}
+
+TEST(SpanTest, SortUnstableByAndByKey) {
+  int a[] = {5, 3, 1, 4, 2};
+  reloco::span<int>(a).sort_unstable_by([](int x, int y) { return x > y; });
+  EXPECT_EQ(a[0], 5);
+  reloco::span<int>(a).sort_unstable_by_key([](int x) { return x; });
+  EXPECT_TRUE(std::is_sorted(std::begin(a), std::end(a)));
+}
+
 TEST(SpanTest, BinarySearch) {
   int values[] = {1, 2, 3, 4, 5};
   reloco::span<int> view(values);
@@ -267,6 +314,22 @@ TEST(SpanTest, BinarySearchBy) {
   EXPECT_FALSE(view.binary_search_by(42, [](int a, int b) { return a > b; }).has_value());
 }
 
+TEST(SpanTest, BinarySearchByKey) {
+  struct item {
+    int id;
+    int weight;
+  };
+  item items[] = {{1, 10}, {2, 20}, {3, 30}};
+  reloco::span<item> view(items);
+
+  const auto found = view.binary_search_by_key(20, [](const item &i) { return i.weight; });
+  ASSERT_TRUE(found.has_value());
+  EXPECT_EQ(*found, 1u);
+  EXPECT_FALSE(view.binary_search_by_key(25, [](const item &i) { return i.weight; }).has_value());
+  EXPECT_FALSE(view.binary_search_by_key(99, [](const item &i) { return i.weight; }).has_value());
+  EXPECT_FALSE(reloco::span<item>().binary_search_by_key(1, [](const item &i) { return i.id; }).has_value());
+}
+
 #if RELOCO_HAS_STD_SPAN
 TEST(SpanTest, StdSpanInteroperability) {
   char data[] = "interop_test";
@@ -284,3 +347,33 @@ TEST(SpanTest, StdSpanInteroperability) {
   static_assert(!std::is_convertible_v<reloco::span<char> &&, std::span<char>>);
 }
 #endif
+
+TEST(SpanTest, ChunkByGroupsRuns) {
+  reloco::array<int, 7> data{1, 1, 2, 3, 3, 3, 4};
+  reloco::span<const int> s(data);
+  auto runs = s.chunk_by([](int a, int b) { return a == b; });
+  std::size_t count = 0;
+  std::size_t total = 0;
+  std::size_t longest = 0;
+  for (auto run : runs) {
+    ++count;
+    total += run.size();
+    longest = std::max(longest, run.size());
+  }
+  EXPECT_EQ(count, 4u);
+  EXPECT_EQ(total, 7u);
+  EXPECT_EQ(longest, 3u);
+
+  reloco::array<int, 5> asc{1, 2, 4, 3, 5};
+  std::size_t ascending_runs = 0;
+  reloco::span<const int> asc_span(asc);
+  auto asc_runs = asc_span.chunk_by([](int a, int b) { return a < b; });
+  for (auto run : asc_runs) {
+    (void)run;
+    ++ascending_runs;
+  }
+  EXPECT_EQ(ascending_runs, 2u);
+
+  reloco::span<const int> empty;
+  EXPECT_TRUE(empty.chunk_by([](int, int) { return true; }).empty());
+}

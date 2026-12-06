@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 #include <reloco/coroutine.hpp>
+#include <reloco/executor.hpp>
+#include <reloco/poll_task.hpp>
+#include <reloco/timer_queue.hpp>
 
 #include <cstddef>
 
@@ -229,6 +232,160 @@ TEST_F(CoroutineTest, MoveTransfersOwnership) {
   auto b = std::move(a);
   b.resume();
   EXPECT_EQ(b.take().value_or(0), 42);
+}
+
+// Leaf awaiter that publishes the scheduler's waker when it suspends.
+struct wake_awaiter {
+  reloco::waker_slot *slot;
+  reloco::waker *saved;
+  bool ready;
+
+  bool await_ready() const noexcept { return ready; }
+  void await_suspend(std::coroutine_handle<>) noexcept { *saved = slot->current; }
+  void await_resume() const noexcept {}
+};
+
+task<int> wait_on(wake_awaiter aw) {
+  co_await aw;
+  co_return 5;
+}
+
+TEST_F(CoroutineTest, PollTaskPendingThenReadyUsingWaker) {
+  int woken = 0;
+  reloco::waker outer([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
+  reloco::context cx(outer);
+  reloco::waker_slot slot;
+  reloco::waker saved;
+  reloco::poll_task<int> pt(wait_on(wake_awaiter{&slot, &saved, false}), &slot);
+
+  EXPECT_TRUE(pt.poll(cx).is_pending());
+  EXPECT_TRUE(saved.will_wake(outer));
+  saved.wake();
+  EXPECT_EQ(woken, 1);
+}
+
+TEST_F(CoroutineTest, PollTaskReadyImmediately) {
+  reloco::waker w;
+  reloco::context cx(w);
+  reloco::poll_task<int> pt(answer());
+  auto p = pt.poll(cx);
+  ASSERT_TRUE(p.is_ready());
+  EXPECT_EQ(p.value().value(), 42);
+}
+
+// ---- static_executor / timer_queue ----
+
+// Suspends until woken from outside; the waker is saved so the test can fire it.
+struct park_awaiter {
+  reloco::waker *saved;
+  reloco::waker current;
+  bool await_ready() const noexcept { return false; }
+  void await_suspend(std::coroutine_handle<>) noexcept { *saved = current; }
+  void await_resume() const noexcept {}
+};
+
+task<void> park_then_count(reloco::static_executor<4> *ex, reloco::waker *saved, int *steps) {
+  ++*steps;
+  co_await park_awaiter{saved, ex->current_waker()};
+  ++*steps;
+}
+
+TEST_F(CoroutineTest, ExecutorRunsTaskAndResumesAfterWake) {
+  reloco::static_executor<4> ex;
+  reloco::waker saved;
+  int steps = 0;
+  ASSERT_TRUE(ex.try_spawn(park_then_count(&ex, &saved, &steps)).has_value());
+  EXPECT_EQ(ex.active(), 1u);
+
+  EXPECT_EQ(ex.run_until_idle(), 1u);
+  EXPECT_EQ(steps, 1);
+  EXPECT_EQ(ex.run_until_idle(), 0u); // nothing woke it
+
+  saved.wake();
+  EXPECT_EQ(ex.run_until_idle(), 1u);
+  EXPECT_EQ(steps, 2);
+  EXPECT_EQ(ex.active(), 0u);
+}
+
+TEST_F(CoroutineTest, ExecutorRejectsSpawnWhenFull) {
+  reloco::static_executor<1> ex;
+  int steps = 0;
+  auto first = ex.try_spawn([](int *n) -> task<void> {
+    ++*n;
+    co_return;
+  }(&steps));
+  ASSERT_TRUE(first.has_value());
+  auto second = ex.try_spawn([](int *n) -> task<void> {
+    ++*n;
+    co_return;
+  }(&steps));
+  ASSERT_FALSE(second.has_value());
+  EXPECT_EQ(second.error(), error::capacity_exceeded);
+  ex.run_until_idle();
+  EXPECT_EQ(steps, 1);
+  EXPECT_TRUE(ex.try_spawn([]() -> task<void> { co_return; }()).has_value()); // slot reused after completion
+}
+
+TEST_F(CoroutineTest, TimerQueueWakesDueSleepersOnly) {
+  reloco::timer_queue<2> timers;
+  int woken = 0;
+  const reloco::waker w([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
+  ASSERT_TRUE(timers.try_register(10, w).has_value());
+  ASSERT_TRUE(timers.try_register(20, w).has_value());
+  EXPECT_EQ(timers.try_register(30, w).error(), error::capacity_exceeded);
+  EXPECT_EQ(*timers.next_deadline(), 10u);
+
+  EXPECT_EQ(timers.advance_to(9), 0u);
+  EXPECT_EQ(timers.advance_to(10), 1u);
+  EXPECT_EQ(woken, 1);
+  EXPECT_EQ(*timers.next_deadline(), 20u);
+  EXPECT_EQ(timers.advance_to(5), 0u); // the clock never goes backwards
+  EXPECT_EQ(timers.now(), 10u);
+  EXPECT_EQ(timers.advance_to(25), 1u);
+  EXPECT_FALSE(timers.next_deadline().has_value());
+}
+
+task<void> sleeper(reloco::static_executor<4> *ex, reloco::timer_queue<4> *timers, std::uint64_t deadline, int *done) {
+  auto r = co_await reloco::sleep_until(*timers, ex->current_waker(), deadline);
+  if (r.has_value()) {
+    ++*done;
+  }
+}
+
+TEST_F(CoroutineTest, SleepUntilResumesWhenClockReachesDeadline) {
+  reloco::static_executor<4> ex;
+  reloco::timer_queue<4> timers;
+  int done = 0;
+  ASSERT_TRUE(ex.try_spawn(sleeper(&ex, &timers, 100, &done)).has_value());
+  ex.run_until_idle();
+  EXPECT_EQ(done, 0);
+  EXPECT_EQ(timers.size(), 1u);
+
+  timers.advance_to(99);
+  ex.run_until_idle();
+  EXPECT_EQ(done, 0);
+  timers.advance_to(100);
+  ex.run_until_idle();
+  EXPECT_EQ(done, 1);
+  EXPECT_EQ(ex.active(), 0u);
+}
+
+task<int> sleep_then_answer(reloco::static_executor<4> *ex, reloco::timer_queue<4> *timers) {
+  (void)co_await reloco::sleep_until(*timers, ex->current_waker(), 5);
+  co_return 42;
+}
+
+TEST_F(CoroutineTest, BlockOnDrivesTimersThroughIdleCallback) {
+  reloco::static_executor<4> ex;
+  reloco::timer_queue<4> timers;
+  int idles = 0;
+  auto r = ex.block_on(sleep_then_answer(&ex, &timers), [&] {
+    ++idles;
+    timers.advance_to(timers.now() + 2); // the "hardware timer" ticks while the executor is idle
+  });
+  ASSERT_TRUE(r.has_value()) << static_cast<int>(r.error());
+  EXPECT_EQ(*r, 42);
+  EXPECT_GE(idles, 3);
 }
 
 } // namespace

@@ -499,3 +499,36 @@ TEST(SharedPtrTest, WithDeleterReportsAllocationAndConstructionFailure) {
   EXPECT_EQ(bad.error(), reloco::error::invalid_argument);
   EXPECT_EQ(calls, 0);
 }
+
+TEST(SharedPtrExtrasTest, CountsDowngradeAndPtrEq) {
+  auto a = reloco::try_create_shared<widget>(1).value();
+  EXPECT_EQ(a.strong_count(), 1u);
+  EXPECT_EQ(a.weak_count(), 0u);
+  EXPECT_TRUE(a.is_unique());
+
+  auto w = reloco::downgrade(a);
+  auto b = a;
+  EXPECT_EQ(a.strong_count(), 2u);
+  EXPECT_EQ(a.weak_count(), 1u);
+  EXPECT_EQ(w.weak_count(), 1u);
+  EXPECT_EQ(w.strong_count(), 2u);
+  EXPECT_FALSE(a.is_unique());
+  EXPECT_TRUE(reloco::ptr_eq(a, b));
+  EXPECT_TRUE(w.ptr_eq(reloco::downgrade(b)));
+  EXPECT_TRUE(w.upgrade().has_value());
+
+  auto other = reloco::try_create_shared<widget>(1).value();
+  EXPECT_FALSE(reloco::ptr_eq(a, other));
+
+  a.reset();
+  b.reset();
+  EXPECT_TRUE(w.expired());
+  EXPECT_EQ(w.weak_count(), 0u);
+  EXPECT_EQ(w.upgrade().error(), reloco::error::pointer_expired);
+}
+
+TEST(SharedPtrExtrasTest, SharedFromThisObserverIsNotCounted) {
+  auto r = reloco::try_create_shared<self_aware_widget>(3).value();
+  EXPECT_EQ(r.weak_count(), 0u);
+  EXPECT_TRUE(r.is_unique());
+}

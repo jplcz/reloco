@@ -90,6 +90,8 @@ namespace detail {
 struct RELOCO_EXPORT sp_control_block {
   std::atomic<std::size_t> shared_count_{1};
   std::atomic<std::size_t> weak_count_{1};
+  /** Weak references owned by the object itself (`enable_shared_from_this`), excluded from `weak_count()`. */
+  std::size_t hidden_weak_{0};
 
   sp_control_block() noexcept = default;
   virtual ~sp_control_block() = default;
@@ -105,6 +107,15 @@ struct RELOCO_EXPORT sp_control_block {
       destroy_object();
       release_weak();
     }
+  }
+
+  /** Number of user-visible weak references: 0 once the object is gone. */
+  std::size_t user_weak_count() const noexcept {
+    if (shared_count_.load(std::memory_order_acquire) == 0)
+      return 0;
+    const auto total = weak_count_.load(std::memory_order_acquire);
+    const auto owned = 1 + hidden_weak_;
+    return total > owned ? total - owned : 0;
   }
 
   void release_weak() noexcept {
@@ -339,6 +350,19 @@ public:
     return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
   }
 
+  /** @brief Rust-style alias of `use_count()`. */
+  [[nodiscard]] std::size_t strong_count() const noexcept { return use_count(); }
+
+  /** @brief Number of `weak_ptr`s observing this object (the hidden one held by
+   * `enable_shared_from_this` is not counted). */
+  [[nodiscard]] std::size_t weak_count() const noexcept { return block_ != nullptr ? block_->user_weak_count() : 0; }
+
+  /** @brief `true` if this is the only owner and nobody observes it weakly. */
+  [[nodiscard]] bool is_unique() const noexcept { return use_count() == 1 && weak_count() == 0; }
+
+  /** @brief `true` if both point at the same allocation (Rust `Rc::ptr_eq`). */
+  [[nodiscard]] bool ptr_eq(const shared_ptr &other) const noexcept { return block_ == other.block_; }
+
   /** @brief Releases ownership, destroying the object if this was the last
    * owner, and resets this pointer to the null state. */
   void reset() noexcept {
@@ -522,6 +546,16 @@ public:
     return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
   }
 
+  [[nodiscard]] std::size_t strong_count() const noexcept { return use_count(); }
+
+  /** @brief Number of other `weak_ptr`s observing the same object. */
+  [[nodiscard]] std::size_t weak_count() const noexcept { return block_ != nullptr ? block_->user_weak_count() : 0; }
+
+  /** @brief Rust-style alias of `lock()`. */
+  [[nodiscard]] result<shared_ptr<T>> upgrade() const noexcept { return lock(); }
+
+  [[nodiscard]] bool ptr_eq(const weak_ptr &other) const noexcept { return block_ == other.block_; }
+
   void reset() noexcept {
     if (block_ != nullptr) {
       block_->release_weak();
@@ -635,6 +669,7 @@ template <typename T, typename... Args>
     raw_ptr->weak_this_.ptr_ = raw_ptr;
     raw_ptr->weak_this_.block_ = cb;
     cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    cb->hidden_weak_ = 1;
   }
 
   return shared_ptr<T>(cb, raw_ptr);
@@ -675,6 +710,7 @@ template <typename T, typename D>
     ptr->weak_this_.ptr_ = ptr;
     ptr->weak_this_.block_ = cb;
     cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    cb->hidden_weak_ = 1;
   }
   return shared_ptr<T>(cb, ptr);
 }
@@ -720,6 +756,7 @@ template <typename T, typename D, typename... Args>
     raw_ptr->weak_this_.ptr_ = raw_ptr;
     raw_ptr->weak_this_.block_ = cb;
     cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    cb->hidden_weak_ = 1;
   }
   return shared_ptr<T>(cb, raw_ptr);
 }
@@ -751,6 +788,7 @@ template <typename T, typename... Args>
     raw_ptr->weak_this_.ptr_ = raw_ptr;
     raw_ptr->weak_this_.block_ = cb;
     cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    cb->hidden_weak_ = 1;
   }
 
   return shared_ptr<T>(cb, raw_ptr);
@@ -823,6 +861,14 @@ template <typename T> struct is_send<weak_ptr<T>> : std::bool_constant<is_send_v
 
 /** @brief Same rationale/bound as `is_sync<shared_ptr<T>>`. */
 template <typename T> struct is_sync<weak_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+
+/** @brief Creates a `weak_ptr` observing `p` (Rust `Rc::downgrade`). */
+template <typename T> [[nodiscard]] weak_ptr<T> downgrade(const shared_ptr<T> &p) noexcept { return weak_ptr<T>(p); }
+
+/** @brief `true` if both `shared_ptr`s share one allocation (Rust `Rc::ptr_eq`). */
+template <typename T> [[nodiscard]] bool ptr_eq(const shared_ptr<T> &a, const shared_ptr<T> &b) noexcept {
+  return a.ptr_eq(b);
+}
 
 } // namespace reloco
 

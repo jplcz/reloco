@@ -7,15 +7,19 @@
 /** @file span.hpp
  * @brief Hardened C++17-compatible non-owning contiguous view. */
 
+#include "allocator.hpp"
 #include "byte_like.hpp"
 #include "contiguous_iterator.hpp"
+#include "default_allocator.hpp"
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "detail/stable_sort.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "iterator.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
+#include "range.hpp"
 #include "relocatable_std.hpp"
 #include "rvalue_safety.hpp"
 #include <algorithm>
@@ -217,6 +221,83 @@ private:
   T *m_ptr;
   std::size_t m_count;
   std::size_t m_window_size;
+};
+
+/**
+ * @brief Rust `slice::chunk_by` equivalent: a lazy forward range of `span<T>` runs. A run is extended while
+ * `same(previous, next)` holds for each pair of neighbours; the first pair where it is false starts a new run.
+ * Never allocates. The predicate is stored in the range, so keep the range alive while iterating.
+ */
+template <typename T, typename Pred> class RELOCO_POINTER span_chunk_by {
+public:
+  class RELOCO_POINTER iterator {
+  public:
+    using value_type = span<T>;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::forward_iterator_tag;
+
+    constexpr iterator(T *ptr, std::size_t remaining, const Pred *same) noexcept
+        : m_ptr(ptr), m_remaining(remaining), m_same(same), m_run(run_length()) {}
+
+    RELOCO_CHECKED [[nodiscard]] constexpr span<T> operator*() const noexcept RELOCO_LIFETIMEBOUND {
+      return span<T>(m_ptr, m_run);
+    }
+
+    constexpr iterator &operator++() & noexcept {
+      m_ptr += m_run;
+      m_remaining -= m_run;
+      m_run = run_length();
+      return *this;
+    }
+
+    constexpr iterator operator++(int) noexcept {
+      iterator tmp = *this;
+      ++(*this);
+      return tmp;
+    }
+
+    [[nodiscard]] constexpr bool operator==(const iterator &other) const noexcept {
+      return m_remaining == other.m_remaining;
+    }
+
+    [[nodiscard]] constexpr bool operator!=(const iterator &other) const noexcept { return !(*this == other); }
+
+  private:
+    constexpr std::size_t run_length() const noexcept {
+      if (m_remaining == 0) {
+        return 0;
+      }
+      std::size_t n = 1;
+      while (n < m_remaining && (*m_same)(m_ptr[n - 1], m_ptr[n])) {
+        ++n;
+      }
+      return n;
+    }
+
+    T *m_ptr;
+    std::size_t m_remaining;
+    const Pred *m_same;
+    std::size_t m_run;
+  };
+
+  RELOCO_BLOCK_RVALUE_ACCESS(T);
+
+  constexpr span_chunk_by(T *ptr, std::size_t size, Pred same) noexcept
+      : m_ptr(ptr), m_size(size), m_same(std::move(same)) {}
+
+  [[nodiscard]] constexpr iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
+    return iterator(m_ptr, m_size, &m_same);
+  }
+  [[nodiscard]] constexpr iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
+    return iterator(m_ptr + m_size, 0, &m_same);
+  }
+
+  [[nodiscard]] constexpr bool empty() const noexcept { return m_size == 0; }
+
+private:
+  T *m_ptr;
+  std::size_t m_size;
+  Pred m_same;
 };
 
 /**
@@ -535,6 +616,21 @@ public:
   }
 
   /**
+   * @brief Rust `slice.get(range)` equivalent: a checked sub-view selected by any range type
+   * (`range{1, 3}`, `range_inclusive{1, 2}`, `range_from{2}`, `range_to{3}`, `range_full{}`).
+   *
+   * Returns `error::out_of_bounds` if the range reaches past `size()` and
+   * `error::invalid_argument` if it is inverted, instead of asserting like `subspan`.
+   */
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<span<T>> try_slice(const R &r) const & noexcept {
+    auto resolved = resolve_range(r, m_size);
+    if (!resolved)
+      return unexpected(resolved.error());
+    return span<T>(pointer_at(resolved.value().start), resolved.value().end - resolved.value().start);
+  }
+
+  /**
    * @brief Returns a subspan with a statically specified compile-time count.
    * @tparam Count Exact number of elements requested.
    * @param offset Zero-based index at which the subspan begins.
@@ -614,6 +710,15 @@ public:
   }
 
   /**
+   * @brief Rust `slice::chunk_by` equivalent: a lazy range of maximal runs of consecutive elements for which
+   * `same(previous, next)` holds, e.g. `chunk_by([](int a, int b) { return a == b; })` groups equal neighbours.
+   */
+  template <typename Pred>
+  [[nodiscard]] constexpr span_chunk_by<T, Pred> chunk_by(Pred same) const & noexcept RELOCO_LIFETIMEBOUND {
+    return span_chunk_by<T, Pred>(m_ptr, m_size, std::move(same));
+  }
+
+  /**
    * @brief Rust `slice::windows` equivalent: a lazy range of overlapping
    * `span<T>` sub-views of exactly @p window_size elements each, sliding
    * forward by one element. Empty if @p window_size is `0` or exceeds
@@ -639,16 +744,66 @@ public:
   /**
    * @brief Rust `slice::sort` equivalent: sorts the elements in place
    * using `operator<`, preserving the relative order of equal elements
-   * (a stable sort, matching Rust's default `sort`).
+   * (a stable sort, matching Rust's default `sort`). Never allocates.
    */
-  void sort() const & noexcept { std::stable_sort(begin(), end()); }
+  void sort() const & noexcept { detail::stable_sort_no_alloc(begin(), end(), std::less<>{}); }
 
   /**
    * @brief Rust `slice::sort_by` equivalent: sorts the elements in place
    * using the strict-weak-order predicate @p comp, preserving the
-   * relative order of equivalent elements.
+   * relative order of equivalent elements. Never allocates.
    */
-  template <typename Compare> void sort_by(Compare comp) const & noexcept { std::stable_sort(begin(), end(), comp); }
+  template <typename Compare> void sort_by(Compare comp) const & noexcept {
+    detail::stable_sort_no_alloc(begin(), end(), comp);
+  }
+
+  /**
+   * @brief Rust `slice::sort_by_key` equivalent: stable sort by the key
+   * `key(element)`, which is called O(n log n) times; use
+   * `sort_by_cached_key` when computing the key is expensive.
+   */
+  template <typename KeyFn> void sort_by_key(KeyFn key) const & noexcept {
+    detail::stable_sort_no_alloc(begin(), end(), [&key](const T &a, const T &b) { return key(a) < key(b); });
+  }
+
+  /**
+   * @brief Rust `slice::sort_by_cached_key` equivalent: stable sort by
+   * `key(element)`, computing each key exactly once.
+   *
+   * Needs a scratch buffer of `size()` (key, index) pairs, so it is
+   * fallible: returns `error::allocation_failed` (leaving the span unchanged)
+   * if @p alloc cannot provide it.
+   */
+  template <typename KeyFn>
+  [[nodiscard]] result<void> sort_by_cached_key(KeyFn key, allocator_ref alloc = default_allocator()) const & noexcept {
+    using key_t = std::decay_t<std::invoke_result_t<KeyFn &, const T &>>;
+    using entry_t = std::pair<key_t, std::size_t>;
+    if (m_size < 2)
+      return {};
+    if (m_size > static_cast<std::size_t>(-1) / sizeof(entry_t))
+      return unexpected(error::allocation_failed);
+    const std::size_t bytes = m_size * sizeof(entry_t);
+    auto block = alloc.allocate(bytes, alignof(entry_t));
+    if (!block)
+      return unexpected(block.error());
+    auto *entries = static_cast<entry_t *>(block.value().ptr);
+    for (std::size_t i = 0; i < m_size; ++i)
+      new (&entries[i]) entry_t(key(m_ptr[i]), i);
+    detail::stable_sort_no_alloc(entries, entries + m_size,
+                                 [](const entry_t &a, const entry_t &b) { return a.first < b.first; });
+    // Apply the permutation in place; `index < i` means that slot was already swapped away.
+    for (std::size_t i = 0; i < m_size; ++i) {
+      std::size_t index = entries[i].second;
+      while (index < i)
+        index = entries[index].second;
+      entries[i].second = index;
+      std::swap(m_ptr[i], m_ptr[index]);
+    }
+    for (std::size_t i = 0; i < m_size; ++i)
+      entries[i].~entry_t();
+    alloc.deallocate(block.value().ptr, bytes);
+    return {};
+  }
 
   /**
    * @brief Rust `slice::sort_unstable` equivalent: sorts the elements in
@@ -656,6 +811,14 @@ public:
    * elements, which may be faster than `sort()`.
    */
   void sort_unstable() const & noexcept { std::sort(begin(), end()); }
+
+  /** @brief Rust `slice::sort_unstable_by` equivalent. */
+  template <typename Compare> void sort_unstable_by(Compare comp) const & noexcept { std::sort(begin(), end(), comp); }
+
+  /** @brief Rust `slice::sort_unstable_by_key` equivalent. */
+  template <typename KeyFn> void sort_unstable_by_key(KeyFn key) const & noexcept {
+    std::sort(begin(), end(), [&key](const T &a, const T &b) { return key(a) < key(b); });
+  }
 
   /**
    * @brief Rust `slice::binary_search` equivalent: assumes the span is
@@ -688,6 +851,28 @@ public:
     }
     if (lo < m_size && !less(value, m_ptr[lo]) && !less(m_ptr[lo], value))
       return optional<std::size_t>(lo);
+    return optional<std::size_t>(nullopt);
+  }
+
+  /**
+   * @brief Rust `slice::binary_search_by_key` equivalent: assumes the span is sorted by `key(element)` (ascending,
+   * by `operator<`) and returns the index of an element whose key equals @p wanted, or an empty `optional`.
+   */
+  template <typename Key, typename KeyFn>
+  [[nodiscard]] optional<std::size_t> binary_search_by_key(const Key &wanted, KeyFn key) const noexcept {
+    std::size_t lo = 0;
+    std::size_t hi = m_size;
+    while (lo < hi) {
+      const std::size_t mid = lo + (hi - lo) / 2;
+      if (key(m_ptr[mid]) < wanted) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    if (lo < m_size && !(wanted < key(m_ptr[lo]))) {
+      return optional<std::size_t>(lo);
+    }
     return optional<std::size_t>(nullopt);
   }
 
@@ -842,7 +1027,7 @@ public:
   /**
    * @brief Returns a read-only byte view of the represented range.
    */
-  [[nodiscard]] span<const std::byte> as_bytes() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] span<const std::byte> as_bytes() const & noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct): byte view of the elements, within the span bounds.
     return span<const std::byte>(reinterpret_cast<const std::byte *>(m_ptr), size_bytes());
   }
@@ -891,7 +1076,7 @@ public:
   }
 
   /// Writable `std::byte` view (requires non-const `T`).
-  [[nodiscard]] span<std::byte> as_writable_bytes() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] span<std::byte> as_writable_bytes() const & noexcept {
     static_assert(!std::is_const_v<T>, "as_writable_bytes requires a non-const span");
     return cast_to<std::byte>();
   }
@@ -1409,6 +1594,18 @@ public:
       return unexpected(error::out_of_bounds);
     copy_within(offset, count, dest);
     return {};
+  }
+
+  /**
+   * @brief Range flavour of `try_copy_within`: copies the elements selected by @p src to start at @p dest (the ranges
+   * may overlap). A bad range fails as in `resolve_range`; a destination that does not fit is `error::out_of_bounds`.
+   */
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<void> try_copy_within(const R &src, std::size_t dest) const & noexcept {
+    auto resolved = resolve_range(src, m_size);
+    if (!resolved)
+      return unexpected(resolved.error());
+    return try_copy_within(resolved->start, resolved->end - resolved->start, dest);
   }
 
   /** @brief Reorders so that elements satisfying @p pred come first; returns how many do. Not stable. */

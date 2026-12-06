@@ -123,3 +123,37 @@ TEST(GuardedMutexTest, WorksWithRecursiveMutexBackend) {
   *g = 6;
   EXPECT_EQ(*g, 6);
 }
+
+namespace {
+struct pair_of_ints {
+  int a;
+  int b;
+};
+} // namespace
+
+TEST(GuardedMutexExtrasTest, IntoInnerReturnsTheValue) {
+  reloco::guarded_mutex<std::string> m(std::string("owned"));
+  EXPECT_EQ(std::move(m).into_inner(), "owned");
+}
+
+TEST(GuardedMutexExtrasTest, MappedGuardProjectsAndKeepsTheLockHeld) {
+  reloco::guarded_mutex<pair_of_ints> m(pair_of_ints{1, 2});
+  {
+    auto part = m.lock().map([](pair_of_ints &p) -> int & { return p.b; });
+    EXPECT_EQ(*part, 2);
+    *part = 7;
+    EXPECT_FALSE(m.try_lock());
+  }
+  auto g = m.try_lock();
+  ASSERT_TRUE(g);
+  EXPECT_EQ((*g)->b, 7);
+  EXPECT_EQ((*g)->a, 1);
+}
+
+TEST(GuardedMutexExtrasTest, MappedGuardMovesWithoutDoubleUnlock) {
+  reloco::guarded_mutex<pair_of_ints> m(pair_of_ints{1, 2});
+  auto part = m.lock().map([](pair_of_ints &p) -> int & { return p.a; });
+  auto moved = std::move(part);
+  EXPECT_EQ(*moved, 1);
+  EXPECT_FALSE(m.try_lock());
+}

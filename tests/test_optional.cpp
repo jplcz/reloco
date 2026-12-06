@@ -458,3 +458,31 @@ static_assert(!std::is_move_assignable_v<optional<pinned_value>>);
 static_assert(std::is_copy_constructible_v<optional<int>>);
 static_assert(std::is_move_constructible_v<optional<std::unique_ptr<int>>>);
 static_assert(!std::is_copy_constructible_v<optional<std::unique_ptr<int>>>);
+
+namespace {
+template <typename O, typename = void> struct detail_deref_rvalue_ok : std::false_type {};
+template <typename O>
+struct detail_deref_rvalue_ok<O, std::void_t<decltype(std::declval<O>().as_deref().has_value())>> : std::true_type {};
+} // namespace
+
+TEST(OptionalDerefTest, BorrowsThePointee) {
+  auto owner = std::make_unique<int>(5);
+  optional<std::unique_ptr<int>> held(std::move(owner));
+  auto ro = held.as_deref();
+  ASSERT_TRUE(ro.has_value());
+  EXPECT_EQ(ro->get(), 5);
+  auto rw = held.as_deref_mut();
+  ASSERT_TRUE(rw.has_value());
+  rw->get() = 9;
+  EXPECT_EQ(**held, 9);
+
+  optional<std::unique_ptr<int>> empty;
+  EXPECT_FALSE(empty.as_deref().has_value());
+  optional<std::unique_ptr<int>> null_inside{std::unique_ptr<int>()};
+  EXPECT_FALSE(null_inside.as_deref().has_value());
+
+  int local = 3;
+  optional<int *> raw(&local);
+  EXPECT_EQ(raw.as_deref()->get(), 3);
+  static_assert(!detail_deref_rvalue_ok<optional<std::unique_ptr<int>>>::value);
+}

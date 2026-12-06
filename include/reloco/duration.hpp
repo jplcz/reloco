@@ -52,6 +52,7 @@
 #include "error.hpp"
 
 #include <cstdint>
+#include <limits>
 
 #if RELOCO_HAS_INCLUDE(<time.h>)
 #include <time.h>
@@ -81,6 +82,11 @@ public:
   static constexpr std::uint64_t nanos_per_sec = 1'000'000'000ULL;
 
   constexpr duration() noexcept = default;
+
+  /** @brief The longest representable duration (Rust `Duration::MAX`): saturating operations clamp to it. */
+  [[nodiscard]] static constexpr duration max() noexcept {
+    return duration((std::numeric_limits<std::uint64_t>::max)(), static_cast<std::uint32_t>(nanos_per_sec - 1U));
+  }
 
   [[nodiscard]] static constexpr duration from_secs(std::uint64_t secs) noexcept { return duration(secs, 0); }
 
@@ -146,14 +152,22 @@ public:
     return !(lhs < rhs);
   }
 
-  [[nodiscard]] friend constexpr duration operator+(const duration &lhs, const duration &rhs) noexcept {
-    std::uint64_t secs = lhs.secs_ + rhs.secs_;
-    std::uint32_t nanos = lhs.nanos_ + rhs.nanos_;
-    if (nanos >= static_cast<std::uint32_t>(nanos_per_sec)) {
-      nanos -= static_cast<std::uint32_t>(nanos_per_sec);
-      ++secs;
+  /**
+   * @brief Adds @p rhs, matching Rust's `Duration::checked_add`.
+   * @return The sum, or `error::integer_overflow` if it exceeds `max()`.
+   */
+  [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_add(const duration &rhs) const noexcept {
+    duration out;
+    if (!try_add(rhs, out)) {
+      return unexpected(error::integer_overflow);
     }
-    return duration(secs, nanos);
+    return out;
+  }
+
+  /** @brief Rust `Duration::saturating_add`: the sum, clamped to `max()` instead of overflowing. */
+  [[nodiscard]] constexpr duration saturating_add(const duration &rhs) const noexcept {
+    duration out;
+    return try_add(rhs, out) ? out : max();
   }
 
   /**
@@ -164,18 +178,49 @@ public:
    * own rationale for the same shape.
    * @return The difference, or `error::integer_overflow` if `rhs > *this`.
    */
-  [[nodiscard]] result<duration> checked_sub(const duration &rhs) const noexcept {
-    if (rhs.secs_ > secs_ || (rhs.secs_ == secs_ && rhs.nanos_ > nanos_))
+  [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_sub(const duration &rhs) const noexcept {
+    duration out;
+    if (!try_sub(rhs, out)) {
       return unexpected(error::integer_overflow);
-    std::uint64_t secs = secs_ - rhs.secs_;
-    std::uint32_t nanos = 0;
-    if (nanos_ >= rhs.nanos_) {
-      nanos = nanos_ - rhs.nanos_;
-    } else {
-      nanos = static_cast<std::uint32_t>(nanos_per_sec) - (rhs.nanos_ - nanos_);
-      --secs;
     }
-    return duration(secs, nanos);
+    return out;
+  }
+
+  /** @brief Rust `Duration::saturating_sub`: the difference, clamped to zero when @p rhs is larger. */
+  [[nodiscard]] constexpr duration saturating_sub(const duration &rhs) const noexcept {
+    duration out;
+    return try_sub(rhs, out) ? out : duration();
+  }
+
+  /**
+   * @brief Rust `Duration::mul_u32`-style multiplication by an integer.
+   * @return The product, or `error::integer_overflow` if it exceeds `max()`.
+   */
+  [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_mul(std::uint32_t rhs) const noexcept {
+    duration out;
+    if (!try_mul(rhs, out)) {
+      return unexpected(error::integer_overflow);
+    }
+    return out;
+  }
+
+  /** @brief Rust `Duration::saturating_mul`: the product, clamped to `max()` instead of overflowing. */
+  [[nodiscard]] constexpr duration saturating_mul(std::uint32_t rhs) const noexcept {
+    duration out;
+    return try_mul(rhs, out) ? out : max();
+  }
+
+  /** @brief Rust `Duration::abs_diff`: the distance between two durations, whichever is larger. */
+  [[nodiscard]] constexpr duration abs_diff(const duration &other) const noexcept {
+    return other < *this ? saturating_sub(other) : other.saturating_sub(*this);
+  }
+
+  /**
+   * @brief Matches Rust's `Add for Duration`, but **saturates** to `max()` instead of panicking on overflow;
+   * see `checked_add` to detect that case instead.
+   */
+  [[nodiscard]] friend constexpr duration operator+(const duration &lhs, const duration &rhs) noexcept {
+    return lhs.saturating_add(rhs);
   }
 
   /**
@@ -207,6 +252,56 @@ public:
   }
 
 private:
+  constexpr bool try_add(const duration &rhs, duration &out) const noexcept {
+    if (secs_ > MAX - rhs.secs_) {
+      return false;
+    }
+    std::uint64_t secs = secs_ + rhs.secs_;
+    std::uint32_t nanos = nanos_ + rhs.nanos_;
+    if (nanos >= static_cast<std::uint32_t>(nanos_per_sec)) {
+      nanos -= static_cast<std::uint32_t>(nanos_per_sec);
+      if (secs == MAX) {
+        return false;
+      }
+      ++secs;
+    }
+    out = duration(secs, nanos);
+    return true;
+  }
+
+  constexpr bool try_sub(const duration &rhs, duration &out) const noexcept {
+    if (rhs.secs_ > secs_ || (rhs.secs_ == secs_ && rhs.nanos_ > nanos_)) {
+      return false;
+    }
+    std::uint64_t secs = secs_ - rhs.secs_;
+    std::uint32_t nanos = 0;
+    if (nanos_ >= rhs.nanos_) {
+      nanos = nanos_ - rhs.nanos_;
+    } else {
+      nanos = static_cast<std::uint32_t>(nanos_per_sec) - (rhs.nanos_ - nanos_);
+      --secs;
+    }
+    out = duration(secs, nanos);
+    return true;
+  }
+
+  constexpr bool try_mul(std::uint32_t rhs, duration &out) const noexcept {
+    // nanos_ < 1e9 and rhs < 2^32, so the product fits in 64 bits.
+    const std::uint64_t total_nanos = static_cast<std::uint64_t>(nanos_) * rhs;
+    const std::uint64_t carry_secs = total_nanos / nanos_per_sec;
+    if (rhs != 0 && secs_ > MAX / rhs) {
+      return false;
+    }
+    const std::uint64_t whole_secs = secs_ * rhs;
+    if (whole_secs > MAX - carry_secs) {
+      return false;
+    }
+    out = duration(whole_secs + carry_secs, static_cast<std::uint32_t>(total_nanos % nanos_per_sec));
+    return true;
+  }
+
+  static constexpr std::uint64_t MAX = (std::numeric_limits<std::uint64_t>::max)();
+
   constexpr duration(std::uint64_t secs, std::uint32_t nanos) noexcept : secs_(secs), nanos_(nanos) {}
 
   std::uint64_t secs_ = 0;

@@ -95,7 +95,11 @@ Printers are registered for: `array`, `span`, `vector`, `inline_vector`,
 `checked_value`, `cell`, `ref_cell` (showing its borrow state), `non_zero`,
 `wrapping`, `saturating`, `checked`,
 `binary_heap`, `cow` (showing owned-vs-borrowed state), `boxed_slice`,
-`guarded_mutex`, `function_ref`, `type_id`, and `any`.
+`guarded_mutex`, `function_ref`, `type_id`, `any`, the `range.hpp` types
+(`range`, `range_inclusive`, `range_from`, `range_to`, `range_to_inclusive`,
+`range_full`, shown in interval notation such as `[1..5)`), `once_cell` and
+`lazy_cell` (empty/initializing/initialized), `poll` (pending or ready with the
+value) and `waker` (no-op, or the callback and data addresses).
 
 `type_id`'s printer shows its registered debug name (see
 `RELOCO_TYPE_ID_NAME` in `type_id.hpp`) when one is present, or `[unnamed]`

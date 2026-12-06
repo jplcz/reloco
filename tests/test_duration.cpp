@@ -4,6 +4,9 @@
 
 #include <gtest/gtest.h>
 #include <reloco/duration.hpp>
+#include <reloco/error.hpp>
+
+#include <cstdint>
 
 TEST(DurationTest, FromSecsRoundTrips) {
   auto d = reloco::duration::from_secs(5);
@@ -64,6 +67,43 @@ TEST(DurationTest, ConstexprUsable) {
   constexpr auto d = reloco::duration::from_secs(1);
   static_assert(d.as_secs() == 1, "constexpr from_secs");
   SUCCEED();
+}
+
+TEST(DurationTest, CheckedAddCarriesNanosAndDetectsOverflow) {
+  auto sum = reloco::duration::from_millis(1'600).checked_add(reloco::duration::from_millis(700));
+  ASSERT_TRUE(sum.has_value());
+  EXPECT_EQ(sum.value(), reloco::duration::from_millis(2'300));
+
+  auto overflow = reloco::duration::max().checked_add(reloco::duration::from_nanos(1));
+  ASSERT_FALSE(overflow.has_value());
+  EXPECT_EQ(overflow.error(), reloco::error::integer_overflow);
+  EXPECT_FALSE(reloco::duration::from_secs(UINT64_MAX).checked_add(reloco::duration::from_secs(1)).has_value());
+}
+
+TEST(DurationTest, SaturatingArithmeticClampsInsteadOfWrapping) {
+  const auto one = reloco::duration::from_secs(1);
+  EXPECT_EQ(reloco::duration::max().saturating_add(one), reloco::duration::max());
+  EXPECT_EQ(reloco::duration::max() + one, reloco::duration::max());
+  EXPECT_EQ(one.saturating_sub(reloco::duration::from_secs(5)), reloco::duration());
+  EXPECT_EQ(reloco::duration::from_secs(5).saturating_sub(one), reloco::duration::from_secs(4));
+  EXPECT_EQ(reloco::duration::max().saturating_mul(2), reloco::duration::max());
+}
+
+TEST(DurationTest, CheckedMulCarriesAndDetectsOverflow) {
+  auto p = reloco::duration::from_millis(1'500).checked_mul(3);
+  ASSERT_TRUE(p.has_value());
+  EXPECT_EQ(p.value(), reloco::duration::from_millis(4'500));
+  EXPECT_EQ(reloco::duration::from_secs(7).checked_mul(0).value(), reloco::duration());
+  EXPECT_FALSE(reloco::duration::from_secs(UINT64_MAX / 2 + 1).checked_mul(2).has_value());
+  EXPECT_FALSE(reloco::duration::max().checked_mul(2).has_value());
+}
+
+TEST(DurationTest, AbsDiffIsSymmetric) {
+  const auto a = reloco::duration::from_millis(250);
+  const auto b = reloco::duration::from_secs(1);
+  EXPECT_EQ(a.abs_diff(b), reloco::duration::from_millis(750));
+  EXPECT_EQ(b.abs_diff(a), reloco::duration::from_millis(750));
+  EXPECT_EQ(a.abs_diff(a), reloco::duration());
 }
 
 #if RELOCO_DETAIL_DURATION_HAS_TIMESPEC

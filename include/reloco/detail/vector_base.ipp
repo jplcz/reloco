@@ -542,8 +542,10 @@ RELOCO_API void mixed_vector_base::move_construct_from_base(const vector_operati
   if (other.is_inline()) {
     // Our data_ is already initialized to our own inline_storage_ by constructor.
     if (other.size_ > 0 && operations && operations->move_range) {
-      operations->move_range(type, data_, other.data_, other.size_);
-      size_ = other.size_;
+      // An inline source never holds more than its inline capacity; stating the bound lets the compiler see it.
+      const std::size_t count = other.size_ < other.inline_capacity_ ? other.size_ : other.inline_capacity_;
+      operations->move_range(type, data_, other.data_, count);
+      size_ = count;
     } else {
       size_ = 0;
     }

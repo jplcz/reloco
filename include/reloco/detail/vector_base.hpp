@@ -79,6 +79,7 @@
 #include "type_operations.hpp"
 
 #include "../lifetime.hpp"
+#include "../range.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -724,6 +725,24 @@ public:
   }
 
   /**
+   * @brief Rust `Vec::extend_from_within` equivalent: appends copies of the elements selected by @p r
+   * (`range{1, 3}`, `range_from{2}`, `range_full{}`, ...) to the end of this vector.
+   *
+   * Fails with `error::out_of_bounds`/`error::invalid_argument` for a bad range (see `resolve_range`) and with the
+   * allocator's error if capacity cannot be reserved; in every failure case the vector is unchanged. The source
+   * elements live in this vector, which `try_append` already handles safely across reallocation.
+   */
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<void> try_extend_from_within(const R &r) & noexcept {
+    auto resolved = resolve_range(r, this->size());
+    if (!resolved) {
+      return unexpected(resolved.error());
+    }
+    const auto sub = resolved.value();
+    return try_append(span<const T>(this->data() + sub.start, sub.end - sub.start));
+  }
+
+  /**
    * @brief Replaces the contents with copies of @p items. Capacity is reserved first, so allocation failure leaves
    * the vector unchanged. @p items may alias this vector (e.g. keeping only a sub-range of itself).
    */
@@ -793,6 +812,68 @@ public:
   }
 
   /**
+   * @brief Range flavour of `try_erase_range`: removes the elements selected by @p r (`range{1, 3}`, `range_from{2}`,
+   * `range_full{}`, ...). A bad range fails as in `resolve_range` and leaves the vector unchanged.
+   */
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<void> try_erase_range(const R &r) & noexcept {
+    auto resolved = resolve_range(r, this->size());
+    if (!resolved) {
+      return unexpected(resolved.error());
+    }
+    return try_erase_range(resolved->start, resolved->end - resolved->start);
+  }
+
+  /**
+   * @brief Rust `Vec::drain` equivalent: moves the elements selected by @p r out of this vector into a new
+   * @p Container (anything with `try_reserve` and `try_push_back`, such as `vector<T>`), then removes them here.
+   * Capacity is reserved first, so on any failure (bad range, allocation) the vector is unchanged.
+   *
+   * Unlike Rust's lazy iterator, the elements are removed eagerly: there is no half-drained state to leak if the
+   * result is dropped. Iterate the returned container to consume them.
+   */
+  template <typename Container, typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<Container> try_drain(const R &r) & noexcept {
+    static_assert(std::is_nothrow_move_constructible_v<T>, "drain requires a nothrow move-constructible element type");
+    auto resolved = resolve_range(r, this->size());
+    if (!resolved) {
+      return unexpected(resolved.error());
+    }
+    const size_type first = resolved->start;
+    const size_type count = resolved->end - resolved->start;
+    Container out;
+    if (auto reserved = out.try_reserve(count); !reserved) {
+      return unexpected(reserved.error());
+    }
+    T *items = static_cast<T *>(this->data_);
+    for (size_type i = 0; i < count; ++i) {
+      if (auto pushed = out.try_push_back(std::move(items[first + i])); !pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    std::ignore = try_erase_range(first, count);
+    return out;
+  }
+
+  /**
+   * @brief Rust `Vec::splice` equivalent (eager): replaces the elements selected by @p r with copies of @p items,
+   * which may be shorter or longer than the range and may alias this vector. Capacity for the new elements is
+   * reserved first, so on failure the vector is unchanged.
+   */
+  template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<void> try_splice(const R &r, span<const T> items) & noexcept {
+    auto resolved = resolve_range(r, this->size());
+    if (!resolved) {
+      return unexpected(resolved.error());
+    }
+    // Insert after the range, then erase the range: the insert is the only step that can fail.
+    if (auto res = try_insert_span(resolved->end, items); !res) {
+      return res;
+    }
+    return try_erase_range(resolved->start, resolved->end - resolved->start);
+  }
+
+  /**
    * @brief Removes the element at @p index in O(1) by moving the last element into its place (order is not
    * preserved; Rust `Vec::swap_remove`). `error::out_of_bounds` if @p index is invalid.
    */
@@ -850,6 +931,51 @@ public:
     return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
                                  nullptr, Base::get_inline_storage(), Base::inline_capacity(),
                                  Base::max_capacity(detail::metadata_for<T>));
+  }
+
+  /**
+   * @brief Resizes to @p count elements **without initializing** new ones (Rust `Vec::set_len` after
+   * `reserve`, C++23's `resize_and_overwrite`). The new elements hold unspecified bytes: write every one of
+   * them before reading it. Use it for buffers that are about to be overwritten anyway (received packets,
+   * DMA (direct memory access) staging areas), where zero-filling first would only waste time.
+   *
+   * Only available when `T` is trivially default-constructible and trivially destructible, so no object is ever
+   * left half-built and shrinking needs no destructor calls. Debug builds (no `NDEBUG`, or `RELOCO_DEBUG`) fill the
+   * new elements with the byte 0xA5 so a read-before-write shows up in tests; release builds leave them untouched.
+   * @return `error::allocation_failed` / `error::capacity_exceeded` if storage cannot grow; nothing changes then.
+   */
+  [[nodiscard]] result<void> try_resize_for_overwrite(size_type count) & noexcept {
+    static_assert(std::is_trivially_default_constructible_v<T> && std::is_trivially_destructible_v<T>,
+                  "uninitialized resizing needs a trivially default-constructible, trivially destructible T");
+    const size_type old_size = this->size();
+    if (count > old_size) {
+      if (auto res = try_reserve(count); !res) {
+        return res;
+      }
+    }
+    this->size_ = count;
+#if !defined(NDEBUG) || defined(RELOCO_DEBUG)
+    if (count > old_size) {
+      std::memset(static_cast<T *>(this->data_) + old_size, 0xA5, (count - old_size) * sizeof(T));
+    }
+#endif
+    return {};
+  }
+
+  /**
+   * @brief Appends @p count uninitialized elements and returns a span over them for the caller to fill (see
+   * `try_resize_for_overwrite` for the contract and restrictions). The span is valid until the vector grows,
+   * shrinks or is destroyed.
+   */
+  [[nodiscard]] result<span<T>> try_append_for_overwrite(size_type count) & noexcept RELOCO_LIFETIMEBOUND {
+    const size_type old_size = this->size();
+    if (count > static_cast<size_type>(-1) - old_size) {
+      return unexpected(error::capacity_exceeded);
+    }
+    if (auto res = try_resize_for_overwrite(old_size + count); !res) {
+      return unexpected(res.error());
+    }
+    return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
   }
 
   /**
@@ -948,6 +1074,23 @@ public:
   }
 
   /**
+   * @brief Rust `Vec::retain_mut` equivalent: like `retain`, but @p pred receives a mutable reference, so it may
+   * update the elements it keeps.
+   */
+  template <typename Pred> void retain_mut(Pred &&pred) & noexcept {
+    static_assert(std::is_move_constructible_v<T> || is_trivially_relocatable_v<T>,
+                  "retain_mut compacts elements and needs a relocatable (movable) T");
+    // The erased callback is typed `const void *`, but the elements are not const objects, so removing it is sound.
+    auto thunk = [&pred](const void *elem_ptr) noexcept {
+      // NOLINTNEXTLINE(reloco-banned-construct): element storage is mutable; see above.
+      return pred(*const_cast<T *>(static_cast<const T *>(elem_ptr)));
+    };
+    function_ref<bool(const void *)> erased_pred(thunk);
+
+    this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
+  }
+
+  /**
    * @brief Rust `Vec::dedup_by` equivalent: removes consecutive elements
    * for which `same(prev, current)` returns `true`.
    * Flattened: delegates to `dedup_by_base`.
@@ -965,6 +1108,13 @@ public:
     function_ref<bool(const void *, const void *)> erased_same(thunk);
 
     this->dedup_by_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_same);
+  }
+
+  /**
+   * @brief Rust `Vec::dedup_by_key` equivalent: removes consecutive elements whose `key(element)` compares equal.
+   */
+  template <typename KeyFn> void dedup_by_key(KeyFn &&key) & noexcept {
+    dedup_by([&key](const T &a, const T &b) noexcept { return key(a) == key(b); });
   }
 
   /**

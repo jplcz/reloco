@@ -55,7 +55,25 @@ TEST(InstantTest, CheckedDurationSinceFailsWhenEarlierIsLater) {
   EXPECT_FALSE(result.has_value());
 }
 
-TEST(InstantTest, CheckedAddAlwaysSucceeds) {
+TEST(InstantTest, CheckedAddFailsOnOverflowAndSaturatingAddClamps) {
+  reloco::instant late = reloco::instant() + reloco::duration::max();
+  auto overflow = late.checked_add(reloco::duration::from_secs(1));
+  ASSERT_FALSE(overflow.has_value());
+  EXPECT_EQ(overflow.error(), reloco::error::integer_overflow);
+  EXPECT_EQ(late.saturating_add(reloco::duration::from_secs(1)), late);
+  EXPECT_EQ(late + reloco::duration::from_secs(1), late);
+}
+
+TEST(InstantTest, SaturatingSubAndAbsDiff) {
+  reloco::instant a;
+  reloco::instant b = a + reloco::duration::from_secs(5);
+  EXPECT_EQ(a.saturating_sub(reloco::duration::from_secs(1)), a);
+  EXPECT_EQ(b.saturating_sub(reloco::duration::from_secs(2)), a + reloco::duration::from_secs(3));
+  EXPECT_EQ(a.abs_diff(b), reloco::duration::from_secs(5));
+  EXPECT_EQ(b.abs_diff(a), reloco::duration::from_secs(5));
+}
+
+TEST(InstantTest, CheckedAddSucceedsWithinRange) {
   reloco::instant a;
   auto added = a.checked_add(reloco::duration::from_secs(3));
   ASSERT_TRUE(added.has_value());

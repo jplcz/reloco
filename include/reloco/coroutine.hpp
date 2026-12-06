@@ -92,11 +92,26 @@ public:
 
   void set_continuation(std::coroutine_handle<> cont) noexcept { cont_ = cont; }
 
+  // The task this one is currently awaiting (if any), so `task::resume()` can restart the innermost suspended
+  // coroutine instead of the outermost one.
+  void set_child(std::coroutine_handle<> handle, coro_promise_base *promise) noexcept {
+    child_handle_ = handle;
+    child_promise_ = promise;
+  }
+  void clear_child() noexcept {
+    child_handle_ = {};
+    child_promise_ = nullptr;
+  }
+  [[nodiscard]] std::coroutine_handle<> child_handle() const noexcept { return child_handle_; }
+  [[nodiscard]] coro_promise_base *child_promise() const noexcept { return child_promise_; }
+
 protected:
   [[nodiscard]] std::coroutine_handle<> continuation() const noexcept { return cont_ ? cont_ : std::noop_coroutine(); }
 
 private:
   std::coroutine_handle<> cont_{};
+  std::coroutine_handle<> child_handle_{};
+  coro_promise_base *child_promise_ = nullptr; // NOLINT(reloco-raw-pointer-member): non-owning link to a child frame
 };
 
 // Everything except `return_value`/`return_void`, which a promise must not
@@ -262,8 +277,15 @@ public:
 
   /** @brief Runs the coroutine until it next suspends or finishes. No-op if already done. */
   void resume() noexcept {
-    if (!done())
-      h_.resume();
+    if (done()) {
+      return;
+    }
+    // A task awaiting another task is suspended inside the innermost one; resume that frame.
+    std::coroutine_handle<> target = h_;
+    for (detail::coro_promise_base *p = &h_.promise(); p->child_handle(); p = p->child_promise()) {
+      target = p->child_handle();
+    }
+    target.resume();
   }
 
   /**
@@ -279,12 +301,22 @@ public:
 
   struct awaiter {
     task t;
+    detail::coro_promise_base *parent_promise = nullptr; // NOLINT(reloco-raw-pointer-member): non-owning link
     bool await_ready() const noexcept { return t.done(); }
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<> parent) noexcept {
+    template <typename P> std::coroutine_handle<> await_suspend(std::coroutine_handle<P> parent) noexcept {
       t.h_.promise().set_continuation(parent);
+      if constexpr (std::is_base_of_v<detail::coro_promise_base, P>) {
+        parent.promise().set_child(t.h_, &t.h_.promise());
+        parent_promise = &parent.promise();
+      }
       return t.h_;
     }
-    result<T> await_resume() noexcept { return t.take(); }
+    result<T> await_resume() noexcept {
+      if (parent_promise != nullptr) {
+        parent_promise->clear_child();
+      }
+      return t.take();
+    }
   };
 
   /** @brief Awaiting a task starts it and yields its `result<T>`. */

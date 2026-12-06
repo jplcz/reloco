@@ -181,6 +181,27 @@ public:
   }
 
   /**
+   * @brief Allocates a vector holding @p count **uninitialized** elements, for buffers that are overwritten right
+   * away (see `try_resize_for_overwrite` for the contract). `T` must be trivially default-constructible and
+   * trivially destructible.
+   */
+  [[nodiscard]] static result<vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
+    auto vec = try_allocate(alloc, count);
+    if (!vec) {
+      return vec;
+    }
+    if (auto res = vec->try_resize_for_overwrite(count); !res) {
+      return unexpected(res.error());
+    }
+    return vec;
+  }
+
+  /** @brief `try_allocate_for_overwrite` using the default allocator. */
+  [[nodiscard]] static result<vector> try_create_for_overwrite(size_type count) noexcept {
+    return try_allocate_for_overwrite(default_allocator(), count);
+  }
+
+  /**
    * @brief Fallible factory that copies every element of @p items into a new vector (`T` must be
    * copy-constructible). The result owns its elements; @p items may point anywhere, including into another vector.
    */

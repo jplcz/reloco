@@ -197,6 +197,10 @@ equivalent today:
 | `try_pop_last()` | `BTreeSet::pop_last` / `BTreeMap::pop_last` | Removes and returns the greatest element/entry |
 | `retain(pred)` | `BTreeSet::retain` / `BTreeMap::retain` | Keeps only elements/entries for which `pred` returns `true`, in one in-order walk |
 | `append(other)` | `BTreeSet::append` / `BTreeMap::append` | Moves every element/entry out of `other` into `*this`, leaving `other` empty |
+| `lower_bound(key)` / `upper_bound(key)` | C++ `std::set::lower_bound` / `upper_bound` | Iterator to the first element not less than / greater than `key` (or `end()`), in `O(height)` |
+| `range(bounds)` | `BTreeSet::range` / `BTreeMap::range` | The elements whose keys lie in a [`range`-family](range.md) bound (`range`, `range_inclusive`, `range_from`, `range_to`, `range_to_inclusive`, `range_full`). A backwards range is empty rather than an error |
+| `range_mut(bounds)` (`tree_map` only) | `BTreeMap::range_mut` | Like `range`, but yields `(const key &, mapped &)` so values can be edited in place |
+| `into_keys<Container>()` / `into_values<Container>()` (`tree_map` only, on an rvalue) | `BTreeMap::into_keys` / `into_values` | Moves keys/values, in key order, into a `Container` (such as `vector`). Capacity is reserved first, so a failure leaves the map untouched |
 | `is_subset(other)` / `is_superset(other)` / `is_disjoint(other)` | `BTreeSet::is_subset` / `is_superset` / `is_disjoint` | Merge-walk set comparisons, `O(size() + other.size())` |
 
 All of these fail with `error::container_empty` (`try_first`/`try_last`/

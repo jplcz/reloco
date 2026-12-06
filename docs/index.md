@@ -42,7 +42,9 @@ reported. Then pick the container or primitive you need.
   [flat hash containers](flat-hash-containers.md)
 - [Linked containers](linked-containers.md)
 - [Span slice operations](span-slice-ops.md), [string operations](string-ops.md),
-  [string view operations](string-view-ops.md), [tuple](tuple.md)
+  [string view operations](string-view-ops.md), [tuple](tuple.md),
+  [conversions and borrowing](convert.md), [hashing](hash.md), [flag sets](flag-set.md), [error context](error-context.md), [ordering helpers and control flow](ordering-and-control-flow.md), [range types](range.md),
+  [once cell](once-cell.md), [bit operations](bit-ops.md), [markers](markers.md), [poll and waker](poll-waker.md)
 
 ### Pointers, ownership and memory
 - [Unique pointer](unique-ptr.md), [shared pointer](shared-ptr.md), [intrusive pointers](intrusive-ptr.md)
@@ -55,7 +57,7 @@ reported. Then pick the container or primitive you need.
   [lock discipline](lock-discipline.md)
 - [Atomic context](atomic-context.md), [futex backend](futex.md),
   [per-CPU slots](per-cpu-slot.md), [TLS slots](tls-slot.md)
-- [Fault injection](fault-injection.md), [coroutines](coroutine.md)
+- [Fault injection](fault-injection.md), [coroutines](coroutine.md), [executor and timers](executor.md)
 
 ### Binary data and utilities
 - [Byte cursors](byte-cursor.md), [endian](endian.md), [call location](call_location.md)

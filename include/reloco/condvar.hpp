@@ -80,14 +80,14 @@ public:
    */
   template <typename Guard> void notify_one(const Guard &g) & noexcept {
     check_guard<Guard>();
-    RELOCO_ASSERT(g.cell_ != nullptr, "condvar::notify_one: guard used after being moved from");
+    RELOCO_ASSERT(is_live(g), "condvar::notify_one: guard used after being moved from");
     cv_.notify_one();
   }
 
   /** @brief Wakes every waiting thread. Requires a live guard, like `notify_one`. */
   template <typename Guard> void notify_all(const Guard &g) & noexcept {
     check_guard<Guard>();
-    RELOCO_ASSERT(g.cell_ != nullptr, "condvar::notify_all: guard used after being moved from");
+    RELOCO_ASSERT(is_live(g), "condvar::notify_all: guard used after being moved from");
     cv_.notify_all();
   }
 
@@ -97,12 +97,12 @@ public:
   template <typename Guard>
   [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait(Guard g) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
-    auto *cell = take(g);
-    unique_lock<mutex> lk(cell->mutex_, adopt_lock);
+    const auto held = take(g);
+    unique_lock<mutex> lk(*held.lock, adopt_lock);
     auto r = cv_.wait(lk);
     RELOCO_ASSERT(r.has_value(), "condvar::wait: condition_variable::wait failed");
     (void)lk.release();
-    return Guard(cell);
+    return held.make();
   }
 
   /**
@@ -112,12 +112,12 @@ public:
   template <typename Guard, typename Pred>
   [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait_while(Guard g, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
-    auto *cell = take(g);
-    unique_lock<mutex> lk(cell->mutex_, adopt_lock);
-    auto r = cv_.wait(lk, [&] { return !pred(cell->value_); });
+    const auto held = take(g);
+    unique_lock<mutex> lk(*held.lock, adopt_lock);
+    auto r = cv_.wait(lk, [&pred, &held] { return !pred(*held.value); });
     RELOCO_ASSERT(r.has_value(), "condvar::wait_while: condition_variable::wait failed");
     (void)lk.release();
-    return Guard(cell);
+    return held.make();
   }
 
   /**
@@ -128,12 +128,12 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP wait_timeout_result<Guard>
   wait_timeout(Guard g, duration timeout) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
-    auto *cell = take(g);
-    unique_lock<mutex> lk(cell->mutex_, adopt_lock);
+    const auto held = take(g);
+    unique_lock<mutex> lk(*held.lock, adopt_lock);
     auto r = cv_.wait_for(lk, timeout);
     RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout: condition_variable::wait_for failed");
     (void)lk.release();
-    return wait_timeout_result<Guard>{Guard(cell), !*r};
+    return wait_timeout_result<Guard>{held.make(), !*r};
   }
 
   /**
@@ -144,12 +144,12 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP wait_timeout_result<Guard>
   wait_timeout_while(Guard g, duration timeout, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
-    auto *cell = take(g);
-    unique_lock<mutex> lk(cell->mutex_, adopt_lock);
-    auto r = cv_.wait_for(lk, timeout, [&] { return !pred(cell->value_); });
+    const auto held = take(g);
+    unique_lock<mutex> lk(*held.lock, adopt_lock);
+    auto r = cv_.wait_for(lk, timeout, [&pred, &held] { return !pred(*held.value); });
     RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout_while: condition_variable::wait_for failed");
     (void)lk.release();
-    return wait_timeout_result<Guard>{Guard(cell), !*r};
+    return wait_timeout_result<Guard>{held.make(), !*r};
   }
 
 private:
@@ -158,12 +158,47 @@ private:
                   "condvar works only with guarded_mutex<T, reloco::mutex>");
   }
 
-  // Disarms `g` (its destructor must not unlock: the lock is handed to the wait) and returns the owning cell.
-  template <typename Guard> static auto *take(Guard &g) noexcept {
-    RELOCO_ASSERT(g.cell_ != nullptr, "condvar: guard used after being moved from");
-    auto *cell = g.cell_;
-    g.cell_ = nullptr;
-    return cell;
+  template <typename Guard> static bool is_live(const Guard &g) noexcept {
+    if constexpr (Guard::is_mapped) {
+      return g.mutex_ != nullptr;
+    } else {
+      return g.cell_ != nullptr;
+    }
+  }
+
+  // What a wait needs to remember about a guard it disarmed: the mutex, the value the predicate sees, and enough to
+  // rebuild an equivalent guard afterwards (a `guard` is rebuilt from its cell, a `mapped_guard` from mutex + value).
+  template <typename Guard> struct RELOCO_POINTER taken {
+    // NOLINTBEGIN(reloco-no-raw-pointer, reloco-lock-alias): a short-lived record of the lock the wait was handed.
+    mutex *lock;
+    typename Guard::value_type *value;
+    typename Guard::cell_type *cell;
+    // NOLINTEND(reloco-no-raw-pointer, reloco-lock-alias)
+
+    Guard make() const noexcept {
+      if constexpr (Guard::is_mapped) {
+        return Guard(lock, value);
+      } else {
+        return Guard(cell);
+      }
+    }
+  };
+
+  // Disarms `g` (its destructor must not unlock: the lock is handed to the wait).
+  template <typename Guard> static taken<Guard> take(Guard &g) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+    RELOCO_ASSERT(is_live(g), "condvar: guard used after being moved from");
+    if constexpr (Guard::is_mapped) {
+      taken<Guard> out{g.mutex_, g.value_, nullptr};
+      g.mutex_ = nullptr;
+      g.value_ = nullptr;
+      return out;
+    } else {
+      // NOLINTBEGIN(reloco-lock-alias): the guard's lock is handed to the wait and rebuilt afterwards.
+      auto *cell = g.cell_;
+      g.cell_ = nullptr;
+      return taken<Guard>{&cell->mutex_, &cell->value_, cell};
+      // NOLINTEND(reloco-lock-alias)
+    }
   }
 
   condition_variable cv_;

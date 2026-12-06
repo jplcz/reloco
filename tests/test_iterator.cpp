@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "reloco/iterator.hpp"
+#include "reloco/vector.hpp"
 #include <gtest/gtest.h>
 
 #include <array>
@@ -472,6 +473,188 @@ TEST(IteratorTest, PrvalueYieldingIteratorItemsAreValues) {
   while (auto item = it.next())
     sum += *item;
   EXPECT_EQ(sum, 0 + 1 + 4 + 9);
+}
+
+TEST(IteratorTest, NextBackTakesFromTheEnd) {
+  std::vector<int> v{1, 2, 3, 4};
+  auto it = reloco::iter(v);
+  EXPECT_EQ(it.next_back()->get(), 4);
+  EXPECT_EQ(it.next()->get(), 1);
+  EXPECT_EQ(it.next_back()->get(), 3);
+  EXPECT_EQ(it.next_back()->get(), 2);
+  EXPECT_FALSE(it.next_back().has_value());
+  EXPECT_FALSE(it.next().has_value());
+}
+
+TEST(IteratorTest, RevIteratesBackwards) {
+  std::vector<int> v{1, 2, 3};
+  std::vector<int> out;
+  for (auto &x : reloco::iter(v).rev()) {
+    out.push_back(x);
+  }
+  EXPECT_EQ(out, (std::vector<int>{3, 2, 1}));
+}
+
+TEST(IteratorTest, DoubleEndedThroughAdapters) {
+  std::vector<int> v{1, 2, 3, 4, 5, 6};
+  auto it = reloco::iter(v).filter([](int x) { return x % 2 == 0; }).map([](int x) { return x * 10; });
+  EXPECT_EQ(*it.next_back(), 60);
+  EXPECT_EQ(*it.next(), 20);
+  EXPECT_EQ(*it.next_back(), 40);
+  EXPECT_FALSE(it.next().has_value());
+
+  std::vector<int> a{1, 2};
+  std::vector<int> b{3, 4};
+  auto chained = reloco::iter(a).chain(reloco::iter(b)).rev();
+  int expected = 4;
+  while (auto item = chained.next()) {
+    EXPECT_EQ(item->get(), expected--);
+  }
+  EXPECT_EQ(expected, 0);
+}
+
+TEST(IteratorTest, IotaIsDoubleEnded) {
+  auto it = reloco::iota(0, 5);
+  EXPECT_EQ(*it.next_back(), 4);
+  EXPECT_EQ(*it.next(), 0);
+  auto reversed = it.rev();
+  EXPECT_EQ(*reversed.next(), 3);
+}
+
+TEST(IteratorTest, DoubleEndedTraitAndFolds) {
+  using vec_iter = decltype(reloco::iter(std::declval<std::vector<int> &>()));
+  auto identity = [](int x) { return x; };
+  auto always = [](int) { return true; };
+  using mapped = decltype(std::declval<vec_iter>().map(identity));
+  using taken = decltype(std::declval<vec_iter>().take_while(always));
+  static_assert(is_double_ended_v<vec_iter>);
+  static_assert(is_double_ended_v<mapped>);
+  static_assert(!is_double_ended_v<taken>);
+
+  std::vector<int> v{1, 2, 3, 4};
+  EXPECT_EQ(reloco::iter(v).nth_back(1)->get(), 3);
+  EXPECT_FALSE(reloco::iter(v).nth_back(4).has_value());
+  EXPECT_EQ(reloco::iter(v).rfold(0, [](int acc, int x) { return acc * 10 + x; }), 4321);
+  EXPECT_EQ(reloco::iter(v).rfind([](int x) { return x < 3; })->get(), 2);
+}
+
+TEST(IteratorTest, TakeWhileStopsForGood) {
+  std::vector<int> v{1, 2, 5, 1};
+  auto it = reloco::iter(v).take_while([](int x) { return x < 3; });
+  EXPECT_EQ(it.next()->get(), 1);
+  EXPECT_EQ(it.next()->get(), 2);
+  EXPECT_FALSE(it.next().has_value());
+  EXPECT_FALSE(it.next().has_value());
+}
+
+TEST(IteratorTest, SkipWhileDropsOnlyThePrefix) {
+  std::vector<int> v{1, 2, 5, 1};
+  auto it = reloco::iter(v).skip_while([](int x) { return x < 3; });
+  EXPECT_EQ(it.next()->get(), 5);
+  EXPECT_EQ(it.next()->get(), 1);
+  EXPECT_FALSE(it.next().has_value());
+}
+
+TEST(IteratorTest, MapWhileAndFilterMap) {
+  std::vector<int> v{2, 4, 5, 6};
+  auto halves = [](int x) { return x % 2 == 0 ? optional<int>(x / 2) : optional<int>(); };
+  auto mw = reloco::iter(v).map_while(halves);
+  EXPECT_EQ(*mw.next(), 1);
+  EXPECT_EQ(*mw.next(), 2);
+  EXPECT_FALSE(mw.next().has_value());
+
+  auto fm = reloco::iter(v).filter_map(halves);
+  EXPECT_EQ(*fm.next(), 1);
+  EXPECT_EQ(*fm.next(), 2);
+  EXPECT_EQ(*fm.next(), 3);
+  EXPECT_FALSE(fm.next().has_value());
+}
+
+TEST(IteratorTest, CycleRepeatsAndEmptyStaysEmpty) {
+  std::vector<int> v{1, 2, 3};
+  std::vector<int> out;
+  for (auto &x : reloco::iter(v).cycle().take(7)) {
+    out.push_back(x);
+  }
+  EXPECT_EQ(out, (std::vector<int>{1, 2, 3, 1, 2, 3, 1}));
+
+  std::vector<int> empty;
+  auto it = reloco::iter(empty).cycle();
+  EXPECT_FALSE(it.next().has_value());
+}
+
+TEST(IteratorTest, TryFoldShortCircuitsOnError) {
+  std::vector<int> v{1, 2, 3, 4};
+  int visited = 0;
+  auto ok = reloco::iter(v).try_fold(0, [](int acc, int x) { return result<int>(acc + x); });
+  ASSERT_TRUE(ok.has_value());
+  EXPECT_EQ(ok.value(), 10);
+
+  auto bad = reloco::iter(v).try_fold(0, [&visited](int acc, int x) -> result<int> {
+    ++visited;
+    if (x == 3) {
+      return unexpected(error::integer_overflow);
+    }
+    return acc + x;
+  });
+  ASSERT_FALSE(bad.has_value());
+  EXPECT_EQ(bad.error(), error::integer_overflow);
+  EXPECT_EQ(visited, 3);
+}
+
+TEST(IteratorTest, FallibleCollectAndUnzip) {
+  std::vector<int> v{1, 2, 3};
+  auto collected = reloco::iter(v).map([](int x) { return x * 2; }).collect<reloco::vector<int>>();
+  ASSERT_TRUE(collected.has_value());
+  ASSERT_EQ(collected.value().size(), 3u);
+  EXPECT_EQ(collected.value()[2], 6);
+
+  std::vector<int> w{10, 20, 30};
+  reloco::vector<int> left;
+  reloco::vector<int> right;
+  auto status = reloco::iter(v).zip(reloco::iter(w)).unzip(left, right);
+  ASSERT_TRUE(status.has_value());
+  ASSERT_EQ(left.size(), 3u);
+  EXPECT_EQ(left[1], 2);
+  EXPECT_EQ(right[1], 20);
+}
+
+TEST(IteratorTest, FindMapTryCollectAndExtend) {
+  std::vector<int> v{1, 3, 4, 5};
+  auto first_even_half = reloco::iter(v).find_map([](int x) -> reloco::optional<int> {
+    if (x % 2 == 0) {
+      return x / 2;
+    }
+    return reloco::nullopt;
+  });
+  ASSERT_TRUE(first_even_half.has_value());
+  EXPECT_EQ(*first_even_half, 2);
+  auto none = reloco::iter(v).find_map([](int) -> reloco::optional<int> { return reloco::nullopt; });
+  EXPECT_FALSE(none.has_value());
+
+  auto step = [](int x) -> reloco::result<int> {
+    if (x == 5) {
+      return reloco::unexpected(reloco::error::out_of_range);
+    }
+    return x * 10;
+  };
+  std::vector<int> ok_input{1, 3, 4};
+  auto all = reloco::iter(ok_input).map(step).try_collect<reloco::vector<int>>();
+  ASSERT_TRUE(all.has_value());
+  EXPECT_EQ(all.value().size(), 3u);
+  EXPECT_EQ(all.value()[2], 40);
+  auto failed = reloco::iter(v).map(step).try_collect<reloco::vector<int>>();
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error(), reloco::error::out_of_range);
+
+  reloco::vector<int> target;
+  ASSERT_TRUE(target.try_push_back(100).has_value());
+  ASSERT_TRUE(reloco::iter(v).into_extend(target).has_value());
+  EXPECT_EQ(target.size(), 5u);
+  EXPECT_EQ(target[4], 5);
+  auto built = reloco::from_iter<reloco::vector<int>>(reloco::iter(v));
+  ASSERT_TRUE(built.has_value());
+  EXPECT_EQ(built.value().size(), 4u);
 }
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

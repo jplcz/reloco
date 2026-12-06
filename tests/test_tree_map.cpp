@@ -6,8 +6,10 @@
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/heap_allocator.hpp>
+#include <reloco/range.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/tree_map.hpp>
+#include <reloco/vector.hpp>
 
 #include <cstddef>
 #include <string>
@@ -354,4 +356,92 @@ TEST(TreeMapTest, Append) {
   auto three = map1.try_at(3);
   ASSERT_TRUE(three.has_value());
   EXPECT_EQ(three->get(), "three");
+}
+
+namespace {
+reloco::tree_map<int, int> make_tens() {
+  auto map_res = reloco::tree_map<int, int>::try_create();
+  auto map = std::move(*map_res);
+  for (int key : {50, 10, 40, 20, 30}) {
+    (void)map.try_insert(key, key * 10);
+  }
+  return map;
+}
+
+template <typename R> reloco::vector<int> keys_in(const reloco::tree_map<int, int> &map, const R &bounds) {
+  reloco::vector<int> out;
+  for (const auto &entry : map.range(bounds)) {
+    (void)out.try_push_back(entry.first);
+  }
+  return out;
+}
+
+bool equals(const reloco::vector<int> &got, std::initializer_list<int> want) {
+  if (got.size() != want.size()) {
+    return false;
+  }
+  std::size_t i = 0;
+  for (int w : want) {
+    if (got[i++] != w) {
+      return false;
+    }
+  }
+  return true;
+}
+} // namespace
+
+TEST(TreeMapTest, LowerAndUpperBound) {
+  auto map = make_tens();
+  EXPECT_EQ(map.lower_bound(20)->first, 20);
+  EXPECT_EQ(map.upper_bound(20)->first, 30);
+  EXPECT_EQ(map.lower_bound(25)->first, 30);
+  EXPECT_EQ(map.lower_bound(5)->first, 10);
+  EXPECT_EQ(map.lower_bound(51), map.end());
+  EXPECT_EQ(map.upper_bound(50), map.end());
+}
+
+TEST(TreeMapTest, RangeVariants) {
+  auto map = make_tens();
+  EXPECT_TRUE(equals(keys_in(map, reloco::range<int>{20, 40}), {20, 30}));
+  EXPECT_TRUE(equals(keys_in(map, reloco::range_inclusive<int>{20, 40}), {20, 30, 40}));
+  EXPECT_TRUE(equals(keys_in(map, reloco::range_from<int>{30}), {30, 40, 50}));
+  EXPECT_TRUE(equals(keys_in(map, reloco::range_to<int>{30}), {10, 20}));
+  EXPECT_TRUE(equals(keys_in(map, reloco::range_to_inclusive<int>{30}), {10, 20, 30}));
+  EXPECT_TRUE(equals(keys_in(map, reloco::range_full{}), {10, 20, 30, 40, 50}));
+}
+
+TEST(TreeMapTest, RangeEmptyCases) {
+  auto map = make_tens();
+  EXPECT_TRUE(map.range(reloco::range<int>{40, 20}).empty());
+  EXPECT_TRUE(map.range(reloco::range<int>{21, 29}).empty());
+  EXPECT_TRUE(map.range(reloco::range_from<int>{99}).empty());
+}
+
+TEST(TreeMapTest, RangeMutEditsValues) {
+  auto map = make_tens();
+  for (auto entry : map.range_mut(reloco::range<int>{20, 40})) {
+    entry.second += 1;
+  }
+  auto at10 = map.try_at(10);
+  ASSERT_TRUE(at10.has_value());
+  EXPECT_EQ(at10->get(), 100);
+  auto at20 = map.try_at(20);
+  ASSERT_TRUE(at20.has_value());
+  EXPECT_EQ(at20->get(), 201);
+  auto at30 = map.try_at(30);
+  ASSERT_TRUE(at30.has_value());
+  EXPECT_EQ(at30->get(), 301);
+  auto at40 = map.try_at(40);
+  ASSERT_TRUE(at40.has_value());
+  EXPECT_EQ(at40->get(), 400);
+}
+
+TEST(TreeMapTest, IntoKeysAndValues) {
+  auto keys = make_tens().into_keys<reloco::vector<int>>();
+  ASSERT_TRUE(keys.has_value());
+  EXPECT_TRUE(equals(*keys, {10, 20, 30, 40, 50}));
+
+  auto values = make_tens().into_values<reloco::vector<int>>();
+  ASSERT_TRUE(values.has_value());
+  EXPECT_TRUE(equals(*values, {100, 200, 300, 400, 500}));
 }

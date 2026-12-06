@@ -9,6 +9,30 @@ destroyed when the last owner lets go. Allocation goes through an
 `allocator_ref` and every constructor-like entry point returns `result<...>`,
 so out-of-memory is a value, not an exception.
 
+## Counting owners and observers
+
+Why: it is often useful to ask "am I the only owner?" before mutating
+shared state, or to hand out a non-owning observer. These helpers mirror
+Rust's `Rc`/`Arc` methods.
+
+```cpp
+auto a = reloco::try_create_shared<config>(...).value();
+auto watcher = reloco::downgrade(a);   // weak_ptr: observes, does not own
+auto b = a;
+
+a.strong_count();   // 2 owners (same as use_count())
+a.weak_count();     // 1 observer
+a.is_unique();      // false: one owner AND no observers is required
+reloco::ptr_eq(a, b);   // true: both share one allocation
+
+auto again = watcher.upgrade();   // result<shared_ptr>; error::pointer_expired once all owners are gone
+```
+
+`enable_shared_from_this` keeps a hidden `weak_ptr` inside the object so it can
+hand out `shared_from_this()`. That hidden observer is not counted by
+`weak_count()`, so `is_unique()` still reports true for a sole owner. Counts
+are a snapshot: with several threads they can change right after you read them.
+
 ## Storing a reference in a legacy C structure
 
 A C structure (a kernel object, a `void *user_data` callback slot) cannot hold

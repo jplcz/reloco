@@ -16,9 +16,11 @@
  * boilerplate -- exactly what Rust's `Ordering::then`/`then_with` are for.
  */
 
+#include "detail/assert.hpp"
 #include "type_id.hpp"
 
 #include <cstdint>
+#include <utility>
 
 namespace reloco {
 
@@ -79,6 +81,62 @@ template <typename T> [[nodiscard]] constexpr ordering compare(const T &a, const
  */
 template <typename F> [[nodiscard]] constexpr ordering then_with(ordering first, F &&f) noexcept {
   return first == ordering::equal ? f() : first;
+}
+
+/** @brief C-style three-way result: -1, 0 or 1 (the `memcmp`/`strcmp` convention), for C interop. */
+[[nodiscard]] constexpr int ordering_to_int(ordering o) noexcept { return static_cast<int>(o); }
+
+/** @brief Inverse of `ordering_to_int`: any negative value is `less`, zero is `equal`, positive is `greater`. */
+[[nodiscard]] constexpr ordering ordering_from_int(int value) noexcept {
+  return value < 0 ? ordering::less : (value == 0 ? ordering::equal : ordering::greater);
+}
+
+/**
+ * @brief Rust `std::cmp::min_by`: the smaller of @p a and @p b according to @p cmp (a callable returning
+ * `ordering`). Like Rust, returns @p a when they are equal. Takes and returns by value, so it never hands out a
+ * reference that could dangle.
+ */
+template <typename T, typename Cmp> [[nodiscard]] constexpr T min_by(T a, T b, Cmp cmp) noexcept {
+  return cmp(a, b) == ordering::greater ? std::move(b) : std::move(a);
+}
+
+/** @brief Rust `std::cmp::max_by`: the larger of @p a and @p b according to @p cmp; returns @p b when equal. */
+template <typename T, typename Cmp> [[nodiscard]] constexpr T max_by(T a, T b, Cmp cmp) noexcept {
+  return cmp(a, b) == ordering::greater ? std::move(a) : std::move(b);
+}
+
+/** @brief Rust `std::cmp::min_by_key`: like `min_by`, comparing `key(a)` with `key(b)` using `operator<`. */
+template <typename T, typename Key> [[nodiscard]] constexpr T min_by_key(T a, T b, Key key) noexcept {
+  return compare(key(b), key(a)) == ordering::less ? std::move(b) : std::move(a);
+}
+
+/** @brief Rust `std::cmp::max_by_key`: like `max_by`, comparing `key(a)` with `key(b)` using `operator<`. */
+template <typename T, typename Key> [[nodiscard]] constexpr T max_by_key(T a, T b, Key key) noexcept {
+  return compare(key(a), key(b)) == ordering::greater ? std::move(a) : std::move(b);
+}
+
+/**
+ * @brief Rust `Ord::clamp`: @p value limited to the inclusive range [@p lo, @p hi].
+ * @pre `lo <= hi` (checked with `RELOCO_ASSERT`, as in Rust, where a reversed range panics).
+ */
+template <typename T> [[nodiscard]] constexpr T clamp(T value, T lo, T hi) noexcept {
+  RELOCO_ASSERT(!(hi < lo), "clamp: lo must not be greater than hi");
+  if (value < lo) {
+    return lo;
+  }
+  if (hi < value) {
+    return hi;
+  }
+  return value;
+}
+
+/**
+ * @brief Builds a three-way comparator ordering values by `key(x)`: `compare_by(key)(a, b)` equals
+ * `compare(key(a), key(b))`. Handy for `then_with` chains; for `span::sort_by`, which wants a `bool` predicate,
+ * wrap it: `is_lt(by_key(a, b))`.
+ */
+template <typename Key> [[nodiscard]] constexpr auto compare_by(Key key) noexcept {
+  return [key](const auto &a, const auto &b) noexcept { return compare(key(a), key(b)); };
 }
 
 } // namespace reloco

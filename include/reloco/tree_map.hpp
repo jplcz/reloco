@@ -242,6 +242,93 @@ public:
     });
   }
 
+  /** @brief Iterator of `range_mut`: yields `(const key &, mapped &)` pairs in key order. */
+  class RELOCO_POINTER mut_iterator {
+  public:
+    using iterator_category = std::bidirectional_iterator_tag;
+    using value_type = std::pair<const key_type &, mapped_type &>;
+    using difference_type = std::ptrdiff_t;
+    using pointer = void;
+    using reference = value_type;
+
+    explicit mut_iterator(typename base::const_iterator it) noexcept : it_(it) {}
+
+    // NOLINTNEXTLINE(reloco-checked-operator): same contract as the wrapped tree iterator, which is not checked either
+    [[nodiscard]] reference operator*() const noexcept {
+      const auto &entry = *it_;
+      // The mapped value is mutable by the API contract; only the key participates in ordering.
+      // NOLINTNEXTLINE(reloco-banned-construct)
+      return reference(entry.first, const_cast<mapped_type &>(entry.second));
+    }
+    mut_iterator &operator++() noexcept {
+      ++it_;
+      return *this;
+    }
+    mut_iterator &operator--() noexcept {
+      --it_;
+      return *this;
+    }
+    [[nodiscard]] bool operator==(const mut_iterator &other) const noexcept { return it_ == other.it_; }
+    [[nodiscard]] bool operator!=(const mut_iterator &other) const noexcept { return it_ != other.it_; }
+
+  private:
+    typename base::const_iterator it_;
+  };
+
+  /** @brief View returned by `range_mut`. */
+  class RELOCO_POINTER mut_range {
+  public:
+    explicit mut_range(typename base::const_range r) noexcept : range_(r) {}
+    [[nodiscard]] mut_iterator begin() const noexcept { return mut_iterator(range_.begin()); }
+    [[nodiscard]] mut_iterator end() const noexcept { return mut_iterator(range_.end()); }
+    [[nodiscard]] bool empty() const noexcept { return range_.empty(); }
+
+  private:
+    typename base::const_range range_;
+  };
+
+  /**
+   * @brief Rust `BTreeMap::range_mut` equivalent: like `range()` but each item is
+   * `(const key &, mapped &)`, so values can be edited in place while the key
+   * ordering stays safe.
+   */
+  template <typename R> [[nodiscard]] mut_range range_mut(const R &bounds) & noexcept RELOCO_LIFETIMEBOUND {
+    return mut_range(base::range(bounds));
+  }
+
+  /**
+   * @brief Rust `BTreeMap::into_keys` equivalent: moves every key, in order, into a
+   * new @p Container (anything with `try_reserve` and `try_push_back`, e.g. `vector`).
+   * Capacity is reserved first, so on failure the map is left untouched; on success
+   * the map is empty.
+   */
+  template <typename Container> [[nodiscard]] result<Container> into_keys() && noexcept {
+    Container out;
+    if (auto reserved = out.try_reserve(base::size()); !reserved) {
+      return unexpected(reserved.error());
+    }
+    while (auto entry = base::try_pop_first()) {
+      if (auto pushed = out.try_push_back(std::move(entry->first)); !pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    return out;
+  }
+
+  /** @brief Rust `BTreeMap::into_values` equivalent; see `into_keys`. Values come out in key order. */
+  template <typename Container> [[nodiscard]] result<Container> into_values() && noexcept {
+    Container out;
+    if (auto reserved = out.try_reserve(base::size()); !reserved) {
+      return unexpected(reserved.error());
+    }
+    while (auto entry = base::try_pop_first()) {
+      if (auto pushed = out.try_push_back(std::move(entry->second)); !pushed) {
+        return unexpected(pushed.error());
+      }
+    }
+    return out;
+  }
+
 private:
   explicit tree_map(base &&b) noexcept : base(std::move(b)) {}
 };

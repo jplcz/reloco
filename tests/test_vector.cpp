@@ -15,6 +15,7 @@
 #include <reloco/vector.hpp>
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 
@@ -594,6 +595,28 @@ TEST(VectorTest, RetainAndDedupCompileAndWork) {
   EXPECT_EQ(v.size(), 2u); // {2,4,6}: 4 is 2 apart from 2 (dropped), 6 is 4 apart from 2 (kept)
 }
 
+TEST(VectorTest, RetainMutAndDedupByKey) {
+  vector<int> v;
+  for (int i : {1, 2, 3, 4, 5, 6})
+    ASSERT_TRUE(v.try_push_back(i));
+  v.retain_mut([](int &x) {
+    x *= 10;
+    return x % 20 == 0;
+  });
+  ASSERT_EQ(v.size(), 3u);
+  EXPECT_EQ(v[0], 20);
+  EXPECT_EQ(v[2], 60);
+
+  vector<int> w;
+  for (int i : {10, 11, 19, 20, 25, 31})
+    ASSERT_TRUE(w.try_push_back(i));
+  w.dedup_by_key([](const int &x) { return x / 10; });
+  ASSERT_EQ(w.size(), 3u);
+  EXPECT_EQ(w[0], 10);
+  EXPECT_EQ(w[1], 20);
+  EXPECT_EQ(w[2], 31);
+}
+
 TEST(VectorTest, TryInsertSpanInsertsInMiddleAndHandlesAliasing) {
   vector<int> v;
   for (int i : {1, 2, 5})
@@ -688,4 +711,61 @@ TEST(VectorTest, PinnedElementsCompileAndReportUnsupportedRelocation) {
   EXPECT_EQ(v->try_erase_at(0).error(), error::unsupported_operation);
   EXPECT_TRUE(v->try_erase_at(1).has_value());
   EXPECT_EQ(v->size(), 1u);
+}
+
+TEST(VectorTest, UninitializedResizeKeepsOldElementsAndAllowsFilling) {
+  auto v = vector<std::uint32_t>::try_create_for_overwrite(4);
+  ASSERT_TRUE(v);
+  ASSERT_EQ(v->size(), 4u);
+  for (std::size_t i = 0; i < v->size(); ++i) {
+    (*v)[i] = static_cast<std::uint32_t>(i + 1);
+  }
+
+  ASSERT_TRUE(v->try_resize_for_overwrite(6));
+  ASSERT_EQ(v->size(), 6u);
+  EXPECT_EQ((*v)[0], 1u);
+  EXPECT_EQ((*v)[3], 4u);
+#if !defined(NDEBUG) || defined(RELOCO_DEBUG)
+  EXPECT_EQ((*v)[5], 0xA5A5A5A5u); // debug builds poison the new tail
+#endif
+
+  ASSERT_TRUE(v->try_resize_for_overwrite(2));
+  EXPECT_EQ(v->size(), 2u);
+  EXPECT_EQ((*v)[1], 2u);
+}
+
+TEST(VectorTest, AppendForOverwriteReturnsTheNewTail) {
+  vector<std::uint8_t> v;
+  ASSERT_TRUE(v.try_push_back(1));
+  auto tail = v.try_append_for_overwrite(3);
+  ASSERT_TRUE(tail);
+  ASSERT_EQ(tail->size(), 3u);
+  for (std::size_t i = 0; i < tail->size(); ++i) {
+    (*tail)[i] = static_cast<std::uint8_t>(10 + i);
+  }
+  ASSERT_EQ(v.size(), 4u);
+  EXPECT_EQ(v[0], 1u);
+  EXPECT_EQ(v[3], 12u);
+}
+
+TEST(InlineVectorTest, UninitializedResizeRespectsCapacity) {
+  auto v = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(3);
+  ASSERT_TRUE(v);
+  EXPECT_EQ(v->size(), 3u);
+  auto too_big = v->try_append_for_overwrite(2);
+  ASSERT_FALSE(too_big);
+  EXPECT_EQ(too_big.error(), error::capacity_exceeded);
+  EXPECT_EQ(v->size(), 3u);
+  auto oversized = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(5);
+  ASSERT_FALSE(oversized);
+  EXPECT_EQ(oversized.error(), error::capacity_exceeded);
+}
+
+TEST(SsoVectorTest, UninitializedCreationStaysInlineWhenSmall) {
+  auto v = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(6);
+  ASSERT_TRUE(v);
+  EXPECT_EQ(v->size(), 6u);
+  auto big = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(100);
+  ASSERT_TRUE(big);
+  EXPECT_EQ(big->size(), 100u);
 }

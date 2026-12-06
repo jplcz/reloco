@@ -54,6 +54,12 @@ namespace reloco {
 template <typename T> class rc;
 template <typename T> class weak_rc;
 template <typename T> class enable_rc_from_this;
+template <typename T> class rc;
+
+template <typename Tp, typename... Args>
+[[nodiscard]] result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept;
+template <typename Tp, typename F>
+[[nodiscard]] result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept;
 
 namespace detail {
 
@@ -71,6 +77,9 @@ namespace detail {
 struct RELOCO_EXPORT rc_control_block {
   std::size_t shared_count_{1};
   std::size_t weak_count_{1};
+  // Weak references held by the object itself (`enable_rc_from_this::weak_this_`); not visible to users, so
+  // `weak_count()`/uniqueness checks must not count them.
+  std::size_t hidden_weak_{0};
 
   constexpr rc_control_block() noexcept = default;
   virtual ~rc_control_block() = default;
@@ -80,6 +89,10 @@ struct RELOCO_EXPORT rc_control_block {
 
   virtual void destroy_object() noexcept = 0;
   virtual void destroy_self() noexcept = 0;
+  [[nodiscard]] virtual allocator_ref allocator() const noexcept = 0;
+
+  /// Number of user-visible `weak_rc`s (excludes the implicit block reference and the object's own observer).
+  [[nodiscard]] std::size_t user_weak_count() const noexcept { return weak_count_ - 1 - hidden_weak_; }
 
   void release_shared() noexcept {
     RELOCO_BEGIN_SUPPRESS_GCC_UNINITIALIZED_FALSE_POSITIVE;
@@ -123,6 +136,8 @@ template <typename T> struct rc_control_block_separate final : rc_control_block 
     alloc_.deallocate(ptr_, sizeof(T));
   }
 
+  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
+
   void destroy_self() noexcept override {
     allocator_ref alloc = alloc_;
     this->~rc_control_block_separate();
@@ -146,6 +161,8 @@ template <typename T> struct rc_control_block_combined final : rc_control_block 
   T *object() & noexcept RELOCO_LIFETIMEBOUND { return reinterpret_cast<T *>(static_cast<void *>(storage_)); }
 
   void destroy_object() noexcept override { object()->~T(); }
+
+  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     const allocator_ref alloc = alloc_;
@@ -290,6 +307,96 @@ public:
     RELOCO_END_SUPPRESS_GCC_UNINITIALIZED_FALSE_POSITIVE;
   }
 
+  /** @brief Rust `Rc::strong_count`: same as `use_count()`. */
+  [[nodiscard]] std::size_t strong_count() const noexcept { return use_count(); }
+
+  /** @brief Rust `Rc::weak_count`: number of `weak_rc`s observing this object (`0` for an empty pointer). */
+  [[nodiscard]] std::size_t weak_count() const noexcept { return block_ != nullptr ? block_->user_weak_count() : 0; }
+
+  /** @brief `true` if this is the only `rc` and no `weak_rc` observes the object. */
+  [[nodiscard]] bool is_unique() const noexcept {
+    return block_ != nullptr && block_->shared_count_ == 1 && block_->user_weak_count() == 0;
+  }
+
+  /**
+   * @brief Rust `Rc::get_mut`: mutable access, only while no other `rc` or `weak_rc` could observe the object.
+   *
+   * Fails with `error::empty_pointer` for an empty pointer and `error::invalid_state` when the object is shared.
+   */
+  [[nodiscard]] result<T *> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (ptr_ == nullptr)
+      return unexpected(error::empty_pointer);
+    if (!is_unique())
+      return unexpected(error::invalid_state);
+    return ptr_;
+  }
+  result<T *> try_get_mut() && = delete;
+
+  /**
+   * @brief Rust `Rc::make_mut`: clone-on-write. Returns mutable access to an object nobody else can observe,
+   * copying it into a fresh allocation first if the object is shared.
+   *
+   * - unique (no other `rc`, no `weak_rc`): returns the existing object, no allocation;
+   * - other `rc`s exist: copy-constructs the object into a new block (this `rc` moves to it; the others keep the
+   *   original);
+   * - only `weak_rc`s exist: moves the object into a new block, so the weak observers expire instead of seeing a
+   *   mutated object.
+   *
+   * Fails with `error::empty_pointer` for an empty pointer, or with the allocator's/constructor's error; on failure
+   * this `rc` is unchanged. `T` must be copy-constructible and non-polymorphic (copying through a base `rc` would
+   * slice the derived object).
+   */
+  [[nodiscard]] result<T *> try_make_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    static_assert(std::is_copy_constructible_v<T>, "rc::try_make_mut requires a copy-constructible T");
+    static_assert(!std::is_polymorphic_v<T>, "rc::try_make_mut would slice a polymorphic T");
+    if (ptr_ == nullptr)
+      return unexpected(error::empty_pointer);
+    if (is_unique())
+      return ptr_;
+    const allocator_ref alloc = block_->allocator();
+    result<rc<T>> fresh = block_->shared_count_ == 1 ? try_allocate_combined_rc<T>(alloc, std::move(*ptr_))
+                                                     : try_allocate_combined_rc<T>(alloc, std::as_const(*ptr_));
+    if (!fresh)
+      return unexpected(fresh.error());
+    *this = std::move(fresh.value());
+    return ptr_;
+  }
+  result<T *> try_make_mut() && = delete;
+
+  /**
+   * @brief Rust `Rc::try_unwrap`: moves the object out if this is the only `rc` (any `weak_rc`s expire).
+   *
+   * Fails with `error::empty_pointer`, or `error::invalid_state` if other `rc`s exist; this `rc` is unchanged on
+   * failure and empty on success.
+   */
+  [[nodiscard]] result<T> try_unwrap() & noexcept {
+    if (ptr_ == nullptr)
+      return unexpected(error::empty_pointer);
+    if (block_->shared_count_ != 1)
+      return unexpected(error::invalid_state);
+    T value(std::move(*ptr_));
+    reset();
+    return value;
+  }
+
+  /**
+   * @brief Rust `Rc::unwrap_or_clone`: moves the object out if this is the only `rc`, otherwise copies it. Always
+   * consumes this `rc`. Fails only with `error::empty_pointer`.
+   */
+  [[nodiscard]] result<T> unwrap_or_clone() && noexcept {
+    static_assert(std::is_copy_constructible_v<T>, "rc::unwrap_or_clone requires a copy-constructible T");
+    if (ptr_ == nullptr)
+      return unexpected(error::empty_pointer);
+    if (block_->shared_count_ == 1) {
+      T value(std::move(*ptr_));
+      reset();
+      return value;
+    }
+    T value(std::as_const(*ptr_));
+    reset();
+    return value;
+  }
+
   /** @brief Releases ownership, destroying the object if this was the last
    * owner, and resets this pointer to the null state. */
   void reset() noexcept {
@@ -319,6 +426,9 @@ private:
 
   template <typename Tp, typename... Args>
   friend result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept;
+
+  template <typename Tp, typename F>
+  friend result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept;
 };
 
 template <typename T> void swap(rc<T> &lhs, rc<T> &rhs) noexcept { lhs.swap(rhs); }
@@ -434,7 +544,23 @@ public:
     return rc<T>(block_, ptr_);
   }
 
+  /** @brief Rust `Weak::upgrade`: same as `lock()`. */
+  [[nodiscard]] result<rc<T>> upgrade() const noexcept { return lock(); }
+
   [[nodiscard]] std::size_t use_count() const noexcept { return block_ != nullptr ? block_->shared_count_ : 0; }
+
+  /** @brief Rust `Weak::strong_count`: same as `use_count()`. */
+  [[nodiscard]] std::size_t strong_count() const noexcept { return use_count(); }
+
+  /** @brief Rust `Weak::weak_count`: number of `weak_rc`s observing the object, or `0` once it has expired. */
+  [[nodiscard]] std::size_t weak_count() const noexcept {
+    return block_ != nullptr && block_->shared_count_ != 0 ? block_->user_weak_count() : 0;
+  }
+
+  /** @brief Rust `Weak::ptr_eq`: both observe the same object. */
+  template <typename U> [[nodiscard]] bool ptr_eq(const weak_rc<U> &other) const noexcept {
+    return block_ == other.block_ && ptr_ == other.ptr_;
+  }
 
   void reset() noexcept {
     if (block_ != nullptr) {
@@ -461,6 +587,9 @@ private:
 
   template <typename Tp, typename... Args>
   friend result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept;
+
+  template <typename Tp, typename F>
+  friend result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept;
 };
 
 template <typename T> void swap(weak_rc<T> &lhs, weak_rc<T> &rhs) noexcept { lhs.swap(rhs); }
@@ -504,6 +633,9 @@ private:
 
   template <typename Tp, typename... Args>
   friend result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept;
+
+  template <typename Tp, typename F>
+  friend result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept;
 };
 
 /**
@@ -540,6 +672,7 @@ template <typename T, typename... Args>
     raw_ptr->weak_this_.ptr_ = raw_ptr;
     raw_ptr->weak_this_.block_ = cb;
     ++cb->weak_count_;
+    cb->hidden_weak_ = 1;
   }
 
   return rc<T>(cb, raw_ptr);
@@ -572,9 +705,65 @@ template <typename T, typename... Args>
     raw_ptr->weak_this_.ptr_ = raw_ptr;
     raw_ptr->weak_this_.block_ = cb;
     ++cb->weak_count_;
+    cb->hidden_weak_ = 1;
   }
 
   return rc<T>(cb, raw_ptr);
+}
+
+/**
+ * @brief Rust `Rc::new_cyclic`: builds an object that needs a `weak_rc` to itself (e.g. a node that hands a
+ * back-pointer to its children) in a single allocation.
+ *
+ * @p make is called as `make(const weak_rc<T> &self)` and must return the `T` to store (it is constructed in
+ * place; no move). While `make` runs the object does not exist yet, so `self.lock()` fails with
+ * `error::pointer_expired`; copy `self` into the object to keep the back-pointer.
+ */
+template <typename T, typename F>
+[[nodiscard]] result<rc<T>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept {
+  using control_block_t = detail::rc_control_block_combined<T>;
+  static_assert(std::is_same_v<std::invoke_result_t<F &, const weak_rc<T> &>, T>,
+                "try_allocate_cyclic_rc: the callable must return T by value");
+
+  auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+  if (!block)
+    return unexpected(block.error());
+
+  auto *cb = new (block->ptr) control_block_t(alloc);
+  T *raw_ptr = cb->object();
+  // No owner exists until the object is built: upgrading the weak handle must fail meanwhile.
+  cb->shared_count_ = 0;
+  {
+    weak_rc<T> self;
+    self.ptr_ = raw_ptr;
+    self.block_ = cb;
+    ++cb->weak_count_;
+    new (static_cast<void *>(raw_ptr)) T(make(std::as_const(self)));
+  }
+  cb->shared_count_ = 1;
+
+  if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
+    raw_ptr->weak_this_.ptr_ = raw_ptr;
+    raw_ptr->weak_this_.block_ = cb;
+    ++cb->weak_count_;
+    cb->hidden_weak_ = 1;
+  }
+
+  return rc<T>(cb, raw_ptr);
+}
+
+/** @brief `try_allocate_cyclic_rc` using the process-wide default allocator. */
+template <typename T, typename F> [[nodiscard]] result<rc<T>> try_create_cyclic_rc(F &&make) noexcept {
+  return try_allocate_cyclic_rc<T>(default_allocator(), std::forward<F>(make));
+}
+
+/** @brief Rust `Rc::downgrade`: a `weak_rc` observing the same object. */
+template <typename T> [[nodiscard]] weak_rc<T> downgrade(const rc<T> &r) noexcept { return weak_rc<T>(r); }
+
+/** @brief Rust `Rc::ptr_eq`: both `rc`s point at the same object (the same as `operator==`, which compares pointers).
+ */
+template <typename T, typename U> [[nodiscard]] bool ptr_eq(const rc<T> &a, const rc<U> &b) noexcept {
+  return a.get() == b.get();
 }
 
 /**

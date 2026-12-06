@@ -27,12 +27,17 @@
 #include <reloco/inline_flat_map.hpp>
 #include <reloco/inline_flat_set.hpp>
 #include <reloco/inline_vector.hpp>
+#include <reloco/lazy_cell.hpp>
+#include <reloco/once_cell.hpp>
+#include <reloco/poll.hpp>
+#include <reloco/range.hpp>
 #include <reloco/non_zero.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/rc.hpp>
 #include <reloco/saturating.hpp>
 #include <reloco/shared_ptr.hpp>
 #include <reloco/span.hpp>
+#include <reloco/waker.hpp>
 #include <reloco/sso_flat_map.hpp>
 #include <reloco/sso_flat_set.hpp>
 #include <reloco/sso_string.hpp>
@@ -245,6 +250,37 @@ int main() {
   auto any_res = reloco::any::try_create(labeled_point{7, 8});
   reloco::any any_point = any_res ? std::move(any_res.value()) : reloco::any{};
   // GDB_CHECK: any_point => reloco::any holding labeled_point
+
+  // -- ranges, once_cell, lazy_cell, poll, waker -----------------------------
+  reloco::range<int> range_val(1, 5);
+  // GDB_CHECK: range_val => reloco::range [1..5)
+  reloco::range_inclusive<int> range_incl_val(2, 6);
+  // GDB_CHECK: range_incl_val => reloco::range_inclusive [2..6]
+  reloco::range_from<int> range_from_val(3);
+  // GDB_CHECK: range_from_val => reloco::range_from [3..)
+  reloco::range_to<int> range_to_val(9);
+  // GDB_CHECK: range_to_val => reloco::range_to [..9)
+  reloco::range_to_inclusive<int> range_to_incl_val(8);
+  // GDB_CHECK: range_to_incl_val => reloco::range_to_inclusive [..8]
+  reloco::range_full range_full_val;
+  // GDB_CHECK: range_full_val => reloco::range_full [..]
+  reloco::once_cell<int> once_empty;
+  // GDB_CHECK: once_empty => reloco::once_cell [empty]
+  reloco::once_cell<int> once_ready;
+  (void)once_ready.try_set(77);
+  // GDB_CHECK: once_ready => value = 77
+  auto lazy_init = [] { return 5; };
+  reloco::lazy_cell<int, decltype(lazy_init)> lazy_pending(lazy_init);
+  // GDB_CHECK: lazy_pending => reloco::lazy_cell [not yet initialized]
+  reloco::lazy_cell<int, decltype(lazy_init)> lazy_done(lazy_init);
+  (void)*lazy_done;
+  // GDB_CHECK: lazy_done => value = 5
+  auto poll_pending = reloco::poll<int>::pending();
+  // GDB_CHECK: poll_pending => reloco::poll [pending]
+  auto poll_ready = reloco::poll<int>::ready(13);
+  // GDB_CHECK: poll_ready => value = 13
+  reloco::waker waker_noop;
+  // GDB_CHECK: waker_noop => reloco::waker [noop]
 
   // ADD_NEW_CASE_HERE: declare your new type's test variable above this
   // line, with its own `// GDB_CHECK:` comment, before the GDB_BREAK marker.

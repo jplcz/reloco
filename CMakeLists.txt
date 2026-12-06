@@ -460,6 +460,11 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_thread.cpp
         tests/test_channel.cpp
         tests/test_once_lock.cpp
+        tests/test_once_cell.cpp
+        tests/test_markers.cpp
+        tests/test_oneshot.cpp
+        tests/test_bit_ops.cpp
+        tests/test_poll.cpp
         tests/test_deferred_allocator.cpp
         tests/test_once.cpp
         tests/test_lazy_lock.cpp
@@ -492,6 +497,16 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_binary_heap.cpp
         tests/test_boxed_slice.cpp
         tests/test_cow.cpp
+        tests/test_convert.cpp
+        tests/test_conversions.cpp
+        tests/test_ordering.cpp
+        tests/test_from.cpp
+        tests/test_as_ref.cpp
+        tests/test_hash.cpp
+        tests/test_flag_set.cpp
+        tests/test_from_str.cpp
+        tests/test_error_context.cpp
+        tests/test_range.cpp
         tests/test_function.cpp
         tests/test_any.cpp
         tests/test_type_id.cpp
