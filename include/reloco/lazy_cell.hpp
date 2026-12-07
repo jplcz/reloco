@@ -45,6 +45,11 @@ public:
 
   [[nodiscard]] const T *get() const && = delete;
 
+  /** @brief The value if it was already initialized, else `nullptr`; never runs the initializer (for diagnostics). */
+  [[nodiscard]] const T *get_if_initialized() const & noexcept RELOCO_LIFETIMEBOUND { return cell_.get(); }
+
+  [[nodiscard]] const T *get_if_initialized() const && = delete;
+
 private:
   // NOLINTNEXTLINE(reloco-mutable-member)
   mutable F f_;
