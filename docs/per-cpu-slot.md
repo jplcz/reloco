@@ -75,6 +75,12 @@ void on_rx() noexcept RELOCO_ATOMIC_ONLY {                 // caller did critica
   generated module-load code runs `init` for every CPU. A per-CPU cell may not allocate or have a `drop` that matters
   (KIFP182/186).
 - Cross-CPU reads of another CPU's data are the caller's responsibility; use atomics for anything read remotely.
+- **Shared objects.** Under `-fvisibility=hidden` each shared object gets its own copy of a provider's block. Give the
+  provider one owner with `RELOCO_PER_CPU_DECLARE(T, Tag);` in the header defining `Tag` and
+  `RELOCO_PER_CPU_DEFINE(T, Tag);` in one `.cpp` of the owning module (see
+  [shared-library.md, Part 3](shared-library.md#part-3-one-thread-local-or-per-cpu-slot-across-shared-objects)). A
+  `RELOCO_PER_CPU_MODEL_OS` port can replace both through `RELOCO_PER_CPU_MODEL_OS_DECLARE`/`_DEFINE`; the DPCPU
+  scaffold below maps them onto `RELOCO_DECLARE_DPCPU_PER_CPU` and `RELOCO_DEFINE_DPCPU_PER_CPU`.
 
 - **FreeBSD `dpcpu(9)` variant.** `DPCPU_DEFINE` needs a literal identifier, so it cannot be stamped out from
   `per_cpu_provider<T, Tag>`; instead each pair is opted in with macros (scaffold:

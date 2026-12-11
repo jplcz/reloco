@@ -27,6 +27,24 @@
  *
  * docs/per-cpu-slot.md has the guide.
  *
+ * One slot across shared objects (`RELOCO_PER_CPU_DECLARE`/`RELOCO_PER_CPU_DEFINE`): like `tls_provider`, the built-in
+ * models keep a provider's block in a class-template static, so under `-fvisibility=hidden` every shared object that
+ * uses it would get its own copy. `RELOCO_PER_CPU_DECLARE(T, Tag)` in the header defining `Tag` and
+ * `RELOCO_PER_CPU_DEFINE(T, Tag)` in exactly one translation unit of the owning module give the provider one owner
+ * that every other module binds to, independent of `RELOCO_SHARED` -- the same contract as tls_provider.hpp's
+ * `RELOCO_TLS_DECLARE`/`RELOCO_TLS_DEFINE` (global scope or `namespace reloco`, no trailing `;`, definition must follow
+ * the declaration, a missing owner is a link error, no-op on MSVC). The built-in providers reach their block only
+ * through a non-inline, out-of-class `slot()`, so a non-owning module always calls the owner's.
+ *
+ * A `RELOCO_PER_CPU_MODEL_OS` port usually needs more than a template instantiation per provider -- a `DPCPU_DEFINE`
+ * in a linker set, a per-CPU init `SYSINIT`, a control block registered with the kernel -- and may therefore define
+ * `RELOCO_PER_CPU_MODEL_OS_DECLARE(T, Tag)`/`RELOCO_PER_CPU_MODEL_OS_DEFINE(T, Tag)` in its
+ * `detail/porting/per_cpu_provider.hpp`. They replace the two macros' expansion entirely and may expand to any
+ * sequence of namespace-scope declarations (without a trailing `;`); detail/slot_instance.hpp's `RELOCO_DETAIL_SLOT_*`
+ * building blocks are available to them. `detail/porting/per_cpu_provider_dpcpu.template.hpp` maps them onto its
+ * `RELOCO_DECLARE_DPCPU_PER_CPU`/`RELOCO_DEFINE_DPCPU_PER_CPU`. Without the hooks only `per_cpu_provider<T, Tag>`
+ * itself is declared/instantiated.
+ *
  * @code
  * struct net_stats { std::uint64_t rx; std::uint64_t tx; };      // zero is a valid state
  * struct net_tag {};
@@ -39,6 +57,7 @@
 
 #include "atomic_context.hpp"
 #include "detail/assert.hpp"
+#include "detail/slot_instance.hpp"
 #include "error.hpp"
 #include "lifetime.hpp"
 
@@ -67,7 +86,7 @@ template <typename T, typename Tag> struct per_cpu_provider {
   static_assert(std::is_standard_layout_v<T>, "per_cpu_provider<T>: T must be standard layout (a block of cells)");
 
   /** @brief The current CPU's block. Atomic context only: the caller must not migrate while holding the reference. */
-  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept { return instance_; }
+  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept { return slot(); }
 
   /** @brief Number of CPUs the provider has blocks for. */
   [[nodiscard]] static std::size_t cpu_count() noexcept { return 1; }
@@ -77,13 +96,19 @@ template <typename T, typename Tag> struct per_cpu_provider {
     if (cpu >= 1) {
       return unexpected(error::out_of_bounds);
     }
-    return std::ref(instance_);
+    return std::ref(slot());
   }
 
 private:
+  /** @brief The only access to `instance_`. Out of class and not `inline`, so `RELOCO_PER_CPU_DECLARE` suppresses it
+   * in every non-owning module (see this file's docs). */
+  [[nodiscard]] static T &slot() noexcept;
+
   // NOLINTNEXTLINE(reloco-mutable-global): the single-CPU model's one block; access is atomic-context only.
   static inline T instance_ = {};
 };
+
+template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept { return instance_; }
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
 
@@ -93,7 +118,7 @@ template <typename T, typename Tag> struct per_cpu_provider {
   static_assert(std::is_standard_layout_v<T>, "per_cpu_provider<T>: T must be standard layout (a block of cells)");
 
   /** @brief The calling thread's block. */
-  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept { return instance_; }
+  [[nodiscard]] RELOCO_ATOMIC_ONLY static T &get() noexcept { return slot(); }
 
   /** @brief One: only the calling thread's block is reachable. */
   [[nodiscard]] static std::size_t cpu_count() noexcept { return 1; }
@@ -103,13 +128,19 @@ template <typename T, typename Tag> struct per_cpu_provider {
     if (cpu >= 1) {
       return unexpected(error::out_of_bounds);
     }
-    return std::ref(instance_);
+    return std::ref(slot());
   }
 
 private:
+  /** @brief The only access to `instance_`. Out of class and not `inline`, so `RELOCO_PER_CPU_DECLARE` suppresses it
+   * in every non-owning module (see this file's docs). */
+  [[nodiscard]] static T &slot() noexcept;
+
   // NOLINTNEXTLINE(reloco-mutable-global): the hosted stand-in for the CPU-local block; it is thread-local.
   static inline thread_local T instance_ = {};
 };
+
+template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept { return instance_; }
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_OS)
 
@@ -126,3 +157,28 @@ namespace reloco {
 #endif
 
 } // namespace reloco
+
+/**
+ * @def RELOCO_PER_CPU_DECLARE(T, Tag)
+ * @brief Declares the `reloco::per_cpu_provider<T, Tag>` provider as owned by one module (see `RELOCO_PER_CPU_DEFINE`).
+ * Put it in the header defining `Tag`. See this file's "One slot across shared objects" docs.
+ */
+/**
+ * @def RELOCO_PER_CPU_DEFINE(T, Tag)
+ * @brief Defines that provider's storage in the one module that owns it. Use in exactly one translation unit, after
+ * the declaration.
+ */
+#if (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_OS) && defined(RELOCO_PER_CPU_MODEL_OS_DECLARE)
+#define RELOCO_PER_CPU_DECLARE(T, Tag) RELOCO_PER_CPU_MODEL_OS_DECLARE(T, Tag)
+#define RELOCO_PER_CPU_DEFINE(T, Tag) RELOCO_PER_CPU_MODEL_OS_DEFINE(T, Tag)
+#elif defined(_MSC_VER)
+#define RELOCO_PER_CPU_DECLARE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DECLARE: no-op on MSVC")
+#define RELOCO_PER_CPU_DEFINE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DEFINE: no-op on MSVC")
+#else
+#define RELOCO_PER_CPU_DECLARE(T, Tag)                                                                                 \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::per_cpu_provider<T, Tag>);                                                  \
+  RELOCO_DETAIL_SLOT_EXTERN(reloco::per_cpu_provider<T, Tag>)
+#define RELOCO_PER_CPU_DEFINE(T, Tag)                                                                                  \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_PER_CPU_DEFINE", reloco::per_cpu_provider<T, Tag>);                      \
+  RELOCO_DETAIL_SLOT_INSTANTIATE(reloco::per_cpu_provider<T, Tag>)
+#endif

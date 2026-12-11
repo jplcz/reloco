@@ -96,11 +96,88 @@
  * // reloco_user_config.hpp
  * #define RELOCO_TLS_MODEL RELOCO_TLS_MODEL_PTHREAD
  * @endcode
+ *
+ * @par One slot across shared objects: `RELOCO_TLS_DECLARE`/`RELOCO_TLS_DEFINE`
+ * Every model keeps a slot's state in static members of a class template
+ * (`tls_provider<T, Tag>::instance_`, or `detail::tls_key_holder<Tag>`'s
+ * key under `RELOCO_TLS_MODEL_PTHREAD`). Under `-fvisibility=hidden`, each
+ * shared object that uses a slot therefore gets its *own* copy -- a value
+ * set from one module is invisible to another, and under the pthread model
+ * each module also creates its own `pthread_key_t`. Exporting the template
+ * does not help when `Tag` itself is hidden (GCC/Clang give an
+ * instantiation the minimum visibility of its template arguments).
+ *
+ * The two macros give one slot a single owning module instead -- the same
+ * split `RELOCO_SHARED`/`RELOCO_SHARED_BUILD` make for reloco's own
+ * definitions, but per slot and independent of `RELOCO_SHARED`, so any
+ * shared object (a plugin in an otherwise header-only program included)
+ * can own a slot every other module binds to:
+ *
+ * @code
+ * // mylib/slots.hpp -- included by every module that uses the slot, and by its owner
+ * #include <reloco/tls_provider.hpp>
+ * namespace mylib { struct request_ctx_tag {}; struct request_ctx; }
+ * RELOCO_TLS_DECLARE(mylib::request_ctx *, mylib::request_ctx_tag);
+ *
+ * // mylib/slots.cpp -- compiled into exactly one module: the slot's owner (e.g. libmylib.so)
+ * #include "slots.hpp"
+ * RELOCO_TLS_DEFINE(mylib::request_ctx *, mylib::request_ctx_tag);
+ * @endcode
+ *
+ * - `RELOCO_TLS_DECLARE(T, Tag)` is an `extern template` declaration, with
+ *   default visibility, of every class template holding the slot's state
+ *   under the active model: no module that sees it instantiates the slot
+ *   itself. `RELOCO_TLS_DEFINE(T, Tag)` is the matching explicit
+ *   instantiation, so every other module binds to the owner's one slot
+ *   (see detail/slot_instance.hpp for why only the declaration carries the
+ *   attribute). The definition `static_assert`s that the declaration came
+ *   first in its translation unit.
+ * - A module that sees the declaration but is not linked against the owner
+ *   fails to link (undefined slot symbols) -- never a silently split slot.
+ *   The declaration must therefore be visible before any use of the slot:
+ *   put it in the header that defines `Tag`, right after it.
+ * - Use both at global scope (or inside `namespace reloco`): an explicit
+ *   instantiation must appear in a namespace enclosing `reloco`. `T` may
+ *   be an alias (spell a type containing a comma through one). Neither
+ *   ends in `;`: add one at the call site. Declare each `Tag` with exactly
+ *   one `T` (under the pthread model every `T` of one `Tag` shares that
+ *   `Tag`'s key).
+ * - The `RELOCO_TLS_MODEL_THREAD_LOCAL`/`_SINGLE` providers reach their
+ *   `instance_` only through a non-inline, out-of-class `slot()` member,
+ *   so a module bound to the owner calls the owner's exported `slot()` and
+ *   never touches the variable (or, for `thread_local`, its TLS init
+ *   function) itself: an inlined direct access to an `extern template`
+ *   `thread_local` miscompiles on GCC (a call through a null weak
+ *   TLS-init reference). A header-only build still inlines it as usual.
+ * - `RELOCO_TLS_MODEL_OS`: a port decides where its slot state lives, and
+ *   a kernel port may need more than template instantiations -- a
+ *   control block or marker object per slot, a linker-section placement,
+ *   a `SYSINIT`. It may therefore define `RELOCO_TLS_MODEL_OS_DECLARE(T,
+ *   Tag)` and `RELOCO_TLS_MODEL_OS_DEFINE(T, Tag)` in its
+ *   `detail/porting/tls_provider.hpp`; they replace these macros'
+ *   expansion entirely and may expand to any sequence of namespace-scope
+ *   declarations (without a trailing `;`), such as an explicit
+ *   specialization of `tls_provider<T, Tag>` plus the variable it uses
+ *   (detail/slot_instance.hpp's `RELOCO_DETAIL_SLOT_*` building blocks are
+ *   available to them). Without the hooks, only `tls_provider<T, Tag>`
+ *   itself is declared/instantiated, which suffices when the port keeps
+ *   all slot state in it (member classes included).
+ * - Not supported on MSVC (no PE/COFF counterpart to merged ELF symbols;
+ *   `__declspec(dllimport)` would be needed in every module except the
+ *   owner): both macros are no-op declarations there unless an OS port's
+ *   hooks are defined, so each DLL keeps its own slot, matching `type_id`'s
+ *   own Windows caveat (type_id.hpp).
+ *
+ * reloco's own per-thread parker slot (`park.hpp`) uses this pair under
+ * `RELOCO_SHARED`, owned by the `RELOCO_SHARED_BUILD` translation unit
+ * (`reloco_compile.hpp`). `per_cpu_provider.hpp` offers the same pair for
+ * per-CPU slots (`RELOCO_PER_CPU_DECLARE`/`RELOCO_PER_CPU_DEFINE`).
  */
 
 #include "allocator.hpp"
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
+#include "detail/slot_instance.hpp"
 #include "error.hpp"
 #include "lifetime.hpp"
 
@@ -151,7 +228,7 @@ template <typename T, typename Tag> struct tls_provider {
    */
   [[nodiscard]] static inline result<std::reference_wrapper<T>>
   get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    return std::ref(instance_);
+    return std::ref(slot());
   }
 
   /**
@@ -159,14 +236,21 @@ template <typename T, typename Tag> struct tls_provider {
    * -- see `get()`.
    */
   static inline result<void> set(T value, [[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    instance_ = std::move(value);
+    slot() = std::move(value);
     return {};
   }
 
 private:
+  /** @brief The only access to `instance_`. Defined out of class and not
+   * `inline`, so `RELOCO_TLS_DECLARE` suppresses it in every non-owning
+   * module (see this file's docs). */
+  [[nodiscard]] static T &slot() noexcept;
+
   // NOLINTNEXTLINE(reloco-mutable-global): per-thread storage is the purpose of this provider; no cross-thread sharing.
   static inline thread_local T instance_ = {};
 };
+
+template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { return instance_; }
 
 #elif (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD)
 
@@ -407,24 +491,71 @@ template <typename T, typename Tag> struct tls_provider {
    * actually fails -- see the file-level documentation above. */
   [[nodiscard]] static inline result<std::reference_wrapper<T>>
   get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    return std::ref(instance_);
+    return std::ref(slot());
   }
 
   /** @brief Sets the global static instance value. Never actually fails
    * -- see `get()`. */
   static inline result<void> set(T value, [[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    instance_ = std::move(value);
+    slot() = std::move(value);
     return {};
   }
 
 private:
+  /** @brief The only access to `instance_`; out of class and not `inline`
+   * for the same reason as the `RELOCO_TLS_MODEL_THREAD_LOCAL` provider's. */
+  [[nodiscard]] static T &slot() noexcept;
+
   static inline T instance_ = {};
 };
+
+template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { return instance_; }
 
 #else
 #error "RELOCO_TLS_MODEL not set properly"
 #endif
 
 } // namespace reloco
+
+/**
+ * @def RELOCO_TLS_DECLARE(T, Tag)
+ * @brief Declares the `reloco::tls_provider<T, Tag>` slot as owned by one
+ * module (see `RELOCO_TLS_DEFINE`): an `extern template` declaration, with
+ * default visibility, of every class template holding the slot's state
+ * under the active `RELOCO_TLS_MODEL`. Put it in the header defining
+ * `Tag`. See this file's "One slot across shared objects" docs.
+ */
+/**
+ * @def RELOCO_TLS_DEFINE(T, Tag)
+ * @brief Defines that slot in the one module that owns it: the matching
+ * explicit instantiation. Use in exactly one translation unit, after the
+ * declaration.
+ */
+#if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_OS) && defined(RELOCO_TLS_MODEL_OS_DECLARE)
+#define RELOCO_TLS_DECLARE(T, Tag) RELOCO_TLS_MODEL_OS_DECLARE(T, Tag)
+#define RELOCO_TLS_DEFINE(T, Tag) RELOCO_TLS_MODEL_OS_DEFINE(T, Tag)
+#elif defined(_MSC_VER)
+#define RELOCO_TLS_DECLARE(T, Tag) static_assert(true, "RELOCO_TLS_DECLARE: no-op on MSVC")
+#define RELOCO_TLS_DEFINE(T, Tag) static_assert(true, "RELOCO_TLS_DEFINE: no-op on MSVC")
+#else
+#if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD)
+// The pthread providers are stateless: the slot's key lives in tls_key_holder<Tag>.
+#define RELOCO_DETAIL_TLS_EXTERN_STATE(Tag)                                                                            \
+  ;                                                                                                                    \
+  RELOCO_DETAIL_SLOT_EXTERN(reloco::detail::tls_key_holder<Tag>)
+#define RELOCO_DETAIL_TLS_INSTANTIATE_STATE(Tag)                                                                       \
+  ;                                                                                                                    \
+  RELOCO_DETAIL_SLOT_INSTANTIATE(reloco::detail::tls_key_holder<Tag>)
+#else
+#define RELOCO_DETAIL_TLS_EXTERN_STATE(Tag)
+#define RELOCO_DETAIL_TLS_INSTANTIATE_STATE(Tag)
+#endif
+#define RELOCO_TLS_DECLARE(T, Tag)                                                                                     \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::tls_provider<T, Tag>);                                                      \
+  RELOCO_DETAIL_SLOT_EXTERN(reloco::tls_provider<T, Tag>) RELOCO_DETAIL_TLS_EXTERN_STATE(Tag)
+#define RELOCO_TLS_DEFINE(T, Tag)                                                                                      \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_TLS_DEFINE", reloco::tls_provider<T, Tag>);                              \
+  RELOCO_DETAIL_SLOT_INSTANTIATE(reloco::tls_provider<T, Tag>) RELOCO_DETAIL_TLS_INSTANTIATE_STATE(Tag)
+#endif
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

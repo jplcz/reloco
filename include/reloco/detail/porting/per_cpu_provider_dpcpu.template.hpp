@@ -21,6 +21,9 @@
  *   `.cpp`: `DPCPU_DEFINE` the storage; the NONTRIVIAL one also emits the per-CPU init/uninit `SYSINIT`s (below), and a
  *   `static_assert` rejects the wrong variant. Defining it in a header
  *   would give every TU its own variable (`DPCPU_DEFINE_STATIC` is file-local), so it is deliberately not offered.
+ * - `RELOCO_DEFINE_DPCPU_PER_CPU(T, Tag)`: either kind of `T`, always registering the `SYSINIT`s. The generic
+ *   `RELOCO_PER_CPU_DECLARE`/`RELOCO_PER_CPU_DEFINE` (per_cpu_provider.hpp) map to `RELOCO_DECLARE_DPCPU_PER_CPU`/
+ *   this one through the `RELOCO_PER_CPU_MODEL_OS_DECLARE`/`_DEFINE` hooks at the end of this file.
  *
  * `Tag` must be a plain identifier (it is pasted into the variable name) naming a type declared at global or
  * `reloco`-visible scope. The macros must be used at global namespace scope.
@@ -180,3 +183,19 @@ template <typename T, typename Tag> struct per_cpu_provider;
   using reloco_dpcpu_provider_##Tag = reloco::per_cpu_provider<T, Tag>;                                                \
   SYSINIT(reloco_dpcpu_init_##Tag, SI_SUB_SMP, SI_ORDER_ANY, reloco_dpcpu_provider_##Tag::sysinit, nullptr);           \
   SYSUNINIT(reloco_dpcpu_fini_##Tag, SI_SUB_SMP, SI_ORDER_ANY, reloco_dpcpu_provider_##Tag::sysuninit, nullptr)
+
+// For any T, with no trivial/non-trivial choice to make: storage plus the SYSINIT/SYSUNINIT pair (init_all()/
+// fini_all() are no-ops for a trivially default-constructible T, so only the two registrations are wasted). This is
+// what the generic RELOCO_PER_CPU_DEFINE maps to below, since a preprocessor macro cannot pick a variant from T.
+#define RELOCO_DEFINE_DPCPU_PER_CPU(T, Tag)                                                                            \
+  DPCPU_DEFINE(reloco::detail::dpcpu_storage_t<T>, RELOCO_DPCPU_NAME_(Tag));                                           \
+  using reloco_dpcpu_provider_##Tag = reloco::per_cpu_provider<T, Tag>;                                                \
+  SYSINIT(reloco_dpcpu_init_##Tag, SI_SUB_SMP, SI_ORDER_ANY, reloco_dpcpu_provider_##Tag::sysinit, nullptr);           \
+  SYSUNINIT(reloco_dpcpu_fini_##Tag, SI_SUB_SMP, SI_ORDER_ANY, reloco_dpcpu_provider_##Tag::sysuninit, nullptr)
+
+// per_cpu_provider.hpp's port hooks: generic code written against RELOCO_PER_CPU_DECLARE/RELOCO_PER_CPU_DEFINE
+// (see that header's "One slot across shared objects" docs) gets the DPCPU declaration (DPCPU_DECLARE plus the
+// provider specialization) and definition (DPCPU_DEFINE plus the init/uninit SYSINITs) above unchanged. Code that
+// knows its T may keep using the _TRIVIAL/_NONTRIVIAL variants directly.
+#define RELOCO_PER_CPU_MODEL_OS_DECLARE(T, Tag) RELOCO_DECLARE_DPCPU_PER_CPU(T, Tag)
+#define RELOCO_PER_CPU_MODEL_OS_DEFINE(T, Tag) RELOCO_DEFINE_DPCPU_PER_CPU(T, Tag)

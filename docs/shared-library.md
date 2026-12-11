@@ -280,6 +280,62 @@ forgetting to link against the library at all. Using one single, shared
 header for both sides (as shown above) is the simplest way to avoid this:
 there is only one list to keep correct.
 
+## Part 3: one thread-local or per-CPU slot across shared objects
+
+Parts 1 and 2 give *functions* and *class instantiations* one owner. A
+`tls_provider<T, Tag>` or `per_cpu_provider<T, Tag>` slot needs the same
+for its *state*: it lives in class-template statics, so under
+`-fvisibility=hidden` every shared object that touches it gets its own
+copy (and, under `RELOCO_TLS_MODEL_PTHREAD`, its own `pthread_key_t`). A
+value set in one module is then invisible in another. Exporting the
+template does not help when `Tag` is hidden.
+
+`RELOCO_TLS_DECLARE(T, Tag)`/`RELOCO_TLS_DEFINE(T, Tag)` (tls_provider.hpp)
+and `RELOCO_PER_CPU_DECLARE(T, Tag)`/`RELOCO_PER_CPU_DEFINE(T, Tag)`
+(per_cpu_provider.hpp) give a slot one owning module. They work in any
+build, not only under `RELOCO_SHARED`, so a library that is otherwise
+header-only can still own its slots:
+
+```cpp
+// mylib/slots.hpp: every module that uses the slot, and its owner.
+#include <reloco/tls_provider.hpp>
+namespace mylib { struct request_ctx; struct request_ctx_tag {}; }
+RELOCO_TLS_DECLARE(mylib::request_ctx *, mylib::request_ctx_tag);
+
+// mylib/slots.cpp: exactly one translation unit of the owning module.
+#include "mylib/slots.hpp"
+RELOCO_TLS_DEFINE(mylib::request_ctx *, mylib::request_ctx_tag);
+```
+
+- The declaration is an `extern template` with default visibility of
+  every class template that holds the slot's state; the definition is the
+  explicit instantiation. A module that sees the declaration but is not
+  linked against the owner fails to link rather than silently getting its
+  own slot.
+- Put the declaration right after `Tag`, in its header, so no translation
+  unit uses the slot without seeing it. Both macros go at global scope (or
+  inside `namespace reloco`) and take a trailing `;` at the call site. The
+  definition `static_assert`s that the declaration came first.
+- Only the declaration carries the visibility attribute. GCC rejects one on
+  an explicit instantiation that follows a declaration, and the definition
+  inherits it anyway (see `detail/slot_instance.hpp`).
+- The built-in providers reach their state only through an out-of-line
+  `slot()` member, so non-owning modules call the owner's code and never
+  inline a direct access. GCC miscompiles an inlined access to an
+  `extern template` `thread_local` as a call through a null TLS-init
+  reference.
+- A `RELOCO_TLS_MODEL_OS`/`RELOCO_PER_CPU_MODEL_OS` port may define
+  `RELOCO_TLS_MODEL_OS_DECLARE`/`_DEFINE` or
+  `RELOCO_PER_CPU_MODEL_OS_DECLARE`/`_DEFINE` to replace the expansion
+  entirely, for example to emit a kernel control block, a linker-section
+  marker or a `SYSINIT` per slot.
+- MSVC: both pairs are no-ops, so each DLL keeps its own slot.
+
+reloco's own parker slot (`park.hpp`) uses this pair under `RELOCO_SHARED`.
+`reloco_compile.hpp` defines it, so a `RELOCO_SHARED` module that parks or
+unparks now needs the `RELOCO_SHARED_BUILD` translation unit linked in,
+just as it already does for `thread::try_spawn`.
+
 ## See also
 
 - [`reloco/detail/compat.hpp`](../include/reloco/detail/compat.hpp) --

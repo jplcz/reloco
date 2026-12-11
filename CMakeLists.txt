@@ -758,6 +758,38 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         gtest_discover_tests(jplcz_reloco_fault_injection_pthread_tests)
     endif()
 
+    # tests/slot_ownership/: RELOCO_TLS_DECLARE/RELOCO_TLS_DEFINE and
+    # RELOCO_PER_CPU_DECLARE/RELOCO_PER_CPU_DEFINE, with owner.cpp owning the
+    # slots and test_slot_ownership.cpp only seeing their declarations --
+    # once per RELOCO_TLS_MODEL (each expands to different instantiations),
+    # plus once under RELOCO_SHARED with owner.cpp as the RELOCO_SHARED_BUILD
+    # unit (owning park.hpp's parker slot via reloco_compile.hpp). The test
+    # file names its gtest suite after the model and configuration.
+    function(add_jplcz_reloco_slot_ownership_test NAME TLS_MODEL PER_CPU_MODEL)
+        add_executable(${NAME}
+            tests/slot_ownership/owner.cpp
+            tests/slot_ownership/test_slot_ownership.cpp)
+        target_link_libraries(${NAME} PRIVATE jplcz_reloco GTest::gtest_main)
+        if(Threads_FOUND)
+            target_link_libraries(${NAME} PRIVATE Threads::Threads)
+        endif()
+        target_compile_definitions(${NAME} PRIVATE
+            RELOCO_TLS_MODEL=${TLS_MODEL} RELOCO_PER_CPU_MODEL=${PER_CPU_MODEL} ${ARGN})
+        jplcz_reloco_enable_warnings(${NAME})
+        gtest_discover_tests(${NAME})
+    endfunction()
+
+    add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_thread_local_tests
+        RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
+    add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_single_tests
+        RELOCO_TLS_MODEL_SINGLE RELOCO_PER_CPU_MODEL_SINGLE)
+    add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_shared_tests
+        RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL RELOCO_SHARED)
+    if(JPLCZ_RELOCO_HAVE_PTHREAD_H)
+        add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_pthread_tests
+            RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)
+    endif()
+
     # boost_intrusive_adapter.hpp itself has no hard Boost dependency (see
     # its own file docs), but exercising it against a real
     # `boost::intrusive::list`/`set` needs Boost actually present -- kept

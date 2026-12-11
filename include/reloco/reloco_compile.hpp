@@ -29,6 +29,10 @@
  *   causes their (non-template, so RELOCO_TYPE_INSTANCE does not apply)
  *   definitions to be emitted into this translation unit/the resulting
  *   shared library, instead of duplicated inline into every consumer TU.
+ * - `thread` (thread.hpp) is `RELOCO_API`-guarded the same way, and
+ *   park.hpp's per-thread parker slot is owned here
+ *   (`RELOCO_TLS_DEFINE`, see tls_provider.hpp): every module parks and
+ *   unparks through one parker per thread.
  * - When `RELOCO_ENABLE_FAULT_INJECTION` is defined, fault_injection.hpp's
  *   shared-stack root accessors (`detail::fault_root_head()`/
  *   `detail::fault_root_set_head()`, see fault_injection.ipp) are emitted
@@ -130,3 +134,11 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "heap_allocator.hpp"
 #include "mutex.hpp"
 #include "stack_allocator.hpp"
+#include "thread.hpp"
+
+// reloco-owned thread-local slots: each header RELOCO_TLS_DECLAREs its slot
+// under RELOCO_SHARED, and this translation unit owns it (see
+// tls_provider.hpp's RELOCO_TLS_DECLARE/RELOCO_TLS_DEFINE).
+#include "park.hpp"
+
+RELOCO_TLS_DEFINE(reloco::shared_ptr<reloco::detail::parker>, reloco::detail::current_thread_parker_tag);

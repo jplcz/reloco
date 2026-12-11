@@ -211,6 +211,7 @@
 #include <reloco/detail/node_base.hpp>
 #include <reloco/detail/rbtree_base.hpp>
 #include <reloco/detail/sanitizer.hpp>
+#include <reloco/detail/slot_instance.hpp>
 #include <reloco/detail/string_ops_base.hpp>
 #include <reloco/detail/tree_base.hpp>
 #include <reloco/detail/type_metadata.hpp>

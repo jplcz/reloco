@@ -144,6 +144,21 @@ private:
 struct current_thread_parker_tag {};
 using current_thread_parker_slot = tls_provider<shared_ptr<parker>, current_thread_parker_tag>;
 
+} // namespace detail
+
+// One parker slot per program under RELOCO_SHARED: without this, every
+// shared object would cache its own parker for the same thread, so a
+// thread_handle obtained in one module would unpark a different parker
+// than this_thread::park() waits on in another -- a lost wakeup. Declared
+// before current_thread_parker() below, the slot's first use; owned
+// (RELOCO_TLS_DEFINE) by the RELOCO_SHARED_BUILD translation unit, see
+// reloco_compile.hpp and tls_provider.hpp's RELOCO_TLS_DECLARE.
+#if defined(RELOCO_SHARED)
+RELOCO_TLS_DECLARE(shared_ptr<detail::parker>, detail::current_thread_parker_tag);
+#endif
+
+namespace detail {
+
 /** @brief Returns the calling thread's own parker, lazily creating it (and
  * caching it in TLS) on first use. */
 [[nodiscard]] inline shared_ptr<parker> current_thread_parker() noexcept {
