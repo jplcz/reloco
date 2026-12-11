@@ -107,6 +107,8 @@ RELOCO_API void rb_unlink(node_header *&root, node_header *node) noexcept {
         rotate_left(root, child_parent);
         sibling = child_parent->right;
       }
+      // A doubly-black node always has a sibling: its path holds at least one more black node.
+      RELOCO_ASSERT(sibling != nullptr, "reloco rbtree: doubly-black node without a sibling");
       if (is_black(sibling->left) && is_black(sibling->right)) {
         sibling->set_aux(red);
         child = child_parent;
@@ -133,6 +135,8 @@ RELOCO_API void rb_unlink(node_header *&root, node_header *node) noexcept {
         rotate_right(root, child_parent);
         sibling = child_parent->left;
       }
+      // A doubly-black node always has a sibling: its path holds at least one more black node.
+      RELOCO_ASSERT(sibling != nullptr, "reloco rbtree: doubly-black node without a sibling");
       if (is_black(sibling->left) && is_black(sibling->right)) {
         sibling->set_aux(red);
         child = child_parent;
