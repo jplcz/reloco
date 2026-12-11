@@ -355,6 +355,33 @@ merging under `RELOCO_ENABLE_EXPORT` (ELF only). A `RELOCO_SHARED` module that p
 unparks therefore needs the `RELOCO_SHARED_BUILD` translation unit linked
 in, just as it already does for `thread::try_spawn`.
 
+## Configuration must match: the link-time check
+
+Some configuration macros change object layout without changing any mangled
+name. A consumer built with one value and the reloco shared library built with
+another would link and then corrupt memory. Under `RELOCO_SHARED`
+(`detail/abi_check.hpp`), each of them is turned into a link error instead:
+
+| Setting | Marker the library exports |
+|---|---|
+| `RELOCO_SSO_STRING_CAPACITY` | `reloco_abi_sso_string_capacity_<N>` |
+| `RELOCO_TLS_MAX_SLOTS` | `reloco_abi_tls_max_slots_<N>` |
+| mutex backend | `reloco_abi_mutex_backend_{pthread,std,custom}` |
+| thread backend | `reloco_abi_thread_backend_{pthread,std,custom}` |
+| `RELOCO_ENABLE_FAULT_INJECTION` | `reloco_abi_fault_injection` |
+
+The `RELOCO_SHARED_BUILD` translation unit defines the marker for its own
+configuration. Each consumer translation unit that includes the matching
+header references the marker for its configuration. A mismatch fails at link
+time (`undefined reference to reloco_abi_sso_string_capacity_23`) or, for a
+plugin, at load time (`undefined symbol: ...`), naming the setting that
+differs. Set the same values everywhere, typically as `PUBLIC` compile
+definitions on the target that builds reloco.
+
+The TLS and per-CPU models and the futex backend may differ between modules,
+so they have no marker. Header-only builds compile reloco into every module,
+so they have no markers either.
+
 ## Testing a shared build
 
 `tests/shared_objects/` builds the layout this page describes out of real

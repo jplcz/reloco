@@ -687,3 +687,14 @@ private:
 } // namespace reloco
 
 RELOCO_END_UNSAFE_BUFFER_USAGE
+
+// The backend sets the thread types' layout under the same mangled names: every RELOCO_SHARED module must agree
+// (detail/abi_check.hpp).
+#include "detail/abi_check.hpp"
+#if defined(RELOCO_THREAD_BACKEND_CUSTOM)
+RELOCO_DETAIL_ABI_CHECK(thread_backend_custom);
+#elif defined(RELOCO_THREAD_BACKEND_PTHREAD)
+RELOCO_DETAIL_ABI_CHECK(thread_backend_pthread);
+#else
+RELOCO_DETAIL_ABI_CHECK(thread_backend_std);
+#endif

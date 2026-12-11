@@ -828,6 +828,18 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
 
         add_jplcz_reloco_shared_objects_test(thread_local
             RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
+
+        # detail/abi_check.hpp: a consumer built with another
+        # RELOCO_SSO_STRING_CAPACITY than the core library must fail to link,
+        # naming the setting. Built only by the test, never by `all`.
+        add_executable(jplcz_reloco_abi_mismatch_probe EXCLUDE_FROM_ALL tests/shared_objects/abi_mismatch.cpp)
+        target_link_libraries(jplcz_reloco_abi_mismatch_probe PRIVATE jplcz_reloco_so_core_thread_local)
+        target_compile_definitions(jplcz_reloco_abi_mismatch_probe PRIVATE RELOCO_SSO_STRING_CAPACITY=23)
+        add_test(NAME jplcz_reloco_abi_mismatch_fails_to_link
+            COMMAND ${CMAKE_COMMAND} --build ${CMAKE_BINARY_DIR} --target jplcz_reloco_abi_mismatch_probe
+                --config $<CONFIG>)
+        set_tests_properties(jplcz_reloco_abi_mismatch_fails_to_link PROPERTIES
+            PASS_REGULAR_EXPRESSION "reloco_abi_sso_string_capacity_23")
         if(JPLCZ_RELOCO_HAVE_PTHREAD_H)
             add_jplcz_reloco_shared_objects_test(pthread
                 RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)

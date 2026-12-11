@@ -210,6 +210,12 @@
 #endif
 #endif
 
+// A consumer that fires fault points needs a reloco library that has the hooks (detail/abi_check.hpp).
+#include "detail/abi_check.hpp"
+#if defined(RELOCO_ENABLE_FAULT_INJECTION)
+RELOCO_DETAIL_ABI_CHECK(fault_injection);
+#endif
+
 namespace reloco {
 
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)

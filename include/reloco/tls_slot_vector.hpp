@@ -145,6 +145,11 @@
 #define RELOCO_TLS_MAX_SLOTS 256
 #endif
 
+// The slot table lives in the reloco library; inline consumer code bounds indices with the same limit
+// (detail/abi_check.hpp).
+#include "detail/abi_check.hpp"
+RELOCO_DETAIL_ABI_CHECK(RELOCO_DETAIL_ABI_CAT(tls_max_slots_, RELOCO_TLS_MAX_SLOTS));
+
 // allocate_slots()/allocate_value()/etc. below call allocator_ref::allocate/
 // deallocate, which are RELOCO_UNSAFE_BUFFER_USAGE-marked -- see
 // allocator.hpp/tls_provider.hpp/keyed_intrusive_registry.hpp.

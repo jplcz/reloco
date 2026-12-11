@@ -14,6 +14,7 @@
 
 ### Added
 
+- Under `RELOCO_SHARED`, a module built with a different `RELOCO_SSO_STRING_CAPACITY`, `RELOCO_TLS_MAX_SLOTS`, mutex or thread backend, or fault-injection setting than the reloco shared library now fails to link (or a plugin fails to load), naming the setting (`detail/abi_check.hpp`). Before, it linked and corrupted memory at run time.
 - Shared-object tests (`tests/shared_objects/`): a core library, two plugins and a test program, all built with hidden visibility, check that slots, singletons, the slot table, masking cookies, park and fault points are one per process. `scripts/check-windows-dlls.sh` runs them as MinGW-w64 DLLs under Wine.
 - `RELOCO_TLS_DECLARE(T, Tag)`/`RELOCO_TLS_DEFINE(T, Tag)` and `RELOCO_PER_CPU_DECLARE(T, Tag)`/`RELOCO_PER_CPU_DEFINE(T, Tag)`: give a `tls_provider` or `per_cpu_provider` slot one owning module, so every shared object uses the same slot instead of its own copy. This works with or without `RELOCO_SHARED`. OS ports can replace the expansion through `RELOCO_TLS_MODEL_OS_DECLARE`/`_DEFINE` and `RELOCO_PER_CPU_MODEL_OS_DECLARE`/`_DEFINE`.
 - The same pairs for `fallible_singleton<T>`/`atomic_fallible_singleton<T>` (`RELOCO_SINGLETON_DECLARE`/`_DEFINE`, `RELOCO_ATOMIC_SINGLETON_DECLARE`/`_DEFINE`) and `tls_slot_index<T, Tag>` (`RELOCO_TLS_SLOT_INDEX_DECLARE`/`_DEFINE`).

@@ -79,6 +79,10 @@
 #define RELOCO_SSO_STRING_CAPACITY 15
 #endif
 
+// The capacity sets sso_string's layout: every RELOCO_SHARED module must agree (detail/abi_check.hpp).
+#include "detail/abi_check.hpp"
+RELOCO_DETAIL_ABI_CHECK(RELOCO_DETAIL_ABI_CAT(sso_string_capacity_, RELOCO_SSO_STRING_CAPACITY));
+
 RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
 namespace reloco {
