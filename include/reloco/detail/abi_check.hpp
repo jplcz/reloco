@@ -46,18 +46,21 @@
 #define RELOCO_DETAIL_ABI_KEEP
 #endif
 
+// The import symbol MSVC's `/include:` must name for a dllimport'ed marker (x86 C names carry a leading
+// underscore). Also used by microfmt's own abi_check.hpp.
+#if defined(_M_IX86)
+#define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp__"
+#else
+#define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp_"
+#endif
+
 #if defined(RELOCO_SHARED) && defined(RELOCO_SHARED_BUILD)
 /** @brief Defines the exported marker for @p setting (build translation unit). Use at global scope. */
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
   extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept {}                                 \
   static_assert(true, "require a semicolon")
 #elif defined(RELOCO_SHARED) && defined(_MSC_VER) && !defined(__clang__)
-// MSVC has no `used`; force the import instead (x86 C names carry a leading underscore).
-#if defined(_M_IX86)
-#define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp__"
-#else
-#define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp_"
-#endif
+// MSVC has no `used`; force the import instead (see RELOCO_DETAIL_ABI_IMPORT_PREFIX).
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
   extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept;                                   \
   __pragma(comment(linker, "/include:" RELOCO_DETAIL_ABI_IMPORT_PREFIX RELOCO_DETAIL_ABI_STR(RELOCO_DETAIL_ABI_CAT(    \
