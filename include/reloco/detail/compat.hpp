@@ -225,10 +225,13 @@
 //     current, unchanged header-only behavior.
 //   - RELOCO_SHARED defined, RELOCO_SHARED_BUILD not defined (consume):
 //     `RELOCO_API` -> plain declaration, no body (+ `__declspec(dllimport)`
-//     on MSVC).
+//     on Windows, MSVC and MinGW alike).
 //   - RELOCO_SHARED and RELOCO_SHARED_BUILD both defined (build):
 //     `RELOCO_API` -> exported, out-of-line definition
-//     (`__declspec(dllexport)` on MSVC, default visibility elsewhere).
+//     (`__declspec(dllexport)` on Windows, default visibility elsewhere;
+//     keyed on `_WIN32`, not `_MSC_VER`: MinGW ignores the visibility
+//     attribute, and its linker stops auto-exporting everything as soon as
+//     a DLL has one explicit `dllexport`).
 //
 // `RELOCO_SHARED_PROVIDE_DEFINITIONS` is 1 exactly when the current TU
 // should pull in `*.ipp` bodies at all (default header-only mode, or the
@@ -247,7 +250,7 @@
 #define RELOCO_API inline
 #define RELOCO_SHARED_PROVIDE_DEFINITIONS 1
 #elif defined(RELOCO_SHARED_BUILD)
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #define RELOCO_API __declspec(dllexport)
 #elif RELOCO_HAS_ATTRIBUTE(visibility)
 #define RELOCO_API __attribute__((visibility("default")))
@@ -256,7 +259,7 @@
 #endif
 #define RELOCO_SHARED_PROVIDE_DEFINITIONS 1
 #else
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #define RELOCO_API __declspec(dllimport)
 #else
 #define RELOCO_API

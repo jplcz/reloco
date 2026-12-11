@@ -118,7 +118,7 @@
  *
  * On the `RELOCO_SHARED_BUILD` side, the explicit instantiation definition
  * is itself annotated `__attribute__((visibility("default")))` on GCC/
- * Clang (`__declspec(dllexport)` on MSVC), so every member it generates is
+ * Clang (`__declspec(dllexport)` on Windows), so every member it generates is
  * exported regardless of `Type`'s own visibility or the building TU's
  * `-fvisibility` default: unlike an ordinary declaration, GCC/Clang honor
  * a `visibility` attribute placed directly on an explicit instantiation,
@@ -141,7 +141,7 @@
 #include "detail/compat.hpp"
 
 #if defined(RELOCO_SHARED_BUILD)
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #define RELOCO_TYPE_INSTANCE_DLLSPEC __declspec(dllexport)
 #elif RELOCO_HAS_ATTRIBUTE(visibility)
 // GCC/Clang: an explicit instantiation *definition* under `-fvisibility=
@@ -158,7 +158,7 @@
 #endif
 #define RELOCO_TYPE_INSTANCE(...) template class RELOCO_TYPE_INSTANCE_DLLSPEC __VA_ARGS__
 #elif defined(RELOCO_SHARED)
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #define RELOCO_TYPE_INSTANCE_DLLSPEC __declspec(dllimport)
 #else
 #define RELOCO_TYPE_INSTANCE_DLLSPEC
