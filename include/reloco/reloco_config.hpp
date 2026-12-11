@@ -229,8 +229,8 @@
 //     shared-object boundary; a single binary, or a -fvisibility=hidden
 //     build with no such sharing, pays no cost either way and needs no
 //     override. No-op regardless on a backend without an equivalent
-//     attribute (e.g. MSVC); see reloco/type_id.hpp for the full rationale
-//     and Windows caveat.
+//     attribute (e.g. MSVC); see reloco/type_id.hpp for the full rationale.
+//     Windows instead relies on RELOCO_TYPE_ID_BY_NAME for type_id.
 //
 //     Only takes effect for a given T if T itself also has default
 //     visibility: GCC/Clang compute a template instantiation's visibility
@@ -249,6 +249,17 @@
 //     Forced on, regardless of this macro, under RELOCO_SHARED (and so
 //     RELOCO_SHARED_BUILD): every module of a RELOCO_SHARED program sits
 //     on a shared-object boundary by definition.
+//
+// RELOCO_TYPE_ID_BY_NAME
+//     Set to 1 to make reloco::type_id also compare equal for two types
+//     registered with RELOCO_TYPE_ID_NAME under the same name, so a
+//     registered type keeps one identity across module boundaries that do
+//     not merge type_id_tag<T>::tag: -Bsymbolic, a plugin dlopen()ed with
+//     RTLD_LOCAL, or any DLL. Always 1 on Windows (0 there is an error);
+//     defaults to 0 elsewhere. Registered names must then be unique per
+//     type process-wide. Adds a 64-bit name key to type_id. Every module of
+//     a RELOCO_SHARED program must agree (link-time check). See
+//     reloco/type_id.hpp.
 //
 // RELOCO_IMPLICIT_TYPEID
 //     Define (to any value) to let reloco/type_id.hpp's type_id::name()

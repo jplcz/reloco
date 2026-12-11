@@ -411,8 +411,21 @@ park/unpark, and a fault point armed in the program and fired in a plugin.
 CMake adds it once per TLS model (`jplcz_reloco_shared_objects_*_tests`).
 
 `scripts/check-windows-dlls.sh` cross-compiles the same tests with
-MinGW-w64 into DLLs and runs them under Wine. The fault-point test is left
-out there, because `type_id` is not yet shared across DLLs.
+MinGW-w64 into DLLs and runs them under Wine.
+
+## `type_id` across modules
+
+`type_id` identity is the address of `type_id_tag<T>::tag`. On ELF,
+`RELOCO_EXPORT` (forced on under `RELOCO_SHARED`) lets the dynamic linker
+merge that symbol into one per process, for any `T` with default visibility
+or a `RELOCO_TYPE_ID_NAME` registration. Some boundaries never merge it:
+every Windows DLL, `-Bsymbolic` links, and plugins `dlopen`ed with
+`RTLD_LOCAL`. For those, `RELOCO_TYPE_ID_BY_NAME` makes a registered name
+part of the identity, so two modules' copies of a registered `T` compare
+equal, hash equally and order consistently. It is always on for Windows and
+opt-in elsewhere (`reloco_user_config.hpp`). Register every type whose
+`type_id` crosses such a boundary, such as fault-point `Tag`s and
+`any`-stored types, under a process-wide unique name.
 
 ## See also
 

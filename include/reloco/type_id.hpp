@@ -21,7 +21,8 @@
  * values can compare by pointer equality -- no type name string, no hash
  * of a mangled name, and no runtime registration involved.
  *
- * `type_id` is a small, trivially-copyable value type (two pointers): copy
+ * `type_id` is a small, trivially-copyable value type (two pointers, plus a
+ * 64-bit name key under `RELOCO_TYPE_ID_BY_NAME`): copy
  * it, store it, compare it, hash it. A default-constructed `type_id` is a
  * distinct "no type" sentinel (`operator bool()` is `false`), never equal
  * to `type_id::of<T>()` for any `T`; this is what a type-erased container
@@ -117,22 +118,92 @@
  * only useful -- and only something a consumer should have to reason
  * about -- if `type_id`/`any` values for a shared `T` actually do cross a
  * shared-object boundary. On a backend without an equivalent attribute
- * (e.g. MSVC), it is a no-op regardless; Windows' PE/COFF model has no
- * equivalent to ELF's merged default-visibility symbols, so `type_id`
- * equality is not guaranteed across separate DLLs there either way.
+ * (e.g. MSVC), it is a no-op regardless.
+ *
+ * @def RELOCO_TYPE_ID_BY_NAME
+ * @brief Registered names as identity, for module boundaries that do not
+ * merge `tag`. Windows' PE/COFF has no equivalent to ELF's merged
+ * default-visibility symbols, so every DLL gets its own `tag`; on ELF the
+ * same happens with `-Bsymbolic`, or with a plugin `dlopen`ed
+ * `RTLD_LOCAL`. With `RELOCO_TYPE_ID_BY_NAME` set to 1, two `type_id`s
+ * are also equal when both types were registered with
+ * `RELOCO_TYPE_ID_NAME` under the same name, so such a `T` has one
+ * identity on every side of the boundary. Each registration carries a
+ * compile-time hash of its name: `hash()` uses it, and two different names
+ * almost always differ by hash alone, so only a genuine cross-module match
+ * compares the strings. Registered names must then be unique per type
+ * across the whole process (use qualified names). `typeid(T).name()` from
+ * `RELOCO_IMPLICIT_TYPEID` never counts, since TU-local types can share
+ * one. Unregistered types keep address identity.
+ *
+ * Always 1 on Windows (`_WIN32`; defining it to 0 there is an error).
+ * Defaults to 0 elsewhere, keeping `type_id` at two pointers with pointer
+ * comparison; set it to 1 in `reloco_user_config.hpp` (or on the command
+ * line) to opt in. Every module of a `RELOCO_SHARED` program must agree
+ * (checked at link time, see `detail/abi_check.hpp`).
  */
 
+#include "detail/abi_check.hpp"
 #include "detail/compat.hpp"
 #include "lifetime.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <type_traits>
+
+#if defined(_WIN32)
+#if defined(RELOCO_TYPE_ID_BY_NAME) && !RELOCO_TYPE_ID_BY_NAME
+#error "RELOCO_TYPE_ID_BY_NAME cannot be 0 on Windows: DLLs never share type_id_tag<T>::tag"
+#endif
+#undef RELOCO_TYPE_ID_BY_NAME
+#define RELOCO_TYPE_ID_BY_NAME 1
+#elif !defined(RELOCO_TYPE_ID_BY_NAME)
+#define RELOCO_TYPE_ID_BY_NAME 0
+#endif
+
+// type_id's layout and equality depend on it: every RELOCO_SHARED module must agree.
+RELOCO_DETAIL_ABI_CHECK(RELOCO_DETAIL_ABI_CAT(type_id_by_name_, RELOCO_TYPE_ID_BY_NAME));
 
 #if defined(RELOCO_IMPLICIT_TYPEID) && RELOCO_HAS_RTTI
 #include <typeinfo>
 #endif
 
 namespace reloco {
+
+namespace detail {
+
+/** @brief FNV-1a 64 of a registered `type_id` name; never 0 (0 means "no name identity"). */
+[[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *name) noexcept {
+  std::uint64_t h = UINT64_C(0xcbf29ce484222325);
+  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+  for (; *name != '\0'; ++name) {
+    h ^= static_cast<unsigned char>(*name);
+    h *= UINT64_C(0x100000001b3);
+  }
+  RELOCO_END_UNSAFE_BUFFER_USAGE
+  return h != 0 ? h : 1;
+}
+
+/** @brief `type_id_tag<T>::name_key` if the tag has one (`RELOCO_TYPE_ID_NAME`), else 0. */
+template <typename Tag, typename = void> struct type_id_name_key_of : std::integral_constant<std::uint64_t, 0> {};
+template <typename Tag>
+struct type_id_name_key_of<Tag, std::void_t<decltype(Tag::name_key)>>
+    : std::integral_constant<std::uint64_t, Tag::name_key> {};
+
+/** @brief Compares two registered names (only reached when their keys already match). */
+[[nodiscard]] constexpr bool type_id_names_equal(const char *a, const char *b) noexcept {
+  // No pointer-equality shortcut: whether two equal literals share storage is unspecified, so that comparison is
+  // not a constant expression.
+  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+  for (; *a != '\0' && *a == *b; ++a, ++b) {
+  }
+  const bool equal = *a == *b;
+  RELOCO_END_UNSAFE_BUFFER_USAGE
+  return equal;
+}
+
+} // namespace detail
 
 /**
  * @brief Per-`T` identity, and optional debug name, backing
@@ -175,9 +246,12 @@ template <typename T> struct RELOCO_EXPORT type_id_tag {
  *
  * The specialization is `RELOCO_EXPORT`, so registering a name also marks
  * `T`'s `type_id` as shared across shared objects even when `T` itself has
- * hidden visibility (see the file-level docs). Use it for every `T` whose
- * `type_id` must compare equal across modules, e.g. a fault-injection
- * `Tag` armed from a different shared object than the fault point.
+ * hidden visibility (see the file-level docs). Under
+ * `RELOCO_TYPE_ID_BY_NAME` (always on Windows) the name itself is part of
+ * `T`'s identity, so it must be unique per type process-wide. Use it for
+ * every `T` whose `type_id` must compare equal across modules, e.g. a
+ * fault-injection `Tag` armed from a different shared object than the
+ * fault point.
  *
  * Usable at global scope or inside `namespace reloco` (it fully
  * qualifies the specialization itself), but not inside any other
@@ -201,6 +275,7 @@ template <typename T> struct RELOCO_EXPORT type_id_tag {
 #define RELOCO_TYPE_ID_NAME(T, name_str)                                                                               \
   template <> struct RELOCO_EXPORT reloco::type_id_tag<T> {                                                            \
     static constexpr char tag = 0;                                                                                     \
+    [[maybe_unused]] static constexpr std::uint64_t name_key = ::reloco::detail::type_id_name_key(name_str);           \
     static constexpr const char *RELOCO_STATIC_STR name() noexcept { return name_str; }                                \
   }
 
@@ -223,24 +298,62 @@ public:
    * translation unit.
    */
   template <typename T> [[nodiscard]] static constexpr type_id of() noexcept {
+#if RELOCO_TYPE_ID_BY_NAME
+    return type_id(&type_id_tag<T>::tag, type_id_tag<T>::name(), detail::type_id_name_key_of<type_id_tag<T>>::value);
+#else
     return type_id(&type_id_tag<T>::tag, type_id_tag<T>::name());
+#endif
   }
 
   /** @brief `false` for a default-constructed ("no type") instance, `true`
    * for any `type_id::of<T>()`. */
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return tag_ != nullptr; }
 
+#if RELOCO_TYPE_ID_BY_NAME
+  [[nodiscard]] constexpr bool operator==(type_id other) const noexcept {
+    return tag_ == other.tag_ || (key_ != 0 && key_ == other.key_ && detail::type_id_names_equal(name_, other.name_));
+  }
+  [[nodiscard]] constexpr bool operator!=(type_id other) const noexcept { return !(*this == other); }
+
+  /** Named types first, ordered by key and then name; then unnamed ones by address. */
+  [[nodiscard]] bool operator<(type_id other) const noexcept {
+    if (*this == other)
+      return false;
+    if ((key_ != 0) != (other.key_ != 0))
+      return key_ != 0;
+    if (key_ != 0) {
+      if (key_ != other.key_)
+        return key_ < other.key_;
+      const char *a = name_;
+      const char *b = other.name_;
+      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+      for (; *a != '\0' && *a == *b; ++a, ++b) {
+      }
+      const bool less = static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
+      RELOCO_END_UNSAFE_BUFFER_USAGE
+      return less;
+    }
+    return std::less<const void *>{}(tag_, other.tag_);
+  }
+#else
   [[nodiscard]] constexpr bool operator==(type_id other) const noexcept { return tag_ == other.tag_; }
   [[nodiscard]] constexpr bool operator!=(type_id other) const noexcept { return tag_ != other.tag_; }
 
   [[nodiscard]] bool operator<(type_id other) const noexcept { return std::less<const void *>{}(tag_, other.tag_); }
+#endif
   [[nodiscard]] bool operator>(type_id other) const noexcept { return other < *this; }
   [[nodiscard]] bool operator<=(type_id other) const noexcept { return !(other < *this); }
   [[nodiscard]] bool operator>=(type_id other) const noexcept { return !(*this < other); }
 
   /** @brief Matching Rust's `Hash` implementation for `TypeId`; also
    * backs the `std::hash<reloco::type_id>` specialization below. */
-  [[nodiscard]] std::size_t hash() const noexcept { return std::hash<const void *>{}(tag_); }
+  [[nodiscard]] std::size_t hash() const noexcept {
+#if RELOCO_TYPE_ID_BY_NAME
+    if (key_ != 0)
+      return static_cast<std::size_t>(key_);
+#endif
+    return std::hash<const void *>{}(tag_);
+  }
 
   /**
    * @brief Optional, game-engine-style debug name registered for this
@@ -255,10 +368,19 @@ public:
 private:
   // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
   constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name) noexcept : tag_(tag), name_(name) {}
+#if RELOCO_TYPE_ID_BY_NAME
+  // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
+  constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name, std::uint64_t key) noexcept
+      : tag_(tag), name_(name), key_(key) {}
+#endif
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
   const void *tag_{nullptr};
   const char *RELOCO_STATIC_STR name_{nullptr};
+#if RELOCO_TYPE_ID_BY_NAME
+  /** `RELOCO_TYPE_ID_NAME`'s name hash, 0 for an unregistered type or the sentinel. */
+  std::uint64_t key_{0};
+#endif
 };
 
 /**

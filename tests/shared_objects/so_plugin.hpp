@@ -35,7 +35,8 @@
   attr int *p##_unmask(so_masked_bytes masked) noexcept;                                                               \
   attr void p##_current_thread(reloco::optional<reloco::thread_handle> *out) noexcept;                                 \
   attr bool p##_park_for(std::int64_t millis) noexcept;                                                                \
-  attr int p##_fire_fault(int value) noexcept
+  attr int p##_fire_fault(int value) noexcept;                                                                         \
+  attr void p##_type_ids(reloco::type_id *shared, reloco::type_id *module_local) noexcept
 
 SO_TEST_PLUGIN_FUNCTIONS(SO_PLUGIN_IMPORT, a);
 SO_TEST_PLUGIN_FUNCTIONS(SO_PLUGIN_IMPORT, b);

@@ -10,6 +10,7 @@
 #include <reloco/string_view.hpp>
 #include <reloco/type_id.hpp>
 
+#include <cstdint>
 #include <cstring>
 #include <unordered_set>
 
@@ -105,3 +106,59 @@ TEST(TypeIdTest, ClassicRelocoTypesHaveRegisteredNames) {
   EXPECT_STREQ(reloco::type_id::of<reloco::string_view>().name(), "reloco::string_view");
   EXPECT_STREQ(reloco::type_id::of<reloco::sso_string>().name(), "reloco::sso_string");
 }
+
+// RELOCO_TYPE_ID_BY_NAME: two distinct types registered under one name stand in
+// for one type's copies in two modules that do not share type_id_tag<T>::tag
+// (DLLs, -Bsymbolic, RTLD_LOCAL plugins).
+namespace by_name_one {
+struct same {};
+} // namespace by_name_one
+namespace by_name_two {
+struct same {};
+} // namespace by_name_two
+RELOCO_TYPE_ID_NAME(by_name_one::same, "reloco_test::same");
+RELOCO_TYPE_ID_NAME(by_name_two::same, "reloco_test::same");
+
+TEST(TypeIdTest, RegisteredNameIsIdentityOnlyUnderTypeIdByName) {
+  const auto one = reloco::type_id::of<by_name_one::same>();
+  const auto two = reloco::type_id::of<by_name_two::same>();
+#if RELOCO_TYPE_ID_BY_NAME
+  EXPECT_EQ(one, two);
+  EXPECT_FALSE(one != two);
+  EXPECT_EQ(one.hash(), two.hash());
+  EXPECT_FALSE(one < two);
+  EXPECT_FALSE(two < one);
+  EXPECT_TRUE(one <= two && one >= two);
+#else
+  EXPECT_NE(one, two);
+#endif
+}
+
+TEST(TypeIdTest, DifferentNamesAndUnnamedTypesStayDistinct) {
+  const auto named = reloco::type_id::of<alpha>();
+  const auto other = reloco::type_id::of<by_name_one::same>();
+  const auto unnamed = reloco::type_id::of<unnamed_type>();
+  const auto unnamed2 = reloco::type_id::of<beta>();
+  EXPECT_NE(named, other);
+  EXPECT_NE(named, unnamed);
+  EXPECT_NE(unnamed, unnamed2);
+  EXPECT_NE(reloco::type_id(), unnamed);
+  // A strict total order: exactly one of a < b, b < a for distinct identities.
+  const reloco::type_id all[] = {named, other, unnamed, unnamed2, reloco::type_id()};
+  for (const auto &a : all) {
+    for (const auto &b : all) {
+      if (a == b)
+        EXPECT_FALSE(a < b);
+      else
+        EXPECT_NE(a < b, b < a);
+    }
+  }
+}
+
+#if RELOCO_TYPE_ID_BY_NAME
+TEST(TypeIdTest, ByNameComparisonIsConstexpr) {
+  static_assert(reloco::type_id::of<by_name_one::same>() == reloco::type_id::of<by_name_two::same>());
+  static_assert(reloco::type_id::of<alpha>() != reloco::type_id::of<by_name_one::same>());
+  static_assert(sizeof(reloco::type_id) == 2 * sizeof(void *) + sizeof(std::uint64_t));
+}
+#endif

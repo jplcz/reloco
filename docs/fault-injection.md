@@ -373,6 +373,10 @@ Rules for this mode:
   silently never fires from the other side. `RELOCO_SHARED` forces
   `RELOCO_EXPORT` on, so fundamental `Args` (`int`, `std::uint64_t`, ...)
   need nothing; a class-type `Args` needs the same registration as `Tag`.
+  On Windows, where DLLs never share that symbol, and on ELF with
+  `RELOCO_TYPE_ID_BY_NAME`, the registered name itself is the identity, so
+  the same registration covers those too (see
+  [shared-library.md](shared-library.md#type_id-across-modules)).
 
   ```cpp
   // mylib/fault_points.hpp -- included by mylib's .ipp code and by its tests

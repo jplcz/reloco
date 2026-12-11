@@ -656,6 +656,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # RELOCO_IMPLICIT_TYPEID is defined only for this translation unit (see
     # that file), so it never affects type_id::name() anywhere else in the
     # suite.
+    # tests/test_type_id.cpp again with RELOCO_TYPE_ID_BY_NAME=1 (the Windows
+    # default, opt-in elsewhere): registered names as type identity.
+    add_executable(jplcz_reloco_type_id_by_name_tests tests/test_type_id.cpp)
+    target_link_libraries(jplcz_reloco_type_id_by_name_tests PRIVATE jplcz_reloco GTest::gtest_main)
+    target_compile_definitions(jplcz_reloco_type_id_by_name_tests PRIVATE RELOCO_TYPE_ID_BY_NAME=1)
+    jplcz_reloco_enable_warnings(jplcz_reloco_type_id_by_name_tests)
+    gtest_discover_tests(jplcz_reloco_type_id_by_name_tests TEST_PREFIX "ByName.")
+
     add_executable(jplcz_reloco_implicit_typeid_tests tests/test_type_id_implicit_typeid.cpp)
     target_link_libraries(jplcz_reloco_implicit_typeid_tests PRIVATE
         jplcz_reloco GTest::gtest_main)
@@ -799,7 +807,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic") # bare-metal toolchains have no shared libraries
         function(add_jplcz_reloco_shared_objects_test SUFFIX TLS_MODEL PER_CPU_MODEL)
             set(defs RELOCO_SHARED RELOCO_ENABLE_FAULT_INJECTION
-                RELOCO_TLS_MODEL=${TLS_MODEL} RELOCO_PER_CPU_MODEL=${PER_CPU_MODEL})
+                RELOCO_TLS_MODEL=${TLS_MODEL} RELOCO_PER_CPU_MODEL=${PER_CPU_MODEL} ${ARGN})
             set(core jplcz_reloco_so_core_${SUFFIX})
             add_library(${core} SHARED tests/shared_objects/core.cpp)
             target_link_libraries(${core} PUBLIC jplcz_reloco)
@@ -828,6 +836,10 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
 
         add_jplcz_reloco_shared_objects_test(thread_local
             RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
+        # RELOCO_TYPE_ID_BY_NAME (the Windows default): module-local copies of
+        # a registered type share one type_id.
+        add_jplcz_reloco_shared_objects_test(by_name
+            RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL RELOCO_TYPE_ID_BY_NAME=1)
 
         # detail/abi_check.hpp: a consumer built with another
         # RELOCO_SSO_STRING_CAPACITY than the core library must fail to link,

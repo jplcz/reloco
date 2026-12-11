@@ -21,7 +21,9 @@
 #include <cstdint>
 #include <utility>
 
-#if RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_THREAD_LOCAL
+#if RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_THREAD_LOCAL && RELOCO_TYPE_ID_BY_NAME && !defined(_WIN32)
+#define SO_TEST_SUITE SharedObjectsTest_ThreadLocalByName
+#elif RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_THREAD_LOCAL
 #define SO_TEST_SUITE SharedObjectsTest_ThreadLocal
 #elif RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD
 #define SO_TEST_SUITE SharedObjectsTest_Pthread
@@ -104,7 +106,21 @@ TEST(SO_TEST_SUITE, UnparkThroughOneModuleWakesParkInAnother) {
   EXPECT_TRUE(woke_in_time.load(std::memory_order_acquire));
 }
 
-#if !defined(_WIN32) // type_id is not shared across DLLs yet, so neither are fault signatures.
+TEST(SO_TEST_SUITE, RegisteredTypeIdIsShared) {
+  reloco::type_id a_shared, a_local, b_shared, b_local;
+  a_type_ids(&a_shared, &a_local);
+  b_type_ids(&b_shared, &b_local);
+  EXPECT_EQ(reloco::type_id_of<so_test::cross_module_fault>(), a_shared);
+  EXPECT_EQ(a_shared, b_shared);
+  EXPECT_EQ(a_shared.hash(), b_shared.hash());
+#if RELOCO_TYPE_ID_BY_NAME
+  EXPECT_EQ(a_local, b_local);
+  EXPECT_EQ(a_local.hash(), b_local.hash());
+#else
+  EXPECT_NE(a_local, b_local); // two TU-local types: address identity keeps them apart
+#endif
+}
+
 TEST(SO_TEST_SUITE, FaultArmedHereFiresInPlugin) {
   int fires = 0;
   auto hook = [&fires](int &value) noexcept {
@@ -116,4 +132,3 @@ TEST(SO_TEST_SUITE, FaultArmedHereFiresInPlugin) {
   EXPECT_EQ(7, b_fire_fault(2));
   EXPECT_EQ(2, fires);
 }
-#endif

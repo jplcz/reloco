@@ -120,6 +120,18 @@ SO_PLUGIN_EXPORT bool SO_FN(park_for)(std::int64_t millis) noexcept {
   return reloco::this_thread::park_timeout(reloco::duration::from_millis(static_cast<std::uint64_t>(millis)));
 }
 
+namespace {
+// One per plugin, deliberately TU-local: two modules' private copies of "the
+// same" registered type, which only RELOCO_TYPE_ID_BY_NAME joins.
+struct module_local_type {};
+} // namespace
+RELOCO_TYPE_ID_NAME(module_local_type, "so_test::module_local_type");
+
+SO_PLUGIN_EXPORT void SO_FN(type_ids)(reloco::type_id *shared, reloco::type_id *module_local) noexcept {
+  *shared = reloco::type_id_of<so_test::cross_module_fault>();
+  *module_local = reloco::type_id_of<module_local_type>();
+}
+
 SO_PLUGIN_EXPORT int SO_FN(fire_fault)(int value) noexcept {
   RELOCO_FAULT_POINT_ARGS(so_test::cross_module_fault, value);
   return value;
