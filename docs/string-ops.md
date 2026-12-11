@@ -25,6 +25,7 @@ Three rules keep the code predictable:
 | Group | Members |
 |---|---|
 | View forwarding (read-only) | `find`, `rfind`, `find_first_of`, `find_first_not_of`, `find_last_not_of`, `find_if`, `rfind_if`, `contains`, `count`, `matches`, `match_indices`, `starts_with`, `ends_with`, `strip_prefix`, `strip_suffix`, `trim*`, `split*`, `rsplit*`, `lines`, `split_once`, `rsplit_once`, `split_at`, `try_split_at`, `substr`, `try_substr`, `try_parse<Int>`, `try_parse_bool`, ASCII comparisons, `is_valid_utf8`, `try_char_count`, `utf8_chars` |
+| Comparison | `==`, `!=`, `<`, `<=`, `>`, `>=`: lexicographic, in either order, against any of `string`, `sso_string`, `inline_string<N>` (any `N`), `string_view`, `std::basic_string_view`, `std::basic_string`, `const CharT *` and string literals |
 | Cutting | `truncate(len)`, `trim_in_place`, `trim_start_in_place`, `trim_end_in_place`, `trim_matches_in_place`, `trim_start_matches_in_place`, `trim_end_matches_in_place`, `strip_prefix_in_place`, `strip_suffix_in_place`, `retain(pred)`, `dedup_chars()` |
 | Replacing / splitting off | `try_replace_range(pos, count, sv)`, `try_replace_all(from, to)`, `try_replacen(from, to, n)`, `try_prepend(sv)`, `try_split_off(pos)`, `try_drain(pos, count)` |
 | Case | `make_ascii_uppercase`, `make_ascii_lowercase`, `make_ascii_titlecase` |
@@ -43,6 +44,9 @@ Notes worth knowing:
   *as characters*, so the string doubles as a byte buffer.
 - Base64 and hex are encodings, not cryptography; use a crypto library for hashes, signatures and ciphers.
 - No floating point and no locale dependence anywhere.
+- Comparisons are transparent: `s == other_sso`, `"key" < s`, `s >= std::string_view(x)` all compare the text
+  without converting or allocating, and two owning strings of different kinds compare directly. A string only
+  compares with text of its own character type (`string` vs `wstring_view` does not compile).
 
 ## Example 1 — cleaning user input
 

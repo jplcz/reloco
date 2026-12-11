@@ -57,6 +57,31 @@ RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
   }                                                                                                                    \
   template <typename... Args> void name(Args &&...) const && = delete
 
+/** @brief True for the owning strings built on `string_ops_base` (`string`, `sso_string`, `inline_string`). */
+template <typename T, typename = void> struct is_owning_string : std::false_type {};
+template <typename T>
+struct is_owning_string<T, std::void_t<typename T::reloco_owning_string_marker>> : std::true_type {};
+template <typename T> inline constexpr bool is_owning_string_v = is_owning_string<T>::value;
+
+/** @brief True when `T` compares as text against a string of `CharT`/`TraitsT`: anything that converts to its
+ * `basic_string_view` (reloco and `std` views and strings, owning reloco strings, `const CharT *`, literals). */
+template <typename T, typename CharT, typename TraitsT>
+inline constexpr bool is_string_comparand_v = std::is_convertible_v<const T &, basic_string_view<CharT, TraitsT>>;
+
+// One comparison operator for every owning string: `Derived op X` for any comparand `X` (including another owning
+// string of any kind or capacity), and `X op Derived` only for a non-owning `X`, so two owning strings meet exactly
+// one candidate. Both are exact matches, so they win over the view's own operators, which need a conversion.
+#define RELOCO_STRING_COMPARE_(op)                                                                                     \
+  template <typename R, std::enable_if_t<is_string_comparand_v<R, CharT, TraitsT>, int> = 0>                           \
+  [[nodiscard]] friend bool operator op(const Derived &lhs, const R &rhs) noexcept {                                   \
+    return lhs.view() op view_type(rhs);                                                                               \
+  }                                                                                                                    \
+  template <typename L, std::enable_if_t<!is_owning_string_v<L> && is_string_comparand_v<L, CharT, TraitsT>, int> = 0> \
+  [[nodiscard]] friend bool operator op(const L &lhs, const Derived &rhs) noexcept {                                   \
+    return view_type(lhs) op rhs.view();                                                                               \
+  }                                                                                                                    \
+  static_assert(true, "require a semicolon")
+
 /**
  * @brief CRTP base shared by every mutable reloco string.
  * @tparam Derived the concrete string (must provide the primitives listed in the file comment).
@@ -67,7 +92,22 @@ public:
   using size_type = std::size_t;
   static constexpr size_type npos = view_type::npos;
 
-  // ---- read-only operations, forwarded to basic_string_view -------------------------------------------------
+  /** @brief Marks the owning strings for `is_owning_string`. */
+  using reloco_owning_string_marker = void;
+
+  // ---- comparison: lexicographic, transparent across every string type -------------------------------------
+  // `==`, `!=`, `<`, `<=`, `>`, `>=` against `string`, `sso_string`, `inline_string<N>` (any `N`),
+  // `string_view`, `std::basic_string_view`, `std::basic_string`, `const CharT *` and string literals, in either
+  // order.
+
+  RELOCO_STRING_COMPARE_(==);
+  RELOCO_STRING_COMPARE_(!=);
+  RELOCO_STRING_COMPARE_(<);
+  RELOCO_STRING_COMPARE_(<=);
+  RELOCO_STRING_COMPARE_(>);
+  RELOCO_STRING_COMPARE_(>=);
+
+  // ---- read-only operations, forwarded to basic_string_view (continued) ----
 
   RELOCO_STRING_FORWARD_(find);
   RELOCO_STRING_FORWARD_(rfind);
@@ -887,6 +927,7 @@ private:
 };
 
 #undef RELOCO_STRING_FORWARD_
+#undef RELOCO_STRING_COMPARE_
 #undef RELOCO_STRING_FORWARD_LIFETIMEBOUND_
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

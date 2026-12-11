@@ -1168,6 +1168,42 @@ public:
     return basic_string_view(lhs) < rhs;
   }
 
+  friend constexpr bool operator<=(basic_string_view lhs, basic_string_view rhs) noexcept {
+    return lhs.compare_impl(rhs) <= 0;
+  }
+  friend constexpr bool operator>(basic_string_view lhs, basic_string_view rhs) noexcept {
+    return lhs.compare_impl(rhs) > 0;
+  }
+  friend constexpr bool operator>=(basic_string_view lhs, basic_string_view rhs) noexcept {
+    return lhs.compare_impl(rhs) >= 0;
+  }
+
+  friend constexpr bool operator<=(basic_string_view lhs, base rhs) noexcept { return lhs <= basic_string_view(rhs); }
+  friend constexpr bool operator<=(base lhs, basic_string_view rhs) noexcept { return basic_string_view(lhs) <= rhs; }
+  friend constexpr bool operator>(basic_string_view lhs, base rhs) noexcept { return lhs > basic_string_view(rhs); }
+  friend constexpr bool operator>(base lhs, basic_string_view rhs) noexcept { return basic_string_view(lhs) > rhs; }
+  friend constexpr bool operator>=(basic_string_view lhs, base rhs) noexcept { return lhs >= basic_string_view(rhs); }
+  friend constexpr bool operator>=(base lhs, basic_string_view rhs) noexcept { return basic_string_view(lhs) >= rhs; }
+
+  friend constexpr bool operator<=(basic_string_view lhs, const CharT *rhs) noexcept {
+    return lhs <= basic_string_view(rhs);
+  }
+  friend constexpr bool operator<=(const CharT *lhs, basic_string_view rhs) noexcept {
+    return basic_string_view(lhs) <= rhs;
+  }
+  friend constexpr bool operator>(basic_string_view lhs, const CharT *rhs) noexcept {
+    return lhs > basic_string_view(rhs);
+  }
+  friend constexpr bool operator>(const CharT *lhs, basic_string_view rhs) noexcept {
+    return basic_string_view(lhs) > rhs;
+  }
+  friend constexpr bool operator>=(basic_string_view lhs, const CharT *rhs) noexcept {
+    return lhs >= basic_string_view(rhs);
+  }
+  friend constexpr bool operator>=(const CharT *lhs, basic_string_view rhs) noexcept {
+    return basic_string_view(lhs) >= rhs;
+  }
+
   [[nodiscard]] static constexpr basic_string_view from_range(const CharT *first, const CharT *last) noexcept {
     RELOCO_ASSERT(first <= last, "invalid pointer range for string_view");
     return basic_string_view(first, static_cast<size_type>(last - first));

@@ -624,16 +624,7 @@ public:
 
   // ---- searching ----
 
-  // ---- comparison ----
-
-  friend bool operator==(const basic_string &lhs, const basic_string &rhs) noexcept { return lhs.view() == rhs.view(); }
-  friend bool operator!=(const basic_string &lhs, const basic_string &rhs) noexcept { return !(lhs == rhs); }
-  friend bool operator<(const basic_string &lhs, const basic_string &rhs) noexcept { return lhs.view() < rhs.view(); }
-
-  friend bool operator==(const basic_string &lhs, view_type rhs) noexcept { return lhs.view() == rhs; }
-  friend bool operator==(view_type lhs, const basic_string &rhs) noexcept { return lhs == rhs.view(); }
-  friend bool operator!=(const basic_string &lhs, view_type rhs) noexcept { return !(lhs == rhs); }
-  friend bool operator!=(view_type lhs, const basic_string &rhs) noexcept { return !(lhs == rhs); }
+  // Comparison operators: see detail::string_ops_base (transparent across every string type).
 
 private:
   static CharT &empty_char() noexcept {

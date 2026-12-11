@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Strings compare transparently. `string`, `sso_string` and `inline_string<N>` support `==`, `!=`, `<`, `<=`, `>` and `>=`, in either order, with each other (any capacity), `string_view`, `std::string_view`, `std::string`, `const char *` and literals. Before, the owning strings compared only with their own type and `string_view`, ordering against views was missing, and `string_view` itself had no `<=`, `>` or `>=`.
 - The masking and tamper cookies (`masked_pointer`, `masked_byte_region`, `tamper`), the `tls_slot_vector` slot table and its hosted thread pointer now sit behind `RELOCO_API` accessors (new `.ipp` files, covered by `reloco_compile.hpp`), so under `RELOCO_SHARED` one module owns them on every platform. Their classes are also `RELOCO_EXPORT`, for header-only builds with `RELOCO_ENABLE_EXPORT`. Before, each shared object built with `-fvisibility=hidden` got its own copy, so a pointer masked in one module failed its integrity check in another.
 - `RELOCO_API` and `RELOCO_TYPE_INSTANCE` use `__declspec(dllexport)`/`dllimport` on every Windows toolchain (`_WIN32`), not only MSVC. MinGW ignores the visibility attribute, and its linker stops exporting everything automatically once a DLL has a single explicit `dllexport`, which dropped all of reloco's exports.
 - `heap_allocator` builds with MinGW: the Windows CRT's `_aligned_malloc`/`_aligned_free` path is now selected by `_WIN32` instead of `_MSC_VER`, as MinGW has no `std::aligned_alloc`.

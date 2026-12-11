@@ -11,6 +11,9 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
+#include <type_traits>
+#include <utility>
 
 namespace {
 
@@ -346,4 +349,66 @@ TYPED_TEST(StringOps, RangeReplaceAndDrain) {
   ASSERT_TRUE(drained);
   EXPECT_EQ(str(*drained), "yo ");
   EXPECT_EQ(str(s), "there");
+}
+
+namespace {
+
+// Checks all six operators, in both orders, between a and b, where a holds
+// "abc" and b holds `rhs_text` ("abc" or "abd").
+template <typename A, typename B> void expect_compares(const A &a, const B &b, bool equal) {
+  EXPECT_EQ(equal, a == b);
+  EXPECT_EQ(equal, b == a);
+  EXPECT_EQ(!equal, a != b);
+  EXPECT_EQ(!equal, b != a);
+  EXPECT_EQ(!equal, a < b);
+  EXPECT_FALSE(b < a);
+  EXPECT_TRUE(a <= b);
+  EXPECT_EQ(equal, b <= a);
+  EXPECT_FALSE(a > b);
+  EXPECT_EQ(!equal, b > a);
+  EXPECT_EQ(equal, a >= b);
+  EXPECT_TRUE(b >= a);
+}
+
+template <typename A, typename B, typename = void> struct is_equality_comparable : std::false_type {};
+template <typename A, typename B>
+struct is_equality_comparable<A, B, std::void_t<decltype(std::declval<const A &>() == std::declval<const B &>())>>
+    : std::true_type {};
+
+} // namespace
+
+TYPED_TEST(StringOps, ComparesTransparentlyWithEveryStringType) {
+  const auto s = make<TypeParam>("abc");
+  for (const char *text : {"abc", "abd"}) {
+    SCOPED_TRACE(text);
+    const bool equal = reloco::string_view(text) == "abc";
+    expect_compares(s, make<reloco::string>(text), equal);
+    expect_compares(s, make<reloco::sso_string>(text), equal);
+    expect_compares(s, make<reloco::inline_string<8>>(text), equal);
+    expect_compares(s, make<TypeParam>(text), equal);
+    expect_compares(s, reloco::string_view(text), equal);
+    expect_compares(s, std::string_view(text), equal);
+    expect_compares(s, std::string(text), equal);
+    expect_compares(s, text, equal);
+  }
+  expect_compares(s, "abd", false); // a literal, not a pointer
+  expect_compares(make<TypeParam>(""), s, false);
+}
+
+TEST(StringViewCompare, FullOrderingAgainstViewsAndPointers) {
+  const reloco::string_view abc("abc");
+  expect_compares(abc, reloco::string_view("abd"), false);
+  expect_compares(abc, reloco::string_view("abc"), true);
+  expect_compares(abc, std::string_view("abd"), false);
+  expect_compares(abc, "abd", false);
+  expect_compares(reloco::string_view("ab"), abc, false); // a prefix orders first
+}
+
+TEST(StringViewCompare, OnlyTextOfTheSameCharacterTypeCompares) {
+  static_assert(is_equality_comparable<reloco::string, reloco::sso_string>::value);
+  static_assert(is_equality_comparable<std::string_view, reloco::inline_string<4>>::value);
+  static_assert(!is_equality_comparable<reloco::string, int>::value);
+  static_assert(!is_equality_comparable<reloco::string, char>::value);
+  static_assert(!is_equality_comparable<reloco::string, reloco::wstring_view>::value);
+  static_assert(!is_equality_comparable<reloco::wstring_view, reloco::sso_string>::value);
 }
