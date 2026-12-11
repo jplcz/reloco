@@ -355,6 +355,22 @@ merging under `RELOCO_ENABLE_EXPORT` (ELF only). A `RELOCO_SHARED` module that p
 unparks therefore needs the `RELOCO_SHARED_BUILD` translation unit linked
 in, just as it already does for `thread::try_spawn`.
 
+## Testing a shared build
+
+`tests/shared_objects/` builds the layout this page describes out of real
+shared libraries: a core library that is the `RELOCO_SHARED_BUILD`
+translation unit and owns a set of `*_DECLARE_API` slots and singletons, two
+plugin libraries, and a test program. All four are compiled with
+`-fvisibility=hidden -fvisibility-inlines-hidden`. Each test writes state
+through one module and reads it through another: TLS and per-CPU slots,
+both singletons, a `tls_slot_index` and the slot table, a masked pointer,
+park/unpark, and a fault point armed in the program and fired in a plugin.
+CMake adds it once per TLS model (`jplcz_reloco_shared_objects_*_tests`).
+
+`scripts/check-windows-dlls.sh` cross-compiles the same tests with
+MinGW-w64 into DLLs and runs them under Wine. The fault-point test is left
+out there, because `type_id` is not yet shared across DLLs.
+
 ## See also
 
 - [`reloco/detail/compat.hpp`](../include/reloco/detail/compat.hpp) --

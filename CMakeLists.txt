@@ -790,6 +790,50 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)
     endif()
 
+    # tests/shared_objects/: real shared libraries (DLLs on Windows). A core
+    # library (the RELOCO_SHARED_BUILD unit, owner of reloco's own state and
+    # of every *_DECLARE_API slot in so_slots.hpp) plus two plugin libraries
+    # and the test program, all RELOCO_SHARED consumers built with hidden
+    # visibility, so any state that splits per module fails a test. Once per
+    # TLS model that has threads.
+    if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic") # bare-metal toolchains have no shared libraries
+        function(add_jplcz_reloco_shared_objects_test SUFFIX TLS_MODEL PER_CPU_MODEL)
+            set(defs RELOCO_SHARED RELOCO_ENABLE_FAULT_INJECTION
+                RELOCO_TLS_MODEL=${TLS_MODEL} RELOCO_PER_CPU_MODEL=${PER_CPU_MODEL})
+            set(core jplcz_reloco_so_core_${SUFFIX})
+            add_library(${core} SHARED tests/shared_objects/core.cpp)
+            target_link_libraries(${core} PUBLIC jplcz_reloco)
+            if(Threads_FOUND)
+                target_link_libraries(${core} PUBLIC Threads::Threads)
+            endif()
+            target_compile_definitions(${core} PUBLIC ${defs} PRIVATE RELOCO_SHARED_BUILD)
+            set_target_properties(${core} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+            jplcz_reloco_enable_warnings(${core})
+            foreach(plugin a b)
+                set(target jplcz_reloco_so_plugin_${plugin}_${SUFFIX})
+                add_library(${target} SHARED tests/shared_objects/plugin.cpp)
+                target_link_libraries(${target} PRIVATE ${core})
+                target_compile_definitions(${target} PRIVATE SO_TEST_PLUGIN=${plugin})
+                set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+                jplcz_reloco_enable_warnings(${target})
+            endforeach()
+            set(test jplcz_reloco_shared_objects_${SUFFIX}_tests)
+            add_executable(${test} tests/shared_objects/test_shared_objects.cpp)
+            target_link_libraries(${test} PRIVATE ${core} jplcz_reloco_so_plugin_a_${SUFFIX}
+                jplcz_reloco_so_plugin_b_${SUFFIX} GTest::gtest_main)
+            set_target_properties(${test} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+            jplcz_reloco_enable_warnings(${test})
+            gtest_discover_tests(${test})
+        endfunction()
+
+        add_jplcz_reloco_shared_objects_test(thread_local
+            RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
+        if(JPLCZ_RELOCO_HAVE_PTHREAD_H)
+            add_jplcz_reloco_shared_objects_test(pthread
+                RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)
+        endif()
+    endif()
+
     # boost_intrusive_adapter.hpp itself has no hard Boost dependency (see
     # its own file docs), but exercising it against a real
     # `boost::intrusive::list`/`set` needs Boost actually present -- kept
