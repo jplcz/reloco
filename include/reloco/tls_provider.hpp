@@ -135,7 +135,12 @@
  * - A module that sees the declaration but is not linked against the owner
  *   fails to link (undefined slot symbols) -- never a silently split slot.
  *   The declaration must therefore be visible before any use of the slot:
- *   put it in the header that defines `Tag`, right after it.
+ *   put it in the header that defines `Tag`, right after it. That includes
+ *   a mere call inside an inline function body, which already instantiates
+ *   the class. A declaration that comes too late is not an error: GCC only
+ *   warns "type attributes ignored after type is already defined"
+ *   (`-Wattributes`) and the owner's definition stays hidden, so the
+ *   modules link against nothing and fail to load or split the slot.
  * - Use both at global scope (or inside `namespace reloco`): an explicit
  *   instantiation must appear in a namespace enclosing `reloco`. `T` may
  *   be an alias (spell a type containing a comma through one). Neither

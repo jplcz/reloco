@@ -313,8 +313,12 @@ RELOCO_TLS_DEFINE(mylib::request_ctx *, mylib::request_ctx_tag);
   linked against the owner fails to link rather than silently getting its
   own slot.
 - Put the declaration right after `Tag`, in its header, so no translation
-  unit uses the slot without seeing it. Both macros go at global scope (or
-  inside `namespace reloco`) and take a trailing `;` at the call site. The
+  unit uses the slot without seeing it. Even a call in an inline function
+  body above the declaration is a use. If the declaration comes too late,
+  GCC only warns "type attributes ignored after type is already defined"
+  and the owner's definition stays hidden; treat that warning as an error.
+  Both macros go at global scope (or inside `namespace reloco`) and take a
+  trailing `;` at the call site. The
   definition `static_assert`s that the declaration came first.
 - Only the declaration carries the visibility attribute. GCC rejects one on
   an explicit instantiation that follows a declaration, and the definition
