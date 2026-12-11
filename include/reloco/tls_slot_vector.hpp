@@ -114,8 +114,8 @@
  * again.
  *
  * Shared objects: the slot table and the hosted `tls_local_state_traits<void>`
- * are process-wide, so they are `RELOCO_EXPORT` (default visibility under
- * `RELOCO_SHARED`/`RELOCO_ENABLE_EXPORT`). A `tls_slot_index<T, Tag>` is
+ * are process-wide, so their members are `RELOCO_API` (tls_slot_vector.ipp,
+ * owned by the `RELOCO_SHARED_BUILD` translation unit under `RELOCO_SHARED`). A `tls_slot_index<T, Tag>` is
  * per `(T, Tag)`; for a hidden `T` or `Tag`, give it one owning module with
  * `RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag);` next to `Tag` and
  * `RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag);` in one translation unit of the
@@ -170,8 +170,9 @@ using tls_destroy_fn = void (*)(void *, allocator_ref) noexcept;
  * `static`) fixed-capacity table of every `(T, Tag)` slot index ever
  * registered by `tls_slot_index`. See the file-level doc comment.
  */
-// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
-// shared objects: every module must draw slot indices from, and register destructors in, the same table.
+// One table across shared objects: every module must draw slot indices from,
+// and register destructors in, the same table, so the members are RELOCO_API
+// (tls_slot_vector.ipp) and the build translation unit owns the state.
 class RELOCO_EXPORT tls_slot_table {
 public:
   tls_slot_table() = delete; // namespacing only -- every member is static, never instantiated.
@@ -184,31 +185,15 @@ public:
    * `(T, Tag)` pairs across every `tls_slot_index`/`tls_local_slots` use
    * anywhere.
    */
-  [[nodiscard]] static std::size_t register_slot(tls_destroy_fn destroy) noexcept {
-    lock_.lock();
-    std::size_t index = count_.load(std::memory_order_relaxed);
-    RELOCO_ASSERT(index < RELOCO_TLS_MAX_SLOTS,
-                  "reloco::tls_slot_table::register_slot: RELOCO_TLS_MAX_SLOTS exceeded -- define a bigger "
-                  "RELOCO_TLS_MAX_SLOTS before including <reloco/tls_slot_vector.hpp>");
-    destroy_fns_[index] = destroy;
-    // Release-store publishes destroy_fns_[index] (and every earlier
-    // slot's, transitively) to any thread that subsequently observes the
-    // new slot_count() via an acquire load below.
-    count_.store(index + 1, std::memory_order_release);
-    lock_.unlock();
-    return index;
-  }
+  [[nodiscard]] static RELOCO_API std::size_t register_slot(tls_destroy_fn destroy) noexcept;
 
   /** @brief Monotonically increasing "generation": the number of slots
    * registered so far, process-wide. Lock-free -- this is the hot path
    * every `tls_slot_vector::ensure_capacity` call reads. */
-  [[nodiscard]] static std::size_t slot_count() noexcept { return count_.load(std::memory_order_acquire); }
+  [[nodiscard]] static RELOCO_API std::size_t slot_count() noexcept;
 
   /** @brief `RELOCO_ASSERT`s `index < slot_count()`. */
-  [[nodiscard]] static tls_destroy_fn destroy_for(std::size_t index) noexcept {
-    RELOCO_ASSERT(index < slot_count(), "reloco::tls_slot_table::destroy_for: index out of range");
-    return destroy_fns_[index];
-  }
+  [[nodiscard]] static RELOCO_API tls_destroy_fn destroy_for(std::size_t index) noexcept;
 
 private:
   static inline std::atomic<std::size_t> count_{0};
@@ -545,17 +530,21 @@ template <typename Tag> struct tls_local_state_traits;
  * specialization, for whatever `Tag` it passes to `tls_local_slots`,
  * against its own per-thread/per-task storage.
  *
- * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`), so
- * every shared object finds the calling thread's one slot vector.
+ * Its accessors are `RELOCO_API` (tls_slot_vector.ipp), so every shared
+ * object finds the calling thread's one slot vector.
  */
 template <> struct RELOCO_EXPORT tls_local_state_traits<void> {
-  [[nodiscard]] static void *get() noexcept { return ptr_; }
-  static void set(void *ptr) noexcept { ptr_ = ptr; }
+  [[nodiscard]] static RELOCO_API void *get() noexcept;
+  static RELOCO_API void set(void *ptr) noexcept;
 
 private:
   static inline thread_local void *ptr_ = nullptr;
 };
 #endif // !RELOCO_KERNEL
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "tls_slot_vector.ipp"
+#endif
 
 /**
  * @brief See the file-level doc comment. Lazily creates exactly one

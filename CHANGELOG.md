@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- Under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`, the masking and tamper cookies (`masked_pointer`, `masked_byte_region`, `tamper`), the `tls_slot_vector` slot table and its hosted thread pointer are now `RELOCO_EXPORT`. Before, each shared object built with `-fvisibility=hidden` got its own copy, so a pointer masked in one module failed its integrity check in another.
+- The masking and tamper cookies (`masked_pointer`, `masked_byte_region`, `tamper`), the `tls_slot_vector` slot table and its hosted thread pointer now sit behind `RELOCO_API` accessors (new `.ipp` files, covered by `reloco_compile.hpp`), so under `RELOCO_SHARED` one module owns them on every platform. Their classes are also `RELOCO_EXPORT`, for header-only builds with `RELOCO_ENABLE_EXPORT`. Before, each shared object built with `-fvisibility=hidden` got its own copy, so a pointer masked in one module failed its integrity check in another.
+- `RELOCO_API` and `RELOCO_TYPE_INSTANCE` use `__declspec(dllexport)`/`dllimport` on every Windows toolchain (`_WIN32`), not only MSVC. MinGW ignores the visibility attribute, and its linker stops exporting everything automatically once a DLL has a single explicit `dllexport`, which dropped all of reloco's exports.
 - `heap_allocator` builds with MinGW: the Windows CRT's `_aligned_malloc`/`_aligned_free` path is now selected by `_WIN32` instead of `_MSC_VER`, as MinGW has no `std::aligned_alloc`.
 - `span::as_bytes()` and `as_writable_bytes()` no longer claim the result borrows the span object itself; it borrows what the span views, so the result may outlive a temporary span.
 - `duration::operator+` (and so `instant::operator+`) silently wrapped around on overflow, although `instant` documented it as saturating. It now saturates to `duration::max()`.

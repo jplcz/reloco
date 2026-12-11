@@ -29,6 +29,10 @@
  *   causes their (non-template, so RELOCO_TYPE_INSTANCE does not apply)
  *   definitions to be emitted into this translation unit/the resulting
  *   shared library, instead of duplicated inline into every consumer TU.
+ * - Process-wide state that must be one object per program: the
+ *   masking/tamper cookies (masked_byte_region.hpp, masked_pointer.hpp,
+ *   tamper.hpp) and tls_slot_vector.hpp's slot table and hosted per-thread
+ *   pointer, all behind `RELOCO_API` accessors.
  * - `thread` (thread.hpp) and park.hpp's `detail::current_thread_parker()`
  *   (park.ipp) are `RELOCO_API`-guarded the same way; the latter keeps the
  *   per-thread parker slot here, so every module parks and unparks through
@@ -132,7 +136,11 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "error.hpp"
 #include "fault_injection.hpp"
 #include "heap_allocator.hpp"
+#include "masked_byte_region.hpp"
+#include "masked_pointer.hpp"
 #include "mutex.hpp"
 #include "park.hpp"
 #include "stack_allocator.hpp"
+#include "tamper.hpp"
 #include "thread.hpp"
+#include "tls_slot_vector.hpp"

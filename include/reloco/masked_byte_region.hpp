@@ -106,15 +106,25 @@ inline constexpr uint64_t GOLDEN_RATIO_64 = 0x9e3779b97f4a7c15ULL;
  * global, which would fail to link the moment any translation unit
  * actually used a `masked_byte_region`.
  *
- * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`): this process-wide state must be one object
- * across shared objects, or a region masked in one would fail to unmask in another.
+ * It must be one object across shared objects, or a region masked in one
+ * would fail to unmask in another: see `byte_region_cookie()`.
  */
 struct RELOCO_EXPORT os_byte_region_cookie {
+  /** @brief The cookie, generated on first use. `RELOCO_API`: under `RELOCO_SHARED` the body below exists only in the
+   * `RELOCO_SHARED_BUILD` translation unit (reloco_compile.hpp), so every
+   * module reaches the one process-wide state through it. That holds on
+   * Windows and with `-Bsymbolic` or `dlopen(RTLD_LOCAL)` too, unlike
+   * `RELOCO_EXPORT`'s symbol merging, which only covers header-only builds
+   * with `RELOCO_ENABLE_EXPORT`. */
+  [[nodiscard]] static RELOCO_API uint64_t byte_region_cookie() noexcept;
+
+private:
   static inline once_lock<uint64_t> cookie{};
-  [[nodiscard]] static inline uint64_t byte_region_cookie() noexcept {
-    return cookie.get_or_init(detail::generate_weak_region_cookie);
-  }
 };
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "masked_byte_region.ipp"
+#endif
 #else
 struct os_byte_region_cookie {
   [[nodiscard]] static uint64_t byte_region_cookie() noexcept;

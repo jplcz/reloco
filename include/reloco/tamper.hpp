@@ -10,22 +10,23 @@ namespace security {
 
 #if !defined(RELOCO_KERNEL)
 /** @brief Provides the integrity cookies used by tamper-protected values.
- * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`): this process-wide state must be one object
- * across shared objects, or a value sealed in one would fail its integrity check in another. */
+ * They must be one process-wide set across shared objects, or a value
+ * sealed in one module would fail its integrity check in another: the
+ * accessors are `RELOCO_API` (tamper.ipp). */
 struct RELOCO_EXPORT os_integer_region_cookie {
+  [[nodiscard]] static RELOCO_API uint64_t integer_region_cookie() noexcept;
+  [[nodiscard]] static RELOCO_API uint64_t integer_region_cookie1() noexcept;
+  [[nodiscard]] static RELOCO_API uint64_t integer_region_cookie2() noexcept;
+
+private:
   static inline once_lock<uint64_t> cookie{};
-  [[nodiscard]] static inline uint64_t integer_region_cookie() noexcept {
-    return cookie.get_or_init(detail::generate_weak_region_cookie);
-  }
   static inline once_lock<uint64_t> cookie1{};
-  [[nodiscard]] static inline uint64_t integer_region_cookie1() noexcept {
-    return cookie1.get_or_init(detail::generate_weak_region_cookie);
-  }
   static inline once_lock<uint64_t> cookie2{};
-  [[nodiscard]] static inline uint64_t integer_region_cookie2() noexcept {
-    return cookie2.get_or_init(detail::generate_weak_region_cookie);
-  }
 };
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "tamper.ipp"
+#endif
 #else
 /** @brief Provides the integrity cookies used by tamper-protected values. */
 struct os_integer_region_cookie {

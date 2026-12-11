@@ -344,12 +344,14 @@ RELOCO_TLS_DEFINE(mylib::request_ctx *, mylib::request_ctx_tag);
 The same pairs cover `fallible_singleton<T>`/`atomic_fallible_singleton<T>`
 (`RELOCO_SINGLETON_DECLARE`, `RELOCO_ATOMIC_SINGLETON_DECLARE`) and
 `tls_slot_index<T, Tag>` (`RELOCO_TLS_SLOT_INDEX_DECLARE`). reloco's own
-process-wide state needs no macro: the masking and tamper cookies, the
-`tls_slot_vector` slot table and its hosted thread pointer are
-`RELOCO_EXPORT` (default visibility under `RELOCO_SHARED` or
-`RELOCO_ENABLE_EXPORT`), and park.hpp's per-thread parker lives behind the
-`RELOCO_API` function `detail::current_thread_parker()` (park.ipp), so
-`reloco_compile.hpp` owns it. A `RELOCO_SHARED` module that parks or
+process-wide state needs no macro. The masking and tamper cookies, the
+`tls_slot_vector` slot table and its hosted thread pointer, and park.hpp's
+per-thread parker all sit behind `RELOCO_API` functions in `.ipp` files, so
+under `RELOCO_SHARED` the `reloco_compile.hpp` translation unit owns them.
+Unlike symbol merging, that holds on Windows, with `-Bsymbolic`, and for
+plugins loaded with `dlopen(RTLD_LOCAL)`. In a header-only build shared by
+several shared objects, the same classes still fall back to `RELOCO_EXPORT`
+merging under `RELOCO_ENABLE_EXPORT` (ELF only). A `RELOCO_SHARED` module that parks or
 unparks therefore needs the `RELOCO_SHARED_BUILD` translation unit linked
 in, just as it already does for `thread::try_spawn`.
 

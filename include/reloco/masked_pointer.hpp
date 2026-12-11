@@ -144,8 +144,8 @@ namespace detail {
  * corruption (e.g. it lives in read-only memory once set) -- otherwise
  * prefer `sw_signed_cookie_traits`.
  */
-// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
-// shared objects: a pointer masked in one must unmask in another.
+// One process-wide cookie state across shared objects, so a pointer masked in
+// one module unmasks in another: RELOCO_API accessors (masked_pointer.ipp).
 struct RELOCO_EXPORT sw_cookie_traits {
   using internal_type = uintptr_t;
 
@@ -161,9 +161,8 @@ struct RELOCO_EXPORT sw_cookie_traits {
 
 private:
 #if !defined(RELOCO_KERNEL)
-  [[nodiscard]] static uintptr_t cookie() noexcept {
-    return g_cookie_.get_or_init(detail::generate_weak_process_cookie);
-  }
+  // RELOCO_API: one cookie for every module, see masked_pointer.ipp.
+  [[nodiscard]] static RELOCO_API uintptr_t cookie() noexcept;
 
   static inline once_lock<uintptr_t> g_cookie_{};
 #else
@@ -183,8 +182,8 @@ private:
  * section above. This is `security::default_auth_traits` on every target
  * without hardware pointer authentication.
  */
-// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
-// shared objects: a pointer masked in one must unmask in another.
+// One process-wide cookie state across shared objects, so a pointer masked in
+// one module unmasks in another: RELOCO_API accessors (masked_pointer.ipp).
 struct RELOCO_EXPORT sw_signed_cookie_traits {
   struct internal_type {
     // NOLINTNEXTLINE(reloco-no-c-array): fixed two-word cookie layout, POD by design.
@@ -219,17 +218,9 @@ struct RELOCO_EXPORT sw_signed_cookie_traits {
 
 private:
 #if !defined(RELOCO_KERNEL)
-  [[nodiscard]] static uintptr_t obfuscation_cookie() noexcept {
-    return g_obfuscation_cookie_.get_or_init(detail::generate_weak_process_cookie);
-  }
-
-  [[nodiscard]] static uintptr_t sign_cookie() noexcept {
-    return g_sign_cookie_.get_or_init([]() noexcept {
-      return detail::avalanche_mix(
-          // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
-          static_cast<uint32_t>(detail::generate_weak_process_cookie() ^ UINT64_C(0x5c5c5c5c5c5c5c5c)));
-    });
-  }
+  // RELOCO_API: one pair of cookies for every module, see masked_pointer.ipp.
+  [[nodiscard]] static RELOCO_API uintptr_t obfuscation_cookie() noexcept;
+  [[nodiscard]] static RELOCO_API uintptr_t sign_cookie() noexcept;
 
   static inline once_lock<uintptr_t> g_obfuscation_cookie_{};
   static inline once_lock<uintptr_t> g_sign_cookie_{};
@@ -238,6 +229,10 @@ private:
   [[nodiscard]] static uintptr_t sign_cookie() noexcept;
 #endif
 };
+
+#if !defined(RELOCO_KERNEL) && RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "masked_pointer.ipp"
+#endif
 
 /* =========================================================================
  * TRAIT 3: Hardware Pointer Authentication (ARMv8.3+ PAC)
