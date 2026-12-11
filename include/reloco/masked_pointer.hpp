@@ -144,7 +144,9 @@ namespace detail {
  * corruption (e.g. it lives in read-only memory once set) -- otherwise
  * prefer `sw_signed_cookie_traits`.
  */
-struct sw_cookie_traits {
+// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
+// shared objects: a pointer masked in one must unmask in another.
+struct RELOCO_EXPORT sw_cookie_traits {
   using internal_type = uintptr_t;
 
   template <typename T> [[nodiscard]] static internal_type sign(T *ptr) noexcept {
@@ -181,7 +183,9 @@ private:
  * section above. This is `security::default_auth_traits` on every target
  * without hardware pointer authentication.
  */
-struct sw_signed_cookie_traits {
+// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
+// shared objects: a pointer masked in one must unmask in another.
+struct RELOCO_EXPORT sw_signed_cookie_traits {
   struct internal_type {
     // NOLINTNEXTLINE(reloco-no-c-array): fixed two-word cookie layout, POD by design.
     uintptr_t x[2] = {};

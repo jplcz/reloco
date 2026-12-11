@@ -763,7 +763,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # slots and test_slot_ownership.cpp only seeing their declarations --
     # once per RELOCO_TLS_MODEL (each expands to different instantiations),
     # plus once under RELOCO_SHARED with owner.cpp as the RELOCO_SHARED_BUILD
-    # unit (owning park.hpp's parker slot via reloco_compile.hpp). The test
+    # unit (providing reloco_compile.hpp's RELOCO_API bodies, park.ipp's parker among them). The test
     # file names its gtest suite after the model and configuration.
     function(add_jplcz_reloco_slot_ownership_test NAME TLS_MODEL PER_CPU_MODEL)
         add_executable(${NAME}

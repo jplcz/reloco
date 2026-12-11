@@ -105,8 +105,11 @@ inline constexpr uint64_t GOLDEN_RATIO_64 = 0x9e3779b97f4a7c15ULL;
  * `once_lock.hpp`) rather than a declared-but-never-defined `extern`
  * global, which would fail to link the moment any translation unit
  * actually used a `masked_byte_region`.
+ *
+ * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`): this process-wide state must be one object
+ * across shared objects, or a region masked in one would fail to unmask in another.
  */
-struct os_byte_region_cookie {
+struct RELOCO_EXPORT os_byte_region_cookie {
   static inline once_lock<uint64_t> cookie{};
   [[nodiscard]] static inline uint64_t byte_region_cookie() noexcept {
     return cookie.get_or_init(detail::generate_weak_region_cookie);

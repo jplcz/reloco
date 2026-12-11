@@ -141,40 +141,20 @@ private:
   futex_word available_{0};
 };
 
-struct current_thread_parker_tag {};
-using current_thread_parker_slot = tls_provider<shared_ptr<parker>, current_thread_parker_tag>;
-
-} // namespace detail
-
-// One parker slot per program under RELOCO_SHARED: without this, every
-// shared object would cache its own parker for the same thread, so a
-// thread_handle obtained in one module would unpark a different parker
-// than this_thread::park() waits on in another -- a lost wakeup. Declared
-// before current_thread_parker() below, the slot's first use; owned
-// (RELOCO_TLS_DEFINE) by the RELOCO_SHARED_BUILD translation unit, see
-// reloco_compile.hpp and tls_provider.hpp's RELOCO_TLS_DECLARE.
-#if defined(RELOCO_SHARED)
-RELOCO_TLS_DECLARE(shared_ptr<detail::parker>, detail::current_thread_parker_tag);
-#endif
-
-namespace detail {
-
 /** @brief Returns the calling thread's own parker, lazily creating it (and
- * caching it in TLS) on first use. */
-[[nodiscard]] inline shared_ptr<parker> current_thread_parker() noexcept {
-  auto slot = current_thread_parker_slot::get();
-  RELOCO_ASSERT(slot.has_value(), "this_thread: parker TLS slot allocation failed");
-  shared_ptr<parker> &existing = slot->get();
-  if (existing)
-    return shared_ptr<parker>(existing);
-  auto created = try_create_combined_shared<parker>();
-  RELOCO_ASSERT(created.has_value(), "this_thread: parker allocation failed");
-  const auto set_result = current_thread_parker_slot::set(shared_ptr<parker>(*created));
-  RELOCO_ASSERT(set_result.has_value(), "this_thread: parker TLS slot allocation failed");
-  return shared_ptr<parker>(*created);
-}
+ * caching it in TLS) on first use. `RELOCO_API`: under `RELOCO_SHARED` the
+ * body, and with it the thread-local slot, exists only in the
+ * `RELOCO_SHARED_BUILD` translation unit (park.ipp), so every shared object
+ * parks and unparks through one per-thread parker. Separate slots would
+ * let a `thread_handle` from one module unpark a different parker than
+ * `this_thread::park()` waits on in another: a lost wakeup. */
+[[nodiscard]] RELOCO_API shared_ptr<parker> current_thread_parker() noexcept;
 
 } // namespace detail
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "park.ipp"
+#endif
 
 /**
  * @brief Cheap, cloneable, `Send + Sync` reference to a specific thread's

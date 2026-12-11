@@ -112,12 +112,22 @@
  * threaded, during that same boot window sidesteps the whole concern:
  * no AP-side `get_or_create`/`set` call ever needs to grow (or allocate)
  * again.
+ *
+ * Shared objects: the slot table and the hosted `tls_local_state_traits<void>`
+ * are process-wide, so they are `RELOCO_EXPORT` (default visibility under
+ * `RELOCO_SHARED`/`RELOCO_ENABLE_EXPORT`). A `tls_slot_index<T, Tag>` is
+ * per `(T, Tag)`; for a hidden `T` or `Tag`, give it one owning module with
+ * `RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag);` next to `Tag` and
+ * `RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag);` in one translation unit of the
+ * owner, or each shared object registers its own index (and destructor)
+ * for the same slot.
  */
 
 #include "allocator.hpp"
 #include "bucket_growth.hpp"
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
+#include "detail/slot_instance.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -160,7 +170,9 @@ using tls_destroy_fn = void (*)(void *, allocator_ref) noexcept;
  * `static`) fixed-capacity table of every `(T, Tag)` slot index ever
  * registered by `tls_slot_index`. See the file-level doc comment.
  */
-class tls_slot_table {
+// RELOCO_EXPORT (on under RELOCO_SHARED or RELOCO_ENABLE_EXPORT): this process-wide state must be one object across
+// shared objects: every module must draw slot indices from, and register destructors in, the same table.
+class RELOCO_EXPORT tls_slot_table {
 public:
   tls_slot_table() = delete; // namespacing only -- every member is static, never instantiated.
 
@@ -220,7 +232,7 @@ private:
 template <typename T, typename Tag> class tls_slot_index {
 public:
   [[nodiscard]] static std::size_t get() noexcept {
-    return slot_.get_or_init([]() noexcept { return detail::tls_slot_table::register_slot(&destroy); });
+    return slot().get_or_init([]() noexcept { return detail::tls_slot_table::register_slot(&destroy); });
   }
 
 private:
@@ -232,8 +244,15 @@ private:
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
+  // The only access to `slot_`. Out of class and not `inline`, so
+  // `RELOCO_TLS_SLOT_INDEX_DECLARE` suppresses it in every module but the
+  // owner (see this file's docs).
+  [[nodiscard]] static once_lock<std::size_t> &slot() noexcept;
+
   static inline once_lock<std::size_t> slot_{};
 };
+
+template <typename T, typename Tag> once_lock<std::size_t> &tls_slot_index<T, Tag>::slot() noexcept { return slot_; }
 
 /**
  * @brief See the file-level doc comment. One calling context's growable
@@ -525,8 +544,11 @@ template <typename Tag> struct tls_local_state_traits;
  * free; it must always supply its own `tls_local_state_traits<Tag>`
  * specialization, for whatever `Tag` it passes to `tls_local_slots`,
  * against its own per-thread/per-task storage.
+ *
+ * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`), so
+ * every shared object finds the calling thread's one slot vector.
  */
-template <> struct tls_local_state_traits<void> {
+template <> struct RELOCO_EXPORT tls_local_state_traits<void> {
   [[nodiscard]] static void *get() noexcept { return ptr_; }
   static void set(void *ptr) noexcept { ptr_ = ptr; }
 
@@ -631,6 +653,46 @@ private:
 };
 
 } // namespace reloco
+
+/**
+ * @def RELOCO_TLS_SLOT_INDEX_DECLARE_API(api, T, Tag)
+ * @brief Declares `reloco::tls_slot_index<T, Tag>` as owned by one module,
+ * so every shared object uses the same slot index for `(T, Tag)`. Put it in
+ * the header defining `Tag`, before any use. Same contract as
+ * tls_provider.hpp's `RELOCO_TLS_DECLARE_API` (@p api is used on Windows
+ * only).
+ */
+/**
+ * @def RELOCO_TLS_SLOT_INDEX_DEFINE_API(api, T, Tag)
+ * @brief Instantiates `reloco::tls_slot_index<T, Tag>` in the one module
+ * that owns it. Use in exactly one translation unit, after the declaration.
+ */
+/**
+ * @def RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag)
+ * @brief The `_API` form without an `api` (a no-op on Windows).
+ */
+/**
+ * @def RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag)
+ * @brief The `_API` form without an `api` (a no-op on Windows).
+ */
+#if defined(_WIN32)
+#define RELOCO_DETAIL_TLS_SLOT_INDEX_MEMBER(how, api, T, Tag)                                                          \
+  how(api, reloco::once_lock<std::size_t> &reloco::tls_slot_index<T, Tag>::slot() noexcept)
+#define RELOCO_TLS_SLOT_INDEX_DECLARE_API(api, T, Tag)                                                                 \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::tls_slot_index<T, Tag>);                                                    \
+  RELOCO_DETAIL_TLS_SLOT_INDEX_MEMBER(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T, Tag)
+#define RELOCO_TLS_SLOT_INDEX_DEFINE_API(api, T, Tag)                                                                  \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_TLS_SLOT_INDEX_DEFINE_API", reloco::tls_slot_index<T, Tag>);             \
+  RELOCO_DETAIL_TLS_SLOT_INDEX_MEMBER(RELOCO_DETAIL_SLOT_INSTANTIATE_MEMBER, api, T, Tag)
+#define RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag) static_assert(true, "no-op on Windows, see _API")
+#define RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag) static_assert(true, "no-op on Windows, see _API")
+#else
+#define RELOCO_TLS_SLOT_INDEX_DECLARE_API(api, T, Tag) RELOCO_DETAIL_SLOT_DECLARE(class, reloco::tls_slot_index<T, Tag>)
+#define RELOCO_TLS_SLOT_INDEX_DEFINE_API(api, T, Tag)                                                                  \
+  RELOCO_DETAIL_SLOT_DEFINE(class, "RELOCO_TLS_SLOT_INDEX_DEFINE", reloco::tls_slot_index<T, Tag>)
+#define RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag) RELOCO_TLS_SLOT_INDEX_DECLARE_API(, T, Tag)
+#define RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag) RELOCO_TLS_SLOT_INDEX_DEFINE_API(, T, Tag)
+#endif
 
 RELOCO_END_UNSAFE_CODE
 

@@ -333,12 +333,25 @@ RELOCO_TLS_DEFINE(mylib::request_ctx *, mylib::request_ctx_tag);
   `RELOCO_PER_CPU_MODEL_OS_DECLARE`/`_DEFINE` to replace the expansion
   entirely, for example to emit a kernel control block, a linker-section
   marker or a `SYSINIT` per slot.
-- MSVC: both pairs are no-ops, so each DLL keeps its own slot.
+- Windows: use the `_API` forms (`RELOCO_TLS_DECLARE_API(api, T, Tag)`,
+  `RELOCO_PER_CPU_DECLARE_API`, `RELOCO_SINGLETON_DECLARE_API`, ... and
+  their `_DEFINE_API` counterparts), passing your library's
+  `dllexport`/`dllimport` switch as `api`. They export only each slot's
+  out-of-line accessor. On ELF they ignore `api`, so portable code can use
+  them everywhere; the plain forms stay no-ops on Windows. Verified with
+  MinGW-w64 GCC under Wine; MSVC and clang-cl are not verified.
 
-reloco's own parker slot (`park.hpp`) uses this pair under `RELOCO_SHARED`.
-`reloco_compile.hpp` defines it, so a `RELOCO_SHARED` module that parks or
-unparks now needs the `RELOCO_SHARED_BUILD` translation unit linked in,
-just as it already does for `thread::try_spawn`.
+The same pairs cover `fallible_singleton<T>`/`atomic_fallible_singleton<T>`
+(`RELOCO_SINGLETON_DECLARE`, `RELOCO_ATOMIC_SINGLETON_DECLARE`) and
+`tls_slot_index<T, Tag>` (`RELOCO_TLS_SLOT_INDEX_DECLARE`). reloco's own
+process-wide state needs no macro: the masking and tamper cookies, the
+`tls_slot_vector` slot table and its hosted thread pointer are
+`RELOCO_EXPORT` (default visibility under `RELOCO_SHARED` or
+`RELOCO_ENABLE_EXPORT`), and park.hpp's per-thread parker lives behind the
+`RELOCO_API` function `detail::current_thread_parker()` (park.ipp), so
+`reloco_compile.hpp` owns it. A `RELOCO_SHARED` module that parks or
+unparks therefore needs the `RELOCO_SHARED_BUILD` translation unit linked
+in, just as it already does for `thread::try_spawn`.
 
 ## See also
 

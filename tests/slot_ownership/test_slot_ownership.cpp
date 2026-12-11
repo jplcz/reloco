@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// RELOCO_TLS_DECLARE/RELOCO_TLS_DEFINE and RELOCO_PER_CPU_DECLARE/
-// RELOCO_PER_CPU_DEFINE: a consumer translation unit (this file) that only
+// RELOCO_TLS_DECLARE/RELOCO_TLS_DEFINE, RELOCO_PER_CPU_DECLARE/
+// RELOCO_PER_CPU_DEFINE, the singleton pairs and RELOCO_TLS_SLOT_INDEX_DECLARE/
+// RELOCO_TLS_SLOT_INDEX_DEFINE: a consumer translation unit (this file) that only
 // sees the declarations must use the very slot the owner (owner.cpp)
 // defines. Built once per RELOCO_TLS_MODEL, plus once under RELOCO_SHARED
 // with owner.cpp as the RELOCO_SHARED_BUILD unit (see CMakeLists.txt's
@@ -76,6 +77,25 @@ TEST(SLOT_OWNERSHIP_SUITE, PerCpuBlockIsTheOwners) {
   EXPECT_EQ(3, slot_ownership::owner_cpu_hits());
 }
 
+TEST(SLOT_OWNERSHIP_SUITE, SingletonIsTheOwners) {
+  auto instance = reloco::fallible_singleton<slot_ownership::settings>::instance();
+  ASSERT_TRUE(instance.has_value());
+  (*instance)->level = 4;
+  EXPECT_EQ(*instance, slot_ownership::owner_settings());
+  EXPECT_EQ(4, slot_ownership::owner_settings()->level);
+}
+
+TEST(SLOT_OWNERSHIP_SUITE, AtomicSingletonIsTheOwners) {
+  auto instance = reloco::atomic_fallible_singleton<slot_ownership::registry>::instance();
+  ASSERT_TRUE(instance.has_value());
+  EXPECT_EQ(*instance, slot_ownership::owner_registry());
+}
+
+TEST(SLOT_OWNERSHIP_SUITE, SlotIndexIsTheOwners) {
+  using index = reloco::tls_slot_index<std::int64_t, slot_ownership::index_tag>;
+  EXPECT_EQ(index::get(), slot_ownership::owner_slot_index());
+}
+
 #if RELOCO_TLS_MODEL != RELOCO_TLS_MODEL_SINGLE
 // Ownership must not change thread-locality: another thread sees its own,
 // default-initialized slot, both through the declaration and the owner.
@@ -90,8 +110,8 @@ TEST(SLOT_OWNERSHIP_SUITE, OtherThreadSeesItsOwnSlot) {
 }
 #endif
 
-// park.hpp's parker slot: owned by reloco_compile.hpp (owner.cpp) under
-// RELOCO_SHARED, per module otherwise -- either way an unpark token stored
+// park.hpp's parker: behind the RELOCO_API detail::current_thread_parker()
+// (park.ipp), owned by reloco_compile.hpp (owner.cpp) under RELOCO_SHARED -- either way an unpark token stored
 // through this thread's handle must be the one park() consumes.
 TEST(SLOT_OWNERSHIP_SUITE, ParkConsumesTokenFromCurrentHandle) {
   reloco::this_thread::current().unpark();

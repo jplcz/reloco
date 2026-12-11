@@ -159,26 +159,47 @@ namespace reloco {
 } // namespace reloco
 
 /**
+ * @def RELOCO_PER_CPU_DECLARE_API(api, T, Tag)
+ * @brief Declares the `reloco::per_cpu_provider<T, Tag>` provider as owned by one module (see
+ * `RELOCO_PER_CPU_DEFINE_API`). Put it in the header defining `Tag`. @p api is the owning library's export switch,
+ * used on Windows only (see tls_provider.hpp's `RELOCO_TLS_DECLARE_API`).
+ */
+/**
+ * @def RELOCO_PER_CPU_DEFINE_API(api, T, Tag)
+ * @brief Defines that provider's storage in the one module that owns it. Use in exactly one translation unit, after
+ * the declaration, with the same @p api.
+ */
+/**
  * @def RELOCO_PER_CPU_DECLARE(T, Tag)
- * @brief Declares the `reloco::per_cpu_provider<T, Tag>` provider as owned by one module (see `RELOCO_PER_CPU_DEFINE`).
- * Put it in the header defining `Tag`. See this file's "One slot across shared objects" docs.
+ * @brief `RELOCO_PER_CPU_DECLARE_API` without an `api` (a no-op on Windows).
  */
 /**
  * @def RELOCO_PER_CPU_DEFINE(T, Tag)
- * @brief Defines that provider's storage in the one module that owns it. Use in exactly one translation unit, after
- * the declaration.
+ * @brief `RELOCO_PER_CPU_DEFINE_API` without an `api` (a no-op on Windows).
  */
 #if (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_OS) && defined(RELOCO_PER_CPU_MODEL_OS_DECLARE)
+#define RELOCO_PER_CPU_DECLARE_API(api, T, Tag) RELOCO_PER_CPU_MODEL_OS_DECLARE(T, Tag)
+#define RELOCO_PER_CPU_DEFINE_API(api, T, Tag) RELOCO_PER_CPU_MODEL_OS_DEFINE(T, Tag)
 #define RELOCO_PER_CPU_DECLARE(T, Tag) RELOCO_PER_CPU_MODEL_OS_DECLARE(T, Tag)
 #define RELOCO_PER_CPU_DEFINE(T, Tag) RELOCO_PER_CPU_MODEL_OS_DEFINE(T, Tag)
-#elif defined(_MSC_VER)
-#define RELOCO_PER_CPU_DECLARE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DECLARE: no-op on MSVC")
-#define RELOCO_PER_CPU_DEFINE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DEFINE: no-op on MSVC")
+#elif defined(_WIN32)
+#if (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_OS)
+#define RELOCO_DETAIL_PER_CPU_MEMBER(how, api, T, Tag) static_assert(true, "")
 #else
-#define RELOCO_PER_CPU_DECLARE(T, Tag)                                                                                 \
+#define RELOCO_DETAIL_PER_CPU_MEMBER(how, api, T, Tag) how(api, T &reloco::per_cpu_provider<T, Tag>::slot() noexcept)
+#endif
+#define RELOCO_PER_CPU_DECLARE_API(api, T, Tag)                                                                        \
   RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::per_cpu_provider<T, Tag>);                                                  \
-  RELOCO_DETAIL_SLOT_EXTERN(reloco::per_cpu_provider<T, Tag>)
-#define RELOCO_PER_CPU_DEFINE(T, Tag)                                                                                  \
-  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_PER_CPU_DEFINE", reloco::per_cpu_provider<T, Tag>);                      \
-  RELOCO_DETAIL_SLOT_INSTANTIATE(reloco::per_cpu_provider<T, Tag>)
+  RELOCO_DETAIL_PER_CPU_MEMBER(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T, Tag)
+#define RELOCO_PER_CPU_DEFINE_API(api, T, Tag)                                                                         \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_PER_CPU_DEFINE_API", reloco::per_cpu_provider<T, Tag>);                  \
+  RELOCO_DETAIL_PER_CPU_MEMBER(RELOCO_DETAIL_SLOT_INSTANTIATE_MEMBER, api, T, Tag)
+#define RELOCO_PER_CPU_DECLARE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DECLARE: no-op on Windows, see _API")
+#define RELOCO_PER_CPU_DEFINE(T, Tag) static_assert(true, "RELOCO_PER_CPU_DEFINE: no-op on Windows, see _API")
+#else
+#define RELOCO_PER_CPU_DECLARE_API(api, T, Tag) RELOCO_DETAIL_SLOT_DECLARE(struct, reloco::per_cpu_provider<T, Tag>)
+#define RELOCO_PER_CPU_DEFINE_API(api, T, Tag)                                                                         \
+  RELOCO_DETAIL_SLOT_DEFINE(struct, "RELOCO_PER_CPU_DEFINE", reloco::per_cpu_provider<T, Tag>)
+#define RELOCO_PER_CPU_DECLARE(T, Tag) RELOCO_PER_CPU_DECLARE_API(, T, Tag)
+#define RELOCO_PER_CPU_DEFINE(T, Tag) RELOCO_PER_CPU_DEFINE_API(, T, Tag)
 #endif

@@ -167,15 +167,24 @@
  *   available to them). Without the hooks, only `tls_provider<T, Tag>`
  *   itself is declared/instantiated, which suffices when the port keeps
  *   all slot state in it (member classes included).
- * - Not supported on MSVC (no PE/COFF counterpart to merged ELF symbols;
- *   `__declspec(dllimport)` would be needed in every module except the
- *   owner): both macros are no-op declarations there unless an OS port's
- *   hooks are defined, so each DLL keeps its own slot, matching `type_id`'s
- *   own Windows caveat (type_id.hpp).
+ * - Windows (PE/COFF has no merged symbols, so the owner must export and
+ *   every other module import): use `RELOCO_TLS_DECLARE_API(api, T, Tag)`/
+ *   `RELOCO_TLS_DEFINE_API(api, T, Tag)`, passing the owning library's
+ *   usual export switch (`__declspec(dllexport)` while building it,
+ *   `__declspec(dllimport)` elsewhere). On Windows they export only the
+ *   slot's out-of-line accessor (`slot()`, or `tls_key_holder<Tag>`'s
+ *   `ensure()`/`key()` under the pthread model), never the class: MSVC
+ *   rejects a dll interface on `thread_local` data, and MinGW does not
+ *   export inline members from an explicit instantiation. On ELF the `_API`
+ *   forms ignore `api` and match the plain ones, so portable code uses them
+ *   everywhere. The plain forms remain no-ops on Windows. Verified with
+ *   MinGW-w64 GCC (run under Wine); MSVC and clang-cl are not verified.
  *
- * reloco's own per-thread parker slot (`park.hpp`) uses this pair under
- * `RELOCO_SHARED`, owned by the `RELOCO_SHARED_BUILD` translation unit
- * (`reloco_compile.hpp`). `per_cpu_provider.hpp` offers the same pair for
+ * Within reloco itself, state owned by the library (park.hpp's parker
+ * slot, fault_injection.hpp's root slot) instead sits behind `RELOCO_API`
+ * functions in `.ipp` files, which `RELOCO_SHARED` already gives one owner
+ * on every platform; these macros are for slots in code without such a
+ * build translation unit. `per_cpu_provider.hpp` offers the same pair for
  * per-CPU slots (`RELOCO_PER_CPU_DECLARE`/`RELOCO_PER_CPU_DEFINE`).
  */
 
@@ -299,32 +308,11 @@ constexpr inline bool tls_can_fit_in_pointer_v = std::is_trivial_v<U> && (sizeof
  * happens once, matching `pthread_once`'s own "run exactly once even if
  * the routine fails" semantics -- there is deliberately no retry path). */
 template <typename Tag> struct tls_key_holder {
-  [[nodiscard]] static result<void> ensure(void (*deleter)(void *)) noexcept {
-    std::uint32_t s = state_.load(std::memory_order_acquire);
-    if (s != ready) {
-      for (;;) {
-        std::uint32_t expected = empty;
-        if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel,
-                                           std::memory_order_acquire)) {
-          deleter_ = deleter;
-          auto created = pt_helpers::create_key(key_, deleter_);
-          key_create_failed_ = !created.has_value();
-          state_.store(ready, std::memory_order_release);
-          futex_wake_all(state_);
-          break;
-        }
-        if (expected == ready)
-          break;
-        // expected == initializing: another thread is running create_key(); wait for it to publish `ready`.
-        futex_wait(state_, initializing);
-      }
-    }
-    if (key_create_failed_)
-      return unexpected(error::resource_exhausted);
-    return {};
-  }
-
-  [[nodiscard]] static pthread_key_t key() noexcept { return key_; }
+  // Out of class and not `inline`, like tls_provider's `slot()`: the only
+  // accesses to the static data members below, so `RELOCO_TLS_DECLARE`
+  // suppresses them in every module but the slot's owner.
+  [[nodiscard]] static result<void> ensure(void (*deleter)(void *)) noexcept;
+  [[nodiscard]] static pthread_key_t key() noexcept;
 
 private:
   static constexpr std::uint32_t empty = 0;
@@ -336,6 +324,33 @@ private:
   static inline bool key_create_failed_ = false;
   static inline void (*deleter_)(void *) = nullptr;
 };
+
+template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)(void *)) noexcept {
+  std::uint32_t s = state_.load(std::memory_order_acquire);
+  if (s != ready) {
+    for (;;) {
+      std::uint32_t expected = empty;
+      if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel,
+                                         std::memory_order_acquire)) {
+        deleter_ = deleter;
+        auto created = pt_helpers::create_key(key_, deleter_);
+        key_create_failed_ = !created.has_value();
+        state_.store(ready, std::memory_order_release);
+        futex_wake_all(state_);
+        break;
+      }
+      if (expected == ready)
+        break;
+      // expected == initializing: another thread is running create_key(); wait for it to publish `ready`.
+      futex_wait(state_, initializing);
+    }
+  }
+  if (key_create_failed_)
+    return unexpected(error::resource_exhausted);
+  return {};
+}
+
+template <typename Tag> pthread_key_t tls_key_holder<Tag>::key() noexcept { return key_; }
 
 } // namespace detail
 
@@ -523,25 +538,57 @@ template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { r
 } // namespace reloco
 
 /**
- * @def RELOCO_TLS_DECLARE(T, Tag)
+ * @def RELOCO_TLS_DECLARE_API(api, T, Tag)
  * @brief Declares the `reloco::tls_provider<T, Tag>` slot as owned by one
- * module (see `RELOCO_TLS_DEFINE`): an `extern template` declaration, with
- * default visibility, of every class template holding the slot's state
- * under the active `RELOCO_TLS_MODEL`. Put it in the header defining
- * `Tag`. See this file's "One slot across shared objects" docs.
+ * module (see `RELOCO_TLS_DEFINE_API`). Put it in the header defining
+ * `Tag`, before any use. See this file's "One slot across shared objects"
+ * docs.
+ *
+ * @p api is the owning library's usual export switch, used on Windows only:
+ * `__declspec(dllexport)` while building the owner, `__declspec(dllimport)`
+ * elsewhere. On ELF it is ignored (the declaration carries default
+ * visibility itself), so a portable library passes its own `MYLIB_API`
+ * either way.
+ */
+/**
+ * @def RELOCO_TLS_DEFINE_API(api, T, Tag)
+ * @brief Defines that slot in the one module that owns it. Use in exactly
+ * one translation unit, after the declaration, with the same @p api.
+ */
+/**
+ * @def RELOCO_TLS_DECLARE(T, Tag)
+ * @brief `RELOCO_TLS_DECLARE_API` without an `api`: the same on ELF, a
+ * no-op on Windows (each DLL keeps its own slot).
  */
 /**
  * @def RELOCO_TLS_DEFINE(T, Tag)
- * @brief Defines that slot in the one module that owns it: the matching
- * explicit instantiation. Use in exactly one translation unit, after the
- * declaration.
+ * @brief `RELOCO_TLS_DEFINE_API` without an `api` (no-op on Windows).
  */
 #if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_OS) && defined(RELOCO_TLS_MODEL_OS_DECLARE)
+#define RELOCO_TLS_DECLARE_API(api, T, Tag) RELOCO_TLS_MODEL_OS_DECLARE(T, Tag)
+#define RELOCO_TLS_DEFINE_API(api, T, Tag) RELOCO_TLS_MODEL_OS_DEFINE(T, Tag)
 #define RELOCO_TLS_DECLARE(T, Tag) RELOCO_TLS_MODEL_OS_DECLARE(T, Tag)
 #define RELOCO_TLS_DEFINE(T, Tag) RELOCO_TLS_MODEL_OS_DEFINE(T, Tag)
-#elif defined(_MSC_VER)
-#define RELOCO_TLS_DECLARE(T, Tag) static_assert(true, "RELOCO_TLS_DECLARE: no-op on MSVC")
-#define RELOCO_TLS_DEFINE(T, Tag) static_assert(true, "RELOCO_TLS_DEFINE: no-op on MSVC")
+#elif defined(_WIN32)
+#if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD)
+// The pthread providers are stateless: export tls_key_holder<Tag>'s accessors.
+#define RELOCO_DETAIL_TLS_MEMBERS(how, api, T, Tag)                                                                    \
+  how(api, reloco::result<void> reloco::detail::tls_key_holder<Tag>::ensure(void (*)(void *)) noexcept);               \
+  how(api, pthread_key_t reloco::detail::tls_key_holder<Tag>::key() noexcept)
+#elif (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_THREAD_LOCAL) || (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_SINGLE)
+#define RELOCO_DETAIL_TLS_MEMBERS(how, api, T, Tag) how(api, T &reloco::tls_provider<T, Tag>::slot() noexcept)
+#else
+// An OS port without the RELOCO_TLS_MODEL_OS_DECLARE/_DEFINE hooks: nothing known to export.
+#define RELOCO_DETAIL_TLS_MEMBERS(how, api, T, Tag) static_assert(true, "")
+#endif
+#define RELOCO_TLS_DECLARE_API(api, T, Tag)                                                                            \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::tls_provider<T, Tag>);                                                      \
+  RELOCO_DETAIL_TLS_MEMBERS(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T, Tag)
+#define RELOCO_TLS_DEFINE_API(api, T, Tag)                                                                             \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_TLS_DEFINE_API", reloco::tls_provider<T, Tag>);                          \
+  RELOCO_DETAIL_TLS_MEMBERS(RELOCO_DETAIL_SLOT_INSTANTIATE_MEMBER, api, T, Tag)
+#define RELOCO_TLS_DECLARE(T, Tag) static_assert(true, "RELOCO_TLS_DECLARE: no-op on Windows, see _API")
+#define RELOCO_TLS_DEFINE(T, Tag) static_assert(true, "RELOCO_TLS_DEFINE: no-op on Windows, see _API")
 #else
 #if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD)
 // The pthread providers are stateless: the slot's key lives in tls_key_holder<Tag>.
@@ -555,12 +602,14 @@ template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { r
 #define RELOCO_DETAIL_TLS_EXTERN_STATE(Tag)
 #define RELOCO_DETAIL_TLS_INSTANTIATE_STATE(Tag)
 #endif
-#define RELOCO_TLS_DECLARE(T, Tag)                                                                                     \
+#define RELOCO_TLS_DECLARE_API(api, T, Tag)                                                                            \
   RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::tls_provider<T, Tag>);                                                      \
   RELOCO_DETAIL_SLOT_EXTERN(reloco::tls_provider<T, Tag>) RELOCO_DETAIL_TLS_EXTERN_STATE(Tag)
-#define RELOCO_TLS_DEFINE(T, Tag)                                                                                      \
+#define RELOCO_TLS_DEFINE_API(api, T, Tag)                                                                             \
   RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_TLS_DEFINE", reloco::tls_provider<T, Tag>);                              \
   RELOCO_DETAIL_SLOT_INSTANTIATE(reloco::tls_provider<T, Tag>) RELOCO_DETAIL_TLS_INSTANTIATE_STATE(Tag)
+#define RELOCO_TLS_DECLARE(T, Tag) RELOCO_TLS_DECLARE_API(, T, Tag)
+#define RELOCO_TLS_DEFINE(T, Tag) RELOCO_TLS_DEFINE_API(, T, Tag)
 #endif
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -14,7 +14,7 @@
 #include <cstdlib>
 #include <cstring>
 
-#if defined(_MSC_VER)
+#if defined(_WIN32)
 #include <malloc.h>
 #endif
 
@@ -39,7 +39,7 @@ namespace detail {
 // allocation side must only ever hand out `std::free`-compatible pointers.
 // `std::aligned_alloc`-obtained memory satisfies that on every platform that
 // provides it; MSVC's STL does not provide `std::aligned_alloc`.
-#if !defined(_MSC_VER)
+#if !defined(_WIN32)
 RELOCO_API void *heap_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept;
 #endif
 

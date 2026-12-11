@@ -86,6 +86,35 @@
  * `__attribute__((visibility("default")))` (or equivalent) for its
  * `fallible_singleton<T>` to actually share one instance across a
  * `-fvisibility=hidden` shared-object boundary.
+ *
+ * @par One singleton across shared objects: `RELOCO_SINGLETON_DECLARE`/`RELOCO_SINGLETON_DEFINE`
+ * For a hidden `T`, or to have one module own the instance regardless of
+ * `RELOCO_ENABLE_EXPORT`, give the singleton an owner, exactly like
+ * tls_provider.hpp's `RELOCO_TLS_DECLARE`/`RELOCO_TLS_DEFINE`:
+ *
+ * @code
+ * // mylib/registry.hpp -- every module that uses the singleton, and its owner
+ * #include <reloco/fallible_singleton.hpp>
+ * namespace mylib { struct registry { ... }; }
+ * RELOCO_ATOMIC_SINGLETON_DECLARE(mylib::registry);
+ *
+ * // mylib/registry.cpp -- exactly one translation unit of the owning module
+ * #include "registry.hpp"
+ * RELOCO_ATOMIC_SINGLETON_DEFINE(mylib::registry);
+ * @endcode
+ *
+ * The declaration is an `extern template` with default visibility, so no
+ * other module instantiates the singleton's storage: a module that uses it
+ * without linking the owner fails to link. Both classes reach their
+ * storage only through non-inline, out-of-class accessors, so a module
+ * bound to the owner never holds a copy. Put the declaration right after
+ * `T`, before any use (even inside an inline function body); use both at
+ * global scope or inside `namespace reloco`, each followed by `;`. The
+ * definition `static_assert`s that the declaration came first, and
+ * instantiates every member, so `T` must be constructible by
+ * `construction_helpers::try_construct`. On Windows use the `_API` forms,
+ * which also take the owning library's `dllexport`/`dllimport` switch; the
+ * plain forms are no-ops there.
  */
 
 #include "alignment.hpp"
@@ -93,6 +122,7 @@
 #include "construction_helpers.hpp"
 #include "default_allocator.hpp"
 #include "detail/compat.hpp"
+#include "detail/slot_instance.hpp"
 #include "error.hpp"
 #include "futex.hpp"
 #include "lifetime.hpp"
@@ -136,14 +166,15 @@ public:
    * `has_try_allocate_v<T>`); ignored by tiers that don't.
    */
   [[nodiscard]] static result<T *> instance(allocator_ref alloc) noexcept {
-    if (initialized_)
+    bool &initialized = initialized_flag();
+    if (initialized)
       return ptr();
 
     auto res = construction_helpers::try_construct<T>(alloc, ptr());
     if (!res)
       return unexpected(res.error());
 
-    initialized_ = true;
+    initialized = true;
     return ptr();
   }
 
@@ -170,12 +201,24 @@ private:
   };
 
   [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) static T *ptr() noexcept {
-    return std::addressof(storage_.value_);
+    return std::addressof(storage().value_);
   }
+
+  // The only accesses to the static data members below. Out of class and not
+  // `inline`, so `RELOCO_SINGLETON_DECLARE`/`RELOCO_ATOMIC_SINGLETON_DECLARE`
+  // suppress them in every module but the owner (see this file's docs).
+  [[nodiscard]] static storage_type &storage() noexcept;
+  [[nodiscard]] static bool &initialized_flag() noexcept;
 
   alignas(effective_alignment_v<T>) static inline storage_type storage_;
   static inline bool initialized_ = false;
 };
+
+template <typename T> typename fallible_singleton<T>::storage_type &fallible_singleton<T>::storage() noexcept {
+  return storage_;
+}
+
+template <typename T> bool &fallible_singleton<T>::initialized_flag() noexcept { return initialized_; }
 
 /**
  * @brief Thread-safe counterpart to @ref fallible_singleton, using a
@@ -204,29 +247,30 @@ public:
    * @param alloc The allocator to use for tiers that require one.
    */
   [[nodiscard]] static result<T *> instance(allocator_ref alloc) noexcept {
+    futex_word &state = state_word();
     // Acquire-load ensures we see T's fully-initialized memory once ready.
-    if (state_.load(std::memory_order_acquire) == ready)
+    if (state.load(std::memory_order_acquire) == ready)
       return ptr();
 
     for (;;) {
       std::uint32_t expected = empty;
-      if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel, std::memory_order_acquire))
+      if (state.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel, std::memory_order_acquire))
         break; // Claimed the transition: this call performs construction below.
       if (expected == ready)
         return ptr();
       // expected == initializing: another thread is constructing; wait for it to settle, then retry.
-      futex_wait(state_, initializing);
+      futex_wait(state, initializing);
     }
 
     auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr());
     if (!ctor_res) {
-      state_.store(empty, std::memory_order_release);
-      futex_wake_all(state_);
+      state.store(empty, std::memory_order_release);
+      futex_wake_all(state);
       return unexpected(ctor_res.error());
     }
 
-    state_.store(ready, std::memory_order_release);
-    futex_wake_all(state_);
+    state.store(ready, std::memory_order_release);
+    futex_wake_all(state);
     return ptr();
   }
 
@@ -238,7 +282,7 @@ public:
 
 private:
   [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) static T *ptr() noexcept {
-    return std::addressof(storage_.value_);
+    return std::addressof(storage().value_);
   }
 
   // See `fallible_singleton::storage_type` above for why this union needs
@@ -255,10 +299,90 @@ private:
   static constexpr std::uint32_t initializing = 1;
   static constexpr std::uint32_t ready = 2;
 
+  // The only accesses to the static data members below. Out of class and not
+  // `inline`, so `RELOCO_SINGLETON_DECLARE`/`RELOCO_ATOMIC_SINGLETON_DECLARE`
+  // suppress them in every module but the owner (see this file's docs).
+  [[nodiscard]] static storage_type &storage() noexcept;
+  [[nodiscard]] static futex_word &state_word() noexcept;
+
   alignas(effective_alignment_v<T>) static inline storage_type storage_;
   static inline futex_word state_{empty};
 };
 
+template <typename T>
+typename atomic_fallible_singleton<T>::storage_type &atomic_fallible_singleton<T>::storage() noexcept {
+  return storage_;
+}
+
+template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noexcept { return state_; }
+
 } // namespace reloco
+
+/**
+ * @def RELOCO_SINGLETON_DECLARE(T)
+ * @brief Declares `reloco::fallible_singleton<T>` as owned by one module:
+ * an `extern template` declaration with default visibility. Put it in the
+ * header defining `T`, before any use. See this file's "One singleton
+ * across shared objects" docs.
+ */
+/**
+ * @def RELOCO_SINGLETON_DEFINE(T)
+ * @brief Instantiates `reloco::fallible_singleton<T>` in the one module
+ * that owns it. Use in exactly one translation unit, after the declaration.
+ */
+/**
+ * @def RELOCO_ATOMIC_SINGLETON_DECLARE(T)
+ * @brief `RELOCO_SINGLETON_DECLARE` for `reloco::atomic_fallible_singleton<T>`.
+ */
+/**
+ * @def RELOCO_ATOMIC_SINGLETON_DEFINE(T)
+ * @brief `RELOCO_SINGLETON_DEFINE` for `reloco::atomic_fallible_singleton<T>`.
+ */
+/**
+ * @def RELOCO_SINGLETON_DECLARE_API(api, T)
+ * @brief `RELOCO_SINGLETON_DECLARE` with the owning library's export switch
+ * @p api, which makes it work on Windows too (see tls_provider.hpp's
+ * `RELOCO_TLS_DECLARE_API`). Likewise `RELOCO_SINGLETON_DEFINE_API`,
+ * `RELOCO_ATOMIC_SINGLETON_DECLARE_API` and
+ * `RELOCO_ATOMIC_SINGLETON_DEFINE_API`. The plain forms are no-ops on
+ * Windows.
+ */
+#if defined(_WIN32)
+#define RELOCO_DETAIL_SINGLETON_MEMBERS(how, api, T)                                                                   \
+  how(api, reloco::fallible_singleton<T>::storage_type &reloco::fallible_singleton<T>::storage() noexcept);            \
+  how(api, bool &reloco::fallible_singleton<T>::initialized_flag() noexcept)
+#define RELOCO_DETAIL_ATOMIC_SINGLETON_MEMBERS(how, api, T)                                                            \
+  how(api,                                                                                                             \
+      reloco::atomic_fallible_singleton<T>::storage_type &reloco::atomic_fallible_singleton<T>::storage() noexcept);   \
+  how(api, reloco::futex_word &reloco::atomic_fallible_singleton<T>::state_word() noexcept)
+#define RELOCO_SINGLETON_DECLARE_API(api, T)                                                                           \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::fallible_singleton<T>);                                                     \
+  RELOCO_DETAIL_SINGLETON_MEMBERS(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T)
+#define RELOCO_SINGLETON_DEFINE_API(api, T)                                                                            \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_SINGLETON_DEFINE_API", reloco::fallible_singleton<T>);                   \
+  RELOCO_DETAIL_SINGLETON_MEMBERS(RELOCO_DETAIL_SLOT_INSTANTIATE_MEMBER, api, T)
+#define RELOCO_ATOMIC_SINGLETON_DECLARE_API(api, T)                                                                    \
+  RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::atomic_fallible_singleton<T>);                                              \
+  RELOCO_DETAIL_ATOMIC_SINGLETON_MEMBERS(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T)
+#define RELOCO_ATOMIC_SINGLETON_DEFINE_API(api, T)                                                                     \
+  RELOCO_DETAIL_SLOT_REQUIRE_DECLARED("RELOCO_ATOMIC_SINGLETON_DEFINE_API", reloco::atomic_fallible_singleton<T>);     \
+  RELOCO_DETAIL_ATOMIC_SINGLETON_MEMBERS(RELOCO_DETAIL_SLOT_INSTANTIATE_MEMBER, api, T)
+#define RELOCO_SINGLETON_DECLARE(T) static_assert(true, "RELOCO_SINGLETON_DECLARE: no-op on Windows, see _API")
+#define RELOCO_SINGLETON_DEFINE(T) static_assert(true, "RELOCO_SINGLETON_DEFINE: no-op on Windows, see _API")
+#define RELOCO_ATOMIC_SINGLETON_DECLARE(T) static_assert(true, "no-op on Windows, see _API")
+#define RELOCO_ATOMIC_SINGLETON_DEFINE(T) static_assert(true, "no-op on Windows, see _API")
+#else
+#define RELOCO_SINGLETON_DECLARE_API(api, T) RELOCO_DETAIL_SLOT_DECLARE(class, reloco::fallible_singleton<T>)
+#define RELOCO_SINGLETON_DEFINE_API(api, T)                                                                            \
+  RELOCO_DETAIL_SLOT_DEFINE(class, "RELOCO_SINGLETON_DEFINE", reloco::fallible_singleton<T>)
+#define RELOCO_ATOMIC_SINGLETON_DECLARE_API(api, T)                                                                    \
+  RELOCO_DETAIL_SLOT_DECLARE(class, reloco::atomic_fallible_singleton<T>)
+#define RELOCO_ATOMIC_SINGLETON_DEFINE_API(api, T)                                                                     \
+  RELOCO_DETAIL_SLOT_DEFINE(class, "RELOCO_ATOMIC_SINGLETON_DEFINE", reloco::atomic_fallible_singleton<T>)
+#define RELOCO_SINGLETON_DECLARE(T) RELOCO_SINGLETON_DECLARE_API(, T)
+#define RELOCO_SINGLETON_DEFINE(T) RELOCO_SINGLETON_DEFINE_API(, T)
+#define RELOCO_ATOMIC_SINGLETON_DECLARE(T) RELOCO_ATOMIC_SINGLETON_DECLARE_API(, T)
+#define RELOCO_ATOMIC_SINGLETON_DEFINE(T) RELOCO_ATOMIC_SINGLETON_DEFINE_API(, T)
+#endif
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

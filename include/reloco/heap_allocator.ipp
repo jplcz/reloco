@@ -9,7 +9,7 @@
  * included directly.
  *
  * Every operation here goes straight through the C heap
- * (malloc/realloc/free/aligned_alloc, or their _aligned_* MSVC
+ * (malloc/realloc/free/aligned_alloc, or their _aligned_* Windows CRT
  * equivalents) -- no std::string/std::vector/exceptions involved, matching
  * reloco_compile.hpp's default umbrella's std-allocation/exception-free
  * requirement (see docs/shared-library.md).
@@ -21,7 +21,7 @@ RELOCO_BEGIN_UNSAFE_CODE
 
 namespace detail {
 
-#if !defined(_MSC_VER)
+#if !defined(_WIN32)
 RELOCO_API void *heap_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept {
   // std::aligned_alloc requires bytes to be a non-zero multiple of alignment.
   std::size_t rounded = ((bytes + alignment - 1) / alignment) * alignment;
@@ -35,7 +35,7 @@ RELOCO_API void *heap_aligned_alloc(std::size_t alignment, std::size_t bytes) no
 
 RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::allocate(std::size_t bytes,
                                                                             std::size_t alignment) noexcept {
-#if defined(_MSC_VER)
+#if defined(_WIN32)
   void *ptr = _aligned_malloc(bytes == 0 ? 1 : bytes, alignment);
   if (!ptr)
     return unexpected(error::allocation_failed);
@@ -55,7 +55,7 @@ RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::allocate(std:
 }
 
 RELOCO_API void allocator_traits<heap_allocator_tag>::deallocate(void *ptr, std::size_t) noexcept {
-#if defined(_MSC_VER)
+#if defined(_WIN32)
   _aligned_free(ptr);
 #else
   std::free(ptr);
@@ -65,7 +65,7 @@ RELOCO_API void allocator_traits<heap_allocator_tag>::deallocate(void *ptr, std:
 RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::reallocate(void *ptr, std::size_t old_size,
                                                                               std::size_t new_size,
                                                                               std::size_t alignment) noexcept {
-#if defined(_MSC_VER)
+#if defined(_WIN32)
   (void)old_size; // _aligned_realloc doesn't need the previous size.
   void *new_ptr = _aligned_realloc(ptr, new_size == 0 ? 1 : new_size, alignment);
   if (!new_ptr)

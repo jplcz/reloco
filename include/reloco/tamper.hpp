@@ -9,8 +9,10 @@ namespace reloco {
 namespace security {
 
 #if !defined(RELOCO_KERNEL)
-/** @brief Provides the integrity cookies used by tamper-protected values. */
-struct os_integer_region_cookie {
+/** @brief Provides the integrity cookies used by tamper-protected values.
+ * `RELOCO_EXPORT` (on under `RELOCO_SHARED` or `RELOCO_ENABLE_EXPORT`): this process-wide state must be one object
+ * across shared objects, or a value sealed in one would fail its integrity check in another. */
+struct RELOCO_EXPORT os_integer_region_cookie {
   static inline once_lock<uint64_t> cookie{};
   [[nodiscard]] static inline uint64_t integer_region_cookie() noexcept {
     return cookie.get_or_init(detail::generate_weak_region_cookie);

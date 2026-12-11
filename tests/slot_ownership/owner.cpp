@@ -4,8 +4,8 @@
 
 // The slots' owning translation unit (RELOCO_TLS_DEFINE/
 // RELOCO_PER_CPU_DEFINE). In the RELOCO_SHARED test binary it is also the
-// RELOCO_SHARED_BUILD translation unit, so it owns reloco's own parker slot
-// (park.hpp) via reloco_compile.hpp too.
+// RELOCO_SHARED_BUILD translation unit, so it also provides reloco's own
+// RELOCO_API definitions (park.ipp's parker among them) via reloco_compile.hpp.
 
 #if defined(RELOCO_SHARED)
 #define RELOCO_SHARED_BUILD
@@ -20,6 +20,9 @@ RELOCO_TLS_DEFINE(int *, slot_ownership::pointer_tag);
 RELOCO_TLS_DEFINE(std::int32_t, slot_ownership::value_tag);
 RELOCO_TLS_DEFINE(slot_ownership::record, slot_ownership::record_tag);
 RELOCO_PER_CPU_DEFINE(slot_ownership::cpu_block, slot_ownership::cpu_tag);
+RELOCO_SINGLETON_DEFINE(slot_ownership::settings);
+RELOCO_ATOMIC_SINGLETON_DEFINE(slot_ownership::registry);
+RELOCO_TLS_SLOT_INDEX_DEFINE(std::int64_t, slot_ownership::index_tag);
 
 namespace slot_ownership {
 
@@ -48,5 +51,17 @@ std::int64_t owner_record() noexcept {
 }
 
 std::int64_t owner_cpu_hits() noexcept { return reloco::per_cpu_provider<cpu_block, cpu_tag>::get().hits; }
+
+settings *owner_settings() noexcept {
+  auto instance = reloco::fallible_singleton<settings>::instance();
+  return instance.has_value() ? *instance : nullptr;
+}
+
+registry *owner_registry() noexcept {
+  auto instance = reloco::atomic_fallible_singleton<registry>::instance();
+  return instance.has_value() ? *instance : nullptr;
+}
+
+std::size_t owner_slot_index() noexcept { return reloco::tls_slot_index<std::int64_t, index_tag>::get(); }
 
 } // namespace slot_ownership
