@@ -44,7 +44,8 @@ namespace detail {
 // std::thread native_handle is itself a pthread_t -- silently skipped
 // (rather than reported as an error) everywhere else, matching the
 // "best-effort" contract documented on thread::try_spawn_named.
-inline void apply_thread_name_std(RELOCO_MAYBE_UNUSED thread &t, RELOCO_MAYBE_UNUSED const inline_string<15> &name) noexcept {
+inline void apply_thread_name_std(RELOCO_MAYBE_UNUSED thread &t,
+                                  RELOCO_MAYBE_UNUSED const inline_string<15> &name) noexcept {
 #if RELOCO_HAS_INCLUDE(<pthread.h>) && (defined(__linux__) || defined(__FreeBSD__))
   if (name.empty())
     return;
@@ -59,8 +60,7 @@ inline void apply_thread_name_std(RELOCO_MAYBE_UNUSED thread &t, RELOCO_MAYBE_UN
 } // namespace detail
 
 RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allocator_ref alloc,
-                                                  optional<std::size_t> stack_size,
-                                                  inline_string<15> name) noexcept {
+                                                  optional<std::size_t> stack_size, inline_string<15> name) noexcept {
   (void)alloc; // Unused: std::thread manages its own internal storage.
   if (stack_size.has_value())
     return unexpected(error::unsupported_operation);

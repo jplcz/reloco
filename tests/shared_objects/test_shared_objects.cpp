@@ -107,15 +107,18 @@ TEST(SO_TEST_SUITE, UnparkThroughOneModuleWakesParkInAnother) {
 }
 
 TEST(SO_TEST_SUITE, RegisteredTypeIdIsShared) {
-  reloco::type_id a_shared, a_local, b_shared, b_local;
-  a_type_ids(&a_shared, &a_local);
-  b_type_ids(&b_shared, &b_local);
+  reloco::type_id a_shared, a_local, a_ref, b_shared, b_local, b_ref;
+  a_type_ids(&a_shared, &a_local, &a_ref);
+  b_type_ids(&b_shared, &b_local, &b_ref);
+  EXPECT_NE(a_local, a_ref);
   EXPECT_EQ(reloco::type_id_of<so_test::cross_module_fault>(), a_shared);
   EXPECT_EQ(a_shared, b_shared);
   EXPECT_EQ(a_shared.hash(), b_shared.hash());
 #if RELOCO_TYPE_ID_BY_NAME
   EXPECT_EQ(a_local, b_local);
   EXPECT_EQ(a_local.hash(), b_local.hash());
+  EXPECT_EQ(a_ref, b_ref); // qualified forms of a registered type match across modules too
+  EXPECT_EQ(a_ref.hash(), b_ref.hash());
 #else
   EXPECT_NE(a_local, b_local); // two TU-local types: address identity keeps them apart
 #endif

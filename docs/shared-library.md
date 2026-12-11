@@ -422,8 +422,13 @@ or a `RELOCO_TYPE_ID_NAME` registration. Some boundaries never merge it:
 every Windows DLL, `-Bsymbolic` links, and plugins `dlopen`ed with
 `RTLD_LOCAL`. For those, `RELOCO_TYPE_ID_BY_NAME` makes a registered name
 part of the identity, so two modules' copies of a registered `T` compare
-equal, hash equally and order consistently. It is always on for Windows and
-opt-in elsewhere (`reloco_user_config.hpp`). Register every type whose
+equal, hash equally and order consistently. Qualified and pointer forms of a
+registered type (`const T`, `T &`, `T &&`, `T *`, and chains such as
+`const T *&`) derive their identity from it: the registered name plus the
+exact qualifier chain, so `T &` matches `T &` in another module but never
+`const T &` or `T`. A fault point whose arguments are references to a
+registered class therefore matches across DLLs too. It is always on for
+Windows and opt-in elsewhere (`reloco_user_config.hpp`). Register every type whose
 `type_id` crosses such a boundary, such as fault-point `Tag`s and
 `any`-stored types, under a process-wide unique name.
 

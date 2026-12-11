@@ -21,8 +21,9 @@
  * values can compare by pointer equality -- no type name string, no hash
  * of a mangled name, and no runtime registration involved.
  *
- * `type_id` is a small, trivially-copyable value type (two pointers, plus a
- * 64-bit name key under `RELOCO_TYPE_ID_BY_NAME`): copy
+ * `type_id` is a small, trivially-copyable value type (two pointers; under
+ * `RELOCO_TYPE_ID_BY_NAME` also a base-name pointer, a 64-bit key and the
+ * qualifier chain): copy
  * it, store it, compare it, hash it. A default-constructed `type_id` is a
  * distinct "no type" sentinel (`operator bool()` is `false`), never equal
  * to `type_id::of<T>()` for any `T`; this is what a type-erased container
@@ -131,7 +132,11 @@
  * identity on every side of the boundary. Each registration carries a
  * compile-time hash of its name: `hash()` uses it, and two different names
  * almost always differ by hash alone, so only a genuine cross-module match
- * compares the strings. Registered names must then be unique per type
+ * compares the strings. Qualified and pointer forms of a registered type
+ * (`const T`, `T &`, `T &&`, `T *`, and chains of them such as
+ * `const T *&`) derive their identity from it: the base name plus the exact
+ * qualifier chain, so `T &` matches `T &` across modules but never
+ * `const T &` or `T`. Registered names must then be unique per type
  * across the whole process (use qualified names). `typeid(T).name()` from
  * `RELOCO_IMPLICIT_TYPEID` never counts, since TU-local types can share
  * one. Unregistered types keep address identity.
@@ -190,6 +195,23 @@ template <typename Tag, typename = void> struct type_id_name_key_of : std::integ
 template <typename Tag>
 struct type_id_name_key_of<Tag, std::void_t<decltype(Tag::name_key)>>
     : std::integral_constant<std::uint64_t, Tag::name_key> {};
+
+/** @brief A type's by-name identity: a registered base type's name and key, plus the exact chain of qualifiers
+ * (`const`, `volatile`, `&`, `&&`, `*`) applied on top of it. `key` is 0 when no registered base exists. */
+struct type_id_ident {
+  std::uint64_t key = 0;
+  const char *name = nullptr;
+  /** Qualifier chain, one octal digit (1-6) per step, outermost last; 0 for the registered type itself. */
+  std::uint32_t quals = 0;
+};
+
+/** @brief Applies qualifier @p code (1 const, 2 volatile, 3 const volatile, 4 `&`, 5 `&&`, 6 `*`) to @p base. */
+[[nodiscard]] constexpr type_id_ident type_id_qualify(type_id_ident base, std::uint32_t code) noexcept {
+  if (base.key == 0 || base.quals >= (UINT32_C(1) << 28))
+    return {}; // unregistered base, or a chain too deep to encode: address identity
+  std::uint64_t h = (base.key ^ code) * UINT64_C(0x100000001b3);
+  return {h != 0 ? h : 1, base.name, base.quals * 8 + code};
+}
 
 /** @brief Compares two registered names (only reached when their keys already match). */
 [[nodiscard]] constexpr bool type_id_names_equal(const char *a, const char *b) noexcept {
@@ -279,6 +301,32 @@ template <typename T> struct RELOCO_EXPORT type_id_tag {
     static constexpr const char *RELOCO_STATIC_STR name() noexcept { return name_str; }                                \
   }
 
+namespace detail {
+
+/** @brief `T`'s by-name identity: its own registration, else its registered base type plus qualifiers. A
+ * registration of the qualified type itself (`RELOCO_TYPE_ID_NAME(const T, ...)`) takes precedence. */
+template <typename T> [[nodiscard]] constexpr type_id_ident type_id_ident_of() noexcept {
+  if constexpr (type_id_name_key_of<type_id_tag<T>>::value != 0) {
+    return {type_id_name_key_of<type_id_tag<T>>::value, type_id_tag<T>::name(), 0};
+  } else if constexpr (std::is_lvalue_reference_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_reference_t<T>>(), 4);
+  } else if constexpr (std::is_rvalue_reference_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_reference_t<T>>(), 5);
+  } else if constexpr (std::is_const_v<T> && std::is_volatile_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_cv_t<T>>(), 3);
+  } else if constexpr (std::is_const_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_const_t<T>>(), 1);
+  } else if constexpr (std::is_volatile_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_volatile_t<T>>(), 2);
+  } else if constexpr (std::is_pointer_v<T>) {
+    return type_id_qualify(type_id_ident_of<std::remove_pointer_t<T>>(), 6);
+  } else {
+    return {};
+  }
+}
+
+} // namespace detail
+
 /**
  * @brief Opaque, process-wide type identity established without RTTI,
  * matching Rust's `std::any::TypeId`. See the file-level docs for details.
@@ -299,7 +347,8 @@ public:
    */
   template <typename T> [[nodiscard]] static constexpr type_id of() noexcept {
 #if RELOCO_TYPE_ID_BY_NAME
-    return type_id(&type_id_tag<T>::tag, type_id_tag<T>::name(), detail::type_id_name_key_of<type_id_tag<T>>::value);
+    constexpr detail::type_id_ident ident = detail::type_id_ident_of<T>();
+    return type_id(&type_id_tag<T>::tag, type_id_tag<T>::name(), ident);
 #else
     return type_id(&type_id_tag<T>::tag, type_id_tag<T>::name());
 #endif
@@ -311,11 +360,13 @@ public:
 
 #if RELOCO_TYPE_ID_BY_NAME
   [[nodiscard]] constexpr bool operator==(type_id other) const noexcept {
-    return tag_ == other.tag_ || (key_ != 0 && key_ == other.key_ && detail::type_id_names_equal(name_, other.name_));
+    return tag_ == other.tag_ || (key_ != 0 && key_ == other.key_ && quals_ == other.quals_ &&
+                                  detail::type_id_names_equal(ident_, other.ident_));
   }
   [[nodiscard]] constexpr bool operator!=(type_id other) const noexcept { return !(*this == other); }
 
-  /** Named types first, ordered by key and then name; then unnamed ones by address. */
+  /** Named types (and qualified forms of them) first, ordered by key, qualifiers, then base name; then the rest by
+   * address. */
   [[nodiscard]] bool operator<(type_id other) const noexcept {
     if (*this == other)
       return false;
@@ -324,8 +375,10 @@ public:
     if (key_ != 0) {
       if (key_ != other.key_)
         return key_ < other.key_;
-      const char *a = name_;
-      const char *b = other.name_;
+      if (quals_ != other.quals_)
+        return quals_ < other.quals_;
+      const char *a = ident_;
+      const char *b = other.ident_;
       RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
       for (; *a != '\0' && *a == *b; ++a, ++b) {
       }
@@ -370,16 +423,20 @@ private:
   constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name) noexcept : tag_(tag), name_(name) {}
 #if RELOCO_TYPE_ID_BY_NAME
   // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
-  constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name, std::uint64_t key) noexcept
-      : tag_(tag), name_(name), key_(key) {}
+  constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name, detail::type_id_ident ident) noexcept
+      : tag_(tag), name_(name), ident_(ident.name), key_(ident.key), quals_(ident.quals) {}
 #endif
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
   const void *tag_{nullptr};
   const char *RELOCO_STATIC_STR name_{nullptr};
 #if RELOCO_TYPE_ID_BY_NAME
-  /** `RELOCO_TYPE_ID_NAME`'s name hash, 0 for an unregistered type or the sentinel. */
+  /** The registered base type's name: what identity compares (`name_` stays the debug name, null for `int &`). */
+  const char *RELOCO_STATIC_STR ident_{nullptr};
+  /** Hash of the base name and qualifiers, 0 when no registered base exists or for the sentinel. */
   std::uint64_t key_{0};
+  /** Qualifier chain on top of the base type (see `detail::type_id_ident`). */
+  std::uint32_t quals_{0};
 #endif
 };
 

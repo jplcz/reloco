@@ -11,13 +11,13 @@
  * compat.hpp), before RELOCO_DETAIL_MUTEX_LOCKING_CALL is #undef-ed. Never
  * included directly. */
 
-RELOCO_API void mutex::lock() & noexcept { RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock) }
+RELOCO_API void mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void recursive_mutex::lock() & noexcept { RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock) }
+RELOCO_API void recursive_mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void shared_mutex::lock() & noexcept { RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock) }
+RELOCO_API void shared_mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void shared_mutex::lock_shared() & noexcept { RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock_shared) }
+RELOCO_API void shared_mutex::lock_shared() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock_shared)}
 
 RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & noexcept {
   if (!locker.owns_lock())

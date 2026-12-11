@@ -116,9 +116,8 @@ int main() {
     std::vector<reloco::scoped_join_handle<void>> handles;
 
     for (std::size_t worker_id = 0; worker_id < kNumWorkers; ++worker_id) {
-      auto spawn_result = s.spawn([worker_id, &threads, &cpus]() noexcept {
-        handle_requests(worker_id, threads, cpus);
-      });
+      auto spawn_result =
+          s.spawn([worker_id, &threads, &cpus]() noexcept { handle_requests(worker_id, threads, cpus); });
 
       if (!spawn_result) {
         std::fprintf(stderr, "failed to spawn worker %zu\n", worker_id);
@@ -150,7 +149,7 @@ int main() {
                 thread_count->get(), worker_id, cpu_count->get(), kRequestsPerWorker);
   }
 
-  std::printf("thread_registry size = %zu, cpu_registry size = %zu (expected %zu each)\n", threads.size(),
-              cpus.size(), kNumWorkers);
+  std::printf("thread_registry size = %zu, cpu_registry size = %zu (expected %zu each)\n", threads.size(), cpus.size(),
+              kNumWorkers);
   return EXIT_SUCCESS;
 }

@@ -38,7 +38,8 @@ inline std::uint32_t *raw_addr(const futex_word &word) noexcept {
   return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word));
 }
 
-inline long futex_syscall(std::uint32_t *addr, int futex_op, std::uint32_t val, const struct timespec *timeout) noexcept {
+inline long futex_syscall(std::uint32_t *addr, int futex_op, std::uint32_t val,
+                          const struct timespec *timeout) noexcept {
   return syscall(SYS_futex, addr, futex_op, val, timeout, nullptr, 0);
 }
 

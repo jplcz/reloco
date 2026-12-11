@@ -127,9 +127,11 @@ struct module_local_type {};
 } // namespace
 RELOCO_TYPE_ID_NAME(module_local_type, "so_test::module_local_type");
 
-SO_PLUGIN_EXPORT void SO_FN(type_ids)(reloco::type_id *shared, reloco::type_id *module_local) noexcept {
+SO_PLUGIN_EXPORT void SO_FN(type_ids)(reloco::type_id *shared, reloco::type_id *module_local,
+                                      reloco::type_id *module_local_ref) noexcept {
   *shared = reloco::type_id_of<so_test::cross_module_fault>();
   *module_local = reloco::type_id_of<module_local_type>();
+  *module_local_ref = reloco::type_id_of<const module_local_type &>(); // as a fault-point argument would carry it
 }
 
 SO_PLUGIN_EXPORT int SO_FN(fire_fault)(int value) noexcept {

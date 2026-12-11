@@ -257,7 +257,10 @@
 //     not merge type_id_tag<T>::tag: -Bsymbolic, a plugin dlopen()ed with
 //     RTLD_LOCAL, or any DLL. Always 1 on Windows (0 there is an error);
 //     defaults to 0 elsewhere. Registered names must then be unique per
-//     type process-wide. Adds a 64-bit name key to type_id. Every module of
+//     type process-wide. Qualified and pointer forms of a registered type
+//     (const T, T &, T &&, T *, ...) match too, by the exact qualifier
+//     chain. Adds a base-name pointer, a 64-bit key and the qualifier
+//     chain to type_id. Every module of
 //     a RELOCO_SHARED program must agree (link-time check). See
 //     reloco/type_id.hpp.
 //

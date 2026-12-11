@@ -48,13 +48,13 @@ RELOCO_API bool futex_wait_timeout(const futex_word &word, std::uint32_t expecte
   // _umtx_time*, passed through uaddr2 with uaddr1 holding its size --
   // _flags left at 0 (default) selects a *relative* timeout, matching
   // FUTEX_WAIT's own relative-timeout convention on Linux.
-  struct _umtx_time utime {};
+  struct _umtx_time utime{};
   utime._timeout = duration_cast<struct timespec>(timeout);
   utime._flags = 0;
   utime._clockid = CLOCK_MONOTONIC;
   errno = 0;
   int ret = _umtx_op(detail::raw_addr(word), UMTX_OP_WAIT_UINT, static_cast<u_long>(expected),
-                      reinterpret_cast<void *>(sizeof(utime)), static_cast<void *>(&utime));
+                     reinterpret_cast<void *>(sizeof(utime)), static_cast<void *>(&utime));
   // A mismatched expected value, an interrupted wait, and a genuine wake
   // all mean "returned for a reason other than the timeout elapsing";
   // only ETIMEDOUT means the timeout was definitely observed to elapse.

@@ -69,8 +69,7 @@ RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_
 }
 
 RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allocator_ref alloc,
-                                                  optional<std::size_t> stack_size,
-                                                  inline_string<15> name) noexcept {
+                                                  optional<std::size_t> stack_size, inline_string<15> name) noexcept {
   auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
   if (!block)
     return unexpected(block.error());

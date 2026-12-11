@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <type_traits>
 #include <unordered_set>
 
 namespace {
@@ -144,7 +145,16 @@ TEST(TypeIdTest, DifferentNamesAndUnnamedTypesStayDistinct) {
   EXPECT_NE(unnamed, unnamed2);
   EXPECT_NE(reloco::type_id(), unnamed);
   // A strict total order: exactly one of a < b, b < a for distinct identities.
-  const reloco::type_id all[] = {named, other, unnamed, unnamed2, reloco::type_id()};
+  const reloco::type_id all[] = {named,
+                                 other,
+                                 unnamed,
+                                 unnamed2,
+                                 reloco::type_id(),
+                                 reloco::type_id::of<const alpha>(),
+                                 reloco::type_id::of<alpha &>(),
+                                 reloco::type_id::of<const alpha &>(),
+                                 reloco::type_id::of<alpha *>(),
+                                 reloco::type_id::of<beta &>()};
   for (const auto &a : all) {
     for (const auto &b : all) {
       if (a == b)
@@ -155,10 +165,50 @@ TEST(TypeIdTest, DifferentNamesAndUnnamedTypesStayDistinct) {
   }
 }
 
+// Qualified and pointer forms derive their identity from the registered base under RELOCO_TYPE_ID_BY_NAME: the
+// exact qualifier chain must match, so `T &` never equals `const T &`, `T`, or `T &&`.
+TEST(TypeIdTest, QualifiedFormsOfRegisteredTypes) {
+  using reloco::type_id;
+  using one = by_name_one::same;
+  using two = by_name_two::same;
+#if RELOCO_TYPE_ID_BY_NAME
+  EXPECT_EQ(type_id::of<one &>(), type_id::of<two &>());
+  EXPECT_EQ(type_id::of<one &>().hash(), type_id::of<two &>().hash());
+  EXPECT_EQ(type_id::of<const one &>(), type_id::of<const two &>());
+  EXPECT_EQ(type_id::of<one &&>(), type_id::of<two &&>());
+  EXPECT_EQ(type_id::of<const volatile one>(), type_id::of<const volatile two>());
+  EXPECT_EQ(type_id::of<const one *const &>(), type_id::of<const two *const &>());
+  EXPECT_EQ(type_id::of<one **>(), type_id::of<two **>());
+#else
+  EXPECT_NE(type_id::of<one &>(), type_id::of<two &>());
+#endif
+  // Different chains on the same base: always distinct.
+  const type_id forms[] = {type_id::of<one>(),          type_id::of<const one>(),
+                           type_id::of<volatile one>(), type_id::of<const volatile one>(),
+                           type_id::of<one &>(),        type_id::of<const one &>(),
+                           type_id::of<one &&>(),       type_id::of<one *>(),
+                           type_id::of<const one *>(),  type_id::of<one *const>(),
+                           type_id::of<one **>(),       type_id::of<one *&>()};
+  for (const auto &a : forms) {
+    for (const auto &b : forms) {
+      if (&a != &b) {
+        EXPECT_NE(a, b);
+        EXPECT_NE(a < b, b < a);
+      }
+    }
+  }
+  // Unregistered bases keep address identity in every form, and the debug name stays the type's own.
+  EXPECT_NE(type_id::of<beta &>(), type_id::of<unnamed_type &>());
+  EXPECT_EQ(nullptr, type_id::of<one &>().name());
+  EXPECT_EQ(type_id::of<alpha &>(), type_id::of<alpha &>());
+}
+
 #if RELOCO_TYPE_ID_BY_NAME
 TEST(TypeIdTest, ByNameComparisonIsConstexpr) {
   static_assert(reloco::type_id::of<by_name_one::same>() == reloco::type_id::of<by_name_two::same>());
   static_assert(reloco::type_id::of<alpha>() != reloco::type_id::of<by_name_one::same>());
-  static_assert(sizeof(reloco::type_id) == 2 * sizeof(void *) + sizeof(std::uint64_t));
+  static_assert(reloco::type_id::of<by_name_one::same &>() == reloco::type_id::of<by_name_two::same &>());
+  static_assert(reloco::type_id::of<by_name_one::same &>() != reloco::type_id::of<const by_name_two::same &>());
+  static_assert(std::is_trivially_copyable_v<reloco::type_id>);
 }
 #endif

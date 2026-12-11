@@ -202,6 +202,7 @@
 #include <reloco/vec_deque.hpp>
 #include <reloco/wrapping.hpp>
 
+#include <reloco/detail/abi_check.hpp>
 #include <reloco/detail/assert.hpp>
 #include <reloco/detail/compat.hpp>
 #include <reloco/detail/flat_container_base.hpp>
@@ -211,7 +212,6 @@
 #include <reloco/detail/node_base.hpp>
 #include <reloco/detail/rbtree_base.hpp>
 #include <reloco/detail/sanitizer.hpp>
-#include <reloco/detail/abi_check.hpp>
 #include <reloco/detail/slot_instance.hpp>
 #include <reloco/detail/string_ops_base.hpp>
 #include <reloco/detail/tree_base.hpp>

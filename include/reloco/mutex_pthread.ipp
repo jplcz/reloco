@@ -15,7 +15,9 @@ RELOCO_API void mutex::lock() & noexcept {
   RELOCO_ASSERT(r == 0, "pthread_mutex_lock failed");
 }
 
-RELOCO_API void mutex::unlock() & noexcept { RELOCO_ASSERT(pthread_mutex_unlock(&handle_) == 0, "pthread_mutex_unlock failed"); }
+RELOCO_API void mutex::unlock() & noexcept {
+  RELOCO_ASSERT(pthread_mutex_unlock(&handle_) == 0, "pthread_mutex_unlock failed");
+}
 
 RELOCO_API bool mutex::try_lock() & noexcept { return pthread_mutex_trylock(&handle_) == 0; }
 

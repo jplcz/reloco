@@ -375,7 +375,10 @@ Rules for this mode:
   need nothing; a class-type `Args` needs the same registration as `Tag`.
   On Windows, where DLLs never share that symbol, and on ELF with
   `RELOCO_TYPE_ID_BY_NAME`, the registered name itself is the identity, so
-  the same registration covers those too (see
+  the same registration covers those too, together with every qualified or
+  pointer form of the type (`const T &`, `T &&`, `T *`). Without
+  `RELOCO_TYPE_ID_BY_NAME`, ELF merges those forms only when `T` itself has
+  default visibility (see
   [shared-library.md](shared-library.md#type_id-across-modules)).
 
   ```cpp

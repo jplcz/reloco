@@ -152,8 +152,8 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
   }
 
   // Reallocate / Allocate
-  auto res =
-      data_ != nullptr ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, align) : alloc.allocate(required_bytes, align);
+  auto res = data_ != nullptr ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, align)
+                              : alloc.allocate(required_bytes, align);
   if (!res)
     return unexpected(res.error());
 

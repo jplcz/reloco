@@ -19,7 +19,7 @@ RELOCO_API result<bytes> bytes::try_copy_from(span<const std::byte> data, alloca
   if (!block)
     return unexpected(block.error());
   auto *raw = static_cast<std::byte *>(block->ptr);
-  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into storage sized just above; bounds are established by the surrounding allocation.
+  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
   std::memcpy(raw, data.data(), data.size());
 
   auto storage = try_allocate_combined_rc<detail::bytes_storage>(alloc, raw, block->size, alloc);
@@ -59,7 +59,7 @@ RELOCO_API result<void> bytes_mut::try_put_slice(span<const std::byte> data) noe
     return {};
   if (auto res = try_reserve(data.size()); !res)
     return unexpected(res.error());
-  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into storage sized just above; bounds are established by the surrounding allocation.
+  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
   std::memcpy(data_ + len_, data.data(), data.size());
   len_ += data.size();
   return {};
@@ -108,7 +108,7 @@ RELOCO_API result<void> bytes_mut::grow_to(std::size_t new_cap) noexcept {
   if (!block)
     return unexpected(block.error());
   if (data_) {
-    // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into storage sized just above; bounds are established by the surrounding allocation.
+    // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
     std::memcpy(block->ptr, data_, len_);
     alloc_.deallocate(data_, capacity_);
   }
