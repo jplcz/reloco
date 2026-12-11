@@ -10,6 +10,9 @@
 
 ### Added
 
+- `fault_injection.hpp` works in `RELOCO_SHARED` builds: the shared-stack root-slot accessors moved out of line to `fault_injection.ipp` (`RELOCO_API`), so fault points in code compiled into a shared library can be armed from another module. `reloco_compile.hpp` emits them when `RELOCO_ENABLE_FAULT_INJECTION` is defined. Under `RELOCO_SHARED` the shared-stack design is forced; `RELOCO_FAULT_INJECTION_UNLIMITED_TLS=1` is a compile error there. Fault signatures are now compared one `type_id` per type (`Tag`, then each `Args`), so a fault point matches across shared objects once its `Tag` is registered with `RELOCO_TYPE_ID_NAME`. See `docs/fault-injection.md`.
+- `RELOCO_TYPE_ID_NAME` marks its `type_id_tag<T>` specialization `RELOCO_EXPORT`, so registering a name also gives a hidden `T` one process-wide `type_id` across shared objects.
+- `RELOCO_SHARED` now also turns on `RELOCO_EXPORT` (previously only `RELOCO_ENABLE_EXPORT` or `RELOCO_SHARED_BUILD` did), so consumer modules built with `-fvisibility=hidden` share address-identity symbols such as `type_id_tag<T>::tag` with the library.
 - 44 `reloco::error` members for the classic POSIX `errno` values (`bad_file_descriptor`, `no_space`, `connection_refused`, `broken_pipe`, ...). They are appended, so existing numeric values are unchanged. `error_name`, `to_errno`/`from_errno` and the `std::error_category` bridge cover them; `from_errno` now maps `EBADF`, `ENOTDIR`, `EISDIR`, `ENAMETOOLONG`, `EMFILE` and `ENOSPC` to their own members instead of `invalid_argument`/`resource_exhausted`.
 - `hash.hpp`: `Hash`/`Hasher` split (`hash_traits`, `hash_one`, `fnv1a_hasher`, `mix_hasher`, `reloco::hash<T>` functor for the hash containers).
 - `optional::as_deref`, `as_deref_mut` and the same on `expected`: borrow the pointee of a pointer-like value (raw pointer, `unique_ptr`, ...) as a `reference_wrapper`.

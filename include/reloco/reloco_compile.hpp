@@ -29,6 +29,13 @@
  *   causes their (non-template, so RELOCO_TYPE_INSTANCE does not apply)
  *   definitions to be emitted into this translation unit/the resulting
  *   shared library, instead of duplicated inline into every consumer TU.
+ * - When `RELOCO_ENABLE_FAULT_INJECTION` is defined, fault_injection.hpp's
+ *   shared-stack root accessors (`detail::fault_root_head()`/
+ *   `detail::fault_root_set_head()`, see fault_injection.ipp) are emitted
+ *   here the same way, so every module of the program shares the one
+ *   per-thread fault-injector stack this library owns. Without
+ *   `RELOCO_ENABLE_FAULT_INJECTION`, including fault_injection.hpp here
+ *   emits nothing.
  *
  * The `wchar_t`-based string counterparts (`reloco::wstring`, `reloco::
  * wsso_string`, `reloco::wstring_view`) are deliberately **not** included
@@ -119,6 +126,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 // NOT included here -- see this file's doc comment.
 #include "default_allocator.hpp"
 #include "error.hpp"
+#include "fault_injection.hpp"
 #include "heap_allocator.hpp"
 #include "mutex.hpp"
 #include "stack_allocator.hpp"

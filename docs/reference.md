@@ -2913,11 +2913,14 @@ reloco::type_id::of<my_widget>().name();    // nullptr, unless registered
 ```
 
 Register a name for a type with `RELOCO_TYPE_ID_NAME(T, "name")` (usable
-at namespace scope, inside or outside `namespace reloco`; does not end in
-`;` -- add one at the call site):
+at global scope or inside `namespace reloco`, but not inside any other
+namespace -- C++ only allows specializing `reloco::type_id_tag` from a
+namespace enclosing `reloco`, so name a user type by its qualified name at
+global scope; does not end in `;` -- add one at the call site):
 
 ```cpp
 RELOCO_TYPE_ID_NAME(my_widget, "my_widget");
+RELOCO_TYPE_ID_NAME(mylib::widget, "mylib::widget"); // still at global scope
 ```
 
 Names are already registered out of the box for every fundamental type
@@ -2944,7 +2947,23 @@ This only takes effect for a `T` that itself has default visibility (a
 fundamental type like `int` always qualifies; an ordinary consumer class
 under `-fvisibility=hidden` needs its own explicit default-visibility
 annotation too), since a template instantiation's visibility is the
-minimum of the template's own and each argument's.
+minimum of the template's own and each argument's. `RELOCO_SHARED` forces
+`RELOCO_EXPORT` on as well, since every module of such a program sits on a
+shared-object boundary.
+
+`RELOCO_TYPE_ID_NAME` lifts that restriction for one type without
+exporting the type itself: its specialization carries `RELOCO_EXPORT`
+directly, and GCC/Clang do not reduce an attribute written on an explicit
+specialization by `T`'s own visibility. Registering a name for a hidden
+`T` therefore also gives it one process-wide `type_id` whenever
+`RELOCO_EXPORT` is active. A `T` in an anonymous namespace stays TU-local
+regardless (internal linkage beats visibility).
+
+`-fvisibility-inlines-hidden` (and Clang's
+`-fvisibility-inlines-hidden-static-local-var`) does not affect any of
+this: it hides each module's copy of the inline `type_id::of<T>()`, never
+the `tag` static data member, and every copy returns the address of the
+same merged `tag`.
 
 ## `any`
 
@@ -5498,7 +5517,7 @@ one of two designs, chosen automatically (unless the consumer defines
   zero-allocation raw-pointer specialization. That slot holds the head of
   an intrusive, per-thread stack of *every* currently active
   `fault_injector`, across every `Tag`; each records its own `Tag`/
-  `Args...` signature as a `reloco::type_id` (see [`type_id` /
+  `Args...` signature as one `reloco::type_id` per type (see [`type_id` /
   `type_id_of<T>()`](#type_id--type_id_oft)) so a fault point can find the
   right one by walking the stack and comparing signatures -- `O(number of
   currently active fault_injectors on this thread)`, trading a small
@@ -5536,6 +5555,12 @@ match); under the per-`Tag`-slot design
 program. Either way, pick a distinct, single-purpose `Tag` per fault
 point -- matching every other reloco `Tag` template parameter's
 convention -- and this is never ambiguous in practice.
+
+Under `RELOCO_SHARED`, the shared-stack design is mandatory and its two
+non-template root-slot accessors are `RELOCO_API`, defined out of line in
+`fault_injection.ipp`: one stack per thread for the whole program, owned
+by the `RELOCO_SHARED_BUILD` library. See [Fault
+injection](fault-injection.md#shared-library-builds-reloco_shared).
 
 ## `fault_injection_patterns.hpp`
 

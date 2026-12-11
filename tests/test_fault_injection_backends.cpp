@@ -42,8 +42,18 @@ struct model_outer_point {};
 struct model_inner_point {};
 struct model_set_point {};
 struct model_fire_once_point {};
+struct model_signature_point {};
 
 } // namespace
+
+// A Tag registered with RELOCO_TYPE_ID_NAME (as a fault point armed from
+// another shared object must be -- see docs/fault-injection.md): the
+// registration is a type_id_tag specialization, which must keep working as
+// a fault-point identity on every backend.
+namespace fault_model_test {
+struct registered_point {};
+} // namespace fault_model_test
+RELOCO_TYPE_ID_NAME(fault_model_test::registered_point, "fault_model_test::registered_point");
 
 TEST(FAULT_INJECTION_MODEL_SUITE, NoOpWhenNothingArmed) {
   EXPECT_FALSE(reloco::fault_armed<model_simple_point>());
@@ -107,3 +117,44 @@ TEST(FAULT_INJECTION_MODEL_SUITE, ConvenienceMacroFireOnceFiresExactlyOnce) {
   RELOCO_FAULT_POINT(model_fire_once_point);
   EXPECT_EQ(1, fires);
 }
+
+TEST(FAULT_INJECTION_MODEL_SUITE, RegisteredTagFiresAndKeepsItsName) {
+  int fires = 0;
+  auto hook = [&fires](int &v) noexcept {
+    ++fires;
+    v = 5;
+  };
+  reloco::fault_injector<fault_model_test::registered_point, int> fi(hook);
+
+  int x = 0;
+  RELOCO_FAULT_POINT_ARGS(fault_model_test::registered_point, x);
+  EXPECT_EQ(1, fires);
+  EXPECT_EQ(5, x);
+  EXPECT_STREQ("fault_model_test::registered_point", reloco::type_id_of<fault_model_test::registered_point>().name());
+}
+
+#if !RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+// Shared-stack design only: it compares each (Tag, Args...) signature type
+// by type, so a fault point whose Args differ from the armed injector's --
+// in type, count or order -- must behave as unarmed, never mis-cast. (The
+// per-Tag-slot design performs no such check by documented contract.)
+TEST(FAULT_INJECTION_MODEL_SUITE, SignatureMismatchNeverMatches) {
+  int fires = 0;
+  auto hook = [&fires](int &, long &) noexcept { ++fires; };
+  reloco::fault_injector<model_signature_point, int, long> fi(hook);
+
+  EXPECT_TRUE((reloco::fault_armed<model_signature_point, int, long>()));
+  EXPECT_FALSE((reloco::fault_armed<model_signature_point, long, int>())); // order
+  EXPECT_FALSE((reloco::fault_armed<model_signature_point, int>()));       // arity
+  EXPECT_FALSE((reloco::fault_armed<model_signature_point, int, int>()));  // type
+  EXPECT_FALSE((reloco::fault_armed<model_simple_point, int, long>()));    // tag
+
+  int i = 0;
+  long l = 0;
+  RELOCO_FAULT_POINT_ARGS(model_signature_point, l, i); // swapped order
+  RELOCO_FAULT_POINT_ARGS(model_signature_point, i);    // missing argument
+  EXPECT_EQ(0, fires);
+  RELOCO_FAULT_POINT_ARGS(model_signature_point, i, l); // exact signature
+  EXPECT_EQ(1, fires);
+}
+#endif

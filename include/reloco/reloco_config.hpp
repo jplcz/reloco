@@ -240,7 +240,15 @@
 //     needs its own __attribute__((visibility("default"))) (or
 //     equivalent) too. Fundamental types (e.g. int) always qualify. This
 //     restriction does not apply to reloco_global_alloc, which is not a
-//     template.
+//     template. For type_id it can also be lifted per type without
+//     exporting the class itself: RELOCO_TYPE_ID_NAME(T, "...") declares
+//     an explicit type_id_tag<T> specialization that carries
+//     RELOCO_EXPORT directly, and an attribute on an explicit
+//     specialization is not reduced by T's own visibility.
+//
+//     Forced on, regardless of this macro, under RELOCO_SHARED (and so
+//     RELOCO_SHARED_BUILD): every module of a RELOCO_SHARED program sits
+//     on a shared-object boundary by definition.
 //
 // RELOCO_IMPLICIT_TYPEID
 //     Define (to any value) to let reloco/type_id.hpp's type_id::name()
@@ -259,8 +267,9 @@
 //     backends -- mutex/recursive_mutex/shared_mutex/condition_variable/
 //     error_checking_mutex (mutex.hpp), the heap/stack allocator backends
 //     (heap_allocator.hpp/stack_allocator.hpp), the default allocator hook
-//     (default_allocator.hpp), and the std::error_code bridge
-//     (error_std.hpp, opt-in) -- via RELOCO_API/
+//     (default_allocator.hpp), the fault-injection root-slot accessors
+//     (fault_injection.hpp, under RELOCO_ENABLE_FAULT_INJECTION), and the
+//     std::error_code bridge (error_std.hpp, opt-in) -- via RELOCO_API/
 //     RELOCO_SHARED_PROVIDE_DEFINITIONS (see reloco/detail/compat.hpp),
 //     and (b) explicit reloco class-template instantiations
 //     (reloco::vector<MyType>, reloco::optional<MyType>,

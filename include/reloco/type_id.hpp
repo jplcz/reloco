@@ -92,9 +92,28 @@
  * explicitly mark that `T` exported too, exactly as they already would for
  * any other symbol of `T`'s they intend to share across that boundary.
  *
+ * `RELOCO_TYPE_ID_NAME(T, ...)` is the narrower way to do that for
+ * `type_id` alone: its explicit `type_id_tag<T>` specialization carries
+ * `RELOCO_EXPORT` itself, and GCC/Clang do not reduce an attribute written
+ * on an explicit specialization by `T`'s own visibility. Registering a
+ * name therefore also gives `T` one process-wide identity under
+ * `-fvisibility=hidden` (whenever `RELOCO_EXPORT` is active), without
+ * exporting any of `T`'s other symbols. A `T` with internal linkage (e.g.
+ * declared in an anonymous namespace) stays TU-local either way, since
+ * linkage takes precedence over visibility.
+ *
+ * `-fvisibility-inlines-hidden` does not affect any of this: it hides
+ * inline *functions* (here, each module's copy of `type_id::of<T>()`),
+ * never static data members, and every hidden copy of `of<T>()` still
+ * returns the address of the one merged, default-visibility `tag`.
+ * Identity must therefore never be derived from a function's own address
+ * or from a `static` local inside an inline function: under that flag
+ * (or Clang's `-fvisibility-inlines-hidden-static-local-var`), each
+ * shared object would get its own.
+ *
  * `RELOCO_EXPORT` is opt-in (see `reloco_config.hpp`): it does nothing
- * unless the consumer defines `RELOCO_ENABLE_EXPORT` before including any
- * reloco header, since forcing default visibility on these symbols is
+ * unless the consumer defines `RELOCO_ENABLE_EXPORT` (or `RELOCO_SHARED`,
+ * which forces it on) before including any reloco header, since forcing default visibility on these symbols is
  * only useful -- and only something a consumer should have to reason
  * about -- if `type_id`/`any` values for a shared `T` actually do cross a
  * shared-object boundary. On a backend without an equivalent attribute
@@ -154,8 +173,19 @@ template <typename T> struct RELOCO_EXPORT type_id_tag {
  * `type_id::of<T>().name()`, by declaring a `reloco::type_id_tag<T>` full
  * specialization.
  *
- * Usable at namespace scope, inside or outside `namespace reloco` (it
- * fully qualifies the specialization itself); does not end in `;` -- add
+ * The specialization is `RELOCO_EXPORT`, so registering a name also marks
+ * `T`'s `type_id` as shared across shared objects even when `T` itself has
+ * hidden visibility (see the file-level docs). Use it for every `T` whose
+ * `type_id` must compare equal across modules, e.g. a fault-injection
+ * `Tag` armed from a different shared object than the fault point.
+ *
+ * Usable at global scope or inside `namespace reloco` (it fully
+ * qualifies the specialization itself), but not inside any other
+ * namespace: C++ only allows declaring a specialization of
+ * `reloco::type_id_tag` from a namespace enclosing `reloco`. Name a type
+ * from a user namespace by its qualified name at global scope, e.g.
+ * `RELOCO_TYPE_ID_NAME(mylib::widget, "mylib::widget");`. Does not end in
+ * `;` -- add
  * one at the call site, matching every other multi-statement reloco macro
  * (e.g. `RELOCO_BLOCK_RVALUE_ACCESS`).
  *
@@ -169,7 +199,7 @@ template <typename T> struct RELOCO_EXPORT type_id_tag {
  * @endcode
  */
 #define RELOCO_TYPE_ID_NAME(T, name_str)                                                                               \
-  template <> struct reloco::type_id_tag<T> {                                                                          \
+  template <> struct RELOCO_EXPORT reloco::type_id_tag<T> {                                                            \
     static constexpr char tag = 0;                                                                                     \
     static constexpr const char *RELOCO_STATIC_STR name() noexcept { return name_str; }                                \
   }

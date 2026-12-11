@@ -120,9 +120,14 @@
  *
  * @par The `Tag` <-> `Args...` contract, and how it is checked
  * By default, every `fault_injector<Tag, Args...>` records its own
- * signature -- both `Tag` and the exact `Args...` list -- as a
- * `reloco::type_id` (see `type_id.hpp`), computed without RTTI and
- * without any allocation. A fault point looks for the first stack entry
+ * signature -- `Tag` followed by the exact `Args...` list -- as a sequence
+ * of `reloco::type_id`s, one per type (see `type_id.hpp`), computed
+ * without RTTI and without any allocation. Comparing per type, rather
+ * than one identity for the whole `(Tag, Args...)` combination, lets a
+ * signature match across shared objects whenever each of its types does:
+ * a `Tag` registered with `RELOCO_TYPE_ID_NAME` (or itself of default
+ * visibility) and fundamental `Args` -- see the "Shared-library builds"
+ * section of docs/fault-injection.md. A fault point looks for the first stack entry
  * whose recorded signature matches its own `Tag`/`Args...`, so mismatched
  * `Args...` for the same `Tag` are never confused with each other at
  * runtime (they simply don't match, so the fault point behaves as
@@ -164,12 +169,28 @@
 
 #pragma once
 
+#include "detail/compat.hpp"
 #include "function_ref.hpp"
 #include "lifetime.hpp"
 
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
 #include "detail/assert.hpp"
 #include "tls_provider.hpp"
+
+// Under RELOCO_SHARED the shared-stack design is mandatory: its single
+// root slot is reached only through the non-template, RELOCO_API-guarded
+// fault_root_head()/fault_root_set_head() (see fault_injection.ipp), so
+// it can live out of line in the RELOCO_SHARED_BUILD library. The
+// per-`Tag` design's slots are class-template statics, which RELOCO_API
+// cannot move out of line -- see docs/fault-injection.md's "Shared-library
+// builds" section.
+#if defined(RELOCO_SHARED)
+#if defined(RELOCO_FAULT_INJECTION_UNLIMITED_TLS) && RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+#error "RELOCO_FAULT_INJECTION_UNLIMITED_TLS=1 is not supported with RELOCO_SHARED: use the shared-stack design"
+#endif
+#undef RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+#define RELOCO_FAULT_INJECTION_UNLIMITED_TLS 0
+#endif
 
 // Auto-select the per-`Tag` (unlimited-slot-budget backends) design
 // unless the consumer already picked one explicitly -- see the
@@ -183,6 +204,8 @@
 #endif
 
 #if !RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+#include "array.hpp"
+#include "span.hpp"
 #include "type_id.hpp"
 #endif
 #endif
@@ -219,57 +242,57 @@ template <typename Tag> using fault_slot = tls_provider<void *, Tag>;
 
 #else
 
-/** @brief Tag identifying the single, program-wide thread-local slot
- * every `fault_injector`, for every `Tag`, shares -- see the file-level
- * docs' "Storage" section for why this framework spends only one TLS
- * slot in total, rather than one per fault-point `Tag`. */
-struct fault_root_tag {};
-
-/** @brief The single, program-wide thread-local slot: holds the head of
- * this thread's intrusive stack of currently active `fault_injector`s
- * (type-erased as `void *`, `nullptr` if none), across every `Tag`.
- * Always pointer-sized, so `tls_provider<void *, fault_root_tag>` always
- * resolves to its zero-allocation raw-pointer specialization, on every
- * `RELOCO_TLS_MODEL` -- arming and disarming a fault point never
- * allocates, and never creates more than this one TLS slot regardless of
- * how many fault-point `Tag`s a program defines. */
-using fault_root_slot = tls_provider<void *, fault_root_tag>;
-
 /** @brief Non-template base every `fault_injector<Tag, Args...>`
  * publicly derives from, so the single shared stack (which does not know
  * any particular instantiation's `Tag`/`Args...` ahead of time) can be
- * walked, and each node's recorded `sig` compared against a fault point's
+ * walked, and each node's recorded `sig` (a view of its
+ * `fault_signature<Tag, Args...>::ids`) compared against a fault point's
  * own `Tag`/`Args...`, before `static_cast`-ing back to the concrete
  * `fault_injector<Tag, Args...>*` once a match is found. Plain data, no
  * virtual functions -- the `static_cast` back down is well-defined single,
  * non-virtual inheritance. */
 struct fault_node {
   fault_node *prev{nullptr};
-  type_id sig{};
+  span<const type_id> sig{};
 };
 
-/** @brief Never instantiated as an object -- only used as a template
- * argument to `type_id_of<fault_signature<Tag, Args...>>()`, so every
- * distinct `(Tag, Args...)` combination gets its own process-wide
- * identity to record in `fault_node::sig` and compare against. */
-template <typename Tag, typename... Args> struct fault_signature {};
+/** @brief The `(Tag, Args...)` signature as one `type_id` per type,
+ * `Tag` first. Compared element by element (see
+ * `fault_signature_matches()`), never by the array's own address: each
+ * module may hold its own copy of `ids`, but a type's `type_id` is
+ * process-wide whenever that type is exported or registered with
+ * `RELOCO_TYPE_ID_NAME`, so two copies still compare equal across shared
+ * objects. A single `type_id_of<some_composite<Tag, Args...>>()` would
+ * not: GCC/Clang give that instantiation hidden visibility whenever `Tag`
+ * is hidden, regardless of any registration of `Tag` itself. `inline
+ * static const` (not `constexpr`): `type_id::of<T>()` is not a constant
+ * expression for a `T` that falls back to `RELOCO_IMPLICIT_TYPEID`. */
+template <typename Tag, typename... Args> struct fault_signature {
+  static inline const array<type_id, 1 + sizeof...(Args)> ids{{type_id_of<Tag>(), type_id_of<Args>()...}};
+};
 
-/** @brief Reads the single, program-wide TLS slot's current head. */
-[[nodiscard]] inline fault_node *fault_root_head() noexcept {
-  auto current = fault_root_slot::get();
-  RELOCO_ASSERT(current.has_value(), "reloco::fault_injection: TLS slot unavailable");
-  return static_cast<fault_node *>(tls_slot_value(*current));
-}
+/** @brief `true` if both signatures name the same types in the same
+ * order. Out of line in `fault_injection.ipp`, like the root-slot
+ * accessors below. */
+[[nodiscard]] RELOCO_API bool fault_signature_matches(span<const type_id> have, span<const type_id> want) noexcept;
 
-/** @brief Overwrites the single, program-wide TLS slot's head. */
-inline void fault_root_set_head(fault_node *head) noexcept {
-  auto stored = fault_root_slot::set(static_cast<void *>(head));
-  RELOCO_ASSERT(stored.has_value(), "reloco::fault_injection: TLS slot unavailable");
-}
+/** @brief Reads the single, program-wide TLS slot's current head.
+ * `RELOCO_API`: out of line in `fault_injection.ipp`, so a
+ * `RELOCO_SHARED` program has exactly one slot, owned by the
+ * `RELOCO_SHARED_BUILD` library (see `detail/compat.hpp`). */
+[[nodiscard]] RELOCO_API fault_node *fault_root_head() noexcept;
+
+/** @brief Overwrites the single, program-wide TLS slot's head. Out of
+ * line in `fault_injection.ipp`, like `fault_root_head()`. */
+RELOCO_API void fault_root_set_head(fault_node *head) noexcept;
 
 #endif // RELOCO_FAULT_INJECTION_UNLIMITED_TLS
 
 } // namespace detail
+
+#if !RELOCO_FAULT_INJECTION_UNLIMITED_TLS && RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "fault_injection.ipp"
+#endif
 
 #endif // RELOCO_ENABLE_FAULT_INJECTION
 
@@ -334,7 +357,7 @@ public:
     auto stored = detail::fault_slot<Tag>::set(static_cast<void *>(this));
     RELOCO_ASSERT(stored.has_value(), "reloco::fault_injection: TLS slot unavailable");
 #else
-    this->sig = type_id_of<detail::fault_signature<Tag, Args...>>();
+    this->sig = detail::fault_signature<Tag, Args...>::ids.as_span();
     this->prev = detail::fault_root_head();
     detail::fault_root_set_head(this);
 #endif
@@ -452,9 +475,9 @@ template <typename Tag, typename... Args> [[nodiscard]] inline fault_injector<Ta
   RELOCO_ASSERT(current.has_value(), "reloco::fault_injection: TLS slot unavailable");
   return static_cast<fault_injector<Tag, Args...> *>(tls_slot_value(*current));
 #else
-  const type_id want = type_id_of<fault_signature<Tag, Args...>>();
+  const span<const type_id> want = fault_signature<Tag, Args...>::ids.as_span();
   for (fault_node *node = fault_root_head(); node != nullptr; node = node->prev) {
-    if (node->sig == want)
+    if (fault_signature_matches(node->sig, want))
       return static_cast<fault_injector<Tag, Args...> *>(node);
   }
   return nullptr;

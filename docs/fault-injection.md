@@ -291,11 +291,13 @@ even under `RELOCO_TLS_MODEL_THREAD_LOCAL`/`_SINGLE`.
 ## The `Tag` <-> `Args...` contract, and how it is checked
 
 Under the default shared-stack design (`RELOCO_TLS_MODEL_PTHREAD`/`_OS`),
-every `fault_injector<Tag, Args...>` records its own signature -- both
-`Tag` and the exact `Args...` list, in order -- as a `reloco::type_id`
-(see [`type_id`](reference.md#type_id--type_id_oft)), computed without
-RTTI and without any allocation (the same "address of a per-instantiation
-static data member" trick `type_id_of<T>()` always uses). A fault point
+every `fault_injector<Tag, Args...>` records its own signature -- `Tag`
+followed by the exact `Args...` list, in order -- as one `reloco::type_id`
+per type (see [`type_id`](reference.md#type_id--type_id_oft)), computed
+without RTTI and without any allocation, and signatures are compared type
+by type. Comparing per type, rather than one `type_id` for the whole
+combination, is what lets a signature match across shared objects (see
+"Shared-library builds" below). A fault point
 looks for the first (innermost) stack entry whose recorded signature
 matches its own `Tag`/`Args...`; a mismatched `Args...` for the same `Tag`
 simply never matches (the fault point behaves as if nothing were armed)
@@ -323,6 +325,62 @@ expressions passed by reference to whichever hook is currently armed
 (ordinarily just bare variable names already computed by the surrounding
 code), matching the disabled-mode convention `RELOCO_ASSERT`/`RELOCO_
 ASSERT_MSG` already use for their own condition/message arguments.
+
+## Shared-library builds (`RELOCO_SHARED`)
+
+The shared-stack design's only non-template code -- the two accessors
+for its single root TLS slot, `detail::fault_root_head()` and
+`detail::fault_root_set_head()` -- lives out of line in
+`fault_injection.ipp`, `RELOCO_API`-guarded exactly like reloco's other
+concrete backends (see [shared libraries](shared-library.md#part-1-reloco_api-and-relocos-own-concrete-backends)):
+
+| Translation unit defines...                               | Root-slot accessors                                   |
+|------------------------------------------------------------|--------------------------------------------------------|
+| neither (plain header-only build)                          | `inline`, from the `.ipp` (unchanged behavior)         |
+| `RELOCO_SHARED` + `RELOCO_SHARED_BUILD` (the build TU)     | exported, out-of-line definitions; the slot lives here |
+| `RELOCO_SHARED` only (a consumer)                          | declarations only, resolved against the build TU       |
+
+So in a `RELOCO_SHARED` program there is exactly one per-thread
+fault-injector stack, owned by the library built from the
+`RELOCO_SHARED_BUILD` translation unit: a `fault_injector` armed in one
+module is seen by a fault point compiled into another, such as code in
+your own `.ipp` files, even under `-fvisibility=hidden`.
+`reloco_compile.hpp` includes `fault_injection.hpp`, so the build TU emits
+the accessors whenever `RELOCO_ENABLE_FAULT_INJECTION` is defined there.
+
+Rules for this mode:
+
+- Define `RELOCO_ENABLE_FAULT_INJECTION` in the `RELOCO_SHARED_BUILD`
+  translation unit as well as in the code that arms or reaches fault
+  points. A consumer built with it, linked against a library built
+  without it, fails to link with an undefined
+  `reloco::detail::fault_root_head()`/`fault_root_set_head()` -- never a
+  fault point that silently does not fire.
+- The shared-stack design is mandatory: `RELOCO_SHARED` forces
+  `RELOCO_FAULT_INJECTION_UNLIMITED_TLS` to `0` on every `RELOCO_TLS_MODEL`,
+  and an explicit `RELOCO_FAULT_INJECTION_UNLIMITED_TLS=1` is a compile
+  error. The per-`Tag` design keeps its slots in class-template statics,
+  which `RELOCO_API` cannot move out of line.
+- Mark every fault-point `Tag` that a test arms from another module:
+  declare it in a header both sides include, in a named namespace, and
+  register it with `RELOCO_TYPE_ID_NAME` at global scope. Signatures are
+  compared one `type_id` per type, and a `type_id` only compares equal
+  across shared objects when its `type_id_tag<T>::tag` symbol has default
+  visibility. The registration gives `Tag` exactly that, even when the
+  type itself is hidden under `-fvisibility=hidden` (and
+  `-fvisibility-inlines-hidden` does not affect it); without it, a hidden
+  `Tag` gets a separate identity per shared object and the fault point
+  silently never fires from the other side. `RELOCO_SHARED` forces
+  `RELOCO_EXPORT` on, so fundamental `Args` (`int`, `std::uint64_t`, ...)
+  need nothing; a class-type `Args` needs the same registration as `Tag`.
+
+  ```cpp
+  // mylib/fault_points.hpp -- included by mylib's .ipp code and by its tests
+  namespace mylib::fault {
+  RELOCO_FAULT_TAG(commit_race);
+  }
+  RELOCO_TYPE_ID_NAME(mylib::fault::commit_race, "mylib::fault::commit_race");
+  ```
 
 ## When not to use it
 

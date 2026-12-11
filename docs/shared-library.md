@@ -78,7 +78,10 @@ The migrated headers are: `mutex.hpp` (`mutex`/`recursive_mutex`/
 backend -- `RELOCO_MUTEX_BACKEND_PTHREAD` or `RELOCO_MUTEX_BACKEND_STD` --
 is active), `heap_allocator.hpp`/`stack_allocator.hpp`
 (`allocator_traits<heap_allocator_tag>`/`allocator_traits<stack_allocator_tag>`),
-`default_allocator.hpp` (`reloco_global_alloc::default_allocator()`), and
+`default_allocator.hpp` (`reloco_global_alloc::default_allocator()`),
+`fault_injection.hpp` (the shared-stack root-slot accessors, only when
+`RELOCO_ENABLE_FAULT_INJECTION` is defined -- see
+[fault injection](fault-injection.md#shared-library-builds-reloco_shared)), and
 `error_std.hpp` (`detail::error_category_impl` and the
 `std::error_code`/`std::error_condition` bridge functions).
 
@@ -89,9 +92,10 @@ consumers: none of it does anything unless `RELOCO_SHARED` is defined.
 
 `<reloco/reloco_compile.hpp>` (see the next section for its Part 2
 coverage) also `#include`s `mutex.hpp`, `heap_allocator.hpp`,
-`stack_allocator.hpp`, and `default_allocator.hpp`, so simply including
-the umbrella from your `RELOCO_SHARED_BUILD` translation unit is enough to
-get all four migrated for free.
+`stack_allocator.hpp`, `default_allocator.hpp`, and `fault_injection.hpp`
+(which emits nothing unless `RELOCO_ENABLE_FAULT_INJECTION` is defined), so
+simply including the umbrella from your `RELOCO_SHARED_BUILD` translation
+unit is enough to get all of them migrated for free.
 
 **`error_std.hpp` is deliberately not included**, even though it is
 `RELOCO_API`-guarded the same way: its `message()` returns a `std::string`
