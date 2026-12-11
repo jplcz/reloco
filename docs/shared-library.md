@@ -382,6 +382,22 @@ The TLS and per-CPU models and the futex backend may differ between modules,
 so they have no marker. Header-only builds compile reloco into every module,
 so they have no markers either.
 
+## Unloading modules
+
+reloco never unregisters a thread-exit destructor. A `RELOCO_TLS_MODEL_PTHREAD`
+slot's key is never deleted, and a `tls_slot_index`/`tls_local_slots` slot's
+destroy function stays in the process-wide slot table. Both are code in the
+module that registered them. Unloading that module (`dlclose`,
+`FreeLibrary`) while any thread may still exit would make that thread call
+into unmapped memory.
+
+Keeping such a module loaded is the caller's responsibility. On ELF systems,
+link it with `-Wl,-z,nodelete` or load it with `RTLD_NODELETE`. On Windows,
+pin it with `GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN, ...)` or never
+call `FreeLibrary` on it. Modules that use only `RELOCO_TLS_MODEL_THREAD_LOCAL`
+slots and none of the slot-table facilities unload normally, because the C++
+runtime handles `thread_local` destructors.
+
 ## Testing a shared build
 
 `tests/shared_objects/` builds the layout this page describes out of real
