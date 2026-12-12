@@ -7,7 +7,7 @@
 - `mpmc_queue.hpp`: `inline_mpmc_queue<T, Capacity>`, `outline_mpmc_queue<T>` and `heap_mpmc_queue<T>`, a bounded, lock-free, multi-producer/multi-consumer FIFO (Vyukov's design). Elements need only a `noexcept` move constructor and destructor. Neither `try_push` nor `try_pop` ever waits for another thread, so both are safe from interrupt handlers. An `inline_mpmc_queue` at namespace scope is constant-initialized.
 - `btree_map.hpp`/`btree_set.hpp`: `btree_map<Key, Mapped, Compare, B>` and `btree_set<T, Compare, B>`, ordered containers backed by a B-tree (up to `2B - 1` elements per node, always balanced), with the same API as `tree_map`/`tree_set`. Elements need a `noexcept` move constructor, insertions and removals invalidate references, and `append` is the fallible `try_append`. A failed insertion changes nothing; nothing recurses.
 - `inflate.hpp`: `inflate`, `zlib_decompress` and `gzip_decompress` (with checksum verification) and `gzip_uncompressed_size`, decoding into a caller buffer with a caller-provided `inflate_workspace`.
-- `lz4.hpp`: LZ4 block compression and decompression, and the LZ4 frame format (checksums, content size, linked or independent blocks), with a caller-provided `lz4_compress_state`.
+- `lz4.hpp`: LZ4 block compression and decompression, the LZ4 frame format (checksums, content size, linked or independent blocks) and decoding of the legacy format Linux uses, with a caller-provided `lz4_compress_state`.
 - `adler32.hpp`: Adler-32 with the `crc` presets' interface.
 - `xxhash.hpp`: `xxh32_hasher` and `xxh32`, XXH32 matching the reference.
 - `base64.hpp` and `hex.hpp`: strict base64 (standard and URL alphabets, padded or not) and hex encoding and decoding into caller buffers.

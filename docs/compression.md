@@ -3,7 +3,7 @@
 | Header | What |
 |---|---|
 | `inflate.hpp` | DEFLATE decompression (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) containers |
-| `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame format |
+| `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame and legacy formats |
 | `adler32.hpp` | Adler-32, the zlib checksum |
 | `xxhash.hpp` | `xxh32`, the LZ4 frame checksum (and `xxh64`) |
 | `crc.hpp` | `crc32` (gzip) and other CRC presets |
@@ -67,8 +67,12 @@ auto back = reloco::lz4_decompress_frame(packed_span.first(*n), restored);
   - the content size;
   - all four block sizes.
 
-  A skippable frame is consumed, with nothing produced. Dictionaries and
-  the legacy format are `error::unsupported_operation`.
+  A skippable frame is consumed, with nothing produced. The legacy format
+  (`lz4 -l`, which Linux uses for compressed kernels and initramfs) is
+  decoded too. It has no end mark, so decoding stops at the end of the
+  input or at the first word that cannot be a block size, such as the
+  uncompressed size Linux appends; that word is left unconsumed.
+  Dictionaries are `error::unsupported_operation`.
   `lz4_compress_frame` writes independent blocks. By default it includes a
   content checksum and the content size (`lz4_frame_options`), and it
   stores a block uncompressed when compressing would not make it smaller.

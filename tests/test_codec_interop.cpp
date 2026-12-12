@@ -201,6 +201,36 @@ TEST_F(CodecInteropTest, Lz4FramesBothWays) {
     ASSERT_TRUE(same(back, data, n));
   }
 }
+
+TEST_F(CodecInteropTest, Lz4LegacyStreamOfLiblz4Blocks) {
+  // `lz4 -l` layout: magic, then [size][block] per 8 MiB chunk; Linux appends the uncompressed size.
+  std::mt19937 rng(11);
+  const std::size_t n = (std::size_t{8} << 20U) * 2 + 12345;
+  const buffer data = sample(rng, 3, n);
+  buffer stream = {0x02, 0x21, 0x4C, 0x18};
+  for (std::size_t at = 0; at < n; at += std::size_t{8} << 20U) {
+    const std::size_t chunk = n - at < (std::size_t{8} << 20U) ? n - at : std::size_t{8} << 20U;
+    buffer block(static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(chunk))));
+    const int size =
+        LZ4_compress_default(reinterpret_cast<const char *>(data.data() + at), reinterpret_cast<char *>(block.data()),
+                             static_cast<int>(chunk), static_cast<int>(block.size()));
+    ASSERT_GT(size, 0);
+    for (unsigned b = 0; b < 4; ++b) {
+      stream.push_back(static_cast<unsigned char>(static_cast<unsigned>(size) >> (8U * b)));
+    }
+    stream.insert(stream.end(), block.begin(), block.begin() + size);
+  }
+  const std::size_t stream_size = stream.size();
+  for (unsigned b = 0; b < 4; ++b) {
+    stream.push_back(static_cast<unsigned char>(n >> (8U * b)));
+  }
+  buffer out(n);
+  auto r = reloco::lz4_decompress_frame(in_span(stream, stream.size()), out_span(out));
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r.value().consumed, stream_size);
+  ASSERT_EQ(r.value().produced, n);
+  ASSERT_TRUE(same(out, data, n));
+}
 #endif
 
 RELOCO_END_UNSAFE_BUFFER_USAGE

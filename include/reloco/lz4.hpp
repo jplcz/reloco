@@ -5,8 +5,9 @@
 #pragma once
 
 /** @file lz4.hpp
- * @brief LZ4 compression and decompression: the block format and the frame format (what the `lz4` tool writes, and
- * Linux uses for compressed kernels and initramfs), between caller-provided buffers, never allocating.
+ * @brief LZ4 compression and decompression: the block format, the frame format (what the `lz4` tool and U-Boot use)
+ * and the legacy format (what Linux uses for compressed kernels and initramfs), between caller-provided buffers,
+ * never allocating.
  *
  * Blocks:
  * - `lz4_decompress_block(in, out)`: decodes one block; returns the bytes written. Strict bounds checking, so
@@ -18,7 +19,9 @@
  * Frames:
  * - `lz4_decompress_frame(in, out)`: one frame, with or without block/content checksums, content size, and linked
  *   or independent blocks; returns `consumed` and `produced` like `inflate.hpp`. A skippable frame is consumed with
- *   nothing produced. Dictionaries and the legacy format are `error::unsupported_operation`.
+ *   nothing produced. A legacy stream (`lz4 -l`, Linux) is decoded too: it has no end mark, so decoding stops at
+ *   the end of the input or at the first word that cannot be a block size (such as the uncompressed size Linux
+ *   appends), leaving it unconsumed. Dictionaries are `error::unsupported_operation`.
  * - `lz4_compress_frame(in, out, state, options)`: independent blocks, an XXH32 content checksum and the content
  *   size by default. Size `out` with `lz4_compress_frame_bound(in.size(), options)`.
  *
@@ -77,6 +80,7 @@ inline constexpr std::size_t lz4_min_match = 4;
 inline constexpr std::size_t lz4_last_literals = 5;
 inline constexpr std::size_t lz4_mf_limit = 12;
 inline constexpr std::uint32_t lz4_frame_magic = 0x184D2204U;
+inline constexpr std::uint32_t lz4_legacy_magic = 0x184C2102U;
 
 constexpr std::size_t lz4_block_bytes(lz4_block_size s) noexcept {
   return std::size_t{1} << (8U + 2U * static_cast<unsigned>(s));
@@ -106,7 +110,9 @@ constexpr std::size_t lz4_block_bytes(lz4_block_size s) noexcept {
 [[nodiscard]] RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span<std::byte> out,
                                                                 lz4_compress_state &state,
                                                                 lz4_frame_options options = {}) noexcept;
-/** @brief Decompresses the LZ4 frame (or skips the skippable frame) at the start of @p in into @p out. */
+/**
+ * @brief Decompresses the LZ4 frame or legacy stream (or skips the skippable frame) at the start of @p in into @p out.
+ */
 [[nodiscard]] RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> in,
                                                                        span<std::byte> out) noexcept;
 

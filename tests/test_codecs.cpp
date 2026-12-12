@@ -315,8 +315,29 @@ TEST_F(Lz4Test, FrameChecksumsAndHeaderAreVerified) {
     const auto all = bytes_of(lz4_frame);
     EXPECT_FALSE(reloco::lz4_decompress_frame(all.first(cut), writable(out))) << cut;
   }
-  const std::vector<std::uint8_t> legacy = {0x02, 0x21, 0x4C, 0x18, 0, 0, 0, 0};
-  EXPECT_EQ(reloco::lz4_decompress_frame(bytes_of(legacy), writable(out)).error(), error::unsupported_operation);
+}
+
+TEST_F(Lz4Test, LegacyStreamAsLinuxWritesIt) {
+  // Magic, one block (the reference block above), then the uncompressed size Linux appends.
+  std::vector<std::uint8_t> legacy = {0x02, 0x21, 0x4C, 0x18, static_cast<std::uint8_t>(lz4_block.size()), 0, 0, 0};
+  legacy.insert(legacy.end(), lz4_block.begin(), lz4_block.end());
+  const std::size_t stream_end = legacy.size();
+  legacy.insert(legacy.end(), {static_cast<std::uint8_t>(lz4_text.size()), 0, 0, 0});
+  auto r = reloco::lz4_decompress_frame(bytes_of(legacy), writable(out));
+  ASSERT_TRUE(r);
+  EXPECT_EQ(r.value().consumed, stream_end); // the size word is not part of the stream
+  EXPECT_EQ(text_of(out, r.value().produced), lz4_text);
+
+  // Two concatenated streams: the second magic is skipped and both blocks decode.
+  std::vector<std::uint8_t> twice(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
+  twice.insert(twice.end(), legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
+  auto both = reloco::lz4_decompress_frame(bytes_of(twice), writable(out));
+  ASSERT_TRUE(both);
+  EXPECT_EQ(text_of(out, both.value().produced), lz4_text + lz4_text);
+
+  legacy[10] ^= 0xFFU; // corrupt the block
+  EXPECT_FALSE(reloco::lz4_decompress_frame(bytes_of(legacy), writable(out)) &&
+               text_of(out, lz4_text.size()) == lz4_text);
 }
 
 TEST_F(Lz4Test, SkippableFrameIsConsumed) {

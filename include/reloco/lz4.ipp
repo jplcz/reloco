@@ -143,6 +143,40 @@ inline result<void> lz4_put_sequence(span<const std::byte> in, span<std::byte> o
 
 inline std::size_t lz4_hash(std::uint32_t sequence) noexcept { return (sequence * 2654435761U) >> 20U; }
 
+/**
+ * @brief The legacy format (`lz4 -l`, what Linux uses for kernels and initramfs): the magic, then blocks of a 32-bit
+ * compressed size and an independent block of at most 8 MiB. It has no end mark: decoding stops at the end of the
+ * input, at a size that cannot be a block (such as the 32-bit uncompressed size Linux appends), or at a zero size;
+ * those bytes are left unconsumed. A repeated magic (concatenated streams) is skipped.
+ */
+inline result<lz4_frame_result> lz4_decode_legacy(span<const std::byte> in, span<std::byte> out) noexcept {
+  constexpr std::size_t legacy_block = std::size_t{8} << 20U;
+  std::size_t pos = 4;
+  std::size_t produced = 0;
+  while (in.size() - pos >= 4) {
+    const std::uint32_t size = lz4_load32(in, pos);
+    if (size == lz4_legacy_magic) {
+      pos += 4;
+      continue;
+    }
+    if (size == 0 || size > in.size() - pos - 4 || size > lz4_compress_bound(legacy_block)) {
+      break; // not a block: trailing data
+    }
+    const span<const std::byte> data = in.subspan(pos + 4, size);
+    const std::size_t room = out.size() - produced < legacy_block ? out.size() - produced : legacy_block;
+    auto written = lz4_decode(data, out.subspan(produced, room), 0);
+    if (!written) {
+      if (written.error() == error::capacity_exceeded && room == legacy_block) {
+        return unexpected(error::bad_message); // a block larger than the format allows
+      }
+      return unexpected(written.error());
+    }
+    produced += *written;
+    pos += 4 + size;
+  }
+  return lz4_frame_result{pos, produced};
+}
+
 } // namespace detail
 
 RELOCO_API result<std::size_t> lz4_decompress_block(span<const std::byte> in, span<std::byte> out) noexcept {
@@ -283,8 +317,8 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
     }
     return lz4_frame_result{8 + static_cast<std::size_t>(lz4_load32(in, 4)), 0};
   }
-  if (magic == 0x184C2102U) {
-    return unexpected(error::unsupported_operation); // legacy format
+  if (magic == lz4_legacy_magic) {
+    return lz4_decode_legacy(in, out);
   }
   if (magic != lz4_frame_magic || in.size() < 7) {
     return unexpected(error::bad_message);
