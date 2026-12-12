@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- `gdb_printers.hpp` failed to assemble with Clang on 32-bit ARM, where `@` starts a comment: the generator (`tools/gdb/generate_embedded_header.py`) now emits `%progbits` there.
 - `RELOCO_TYPE_ID_BY_NAME` (always on for Windows): qualified and pointer forms of a registered type (`const T`, `T &`, `T &&`, `T *`, and chains of them) now derive their identity from the registration: the base name plus the exact qualifier chain. Before, they kept address identity, so a fault point taking a `T &` argument never matched across DLLs.
 - clang-format clean-up of `include/`, `tests/` and `demos/`. The overlong `NOLINTNEXTLINE` justifications in `bytes.ipp` were shortened rather than wrapped, because a wrapped comment moves the suppression off the code line.
 - `-Wnull-dereference` in the red-black tree's erase rebalancing (GCC `-O3`): it now asserts that a doubly-black node has a sibling, which the algorithm guarantees.
