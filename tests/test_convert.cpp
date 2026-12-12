@@ -25,7 +25,7 @@ struct meters {
 template <> struct reloco::try_from_traits<kelvin, celsius> {
   static result<kelvin> convert(celsius &&c) noexcept {
     if (c.degrees < -273)
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     return kelvin{c.degrees + 273};
   }
 };

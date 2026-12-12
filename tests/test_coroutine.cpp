@@ -46,7 +46,7 @@ task<void> nothing() { co_return; }
 
 result<int> parse(int v) {
   if (v < 0)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   return v * 2;
 }
 
@@ -63,10 +63,10 @@ task<int> chain(int v) {
 
 task<int> sum(int a, int b) { co_return a + b; }
 
-task<int> direct_error() { co_return unexpected(error::busy); }
+task<int> direct_error() { co_return reloco::unexpected(error::busy); }
 
 task<void> void_fail() {
-  co_await unexpected(error::io_error);
+  co_await reloco::unexpected(error::io_error);
   co_return;
 }
 

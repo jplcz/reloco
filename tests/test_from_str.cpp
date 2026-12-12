@@ -23,7 +23,7 @@ template <> struct from_str_traits<mode> {
     if (text == "slow") {
       return mode::slow;
     }
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
 };
 } // namespace reloco

@@ -105,7 +105,7 @@ TEST(ControlFlowTest, TryForEachWithResultStopsAtFirstError) {
   auto r = reloco::iter(v).try_for_each([&visited](int x) noexcept -> result<void> {
     ++visited;
     if (x == 2) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return {};
   });

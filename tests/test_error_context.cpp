@@ -24,7 +24,7 @@ std::string render(const error_chain<2> &chain) {
 
 result<int> parse(bool ok) {
   if (!ok) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   return 7;
 }
@@ -63,7 +63,7 @@ TEST(ErrorContextTest, FullChainDropsOldestNoteAndFlagsTruncation) {
 }
 
 TEST(ErrorContextTest, ErrorConvertsImplicitlyAndVoidResultsWork) {
-  chained_result<void> r = unexpected(error::already_exists);
+  chained_result<void> r = reloco::unexpected(error::already_exists);
   ASSERT_FALSE(r.has_value());
   EXPECT_EQ(r.error().size(), 0u);
 

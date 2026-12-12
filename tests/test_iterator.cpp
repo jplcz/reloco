@@ -593,7 +593,7 @@ TEST(IteratorTest, TryFoldShortCircuitsOnError) {
   auto bad = reloco::iter(v).try_fold(0, [&visited](int acc, int x) -> result<int> {
     ++visited;
     if (x == 3) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     return acc + x;
   });
