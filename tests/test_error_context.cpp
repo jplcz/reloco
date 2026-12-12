@@ -74,6 +74,7 @@ TEST(ErrorContextTest, ErrorConvertsImplicitlyAndVoidResultsWork) {
 namespace {
 chained_result<int, 3> member_style(bool ok) { return parse(ok).context("parsing"); }
 
+#if defined(__GNUC__) || defined(__clang__) // RELOCO_TRY_CTX needs GNU statement expressions.
 chained_result<int, 2> try_style(bool ok) {
   int v = RELOCO_TRY_CTX("reading value", parse(ok));
   return v + 1;
@@ -83,6 +84,7 @@ chained_result<int, 2> try_style_nested(bool ok) {
   int v = RELOCO_TRY_CTX("outer", read_header(ok));
   return v;
 }
+#endif
 
 chained_result<void, 4> return_if_style(bool ok) {
   RELOCO_RETURN_IF_ERROR_CTX("checking", parse(ok));
@@ -96,23 +98,27 @@ TEST(ErrorContextTest, ContextMemberAndTryMacrosAddNotes) {
   ASSERT_FALSE(m.has_value());
   EXPECT_STREQ(m.error().note(0), "parsing");
 
+#if defined(__GNUC__) || defined(__clang__) // RELOCO_TRY_CTX needs GNU statement expressions.
   EXPECT_EQ(try_style(true).value(), 8);
   auto t = try_style(false);
   ASSERT_FALSE(t.has_value());
   EXPECT_EQ(t.error().code(), error::invalid_argument);
   EXPECT_STREQ(t.error().note(0), "reading value");
+#endif
 
   EXPECT_FALSE(return_if_style(false).has_value());
   EXPECT_TRUE(return_if_style(true).has_value());
 }
 
 TEST(ErrorContextTest, ChainsConvertBetweenDepthsKeepingNewestNotes) {
+#if defined(__GNUC__) || defined(__clang__) // RELOCO_TRY_CTX needs GNU statement expressions.
   auto nested = try_style_nested(false);
   ASSERT_FALSE(nested.has_value());
   ASSERT_EQ(nested.error().size(), 2u);
   EXPECT_STREQ(nested.error().note(0), "outer");
   EXPECT_STREQ(nested.error().note(1), "reading header");
   EXPECT_FALSE(nested.error().truncated());
+#endif
 
   error_chain<4> wide(error::busy);
   wide.with_context("a").with_context("b").with_context("c");
