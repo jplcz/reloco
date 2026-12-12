@@ -105,7 +105,10 @@ inline constexpr bool try_convertible = detail::is_try_convertible<To, From>::va
 /** @brief Rust `To::try_from(from)`: fallible conversion that reports failure instead of truncating. */
 template <typename To, typename From, std::enable_if_t<try_convertible<To, From>, int> = 0>
 [[nodiscard]] constexpr result<To> try_from(From &&from) noexcept {
-  return try_from_traits<To, detail::decay_t_<From>>::convert(detail::decay_t_<From>(std::forward<From>(from)));
+  // A named copy, not `decay_t_<From>(from)`: MSVC keeps a same-type cast of an lvalue an lvalue, which does not bind
+  // to the trait's `From &&`.
+  detail::decay_t_<From> value(std::forward<From>(from));
+  return try_from_traits<To, detail::decay_t_<From>>::convert(std::move(value));
 }
 
 /** @brief Rust `from.try_into()`: same as `try_from<To>(from)`, spelled with the target first for call-site clarity. */

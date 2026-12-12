@@ -83,7 +83,7 @@ template <typename U> constexpr U bswap_portable(U bits) noexcept {
   U out = 0;
   for (unsigned int i = 0; i < sizeof(U); ++i) {
     out = static_cast<U>((static_cast<promoted_t<U>>(out) << 8) | (static_cast<promoted_t<U>>(bits) & 0xFFu));
-    bits = static_cast<U>(bits >> 8);
+    bits = static_cast<U>(static_cast<promoted_t<U>>(bits) >> 8);
   }
   return out;
 }

@@ -134,7 +134,10 @@ inline constexpr bool from_convertible = detail::is_from_convertible<To, From>::
  */
 template <typename To, typename From, std::enable_if_t<from_convertible<To, From>, int> = 0>
 [[nodiscard]] constexpr To from(From &&x) noexcept {
-  return from_traits<To, detail::decay_t_<From>>::convert(detail::decay_t_<From>(std::forward<From>(x)));
+  // A named copy, not `decay_t_<From>(x)`: MSVC keeps a same-type cast of an lvalue an lvalue, which does not bind
+  // to the trait's `From &&`.
+  detail::decay_t_<From> value(std::forward<From>(x));
+  return from_traits<To, detail::decay_t_<From>>::convert(std::move(value));
 }
 
 /** @brief Rust `x.into()`: the same as `from<To>(x)`, spelled with the target first. */

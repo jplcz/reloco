@@ -78,7 +78,7 @@ template <typename T> [[nodiscard]] constexpr T byteswap(T value) noexcept {
   U out = 0;
   for (std::size_t i = 0; i < sizeof(U); ++i) {
     out = static_cast<U>(static_cast<U>(out << 8) | static_cast<U>(in & 0xFFU));
-    in = static_cast<U>(in >> 8);
+    in = static_cast<U>(static_cast<std::uintmax_t>(in) >> 8);
   }
   return static_cast<T>(out);
 }
