@@ -49,7 +49,7 @@ TEST(RandomTest, JumpGivesDistinctDeterministicStreams) {
 TEST(RandomTest, UniformBelowCoversRangeEvenly) {
   reloco::xoshiro256ss rng(1);
   std::array<int, 6> counts{};
-  constexpr int draws = 60000;
+  static constexpr int draws = 60000;
   for (int i = 0; i < draws; ++i)
     ++counts[reloco::uniform_below(rng, 6)];
   for (const int c : counts) {

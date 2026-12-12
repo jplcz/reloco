@@ -37,9 +37,9 @@ TEST(SemaphoreTest, AcquireSleepsUntilRelease) {
 }
 
 TEST(SemaphoreTest, BoundsConcurrency) {
-  constexpr int kThreads = 8;
-  constexpr int kRounds = 2000;
-  constexpr int kSlots = 3;
+  static constexpr int kThreads = 8;
+  static constexpr int kRounds = 2000;
+  static constexpr int kSlots = 3;
   reloco::semaphore sem(kSlots);
   std::atomic<int> inside{0};
   std::atomic<int> peak{0};
@@ -64,7 +64,7 @@ TEST(SemaphoreTest, BoundsConcurrency) {
 }
 
 TEST(SemaphoreTest, ReleaseManyWakesEveryWaiter) {
-  constexpr int kThreads = 6;
+  static constexpr int kThreads = 6;
   reloco::semaphore sem(0);
   std::atomic<int> done{0};
   std::vector<std::thread> threads;
@@ -110,7 +110,7 @@ TEST(LatchTest, OpensWhenCountedDown) {
 }
 
 TEST(LatchTest, WaitersWakeOnLastArrival) {
-  constexpr int kThreads = 8;
+  static constexpr int kThreads = 8;
   reloco::latch start(kThreads);
   reloco::latch finish(1);
   std::atomic<int> passed{0};
