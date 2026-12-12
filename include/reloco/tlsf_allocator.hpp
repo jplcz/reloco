@@ -156,15 +156,21 @@ private:
   static std::size_t size_of(const detail::tlsf_block *b) noexcept { return b->size & ~free_bit; }
   static bool is_free(const detail::tlsf_block *b) noexcept { return (b->size & free_bit) != 0; }
   static std::byte *payload(detail::tlsf_block *b) noexcept { return reinterpret_cast<std::byte *>(b) + header_size; }
+  // Every block header sits at a multiple of `unit` from an aligned pool start, so these casts never misalign; they
+  // go through `void *` because -Wcast-align cannot see that on strict-alignment targets (arm32, riscv64).
+  static detail::tlsf_block *block_at(std::byte *p) noexcept {
+    return static_cast<detail::tlsf_block *>(static_cast<void *>(p));
+  }
+  static const detail::tlsf_block *block_at(const std::byte *p) noexcept {
+    return static_cast<const detail::tlsf_block *>(static_cast<const void *>(p));
+  }
   static detail::tlsf_block *block_of(void *ptr) noexcept {
-    return reinterpret_cast<detail::tlsf_block *>(static_cast<std::byte *>(ptr) - header_size);
+    return block_at(static_cast<std::byte *>(ptr) - header_size);
   }
   static const detail::tlsf_block *block_of(const void *ptr) noexcept {
-    return reinterpret_cast<const detail::tlsf_block *>(static_cast<const std::byte *>(ptr) - header_size);
+    return block_at(static_cast<const std::byte *>(ptr) - header_size);
   }
-  static detail::tlsf_block *next_phys(detail::tlsf_block *b) noexcept {
-    return reinterpret_cast<detail::tlsf_block *>(payload(b) + size_of(b));
-  }
+  static detail::tlsf_block *next_phys(detail::tlsf_block *b) noexcept { return block_at(payload(b) + size_of(b)); }
   static std::size_t round_up(std::size_t n) noexcept { return (n + unit - 1) / unit * unit; }
 
   static mapping map_insert(std::size_t size) noexcept;

@@ -109,7 +109,7 @@ inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_
   const std::size_t have = size_of(b);
   if (have < size + header_size + min_block)
     return;
-  auto *rest = reinterpret_cast<detail::tlsf_block *>(payload(b) + size);
+  auto *rest = block_at(payload(b) + size);
   rest->prev_phys = b;
   rest->size = have - size - header_size;
   b->size = size;
@@ -139,7 +139,7 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
     aligned = (start + gap_min + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
   const auto gap = static_cast<std::size_t>(aligned - start);
   if (gap != 0) {
-    auto *moved = reinterpret_cast<detail::tlsf_block *>(payload(b) + gap - header_size);
+    auto *moved = block_at(payload(b) + gap - header_size);
     moved->prev_phys = b;
     moved->size = size_of(b) - gap;
     b->size = gap - header_size;
@@ -181,14 +181,14 @@ inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t a
 }
 
 inline void tlsf_allocator_context::add_region(std::byte *start, std::size_t bytes, bool owned) noexcept {
-  auto *pool = reinterpret_cast<detail::tlsf_pool *>(start);
+  auto *pool = static_cast<detail::tlsf_pool *>(static_cast<void *>(start));
   pool->next = pools_;
   pool->bytes = bytes;
   pool->owned = owned;
   pools_ = pool;
 
   constexpr std::size_t pool_header = (sizeof(detail::tlsf_pool) + unit - 1) / unit * unit;
-  auto *first = reinterpret_cast<detail::tlsf_block *>(start + pool_header);
+  auto *first = block_at(start + pool_header);
   std::size_t usable = (bytes - pool_header - 2 * header_size) / unit * unit;
   if (usable > max_block)
     usable = max_block;
