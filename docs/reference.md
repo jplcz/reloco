@@ -1149,6 +1149,31 @@ See [Lock-free SPSC ring buffers](atomic-ring-buffer.md) for the full
 design writeup, including the demand-driven cache-refresh strategy behind
 `write_slices`/`read_slices`.
 
+## `mpmc_queue<T>` / `inline_mpmc_queue<T, Capacity>` / `outline_mpmc_queue<T>` / `heap_mpmc_queue<T>`
+
+`include/reloco/mpmc_queue.hpp`
+
+Bounded, lock-free, multi-producer/multi-consumer FIFO (Vyukov's design).
+Elements need a `noexcept` move constructor and destructor. Capacity is a
+power of two, at least 2: `inline_mpmc_queue` `static_assert`s it and is
+constant-initialized at namespace scope; `outline_mpmc_queue` rounds the
+span of `mpmc_queue_cell<T>` down; `heap_mpmc_queue::try_initialize` rounds
+up. Non-copyable and non-movable.
+
+```cpp
+reloco::inline_mpmc_queue<int, 64> q;
+std::ignore = q.try_push(42);  // any thread
+auto v = q.try_pop();          // any thread: result<int>
+```
+
+`try_push`/`try_emplace` fail with `error::capacity_exceeded`, `try_pop`
+with `error::container_empty`; neither ever waits for another thread, so
+both are safe from interrupt handlers. Also `capacity()`, `size_approx()`,
+`empty_approx()`.
+
+See [Lock-free MPMC queue](mpmc-queue.md) for the algorithm and its
+progress guarantees.
+
 ## `boxed_slice<T>`
 
 `include/reloco/boxed_slice.hpp`

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- `mpmc_queue.hpp`: `inline_mpmc_queue<T, Capacity>`, `outline_mpmc_queue<T>` and `heap_mpmc_queue<T>`, a bounded, lock-free, multi-producer/multi-consumer FIFO (Vyukov's design). Elements need only a `noexcept` move constructor and destructor. Neither `try_push` nor `try_pop` ever waits for another thread, so both are safe from interrupt handlers. An `inline_mpmc_queue` at namespace scope is constant-initialized.
+- `cache_line.hpp`: `cache_line_size` (and the `RELOCO_CACHE_LINE_SIZE` override) moved out of `atomic_ring_buffer.hpp` so other lock-free types can use it; `atomic_ring_buffer.hpp` still provides it.
+
 ## v0.8.0
 
 ### Fixed

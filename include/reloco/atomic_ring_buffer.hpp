@@ -30,6 +30,7 @@
  */
 
 #include "allocator.hpp"
+#include "cache_line.hpp"
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -40,13 +41,6 @@
 #include <type_traits>
 
 namespace reloco {
-
-// Detect CPU cache line size to prevent False Sharing.
-#if defined(RELOCO_CACHE_LINE_SIZE)
-inline constexpr std::size_t cache_line_size = RELOCO_CACHE_LINE_SIZE;
-#else
-inline constexpr std::size_t cache_line_size = 64;
-#endif
 
 RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 

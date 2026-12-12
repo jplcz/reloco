@@ -38,6 +38,7 @@ reported. Then pick the container or primitive you need.
 - [Type-erased base containers](type-erased-base-containers.md)
 - [Deque containers](deque-containers.md)
 - [Ring buffers](ring-buffer.md) and [lock-free SPSC ring buffers](atomic-ring-buffer.md)
+- [Lock-free MPMC queue](mpmc-queue.md)
 - [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md),
   [flat hash containers](flat-hash-containers.md)
 - [Linked containers](linked-containers.md)

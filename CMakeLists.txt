@@ -584,6 +584,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_outline_vec_deque.cpp
         tests/test_ring_buffer.cpp
         tests/test_atomic_ring_buffer.cpp
+        tests/test_mpmc_queue.cpp
         tests/test_digraph.cpp
         tests/test_uninit.cpp
         tests/test_seqlock.cpp
