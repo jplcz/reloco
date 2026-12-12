@@ -23,7 +23,8 @@
  *   `shared_mutex`/`condition_variable`/`error_checking_mutex` in
  *   mutex.hpp; `allocator_traits<heap_allocator_tag>` in
  *   heap_allocator.hpp; `allocator_traits<stack_allocator_tag>` in
- *   stack_allocator.hpp; `reloco_global_alloc::default_allocator()` in
+ *   stack_allocator.hpp; `arena_allocator_context` in
+ *   arena_allocator.hpp; `reloco_global_alloc::default_allocator()` in
  *   default_allocator.hpp) are `RELOCO_API`-guarded (see each header):
  *   simply including them here, with RELOCO_SHARED_BUILD defined, is what
  *   causes their (non-template, so RELOCO_TYPE_INSTANCE does not apply)
@@ -132,6 +133,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 // definitions to be emitted into this translation unit rather than
 // duplicated inline into every consumer TU. error_std.hpp is deliberately
 // NOT included here -- see this file's doc comment.
+#include "arena_allocator.hpp"
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "fault_injection.hpp"

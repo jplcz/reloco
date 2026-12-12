@@ -487,6 +487,12 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_condvar.cpp
         tests/test_rw_lock.cpp
         tests/test_barrier.cpp
+        tests/test_semaphore_latch.cpp
+        tests/test_sparse_set.cpp
+        tests/test_arena_allocator.cpp
+        tests/test_crc.cpp
+        tests/test_random.cpp
+        tests/test_string_interner.cpp
         tests/test_wait_group.cpp
         tests/test_spin_lock.cpp
         tests/test_shared_ptr.cpp
@@ -806,7 +812,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # TLS model that has threads.
     if(NOT CMAKE_SYSTEM_NAME STREQUAL "Generic") # bare-metal toolchains have no shared libraries
         function(add_jplcz_reloco_shared_objects_test SUFFIX TLS_MODEL PER_CPU_MODEL)
-            set(defs RELOCO_SHARED RELOCO_ENABLE_FAULT_INJECTION
+            set(defs RELOCO_SHARED RELOCO_ENABLE_FAULT_INJECTION RELOCO_ENABLE_ABI_CHECK=1
                 RELOCO_TLS_MODEL=${TLS_MODEL} RELOCO_PER_CPU_MODEL=${PER_CPU_MODEL} ${ARGN})
             set(core jplcz_reloco_so_core_${SUFFIX})
             add_library(${core} SHARED tests/shared_objects/core.cpp)

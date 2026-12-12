@@ -23,9 +23,18 @@
  * Settings that are free to differ across modules have no marker: the TLS and per-CPU models (reloco's own
  * thread-local state sits behind `RELOCO_API` functions; a user slot shared through `*_DECLARE`/`*_DEFINE` already
  * fails to link on a mismatch) and the futex backend (same functions, same layout).
+ *
+ * Off by default: the markers become part of the shared library's exported interface, and a library built with the
+ * check cannot be used by consumers built without it (or the other way round) once a distribution mixes packages.
+ * Set `RELOCO_ENABLE_ABI_CHECK` to 1 (in `reloco_user_config.hpp` or with `-D`) for the library and every consumer
+ * alike to turn it on.
  */
 
 #include "compat.hpp"
+
+#if !defined(RELOCO_ENABLE_ABI_CHECK)
+#define RELOCO_ENABLE_ABI_CHECK 0
+#endif
 
 #define RELOCO_DETAIL_ABI_CAT_(a, b) a##b
 #define RELOCO_DETAIL_ABI_CAT(a, b) RELOCO_DETAIL_ABI_CAT_(a, b)
@@ -54,7 +63,9 @@
 #define RELOCO_DETAIL_ABI_IMPORT_PREFIX "__imp_"
 #endif
 
-#if defined(RELOCO_SHARED) && defined(RELOCO_SHARED_BUILD)
+#if !RELOCO_ENABLE_ABI_CHECK
+#define RELOCO_DETAIL_ABI_CHECK(setting) static_assert(true, "require a semicolon")
+#elif defined(RELOCO_SHARED) && defined(RELOCO_SHARED_BUILD)
 /** @brief Defines the exported marker for @p setting (build translation unit). Use at global scope. */
 #define RELOCO_DETAIL_ABI_CHECK(setting)                                                                               \
   extern "C" RELOCO_API void RELOCO_DETAIL_ABI_CAT(reloco_abi_, setting)() noexcept {}                                 \

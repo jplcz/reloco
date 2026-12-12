@@ -359,8 +359,9 @@ in, just as it already does for `thread::try_spawn`.
 
 Some configuration macros change object layout without changing any mangled
 name. A consumer built with one value and the reloco shared library built with
-another would link and then corrupt memory. Under `RELOCO_SHARED`
-(`detail/abi_check.hpp`), each of them is turned into a link error instead:
+another would link and then corrupt memory. With `RELOCO_ENABLE_ABI_CHECK`
+set to 1 under `RELOCO_SHARED` (`detail/abi_check.hpp`), each of them is
+turned into a link error instead:
 
 | Setting | Marker the library exports |
 |---|---|
@@ -369,6 +370,7 @@ another would link and then corrupt memory. Under `RELOCO_SHARED`
 | mutex backend | `reloco_abi_mutex_backend_{pthread,std,custom}` |
 | thread backend | `reloco_abi_thread_backend_{pthread,std,custom}` |
 | `RELOCO_ENABLE_FAULT_INJECTION` | `reloco_abi_fault_injection` |
+| `RELOCO_TYPE_ID_BY_NAME` | `reloco_abi_type_id_by_name_{0,1}` |
 
 The `RELOCO_SHARED_BUILD` translation unit defines the marker for its own
 configuration. Each consumer translation unit that includes the matching
@@ -377,6 +379,13 @@ time (`undefined reference to reloco_abi_sso_string_capacity_23`) or, for a
 plugin, at load time (`undefined symbol: ...`), naming the setting that
 differs. Set the same values everywhere, typically as `PUBLIC` compile
 definitions on the target that builds reloco.
+
+The check is off by default. Its markers are exported symbols, so they become
+part of the shared library's interface: a library built with the check cannot
+serve consumers built without it, and the other way round, which breaks
+distributions that build packages separately. Turn it on in
+`reloco_user_config.hpp` (or with `-D`) for the library and every consumer
+alike when you control the whole build.
 
 The TLS and per-CPU models and the futex backend may differ between modules,
 so they have no marker. Header-only builds compile reloco into every module,

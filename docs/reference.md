@@ -36,6 +36,8 @@ where, not a tutorial.
 | `tree_map.hpp` | `tree_map<Key, Mapped, Compare>` | Sorted, unique-key map backed by an allocator-managed, unbalanced binary search tree over `(Key, Mapped)` pairs, with stable references and fallible insertion |
 | `flat_hash_set.hpp` | `flat_hash_set<T, Hash, KeyEqual>` | Unordered, unique-element set backed by an open-addressing `vector<optional<T>>` hash table, with fallible insertion |
 | `flat_hash_map.hpp` | `flat_hash_map<Key, Mapped, Hash, KeyEqual>` | Unordered, unique-key map backed by an open-addressing `vector<optional<std::pair<Key, Mapped>>>` hash table, with fallible insertion |
+| `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
+| `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
 | `tuple.hpp` | `tuple<Ts...>`, `make_tuple`, `tie`, `forward_as_tuple` | `std::tuple` with Rust-style `map`/`zip`/`append`/`concat`, runtime `visit_at` and hardened rvalue access (see [tuple.md](tuple.md)) |
 | `variant.hpp` | `variant<Ts...>`, `overloaded<Fs...>` | `std::variant<Ts...>` with Rust-style `match()` and tri-tier access on top |
@@ -44,6 +46,7 @@ where, not a tutorial.
 | `def_function_ref.hpp` | `def_function_ref<R(Arg0, Args...), GeneratorCapacity>` | Owns and substitutes a `function_ref`'s first argument |
 | `function_ptr_adapter.hpp` | `function_ptr_adapter<Fn>`, `as_function_ptr<Fn>` | Compile-time proxy producing a plain function pointer that strips trailing arguments before forwarding to a bound plain function |
 | `stack_allocator.hpp` | `stack_allocator`, `stack_allocator_tag`, `stack_allocator_context` | Bump-pointer `allocator_traits` backend over a caller-owned buffer |
+| `arena_allocator.hpp` | `arena_allocator`, `arena_allocator_tag`, `arena_allocator_context`, `arena_mark` | Bump allocation across blocks drawn from an upstream allocator; `reset`, `mark`/`rewind`, `release` |
 | `pool_allocator.hpp` | `pool_allocator<Lock>`, `pool_allocator_tag<Lock>`, `pool_allocator_context<Lock>`, `null_mutex` | Fixed-block-size `allocator_traits` backend carving blocks out of slabs obtained from an upstream allocator, with kernel-style "unlock, allocate, relock" refill |
 | `bucket_allocator.hpp` | `bucket_allocator<Lock, BucketSizes...>`, `bucket_allocator_tag<Lock, BucketSizes...>`, `bucket_allocator_context<Lock, BucketSizes...>` | General-purpose `allocator_traits` backend combining a compile-time list of `pool_allocator`s, one per size bucket, routing each request to the smallest bucket that fits |
 | `malloc_allocator.hpp` | `malloc_allocator<Lock>`, `malloc_allocator_tag<Lock>`, `malloc_allocator_context<Lock>` | Variable-size, boundary-tag `malloc`/`free`/`memalign`/`realloc`-style `allocator_traits` backend carving blocks out of arenas obtained on demand from an upstream allocator, releasing a whole arena back to upstream as soon as it's fully idle again |
@@ -103,6 +106,8 @@ where, not a tutorial.
 | `from.hpp` | `from<To>(x)`, `into<To>(x)`, `from_traits<To, From>`, `from_convertible<To, From>`, `default_value<T>()`, `default_traits<T>` | Rust `From`/`Into`/`Default`: infallible, lossless-only conversions and default values; owning targets only, see [convert.md](convert.md) |
 | `as_ref.hpp` | `as_span(c)`, `as_mut_span(c)`, `as_bytes(c)`, `as_str(c)` | Rust `AsRef`/`AsMut`: named borrows of an lvalue contiguous container as a view; temporaries are rejected at compile time, see [convert.md](convert.md) |
 | `hash.hpp` | `hash_one<H>(x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant, see [hash.md](hash.md) |
+| `crc.hpp` | `crc<Params, Mode>`, `crc_params<...>`, `crc_mode`, `crc8`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`, `crc32c`, `crc32_mpeg2`, `crc64_xz`, `crc64_ecma182` | `constexpr` CRC engine for any catalogue CRC of 8-64 bits, bitwise or table-driven, with incremental `update` and zlib-style `resume` |
+| `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
 | `from_str.hpp` | `from_str<T>(text)`, `from_str_traits<T>`, `from_str_parsable<T>` | Rust `FromStr`/`str::parse`: text to a value (integers, `bool`, user types) returning `result<T>`, see [convert.md](convert.md) |
@@ -148,6 +153,8 @@ where, not a tutorial.
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
 | `hint.hpp` | `hint::spin_loop()` | Architecture spin-wait hint (`pause`/`yield`/...) for busy-wait loops, matching Rust's `std::hint::spin_loop()`; no OS dependency, usable in a freestanding/bare-kernel build |
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
+| `semaphore.hpp` | `semaphore` | Counting semaphore on a futex word (C++20 `std::counting_semaphore` for C++17); no system call when uncontended |
+| `latch.hpp` | `latch` | Single-use countdown on a futex word (C++20 `std::latch` for C++17); no allocation, unlike `wait_group` |
 | `scope.hpp` | `scope`, `thread_scope`, `scoped_join_handle<R>` | Matches Rust's `std::thread::scope`: spawns threads guaranteed to finish before `scope()` returns, so they may safely borrow references to the caller's stack frame |
 | `scope_guard.hpp` | `scope_guard<Callable>`, `RELOCO_DEFER(fn)` | Zero-allocation RAII scope-exit guard matching Rust's `scopeguard`/Go's `defer`; runs a captured callable exactly once on destruction unless `cancel()`ed |
 | `commit.hpp` | `tx_guard<T, RollbackFn>`, `shadow_tx<T>`, `checkpoint_guard<T>` | Zero-allocation transactional RAII guards: rollback-on-drop (`tx_guard`), deferred shadow-copy write-back (`shadow_tx`), and live-value checkpoint/restore (`checkpoint_guard`) |
@@ -2594,6 +2601,33 @@ container that takes an `allocator_ref` (`vector<T>`, `basic_string`,
 `flat_set<T>`, ...), instead of `heap_allocator_tag`, when allocation must
 be deterministic and bounded to a caller-owned buffer.
 
+## `arena_allocator` / `arena_allocator_context` / `arena_mark`
+
+`include/reloco/arena_allocator.hpp`
+
+Bump allocation like `stack_allocator`, but across a chain of blocks taken
+from an upstream `allocator_ref` (default `default_allocator()`), so it
+only fails when the upstream does. Requests larger than the block size get
+a block of their own. Single frees are ignored, except that freeing,
+shrinking or growing the newest allocation moves the bump pointer, so a
+growing `vector` reuses its tail. `allocate`, `deallocate`,
+`expand_in_place` and `reallocate` are all supported.
+
+```cpp
+reloco::arena_allocator arena{reloco::arena_allocator_context(16 * 1024)};
+reloco::vector<int> v(arena.ref());
+const reloco::arena_mark m = arena.context()->mark();
+// ... scratch allocations ...
+arena.context()->rewind(m);  // frees everything since the mark
+arena.context()->reset();    // keeps one block, frees the rest
+arena.context()->release();  // returns every block (also done by the destructor)
+```
+
+Objects are not destroyed for you: everything allocated must be dead
+before `reset`, `rewind` or destruction. Unallocated block space is
+poisoned under AddressSanitizer. The context is not thread-safe, and moving
+it invalidates `allocator_ref`s taken earlier.
+
 ## `unique_ptr<T>`
 
 `include/reloco/unique_ptr.hpp`
@@ -3851,6 +3885,100 @@ for a genuinely multi-threaded heap.
 reasons as `pool_allocator<Lock>`/`bucket_allocator<Lock, BucketSizes...>`:
 it only ever exposes a type-erased `allocator_ref` (via `.ref()`) plus its
 own direct `malloc`/`memalign`/`free`/`realloc` surface.
+
+## `semaphore` / `latch`
+
+`include/reloco/semaphore.hpp`, `include/reloco/latch.hpp`
+
+Futex-based (`futex.hpp`) counterparts of C++20's `std::counting_semaphore`
+and `std::latch`, for C++17 and freestanding builds. Neither allocates or
+is copyable; threads wait on the object's address.
+
+- `semaphore(initial)`: `acquire()` sleeps until a unit is available,
+  `try_acquire()` never blocks, `try_acquire_for(duration)` (when
+  `instant::now()` exists) gives up after the timeout, and `release(n)` adds
+  `n` units. A waiter counter lets `release` skip the wake system call when
+  nobody sleeps. There is no fairness guarantee.
+- `latch(expected)`: `count_down(n)` subtracts and the arrival that reaches
+  zero wakes every waiter; `wait()`, `try_wait()` and `arrive_and_wait(n)`.
+  Counting past zero asserts. Unlike `barrier` it never resets, and unlike
+  `wait_group` the number of arrivals is known up front.
+
+```cpp
+reloco::semaphore slots(4);
+slots.acquire();
+use_shared_device();
+slots.release();
+
+reloco::latch ready(workers);  // each worker: ready.count_down();
+ready.wait();                  // the coordinator
+```
+
+## `sparse_set<Index>` / `inline_sparse_set<Universe, Index>`
+
+`include/reloco/sparse_set.hpp`
+
+A set of small unsigned integers with O(1) `try_insert`, `erase`,
+`contains` and `position`, whose members iterate as one gap-free array
+(`dense()`, `begin()`/`end()`). `clear()` is O(1). `erase` moves the last
+member into the freed slot and returns `{to, from}` so a parallel array of
+per-member data can mirror it. `sparse_set` grows its key range through an
+allocator (memory proportional to the largest key); `inline_sparse_set`
+holds keys below `Universe` in fixed storage and returns
+`error::out_of_range` for larger ones.
+
+```cpp
+reloco::inline_sparse_set<64> active;
+(void)active.try_insert(7);
+(void)active.try_insert(3);
+for (const std::uint32_t id : active) { ... }  // 7, 3
+```
+
+## `string_interner`
+
+`include/reloco/string_interner.hpp`
+
+Stores each distinct string once and returns a dense 32-bit
+`string_interner::symbol` (0, 1, 2, ... in interning order) that compares
+and hashes like an integer. `try_intern(text)` returns the existing symbol
+or copies the text into an internal `arena_allocator`; `find(text)` looks up
+without interning; `resolve(symbol)` returns the text. Views from `resolve`
+keep their address until `clear()` or destruction, even across moves of
+the interner. Single strings cannot be removed. Failure leaves the
+interner unchanged.
+
+## `crc<Params, Mode>` and presets
+
+`include/reloco/crc.hpp`
+
+One `constexpr` engine for any CRC of 8 to 64 bits, described by its
+catalogue parameters (`crc_params<T, Width, Poly, Init, RefIn, RefOut,
+XorOut, Check>`; `Check` is verified at compile time). Presets: `crc8`
+(SMBUS), `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`
+(zlib/Ethernet), `crc32c` (Castagnoli), `crc32_mpeg2`, `crc64_xz`,
+`crc64_ecma182`. `crc_mode::bitwise` (default) uses no table;
+`crc_mode::table` uses a 256-entry `constexpr` table and is faster. Input is
+any byte-like span.
+
+```cpp
+std::uint32_t whole = reloco::crc32::compute(bytes);
+reloco::crc32 running;
+running.update(header).update(payload);
+std::uint32_t more = reloco::crc32::resume(whole).update(tail).value(); // zlib's crc32(prev, ...)
+```
+
+## `random.hpp`
+
+`include/reloco/random.hpp`
+
+Deterministic, non-cryptographic generators: `splitmix64`, `xoshiro256ss`
+(with `from_state` and `jump()` for parallel streams) and `pcg32` (seed plus
+stream selector). Each meets UniformRandomBitGenerator. Helpers taking any
+of them: `next_u64`, `uniform_below(rng, bound)` (no modulo bias),
+`uniform_in(rng, lo, hi)` (inclusive, any integer type, full ranges
+included), `uniform_unit` (`[0, 1)` with 53 bits), `bernoulli(rng, p)` and
+`shuffle(span, rng)`. Never use them for keys or nonces. structo's
+`prng.hpp` derives from these and adds hardware seeding.
 
 ## `masked_byte_region<Size, NoncePolicy>`
 

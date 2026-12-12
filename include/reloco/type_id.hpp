@@ -145,7 +145,7 @@
  * Defaults to 0 elsewhere, keeping `type_id` at two pointers with pointer
  * comparison; set it to 1 in `reloco_user_config.hpp` (or on the command
  * line) to opt in. Every module of a `RELOCO_SHARED` program must agree
- * (checked at link time, see `detail/abi_check.hpp`).
+ * (checked at link time with `RELOCO_ENABLE_ABI_CHECK`, see `detail/abi_check.hpp`).
  */
 
 #include "detail/abi_check.hpp"

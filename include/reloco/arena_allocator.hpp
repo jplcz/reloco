@@ -1,0 +1,197 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file arena_allocator.hpp
+ * @brief `arena_allocator`: bump allocation across a chain of blocks
+ * drawn from an upstream allocator, released all at once.
+ *
+ * `stack_allocator` bumps through one caller-provided buffer and fails
+ * when it is full. The arena instead takes another block from its
+ * upstream allocator (by default `default_allocator()`) whenever the
+ * current one runs out, so it never fails while the upstream has memory.
+ * Requests larger than the block size get a block of their own.
+ *
+ * Individual frees are ignored, except that freeing (or growing, via
+ * `expand_in_place`) the most recent allocation rolls the bump pointer
+ * back, which keeps a growing vector from leaving holes. Memory comes
+ * back through the context:
+ *
+ * - `reset()` returns every block but the newest to the upstream and
+ *   starts over in that one, so a per-frame or per-request arena settles
+ *   into a single block;
+ * - `mark()`/`rewind(mark)` restore an earlier point, freeing the blocks
+ *   taken since (scoped scratch memory);
+ * - `release()` (also run by the destructor) returns every block.
+ *
+ * Everything allocated from the arena must be dead before it is reset,
+ * rewound past or destroyed: objects are not destroyed for you. Under
+ * AddressSanitizer, the unallocated parts of each block are poisoned.
+ *
+ * The context is not thread-safe. Moving it (including moving the
+ * `arena_allocator` that holds it) invalidates `allocator_ref`s taken
+ * before the move.
+ *
+ * @code
+ * reloco::arena_allocator arena{reloco::arena_allocator_context(16 * 1024)};
+ * auto names = reloco::vector<int>(arena.ref());
+ * ...
+ * arena.context()->reset(); // everything allocated above is gone
+ * @endcode
+ */
+
+#include "allocator.hpp"
+#include "default_allocator.hpp"
+#include "detail/compat.hpp"
+#include "detail/sanitizer.hpp"
+#include "error.hpp"
+#include "expected.hpp"
+#include "lifetime.hpp"
+
+#include <cstddef>
+#include <cstring>
+#include <memory>
+#include <utility>
+
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
+// Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses.
+// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
+RELOCO_BEGIN_UNSAFE_CODE
+
+namespace reloco {
+
+struct RELOCO_EXPORT arena_allocator_tag {};
+
+namespace detail {
+/** Header at the start of each block; the payload follows it. */
+struct arena_block {
+  arena_block *prev;
+  std::size_t size; ///< Whole block, header included, as allocated from the upstream.
+};
+} // namespace detail
+
+/** @brief A saved arena position, from `arena_allocator_context::mark()`. */
+struct arena_mark {
+  detail::arena_block *block = nullptr;
+  std::byte *cursor = nullptr;
+};
+
+/** @brief State of an `arena_allocator`: the block chain and the bump pointer. Move-only. */
+class RELOCO_EXPORT RELOCO_POINTER arena_allocator_context {
+public:
+  /** @brief Default size of each block taken from the upstream, header included. */
+  static constexpr std::size_t default_block_size = 4096;
+
+  /** @brief An empty arena; the first allocation takes the first block. */
+  explicit arena_allocator_context(std::size_t block_size = default_block_size,
+                                   allocator_ref upstream = default_allocator()) noexcept
+      : upstream_(upstream), block_size_(block_size < 256 ? 256 : block_size) {}
+
+  arena_allocator_context(const arena_allocator_context &) = delete;
+  arena_allocator_context &operator=(const arena_allocator_context &) = delete;
+
+  arena_allocator_context(arena_allocator_context &&other) noexcept
+      : upstream_(other.upstream_), block_size_(other.block_size_), head_(std::exchange(other.head_, nullptr)),
+        cursor_(std::exchange(other.cursor_, nullptr)), limit_(std::exchange(other.limit_, nullptr)) {}
+
+  arena_allocator_context &operator=(arena_allocator_context &&other) noexcept {
+    if (this != &other) {
+      release();
+      upstream_ = other.upstream_;
+      block_size_ = other.block_size_;
+      head_ = std::exchange(other.head_, nullptr);
+      cursor_ = std::exchange(other.cursor_, nullptr);
+      limit_ = std::exchange(other.limit_, nullptr);
+    }
+    return *this;
+  }
+
+  ~arena_allocator_context() { release(); }
+
+  /** @brief Bump-allocates @p bytes at @p alignment, taking a new block when the current one is full. */
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
+
+  /** @brief Rolls the bump pointer back when @p ptr is the most recent allocation; otherwise does nothing. */
+  RELOCO_API void deallocate(void *ptr, std::size_t bytes) noexcept;
+
+  /** @brief Grows the most recent allocation in place, if the current block has room. */
+  [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
+                                                               std::size_t new_size) noexcept;
+
+  /** @brief Resizes @p ptr: in place when it is the most recent allocation and fits, else into a new allocation
+   * (copying `min(old_size, new_size)` bytes). */
+  [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                                        std::size_t alignment) noexcept;
+
+  /** @brief The current position, for a later `rewind`. */
+  [[nodiscard]] arena_mark mark() const noexcept { return arena_mark{head_, cursor_}; }
+
+  /** @brief Returns to @p m: frees every block taken after it and everything allocated since. */
+  RELOCO_API void rewind(arena_mark m) noexcept;
+
+  /** @brief Frees every block but the newest and empties that one. */
+  RELOCO_API void reset() noexcept;
+
+  /** @brief Returns every block to the upstream. */
+  RELOCO_API void release() noexcept;
+
+  /** @brief Bytes held from the upstream, headers included. */
+  [[nodiscard]] RELOCO_API std::size_t bytes_reserved() const noexcept;
+
+  /** @brief The number of blocks held. */
+  [[nodiscard]] RELOCO_API std::size_t block_count() const noexcept;
+
+private:
+  [[nodiscard]] static std::byte *payload(detail::arena_block *block) noexcept {
+    return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block);
+  }
+  [[nodiscard]] static std::byte *block_end(detail::arena_block *block) noexcept {
+    return reinterpret_cast<std::byte *>(block) + block->size;
+  }
+  void free_block(detail::arena_block *block) noexcept;
+  void enter(detail::arena_block *block) noexcept;
+
+  allocator_ref upstream_;
+  std::size_t block_size_;
+  detail::arena_block *head_ = nullptr; ///< Newest block; `prev` links to older ones.
+  std::byte *cursor_ = nullptr;         ///< Next free byte in `head_`.
+  std::byte *limit_ = nullptr;          ///< End of `head_`.
+};
+
+template <> struct allocator_traits<arena_allocator_tag> {
+  using context_type = arena_allocator_context;
+
+  [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+                                                  std::size_t alignment) noexcept {
+    return ctx->allocate(bytes, alignment);
+  }
+
+  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+    ctx->deallocate(ptr, bytes);
+  }
+
+  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                                           std::size_t new_size) noexcept {
+    return ctx->expand_in_place(ptr, old_size, new_size);
+  }
+
+  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                                    std::size_t new_size, std::size_t alignment) noexcept {
+    return ctx->reallocate(ptr, old_size, new_size, alignment);
+  }
+};
+
+using arena_allocator = allocator<arena_allocator_tag>;
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "arena_allocator.ipp"
+#endif
+
+} // namespace reloco
+
+RELOCO_END_UNSAFE_CODE
+
+RELOCO_END_UNSAFE_BUFFER_USAGE

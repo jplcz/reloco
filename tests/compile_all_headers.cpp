@@ -7,6 +7,7 @@
 
 #include <reloco/allocator.hpp>
 #include <reloco/any.hpp>
+#include <reloco/arena_allocator.hpp>
 #include <reloco/array.hpp>
 #include <reloco/as_ref.hpp>
 #include <reloco/atomic_context.hpp>
@@ -30,6 +31,7 @@
 #include <reloco/container_ref.hpp>
 #include <reloco/container_ref_std.hpp>
 #include <reloco/coroutine.hpp>
+#include <reloco/crc.hpp>
 #include <reloco/def_function_ref.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/digraph.hpp>
@@ -71,6 +73,7 @@
 #include <reloco/intrusive_iteration.hpp>
 #include <reloco/iterator.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
+#include <reloco/latch.hpp>
 #include <reloco/lazy_cell.hpp>
 #include <reloco/lazy_lock.hpp>
 #include <reloco/lifetime.hpp>
@@ -101,16 +104,19 @@
 #include <reloco/scope.hpp>
 #include <reloco/secure_vector.hpp>
 #include <reloco/secure_wipe.hpp>
+#include <reloco/semaphore.hpp>
 #include <reloco/send_sync.hpp>
 #include <reloco/seqlock.hpp>
 #include <reloco/set.hpp>
 #include <reloco/shared_ptr.hpp>
 #include <reloco/slist.hpp>
 #include <reloco/span.hpp>
+#include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/stailq.hpp>
 #include <reloco/string.hpp>
+#include <reloco/string_interner.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/tailq.hpp>
 #include <reloco/tamper.hpp>
@@ -184,6 +190,7 @@
 #include <reloco/outline_vector.hpp>
 #include <reloco/owner_from_member.hpp>
 #include <reloco/packed_header.hpp>
+#include <reloco/random.hpp>
 #include <reloco/range.hpp>
 #include <reloco/rc.hpp>
 #include <reloco/relocatable_std.hpp>

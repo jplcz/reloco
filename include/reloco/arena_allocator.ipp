@@ -1,0 +1,157 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+/** @file arena_allocator.ipp @brief Out-of-line bodies for
+ * `arena_allocator_context` (see arena_allocator.hpp). Included from
+ * arena_allocator.hpp itself, guarded on RELOCO_SHARED_PROVIDE_DEFINITIONS
+ * (see reloco/detail/compat.hpp). Never included directly. */
+
+RELOCO_BEGIN_UNSAFE_CODE
+
+inline void arena_allocator_context::free_block(detail::arena_block *block) noexcept {
+  detail::unpoison_memory_region(block, block->size);
+  upstream_.deallocate(block, block->size);
+}
+
+inline void arena_allocator_context::enter(detail::arena_block *block) noexcept {
+  head_ = block;
+  cursor_ = payload(block);
+  limit_ = block_end(block);
+}
+
+RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes, std::size_t alignment) noexcept {
+  if (alignment == 0 || (alignment & (alignment - 1)) != 0)
+    return unexpected(error::invalid_argument);
+  if (head_ != nullptr) {
+    void *at = cursor_;
+    std::size_t space = static_cast<std::size_t>(limit_ - cursor_);
+    if (std::align(alignment, bytes, at, space) != nullptr) {
+      cursor_ = static_cast<std::byte *>(at) + bytes;
+      detail::unpoison_memory_region(at, bytes);
+      return mem_block{at, bytes};
+    }
+  }
+
+  // A new block: the usual size, or one sized for this request alone, whichever is larger.
+  constexpr std::size_t header = sizeof(detail::arena_block);
+  const std::size_t slack = alignment > alignof(std::max_align_t) ? alignment - 1 : 0;
+  if (bytes > SIZE_MAX - header - slack)
+    return unexpected(error::allocation_failed);
+  std::size_t size = header + bytes + slack;
+  if (size < block_size_)
+    size = block_size_;
+  auto raw = upstream_.allocate(size, alignof(std::max_align_t));
+  if (!raw)
+    return unexpected(raw.error());
+  auto *block = static_cast<detail::arena_block *>(raw->ptr);
+  block->prev = head_;
+  block->size = raw->size;
+  detail::poison_memory_region(payload(block), raw->size - header);
+  enter(block);
+
+  void *at = cursor_;
+  std::size_t space = static_cast<std::size_t>(limit_ - cursor_);
+  void *aligned = std::align(alignment, bytes, at, space);
+  RELOCO_ASSERT(aligned != nullptr, "arena_allocator: a fresh block cannot hold the request it was sized for");
+  cursor_ = static_cast<std::byte *>(aligned) + bytes;
+  detail::unpoison_memory_region(aligned, bytes);
+  return mem_block{aligned, bytes};
+}
+
+RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes) noexcept {
+  auto *start = static_cast<std::byte *>(ptr);
+  if (head_ != nullptr && start + bytes == cursor_ && start >= payload(head_)) {
+    cursor_ = start;
+    detail::poison_memory_region(start, bytes);
+  }
+}
+
+RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *ptr, std::size_t old_size,
+                                                                        std::size_t new_size) noexcept {
+  auto *start = static_cast<std::byte *>(ptr);
+  if (head_ != nullptr && start + old_size == cursor_ && new_size >= old_size &&
+      new_size - old_size <= static_cast<std::size_t>(limit_ - cursor_)) {
+    detail::unpoison_memory_region(cursor_, new_size - old_size);
+    cursor_ = start + new_size;
+    return new_size;
+  }
+  return unexpected(error::allocation_failed);
+}
+
+RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                                                 std::size_t alignment) noexcept {
+  if (ptr == nullptr)
+    return allocate(new_size, alignment);
+  auto *start = static_cast<std::byte *>(ptr);
+  if (new_size <= old_size) {
+    deallocate(start + new_size, old_size - new_size); // gives the tail back when this is the newest allocation
+    return mem_block{ptr, new_size};
+  }
+  if (auto grown = expand_in_place(ptr, old_size, new_size); grown)
+    return mem_block{ptr, *grown};
+  auto moved = allocate(new_size, alignment);
+  if (!moved)
+    return moved;
+  std::memcpy(moved->ptr, ptr, old_size);
+  // The old allocation is left in place: it is no longer the newest, so freeing it would do nothing.
+  return moved;
+}
+
+RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
+  while (head_ != nullptr && head_ != m.block) {
+    detail::arena_block *prev = head_->prev;
+    free_block(head_);
+    head_ = prev;
+  }
+  if (head_ == nullptr) {
+    RELOCO_ASSERT(m.block == nullptr, "arena_allocator::rewind: mark from another arena, or already released");
+    cursor_ = nullptr;
+    limit_ = nullptr;
+    return;
+  }
+  limit_ = block_end(head_);
+  RELOCO_ASSERT(m.cursor >= payload(head_) && m.cursor <= limit_, "arena_allocator::rewind: mark is out of range");
+  detail::poison_memory_region(m.cursor, static_cast<std::size_t>(limit_ - m.cursor));
+  cursor_ = m.cursor;
+}
+
+RELOCO_API void arena_allocator_context::reset() noexcept {
+  if (head_ == nullptr)
+    return;
+  detail::arena_block *older = head_->prev;
+  while (older != nullptr) {
+    detail::arena_block *prev = older->prev;
+    free_block(older);
+    older = prev;
+  }
+  head_->prev = nullptr;
+  enter(head_);
+  detail::poison_memory_region(cursor_, static_cast<std::size_t>(limit_ - cursor_));
+}
+
+RELOCO_API void arena_allocator_context::release() noexcept {
+  while (head_ != nullptr) {
+    detail::arena_block *prev = head_->prev;
+    free_block(head_);
+    head_ = prev;
+  }
+  cursor_ = nullptr;
+  limit_ = nullptr;
+}
+
+RELOCO_API std::size_t arena_allocator_context::bytes_reserved() const noexcept {
+  std::size_t total = 0;
+  for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
+    total += block->size;
+  return total;
+}
+
+RELOCO_API std::size_t arena_allocator_context::block_count() const noexcept {
+  std::size_t count = 0;
+  for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
+    ++count;
+  return count;
+}
+
+RELOCO_END_UNSAFE_CODE

@@ -261,7 +261,8 @@
 //     (const T, T &, T &&, T *, ...) match too, by the exact qualifier
 //     chain. Adds a base-name pointer, a 64-bit key and the qualifier
 //     chain to type_id. Every module of
-//     a RELOCO_SHARED program must agree (link-time check). See
+//     a RELOCO_SHARED program must agree (link-time check with
+//     RELOCO_ENABLE_ABI_CHECK). See
 //     reloco/type_id.hpp.
 //
 // RELOCO_IMPLICIT_TYPEID
@@ -306,6 +307,17 @@
 //     MICROFMT_SHARED for its own built-in formatters -- but has no
 //     effect on any application-supplied class-template instantiation
 //     until RELOCO_TYPE_INSTANCE lists it explicitly.
+//
+// RELOCO_ENABLE_ABI_CHECK
+//     Set to 1 to turn a RELOCO_SHARED module built with a different
+//     layout-changing setting (RELOCO_SSO_STRING_CAPACITY,
+//     RELOCO_TLS_MAX_SLOTS, mutex/thread backend, fault injection,
+//     RELOCO_TYPE_ID_BY_NAME) than the reloco shared library into a link
+//     (or plugin load) error naming the setting. Defaults to 0: the check
+//     exports marker symbols that become part of the library's interface,
+//     so packages built with and without it cannot be mixed. The library
+//     and every consumer must use the same value. See
+//     reloco/detail/abi_check.hpp and docs/shared-library.md.
 //
 // RELOCO_DISABLE_SANITIZER_ANNOTATIONS
 //     Define (to any value) to force reloco/detail/sanitizer.hpp's memory
