@@ -24,7 +24,8 @@
  *   mutex.hpp; `allocator_traits<heap_allocator_tag>` in
  *   heap_allocator.hpp; `allocator_traits<stack_allocator_tag>` in
  *   stack_allocator.hpp; `arena_allocator_context` in
- *   arena_allocator.hpp; `reloco_global_alloc::default_allocator()` in
+ *   arena_allocator.hpp; `tlsf_allocator_context` in
+ *   tlsf_allocator.hpp; `reloco_global_alloc::default_allocator()` in
  *   default_allocator.hpp) are `RELOCO_API`-guarded (see each header):
  *   simply including them here, with RELOCO_SHARED_BUILD defined, is what
  *   causes their (non-template, so RELOCO_TYPE_INSTANCE does not apply)
@@ -146,3 +147,4 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "tamper.hpp"
 #include "thread.hpp"
 #include "tls_slot_vector.hpp"
+#include "tlsf_allocator.hpp"

@@ -493,6 +493,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_crc.cpp
         tests/test_random.cpp
         tests/test_string_interner.cpp
+        tests/test_slot_map.cpp
+        tests/test_bloom_filter.cpp
+        tests/test_event_cancellation.cpp
+        tests/test_backoff_token_bucket.cpp
+        tests/test_hashers.cpp
+        tests/test_utf.cpp
+        tests/test_bit_stream.cpp
+        tests/test_tlsf_allocator.cpp
         tests/test_wait_group.cpp
         tests/test_spin_lock.cpp
         tests/test_shared_ptr.cpp

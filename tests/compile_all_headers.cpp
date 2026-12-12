@@ -12,13 +12,17 @@
 #include <reloco/as_ref.hpp>
 #include <reloco/atomic_context.hpp>
 #include <reloco/atomic_ops.hpp>
+#include <reloco/backoff.hpp>
 #include <reloco/barrier.hpp>
 #include <reloco/bit_ops.hpp>
+#include <reloco/bit_stream.hpp>
+#include <reloco/bloom_filter.hpp>
 #include <reloco/bucket_allocator.hpp>
 #include <reloco/bucket_growth.hpp>
 #include <reloco/byte_cursor.hpp>
 #include <reloco/bytes.hpp>
 #include <reloco/call_location.hpp>
+#include <reloco/cancellation.hpp>
 #include <reloco/channel.hpp>
 #include <reloco/checked.hpp>
 #include <reloco/checked_value.hpp>
@@ -40,6 +44,7 @@
 #include <reloco/epoch.hpp>
 #include <reloco/error.hpp>
 #include <reloco/error_std.hpp>
+#include <reloco/event.hpp>
 #include <reloco/executor.hpp>
 #include <reloco/expected.hpp>
 #include <reloco/external_vector.hpp>
@@ -109,7 +114,9 @@
 #include <reloco/seqlock.hpp>
 #include <reloco/set.hpp>
 #include <reloco/shared_ptr.hpp>
+#include <reloco/siphash.hpp>
 #include <reloco/slist.hpp>
+#include <reloco/slot_map.hpp>
 #include <reloco/span.hpp>
 #include <reloco/sparse_set.hpp>
 #include <reloco/spin_lock.hpp>
@@ -125,6 +132,8 @@
 #include <reloco/tls_provider.hpp>
 #include <reloco/tls_slot.hpp>
 #include <reloco/tls_slot_vector.hpp>
+#include <reloco/tlsf_allocator.hpp>
+#include <reloco/token_bucket.hpp>
 #include <reloco/tree_map.hpp>
 #include <reloco/tree_set.hpp>
 #include <reloco/tuple.hpp>
@@ -132,12 +141,14 @@
 #include <reloco/uninit.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 #include <reloco/unique_ptr.hpp>
+#include <reloco/utf.hpp>
 #include <reloco/value_ptr.hpp>
 #include <reloco/value_ref.hpp>
 #include <reloco/variant.hpp>
 #include <reloco/vector.hpp>
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
+#include <reloco/xxhash.hpp>
 
 #include <reloco/alignment.hpp>
 #include <reloco/atomic_ring_buffer.hpp>

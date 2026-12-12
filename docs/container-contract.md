@@ -135,35 +135,35 @@ swap the bounds check as needed (e.g. non-empty vs. in-range).
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_[index]);
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_[0]);
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[0]);
   }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return data_;
   }
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return data_;
   }
 

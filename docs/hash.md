@@ -41,8 +41,11 @@ template <> struct reloco::hash_traits<point> {
 | --- | --- |
 | `fnv1a_hasher` | FNV-1a (Fowler-Noll-Vo): tiny, constexpr, good for short keys |
 | `mix_hasher` | Fast 64-bit multiply and xor-shift mixer; the default |
+| `xxh64_hasher` (`xxhash.hpp`) | XXH64, bit-identical to the reference xxHash; fast on long inputs |
+| `siphash13_hasher`, `siphash24_hasher` (`siphash.hpp`) | Keyed SipHash: resists crafted collisions when the key is secret |
 
-Both give the same result on every run and machine, which makes tests simple. The flip side: they do **not** defend
-against an attacker choosing keys that all collide (HashDoS, "hash denial of service"). For untrusted keys, use a
-keyed hasher from a cryptography library; any class with `write(span<const std::byte>)`, `write_u8/16/32/64` and
-`std::uint64_t finish() const` plugs in (`hash_one<MyKeyedHasher>(x)`). Reloco deliberately does not hand-write one.
+The first three give the same result on every run and machine, which makes tests simple. The flip side: they do
+**not** defend against an attacker choosing keys that all collide (HashDoS, "hash denial of service"). For untrusted
+keys, use SipHash with a key picked randomly at startup, through `hash_with(siphash13_hasher(key), x)`; see the
+reference's `siphash.hpp` section for plugging it into a hash container. Any class with
+`write(span<const std::byte>)`, `write_u8/16/32/64` and `std::uint64_t finish() const` works as a hasher.

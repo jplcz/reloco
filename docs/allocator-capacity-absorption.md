@@ -128,7 +128,7 @@ template <> struct reloco::allocator_traits<your_heap_allocator_tag> {
     void *ptr = alignment <= alignof(std::max_align_t)
         ? std::malloc(bytes == 0 ? 1 : bytes)
         : detail::heap_aligned_alloc(alignment, bytes == 0 ? alignment : bytes);
-    if (!ptr) return unexpected(reloco::error::allocation_failed);
+    if (!ptr) return reloco::unexpected(reloco::error::allocation_failed);
 #if !defined(RELOCO_SANITIZE_MEMORY)
     // Report the real chunk size: containers get to use the rounding
     // glibc already committed, instead of reallocating one element later.

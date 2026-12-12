@@ -21,10 +21,12 @@
  * ```
  *
  * Hashers: `fnv1a_hasher` (tiny, for small keys) and `mix_hasher` (a fast 64-bit multiply and xor-shift mixer, the
- * default). Both are deterministic across runs and machines (integers are fed least significant byte first
- * regardless of endianness), which is handy for tests but means they are **not** resistant to deliberately
- * crafted colliding keys (HashDoS, "hash denial of service"). If keys come from an attacker, supply a keyed
- * hasher from a cryptography library: any class with the interface below works. Reloco does not hand-write one.
+ * default) here, `xxh64_hasher` (fast on long inputs, matches the reference XXH64) in `xxhash.hpp`, and the keyed
+ * `siphash13_hasher`/`siphash24_hasher` in `siphash.hpp`. The first three are deterministic across runs and
+ * machines (integers are fed least significant byte first regardless of endianness), which is handy for tests but
+ * means they are **not** resistant to deliberately crafted colliding keys (HashDoS, "hash denial of service"). If
+ * keys come from an attacker, use SipHash with a secret random key (`hash_with` hashes with a keyed hasher). Any
+ * class with the interface below works as a hasher.
  *
  * Hasher interface (all noexcept): `write(span<const std::byte>)`, `write_u8`, `write_u16`, `write_u32`,
  * `write_u64`, and `std::uint64_t finish() const`.
@@ -202,6 +204,16 @@ template <typename T> struct hash_traits<optional<T>, std::enable_if_t<is_hashab
 template <typename H = mix_hasher, typename T, std::enable_if_t<is_hashable_v<T, H>, int> = 0>
 [[nodiscard]] constexpr std::uint64_t hash_one(const T &value) noexcept {
   H hasher;
+  hash_traits<T>::hash(hasher, value);
+  return hasher.finish();
+}
+
+/**
+ * @brief Hashes a single value with the given hasher, which may carry state such as a key or seed:
+ * `hash_with(siphash13_hasher(key), value)`.
+ */
+template <typename H, typename T, std::enable_if_t<is_hashable_v<T, H>, int> = 0>
+[[nodiscard]] constexpr std::uint64_t hash_with(H hasher, const T &value) noexcept {
   hash_traits<T>::hash(hasher, value);
   return hasher.finish();
 }

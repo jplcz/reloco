@@ -38,6 +38,8 @@ where, not a tutorial.
 | `flat_hash_map.hpp` | `flat_hash_map<Key, Mapped, Hash, KeyEqual>` | Unordered, unique-key map backed by an open-addressing `vector<optional<std::pair<Key, Mapped>>>` hash table, with fallible insertion |
 | `sparse_set.hpp` | `sparse_set<Index>`, `inline_sparse_set<Universe, Index>`, `sparse_set_erase_result` | Set of small unsigned integers with O(1) insert, erase and lookup, iterable as one gap-free array (heap-grown or fixed inline universe) |
 | `string_interner.hpp` | `string_interner`, `string_interner::symbol` | Stores each distinct string once in an internal arena and hands out dense 32-bit symbols; views stay valid until `clear()` |
+| `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
+| `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
 | `tuple.hpp` | `tuple<Ts...>`, `make_tuple`, `tie`, `forward_as_tuple` | `std::tuple` with Rust-style `map`/`zip`/`append`/`concat`, runtime `visit_at` and hardened rvalue access (see [tuple.md](tuple.md)) |
 | `variant.hpp` | `variant<Ts...>`, `overloaded<Fs...>` | `std::variant<Ts...>` with Rust-style `match()` and tri-tier access on top |
@@ -47,6 +49,7 @@ where, not a tutorial.
 | `function_ptr_adapter.hpp` | `function_ptr_adapter<Fn>`, `as_function_ptr<Fn>` | Compile-time proxy producing a plain function pointer that strips trailing arguments before forwarding to a bound plain function |
 | `stack_allocator.hpp` | `stack_allocator`, `stack_allocator_tag`, `stack_allocator_context` | Bump-pointer `allocator_traits` backend over a caller-owned buffer |
 | `arena_allocator.hpp` | `arena_allocator`, `arena_allocator_tag`, `arena_allocator_context`, `arena_mark` | Bump allocation across blocks drawn from an upstream allocator; `reset`, `mark`/`rewind`, `release` |
+| `tlsf_allocator.hpp` | `tlsf_allocator`, `tlsf_allocator_tag`, `tlsf_allocator_context` | Two-Level Segregated Fit: general-purpose allocate/free in bounded time over caller-given pools, optionally growing from an upstream allocator |
 | `pool_allocator.hpp` | `pool_allocator<Lock>`, `pool_allocator_tag<Lock>`, `pool_allocator_context<Lock>`, `null_mutex` | Fixed-block-size `allocator_traits` backend carving blocks out of slabs obtained from an upstream allocator, with kernel-style "unlock, allocate, relock" refill |
 | `bucket_allocator.hpp` | `bucket_allocator<Lock, BucketSizes...>`, `bucket_allocator_tag<Lock, BucketSizes...>`, `bucket_allocator_context<Lock, BucketSizes...>` | General-purpose `allocator_traits` backend combining a compile-time list of `pool_allocator`s, one per size bucket, routing each request to the smallest bucket that fits |
 | `malloc_allocator.hpp` | `malloc_allocator<Lock>`, `malloc_allocator_tag<Lock>`, `malloc_allocator_context<Lock>` | Variable-size, boundary-tag `malloc`/`free`/`memalign`/`realloc`-style `allocator_traits` backend carving blocks out of arenas obtained on demand from an upstream allocator, releasing a whole arena back to upstream as soon as it's fully idle again |
@@ -105,9 +108,13 @@ where, not a tutorial.
 | `conversions.hpp` | `try_from_traits` specializations, `is_borrowing` (in `convert.hpp`) | Built-in conversions between library types (slices, arrays, vectors, strings, numeric wrappers, `optional`, weak pointers); owning results only, see [convert.md](convert.md) |
 | `from.hpp` | `from<To>(x)`, `into<To>(x)`, `from_traits<To, From>`, `from_convertible<To, From>`, `default_value<T>()`, `default_traits<T>` | Rust `From`/`Into`/`Default`: infallible, lossless-only conversions and default values; owning targets only, see [convert.md](convert.md) |
 | `as_ref.hpp` | `as_span(c)`, `as_mut_span(c)`, `as_bytes(c)`, `as_str(c)` | Rust `AsRef`/`AsMut`: named borrows of an lvalue contiguous container as a view; temporaries are rejected at compile time, see [convert.md](convert.md) |
-| `hash.hpp` | `hash_one<H>(x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant, see [hash.md](hash.md) |
+| `hash.hpp` | `hash_one<H>(x)`, `hash_with(hasher, x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant (keyed SipHash: `siphash.hpp`), see [hash.md](hash.md) |
 | `crc.hpp` | `crc<Params, Mode>`, `crc_params<...>`, `crc_mode`, `crc8`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`, `crc32c`, `crc32_mpeg2`, `crc64_xz`, `crc64_ecma182` | `constexpr` CRC engine for any catalogue CRC of 8-64 bits, bitwise or table-driven, with incremental `update` and zlib-style `resume` |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
+| `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
+| `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
+| `utf.hpp` | `utf_errors`, `decode_utf8`/`decode_utf16`, `encode_utf8`/`encode_utf16`, `utf16_chars`, `is_valid_utf16`, `utf8_to_utf16`/`utf16_to_utf8` and their `_length` | UTF-8/UTF-16 over plain views and spans (`char16_t`, `uint16_t`, 16-bit `wchar_t`), strict or U+FFFD-replacing |
+| `bit_stream.hpp` | `bit_reader<Order>`, `bit_writer<Order>`, `bit_order` | Bounds-checked bit fields of 1-64 bits over a byte span, MSB-first (network, JPEG) or LSB-first (DEFLATE) |
 | `flag_set.hpp` | `flag_set<E>`, `flag_set_traits<E>`, `RELOCO_FLAG_SET_OPERATORS(E)` | Rust `bitflags`: type-safe flag sets over a scoped enum with a declared valid-bit mask, see [flag-set.md](flag-set.md) |
 | `error_context.hpp` | `error_chain<Depth>`, `chained_result<T, D>`, `with_context(result, note)` | Rust `anyhow::Context`: a heap-free error code plus static-string notes added by each layer, see [error-context.md](error-context.md) |
 | `from_str.hpp` | `from_str<T>(text)`, `from_str_traits<T>`, `from_str_parsable<T>` | Rust `FromStr`/`str::parse`: text to a value (integers, `bool`, user types) returning `result<T>`, see [convert.md](convert.md) |
@@ -155,6 +162,10 @@ where, not a tutorial.
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
 | `semaphore.hpp` | `semaphore` | Counting semaphore on a futex word (C++20 `std::counting_semaphore` for C++17); no system call when uncontended |
 | `latch.hpp` | `latch` | Single-use countdown on a futex word (C++20 `std::latch` for C++17); no allocation, unlike `wait_group` |
+| `event.hpp` | `event`, `auto_reset_event` | Manual- and auto-reset one-bit signals on a futex word; no system call when nobody waits |
+| `cancellation.hpp` | `cancellation_source`, `cancellation_token` | Cooperative cancellation: `is_cancelled`/`check()` and an interruptible `wait_for` |
+| `backoff.hpp` | `backoff`, `retry_backoff` | Exponential spin-wait backoff, and capped, optionally jittered delays between retries |
+| `token_bucket.hpp` | `token_bucket` | Rate limiter allowing bursts; exact integer refill, caller-supplied clock |
 | `scope.hpp` | `scope`, `thread_scope`, `scoped_join_handle<R>` | Matches Rust's `std::thread::scope`: spawns threads guaranteed to finish before `scope()` returns, so they may safely borrow references to the caller's stack frame |
 | `scope_guard.hpp` | `scope_guard<Callable>`, `RELOCO_DEFER(fn)` | Zero-allocation RAII scope-exit guard matching Rust's `scopeguard`/Go's `defer`; runs a captured callable exactly once on destruction unless `cancel()`ed |
 | `commit.hpp` | `tx_guard<T, RollbackFn>`, `shadow_tx<T>`, `checkpoint_guard<T>` | Zero-allocation transactional RAII guards: rollback-on-drop (`tx_guard`), deferred shadow-copy write-back (`shadow_tx`), and live-value checkpoint/restore (`checkpoint_guard`) |
@@ -2412,7 +2423,7 @@ re-derived; only genuine gaps are added:
   2. **Fallible:** `try_get<T>()` returns
      `result<std::reference_wrapper<T>>` (`const T` on the `const &`
      overload) -- present and bound to the active alternative if it
-     holds a `T`, `unexpected(error::not_found)` otherwise -- matching
+     holds a `T`, `reloco::unexpected(error::not_found)` otherwise -- matching
      `optional<T>::try_value()`'s established convention for bridging a
      "maybe absent" reference-returning accessor into a `result<T>`
      pipeline. `as<T>()` is the `optional`-returning sibling of the same
@@ -3152,7 +3163,7 @@ Every fallible trait function the adapted container cannot support (e.g. a
 container with no efficient front-insertion, or inserting a key that
 already exists) must still be implemented by the traits specialization --
 it simply reports that through its own `result<void>` (e.g.
-`unexpected(error::unsupported_operation)`, `error::already_exists`,
+`reloco::unexpected(error::unsupported_operation)`, `error::already_exists`,
 `error::not_found`) rather than being gated by a separate capability flag.
 
 `container_ref_std.hpp` is deliberately a separate header from
@@ -3161,7 +3172,7 @@ wrap standard-library operations that allocate and may throw, which the
 rest of reloco avoids; only a caller who explicitly `#include`s this header
 opts into that behavior. Every adapter function in it wraps the
 underlying call in `try`/`catch (...)`, converting any thrown exception
-into `unexpected(error::allocation_failed)` -- except under
+into `reloco::unexpected(error::allocation_failed)` -- except under
 `-fno-exceptions` (`RELOCO_HAS_EXCEPTIONS == 0`), where the call is made
 unguarded instead, since `try`/`catch` isn't valid syntax in that mode.
 
@@ -3979,6 +3990,154 @@ of them: `next_u64`, `uniform_below(rng, bound)` (no modulo bias),
 included), `uniform_unit` (`[0, 1)` with 53 bits), `bernoulli(rng, p)` and
 `shuffle(span, rng)`. Never use them for keys or nonces. structo's
 `prng.hpp` derives from these and adds hardware seeding.
+
+## `slot_map<T>` / `slot_key`
+
+`include/reloco/slot_map.hpp`
+
+Stores values densely and hands out `slot_key`s (slot index plus
+generation). Removing a value bumps its slot's generation, so every key to
+it goes stale: `contains`, `try_get` and `remove` report it missing, also
+after the slot holds a new value. Insert, lookup and removal are O(1);
+removal moves the last value into the hole, so positions in `values()` change
+while keys do not (`key_at(position)` maps back). A slot whose generation
+would wrap is retired, so a stale key can never match again. A
+default-constructed key is null.
+
+```cpp
+reloco::slot_map<texture> textures;
+auto key = textures.try_insert(load("grass.png"));
+if (auto tex = textures.try_get(*key)) bind(tex->get());
+textures.remove(*key);   // *key is stale from now on
+```
+
+## `bloom_filter<T, H>`
+
+`include/reloco/bloom_filter.hpp`
+
+`insert` sets `hash_count()` bits chosen by the value's hash;
+`might_contain` returning `false` is exact, `true` is wrong with a
+probability of about 0.62^(bits per value): 1% at the default 10 bits.
+`try_create(expected_items, bits_per_item)` sizes it (integer arithmetic
+only, no `<cmath>`); `try_create_with(bits, hashes)` sets it exactly.
+`try_merge` forms the union of two filters of the same shape. Values cannot
+be removed. Any `T` with `hash_traits<T>` works.
+
+## `tlsf_allocator` / `tlsf_allocator_context`
+
+`include/reloco/tlsf_allocator.hpp`
+
+Two-Level Segregated Fit: free blocks sit in size classes indexed by two
+bitmaps, so allocation and freeing take a bounded number of steps no matter
+how many blocks exist, and freed blocks merge with free neighbours at once.
+`add_pool(span)` hands it caller-owned memory; a context constructed with an
+upstream allocator also takes pools of at least `grow_size` bytes from it
+when no block fits, and returns them on `release()` or destruction.
+Alignments up to `alignof(std::max_align_t)` are free; larger ones split the
+padding off as a free block. `expand_in_place` and `reallocate` grow into a
+free neighbour. Each allocation costs a two-pointer header, and a request is
+served from the size class above it, so a pool cannot be filled by one
+allocation of exactly its free size. Not thread-safe.
+
+```cpp
+alignas(std::max_align_t) static std::byte memory[256 * 1024];
+reloco::tlsf_allocator heap{reloco::tlsf_allocator_context()};
+(void)heap.context()->add_pool(memory);
+reloco::vector<int> v(heap.ref());
+```
+
+## `siphash.hpp` / `xxhash.hpp`
+
+`include/reloco/siphash.hpp`, `include/reloco/xxhash.hpp`
+
+Two more hashers for `hash.hpp`'s interface. `siphash13_hasher` (what Rust's
+`HashMap` uses) and `siphash24_hasher` take a 128-bit `siphash_key`: with a
+key picked randomly at startup, an attacker cannot craft colliding keys, so
+use them for tables fed untrusted input. Without a key they offer no
+protection. `xxh64_hasher`/`xxh64(bytes, seed)` produce the reference XXH64
+value and are fast on long inputs, but are not keyed. `hash_with(hasher,
+value)` hashes with a configured hasher. Hash containers default-construct
+their functor, so pass a key through a small functor:
+
+```cpp
+struct name_hash {
+  std::size_t operator()(reloco::string_view s) const noexcept {
+    return static_cast<std::size_t>(reloco::hash_with(reloco::siphash13_hasher(g_table_key), s));
+  }
+};
+```
+
+## `utf.hpp`
+
+`include/reloco/utf.hpp`
+
+Free functions over views and spans, alongside the owning strings' own
+`try_append_utf16`/`try_to_utf16_into`: `decode_utf8`/`decode_utf16` (one
+code point), `encode_utf8`/`encode_utf16`, `utf16_chars` (lazy code points),
+`is_valid_utf16`, and `utf8_to_utf16`/`utf16_to_utf8` into a caller's span
+(returning the units written, `error::out_of_bounds` if it is too small)
+with `*_length` to size it. UTF-16 units may be `char16_t`, `std::uint16_t`
+or a 16-bit `wchar_t` (Windows). `utf_errors::strict` (default) fails on
+malformed input with `error::invalid_argument`; `utf_errors::replace`
+substitutes U+FFFD, for unpaired surrogates in Windows file names or
+on-disk UTF-16.
+
+## `bit_reader<Order>` / `bit_writer<Order>`
+
+`include/reloco/bit_stream.hpp`
+
+The bit-level counterparts of `byte_cursor.hpp`: `read_bits(n)`/
+`write_bits(v, n)` for fields of 0-64 bits, plus `read_bit`, `peek_bits`,
+`skip_bits` and `align`. `bit_order::msb_first` (default; network
+protocols, JPEG, structo's debug symbol table) or `bit_order::lsb_first`
+(DEFLATE). Every operation is all-or-nothing; running out is
+`error::out_of_bounds`, a value wider than its field `error::invalid_argument`.
+
+## `event` / `auto_reset_event`
+
+`include/reloco/event.hpp`
+
+One-bit futex signals. `event` (manual reset): `set()` releases every
+present and future `wait()` until `reset()`. `auto_reset_event`: each
+`set()` lets one wait through (signals do not accumulate; use `semaphore`
+for counts); `try_wait()` consumes a pending signal. Both have `wait_for`
+where `instant::now()` exists and make no system call in `set()` when
+nobody waits.
+
+## `cancellation_source` / `cancellation_token`
+
+`include/reloco/cancellation.hpp`
+
+The owner keeps a `cancellation_source` and hands `token()`s to the work.
+`cancel()` is a request: the work polls `is_cancelled()` or `check()`
+(`error::operation_canceled`) where stopping is safe, and
+`token.wait_for(d)` sleeps up to `d` but returns `true` at once on
+cancellation, which makes poll intervals and retry delays interruptible. A
+default-constructed token is never cancelled. Tokens refer to their source,
+which must outlive them and cannot move.
+
+## `backoff` / `retry_backoff`
+
+`include/reloco/backoff.hpp`
+
+`backoff` thins out spin-wait loops: each `spin()` issues a burst of
+`hint::spin_loop()` calls that doubles up to a cap (`is_saturated()` tells
+when to consider sleeping instead). structo's `sync::backoff` derives from
+it. `retry_backoff(initial, max, max_retries)` hands out delays between
+retries: doubling up to `max`, none after `max_retries`, and with
+`next_jittered(rng)` a uniform random delay up to the current one ("full
+jitter"); `reset()` after a success.
+
+## `token_bucket`
+
+`include/reloco/token_bucket.hpp`
+
+Holds up to `capacity` tokens and gains `refill_tokens` per
+`refill_period`; `try_take(now, n)` takes tokens or refuses,
+`time_until(now, n)` says how long to wait. Refill counts whole periods
+exactly and keeps the partial one, so there is no drift. Every call takes
+the current `instant` from the caller (overloads use `instant::now()` where
+it exists); a clock going backwards adds nothing. Not thread-safe.
 
 ## `masked_byte_region<Size, NoncePolicy>`
 

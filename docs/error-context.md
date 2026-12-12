@@ -27,7 +27,7 @@ reloco::chained_result<Config> load(Stream &s) {
   4). Success passes through untouched; an error becomes a chain holding the code and one note.
 - `with_context(chained_result<T, D>&&, note)` appends another note to an existing chain.
 - `chain.code()` is the original `error`; `static_cast<error>(chain)` converts back for APIs that only know `error`.
-  A plain `error` converts implicitly into a chain with no notes, so `return unexpected(error::out_of_range);` works
+  A plain `error` converts implicitly into a chain with no notes, so `return reloco::unexpected(error::out_of_range);` works
   in a function returning `chained_result`.
 - `chain.size()`, `chain.note(i)` (newest first) and `chain.truncated()` let you inspect it.
 - `chain.write_to(sink)` prints `error invalid_argument: loading config: reading header` (code name, then outermost note, cause last). `sink` is the output type from [fmt.hpp](reference.md).

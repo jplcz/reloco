@@ -594,7 +594,7 @@ public:
       if (!step) {
         return unexpected(step.error());
       }
-      constexpr bool borrowed = detail::is_reference_wrapper_v<std::remove_reference_t<decltype(*item)>>;
+      static constexpr bool borrowed = detail::is_reference_wrapper_v<std::remove_reference_t<decltype(*item)>>;
       auto pushed = [&out, &step]() noexcept {
         if constexpr (borrowed) {
           return out.try_push_back(step.value());

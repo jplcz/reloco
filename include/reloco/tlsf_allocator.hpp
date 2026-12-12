@@ -1,0 +1,224 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file tlsf_allocator.hpp
+ * @brief `reloco::tlsf_allocator`: general-purpose allocation in bounded time (Two-Level Segregated Fit).
+ *
+ * TLSF (Masmano, Ripoll, Crespo and Real) keeps free blocks in size classes indexed by two bitmaps. Allocation and
+ * freeing each take a fixed number of steps no matter how many blocks exist, with no searching and no list walks,
+ * and freed blocks merge with free neighbours at once, which keeps fragmentation low. That bounded cost is why
+ * real-time and embedded systems use it where a general `malloc` is unsuitable: in interrupt-adjacent code, in
+ * audio and control loops, or as a kernel's general heap over a fixed region.
+ *
+ * Memory comes from pools:
+ * - `add_pool(span)` hands the allocator a region you own (a static buffer, a memory-mapped region); it is used in
+ *   place and never freed by the allocator.
+ * - A context built with an upstream allocator also grows by itself: when no free block fits, it takes another pool
+ *   of at least `grow_size` bytes from the upstream, and returns those pools when it is destroyed or `release()`d.
+ *
+ * Each allocation carries a header of two pointers. Alignments up to `alignof(std::max_align_t)` cost nothing extra;
+ * larger power-of-two alignments are served by splitting off the padding as a free block. `reallocate` and
+ * `expand_in_place` grow into a free neighbour when there is one. The context is not thread-safe: guard it with a
+ * lock if several threads share it. Moving it is allowed while nothing is allocated through an `allocator_ref` taken
+ * before the move.
+ *
+ * @code
+ * alignas(std::max_align_t) static std::byte heap_memory[256 * 1024];
+ * reloco::tlsf_allocator heap{reloco::tlsf_allocator_context()};
+ * (void)heap.context()->add_pool(heap_memory);
+ * auto v = reloco::vector<int>(heap.ref());
+ * @endcode
+ */
+
+#include "allocator.hpp"
+#include "array.hpp"
+#include "bit_ops.hpp"
+#include "default_allocator.hpp"
+#include "detail/assert.hpp"
+#include "detail/compat.hpp"
+#include "error.hpp"
+#include "expected.hpp"
+#include "lifetime.hpp"
+#include "optional.hpp"
+#include "span.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <utility>
+
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
+// Unsafe by design: an allocator carves raw memory, links blocks through raw pointers and computes addresses.
+RELOCO_BEGIN_UNSAFE_CODE
+
+namespace reloco {
+
+struct tlsf_allocator_tag {};
+
+namespace detail {
+
+/** @brief Block header. `next_free`/`prev_free` live in the payload and are valid only while the block is free. */
+struct tlsf_block {
+  tlsf_block *prev_phys; ///< The block just before this one in its pool, or null for a pool's first block.
+  std::size_t size;      ///< Payload bytes (a multiple of the alignment unit), bit 0 set while free.
+  tlsf_block *next_free;
+  tlsf_block *prev_free;
+};
+
+/** @brief Start of every pool: links the pools so owned ones can be returned upstream. */
+struct tlsf_pool {
+  tlsf_pool *next;
+  std::size_t bytes; ///< The whole region, as given or as allocated upstream.
+  bool owned;        ///< Allocated from the upstream (and so returned to it).
+};
+
+} // namespace detail
+
+/** @brief TLSF allocator state: free lists, bitmaps and pools. Move-only. */
+class RELOCO_EXPORT RELOCO_POINTER tlsf_allocator_context {
+public:
+  /** @brief Alignment every allocation gets at no extra cost, and the granularity of block sizes. */
+  static constexpr std::size_t unit = alignof(std::max_align_t) > 2 * sizeof(void *) ? alignof(std::max_align_t)
+                                                                                     : 2 * sizeof(void *);
+  /** @brief Bytes of header before every allocation. */
+  static constexpr std::size_t header_size = (2 * sizeof(void *) + unit - 1) / unit * unit;
+  /** @brief Smallest payload a block can have: room for the free-list links. */
+  static constexpr std::size_t min_block = (2 * sizeof(void *) + unit - 1) / unit * unit;
+  /** @brief Bytes of every pool spent on bookkeeping (pool header and end marker). */
+  static constexpr std::size_t pool_overhead =
+      (sizeof(detail::tlsf_pool) + unit - 1) / unit * unit + header_size + header_size + unit;
+
+  /** @brief A context that only uses pools given to `add_pool`. */
+  tlsf_allocator_context() noexcept = default;
+
+  /** @brief A context that also takes pools of at least @p grow_size bytes from @p upstream when it runs out. */
+  explicit tlsf_allocator_context(allocator_ref upstream, std::size_t grow_size = 64 * 1024) noexcept
+      : upstream_(upstream), grow_size_(grow_size < 4096 ? 4096 : grow_size) {}
+
+  tlsf_allocator_context(tlsf_allocator_context &&other) noexcept { take(other); }
+  tlsf_allocator_context &operator=(tlsf_allocator_context &&other) noexcept {
+    if (this != &other) {
+      release();
+      take(other);
+    }
+    return *this;
+  }
+  tlsf_allocator_context(const tlsf_allocator_context &) = delete;
+  tlsf_allocator_context &operator=(const tlsf_allocator_context &) = delete;
+
+  ~tlsf_allocator_context() { release(); }
+
+  /**
+   * @brief Adds @p memory as a pool. The allocator uses it in place until destroyed or `release()`d; the caller
+   * keeps ownership. `error::invalid_argument` if it is too small to hold a block.
+   */
+  [[nodiscard]] RELOCO_API result<void> add_pool(span<std::byte> memory) noexcept;
+
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
+  RELOCO_API void deallocate(void *ptr, std::size_t bytes) noexcept;
+  [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
+                                                               std::size_t new_size) noexcept;
+  [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                                        std::size_t alignment) noexcept;
+
+  /** @brief Forgets every pool and returns the owned ones to the upstream. Every allocation becomes invalid. */
+  RELOCO_API void release() noexcept;
+
+  /** @brief Payload bytes in free blocks (not all usable by one allocation). */
+  [[nodiscard]] std::size_t free_bytes() const noexcept { return free_bytes_; }
+  /** @brief Pools in use, given and owned. */
+  [[nodiscard]] RELOCO_API std::size_t pool_count() const noexcept;
+  /** @brief The usable size of the allocation at @p ptr (at least what was requested). */
+  [[nodiscard]] RELOCO_API std::size_t usable_size(const void *ptr) const noexcept;
+
+private:
+  static constexpr unsigned sl_log2 = 5;
+  static constexpr unsigned sl_count = 1U << sl_log2;
+  static constexpr unsigned unit_log2 = unit == 8 ? 3 : unit == 16 ? 4 : unit == 32 ? 5 : 6;
+  static_assert((std::size_t{1} << unit_log2) == unit, "tlsf: unexpected alignment unit");
+  static constexpr unsigned fl_shift = sl_log2 + unit_log2;
+  static constexpr std::size_t small_size = std::size_t{1} << fl_shift;
+  static constexpr unsigned fl_max = sizeof(std::size_t) == 8 ? 40 : 30;
+  static constexpr unsigned fl_count = fl_max - fl_shift + 1;
+  static constexpr std::size_t free_bit = 1;
+  /// The largest block payload a size class covers; bigger pools are used only up to this.
+  static constexpr std::size_t max_block = (std::size_t{1} << fl_max) - unit;
+
+  struct mapping {
+    unsigned fl;
+    unsigned sl;
+  };
+
+  static std::size_t size_of(const detail::tlsf_block *b) noexcept { return b->size & ~free_bit; }
+  static bool is_free(const detail::tlsf_block *b) noexcept { return (b->size & free_bit) != 0; }
+  static std::byte *payload(detail::tlsf_block *b) noexcept { return reinterpret_cast<std::byte *>(b) + header_size; }
+  static detail::tlsf_block *block_of(void *ptr) noexcept {
+    return reinterpret_cast<detail::tlsf_block *>(static_cast<std::byte *>(ptr) - header_size);
+  }
+  static const detail::tlsf_block *block_of(const void *ptr) noexcept {
+    return reinterpret_cast<const detail::tlsf_block *>(static_cast<const std::byte *>(ptr) - header_size);
+  }
+  static detail::tlsf_block *next_phys(detail::tlsf_block *b) noexcept {
+    return reinterpret_cast<detail::tlsf_block *>(payload(b) + size_of(b));
+  }
+  static std::size_t round_up(std::size_t n) noexcept { return (n + unit - 1) / unit * unit; }
+
+  static mapping map_insert(std::size_t size) noexcept;
+  static optional<mapping> map_search(std::size_t size) noexcept;
+  void insert_free(detail::tlsf_block *b) noexcept;
+  void remove_free(detail::tlsf_block *b) noexcept;
+  detail::tlsf_block *find_free(std::size_t size) noexcept;
+  detail::tlsf_block *merge_free(detail::tlsf_block *b) noexcept;
+  void split_tail(detail::tlsf_block *b, std::size_t size) noexcept;
+  result<mem_block> allocate_once(std::size_t size, std::size_t alignment) noexcept;
+  result<void> grow(std::size_t size, std::size_t alignment) noexcept;
+  void add_region(std::byte *start, std::size_t bytes, bool owned) noexcept;
+  void take(tlsf_allocator_context &other) noexcept;
+
+  optional<allocator_ref> upstream_;
+  std::size_t grow_size_ = 0;
+  std::uint64_t fl_bitmap_ = 0;
+  array<std::uint32_t, fl_count> sl_bitmap_{};
+  array<array<detail::tlsf_block *, sl_count>, fl_count> heads_{};
+  detail::tlsf_pool *pools_ = nullptr;
+  std::size_t free_bytes_ = 0;
+};
+
+template <> struct allocator_traits<tlsf_allocator_tag> {
+  using context_type = tlsf_allocator_context;
+
+  [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+                                                  std::size_t alignment) noexcept {
+    return ctx->allocate(bytes, alignment);
+  }
+
+  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+    ctx->deallocate(ptr, bytes);
+  }
+
+  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                                           std::size_t new_size) noexcept {
+    return ctx->expand_in_place(ptr, old_size, new_size);
+  }
+
+  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                                    std::size_t new_size, std::size_t alignment) noexcept {
+    return ctx->reallocate(ptr, old_size, new_size, alignment);
+  }
+};
+
+using tlsf_allocator = allocator<tlsf_allocator_tag>;
+
+#if RELOCO_SHARED_PROVIDE_DEFINITIONS
+#include "tlsf_allocator.ipp"
+#endif
+
+} // namespace reloco
+
+RELOCO_END_UNSAFE_CODE
+
+RELOCO_END_UNSAFE_BUFFER_USAGE

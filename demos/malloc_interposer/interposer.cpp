@@ -153,7 +153,7 @@ template <> struct allocator_traits<mmap_allocator_tag> {
     const std::size_t rounded = round_up_to_page(bytes);
     void *ptr = ::mmap(nullptr, rounded, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (ptr == MAP_FAILED)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     return mem_block{ptr, rounded};
   }
 
