@@ -40,7 +40,7 @@ TEST(UtfTest, EncodeAndDecodeSingleCodePoints) {
   EXPECT_EQ(2u, d.length);
   EXPECT_EQ(U'\U0001F600', d.code_point);
   const auto e = reloco::decode_utf8(kUtf8, 1);
-  EXPECT_EQ(U'é', e.code_point);
+  EXPECT_EQ(U'\u00e9', e.code_point);
   EXPECT_EQ(2u, e.length);
 }
 
@@ -92,7 +92,7 @@ TEST(UtfTest, Utf16CharsIteratesCodePoints) {
   std::vector<char32_t> cps;
   for (const char32_t cp : reloco::utf16_chars(utf16_ref()))
     cps.push_back(cp);
-  EXPECT_EQ((std::vector<char32_t>{U'a', U'é', U'€', U'\U0001F600'}), cps);
+  EXPECT_EQ((std::vector<char32_t>{U'a', U'\u00e9', U'\u20ac', U'\U0001F600'}), cps);
 }
 
 TEST(UtfTest, AcceptsUint16AndSixteenBitWcharUnits) {
