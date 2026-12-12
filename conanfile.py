@@ -10,7 +10,7 @@ from conan.tools.files import copy
 
 class JplczRelocoConan(ConanFile):
     name = "jplcz_reloco"
-    version = "0.7.0"
+    version = "0.8.0"
     package_type = "header-library"
     license = "BSD-2-Clause"
     url = "https://github.com/jplcz/reloco"
