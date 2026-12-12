@@ -585,6 +585,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_ring_buffer.cpp
         tests/test_atomic_ring_buffer.cpp
         tests/test_mpmc_queue.cpp
+        tests/test_btree.cpp
+        tests/test_codecs.cpp
         tests/test_digraph.cpp
         tests/test_uninit.cpp
         tests/test_seqlock.cpp
@@ -607,6 +609,27 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     target_link_libraries(jplcz_reloco_tests PRIVATE jplcz_reloco GTest::gtest_main)
     jplcz_reloco_enable_warnings(jplcz_reloco_tests)
     gtest_discover_tests(jplcz_reloco_tests)
+
+    # inflate.hpp/lz4.hpp against the reference libraries, when installed: its own optional
+    # target, like the Boost adapter tests, so hosts without zlib/liblz4 still build everything else.
+    find_package(ZLIB QUIET)
+    find_path(JPLCZ_RELOCO_LZ4_INCLUDE_DIR NAMES lz4frame.h)
+    find_library(JPLCZ_RELOCO_LZ4_LIBRARY NAMES lz4)
+    if(ZLIB_FOUND OR (JPLCZ_RELOCO_LZ4_INCLUDE_DIR AND JPLCZ_RELOCO_LZ4_LIBRARY))
+        add_executable(jplcz_reloco_codec_interop_tests tests/test_codec_interop.cpp)
+        target_link_libraries(jplcz_reloco_codec_interop_tests PRIVATE jplcz_reloco GTest::gtest_main)
+        if(ZLIB_FOUND)
+            target_link_libraries(jplcz_reloco_codec_interop_tests PRIVATE ZLIB::ZLIB)
+            target_compile_definitions(jplcz_reloco_codec_interop_tests PRIVATE RELOCO_TEST_HAVE_ZLIB=1)
+        endif()
+        if(JPLCZ_RELOCO_LZ4_INCLUDE_DIR AND JPLCZ_RELOCO_LZ4_LIBRARY)
+            target_include_directories(jplcz_reloco_codec_interop_tests SYSTEM PRIVATE ${JPLCZ_RELOCO_LZ4_INCLUDE_DIR})
+            target_link_libraries(jplcz_reloco_codec_interop_tests PRIVATE ${JPLCZ_RELOCO_LZ4_LIBRARY})
+            target_compile_definitions(jplcz_reloco_codec_interop_tests PRIVATE RELOCO_TEST_HAVE_LZ4=1)
+        endif()
+        jplcz_reloco_enable_warnings(jplcz_reloco_codec_interop_tests)
+        gtest_discover_tests(jplcz_reloco_codec_interop_tests)
+    endif()
 
     # checked_value/value_ref exercise Clang's -Wconsumed typestate tracking;
     # keep them as their own targets so a probed -Wconsumed flag only ever

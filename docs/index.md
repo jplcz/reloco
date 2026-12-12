@@ -39,7 +39,8 @@ reported. Then pick the container or primitive you need.
 - [Deque containers](deque-containers.md)
 - [Ring buffers](ring-buffer.md) and [lock-free SPSC ring buffers](atomic-ring-buffer.md)
 - [Lock-free MPMC queue](mpmc-queue.md)
-- [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md),
+- [Compression and checksums](compression.md): inflate (zlib, gzip), LZ4, Adler-32, base64, hex
+- [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md), [B-tree containers](btree.md),
   [flat hash containers](flat-hash-containers.md)
 - [Linked containers](linked-containers.md)
 - [Span slice operations](span-slice-ops.md), [string operations](string-ops.md),

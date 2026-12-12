@@ -72,8 +72,10 @@ Start with the guide that matches what you are building:
 | [Ring buffers](docs/ring-buffer.md) | `ring_buffer`'s byte/POD-oriented streaming engine, zero-copy scatter-gather I/O, and the `try_consume_frame`/`try_write_frame_evicting` framing protocol |
 | [Lock-free SPSC ring buffers](docs/atomic-ring-buffer.md) | `spsc_ring_buffer`'s cache-line-split, allocation-free, single-producer/single-consumer queue and its demand-driven cache-refresh strategy |
 | [Lock-free MPMC queue](docs/mpmc-queue.md) | `inline_mpmc_queue`/`outline_mpmc_queue`/`heap_mpmc_queue`: a bounded, multi-producer/multi-consumer FIFO that never waits for another thread, so it is safe from interrupt handlers |
+| [Compression and checksums](docs/compression.md) | `inflate`/`zlib_decompress`/`gzip_decompress`, LZ4 blocks and frames, Adler-32, XXH32, base64 and hex: caller buffers, caller-provided workspaces, no allocation |
 | [Balanced containers](docs/balanced-containers.md) | `set`/`map`: red-black, `O(log n)` worst-case ordered containers (`detail::rbtree_base`), and when to pick them over `tree_*`/`flat_*` |
 | [Tree containers](docs/tree-containers.md) | `tree_set`/`tree_map`'s node layout (`detail::node_base.hpp`), the unbalanced BST engine (`detail::tree_base.hpp`), and how they compare to `flat_set`/`flat_map` |
+| [B-tree containers](docs/btree.md) | `btree_map`/`btree_set`: many elements per node, always balanced, few allocations, fast range scans; same API as `tree_map`/`tree_set` |
 | [Flat hash containers](docs/flat-hash-containers.md) | `flat_hash_set`/`flat_hash_map`'s open-addressing engine (`detail::flat_hash_base.hpp`), backward-shift deletion, and how they compare to `tree_set`/`tree_map`/`flat_set`/`flat_map` |
 | [Extending reloco](docs/extending.md) | The tag + `*_traits<Tag>` + `context_type` provider pattern used by `allocator_ref` and future pluggable backends |
 | [Allocator capacity absorption](docs/allocator-capacity-absorption.md) | Binding `mem_block::size` to your allocator's real granularity: rationale, the `old_size`/`bytes` round-trip contract, arena/slab vs. system-allocator use, and the sanitizer caveat |

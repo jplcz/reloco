@@ -1,0 +1,208 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// inflate.hpp and lz4.hpp against the reference libraries, in both directions where reloco can compress. Built only
+// when CMake finds zlib (RELOCO_TEST_HAVE_ZLIB) and/or liblz4 (RELOCO_TEST_HAVE_LZ4).
+
+#include <gtest/gtest.h>
+#include <reloco/inflate.hpp>
+#include <reloco/lz4.hpp>
+
+#include <cstdint>
+#include <cstring>
+#include <random>
+#include <vector>
+
+#if defined(RELOCO_TEST_HAVE_ZLIB)
+#include <zlib.h>
+#endif
+#if defined(RELOCO_TEST_HAVE_LZ4)
+#include <lz4.h>
+#include <lz4frame.h>
+#endif
+
+namespace {
+
+using buffer = std::vector<unsigned char>;
+
+// Unsafe-buffer region: the reference libraries take raw pointers.
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
+reloco::span<const std::byte> in_span(const buffer &b, std::size_t n) {
+  return {reinterpret_cast<const std::byte *>(b.data()), n};
+}
+reloco::span<std::byte> out_span(buffer &b) { return {reinterpret_cast<std::byte *>(b.data()), b.size()}; }
+
+bool same(const buffer &a, const buffer &b, std::size_t n) { return n == 0 || std::memcmp(a.data(), b.data(), n) == 0; }
+
+/** @brief Test inputs from random to highly redundant. */
+buffer sample(std::mt19937 &rng, int t, std::size_t n) {
+  buffer d(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    switch (t % 4) {
+    case 0:
+      d[i] = static_cast<unsigned char>(rng());
+      break;
+    case 1:
+      d[i] = static_cast<unsigned char>("abcdefgh"[rng() % (1U + static_cast<unsigned>(t) % 8U)]);
+      break;
+    case 2:
+      d[i] = static_cast<unsigned char>(i / 300);
+      break;
+    default:
+      d[i] = rng() % 10 == 0 ? static_cast<unsigned char>(rng()) : static_cast<unsigned char>('x');
+      break;
+    }
+  }
+  return d;
+}
+
+class CodecInteropTest : public ::testing::Test {};
+
+#if defined(RELOCO_TEST_HAVE_ZLIB)
+buffer deflate_with(const buffer &in, int level, int window_bits, int strategy) {
+  z_stream z{};
+  EXPECT_EQ(deflateInit2(&z, level, Z_DEFLATED, window_bits, 8, strategy), Z_OK);
+  buffer out(deflateBound(&z, static_cast<uLong>(in.size())) + 64);
+  z.next_in = const_cast<unsigned char *>(in.data());
+  z.avail_in = static_cast<uInt>(in.size());
+  z.next_out = out.data();
+  z.avail_out = static_cast<uInt>(out.size());
+  EXPECT_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
+  out.resize(z.total_out);
+  deflateEnd(&z);
+  return out;
+}
+
+TEST_F(CodecInteropTest, InflateReadsEverythingZlibWrites) {
+  static reloco::inflate_workspace work;
+  std::mt19937 rng(1);
+  for (int t = 0; t < 60; ++t) {
+    const std::size_t n = t % 7 == 0 ? rng() % 200000 : rng() % 5000;
+    const buffer data = sample(rng, t, n);
+    for (int level : {0, 1, 6, 9}) {
+      for (int strategy : {Z_DEFAULT_STRATEGY, Z_FIXED, Z_HUFFMAN_ONLY, Z_RLE, Z_FILTERED}) {
+        for (int window_bits : {-15, -9, 15, 31}) {
+          const buffer packed = deflate_with(data, level, window_bits, strategy);
+          buffer out(n);
+          auto r = window_bits < 0    ? reloco::inflate(in_span(packed, packed.size()), out_span(out), work)
+                   : window_bits < 16 ? reloco::zlib_decompress(in_span(packed, packed.size()), out_span(out), work)
+                                      : reloco::gzip_decompress(in_span(packed, packed.size()), out_span(out), work);
+          ASSERT_TRUE(r) << "t=" << t << " level=" << level << " strategy=" << strategy << " wbits=" << window_bits;
+          ASSERT_EQ(r.value().produced, n);
+          ASSERT_EQ(r.value().consumed, packed.size());
+          ASSERT_TRUE(same(out, data, n));
+        }
+      }
+    }
+  }
+}
+
+TEST_F(CodecInteropTest, InflateRejectsCorruptStreamsSafely) {
+  static reloco::inflate_workspace work;
+  std::mt19937 rng(7);
+  const buffer data = sample(rng, 1, 100000);
+  buffer packed(compressBound(static_cast<uLong>(data.size())));
+  uLongf packed_size = static_cast<uLongf>(packed.size());
+  ASSERT_EQ(compress2(packed.data(), &packed_size, data.data(), static_cast<uLong>(data.size()), 9), Z_OK);
+  buffer out(data.size());
+  for (int t = 0; t < 5000; ++t) {
+    buffer bad(packed.begin(), packed.begin() + static_cast<std::ptrdiff_t>(packed_size));
+    bad[rng() % bad.size()] ^= static_cast<unsigned char>(1U << (rng() % 8));
+    // Same verdict and output as zlib itself, and never a read or write out of bounds. (Both accept the odd stream:
+    // flips in the padding after the last block, and Adler-32 collisions, common with a two-letter alphabet.)
+    auto r = reloco::zlib_decompress(in_span(bad, bad.size()), out_span(out), work);
+    buffer expected(data.size());
+    uLongf expected_size = static_cast<uLongf>(expected.size());
+    const bool zlib_ok =
+        uncompress(expected.data(), &expected_size, bad.data(), static_cast<uLong>(bad.size())) == Z_OK;
+    ASSERT_EQ(r.has_value(), zlib_ok) << "flip in iteration " << t;
+    if (r) {
+      ASSERT_EQ(r.value().produced, expected_size);
+      ASSERT_TRUE(same(out, expected, expected_size));
+    }
+  }
+}
+#endif
+
+#if defined(RELOCO_TEST_HAVE_LZ4)
+TEST_F(CodecInteropTest, Lz4BlocksBothWays) {
+  static reloco::lz4_compress_state state;
+  std::mt19937 rng(3);
+  for (int t = 0; t < 200; ++t) {
+    const std::size_t n = t < 20 ? static_cast<std::size_t>(t) : t % 9 == 0 ? rng() % 1000000 : rng() % 70000;
+    const buffer data = sample(rng, t, n);
+
+    buffer ref(static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(n))) + 1);
+    const int ref_size =
+        LZ4_compress_default(reinterpret_cast<const char *>(data.data()), reinterpret_cast<char *>(ref.data()),
+                             static_cast<int>(n), static_cast<int>(ref.size()));
+    buffer out(n);
+    auto ours = reloco::lz4_decompress_block(in_span(ref, static_cast<std::size_t>(ref_size)), out_span(out));
+    ASSERT_TRUE(ours) << t;
+    ASSERT_EQ(ours.value(), n);
+    ASSERT_TRUE(same(out, data, n));
+
+    buffer packed(reloco::lz4_compress_bound(n));
+    auto written = reloco::lz4_compress_block(in_span(data, n), out_span(packed), state);
+    ASSERT_TRUE(written);
+    buffer back(n + 1);
+    const int back_size =
+        LZ4_decompress_safe(reinterpret_cast<const char *>(packed.data()), reinterpret_cast<char *>(back.data()),
+                            static_cast<int>(written.value()), static_cast<int>(n));
+    ASSERT_EQ(back_size, static_cast<int>(n)) << t;
+    ASSERT_TRUE(same(back, data, n));
+  }
+}
+
+TEST_F(CodecInteropTest, Lz4FramesBothWays) {
+  static reloco::lz4_compress_state state;
+  std::mt19937 rng(4);
+  for (int t = 0; t < 120; ++t) {
+    const std::size_t n = t % 9 == 0 ? rng() % 3000000 : rng() % 70000;
+    const buffer data = sample(rng, t, n);
+
+    LZ4F_preferences_t prefs{};
+    prefs.frameInfo.blockMode = (t & 1) != 0 ? LZ4F_blockLinked : LZ4F_blockIndependent;
+    prefs.frameInfo.contentChecksumFlag = (t & 2) != 0 ? LZ4F_contentChecksumEnabled : LZ4F_noContentChecksum;
+    prefs.frameInfo.blockChecksumFlag = (t & 4) != 0 ? LZ4F_blockChecksumEnabled : LZ4F_noBlockChecksum;
+    prefs.frameInfo.contentSize = (t & 8) != 0 ? n : 0;
+    prefs.frameInfo.blockSizeID = static_cast<LZ4F_blockSizeID_t>(4 + (t / 16) % 4);
+    prefs.compressionLevel = (t % 3) * 4;
+    buffer ref(LZ4F_compressFrameBound(n, &prefs));
+    const std::size_t ref_size = LZ4F_compressFrame(ref.data(), ref.size(), data.data(), n, &prefs);
+    ASSERT_FALSE(LZ4F_isError(ref_size));
+    buffer out(n);
+    auto ours = reloco::lz4_decompress_frame(in_span(ref, ref_size), out_span(out));
+    ASSERT_TRUE(ours) << t;
+    ASSERT_EQ(ours.value().produced, n);
+    ASSERT_EQ(ours.value().consumed, ref_size);
+    ASSERT_TRUE(same(out, data, n));
+
+    reloco::lz4_frame_options options;
+    options.block_size = static_cast<reloco::lz4_block_size>(4 + t % 4);
+    options.block_checksum = (t & 1) != 0;
+    options.content_checksum = (t & 2) != 0;
+    options.content_size = (t & 4) != 0;
+    buffer frame(reloco::lz4_compress_frame_bound(n, options));
+    auto written = reloco::lz4_compress_frame(in_span(data, n), out_span(frame), state, options);
+    ASSERT_TRUE(written);
+    LZ4F_dctx *dctx = nullptr;
+    ASSERT_FALSE(LZ4F_isError(LZ4F_createDecompressionContext(&dctx, LZ4F_VERSION)));
+    buffer back(n + 16);
+    std::size_t back_size = back.size();
+    std::size_t consumed = written.value();
+    const std::size_t status = LZ4F_decompress(dctx, back.data(), &back_size, frame.data(), &consumed, nullptr);
+    LZ4F_freeDecompressionContext(dctx);
+    ASSERT_EQ(status, 0U) << t;
+    ASSERT_EQ(back_size, n);
+    ASSERT_EQ(consumed, written.value());
+    ASSERT_TRUE(same(back, data, n));
+  }
+}
+#endif
+
+RELOCO_END_UNSAFE_BUFFER_USAGE
+
+} // namespace

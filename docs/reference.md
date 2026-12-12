@@ -1174,6 +1174,29 @@ both are safe from interrupt handlers. Also `capacity()`, `size_approx()`,
 See [Lock-free MPMC queue](mpmc-queue.md) for the algorithm and its
 progress guarantees.
 
+## `btree_map<Key, Mapped, Compare, B>` / `btree_set<T, Compare, B>`
+
+`include/reloco/btree_map.hpp`, `include/reloco/btree_set.hpp`
+
+Ordered containers backed by a B-tree: up to `2B - 1` elements per node,
+always balanced, few allocations, fast range scans. They have the same API
+as `tree_map`/`tree_set`, except:
+
+- elements need a `noexcept` move constructor;
+- any insertion or removal invalidates iterators and references;
+- `append` is the fallible `try_append`.
+
+A failed `try_insert` changes nothing, and removal never allocates. Nothing
+recurses.
+
+```cpp
+auto set = reloco::btree_set<std::uint32_t>::try_create();
+std::ignore = set->try_insert(7);
+for (auto v : set->range(reloco::range_from<std::uint32_t>{5})) { /* ... */ }
+```
+
+See [B-tree containers](btree.md).
+
 ## `boxed_slice<T>`
 
 `include/reloco/boxed_slice.hpp`
@@ -4071,6 +4094,19 @@ reloco::tlsf_allocator heap{reloco::tlsf_allocator_context()};
 reloco::vector<int> v(heap.ref());
 ```
 
+## `adler32`
+
+`include/reloco/adler32.hpp`
+
+Adler-32 (RFC 1950), the checksum that ends zlib streams. Same interface as
+the `crc` presets: `update(span)`, `update_byte`, `value()`, `reset()`,
+`resume(value)` (continue zlib's `adler32(prev, ...)`) and one-shot
+`compute(span)`; all `constexpr`.
+
+```cpp
+std::uint32_t sum = reloco::adler32::compute(bytes);
+```
+
 ## `siphash.hpp` / `xxhash.hpp`
 
 `include/reloco/siphash.hpp`, `include/reloco/xxhash.hpp`
@@ -4080,7 +4116,8 @@ Two more hashers for `hash.hpp`'s interface. `siphash13_hasher` (what Rust's
 key picked randomly at startup, an attacker cannot craft colliding keys, so
 use them for tables fed untrusted input. Without a key they offer no
 protection. `xxh64_hasher`/`xxh64(bytes, seed)` produce the reference XXH64
-value and are fast on long inputs, but are not keyed. `hash_with(hasher,
+value and are fast on long inputs, but are not keyed. `xxh32_hasher`/`xxh32(bytes,
+seed)` are the 32-bit variant, the checksum of LZ4 frames. `hash_with(hasher,
 value)` hashes with a configured hasher. Hash containers default-construct
 their functor, so pass a key through a small functor:
 
@@ -4106,6 +4143,62 @@ or a 16-bit `wchar_t` (Windows). `utf_errors::strict` (default) fails on
 malformed input with `error::invalid_argument`; `utf_errors::replace`
 substitutes U+FFFD, for unpaired surrogates in Windows file names or
 on-disk UTF-16.
+
+## `base64.hpp` / `hex.hpp`
+
+`include/reloco/base64.hpp`, `include/reloco/hex.hpp`
+
+Text encodings of binary data, into caller buffers:
+
+- **base64:** `base64_encode(bytes, chars, variant)` and
+  `base64_decode(string_view, bytes, variant)`. The variants are
+  `standard`, `standard_unpadded`, `url` and `url_unpadded`. Size buffers
+  with `base64_encoded_size` / `base64_decoded_max_size`.
+- **hex:** `hex_encode(bytes, chars, hex_case)` and
+  `hex_decode(string_view, bytes)`.
+
+Decoding is strict: whitespace, bad padding, non-canonical trailing bits
+and odd hex lengths are `error::invalid_argument`. A too-small output is
+`error::capacity_exceeded`, and nothing is written.
+
+```cpp
+reloco::array<char, reloco::base64_encoded_size(16)> text{};
+auto n = reloco::base64_encode(key.as_bytes(), text.as_span());
+```
+
+## `inflate.hpp`
+
+`include/reloco/inflate.hpp`
+
+DEFLATE decompression with zlib and gzip framing:
+
+- `inflate(in, out, work)`, `zlib_decompress(in, out, work)` and
+  `gzip_decompress(in, out, work)` return `inflate_result{consumed,
+  produced}`.
+- `gzip_uncompressed_size(in)` reads a file's declared size.
+- `work` is an `inflate_workspace` (about 3.3 KiB) the caller provides, so
+  the tables stay off the stack.
+- The whole output must fit in `out`.
+- Corrupt data and checksum mismatches are `error::bad_message`; a
+  too-small output is `error::capacity_exceeded`.
+
+See [Compression and checksums](compression.md).
+
+## `lz4.hpp`
+
+`include/reloco/lz4.hpp`
+
+LZ4 compression and decompression:
+
+- **Blocks:** `lz4_compress_block(in, out, state)` and
+  `lz4_decompress_block(in, out)`; size buffers with `lz4_compress_bound`.
+- **Frames:** `lz4_compress_frame(in, out, state, options)` and
+  `lz4_decompress_frame(in, out)`; size buffers with
+  `lz4_compress_frame_bound`.
+- `state` is a caller-provided `lz4_compress_state` (16 KiB).
+- Frames carry XXH32 checksums and the content size.
+
+See [Compression and checksums](compression.md).
 
 ## `bit_reader<Order>` / `bit_writer<Order>`
 

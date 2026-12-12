@@ -1,0 +1,89 @@
+# Compression and checksums
+
+| Header | What |
+|---|---|
+| `inflate.hpp` | DEFLATE decompression (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) containers |
+| `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame format |
+| `adler32.hpp` | Adler-32, the zlib checksum |
+| `xxhash.hpp` | `xxh32`, the LZ4 frame checksum (and `xxh64`) |
+| `crc.hpp` | `crc32` (gzip) and other CRC presets |
+| `base64.hpp`, `hex.hpp` | Text encodings of binary data |
+
+All of them work between buffers the caller provides and never allocate.
+Large working memory is a parameter, so it never lands on the stack.
+
+## Inflate
+
+```cpp
+static reloco::inflate_workspace work; // about 3.3 KiB: static, a member, or allocated
+
+auto size = reloco::gzip_uncompressed_size(image); // what a single-member gzip declares
+// ... get an output buffer of *size bytes ...
+auto r = reloco::gzip_decompress(image, buffer, work);
+if (!r)
+  return r.error();
+use(buffer.first(r->produced));
+```
+
+- `inflate(in, out, work)` takes a raw DEFLATE stream.
+- `zlib_decompress` checks the Adler-32. A preset dictionary is
+  `error::unsupported_operation`.
+- `gzip_decompress` decodes one member and checks the header CRC (when
+  present), the CRC-32 and the length. Call it again on
+  `in.subspan(r->consumed)` for concatenated members.
+- The result's `consumed` counts the input bytes that belonged to the
+  stream; `produced` counts the bytes written.
+- Errors: corrupt or truncated input and checksum mismatches are
+  `error::bad_message`; a too-small output is `error::capacity_exceeded`.
+
+The whole output must fit in `out`. Back-references are copied straight
+from it, which is what lets the decoder work without a 32 KiB window of its
+own. The Huffman tables live in the workspace. The decoder itself uses
+about 0.5 KiB of stack at its deepest. Codes up to 9 bits, which covers
+nearly every symbol in practice, decode with one table lookup. It runs at
+roughly 230 MB/s on x86-64 at `-O2`.
+
+The tests check it against zlib at every level and strategy, with raw,
+zlib and gzip framing, and on corrupted streams (the same verdict and
+output as zlib).
+
+## LZ4
+
+```cpp
+static reloco::lz4_compress_state state; // 16 KiB hash table
+
+reloco::vector<std::byte> packed; // sized with lz4_compress_frame_bound(data.size())
+auto n = reloco::lz4_compress_frame(data, packed_span, state);
+auto back = reloco::lz4_decompress_frame(packed_span.first(*n), restored);
+```
+
+- **Blocks.** `lz4_decompress_block` checks every bound, so untrusted input
+  is safe. `lz4_compress_block` is the greedy "fast" compressor, compatible
+  with any LZ4 decoder and as compact as `LZ4_compress_default`. Size the
+  output with `lz4_compress_bound`.
+- **Frames.** `lz4_decompress_frame` reads one frame:
+  - linked or independent blocks;
+  - block and content checksums (XXH32);
+  - the content size;
+  - all four block sizes.
+
+  A skippable frame is consumed, with nothing produced. Dictionaries and
+  the legacy format are `error::unsupported_operation`.
+  `lz4_compress_frame` writes independent blocks. By default it includes a
+  content checksum and the content size (`lz4_frame_options`), and it
+  stores a block uncompressed when compressing would not make it smaller.
+
+Decoding runs at roughly 2 GB/s, and compressing at roughly 340 MB/s. The
+tests compare blocks and frames with liblz4 in both directions.
+
+## Interop tests
+
+`tests/test_codecs.cpp` uses published vectors and streams made with zlib
+and liblz4. When CMake finds the libraries, the
+`jplcz_reloco_codec_interop_tests` target compares against them live.
+
+## Shared builds
+
+The codec bodies are `RELOCO_API` functions in `base64.ipp`,
+`inflate.ipp` and `lz4.ipp`. Header-only builds inline them. A
+`RELOCO_SHARED` build emits them once, through `reloco_compile.hpp`.

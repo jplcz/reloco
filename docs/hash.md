@@ -42,6 +42,7 @@ template <> struct reloco::hash_traits<point> {
 | `fnv1a_hasher` | FNV-1a (Fowler-Noll-Vo): tiny, constexpr, good for short keys |
 | `mix_hasher` | Fast 64-bit multiply and xor-shift mixer; the default |
 | `xxh64_hasher` (`xxhash.hpp`) | XXH64, bit-identical to the reference xxHash; fast on long inputs |
+| `xxh32_hasher` (`xxhash.hpp`) | XXH32, bit-identical to the reference; the LZ4 frame checksum, faster on 32-bit CPUs |
 | `siphash13_hasher`, `siphash24_hasher` (`siphash.hpp`) | Keyed SipHash: resists crafted collisions when the key is secret |
 
 The first three give the same result on every run and machine, which makes tests simple. The flip side: they do
