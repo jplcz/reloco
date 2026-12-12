@@ -265,7 +265,8 @@ RELOCO_API std::error_condition error_category_impl::default_error_condition(int
   case error::identifier_removed:
     return std::make_error_condition(std::errc::identifier_removed);
   case error::no_message:
-    return std::make_error_condition(std::errc::no_message_available);
+    // std::errc::no_message_available (ENODATA, an XSI STREAMS code) is deprecated in libc++; use the errno value.
+    return std::error_condition(ENODATA, std::generic_category());
   case error::connection_refused:
     return std::make_error_condition(std::errc::connection_refused);
   case error::connection_reset:

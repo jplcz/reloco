@@ -88,8 +88,9 @@ enum class crc_mode {
 namespace detail {
 
 template <typename T, unsigned Width> constexpr T crc_mask() noexcept {
-  return Width == static_cast<unsigned>(std::numeric_limits<T>::digits) ? static_cast<T>(~T{0})
-                                                                        : static_cast<T>((T{1} << (Width % 64)) - 1);
+  return Width == static_cast<unsigned>(std::numeric_limits<T>::digits)
+             ? static_cast<T>(~T{0})
+             : static_cast<T>((T{1} << (Width % static_cast<unsigned>(std::numeric_limits<T>::digits))) - 1);
 }
 
 template <typename T, unsigned Width> constexpr T crc_reflect(T value) noexcept {

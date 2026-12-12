@@ -134,12 +134,41 @@ struct RELOCO_EXPORT trivial_operator_set {
   RELOCO_API static void move_range_up(const type_metadata &type, void *to, const void *from, std::size_t count);
 };
 
+#if defined(_WIN32) && defined(RELOCO_SHARED) && !defined(RELOCO_SHARED_BUILD)
+/**
+ * @brief Module-local forwarders to `trivial_operator_set`, used by the `constexpr` operation tables.
+ *
+ * On Windows the address of a `dllimport` function is not a constant expression, so a consumer of a `RELOCO_SHARED`
+ * DLL cannot put `&trivial_operator_set::clone_range` in a `constexpr vector_operations`. The address of an inline
+ * forwarder is constant; the body still runs in the DLL.
+ */
+struct trivial_operator_ref {
+  static result<void> clone_range(const type_metadata &type, const void *src, void *dest, std::size_t size,
+                                  allocator_ref alloc) noexcept {
+    return trivial_operator_set::clone_range(type, src, dest, size, alloc);
+  }
+  static result<void> copy_construct_range(const type_metadata &type, allocator_ref alloc, void *data, std::size_t from,
+                                           std::size_t to, const void *value_ptr) noexcept {
+    return trivial_operator_set::copy_construct_range(type, alloc, data, from, to, value_ptr);
+  }
+  static void move_range(const type_metadata &type, void *to, const void *from, std::size_t count) {
+    trivial_operator_set::move_range(type, to, from, count);
+  }
+  static void move_range_up(const type_metadata &type, void *to, const void *from, std::size_t count) {
+    trivial_operator_set::move_range_up(type, to, from, count);
+  }
+};
+#else
+/// @brief `trivial_operator_set` itself wherever its member addresses are constant expressions.
+using trivial_operator_ref = trivial_operator_set;
+#endif
+
 inline constexpr vector_operations operations_for_trivial = {
     nullptr,
-    &trivial_operator_set::clone_range,
-    &trivial_operator_set::copy_construct_range,
-    &trivial_operator_set::move_range,
-    &trivial_operator_set::move_range_up,
+    &trivial_operator_ref::clone_range,
+    &trivial_operator_ref::copy_construct_range,
+    &trivial_operator_ref::move_range,
+    &trivial_operator_ref::move_range_up,
 };
 
 /**
@@ -184,7 +213,7 @@ template <typename T, typename = void> struct destroy_range_resolver {
 template <typename T, typename = void> struct clone_range_resolver {
   static constexpr auto get() noexcept {
     if constexpr (std::is_trivially_copyable_v<T>) {
-      return &trivial_operator_set::clone_range;
+      return &trivial_operator_ref::clone_range;
     } else if constexpr (is_try_cloneable_v<T>) {
       return [](const type_metadata &type, const void *src, void *dest, std::size_t size,
                 allocator_ref alloc) noexcept -> result<void> {
@@ -212,7 +241,7 @@ template <typename T, typename = void> struct clone_range_resolver {
         return {};
       };
     } else {
-      return static_cast<decltype(&trivial_operator_set::clone_range)>(nullptr);
+      return static_cast<decltype(&trivial_operator_ref::clone_range)>(nullptr);
     }
   }
 };
@@ -220,7 +249,7 @@ template <typename T, typename = void> struct clone_range_resolver {
 template <typename T> struct copy_construct_range_resolver {
   static constexpr auto get() noexcept {
     if constexpr (std::is_trivially_copyable_v<T> && std::is_trivially_default_constructible_v<T>) {
-      return &trivial_operator_set::copy_construct_range;
+      return &trivial_operator_ref::copy_construct_range;
     } else {
       return [](const type_metadata &type, allocator_ref alloc, void *data, std::size_t from, std::size_t to,
                 const void *value_ptr) noexcept -> result<void> {
@@ -259,10 +288,10 @@ template <typename T> struct copy_construct_range_resolver {
 template <typename T> struct move_range_resolver {
   static constexpr auto get() noexcept {
     if constexpr (is_trivially_relocatable_v<T>) {
-      return &trivial_operator_set::move_range;
+      return &trivial_operator_ref::move_range;
     } else if constexpr (!std::is_move_constructible_v<T>) {
       // Pinned types cannot be relocated; callers report unsupported_operation.
-      return static_cast<decltype(&trivial_operator_set::move_range)>(nullptr);
+      return static_cast<decltype(&trivial_operator_ref::move_range)>(nullptr);
     } else {
       return [](const type_metadata &type, void *to, const void *from, std::size_t count) noexcept {
         constexpr const type_operations *ops = get_type_operations_for<T>();
@@ -280,10 +309,10 @@ template <typename T> struct move_range_resolver {
 template <typename T> struct move_range_up_resolver {
   static constexpr auto get() noexcept {
     if constexpr (is_trivially_relocatable_v<T>) {
-      return &trivial_operator_set::move_range_up;
+      return &trivial_operator_ref::move_range_up;
     } else if constexpr (!std::is_move_constructible_v<T>) {
       // Pinned types cannot be relocated; callers report unsupported_operation.
-      return static_cast<decltype(&trivial_operator_set::move_range_up)>(nullptr);
+      return static_cast<decltype(&trivial_operator_ref::move_range_up)>(nullptr);
     } else {
       return [](const type_metadata &type, void *to, const void *from, std::size_t count) noexcept {
         constexpr const type_operations *ops = get_type_operations_for<T>();

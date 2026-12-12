@@ -109,8 +109,16 @@ namespace reloco {
  * `RELOCO_EXPORT` use sites, this is a no-op on a backend without an
  * equivalent attribute (e.g. MSVC).
  */
+// Under RELOCO_SHARED the built-in hook is exported from (or imported into) the module, and MSVC needs that on the
+// first declaration: a dllexport only on the out-of-line definition is a redefinition with different linkage (C2375).
+#if defined(RELOCO_SHARED) && !defined(RELOCO_DEFAULT_ALLOCATOR_CUSTOM)
+#define RELOCO_DETAIL_DEFAULT_ALLOCATOR_API RELOCO_API
+#else
+#define RELOCO_DETAIL_DEFAULT_ALLOCATOR_API
+#endif
+
 struct RELOCO_EXPORT reloco_global_alloc {
-  [[nodiscard]] static allocator_ref default_allocator() noexcept;
+  [[nodiscard]] RELOCO_DETAIL_DEFAULT_ALLOCATOR_API static allocator_ref default_allocator() noexcept;
 };
 
 /**
