@@ -626,7 +626,7 @@ public:
   [[nodiscard]] result<span<T>> try_slice(const R &r) const & noexcept {
     auto resolved = resolve_range(r, m_size);
     if (!resolved)
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     return span<T>(pointer_at(resolved.value().start), resolved.value().end - resolved.value().start);
   }
 
@@ -651,11 +651,11 @@ public:
   [[nodiscard]] result<span<T>> try_subspan(std::size_t offset,
                                             std::size_t count = static_cast<std::size_t>(-1)) const & noexcept {
     if (offset > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     const std::size_t rem = m_size - offset;
     const std::size_t actual_count = count == static_cast<std::size_t>(-1) ? rem : count;
     if (actual_count > rem)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return span<T>(pointer_at(offset), actual_count);
   }
 
@@ -695,7 +695,7 @@ public:
   [[nodiscard]] result<std::pair<span<T>, span<T>>>
   try_split_at(std::size_t mid) const & noexcept RELOCO_LIFETIMEBOUND {
     if (mid > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::pair<span<T>, span<T>>(span<T>(m_ptr, mid), span<T>(pointer_at(mid), m_size - mid));
   }
 
@@ -781,11 +781,11 @@ public:
     if (m_size < 2)
       return {};
     if (m_size > static_cast<std::size_t>(-1) / sizeof(entry_t))
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     const std::size_t bytes = m_size * sizeof(entry_t);
     auto block = alloc.allocate(bytes, alignof(entry_t));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *entries = static_cast<entry_t *>(block.value().ptr);
     for (std::size_t i = 0; i < m_size; ++i)
       new (&entries[i]) entry_t(key(m_ptr[i]), i);
@@ -887,7 +887,7 @@ public:
    */
   [[nodiscard]] result<T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return m_ptr;
   }
 
@@ -931,7 +931,7 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     if (idx >= m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(m_ptr[idx]);
   }
 
@@ -958,13 +958,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(*m_ptr);
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(m_ptr[m_size - 1]);
   }
 
@@ -1004,13 +1004,13 @@ public:
 
   [[nodiscard]] result<span<T>> try_first(std::size_t count) const & noexcept {
     if (count > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return span<T>(m_ptr, count);
   }
 
   [[nodiscard]] result<span<T>> try_last(std::size_t count) const & noexcept {
     if (count > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return span<T>(pointer_at(m_size - count), count);
   }
 
@@ -1091,11 +1091,11 @@ public:
     static_assert(std::is_trivially_copyable_v<std::remove_cv_t<U>>, "try_cast_to requires a trivially copyable U");
     static_assert(!std::is_const_v<T> || std::is_const_v<U>, "try_cast_to cannot drop const");
     if (m_size % sizeof(U) != 0) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     // NOLINTNEXTLINE(reloco-banned-construct): alignment check on the address value.
     if (m_size != 0 && reinterpret_cast<std::uintptr_t>(m_ptr) % alignof(U) != 0) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     // NOLINTNEXTLINE(reloco-banned-construct): validated above; U is trivially copyable.
     return span<U>(reinterpret_cast<U *>(m_ptr), m_size / sizeof(U));
@@ -1144,10 +1144,10 @@ public:
     if (!out)
       return out;
     if (auto r = out->try_reserve(m_size); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     for (std::size_t i = 0; i < m_size; ++i) {
       if (auto r = out->try_push_back(fn(m_ptr[i])); !r)
-        return unexpected(r.error());
+        return reloco::unexpected(r.error());
     }
     return out;
   }
@@ -1166,7 +1166,7 @@ public:
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, span<T>>>
   try_split_first() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(*m_ptr), span<T>(pointer_at(1), m_size - 1));
   }
 
@@ -1179,7 +1179,7 @@ public:
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, span<T>>>
   try_split_last() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(m_ptr[m_size - 1]), span<T>(m_ptr, m_size - 1));
   }
 
@@ -1194,7 +1194,7 @@ public:
 
   [[nodiscard]] result<span<T>> try_split_off_first(std::size_t count) & noexcept {
     if (count > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return split_off_first(count);
   }
 
@@ -1207,7 +1207,7 @@ public:
 
   [[nodiscard]] result<span<T>> try_split_off_last(std::size_t count) & noexcept {
     if (count > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return split_off_last(count);
   }
 
@@ -1331,7 +1331,7 @@ public:
       if (pred(m_ptr[i]))
         return std::ref(m_ptr[i]);
     }
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /** @brief `true` if `pred(element)` holds for at least one element. */
@@ -1365,7 +1365,7 @@ public:
   template <typename Less>
   [[nodiscard]] result<std::reference_wrapper<T>> try_max_by(Less less) const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
       if (!less(m_ptr[i], m_ptr[best]))
@@ -1378,7 +1378,7 @@ public:
   template <typename Less>
   [[nodiscard]] result<std::reference_wrapper<T>> try_min_by(Less less) const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
       if (less(m_ptr[i], m_ptr[best]))
@@ -1413,7 +1413,7 @@ public:
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, std::reference_wrapper<T>>>
   try_minmax() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::size_t lo = 0;
     std::size_t hi = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
@@ -1463,7 +1463,7 @@ public:
   [[nodiscard]] result<std::tuple<span<T>, std::reference_wrapper<T>, span<T>>>
   try_select_nth_unstable(std::size_t nth) const & noexcept {
     if (nth >= m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     auto parts = select_nth_unstable(nth);
     return std::tuple<span<T>, std::reference_wrapper<T>, span<T>>(std::get<0>(parts), std::ref(std::get<1>(parts)),
                                                                    std::get<2>(parts));
@@ -1486,7 +1486,7 @@ public:
 
   [[nodiscard]] result<void> try_rotate_left(std::size_t mid) const & noexcept {
     if (mid > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     rotate_left(mid);
     return {};
   }
@@ -1500,7 +1500,7 @@ public:
 
   [[nodiscard]] result<void> try_rotate_right(std::size_t count) const & noexcept {
     if (count > m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     rotate_right(count);
     return {};
   }
@@ -1529,7 +1529,7 @@ public:
 
   [[nodiscard]] result<void> try_swap_at(std::size_t a, std::size_t b) const & noexcept {
     if (a >= m_size || b >= m_size)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     swap_at(a, b);
     return {};
   }
@@ -1556,7 +1556,7 @@ public:
 
   [[nodiscard]] result<void> try_swap_with_span(span<T> other) const & noexcept {
     if (other.size() != m_size || overlaps(other))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     swap_with_span(other);
     return {};
   }
@@ -1571,7 +1571,7 @@ public:
 
   [[nodiscard]] result<void> try_copy_from(const_view src) const & noexcept {
     if (src.size() != m_size || overlaps(src))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     copy_from(src);
     return {};
   }
@@ -1591,7 +1591,7 @@ public:
 
   [[nodiscard]] result<void> try_copy_within(std::size_t offset, std::size_t count, std::size_t dest) const & noexcept {
     if (offset > m_size || count > m_size - offset || dest > m_size - count)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     copy_within(offset, count, dest);
     return {};
   }
@@ -1604,7 +1604,7 @@ public:
   [[nodiscard]] result<void> try_copy_within(const R &src, std::size_t dest) const & noexcept {
     auto resolved = resolve_range(src, m_size);
     if (!resolved)
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     return try_copy_within(resolved->start, resolved->end - resolved->start, dest);
   }
 

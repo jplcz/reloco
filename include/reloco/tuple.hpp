@@ -290,7 +290,7 @@ private:
       static_cast<void>(self);
       static_cast<void>(index);
       static_cast<void>(fn);
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     } else {
       if (index == I) {
         return result<R>(fn(std::get<I>(std::forward<Self>(self))));

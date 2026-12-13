@@ -167,7 +167,7 @@ public:
     if (!owned_) {
       auto cloned = traits_type::try_clone(alloc_, *ptr_);
       if (!cloned)
-        return unexpected(cloned.error());
+        return reloco::unexpected(cloned.error());
       construct_owned(std::move(*cloned));
     }
     return std::ref(*owned_ptr());
@@ -196,7 +196,7 @@ public:
   [[nodiscard]] result<cow> try_clone() const noexcept {
     auto cloned = traits_type::try_clone(alloc_, get());
     if (!cloned)
-      return unexpected(cloned.error());
+      return reloco::unexpected(cloned.error());
     return cow(std::move(*cloned));
   }
 

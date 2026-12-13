@@ -228,13 +228,13 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
     return close();
   }
   if (pos_ >= in_.size()) {
-    return unexpected(error::bad_message); // truncated
+    return reloco::unexpected(error::bad_message); // truncated
   }
   const auto initial = static_cast<unsigned>(in_[pos_]);
   if (initial == 0xFFU) { // break
     if (depth_ == 0 || !indefinite_.get(depth_ - 1) || tagged_ ||
         (objects_.get(depth_ - 1) && (count_[depth_ - 1] & 1U) != 0)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     ++pos_;
     return close();
@@ -246,10 +246,10 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
   const bool indefinite = info == 31;
   if (indefinite) {
     if (major < 2 || major > 5) {
-      return unexpected(error::bad_message); // also a break with major type 7 handled above
+      return reloco::unexpected(error::bad_message); // also a break with major type 7 handled above
     }
   } else if (!detail::cbor_argument(in_, p, info, arg)) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   if (major == 6) {
     e.kind = data_kind::tag;
@@ -266,7 +266,7 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
     break;
   case 1:
     if (arg > static_cast<std::uint64_t>(INT64_MAX)) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     e.kind = data_kind::integer;
     e.value = ~arg; // -1 - arg, two's complement
@@ -276,11 +276,11 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
     e.kind = major == 2 ? data_kind::bytes : data_kind::text;
     if (!indefinite) {
       if (arg > left) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       e.raw = in_.subspan(p, static_cast<std::size_t>(arg));
       if (major == 3 && !detail::cbor_valid_utf8(e.raw)) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       e.value = arg;
       p += static_cast<std::size_t>(arg);
@@ -290,7 +290,7 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
     std::uint64_t total = 0;
     for (;;) {
       if (p >= in_.size()) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       const auto b = static_cast<unsigned>(in_[p]);
       if (b == 0xFFU) {
@@ -299,10 +299,10 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
       std::uint64_t len = 0;
       ++p;
       if ((b >> 5U) != major || !detail::cbor_argument(in_, p, b & 0x1FU, len) || len > in_.size() - p) {
-        return unexpected(error::bad_message); // a chunk of another type, nested indefinite, or truncated
+        return reloco::unexpected(error::bad_message); // a chunk of another type, nested indefinite, or truncated
       }
       if (major == 3 && !detail::cbor_valid_utf8(in_.subspan(p, static_cast<std::size_t>(len)))) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       p += static_cast<std::size_t>(len);
       total += len;
@@ -316,7 +316,7 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
   case 4:
   case 5: {
     if (depth_ >= data_max_depth) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     const bool object = major == 5;
     e.kind = object ? data_kind::begin_object : data_kind::begin_array;
@@ -324,11 +324,11 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
     if (!indefinite) {
       // Every item takes at least one byte, so a count the rest of the input cannot hold is malformed.
       if (arg > left || (object && arg > left / 2)) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       items = object ? arg * 2 : arg;
       if (items > 0xFFFFFFFFU) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       e.sized = true;
       e.value = arg;
@@ -357,7 +357,7 @@ RELOCO_API result<data_event> cbor_reader::next() noexcept {
       break;
     case 24:
       if (arg < 32) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       e.kind = data_kind::simple;
       e.value = arg;
@@ -397,7 +397,7 @@ RELOCO_API result<void> cbor_reader::skip() noexcept {
   const std::size_t target = depth_ - 1;
   while (depth_ > target) {
     if (auto e = next(); !e) {
-      return unexpected(e.error());
+      return reloco::unexpected(e.error());
     }
   }
   return {};
@@ -405,7 +405,7 @@ RELOCO_API result<void> cbor_reader::skip() noexcept {
 
 RELOCO_API result<std::size_t> cbor_reader::decode_string(const data_event &e, span<std::byte> out) noexcept {
   if (e.value > out.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   if (!e.encoded) {
     for (std::size_t i = 0; i < e.raw.size(); ++i) {
@@ -419,7 +419,7 @@ RELOCO_API result<std::size_t> cbor_reader::decode_string(const data_event &e, s
     const auto b = static_cast<unsigned>(e.raw[p++]);
     std::uint64_t len = 0;
     if (!detail::cbor_argument(e.raw, p, b & 0x1FU, len) || len > e.raw.size() - p || len > out.size() - n) {
-      return unexpected(error::invalid_argument); // not an event of this reader
+      return reloco::unexpected(error::invalid_argument); // not an event of this reader
     }
     for (std::size_t i = 0; i < len; ++i) {
       out[n + i] = e.raw[p + i];

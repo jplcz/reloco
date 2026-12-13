@@ -79,7 +79,7 @@ public:
     for (std::size_t d = 0; d < Rank; ++d) { // d < Rank by the loop bound
       auto next = checked_mul(total, extents_.unchecked_at(d));
       if (!next)
-        return unexpected(next.error());
+        return reloco::unexpected(next.error());
       total = *next;
     }
     RELOCO_END_UNSAFE_BUFFER_USAGE

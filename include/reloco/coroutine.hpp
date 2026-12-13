@@ -169,7 +169,7 @@ public:
     return try_awaiter<U>{std::move(r), this};
   }
 
-  fail_awaiter await_transform(unexpected<error> &&err) noexcept { return fail_awaiter{err.value(), this}; }
+  fail_awaiter await_transform(reloco::unexpected<error> &&err) noexcept { return fail_awaiter{err.value(), this}; }
 
   // Any other awaitable (e.g. another task, a user event) is awaited as is.
   template <typename A> A &&await_transform(A &&a) & noexcept { return static_cast<A &&>(a); }
@@ -180,7 +180,7 @@ public:
 
   result<T> take() noexcept {
     if (!has_)
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     return std::move(r_);
   }
 
@@ -190,7 +190,7 @@ protected:
     has_ = true;
   }
 
-  void emplace_error(error e) noexcept { emplace_result(unexpected(e)); }
+  void emplace_error(error e) noexcept { emplace_result(reloco::unexpected(e)); }
 
 private:
   // Finishes the coroutine early from a suspension point with `e` and hands
@@ -213,7 +213,7 @@ public:
     this->emplace_result(std::forward<U>(value));
   }
 
-  void return_value(unexpected<error> &&err) noexcept { this->emplace_error(err.value()); }
+  void return_value(reloco::unexpected<error> &&err) noexcept { this->emplace_error(err.value()); }
 
   // Declared on the promise itself (not the CRTP base): some front ends only
   // accept the hook when it is a member of the exact promise type.
@@ -295,7 +295,7 @@ public:
    */
   [[nodiscard]] result<T> take() noexcept {
     if (!h_)
-      return unexpected(err_);
+      return reloco::unexpected(err_);
     return h_.promise().take();
   }
 

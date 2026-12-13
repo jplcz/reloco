@@ -60,7 +60,7 @@ public:
    * already set. */
   [[nodiscard]] result<void> try_set(T value) noexcept {
     if (state_ == ready)
-      return unexpected(error::already_exists);
+      return reloco::unexpected(error::already_exists);
     RELOCO_ASSERT(state_ == empty, "once_cell::try_set: called while the cell is being initialized");
     ::new (static_cast<void *>(ptr())) T(std::move(value));
     state_ = ready;
@@ -79,7 +79,7 @@ public:
     result<T> init_result = f();
     if (!init_result) {
       state_ = empty;
-      return unexpected(init_result.error());
+      return reloco::unexpected(init_result.error());
     }
     ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
     state_ = ready;
@@ -100,7 +100,7 @@ public:
    * `error::not_initialized` if it was empty. */
   [[nodiscard]] result<T> take() noexcept {
     if (state_ != ready)
-      return unexpected(error::not_initialized);
+      return reloco::unexpected(error::not_initialized);
     result<T> taken(std::move(*ptr()));
     ptr()->~T();
     state_ = empty;

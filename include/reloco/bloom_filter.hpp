@@ -18,7 +18,7 @@
  *
  * @code
  * auto seen = reloco::bloom_filter<reloco::string_view>::try_create(10'000); // ~1% false positives
- * if (!seen) return unexpected(seen.error());
+ * if (!seen) return reloco::unexpected(seen.error());
  * seen->insert("alpha");
  * if (!seen->might_contain(name)) return not_found; // certain
  * @endcode
@@ -53,10 +53,10 @@ public:
   [[nodiscard]] static result<bloom_filter> try_create(std::size_t expected_items, std::uint32_t bits_per_item = 10,
                                                        allocator_ref alloc = default_allocator()) noexcept {
     if (bits_per_item == 0)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const std::size_t items = expected_items == 0 ? 1 : expected_items;
     if (items > SIZE_MAX / bits_per_item)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     // k = bits_per_item * ln 2, rounded.
     std::uint32_t k = static_cast<std::uint32_t>((static_cast<std::uint64_t>(bits_per_item) * 693U + 500U) / 1000U);
     if (k == 0)
@@ -70,13 +70,13 @@ public:
   [[nodiscard]] static result<bloom_filter> try_create_with(std::size_t bit_count, std::uint32_t hash_count,
                                                             allocator_ref alloc = default_allocator()) noexcept {
     if (bit_count == 0 || hash_count == 0 || hash_count > max_hash_count)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     if (bit_count > SIZE_MAX - 63)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     const std::size_t words = (bit_count + 63) / 64;
     auto storage = vector<std::uint64_t>::try_allocate_sized(alloc, words);
     if (!storage)
-      return unexpected(storage.error());
+      return reloco::unexpected(storage.error());
     return bloom_filter(std::move(*storage), hash_count);
   }
 
@@ -108,7 +108,7 @@ public:
   /** @brief Adds every value of @p other, which must have the same size and hash count. */
   [[nodiscard]] result<void> try_merge(const bloom_filter &other) & noexcept {
     if (other.words_.size() != words_.size() || other.hash_count_ != hash_count_)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     for (std::size_t i = 0; i < words_.size(); ++i)
       words_[i] |= other.words_[i];
     return {};

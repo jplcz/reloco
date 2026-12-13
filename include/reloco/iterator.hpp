@@ -431,7 +431,7 @@ public:
     while (auto item = next()) {
       result<Acc> step = f(std::move(acc), detail::unwrap_item(*item));
       if (!step) {
-        return unexpected(step.error());
+        return reloco::unexpected(step.error());
       }
       acc = std::move(step.value());
     }
@@ -475,7 +475,7 @@ public:
     while (auto item = next()) {
       auto pushed = out.try_push_back(detail::forward_item(*item));
       if (!pushed) {
-        return unexpected(pushed.error());
+        return reloco::unexpected(pushed.error());
       }
     }
     return result<Container>(std::move(out));
@@ -491,11 +491,11 @@ public:
       auto &pair = detail::unwrap_item(*item);
       auto pushed_a = a.try_push_back(detail::forward_item(pair.first));
       if (!pushed_a) {
-        return unexpected(pushed_a.error());
+        return reloco::unexpected(pushed_a.error());
       }
       auto pushed_b = b.try_push_back(detail::forward_item(pair.second));
       if (!pushed_b) {
-        return unexpected(pushed_b.error());
+        return reloco::unexpected(pushed_b.error());
       }
     }
     return result<void>();
@@ -592,7 +592,7 @@ public:
     while (auto item = next()) {
       auto &step = detail::unwrap_item(*item);
       if (!step) {
-        return unexpected(step.error());
+        return reloco::unexpected(step.error());
       }
       static constexpr bool borrowed = detail::is_reference_wrapper_v<std::remove_reference_t<decltype(*item)>>;
       auto pushed = [&out, &step]() noexcept {
@@ -603,7 +603,7 @@ public:
         }
       }();
       if (!pushed) {
-        return unexpected(pushed.error());
+        return reloco::unexpected(pushed.error());
       }
     }
     return result<Container>(std::move(out));
@@ -617,7 +617,7 @@ public:
     while (auto item = next()) {
       auto pushed = target.try_push_back(detail::forward_item(*item));
       if (!pushed) {
-        return unexpected(pushed.error());
+        return reloco::unexpected(pushed.error());
       }
     }
     return result<void>();

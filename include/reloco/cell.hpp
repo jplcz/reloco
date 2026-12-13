@@ -208,7 +208,7 @@ public:
    */
   [[nodiscard]] result<ref_guard> try_borrow() const & noexcept RELOCO_LIFETIMEBOUND {
     if (borrow_state_ < 0)
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     ++borrow_state_;
     return ref_guard(this);
   }
@@ -220,7 +220,7 @@ public:
    */
   [[nodiscard]] result<mut_guard> try_borrow_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (borrow_state_ != 0)
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     borrow_state_ = -1;
     return mut_guard(this);
   }

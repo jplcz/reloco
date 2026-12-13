@@ -167,7 +167,7 @@ public:
         cur = hook_of(*cur).right;
         went_left = false;
       } else {
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
       }
     }
 

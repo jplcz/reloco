@@ -50,7 +50,7 @@ public:
   [[nodiscard]] result<inline_flat_set> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return inline_flat_set(std::move(*res));
   }
 
@@ -61,7 +61,7 @@ public:
   [[nodiscard]] result<inline_flat_set> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return inline_flat_set(std::move(*res));
   }
 
@@ -76,7 +76,7 @@ public:
   [[nodiscard]] result<flat_set<T, Compare>> try_to_flat_set(allocator_ref alloc) const & noexcept {
     auto set_res = flat_set<T, Compare>::try_allocate(alloc, base::size());
     if (!set_res)
-      return unexpected(set_res.error());
+      return reloco::unexpected(set_res.error());
     flat_set<T, Compare> set = std::move(*set_res);
     bool failed = false;
     error first_error{};
@@ -96,7 +96,7 @@ public:
       }
     });
     if (failed)
-      return unexpected(first_error);
+      return reloco::unexpected(first_error);
     return set;
   }
 
@@ -117,7 +117,7 @@ public:
     auto set_res = flat_set<T, Compare>::try_allocate(alloc, base::size());
     if (!set_res) {
       base::clear();
-      return unexpected(set_res.error());
+      return reloco::unexpected(set_res.error());
     }
     flat_set<T, Compare> set = std::move(*set_res);
     bool failed = false;
@@ -135,7 +135,7 @@ public:
     });
     base::clear();
     if (failed)
-      return unexpected(first_error);
+      return reloco::unexpected(first_error);
     return set;
   }
 
@@ -172,11 +172,11 @@ struct container_ref_traits<inline_flat_set<T, Capacity, Compare>> {
 
   static result<void> try_insert_at(container_type &c, key_type &&key, element_type &&value) noexcept {
     if (key != value) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     auto res = c.try_insert(std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

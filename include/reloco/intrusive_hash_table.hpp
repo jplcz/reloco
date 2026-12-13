@@ -262,7 +262,7 @@ public:
    */
   [[nodiscard]] static result<intrusive_hash_table> try_create(span<T *> buckets) noexcept {
     if (buckets.empty())
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     for (auto &slot : buckets)
       slot = nullptr;
     intrusive_hash_table table;
@@ -444,7 +444,7 @@ public:
     const KeyOf keyOf{};
     const key_type &key = keyOf(node);
     if (find_ptr(key) != nullptr)
-      return unexpected(error::already_exists);
+      return reloco::unexpected(error::already_exists);
     link_at(index_for(key), node);
     ++size_;
     return {};
@@ -463,7 +463,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(*found);
   }
 
@@ -471,7 +471,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<const T>> try_find(const K &key) const & noexcept {
     const T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::cref(*found);
   }
 
@@ -486,7 +486,7 @@ public:
   template <typename K> [[nodiscard]] result<void> try_remove(const K &key) & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     unlink(*found);
     return {};
   }
@@ -517,7 +517,7 @@ public:
    */
   [[nodiscard]] result<void> rehash(span<T *> new_buckets) & noexcept {
     if (new_buckets.empty())
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     for (auto &slot : new_buckets)
       slot = nullptr;
 

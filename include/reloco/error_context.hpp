@@ -133,7 +133,7 @@ template <std::size_t D = 4, typename T>
       return chained_result<T, D>(std::move(res.value()));
     }
   }
-  return unexpected(error_chain<D>(res.error()).with_context(note));
+  return reloco::unexpected(error_chain<D>(res.error()).with_context(note));
 }
 
 /** @brief Appends @p note to an existing `chained_result`'s error; success passes through untouched. */
@@ -145,7 +145,7 @@ template <typename T, std::size_t D>
   }
   error_chain<D> chain(res.error());
   chain.with_context(note);
-  return unexpected(std::move(chain));
+  return reloco::unexpected(std::move(chain));
 }
 
 namespace detail {
@@ -153,11 +153,11 @@ namespace detail {
 // `unexpected` chain carrying one more note.
 template <typename E> [[nodiscard]] auto context_failure(E &&err, const char *RELOCO_STATIC_STR note) noexcept {
   if constexpr (std::is_same_v<std::decay_t<E>, error>) {
-    return unexpected(error_chain<4>(err).with_context(note));
+    return reloco::unexpected(error_chain<4>(err).with_context(note));
   } else {
     auto chain = std::decay_t<E>(std::forward<E>(err));
     chain.with_context(note);
-    return unexpected(std::move(chain));
+    return reloco::unexpected(std::move(chain));
   }
 }
 } // namespace detail

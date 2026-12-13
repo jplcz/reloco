@@ -75,7 +75,7 @@ public:
         return {};
       }
     }
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
 
   /**

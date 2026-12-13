@@ -217,7 +217,7 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     const utf_decoded d = decode_utf8(text, i);
     char32_t cp = 0;
     if (!detail::utf_accept(d, mode, cp))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     n += cp >= 0x10000u ? 2 : 1;
     i += d.length;
   }
@@ -233,10 +233,10 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U> && !std::is_const_v<U>
     const utf_decoded d = decode_utf8(text, i);
     char32_t cp = 0;
     if (!detail::utf_accept(d, mode, cp))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const utf16_encoded e = encode_utf16(cp);
     if (out.size() - w < e.length)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (std::size_t k = 0; k < e.length; ++k)
       out[w++] = static_cast<U>(e.units[k]);
     i += d.length;
@@ -252,7 +252,7 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     const utf_decoded d = decode_utf16(text, i);
     char32_t cp = 0;
     if (!detail::utf_accept(d, mode, cp))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     n += detail::utf8_units_of(cp);
     i += d.length;
   }
@@ -268,10 +268,10 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     const utf_decoded d = decode_utf16(text, i);
     char32_t cp = 0;
     if (!detail::utf_accept(d, mode, cp))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const utf8_encoded e = encode_utf8(cp);
     if (out.size() - w < e.length)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (std::size_t k = 0; k < e.length; ++k)
       out[w++] = e.units[k];
     i += d.length;

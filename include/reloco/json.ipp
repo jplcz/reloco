@@ -23,7 +23,7 @@ struct json_impl {
                                                     json &&v) noexcept {
     auto mem = a.allocate(sizeof(json_node) + key.size(), alignof(json_node));
     if (!mem) {
-      return unexpected(mem.error());
+      return reloco::unexpected(mem.error());
     }
     auto *n = ::new (mem->ptr) json_node(parent, key, std::move(v));
     auto *k = reinterpret_cast<char *>(n + 1);
@@ -99,7 +99,7 @@ struct json_impl {
     }
     auto copy = v.try_clone(parent.alloc_);
     if (!copy) {
-      return unexpected(copy.error());
+      return reloco::unexpected(copy.error());
     }
     v = std::move(*copy);
     return {};
@@ -266,7 +266,7 @@ struct json_impl {
       reset();
       auto mem = alloc.allocate(n, 1);
       if (!mem) {
-        return unexpected(mem.error());
+        return reloco::unexpected(mem.error());
       }
       data = static_cast<char *>(mem->ptr);
       size = n;
@@ -281,7 +281,7 @@ struct json_impl {
   RELOCO_JSON_NOINLINE static result<std::uint64_t> parse_number(string_view t, allocator_ref a,
                                                                  json_float_parser parse_float) noexcept {
     if (parse_float == nullptr) {
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     }
     array<char, 64> small{};
     scratch_buffer big(a);
@@ -289,7 +289,7 @@ struct json_impl {
     if (t.size() >= small.size()) {
       auto buf = big.try_allocate(t.size() + 1);
       if (!buf) {
-        return unexpected(buf.error());
+        return reloco::unexpected(buf.error());
       }
       scratch = *buf;
     }
@@ -314,22 +314,22 @@ struct json_impl {
       result<data_event> e = first != nullptr ? result<data_event>(*first) : r.next();
       first = nullptr;
       if (!e) {
-        return unexpected(e.error());
+        return reloco::unexpected(e.error());
       }
       switch (e->kind) {
       case data_kind::end:
-        return unexpected(error::bad_message); // no value
+        return reloco::unexpected(error::bad_message); // no value
       case data_kind::tag:
         if (tags == json_cbor_tags::error) {
-          return unexpected(error::unsupported_operation);
+          return reloco::unexpected(error::unsupported_operation);
         }
         continue;
       case data_kind::simple:
-        return unexpected(error::unsupported_operation);
+        return reloco::unexpected(error::unsupported_operation);
       case data_kind::end_array:
       case data_kind::end_object:
         if (cur == nullptr) {
-          return unexpected(error::bad_message); // an end with nothing open
+          return reloco::unexpected(error::bad_message); // an end with nothing open
         }
         if (cur == &root) {
           return root;
@@ -342,15 +342,15 @@ struct json_impl {
       }
       if (expect_key) {
         if (e->kind != data_kind::text) {
-          return unexpected(error::unsupported_operation); // CBOR map keys must be text
+          return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
         }
         if (e->encoded && e->value != 0) {
           auto buf = key_storage.try_allocate(static_cast<std::size_t>(e->value));
           if (!buf) {
-            return unexpected(buf.error());
+            return reloco::unexpected(buf.error());
           }
           if (auto d = decode(*e, buf->as_writable_bytes()); !d) {
-            return unexpected(d.error());
+            return reloco::unexpected(d.error());
           }
           key = string_view(buf->data(), buf->size());
         } else {
@@ -383,7 +383,7 @@ struct json_impl {
       case data_kind::number_text: {
         auto bits = parse_number(e->text(), a, parse_float);
         if (!bits) {
-          return unexpected(bits.error());
+          return reloco::unexpected(bits.error());
         }
         v.type_ = json_type::number_float;
         v.word_ = *bits;
@@ -396,12 +396,12 @@ struct json_impl {
         if (len != 0) {
           auto mem = a.allocate(len, 1);
           if (!mem) {
-            return unexpected(mem.error());
+            return reloco::unexpected(mem.error());
           }
           v.data_ = static_cast<std::byte *>(mem->ptr);
           v.size_ = len;
           if (auto d = decode(*e, span<std::byte>(v.data_, len)); !d) {
-            return unexpected(d.error());
+            return reloco::unexpected(d.error());
           }
         }
         break;
@@ -413,7 +413,7 @@ struct json_impl {
         v.type_ = json_type::object;
         break;
       default:
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       json *target = nullptr;
       if (!have_root) {
@@ -423,7 +423,7 @@ struct json_impl {
       } else {
         auto n = cur->append(cur->is_object() ? key : string_view(), std::move(v)); // array entries have no key
         if (!n) {
-          return unexpected(n.error());
+          return reloco::unexpected(n.error());
         }
         target = &(*n)->value;
         expect_key = cur->is_object();
@@ -442,7 +442,7 @@ struct json_impl {
 
 RELOCO_API result<json> json::try_string(string_view s, allocator_ref alloc) noexcept {
   if (!s.is_valid_utf8()) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto j = try_binary(s.as_bytes(), alloc);
   if (j) {
@@ -457,7 +457,7 @@ RELOCO_API result<json> json::try_binary(span<const std::byte> b, allocator_ref 
   if (!b.empty()) {
     auto mem = alloc.allocate(b.size(), 1);
     if (!mem) {
-      return unexpected(mem.error());
+      return reloco::unexpected(mem.error());
     }
     j.data_ = static_cast<std::byte *>(mem->ptr);
     j.size_ = b.size();
@@ -514,11 +514,11 @@ RELOCO_API result<json> json::try_clone(allocator_ref alloc) const noexcept {
     }
     auto copy = impl::shallow_copy(n->value, alloc);
     if (!copy) {
-      return unexpected(copy.error());
+      return reloco::unexpected(copy.error());
     }
     auto added = dst->append(n->key(), std::move(*copy));
     if (!added) {
-      return unexpected(added.error());
+      return reloco::unexpected(added.error());
     }
     if (impl::has_entries(n->value)) {
       b = n->value.block_;
@@ -598,12 +598,12 @@ RELOCO_API detail::json_node *json::node_at(std::size_t index) const noexcept {
 
 RELOCO_API result<detail::json_node *> json::append(string_view key, json &&v) noexcept {
   if (auto r = detail::json_impl::adopt(*this, v); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   if (block_ == nullptr) {
     auto mem = alloc_.allocate(sizeof(detail::json_block), alignof(detail::json_block));
     if (!mem) {
-      return unexpected(mem.error());
+      return reloco::unexpected(mem.error());
     }
     block_ = ::new (mem->ptr) detail::json_block{};
     block_->owner = this;
@@ -623,44 +623,44 @@ RELOCO_API bool json::contains(string_view key) const noexcept { return find(key
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_at(string_view key) & noexcept {
   if (type_ != json_type::object) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   detail::json_node *n = find(key);
   if (n == nullptr) {
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
   return std::ref(n->value);
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view key) const & noexcept {
   if (type_ != json_type::object) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   detail::json_node *n = find(key);
   if (n == nullptr) {
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
   return std::cref(n->value);
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) & noexcept {
   if (type_ != json_type::array) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   detail::json_node *n = node_at(index);
   if (n == nullptr) {
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   }
   return std::ref(n->value);
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t index) const & noexcept {
   if (type_ != json_type::array) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   detail::json_node *n = node_at(index);
   if (n == nullptr) {
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   }
   return std::cref(n->value);
 }
@@ -670,29 +670,29 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
     type_ = json_type::object;
   }
   if (type_ != json_type::object) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   if (detail::json_node *n = find(key)) {
     if (auto r = detail::json_impl::adopt(*this, v); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     n->value = std::move(v);
     return std::ref(n->value);
   }
   auto n = append(key, std::move(v));
   if (!n) {
-    return unexpected(n.error());
+    return reloco::unexpected(n.error());
   }
   return std::ref((*n)->value);
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, string_view s) & noexcept {
   if (type_ != json_type::null && type_ != json_type::object) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto v = try_string(s, alloc_);
   if (!v) {
-    return unexpected(v.error());
+    return reloco::unexpected(v.error());
   }
   return try_set(key, std::move(*v));
 }
@@ -702,11 +702,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_append(string_view key
     type_ = json_type::object;
   }
   if (type_ != json_type::object) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto n = append(key, std::move(v));
   if (!n) {
-    return unexpected(n.error());
+    return reloco::unexpected(n.error());
   }
   return std::ref((*n)->value);
 }
@@ -716,22 +716,22 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & no
     type_ = json_type::array;
   }
   if (type_ != json_type::array) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto n = append(string_view(), std::move(v));
   if (!n) {
-    return unexpected(n.error());
+    return reloco::unexpected(n.error());
   }
   return std::ref((*n)->value);
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(string_view s) & noexcept {
   if (type_ != json_type::null && type_ != json_type::array) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto v = try_string(s, alloc_);
   if (!v) {
-    return unexpected(v.error());
+    return reloco::unexpected(v.error());
   }
   return try_push_back(std::move(*v));
 }
@@ -773,7 +773,7 @@ RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
   auto j = detail::json_impl::build(r, alloc, parse_float, json_cbor_tags::error, decode, nullptr);
   if (j) {
     if (auto tail = r.next(); !tail) { // only whitespace may follow
-      return unexpected(tail.error());
+      return reloco::unexpected(tail.error());
     }
   }
   return j;
@@ -799,7 +799,7 @@ RELOCO_API result<json> json::from_cbor(span<const std::byte> bytes, allocator_r
   auto decode = [](const data_event &e, span<std::byte> out) noexcept { return cbor_reader::decode_string(e, out); };
   auto j = detail::json_impl::build(r, alloc, nullptr, tags, decode, nullptr);
   if (j && r.consumed() != bytes.size()) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   return j;
 }

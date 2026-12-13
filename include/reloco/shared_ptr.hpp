@@ -339,7 +339,7 @@ public:
    */
   [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     return ptr_;
   }
   result<T *> try_get() const && = delete;
@@ -536,9 +536,9 @@ public:
    * failing with `error::pointer_expired` if the object is already gone. */
   [[nodiscard]] result<shared_ptr<T>> lock() const noexcept {
     if (block_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (!block_->try_add_shared())
-      return unexpected(error::pointer_expired);
+      return reloco::unexpected(error::pointer_expired);
     return shared_ptr<T>(block_, ptr_);
   }
 
@@ -647,13 +647,13 @@ template <typename T, typename... Args>
 [[nodiscard]] result<shared_ptr<T>> try_allocate_shared(allocator_ref alloc, Args &&...args) noexcept {
   auto object_block = alloc.allocate(sizeof(T), alignof(T));
   if (!object_block)
-    return unexpected(object_block.error());
+    return reloco::unexpected(object_block.error());
   auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
   auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
   if (!ctor_res) {
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   using control_block_t = detail::sp_control_block_separate<T>;
@@ -661,7 +661,7 @@ template <typename T, typename... Args>
   if (!cb_block) {
     raw_ptr->~T();
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(cb_block.error());
+    return reloco::unexpected(cb_block.error());
   }
   auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
 
@@ -699,12 +699,12 @@ template <typename T, typename D>
 [[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc, T *ptr, D deleter) noexcept {
   detail::check_shared_deleter<T, D>();
   if (ptr == nullptr)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
 
   using control_block_t = detail::sp_control_block_deleter<T, D, false>;
   auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
   if (!cb_block)
-    return unexpected(cb_block.error());
+    return reloco::unexpected(cb_block.error());
   auto *cb = new (cb_block->ptr) control_block_t(ptr, std::move(deleter), alloc);
   if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
     ptr->weak_this_.ptr_ = ptr;
@@ -735,13 +735,13 @@ template <typename T, typename D, typename... Args>
   detail::check_shared_deleter<T, D>();
   auto object_block = alloc.allocate(sizeof(T), alignof(T));
   if (!object_block)
-    return unexpected(object_block.error());
+    return reloco::unexpected(object_block.error());
   auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
   auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
   if (!ctor_res) {
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   using control_block_t = detail::sp_control_block_deleter<T, D, true>;
@@ -749,7 +749,7 @@ template <typename T, typename D, typename... Args>
   if (!cb_block) {
     raw_ptr->~T();
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(cb_block.error());
+    return reloco::unexpected(cb_block.error());
   }
   auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, std::move(deleter), alloc);
   if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
@@ -771,7 +771,7 @@ template <typename T, typename... Args>
 
   auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
 
   auto *cb = new (block->ptr) control_block_t(alloc);
   T *raw_ptr = cb->object();
@@ -781,7 +781,7 @@ template <typename T, typename... Args>
     allocator_ref alloc_copy = alloc;
     cb->~control_block_t();
     alloc_copy.deallocate(block->ptr, block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {

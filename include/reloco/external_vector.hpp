@@ -60,7 +60,7 @@ public:
 
   [[nodiscard]] result<void> try_push_back(const T &value) & noexcept {
     if (size_ >= capacity())
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     data_.unsafe_at(size_) = value;
     size_++;
     return {};
@@ -68,7 +68,7 @@ public:
 
   [[nodiscard]] result<void> try_push_back(T &&value) & noexcept {
     if (size_ >= capacity())
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     data_.unsafe_at(size_) = std::move(value);
     size_++;
     return {};
@@ -77,7 +77,7 @@ public:
   template <typename... Args>
   [[nodiscard]] result<T *> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (size_ >= capacity())
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
 
     // Re-construct element in place
     data_.unsafe_at(size_).~T();
@@ -88,7 +88,7 @@ public:
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     size_--;
     return {};
   }
@@ -150,34 +150,34 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_.unsafe_at(index));
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_.unsafe_at(index));
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_.unsafe_at(0));
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_.unsafe_at(0));
   }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return data_.unsafe_data();
   }
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return data_.unsafe_data();
   }
 

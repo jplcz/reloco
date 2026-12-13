@@ -107,15 +107,15 @@ public:
       }
 
       if (static_cast<signed_T>(extended) != static_cast<signed_T>(field_value)) {
-        return unexpected(error::out_of_range);
+        return reloco::unexpected(error::out_of_range);
       }
     } else {
       if constexpr (std::is_signed_v<V>) {
         if (field_value < 0)
-          return unexpected(error::out_of_range);
+          return reloco::unexpected(error::out_of_range);
       }
       if ((static_cast<T>(field_value) & ~mask) != 0) {
-        return unexpected(error::out_of_range);
+        return reloco::unexpected(error::out_of_range);
       }
     }
 

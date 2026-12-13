@@ -150,7 +150,7 @@ public:
 
   [[nodiscard]] result<std::byte> try_at(std::size_t index) const noexcept {
     if (index >= len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return ptr_[index];
   }
 
@@ -170,7 +170,7 @@ public:
 
   [[nodiscard]] result<bytes> try_slice(std::size_t offset, std::size_t len) const noexcept {
     if (offset > len_ || len > len_ - offset)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return slice(offset, len);
   }
 
@@ -188,7 +188,7 @@ public:
 
   [[nodiscard]] result<bytes> try_split_to(std::size_t at) noexcept {
     if (at > len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return split_to(at);
   }
 
@@ -205,7 +205,7 @@ public:
 
   [[nodiscard]] result<bytes> try_split_off(std::size_t at) noexcept {
     if (at > len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return split_off(at);
   }
 
@@ -272,7 +272,7 @@ public:
     bytes_mut buf(alloc);
     if (initial_cap > 0) {
       if (auto res = buf.try_reserve(initial_cap); !res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
     }
     return buf;
   }
@@ -290,7 +290,7 @@ public:
 
   [[nodiscard]] result<void> try_push(std::byte value) noexcept {
     if (auto res = try_reserve(1); !res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     data_[len_++] = value;
     return {};
   }

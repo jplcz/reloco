@@ -28,10 +28,10 @@ template <std::size_t Rank>
   for (std::size_t d = 0; d < Rank; ++d) {
     auto term = checked_mul(extents[d] - 1, strides[d]);
     if (!term)
-      return unexpected(term.error());
+      return reloco::unexpected(term.error());
     auto sum = checked_add(total, *term);
     if (!sum)
-      return unexpected(sum.error());
+      return reloco::unexpected(sum.error());
     total = *sum;
   }
   return total;

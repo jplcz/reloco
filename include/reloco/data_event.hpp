@@ -108,7 +108,7 @@ public:
 
   [[nodiscard]] result<void> operator()(span<const std::byte> piece) noexcept {
     if (piece.size() > out_.size() - size_) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     for (std::size_t i = 0; i < piece.size(); ++i) {
       out_[size_ + i] = piece[i];

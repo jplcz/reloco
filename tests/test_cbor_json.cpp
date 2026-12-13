@@ -5,6 +5,7 @@
 // Streaming CBOR and JSON readers/writers and the json value, built without RELOCO_ENABLE_FLOAT
 // (test_json_float.cpp covers the float path in its own executable).
 
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <reloco/json.hpp>
 
@@ -34,7 +35,8 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
     if (budget > 0) {
       --budget;
     }
-    void *p = std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);
+    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
     if (p == nullptr) {
       return reloco::unexpected(reloco::error::allocation_failed);
     }

@@ -45,7 +45,7 @@
  *      throwing-only checked accessor doesn't fit the rest of the library.
  *   2. **Fallible:** `try_get<T>()` returns
  *      `result<reference_wrapper<T>>` (present and bound to the active
- *      alternative if it holds a `T`, `unexpected(error::not_found)`
+ *      alternative if it holds a `T`, `reloco::unexpected(error::not_found)`
  *      otherwise), matching `optional<T>::try_value()`'s established
  *      convention for bridging into a `result<T>` pipeline. `as<T>()` is
  *      the `optional`-returning sibling of the same tier -- like
@@ -135,7 +135,7 @@ public:
    * @brief Fallible-tier accessor: like `std::get_if<T>(this)`, but
    * bridges into `result<std::reference_wrapper<T>>` instead of a raw
    * pointer -- present and bound to the active alternative if it holds a
-   * `T`, `unexpected(error::not_found)` otherwise. Matches
+   * `T`, `reloco::unexpected(error::not_found)` otherwise. Matches
    * `optional<T>::try_value()`'s established convention for bridging a
    * "maybe absent" reference-returning accessor into a `result<T>`
    * pipeline.
@@ -143,7 +143,7 @@ public:
   template <typename T> [[nodiscard]] result<std::reference_wrapper<T>> try_get() & noexcept RELOCO_LIFETIMEBOUND {
     if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
       return std::ref(*value);
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /** @copydoc try_get() & */
@@ -151,7 +151,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
       return std::cref(*value);
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /**

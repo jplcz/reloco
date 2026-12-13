@@ -77,7 +77,7 @@ public:
     struct thread *td = nullptr;
     int error = kthread_add(&thread_trampoline, boxed, nullptr, &td, 0, 0, "reloco-thread");
     if (error != 0)
-      return unexpected(error::resource_exhausted);
+      return reloco::unexpected(error::resource_exhausted);
     return thread(td);
   }
 

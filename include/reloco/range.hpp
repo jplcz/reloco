@@ -232,26 +232,26 @@ template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
   if (sb.kind == bound_kind::included) {
     if constexpr (std::is_signed_v<start_t>) {
       if (sb.value < 0)
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
     }
     first = static_cast<std::size_t>(sb.value);
   }
   if (eb.kind != bound_kind::unbounded) {
     if constexpr (std::is_signed_v<end_t>) {
       if (eb.value < 0)
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
     }
     last = static_cast<std::size_t>(eb.value);
     if (eb.kind == bound_kind::included) {
       if (last == static_cast<std::size_t>(-1))
-        return unexpected(error::out_of_bounds);
+        return reloco::unexpected(error::out_of_bounds);
       ++last;
     }
   }
   if (first > last)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   if (last > len)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   return range<std::size_t>{first, last};
 }
 

@@ -62,7 +62,7 @@ template <std::size_t D, class T, std::size_t R, class S>
   static_assert(D < R, "try_slice: dimension out of range");
   const std::size_t extent = v.extent(D);
   if (first > extent || count > extent - first)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   reloco::array<std::size_t, R> ext{};
   reloco::array<std::size_t, R> str{};
   for (std::size_t d = 0; d < R; ++d) {
@@ -83,7 +83,7 @@ template <std::size_t D, class T, std::size_t R, class S>
                                                                 std::size_t index) noexcept {
   static_assert(D < R, "try_index: dimension out of range");
   if (index >= v.extent(D))
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   reloco::array<std::size_t, R - 1> ext{};
   reloco::array<std::size_t, R - 1> str{};
   std::size_t out = 0;
@@ -126,7 +126,7 @@ template <class T, std::size_t R, class S>
   for (std::size_t d = 0; d < R; ++d) {
     const std::size_t total = v.extent(d);
     if (origin[d] > total || extents[d] > total - origin[d])
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     ext[d] = extents[d];
     str[d] = v.stride(d);
     offset += origin[d] * v.stride(d); // for a non-empty block each term is below the parent's reach

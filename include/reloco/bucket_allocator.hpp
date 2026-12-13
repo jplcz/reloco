@@ -190,7 +190,7 @@ public:
       // if it has one, instead of trying (and failing) to interpret
       // old_size as one of our own buckets.
       if (!upstream_.can_expand_in_place())
-        return unexpected(error::allocation_failed);
+        return reloco::unexpected(error::allocation_failed);
       return upstream_.expand_in_place(ptr, old_size, new_size);
     }
 
@@ -205,7 +205,7 @@ public:
     if (new_size <= bucket_sizes[idx])
       return new_size;
 #endif
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   }
 
   [[nodiscard]] result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
@@ -214,7 +214,7 @@ public:
       // Ditto for reallocate(): the old block belongs to upstream_, not
       // to any bucket, so upstream_ is the only thing that can resize it.
       if (!upstream_.can_reallocate())
-        return unexpected(error::allocation_failed);
+        return reloco::unexpected(error::allocation_failed);
       return upstream_.reallocate(ptr, old_size, new_size, alignment);
     }
 

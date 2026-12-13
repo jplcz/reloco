@@ -183,14 +183,14 @@ public:
     for (const T &value : *this) {
       auto node = out.alloc_node();
       if (!node) {
-        return unexpected(node.error());
+        return reloco::unexpected(node.error());
       }
       RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
       auto cloned = construction_helpers::try_clone_at(alloc, (*node)->value_ptr(), value);
       RELOCO_END_UNSAFE_BUFFER_USAGE
       if (!cloned) {
         out.free_node(*node);
-        return unexpected(cloned.error());
+        return reloco::unexpected(cloned.error());
       }
       out.link_after(last, **node);
       last = *node;
@@ -233,13 +233,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::ref(queue_.front()->value());
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::cref(queue_.front()->value());
   }
@@ -247,14 +247,14 @@ public:
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::ref(queue_.back()->value());
   }
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::cref(queue_.back()->value());
   }
@@ -298,7 +298,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_front(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     auto node = make_node(std::forward<Args>(args)...);
     if (!node) {
-      return unexpected(node.error());
+      return reloco::unexpected(node.error());
     }
     queue_.push_front(**node);
     ++size_;
@@ -313,7 +313,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     auto node = make_node(std::forward<Args>(args)...);
     if (!node) {
-      return unexpected(node.error());
+      return reloco::unexpected(node.error());
     }
     queue_.push_back(**node);
     ++size_;
@@ -330,11 +330,11 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_after(const_iterator pos,
                                                                     Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     auto node = make_node(std::forward<Args>(args)...);
     if (!node) {
-      return unexpected(node.error());
+      return reloco::unexpected(node.error());
     }
     queue_.insert_after(mutable_node(pos), **node);
     ++size_;
@@ -357,12 +357,12 @@ public:
       if constexpr (Policy::has_push_back) {
         return try_emplace_back(std::forward<Args>(args)...);
       } else {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
     } else {
       auto node = make_node(std::forward<Args>(args)...);
       if (!node) {
-        return unexpected(node.error());
+        return reloco::unexpected(node.error());
       }
       queue_.insert_before(mutable_node(pos), **node);
       ++size_;
@@ -386,7 +386,7 @@ public:
 
   [[nodiscard]] result<T> try_pop_front() & noexcept {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return take(queue_.pop_front());
   }
@@ -401,7 +401,7 @@ public:
   template <typename P = Policy, std::enable_if_t<P::has_back && P::doubly_linked, int> = 0>
   [[nodiscard]] result<T> try_pop_back() & noexcept {
     if (empty()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return take_back();
   }
@@ -427,11 +427,11 @@ public:
   template <typename P = Policy, std::enable_if_t<!P::doubly_linked, int> = 0>
   [[nodiscard]] result<iterator> try_erase_after(const_iterator pos) & noexcept {
     if (pos == cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     node_type *removed = queue_.remove_after(mutable_node(pos));
     if (removed == nullptr) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     destroy_node(removed);
     --size_;
@@ -465,10 +465,10 @@ public:
    */
   [[nodiscard]] result<void> try_append(Derived &&other) & noexcept {
     if (static_cast<const owning_list_base *>(&other) == this) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (alloc_ != other.alloc_ && !empty()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
     node_type *last = tail_node();
@@ -533,7 +533,7 @@ public:
       return ok;
     }
     if (it == other.cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
     move_before(pos, other, other.mutable_node(it));
@@ -582,11 +582,11 @@ public:
       return ok;
     }
     if (prev == other.cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     node_type *node = other.queue_.remove_after(other.mutable_node(prev));
     if (node == nullptr) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     adopt_allocator(other);
     --other.size_;
@@ -603,7 +603,7 @@ public:
       return ok;
     }
     if (before_first == other.cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
     node_type &anchor = other.mutable_node(before_first);
@@ -649,21 +649,21 @@ public:
 private:
   [[nodiscard]] result<void> check_splice(const Derived &other) const noexcept {
     if (static_cast<const owning_list_base *>(&other) == this || (alloc_ != other.alloc_ && !empty())) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return {};
   }
 
   [[nodiscard]] result<void> check_splice_before(const_iterator pos, const Derived &other) const noexcept {
     if (!Policy::has_push_back && pos == cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return check_splice(other);
   }
 
   [[nodiscard]] result<void> check_splice_after(const_iterator pos, const Derived &other) const noexcept {
     if (pos == cend()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return check_splice(other);
   }
@@ -698,7 +698,7 @@ private:
     auto block = alloc_.allocate(sizeof(node_type), alignof(node_type));
     RELOCO_END_UNSAFE_BUFFER_USAGE
     if (!block) {
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     }
     return ::new (block->ptr) node_type();
   }
@@ -726,7 +726,7 @@ private:
     RELOCO_END_UNSAFE_BUFFER_USAGE
     if (!constructed) {
       free_node(*node);
-      return unexpected(constructed.error());
+      return reloco::unexpected(constructed.error());
     }
     return node;
   }

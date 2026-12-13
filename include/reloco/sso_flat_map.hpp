@@ -56,7 +56,7 @@ public:
   [[nodiscard]] static result<sso_flat_map> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
     auto res = base::try_allocate(alloc, initial_cap);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return sso_flat_map(std::move(*res));
   }
 
@@ -70,14 +70,14 @@ public:
   [[nodiscard]] result<sso_flat_map> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return sso_flat_map(std::move(*res));
   }
 
   [[nodiscard]] result<sso_flat_map> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return sso_flat_map(std::move(*res));
   }
 
@@ -90,7 +90,7 @@ public:
   try_insert(key_type key, mapped_type mapped) & noexcept RELOCO_LIFETIMEBOUND {
     auto res = base::try_insert(value_type(std::move(key), std::move(mapped)));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return std::ref(res->get().second);
   }
 
@@ -104,7 +104,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<mapped_type>> try_at(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     // base::try_find only ever hands back const references (see
     // flat_map's/collection_view_traits's is_mutable = false rationale:
     // the *key* half of the pair must stay immutable to preserve sort
@@ -125,7 +125,7 @@ public:
   try_at(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     return std::cref(found->get().second);
   }
 
@@ -204,7 +204,7 @@ struct container_ref_traits<sso_flat_map<Key, Mapped, InlineCapacity, Compare>> 
   static result<void> try_insert_at(container_type &c, key_type &&key, element_type &&value) noexcept {
     auto res = c.try_insert(std::move(key), std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

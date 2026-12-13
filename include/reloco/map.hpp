@@ -64,7 +64,7 @@ public:
   [[nodiscard]] static result<map> try_allocate(allocator_ref alloc) noexcept {
     auto res = base::try_allocate(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return map(std::move(*res));
   }
 
@@ -76,14 +76,14 @@ public:
   [[nodiscard]] result<map> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return map(std::move(*res));
   }
 
   [[nodiscard]] result<map> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return map(std::move(*res));
   }
 
@@ -96,7 +96,7 @@ public:
   try_insert(key_type key, mapped_type mapped) & noexcept RELOCO_LIFETIMEBOUND {
     auto res = base::try_insert(value_type(std::move(key), std::move(mapped)));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return std::ref(res->get().second);
   }
 
@@ -108,7 +108,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<mapped_type>> try_at(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     // base::try_find only ever hands back const references (the *key* half
     // of the pair must stay immutable so the tree's ordering invariant
     // holds). Mutating just the mapped half cannot break that invariant,
@@ -128,7 +128,7 @@ public:
   try_at(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     return std::cref(found->get().second);
   }
 
@@ -185,7 +185,7 @@ public:
   try_first_key_value() const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_first();
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     const value_type &entry = found->get();
     return std::make_pair(std::cref(entry.first), std::cref(entry.second));
   }
@@ -199,7 +199,7 @@ public:
   try_last_key_value() const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_last();
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     const value_type &entry = found->get();
     return std::make_pair(std::cref(entry.first), std::cref(entry.second));
   }
@@ -270,7 +270,7 @@ template <typename Key, typename Mapped, typename Compare> struct container_ref_
   static result<void> try_insert_at(container_type &c, key_type &&key, element_type &&value) noexcept {
     auto res = c.try_insert(std::move(key), std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

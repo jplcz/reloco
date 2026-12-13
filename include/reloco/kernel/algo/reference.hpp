@@ -47,9 +47,9 @@ template <class T> void fill(span<T> out, const std::remove_const_t<T> &value) n
 
 template <class T> [[nodiscard]] result<void> try_copy(span<T> out, std::type_identity_t<span<const T>> in) noexcept {
   if (out.size() < in.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   if (!ref_detail::disjoint(out, in))
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   for (std::size_t i = 0; i < in.size(); ++i)
     out[i] = in[i];
   return {};
@@ -59,9 +59,9 @@ template <class T, class U, class F>
 [[nodiscard]] result<void> try_transform(span<T> out, span<U> in,
                                          F &&f) noexcept(std::is_nothrow_invocable_v<F &, const U &>) {
   if (out.size() < in.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   if (!ref_detail::disjoint(out, in))
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   for (std::size_t i = 0; i < in.size(); ++i)
     out[i] = f(in[i]);
   return {};
@@ -77,11 +77,11 @@ template <class T, class U, class V, class F>
 [[nodiscard]] result<void> try_zip_transform(span<T> out, span<U> a, span<V> b,
                                              F &&f) noexcept(std::is_nothrow_invocable_v<F &, const U &, const V &>) {
   if (a.size() != b.size())
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   if (out.size() < a.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   if (!ref_detail::disjoint(out, a) || !ref_detail::disjoint(out, b))
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   for (std::size_t i = 0; i < a.size(); ++i)
     out[i] = f(a[i], b[i]);
   return {};
@@ -100,7 +100,7 @@ template <std::integral Acc, std::integral T> [[nodiscard]] result<Acc> try_sum(
   for (std::size_t i = 0; i < in.size(); ++i) {
     auto next = checked_add<Acc>(acc, static_cast<Acc>(in[i]));
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     acc = *next;
   }
   return acc;
@@ -109,15 +109,15 @@ template <std::integral Acc, std::integral T> [[nodiscard]] result<Acc> try_sum(
 template <std::integral Acc, std::integral T, std::integral U>
 [[nodiscard]] result<Acc> try_dot(span<T> a, span<U> b) noexcept {
   if (a.size() != b.size())
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   Acc acc{};
   for (std::size_t i = 0; i < a.size(); ++i) {
     auto term = checked_mul<Acc>(static_cast<Acc>(a[i]), static_cast<Acc>(b[i]));
     if (!term)
-      return unexpected(term.error());
+      return reloco::unexpected(term.error());
     auto next = checked_add<Acc>(acc, *term);
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     acc = *next;
   }
   return acc;
@@ -125,7 +125,7 @@ template <std::integral Acc, std::integral T, std::integral U>
 
 template <class T> [[nodiscard]] result<std::size_t> try_argmin(span<T> in) noexcept {
   if (in.empty())
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   std::size_t best = 0;
   for (std::size_t i = 1; i < in.size(); ++i)
     if (in[i] < in[best])
@@ -135,7 +135,7 @@ template <class T> [[nodiscard]] result<std::size_t> try_argmin(span<T> in) noex
 
 template <class T> [[nodiscard]] result<std::size_t> try_argmax(span<T> in) noexcept {
   if (in.empty())
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   std::size_t best = 0;
   for (std::size_t i = 1; i < in.size(); ++i)
     if (in[best] < in[i])
@@ -146,28 +146,28 @@ template <class T> [[nodiscard]] result<std::size_t> try_argmax(span<T> in) noex
 template <class T> [[nodiscard]] result<std::remove_const_t<T>> try_min(span<T> in) noexcept {
   auto idx = try_argmin(in);
   if (!idx)
-    return unexpected(idx.error());
+    return reloco::unexpected(idx.error());
   return in[*idx];
 }
 
 template <class T> [[nodiscard]] result<std::remove_const_t<T>> try_max(span<T> in) noexcept {
   auto idx = try_argmax(in);
   if (!idx)
-    return unexpected(idx.error());
+    return reloco::unexpected(idx.error());
   return in[*idx];
 }
 
 template <std::integral Acc, std::integral T>
 [[nodiscard]] result<void> try_inclusive_scan(span<Acc> out, span<T> in) noexcept {
   if (out.size() < in.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   if (!ref_detail::disjoint(out, in))
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   Acc running{};
   for (std::size_t i = 0; i < in.size(); ++i) {
     auto next = checked_add<Acc>(running, static_cast<Acc>(in[i]));
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     running = *next;
     out[i] = running;
   }
@@ -177,16 +177,16 @@ template <std::integral Acc, std::integral T>
 template <std::integral Acc, std::integral T>
 [[nodiscard]] result<void> try_exclusive_scan(span<Acc> out, span<T> in, Acc init = Acc{}) noexcept {
   if (out.size() < in.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   if (!ref_detail::disjoint(out, in))
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   Acc running = init;
   for (std::size_t i = 0; i < in.size(); ++i) {
     out[i] = running;
     if (i + 1 < in.size()) {
       auto next = checked_add<Acc>(running, static_cast<Acc>(in[i]));
       if (!next)
-        return unexpected(next.error());
+        return reloco::unexpected(next.error());
       running = *next;
     }
   }

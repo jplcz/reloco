@@ -79,7 +79,7 @@ public:
     if (const auto existing = find(text); existing.has_value())
       return *existing;
     if (strings_.size() >= UINT32_MAX)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     const auto id = symbol{static_cast<std::uint32_t>(strings_.size())};
 
     string_view stored;
@@ -87,7 +87,7 @@ public:
     if (!text.empty()) {
       auto block = text_.allocate(text.size(), 1);
       if (!block)
-        return unexpected(block.error());
+        return reloco::unexpected(block.error());
       copy = block->ptr;
       RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
       std::memcpy(copy, text.data(), text.size());
@@ -97,12 +97,12 @@ public:
     // On any failure below, give the copy back: it is the arena's newest allocation, so the space is reused.
     if (auto pushed = strings_.try_push_back(stored); !pushed) {
       text_.deallocate(copy, text.size());
-      return unexpected(pushed.error());
+      return reloco::unexpected(pushed.error());
     }
     if (auto inserted = index_.try_insert(stored, id.index); !inserted) {
       strings_.pop_back();
       text_.deallocate(copy, text.size());
-      return unexpected(inserted.error());
+      return reloco::unexpected(inserted.error());
     }
     return id;
   }

@@ -175,7 +175,7 @@ public:
   /// Replaces `[pos, pos + count)` (clamped to the end) with @p sv. Safe when @p sv aliases this string.
   [[nodiscard]] result<void> try_replace_range(size_type pos, size_type count, view_type sv) & noexcept {
     if (pos > self().size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     count = count < self().size() - pos ? count : self().size() - pos;
     if (sv.size() <= count) {
       if (!sv.empty())
@@ -193,7 +193,7 @@ public:
   [[nodiscard]] result<void> try_replace_range(const R &r, view_type sv) & noexcept {
     auto resolved = resolve_range(r, self().size());
     if (!resolved)
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     return try_replace_range(resolved->start, resolved->end - resolved->start, sv);
   }
 
@@ -207,7 +207,7 @@ public:
     if (from.empty() || limit == 0)
       return {};
     if (aliases_self(from) || aliases_self(to))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     size_type n = 0;
     {
       view_type rest = view_of();
@@ -224,7 +224,7 @@ public:
     if (to.size() > from.size()) {
       const size_type grow = to.size() - from.size();
       if (n > (std::numeric_limits<size_type>::max() - old_size) / grow)
-        return unexpected(error::integer_overflow);
+        return reloco::unexpected(error::integer_overflow);
       shift = n * grow;
       new_size = old_size + shift;
       if (auto r = self().try_resize(new_size); !r)
@@ -264,7 +264,7 @@ public:
   [[nodiscard]] result<Derived> try_drain(const R &r) & noexcept {
     auto resolved = resolve_range(r, self().size());
     if (!resolved)
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     return try_drain(resolved->start, resolved->end - resolved->start);
   }
 
@@ -274,13 +274,13 @@ public:
   /// Removes `[pos, pos + count)` (clamped) and returns it as a new string of the same type.
   [[nodiscard]] result<Derived> try_drain(size_type pos, size_type count) & noexcept {
     if (pos > self().size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     count = count < self().size() - pos ? count : self().size() - pos;
     auto out = self().try_create_like(view_of().substr(pos, count));
     if (!out)
-      return unexpected(out.error());
+      return reloco::unexpected(out.error());
     if (auto r = self().try_erase(pos, count); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     return out;
   }
 
@@ -399,7 +399,7 @@ public:
   [[nodiscard]] result<void> try_append_repeat(view_type sv, size_type times) & noexcept {
     const size_type old = self().size();
     if (!sv.empty() && times > (std::numeric_limits<size_type>::max() - old) / sv.size())
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (auto r = self().try_reserve(old + sv.size() * times); !r)
       return r;
     for (size_type i = 0; i < times; ++i)
@@ -451,7 +451,7 @@ public:
   [[nodiscard]] result<void> try_append_int(Int value, unsigned base = 10, bool upper = false) & noexcept {
     static_assert(std::is_integral_v<Int> && !std::is_same_v<Int, bool>, "try_append_int requires an integer type");
     if (base < 2 || base > 36)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     using U = std::make_unsigned_t<Int>;
     const bool negative = value < Int(0);
     U mag = negative ? static_cast<U>(U(0) - static_cast<U>(value)) : static_cast<U>(value);
@@ -473,7 +473,7 @@ public:
   [[nodiscard]] result<void> try_append_hex(span<const std::uint8_t> bytes, bool upper = false) & noexcept {
     const size_type old = self().size();
     if (bytes.size() > (std::numeric_limits<size_type>::max() - old) / 2)
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (auto r = self().try_reserve(old + bytes.size() * 2); !r)
       return r;
     const char *RELOCO_STATIC_STR digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -489,7 +489,7 @@ public:
   /// Decodes hexadecimal text and appends the bytes (as characters) to this string.
   [[nodiscard]] result<void> try_append_from_hex(view_type hex) & noexcept {
     if (hex.size() % 2 != 0)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const size_type old = self().size();
     if (auto r = self().try_reserve(old + hex.size() / 2); !r)
       return r;
@@ -497,7 +497,7 @@ public:
       const int hi = hex_value(hex[i]);
       const int lo = hex_value(hex[i + 1]);
       if (hi < 0 || lo < 0)
-        return rollback(old, result<void>(unexpected(error::invalid_argument)));
+        return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
       if (auto r = self().try_push_back(static_cast<CharT>(hi * 16 + lo)); !r)
         return rollback(old, r);
     }
@@ -512,7 +512,7 @@ public:
                                                  : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     const size_type old = self().size();
     if (bytes.size() > (std::numeric_limits<size_type>::max() - old) / 4 * 3)
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (auto r = self().try_reserve(old + (bytes.size() + 2) / 3 * 4); !r)
       return r;
     size_type i = 0;
@@ -545,7 +545,7 @@ public:
     while (!text.empty() && TraitsT::eq(text.back(), static_cast<CharT>('=')))
       text.remove_suffix(1);
     if (text.size() % 4 == 1)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const size_type old = self().size();
     if (auto r = self().try_reserve(old + text.size() / 4 * 3 + 2); !r)
       return r;
@@ -554,7 +554,7 @@ public:
     for (size_type i = 0; i < text.size(); ++i) {
       const int v = base64_value(text[i]);
       if (v < 0)
-        return rollback(old, result<void>(unexpected(error::invalid_argument)));
+        return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
       acc = (acc << 6) | static_cast<std::uint32_t>(v);
       bits += 6;
       if (bits >= 8) {
@@ -587,11 +587,11 @@ public:
       CharT out = sv[i];
       if (TraitsT::eq(out, static_cast<CharT>('%'))) {
         if (i + 2 >= sv.size())
-          return rollback(old, result<void>(unexpected(error::invalid_argument)));
+          return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
         const int hi = hex_value(sv[i + 1]);
         const int lo = hex_value(sv[i + 2]);
         if (hi < 0 || lo < 0)
-          return rollback(old, result<void>(unexpected(error::invalid_argument)));
+          return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
         out = static_cast<CharT>(hi * 16 + lo);
         i += 2;
       }
@@ -661,7 +661,7 @@ public:
       CharT out = sv[i];
       if (TraitsT::eq(out, static_cast<CharT>('\\'))) {
         if (++i >= sv.size())
-          return rollback(old, result<void>(unexpected(error::invalid_argument)));
+          return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
         switch (static_cast<unsigned>(sv[i])) {
         case 'n':
           out = static_cast<CharT>('\n');
@@ -682,17 +682,17 @@ public:
           break;
         case 'x': {
           if (i + 2 >= sv.size())
-            return rollback(old, result<void>(unexpected(error::invalid_argument)));
+            return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
           const int hi = hex_value(sv[i + 1]);
           const int lo = hex_value(sv[i + 2]);
           if (hi < 0 || lo < 0)
-            return rollback(old, result<void>(unexpected(error::invalid_argument)));
+            return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
           out = static_cast<CharT>(hi * 16 + lo);
           i += 2;
           break;
         }
         default:
-          return rollback(old, result<void>(unexpected(error::invalid_argument)));
+          return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
         }
       }
       if (auto r = self().try_push_back(out); !r)
@@ -719,7 +719,7 @@ public:
   /// Appends one Unicode scalar value, encoded as UTF-8 / UTF-16 / UTF-32 depending on `sizeof(CharT)`.
   [[nodiscard]] result<void> try_append_char32(char32_t cp) & noexcept {
     if (cp > 0x10FFFFu || (cp >= 0xD800u && cp <= 0xDFFFu))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     reloco::array<CharT, 4> buf{};
     size_type len = 0;
     const auto u = static_cast<std::uint32_t>(cp);
@@ -757,7 +757,7 @@ public:
   [[nodiscard]] result<void> try_append_utf8(view_type sv) & noexcept {
     static_assert(sizeof(CharT) == 1, "try_append_utf8 requires a one-byte character type");
     if (!sv.is_valid_utf8())
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return self().try_append(sv);
   }
 
@@ -785,7 +785,7 @@ public:
       if (u >= 0xD800u && u <= 0xDBFFu) {
         const auto lo = i + 1 < text.size() ? static_cast<std::uint32_t>(text[i + 1]) : 0u;
         if (lo < 0xDC00u || lo > 0xDFFFu)
-          return rollback(old, result<void>(unexpected(error::invalid_argument)));
+          return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
         cp = static_cast<char32_t>(0x10000u + ((u - 0xD800u) << 10) + (lo - 0xDC00u));
         ++i;
       }
@@ -803,11 +803,11 @@ public:
     for (size_type i = 0; i < sv.size();) {
       const auto step = detail::decode_utf8(sv, i);
       if (!step.valid)
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       const auto cp = static_cast<std::uint32_t>(step.code_point);
       const size_type need = cp >= 0x10000u ? 2 : 1;
       if (w + need > out.size())
-        return unexpected(error::out_of_bounds);
+        return reloco::unexpected(error::out_of_bounds);
       if (need == 1) {
         out[w++] = static_cast<char16_t>(cp);
       } else {
@@ -827,7 +827,7 @@ public:
     for (size_type i = 0; i < sv.size();) {
       const auto step = detail::decode_utf8(sv, i);
       if (!step.valid)
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       n += step.code_point >= char32_t{0x10000} ? 2 : 1;
       i += step.length;
     }
@@ -876,13 +876,13 @@ private:
     const size_type old = self().size();
     emit(out);
     if (st.failed)
-      return rollback(old, result<void>(unexpected(st.err)));
+      return rollback(old, result<void>(reloco::unexpected(st.err)));
     return {};
   }
 
   result<void> rollback(size_type old_size, const result<void> &failure) noexcept {
     (void)self().try_erase(old_size, npos);
-    return unexpected(failure.error());
+    return reloco::unexpected(failure.error());
   }
 
   result<void> append_percent(unsigned byte) noexcept {

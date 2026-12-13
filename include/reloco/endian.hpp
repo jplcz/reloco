@@ -141,7 +141,7 @@ RELOCO_UNSAFE_BUFFER_USAGE void unsafe_store(span<std::byte> bytes, T value) noe
 /** @brief Checked `unsafe_load`: `error::out_of_bounds` if `bytes` is shorter than `sizeof(T)`. */
 template <typename T, byte_order Order> [[nodiscard]] result<T> try_load(span<const std::byte> bytes) noexcept {
   if (bytes.size() < sizeof(T))
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   return unsafe_load<T, Order>(bytes);
 }
 
@@ -149,7 +149,7 @@ template <typename T, byte_order Order> [[nodiscard]] result<T> try_load(span<co
  */
 template <byte_order Order, typename T> [[nodiscard]] result<void> try_store(span<std::byte> bytes, T value) noexcept {
   if (bytes.size() < sizeof(T))
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   unsafe_store<Order>(bytes, value);
   return {};
 }

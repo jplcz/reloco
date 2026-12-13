@@ -159,7 +159,7 @@ public:
     // class -- neither bigger nor more aligned than what it was
     // configured for.
     if (bytes > block_size_ || alignment > block_alignment_)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
 
     for (;;) {
       lock_.lock();
@@ -178,7 +178,7 @@ public:
       // free list first, so this always re-checks rather than assuming
       // the block it just made available is still there.
       if (auto refill_res = refill(); !refill_res)
-        return unexpected(refill_res.error());
+        return reloco::unexpected(refill_res.error());
     }
   }
 
@@ -205,7 +205,7 @@ private:
   [[nodiscard]] result<void> refill() noexcept {
     auto slab_res = upstream_.allocate(slab_bytes_, block_alignment_);
     if (!slab_res)
-      return unexpected(slab_res.error());
+      return reloco::unexpected(slab_res.error());
 
     auto *base = static_cast<std::byte *>(slab_res->ptr);
 

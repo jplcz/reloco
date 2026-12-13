@@ -479,13 +479,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[0]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[size_ - 1]);
   }
 
@@ -523,13 +523,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[pos]);
   }
 
   [[nodiscard]] result<basic_string_view> try_substr(size_type pos, size_type count = npos) const noexcept {
     if (pos > size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return basic_string_view(data_ + pos, std::min(count, size_ - pos));
   }
 
@@ -537,7 +537,7 @@ public:
 
   [[nodiscard]] result<const_pointer> try_data() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return data_;
   }
 
@@ -586,7 +586,7 @@ public:
 
   [[nodiscard]] result<void> try_remove_prefix(size_type n) & noexcept {
     if (n > size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     data_ += n;
     size_ -= n;
     return {};
@@ -594,7 +594,7 @@ public:
 
   [[nodiscard]] result<void> try_remove_suffix(size_type n) & noexcept {
     if (n > size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     size_ -= n;
     return {};
   }
@@ -893,7 +893,7 @@ public:
     const auto p = detail::make_pattern<basic_string_view>(std::forward<Pat>(pat));
     const detail::string_match m = detail::find_pattern(*this, 0, p);
     if (m.pos == npos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos + m.len)};
   }
 
@@ -903,7 +903,7 @@ public:
     const auto p = detail::make_pattern<basic_string_view>(std::forward<Pat>(pat));
     const detail::string_match m = detail::rfind_pattern(*this, p);
     if (m.pos == npos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return detail::string_pair<basic_string_view>{substr(0, m.pos), substr(m.pos + m.len)};
   }
 
@@ -914,7 +914,7 @@ public:
 
   [[nodiscard]] result<detail::string_pair<basic_string_view>> try_split_at(size_type pos) const noexcept {
     if (pos > size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return split_at(pos);
   }
 
@@ -1006,7 +1006,7 @@ public:
     size_type used = 0;
     auto value = parse_prefix<Int>(radix, used);
     if (value && used != size_)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return value;
   }
 
@@ -1025,7 +1025,7 @@ public:
       return true;
     if (*this == basic_string_view("false"))
       return false;
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
 
   // ---- UTF-8 (one-byte CharT only) -----------------------------------------------------------------------------
@@ -1049,7 +1049,7 @@ public:
     for (size_type i = 0; i < size_; ++n) {
       const detail::utf8_decoded d = detail::decode_utf8(*this, i);
       if (!d.valid)
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       i += d.length;
     }
     return n;
@@ -1229,7 +1229,7 @@ private:
     if (!out)
       return out;
     if (auto r = fill(*out); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     return out;
   }
 
@@ -1260,7 +1260,7 @@ private:
 
   template <typename Str> [[nodiscard]] result<void> repeat_into(Str &out, size_type times) const noexcept {
     if (size_ != 0 && times > std::numeric_limits<size_type>::max() / size_)
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (auto r = out.try_reserve(size_ * times); !r)
       return r;
     for (size_type i = 0; i < times; ++i)
@@ -1283,7 +1283,7 @@ private:
         negative = true;
         ++i;
       } else {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
     }
     U limit = static_cast<U>(std::numeric_limits<Int>::max());
@@ -1315,9 +1315,9 @@ private:
       }
     }
     if (i == digits_begin)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     if (overflow)
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     used = i;
     return negative ? static_cast<Int>(static_cast<U>(U{0} - acc)) : static_cast<Int>(acc);
   }

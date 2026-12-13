@@ -51,7 +51,7 @@ public:
   [[nodiscard]] static result<binary_heap> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
     auto vec_res = vector<T>::try_allocate(alloc, initial_cap);
     if (!vec_res)
-      return unexpected(vec_res.error());
+      return reloco::unexpected(vec_res.error());
     return binary_heap(std::move(*vec_res));
   }
 
@@ -65,7 +65,7 @@ public:
   [[nodiscard]] result<binary_heap> try_clone(allocator_ref alloc) const noexcept {
     auto vec_res = data_.try_clone(alloc);
     if (!vec_res)
-      return unexpected(vec_res.error());
+      return reloco::unexpected(vec_res.error());
     return binary_heap(std::move(*vec_res));
   }
 
@@ -84,7 +84,7 @@ public:
   [[nodiscard]] result<void> try_push(T value) & noexcept {
     auto res = data_.try_push_back(std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     std::push_heap(data_.begin(), data_.end(), comp_);
     return {};
   }
@@ -96,7 +96,7 @@ public:
    */
   [[nodiscard]] result<T> try_pop() & noexcept {
     if (data_.empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::pop_heap(data_.begin(), data_.end(), comp_);
     T value(std::move(data_.back()));
     // The heap is non-empty (checked above), so this can never fail.

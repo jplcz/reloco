@@ -139,7 +139,7 @@ public:
     if (!sv.empty()) {
       auto res = str.try_append(sv);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
     }
     return str;
   }
@@ -171,7 +171,7 @@ public:
                                                  const basic_string &source) noexcept {
     auto res = try_allocate(alloc, source.view());
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     new (storage) basic_string(std::move(*res));
     return {};
   }
@@ -210,7 +210,7 @@ public:
     auto res = cap_ == 0 ? alloc_.allocate(required_bytes, alignof(CharT))
                          : alloc_.reallocate(data_, (cap_ + 1) * sizeof(CharT), required_bytes, alignof(CharT));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     data_ = static_cast<CharT *>(res->ptr);
     // Absorb the actual allocated block size from the returned mem_block
@@ -228,7 +228,7 @@ public:
 
     auto res = alloc_.reallocate(data_, (cap_ + 1) * sizeof(CharT), (size_ + 1) * sizeof(CharT), alignof(CharT));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     data_ = static_cast<CharT *>(res->ptr);
     cap_ = size_;
@@ -245,7 +245,7 @@ public:
 
     if (auto materialized = materialize_if_aliasing(sv); materialized) {
       if (!*materialized)
-        return unexpected(materialized->error());
+        return reloco::unexpected(materialized->error());
       return try_assign((*materialized)->view());
     }
 
@@ -268,7 +268,7 @@ public:
 
     if (auto materialized = materialize_if_aliasing(sv); materialized) {
       if (!*materialized)
-        return unexpected(materialized->error());
+        return reloco::unexpected(materialized->error());
       return try_append((*materialized)->view());
     }
 
@@ -298,7 +298,7 @@ public:
     size_type total = 0;
     for (const view_type v : views) {
       if (v.size() > static_cast<size_type>(-1) - 1 - total)
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       total += v.size();
     }
     bool any_alias = false;
@@ -307,7 +307,7 @@ public:
     if (any_alias) {
       auto joined = try_allocate(alloc_, view_type());
       if (!joined)
-        return unexpected(joined.error());
+        return reloco::unexpected(joined.error());
       if (auto r = joined->try_reserve(total); !r)
         return r;
       for (const view_type v : views)
@@ -332,7 +332,7 @@ public:
     if (!out)
       return out;
     if (auto r = out->try_append_all(parts...); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     return out;
   }
 
@@ -345,7 +345,7 @@ public:
     if (!out)
       return out;
     if (auto r = out->try_append_all(parts...); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     return out;
   }
 
@@ -360,10 +360,10 @@ public:
     for (const auto &item : items) {
       if (!first)
         if (auto r = out->try_append(separator); !r)
-          return unexpected(r.error());
+          return reloco::unexpected(r.error());
       first = false;
       if (auto r = out->try_append(static_cast<view_type>(item)); !r)
-        return unexpected(r.error());
+        return reloco::unexpected(r.error());
     }
     return out;
   }
@@ -376,7 +376,7 @@ public:
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     --size_;
     data_[size_] = CharT();
     return {};
@@ -384,13 +384,13 @@ public:
 
   [[nodiscard]] result<void> try_insert(size_type pos, view_type sv) & noexcept {
     if (pos > size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     if (sv.empty())
       return {};
 
     if (auto materialized = materialize_if_aliasing(sv); materialized) {
       if (!*materialized)
-        return unexpected(materialized->error());
+        return reloco::unexpected(materialized->error());
       return try_insert(pos, (*materialized)->view());
     }
 
@@ -419,7 +419,7 @@ public:
 
   [[nodiscard]] result<void> try_erase(size_type pos = 0, size_type count = npos) & noexcept {
     if (pos > size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     const size_type actual = std::min(count, size_ - pos);
     if (actual == 0)
       return {};
@@ -477,14 +477,14 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_[pos]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>>
   try_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[pos]);
   }
 
@@ -511,13 +511,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_[0]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[0]);
   }
 
@@ -538,13 +538,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_[size_ - 1]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[size_ - 1]);
   }
 
@@ -662,7 +662,7 @@ private:
     basic_string copy(alloc_);
     auto res = copy.try_append(sv);
     if (!res)
-      return result<basic_string>(unexpected(res.error()));
+      return result<basic_string>(reloco::unexpected(res.error()));
     return result<basic_string>(std::move(copy));
   }
 

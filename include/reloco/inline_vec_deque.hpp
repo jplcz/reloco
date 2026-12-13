@@ -97,7 +97,7 @@ public:
   [[nodiscard]] static result<inline_vec_deque> try_create_from(span<const T> items) noexcept {
     inline_vec_deque deque;
     if (auto res = deque.try_append(items); !res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return deque;
   }
   inline_vec_deque(const inline_vec_deque &) = delete;
@@ -133,21 +133,21 @@ public:
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
     if (!ops->clone_range)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
 
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
       auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
       if (!cr1)
-        return unexpected(cr1.error());
+        return reloco::unexpected(cr1.error());
       clone.len_ += s1.size();
     }
 
     if (!s2.empty()) {
       auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
       if (!cr2)
-        return unexpected(cr2.error());
+        return reloco::unexpected(cr2.error());
       clone.len_ += s2.size();
     }
 
@@ -167,7 +167,7 @@ public:
                                                  const inline_vec_deque &source) noexcept {
     auto res = source.try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     new (storage) inline_vec_deque(std::move(*res));
     return {};
   }
@@ -183,15 +183,15 @@ public:
   [[nodiscard]] result<vec_deque<T>> try_to_vec_deque(allocator_ref alloc) const & noexcept {
     auto deque_res = vec_deque<T>::try_allocate(alloc, this->size());
     if (!deque_res)
-      return unexpected(deque_res.error());
+      return reloco::unexpected(deque_res.error());
     vec_deque<T> deque = std::move(*deque_res);
     for (size_type i = 0; i < this->size(); ++i) {
       auto clone_res = construction_helpers::try_clone<T>(alloc, (*this)[i]);
       if (!clone_res)
-        return unexpected(clone_res.error());
+        return reloco::unexpected(clone_res.error());
       auto push_res = deque.try_push_back(std::move(*clone_res));
       if (!push_res)
-        return unexpected(push_res.error());
+        return reloco::unexpected(push_res.error());
     }
     return deque;
   }
@@ -213,14 +213,14 @@ public:
     auto deque_res = vec_deque<T>::try_allocate(alloc, this->size());
     if (!deque_res) {
       this->clear();
-      return unexpected(deque_res.error());
+      return reloco::unexpected(deque_res.error());
     }
     vec_deque<T> deque = std::move(*deque_res);
     while (!this->empty()) {
       auto push_res = deque.try_push_back(std::move(this->front()));
       if (!push_res) {
         this->clear();
-        return unexpected(push_res.error());
+        return reloco::unexpected(push_res.error());
       }
       std::ignore = this->try_pop_front();
     }

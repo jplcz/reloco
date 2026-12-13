@@ -286,7 +286,7 @@ public:
   /** @brief Checked pointer access: fails with `error::empty_pointer`. */
   [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     return ptr_;
   }
   result<T *> try_get() const && = delete;
@@ -406,14 +406,14 @@ public:
    */
   [[nodiscard]] result<intrusive_ptr<Derived>> intrusive_from_this() noexcept {
     if (!count_.try_add())
-      return unexpected(error::pointer_expired);
+      return reloco::unexpected(error::pointer_expired);
     return intrusive_ptr<Derived>::unsafe_adopt(static_cast<Derived *>(this));
   }
 
   /** @brief `const` overload of `intrusive_from_this()`. */
   [[nodiscard]] result<intrusive_ptr<const Derived>> intrusive_from_this() const noexcept {
     if (!count_.try_add())
-      return unexpected(error::pointer_expired);
+      return reloco::unexpected(error::pointer_expired);
     return intrusive_ptr<const Derived>::unsafe_adopt(static_cast<const Derived *>(this));
   }
 
@@ -473,13 +473,13 @@ template <typename T, typename... Args>
 
   auto block = alloc.allocate(sizeof(T), alignof(T));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
   auto *raw_ptr = static_cast<T *>(block->ptr);
 
   auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
   if (!ctor_res) {
     alloc.deallocate(block->ptr, block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   raw_ptr->template bind_allocation<T>(alloc);

@@ -228,13 +228,13 @@ public:
   [[nodiscard]] result<void> try_send(T value) noexcept {
     auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
     if (!node_result)
-      return unexpected(node_result.error());
+      return reloco::unexpected(node_result.error());
     unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
 
     {
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->receiver_alive)
-        return unexpected(error::invalid_state);
+        return reloco::unexpected(error::invalid_state);
       detail::push_node(*shared_, std::move(node));
     }
     shared_->not_empty.notify_one();
@@ -303,9 +303,9 @@ public:
           lock, [this] { return static_cast<bool>(shared_->head) || shared_->sender_count == 0; });
       --shared_->waiting_receivers;
       if (!wait_result)
-        return unexpected(wait_result.error());
+        return reloco::unexpected(wait_result.error());
       if (!shared_->head)
-        return unexpected(error::container_empty);
+        return reloco::unexpected(error::container_empty);
       popped.emplace(pop_front());
     }
     shared_->not_full.notify_one(); // No-op unless a sync_sender<T> is waiting for the room/handoff we just made.
@@ -329,11 +329,11 @@ public:
           lock, timeout, [this] { return static_cast<bool>(shared_->head) || shared_->sender_count == 0; });
       --shared_->waiting_receivers;
       if (!wait_result)
-        return unexpected(wait_result.error());
+        return reloco::unexpected(wait_result.error());
       if (!*wait_result)
-        return unexpected(error::timed_out);
+        return reloco::unexpected(error::timed_out);
       if (!shared_->head)
-        return unexpected(error::container_empty);
+        return reloco::unexpected(error::container_empty);
       popped.emplace(pop_front());
     }
     shared_->not_full.notify_one();
@@ -351,7 +351,7 @@ public:
     {
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->head)
-        return unexpected(shared_->sender_count == 0 ? error::container_empty : error::try_again);
+        return reloco::unexpected(shared_->sender_count == 0 ? error::container_empty : error::try_again);
       popped.emplace(pop_front());
     }
     shared_->not_full.notify_one();
@@ -507,7 +507,7 @@ public:
   [[nodiscard]] result<void> send(T value) noexcept {
     auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
     if (!node_result)
-      return unexpected(node_result.error());
+      return reloco::unexpected(node_result.error());
     unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
 
     unique_lock<mutex> lock(shared_->guard);
@@ -519,9 +519,9 @@ public:
     auto wait_result = shared_->not_full.wait(
         lock, [this, slot_capacity] { return shared_->queue_len < slot_capacity || !shared_->receiver_alive; });
     if (!wait_result)
-      return unexpected(wait_result.error());
+      return reloco::unexpected(wait_result.error());
     if (!shared_->receiver_alive)
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
 
     detail::push_node(*shared_, std::move(node));
     shared_->not_empty.notify_one();
@@ -532,9 +532,9 @@ public:
     auto rendezvous_wait =
         shared_->not_full.wait(lock, [this] { return shared_->queue_len == 0 || !shared_->receiver_alive; });
     if (!rendezvous_wait)
-      return unexpected(rendezvous_wait.error());
+      return reloco::unexpected(rendezvous_wait.error());
     if (shared_->queue_len != 0)
-      return unexpected(error::invalid_state); // Receiver dropped before consuming the value.
+      return reloco::unexpected(error::invalid_state); // Receiver dropped before consuming the value.
     return {};
   }
 
@@ -551,18 +551,18 @@ public:
   [[nodiscard]] result<void> try_send(T value) noexcept {
     auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
     if (!node_result)
-      return unexpected(node_result.error());
+      return reloco::unexpected(node_result.error());
     unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
 
     {
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->receiver_alive)
-        return unexpected(error::invalid_state);
+        return reloco::unexpected(error::invalid_state);
 
       bool has_room = shared_->capacity == 0 ? (shared_->queue_len == 0 && shared_->waiting_receivers > 0)
                                              : shared_->queue_len < shared_->capacity;
       if (!has_room)
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
 
       detail::push_node(*shared_, std::move(node));
     }
@@ -602,7 +602,7 @@ template <typename T> [[nodiscard]] result<std::pair<sender<T>, receiver<T>>> ch
 
   auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc);
   if (!shared)
-    return unexpected(shared.error());
+    return reloco::unexpected(shared.error());
 
   sender<T> tx(*shared);
   receiver<T> rx(std::move(*shared));
@@ -626,7 +626,7 @@ template <typename T>
 
   auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc);
   if (!shared)
-    return unexpected(shared.error());
+    return reloco::unexpected(shared.error());
   (*shared)->bounded = true;
   (*shared)->capacity = capacity;
 

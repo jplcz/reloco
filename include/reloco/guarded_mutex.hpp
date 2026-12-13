@@ -229,7 +229,7 @@ public:
    */
   [[nodiscard]] result<guard> try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     return guard(this);
   }
 

@@ -52,7 +52,7 @@ template <std::integral Acc, std::integral T> [[nodiscard]] result<Acc> try_sum(
   for (auto i : b.value().domain()) {
     auto next = checked_add<Acc>(acc, static_cast<Acc>(view(i)));
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     acc = *next;
   }
   return acc;
@@ -63,7 +63,7 @@ template <std::integral Acc, std::integral T> [[nodiscard]] result<Acc> try_sum(
 template <std::integral Acc, std::integral T, std::integral U>
 [[nodiscard]] result<Acc> try_dot(span<T> a, span<U> b) noexcept {
   if (a.size() != b.size())
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   auto bd = try_bind<detail::dot_brand>(a.size(), a, b);
   RELOCO_ASSERT(bd.has_value(), "try_dot: equal-length read-only spans cannot fail to bind");
   auto lhs = bd.value().template view<0>();
@@ -72,10 +72,10 @@ template <std::integral Acc, std::integral T, std::integral U>
   for (auto i : bd.value().domain()) {
     auto term = checked_mul<Acc>(static_cast<Acc>(lhs(i)), static_cast<Acc>(rhs(i)));
     if (!term)
-      return unexpected(term.error());
+      return reloco::unexpected(term.error());
     auto next = checked_add<Acc>(acc, *term);
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     acc = *next;
   }
   return acc;
@@ -85,7 +85,7 @@ namespace algo_detail {
 // Index of the first element for which `better(candidate, best)` holds against every earlier one.
 template <class T, class Better> [[nodiscard]] result<std::size_t> arg_best(span<T> in, Better better) noexcept {
   if (in.empty())
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   auto b = try_bind<::reloco::kernel::detail::reduce_brand>(in.size(), in);
   RELOCO_ASSERT(b.has_value(), "arg_best: binding a span to its own length cannot fail");
   auto view = b.value().template view<0>();
@@ -117,7 +117,7 @@ template <class T> [[nodiscard]] result<std::size_t> try_argmax(span<T> in) noex
 template <class T> [[nodiscard]] result<std::remove_const_t<T>> try_min(span<T> in) noexcept {
   auto idx = try_argmin(in);
   if (!idx)
-    return unexpected(idx.error());
+    return reloco::unexpected(idx.error());
   return in[*idx];
 }
 
@@ -125,7 +125,7 @@ template <class T> [[nodiscard]] result<std::remove_const_t<T>> try_min(span<T> 
 template <class T> [[nodiscard]] result<std::remove_const_t<T>> try_max(span<T> in) noexcept {
   auto idx = try_argmax(in);
   if (!idx)
-    return unexpected(idx.error());
+    return reloco::unexpected(idx.error());
   return in[*idx];
 }
 

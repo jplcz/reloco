@@ -226,9 +226,9 @@ public:
   template <typename T> [[nodiscard]] result<std::decay_t<T>> downcast() && noexcept {
     using decayed = std::decay_t<T>;
     if (!vtable_)
-      RELOCO_UNLIKELY { return unexpected(error::container_empty); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<decayed>())
-      RELOCO_UNLIKELY { return unexpected(error::invalid_argument); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
     return result<decayed>(std::move(*static_cast<decayed *>(vtable_->data(&storage_))));
   }
 
@@ -258,7 +258,7 @@ public:
     cloned.alloc_ = alloc_;
     auto res = vtable_->clone_into(&storage_, &cloned.storage_, alloc_);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     cloned.vtable_ = vtable_; // Only marked valid once construction has succeeded.
     return cloned;
   }
@@ -291,9 +291,9 @@ public:
    */
   template <typename T> [[nodiscard]] result<std::reference_wrapper<T>> try_get() & noexcept RELOCO_LIFETIMEBOUND {
     if (!vtable_)
-      RELOCO_UNLIKELY { return unexpected(error::container_empty); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
-      RELOCO_UNLIKELY { return unexpected(error::invalid_argument); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
     return result<std::reference_wrapper<T>>(std::ref(*static_cast<T *>(vtable_->data(&storage_))));
   }
 
@@ -301,9 +301,9 @@ public:
   template <typename T>
   [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!vtable_)
-      RELOCO_UNLIKELY { return unexpected(error::container_empty); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
-      RELOCO_UNLIKELY { return unexpected(error::invalid_argument); }
+      RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
     return result<std::reference_wrapper<const T>>(
         std::cref(*static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)))));
   }
@@ -362,7 +362,7 @@ private:
     } else {
       auto block = alloc.allocate(sizeof(T), alignof(T));
       if (!block)
-        return unexpected(block.error());
+        return reloco::unexpected(block.error());
       new (block->ptr) T(std::forward<Args>(args)...);
       a.storage_.heap_ptr = block->ptr;
       a.vtable_ = &object_vtable_factory<T>::heap_instance;
@@ -394,7 +394,7 @@ private:
             return construction_helpers::try_clone_at<T>(alloc, reinterpret_cast<T *>(dest->buffer),
                                                          *reinterpret_cast<const T *>(src->buffer));
           } else {
-            return unexpected(error::unsupported_operation);
+            return reloco::unexpected(error::unsupported_operation);
           }
         },
         [](storage *s) noexcept -> void * { return reinterpret_cast<void *>(s->buffer); },
@@ -414,17 +414,17 @@ private:
           if constexpr (cloneable) {
             auto block = alloc.allocate(sizeof(T), alignof(T));
             if (!block)
-              return unexpected(block.error());
+              return reloco::unexpected(block.error());
             auto res = construction_helpers::try_clone_at<T>(alloc, static_cast<T *>(block->ptr),
                                                              *static_cast<const T *>(src->heap_ptr));
             if (!res) {
               alloc.deallocate(block->ptr, sizeof(T));
-              return unexpected(res.error());
+              return reloco::unexpected(res.error());
             }
             dest->heap_ptr = block->ptr;
             return {};
           } else {
-            return unexpected(error::unsupported_operation);
+            return reloco::unexpected(error::unsupported_operation);
           }
         },
         [](storage *s) noexcept -> void * { return s->heap_ptr; },

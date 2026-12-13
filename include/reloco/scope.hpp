@@ -197,7 +197,7 @@ public:
     if (!handle) {
       if (data_->running_count.fetch_sub(1, std::memory_order_acq_rel) == 1)
         futex_wake_all(data_->running_count);
-      return unexpected(handle.error());
+      return reloco::unexpected(handle.error());
     }
     return scoped_join_handle<R>(std::move(*handle));
   }
@@ -213,7 +213,7 @@ private:
 template <typename F, typename R> [[nodiscard]] result<R> scope(F &&body, allocator_ref alloc) noexcept {
   auto data = try_allocate_combined_shared<detail::scope_data>(alloc);
   if (!data)
-    return unexpected(data.error());
+    return reloco::unexpected(data.error());
 
   thread_scope s(std::move(*data));
   if constexpr (std::is_void_v<R>) {

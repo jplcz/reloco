@@ -111,7 +111,7 @@ public:
   [[nodiscard]] constexpr result<std::reference_wrapper<T>> try_at(I... indexes) const noexcept {
     const reloco::array<std::size_t, Rank> idx{static_cast<std::size_t>(indexes)...};
     if (!in_shape(idx))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(element(offset_of(idx)));
   }
 
@@ -209,19 +209,19 @@ template <class T, std::size_t Rank, class Strides = dynamic_strides<Rank>>
 
   auto reach = detail::max_offset<Rank>(ext, str);
   if (!reach)
-    return unexpected(reach.error());
+    return reloco::unexpected(reach.error());
   std::size_t max = *reach;
   if (!std::is_constant_evaluated())
     RELOCO_FAULT_POINT_ARGS(fault::tensor_max_offset, max);
   if (max >= storage.size())
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
 
   if constexpr (!std::is_const_v<T>) {
     bool disjoint = detail::strides_are_disjoint<Rank>(ext, str);
     if (!std::is_constant_evaluated())
       RELOCO_FAULT_POINT_ARGS(fault::tensor_disjoint, disjoint);
     if (!disjoint)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
   }
   return detail::tensor_access::make(storage, extents, strides);
 }
@@ -243,7 +243,7 @@ template <class T, std::size_t Rank>
     str[d] = running;
     auto next = checked_mul(running, extents[d]);
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     running = *next;
   }
   return try_make_tensor<T, Rank>(storage, shape<Rank>(extents), dynamic_strides<Rank>(str));

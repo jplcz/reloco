@@ -124,7 +124,7 @@ template <typename T, typename Derived> struct per_cpu_provider_base {
   /** Another CPU's block, for bring-up and reporting code that is not on that CPU. */
   [[nodiscard]] static result<std::reference_wrapper<T>> get_cpu(std::size_t cpu) noexcept {
     if (cpu >= cpu_count()) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     return std::ref(dpcpu_storage<T>::get(Derived::of(static_cast<int>(cpu))));
   }

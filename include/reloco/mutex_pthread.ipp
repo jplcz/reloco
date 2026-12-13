@@ -85,7 +85,7 @@ RELOCO_API condition_variable::~condition_variable() noexcept { pthread_cond_des
 
 RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & noexcept {
   if (!locker.owns_lock())
-    return unexpected(error::not_locked);
+    return reloco::unexpected(error::not_locked);
   pthread_cond_wait(&cond_, locker.mutex()->native_handle());
   return {};
 }

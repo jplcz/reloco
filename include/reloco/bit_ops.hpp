@@ -281,7 +281,7 @@ template <typename T> [[nodiscard]] constexpr result<T> next_power_of_two(T valu
   }
   const unsigned int shift = detail::bit_width_of<T> - leading_zeros(static_cast<T>(value - 1));
   if (shift >= detail::bit_width_of<T>) {
-    return unexpected(error::integer_overflow);
+    return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(T{1} << shift);
 }
@@ -290,7 +290,7 @@ template <typename T> [[nodiscard]] constexpr result<T> next_power_of_two(T valu
 template <typename T> [[nodiscard]] constexpr result<T> div_ceil(T a, T b) noexcept {
   static_assert(std::is_unsigned_v<T> && !std::is_same_v<T, bool>, "div_ceil requires an unsigned integer");
   if (b == 0) {
-    return unexpected(error::division_by_zero);
+    return reloco::unexpected(error::division_by_zero);
   }
   const T quotient = static_cast<T>(a / b);
   return (a % b) != 0 ? static_cast<T>(quotient + 1) : quotient;
@@ -300,7 +300,7 @@ template <typename T> [[nodiscard]] constexpr result<T> div_ceil(T a, T b) noexc
 template <typename T> [[nodiscard]] result<unsigned int> ilog2(T value) noexcept {
   detail::assert_bit_int<T>();
   if (value <= 0) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   return detail::bit_width_of<T> - 1 - leading_zeros(value);
 }
@@ -309,7 +309,7 @@ template <typename T> [[nodiscard]] result<unsigned int> ilog2(T value) noexcept
 template <typename T> [[nodiscard]] result<unsigned int> ilog10(T value) noexcept {
   detail::assert_bit_int<T>();
   if (value <= 0) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   auto rest = static_cast<detail::bits_of<T>>(value);
   unsigned int digits = 0;
@@ -327,7 +327,7 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_pow(T base, unsi
   for (unsigned int i = 0; i < exp; ++i) {
     auto next = checked_mul(acc, base);
     if (!next) {
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     }
     acc = *next;
   }
@@ -338,7 +338,7 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_pow(T base, unsi
 template <typename T> [[nodiscard]] constexpr result<T> checked_shl(T value, unsigned int shift) noexcept {
   detail::assert_bit_int<T>();
   if (shift >= detail::bit_width_of<T>) {
-    return unexpected(error::integer_overflow);
+    return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(static_cast<detail::bits_of<T>>(static_cast<detail::bits_of<T>>(value) << shift));
 }
@@ -347,7 +347,7 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_shl(T value, uns
 template <typename T> [[nodiscard]] constexpr result<T> checked_shr(T value, unsigned int shift) noexcept {
   detail::assert_bit_int<T>();
   if (shift >= detail::bit_width_of<T>) {
-    return unexpected(error::integer_overflow);
+    return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(value >> shift);
 }

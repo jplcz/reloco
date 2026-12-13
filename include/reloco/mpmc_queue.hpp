@@ -104,7 +104,7 @@ public:
   template <typename... Args> [[nodiscard]] result<void> try_emplace(Args &&...args) noexcept {
     static_assert(std::is_nothrow_constructible_v<T, Args...>, "try_emplace needs a noexcept constructor");
     if (cells_ == nullptr) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     std::size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
     cell_type *c = nullptr;
@@ -117,7 +117,7 @@ public:
           break;
         }
       } else if (diff < 0) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       } else {
         pos = enqueue_pos_.load(std::memory_order_relaxed);
       }
@@ -133,7 +133,7 @@ public:
    */
   [[nodiscard]] result<T> try_pop() noexcept {
     if (cells_ == nullptr) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     std::size_t pos = dequeue_pos_.load(std::memory_order_relaxed);
     cell_type *c = nullptr;
@@ -146,7 +146,7 @@ public:
           break;
         }
       } else if (diff < 0) {
-        return unexpected(error::container_empty);
+        return reloco::unexpected(error::container_empty);
       } else {
         pos = dequeue_pos_.load(std::memory_order_relaxed);
       }
@@ -298,18 +298,18 @@ public:
    */
   [[nodiscard]] result<void> try_initialize(size_type requested_capacity) noexcept {
     if (this->cells() != nullptr) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     auto capacity = next_power_of_two<size_type>(requested_capacity < 2 ? 2 : requested_capacity);
     if (!capacity) {
-      return unexpected(capacity.error());
+      return reloco::unexpected(capacity.error());
     }
     if (*capacity > ~size_type{0} / sizeof(mpmc_queue_cell<T>)) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     auto block = alloc_.allocate(*capacity * sizeof(mpmc_queue_cell<T>), alignof(mpmc_queue_cell<T>));
     if (!block) {
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     }
     auto *cells = static_cast<mpmc_queue_cell<T> *>(block->ptr);
     for (size_type i = 0; i < *capacity; ++i) {

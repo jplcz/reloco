@@ -257,7 +257,7 @@ public:
   /** @brief The `double` bits of a float. */
   [[nodiscard]] result<std::uint64_t> float_bits() const noexcept {
     if (type_ != json_type::number_float) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return word_;
   }
@@ -310,7 +310,7 @@ public:
   result<std::reference_wrapper<json>> try_set(string_view key, const T &v) & noexcept {
     auto j = try_from(v, alloc_);
     if (!j) {
-      return unexpected(j.error());
+      return reloco::unexpected(j.error());
     }
     return try_set(key, std::move(*j));
   }
@@ -335,7 +335,7 @@ public:
   result<std::reference_wrapper<json>> try_push_back(const T &v) & noexcept {
     auto j = try_from(v, alloc_);
     if (!j) {
-      return unexpected(j.error());
+      return reloco::unexpected(j.error());
     }
     return try_push_back(std::move(*j));
   }
@@ -383,10 +383,10 @@ public:
     string_sink sink(*out);
     json_writer w(sink, indent);
     if (auto r = write(w); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     if (auto r = w.finish(); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     return out;
   }
@@ -395,10 +395,10 @@ public:
     buffer_sink sink(out.as_writable_bytes());
     json_writer w(sink, indent);
     if (auto r = write(w); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     if (auto r = w.finish(); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     return sink.size();
   }
@@ -421,7 +421,7 @@ public:
     };
     cbor_writer w(append);
     if (auto r = write(w); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     return out;
   }
@@ -430,7 +430,7 @@ public:
     buffer_sink sink(out);
     cbor_writer w(sink);
     if (auto r = write(w); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     return sink.size();
   }
@@ -597,7 +597,7 @@ public:
   /** @brief The value (`error::not_found` when missing). */
   [[nodiscard]] result<std::reference_wrapper<const json>> try_get() const noexcept {
     if (p_ == nullptr) {
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     return std::cref(*p_);
   }
@@ -627,7 +627,7 @@ public:
 
   template <typename T> [[nodiscard]] result<T> get() const noexcept {
     if (p_ == nullptr) {
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     return p_->template get<T>();
   }
@@ -686,7 +686,7 @@ inline json_cref json::operator[](int index) const & noexcept {
 template <typename T> result<T> json::get() const & noexcept {
   if constexpr (std::is_same_v<T, bool>) {
     if (type_ != json_type::boolean) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return word_ != 0;
   } else if constexpr (detail::json_gettable_integer_v<T>) {
@@ -695,30 +695,30 @@ template <typename T> result<T> json::get() const & noexcept {
       if constexpr (std::is_signed_v<T>) {
         if (v < static_cast<std::int64_t>(std::numeric_limits<T>::min()) ||
             v > static_cast<std::int64_t>(std::numeric_limits<T>::max())) {
-          return unexpected(error::out_of_range);
+          return reloco::unexpected(error::out_of_range);
         }
       } else {
         if (v < 0 || static_cast<std::uint64_t>(v) > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
-          return unexpected(error::out_of_range);
+          return reloco::unexpected(error::out_of_range);
         }
       }
       return static_cast<T>(v);
     }
     if (type_ == json_type::number_unsigned) {
       if (word_ > static_cast<std::uint64_t>(std::numeric_limits<T>::max())) {
-        return unexpected(error::out_of_range);
+        return reloco::unexpected(error::out_of_range);
       }
       return static_cast<T>(word_);
     }
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   } else if constexpr (std::is_same_v<T, string_view>) {
     if (type_ != json_type::text) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return text();
   } else if constexpr (std::is_same_v<T, span<const std::byte>>) {
     if (type_ != json_type::binary) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return span<const std::byte>(data_, size_);
 #ifdef RELOCO_ENABLE_FLOAT
@@ -731,7 +731,7 @@ template <typename T> result<T> json::get() const & noexcept {
     case json_type::number_unsigned:
       return static_cast<double>(word_);
     default:
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
 #endif
   } else {

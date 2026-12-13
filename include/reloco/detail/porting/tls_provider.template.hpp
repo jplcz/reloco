@@ -55,7 +55,7 @@ template <typename T, typename Tag> struct tls_provider {
       }
     }
     mtx_unlock(&list_state::lock);
-    return unexpected(error::not_found); // no set() yet for this thread/Tag.
+    return reloco::unexpected(error::not_found); // no set() yet for this thread/Tag.
   }
 
   static result<void> set(T value, allocator_ref alloc = default_allocator()) noexcept {
@@ -71,7 +71,7 @@ template <typename T, typename Tag> struct tls_provider {
     auto *n = static_cast<node *>(malloc(sizeof(node), M_DEVBUF, M_NOWAIT));
     if (n == nullptr) {
       mtx_unlock(&list_state::lock);
-      return unexpected(error::resource_exhausted);
+      return reloco::unexpected(error::resource_exhausted);
     }
     n->owner = curthread;
     n->value = std::move(value);

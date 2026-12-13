@@ -261,7 +261,7 @@ namespace detail {
 [[nodiscard]] inline RELOCO_CONSTEXPR20 result<duration> checked_duration_diff(const duration &lhs,
                                                                                const duration &rhs) noexcept {
   if (lhs < rhs)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
 
   if (auto nanos = checked_sub<std::uint32_t>(lhs.subsec_nanos(), rhs.subsec_nanos()))
     return duration::from_secs(lhs.as_secs() - rhs.as_secs()) + duration::from_nanos(*nanos);
@@ -362,7 +362,7 @@ public:
   [[nodiscard]] RELOCO_CONSTEXPR20 result<instant> checked_add(duration rhs) const noexcept {
     auto sum = since_epoch_.checked_add(rhs);
     if (!sum) {
-      return unexpected(sum.error());
+      return reloco::unexpected(sum.error());
     }
     return instant(*sum);
   }
@@ -392,7 +392,7 @@ public:
   [[nodiscard]] RELOCO_CONSTEXPR20 result<instant> checked_sub(duration rhs) const noexcept {
     auto diff = detail::checked_duration_diff(since_epoch_, rhs);
     if (!diff)
-      return unexpected(diff.error());
+      return reloco::unexpected(diff.error());
     return instant(*diff);
   }
 

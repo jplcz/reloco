@@ -65,7 +65,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_add(checked other) const noexcept {
     auto added = checked_add(value_, other.value_);
     if (!added.has_value())
-      return unexpected(added.error());
+      return reloco::unexpected(added.error());
     return checked(added.value());
   }
 
@@ -73,7 +73,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_sub(checked other) const noexcept {
     auto subtracted = checked_sub(value_, other.value_);
     if (!subtracted.has_value())
-      return unexpected(subtracted.error());
+      return reloco::unexpected(subtracted.error());
     return checked(subtracted.value());
   }
 
@@ -81,7 +81,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_mul(checked other) const noexcept {
     auto multiplied = checked_mul(value_, other.value_);
     if (!multiplied.has_value())
-      return unexpected(multiplied.error());
+      return reloco::unexpected(multiplied.error());
     return checked(multiplied.value());
   }
 
@@ -93,7 +93,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_div(checked other) const noexcept {
     auto divided = checked_div(value_, other.value_);
     if (!divided.has_value())
-      return unexpected(divided.error());
+      return reloco::unexpected(divided.error());
     return checked(divided.value());
   }
 
@@ -105,7 +105,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_rem(checked other) const noexcept {
     auto remainder = checked_rem(value_, other.value_);
     if (!remainder.has_value())
-      return unexpected(remainder.error());
+      return reloco::unexpected(remainder.error());
     return checked(remainder.value());
   }
 
@@ -116,7 +116,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_neg() const noexcept {
     auto negated = checked_neg(value_);
     if (!negated.has_value())
-      return unexpected(negated.error());
+      return reloco::unexpected(negated.error());
     return checked(negated.value());
   }
 
@@ -127,7 +127,7 @@ public:
   [[nodiscard]] constexpr result<checked> try_abs() const noexcept {
     auto absolute = checked_abs(value_);
     if (!absolute.has_value())
-      return unexpected(absolute.error());
+      return reloco::unexpected(absolute.error());
     return checked(absolute.value());
   }
 

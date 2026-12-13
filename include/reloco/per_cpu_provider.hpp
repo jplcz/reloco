@@ -94,7 +94,7 @@ template <typename T, typename Tag> struct per_cpu_provider {
   /** @brief The block of CPU `cpu` (for initialisation and aggregation); `error::out_of_bounds` past `cpu_count()`. */
   [[nodiscard]] static result<std::reference_wrapper<T>> get_cpu(std::size_t cpu) noexcept {
     if (cpu >= 1) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     return std::ref(slot());
   }
@@ -126,7 +126,7 @@ template <typename T, typename Tag> struct per_cpu_provider {
   /** @brief The calling thread's block for `cpu == 0`; `error::out_of_bounds` otherwise. */
   [[nodiscard]] static result<std::reference_wrapper<T>> get_cpu(std::size_t cpu) noexcept {
     if (cpu >= 1) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     return std::ref(slot());
   }

@@ -76,7 +76,7 @@ public:
   [[nodiscard]] static result<digraph> try_allocate(allocator_ref alloc) noexcept {
     auto adjacency_res = vector<vector<size_type>>::try_allocate(alloc);
     if (!adjacency_res)
-      return unexpected(adjacency_res.error());
+      return reloco::unexpected(adjacency_res.error());
     return digraph(std::move(*adjacency_res));
   }
 
@@ -89,13 +89,13 @@ public:
   [[nodiscard]] result<digraph> try_clone(allocator_ref alloc) const noexcept {
     auto clone_res = vector<vector<size_type>>::try_allocate(alloc, adjacency_.size());
     if (!clone_res)
-      return unexpected(clone_res.error());
+      return reloco::unexpected(clone_res.error());
     for (const auto &edges : adjacency_) {
       auto edges_res = edges.try_clone(alloc);
       if (!edges_res)
-        return unexpected(edges_res.error());
+        return reloco::unexpected(edges_res.error());
       if (auto push_res = clone_res->try_push_back(std::move(*edges_res)); !push_res)
-        return unexpected(push_res.error());
+        return reloco::unexpected(push_res.error());
     }
     return digraph(std::move(*clone_res));
   }
@@ -121,9 +121,9 @@ public:
   [[nodiscard]] result<size_type> try_add_node() noexcept {
     auto edges_res = vector<size_type>::try_allocate(adjacency_.get_allocator());
     if (!edges_res)
-      return unexpected(edges_res.error());
+      return reloco::unexpected(edges_res.error());
     if (auto push_res = adjacency_.try_push_back(std::move(*edges_res)); !push_res)
-      return unexpected(push_res.error());
+      return reloco::unexpected(push_res.error());
     return adjacency_.size() - 1;
   }
 
@@ -151,16 +151,16 @@ public:
    */
   [[nodiscard]] result<void> try_add_edge(size_type from, size_type to) noexcept {
     if (!has_node(from) || !has_node(to))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     if (from == to)
-      return unexpected(error::deadlock);
+      return reloco::unexpected(error::deadlock);
     if (has_edge(from, to))
       return {};
     auto reachable_res = try_is_reachable(to, from);
     if (!reachable_res)
-      return unexpected(reachable_res.error());
+      return reloco::unexpected(reachable_res.error());
     if (*reachable_res)
-      return unexpected(error::deadlock);
+      return reloco::unexpected(error::deadlock);
     return adjacency_[from].try_push_back(to);
   }
 
@@ -189,7 +189,7 @@ public:
     if (!path_res) {
       if (path_res.error() == error::not_found)
         return false;
-      return unexpected(path_res.error());
+      return reloco::unexpected(path_res.error());
     }
     return true;
   }
@@ -204,23 +204,23 @@ public:
    */
   [[nodiscard]] result<vector<size_type>> try_find_path(size_type from, size_type to) const noexcept {
     if (!has_node(from) || !has_node(to))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
 
     const auto alloc = adjacency_.get_allocator();
     auto parent_res = vector<size_type>::try_allocate(alloc, adjacency_.size());
     if (!parent_res)
-      return unexpected(parent_res.error());
+      return reloco::unexpected(parent_res.error());
     vector<size_type> parent = std::move(*parent_res);
     if (auto resize_res = parent.try_resize(adjacency_.size(), npos); !resize_res)
-      return unexpected(resize_res.error());
+      return reloco::unexpected(resize_res.error());
 
     auto worklist_res = vector<size_type>::try_allocate(alloc);
     if (!worklist_res)
-      return unexpected(worklist_res.error());
+      return reloco::unexpected(worklist_res.error());
     vector<size_type> worklist = std::move(*worklist_res);
 
     if (auto push_res = worklist.try_push_back(from); !push_res)
-      return unexpected(push_res.error());
+      return reloco::unexpected(push_res.error());
     parent[from] = from; // Marks `from` visited; it is its own root.
 
     bool found = from == to;
@@ -235,19 +235,19 @@ public:
           break;
         }
         if (auto push_res = worklist.try_push_back(next); !push_res)
-          return unexpected(push_res.error());
+          return reloco::unexpected(push_res.error());
       }
     }
     if (!found)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
 
     auto path_res = vector<size_type>::try_allocate(alloc);
     if (!path_res)
-      return unexpected(path_res.error());
+      return reloco::unexpected(path_res.error());
     vector<size_type> path = std::move(*path_res);
     for (size_type node = to;; node = parent[node]) {
       if (auto push_res = path.try_push_back(node); !push_res)
-        return unexpected(push_res.error());
+        return reloco::unexpected(push_res.error());
       if (node == from)
         break;
     }

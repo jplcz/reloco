@@ -305,7 +305,7 @@ public:
   template <typename Predicate>
   RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
     while (!pred())
       pthread_cond_wait(&cond_, locker.mutex()->native_handle());
     return {};
@@ -323,7 +323,7 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
                                                          Predicate pred) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
     clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
@@ -346,7 +346,7 @@ public:
    */
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
     clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
@@ -512,7 +512,7 @@ public:
   template <typename Predicate>
   RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so
     // std::condition_variable (which requires exactly this type) can be
     // used directly -- already covered by this whole backend's
@@ -534,7 +534,7 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
                                                          Predicate pred) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so
     // std::condition_variable (which requires exactly this type) can be
     // used directly -- already covered by this whole backend's
@@ -559,7 +559,7 @@ public:
    */
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
     if (!locker.owns_lock())
-      return unexpected(error::not_locked);
+      return reloco::unexpected(error::not_locked);
     std::unique_lock<std::mutex> native_lock(*locker.mutex()->native_handle(), std::adopt_lock);
     auto rel_time = std::chrono::seconds(timeout.as_secs()) + std::chrono::nanoseconds(timeout.subsec_nanos());
     const bool notified = cv_.wait_for(native_lock, rel_time) != std::cv_status::timeout;

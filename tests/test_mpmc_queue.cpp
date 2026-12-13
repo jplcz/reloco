@@ -168,9 +168,9 @@ TEST_F(MpmcQueueTest, HeapQueueReportsAllocationFailureAndOverflow) {
 
 // Every value pushed is popped exactly once, and each consumer sees each producer's values in order.
 TEST_F(MpmcQueueTest, ManyProducersManyConsumers) {
-  constexpr unsigned producers = 4;
-  constexpr unsigned consumers = 4;
-  constexpr std::uint32_t per_producer = 50000;
+  static constexpr unsigned producers = 4; // static: lambdas read it uncaptured (MSVC requires that)
+  static constexpr unsigned consumers = 4;
+  static constexpr std::uint32_t per_producer = 50000;
   reloco::heap_mpmc_queue<std::uint64_t> q;
   ASSERT_TRUE(q.try_initialize(64));
 

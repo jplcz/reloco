@@ -123,7 +123,7 @@ inline std::size_t json_format_double(std::uint64_t bits, span<char> out) noexce
 
 inline result<std::uint64_t> json_parse_double(string_view text, span<char> scratch) noexcept {
   if (scratch.size() <= text.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   for (std::size_t i = 0; i < text.size(); ++i) {
     scratch[i] = text[i];
@@ -131,7 +131,7 @@ inline result<std::uint64_t> json_parse_double(string_view text, span<char> scra
   scratch[text.size()] = '\0';
   const auto bits = __builtin_bit_cast(std::uint64_t, std::strtod(scratch.data(), nullptr));
   if ((bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) {
-    return unexpected(error::out_of_range); // overflow to infinity
+    return reloco::unexpected(error::out_of_range); // overflow to infinity
   }
   return bits;
 }
@@ -212,7 +212,7 @@ public:
       return status_;
     }
     if (depth_ != 0 || !root_done_) {
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     }
     return {};
   }
@@ -233,7 +233,7 @@ private:
   RELOCO_API void close(bool object) noexcept;
   void fail(error e) noexcept {
     if (status_) {
-      status_ = unexpected(e);
+      status_ = reloco::unexpected(e);
     }
   }
 

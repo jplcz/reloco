@@ -121,7 +121,7 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
   if (alignment <= unit) {
     detail::tlsf_block *b = find_free(size);
     if (b == nullptr)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     split_tail(b, size);
     return mem_block{payload(b), size_of(b)};
   }
@@ -129,10 +129,10 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
   // Over-aligned: take enough for the worst padding, then split the padding off the front as a free block.
   const std::size_t gap_min = header_size + min_block;
   if (size > SIZE_MAX - alignment - gap_min)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   detail::tlsf_block *b = find_free(size + alignment + gap_min);
   if (b == nullptr)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   const auto start = reinterpret_cast<std::uintptr_t>(payload(b));
   std::uintptr_t aligned = (start + alignment - 1) & ~(static_cast<std::uintptr_t>(alignment) - 1);
   if (aligned != start && aligned - start < gap_min)
@@ -153,29 +153,29 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
 
 inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t alignment) noexcept {
   if (!upstream_)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   // A pool whose single block lands in a class that map_search(size + padding) will look in.
   std::size_t need = size;
   if (alignment > unit) {
     if (need > SIZE_MAX - alignment - header_size - min_block)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     need += alignment + header_size + min_block;
   }
   if (need >= small_size) {
     const unsigned top = 63U - leading_zeros(static_cast<std::uint64_t>(need));
     const std::size_t round = std::size_t{1} << (top - sl_log2);
     if (need > SIZE_MAX - round)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     need += round;
   }
   if (need > SIZE_MAX - pool_overhead)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   std::size_t bytes = need + pool_overhead;
   if (bytes < grow_size_)
     bytes = grow_size_;
   auto raw = upstream_->allocate(bytes, alignof(std::max_align_t));
   if (!raw)
-    return unexpected(raw.error());
+    return reloco::unexpected(raw.error());
   add_region(static_cast<std::byte *>(raw->ptr), raw->size, true);
   return {};
 }
@@ -217,23 +217,23 @@ RELOCO_API result<void> tlsf_allocator_context::add_pool(span<std::byte> memory)
   const std::uintptr_t aligned = (start + unit - 1) & ~(static_cast<std::uintptr_t>(unit) - 1);
   const auto skip = static_cast<std::size_t>(aligned - start);
   if (memory.size() < skip || memory.size() - skip < pool_overhead + min_block)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   add_region(memory.data() + skip, memory.size() - skip, false);
   return {};
 }
 
 RELOCO_API result<mem_block> tlsf_allocator_context::allocate(std::size_t bytes, std::size_t alignment) noexcept {
   if (alignment == 0 || (alignment & (alignment - 1)) != 0)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   if (bytes > SIZE_MAX - unit)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   std::size_t size = round_up(bytes);
   if (size < min_block)
     size = min_block;
   if (auto got = allocate_once(size, alignment))
     return got;
   if (auto grown = grow(size, alignment); !grown)
-    return unexpected(grown.error());
+    return reloco::unexpected(grown.error());
   return allocate_once(size, alignment);
 }
 
@@ -249,13 +249,13 @@ RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr
                                                                        std::size_t new_size) noexcept {
   detail::tlsf_block *b = block_of(ptr);
   if (new_size > SIZE_MAX - unit)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
   if (size_of(b) >= want)
     return size_of(b);
   detail::tlsf_block *next = next_phys(b);
   if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   remove_free(next);
   b->size = size_of(b) + header_size + size_of(next);
   next_phys(b)->prev_phys = b;

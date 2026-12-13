@@ -89,7 +89,7 @@ public:
     while (!last) {
       auto header = bits(3);
       if (!header) {
-        return unexpected(header.error());
+        return reloco::unexpected(header.error());
       }
       last = (*header & 1U) != 0;
       result<void> block;
@@ -104,10 +104,10 @@ public:
         block = dynamic();
         break;
       default:
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       if (!block) {
-        return unexpected(block.error());
+        return reloco::unexpected(block.error());
       }
     }
     return inflate_result{pos_ - bit_count_ / 8U, produced_};
@@ -138,7 +138,7 @@ private:
     if (bit_count_ < n) {
       refill();
       if (bit_count_ < n) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
     }
     const auto v = static_cast<unsigned>(bit_buffer_ & ((std::uint64_t{1} << n) - 1U));
@@ -155,7 +155,7 @@ private:
     if (entry != 0) {
       const unsigned len = entry >> 12U;
       if (len > bit_count_) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       drop(len);
       return entry & 0x0FFFU;
@@ -166,7 +166,7 @@ private:
     int index = 0;
     for (unsigned len = 1; len <= inflate_max_bits; ++len) {
       if (len > bit_count_) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       code |= static_cast<int>((bit_buffer_ >> (len - 1U)) & 1U);
       const int count = h.count[len];
@@ -179,7 +179,7 @@ private:
       first <<= 1;
       code <<= 1;
     }
-    return unexpected(error::bad_message); // an incomplete code's unused bit pattern
+    return reloco::unexpected(error::bad_message); // an incomplete code's unused bit pattern
   }
 
   result<void> stored() noexcept {
@@ -189,19 +189,19 @@ private:
     bit_buffer_ = 0;
     bit_count_ = 0;
     if (in_.size() - pos_ < 4) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const unsigned len = static_cast<unsigned>(in_[pos_]) | (static_cast<unsigned>(in_[pos_ + 1]) << 8U);
     const unsigned nlen = static_cast<unsigned>(in_[pos_ + 2]) | (static_cast<unsigned>(in_[pos_ + 3]) << 8U);
     pos_ += 4;
     if (len != (~nlen & 0xFFFFU)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     if (in_.size() - pos_ < len) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     if (out_.size() - produced_ < len) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     for (unsigned i = 0; i < len; ++i) {
       out_[produced_++] = in_[pos_++];
@@ -213,11 +213,11 @@ private:
     for (;;) {
       auto sym = decode(work_.litlen);
       if (!sym) {
-        return unexpected(sym.error());
+        return reloco::unexpected(sym.error());
       }
       if (*sym < 256) {
         if (produced_ == out_.size()) {
-          return unexpected(error::capacity_exceeded);
+          return reloco::unexpected(error::capacity_exceeded);
         }
         out_[produced_++] = static_cast<std::byte>(*sym);
         continue;
@@ -227,30 +227,30 @@ private:
       }
       const unsigned lsym = *sym - 257;
       if (lsym >= inflate_length_base.size()) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       auto lextra = bits(inflate_length_extra[lsym]);
       if (!lextra) {
-        return unexpected(lextra.error());
+        return reloco::unexpected(lextra.error());
       }
       const std::size_t len = inflate_length_base[lsym] + *lextra;
       auto dsym = decode(work_.dist);
       if (!dsym) {
-        return unexpected(dsym.error());
+        return reloco::unexpected(dsym.error());
       }
       if (*dsym >= inflate_dist_base.size()) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       auto dextra = bits(inflate_dist_extra[*dsym]);
       if (!dextra) {
-        return unexpected(dextra.error());
+        return reloco::unexpected(dextra.error());
       }
       const std::size_t dist = inflate_dist_base[*dsym] + *dextra;
       if (dist > produced_) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       if (out_.size() - produced_ < len) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       // Byte by byte: the source may overlap what is being written (a run).
       for (std::size_t i = 0; i < len; ++i, ++produced_) {
@@ -275,33 +275,33 @@ private:
   result<void> dynamic() noexcept {
     auto counts = bits(14);
     if (!counts) {
-      return unexpected(counts.error());
+      return reloco::unexpected(counts.error());
     }
     const unsigned nlen = (*counts & 0x1FU) + 257;
     const unsigned ndist = ((*counts >> 5U) & 0x1FU) + 1;
     const unsigned ncode = (*counts >> 10U) + 4;
     if (nlen > 286 || ndist > 30) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     auto &lengths = work_.lengths;
     lengths = {};
     for (unsigned i = 0; i < ncode; ++i) {
       auto len = bits(3);
       if (!len) {
-        return unexpected(len.error());
+        return reloco::unexpected(len.error());
       }
       lengths[inflate_codelen_order[i]] = static_cast<std::uint8_t>(*len);
     }
     auto &codelen = work_.codelen;
     if (codelen.build(lengths, 0, 19) != 0) {
-      return unexpected(error::bad_message); // the code-length code must be complete
+      return reloco::unexpected(error::bad_message); // the code-length code must be complete
     }
     lengths = {};
     unsigned index = 0;
     while (index < nlen + ndist) {
       auto sym = decode(codelen);
       if (!sym) {
-        return unexpected(sym.error());
+        return reloco::unexpected(sym.error());
       }
       if (*sym < 16) {
         lengths[index++] = static_cast<std::uint8_t>(*sym);
@@ -311,45 +311,45 @@ private:
       unsigned repeat = 0;
       if (*sym == 16) {
         if (index == 0) {
-          return unexpected(error::bad_message);
+          return reloco::unexpected(error::bad_message);
         }
         value = lengths[index - 1];
         auto r = bits(2);
         if (!r) {
-          return unexpected(r.error());
+          return reloco::unexpected(r.error());
         }
         repeat = 3 + *r;
       } else if (*sym == 17) {
         auto r = bits(3);
         if (!r) {
-          return unexpected(r.error());
+          return reloco::unexpected(r.error());
         }
         repeat = 3 + *r;
       } else {
         auto r = bits(7);
         if (!r) {
-          return unexpected(r.error());
+          return reloco::unexpected(r.error());
         }
         repeat = 11 + *r;
       }
       if (index + repeat > nlen + ndist) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       while (repeat-- != 0) {
         lengths[index++] = value;
       }
     }
     if (lengths[256] == 0) {
-      return unexpected(error::bad_message); // no end-of-block code
+      return reloco::unexpected(error::bad_message); // no end-of-block code
     }
     // Incomplete codes are allowed only when they hold a single code of length 1.
     const int lerr = work_.litlen.build(lengths, 0, nlen);
     if (lerr < 0 || (lerr > 0 && nlen != work_.litlen.count[0] + work_.litlen.count[1])) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const int derr = work_.dist.build(lengths, nlen, ndist);
     if (derr < 0 || (derr > 0 && ndist != work_.dist.count[0] + work_.dist.count[1])) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     return codes();
   }
@@ -373,23 +373,23 @@ RELOCO_API result<inflate_result> inflate(span<const std::byte> in, span<std::by
 RELOCO_API result<inflate_result> zlib_decompress(span<const std::byte> in, span<std::byte> out,
                                                   inflate_workspace &work) noexcept {
   if (in.size() < 2) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const auto cmf = static_cast<unsigned>(in[0]);
   const auto flg = static_cast<unsigned>(in[1]);
   if ((cmf & 0x0FU) != 8 || (cmf >> 4U) > 7 || (cmf * 256U + flg) % 31U != 0) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   if ((flg & 0x20U) != 0) {
-    return unexpected(error::unsupported_operation); // preset dictionary
+    return reloco::unexpected(error::unsupported_operation); // preset dictionary
   }
   auto body = inflate(in.subspan(2), out, work);
   if (!body) {
-    return unexpected(body.error());
+    return reloco::unexpected(body.error());
   }
   const std::size_t trailer = 2 + body->consumed;
   if (in.size() - trailer < 4) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   std::uint32_t expected_sum = 0;
   for (std::size_t i = 0; i < 4; ++i) {
@@ -397,7 +397,7 @@ RELOCO_API result<inflate_result> zlib_decompress(span<const std::byte> in, span
   }
   const span<const std::byte> written = out.first(body->produced);
   if (adler32::compute(written) != expected_sum) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   return inflate_result{trailer + 4, body->produced};
 }
@@ -410,21 +410,21 @@ RELOCO_API result<inflate_result> gzip_decompress(span<const std::byte> in, span
   constexpr unsigned fcomment = 0x10U;
   if (in.size() < 10 || static_cast<unsigned>(in[0]) != 0x1FU || static_cast<unsigned>(in[1]) != 0x8BU ||
       static_cast<unsigned>(in[2]) != 8U) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const auto flags = static_cast<unsigned>(in[3]);
   if ((flags & 0xE0U) != 0) {
-    return unexpected(error::bad_message); // reserved flags
+    return reloco::unexpected(error::bad_message); // reserved flags
   }
   std::size_t pos = 10;
   if ((flags & fextra) != 0) {
     if (in.size() - pos < 2) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const std::size_t xlen = static_cast<std::size_t>(in[pos]) | (static_cast<std::size_t>(in[pos + 1]) << 8U);
     pos += 2;
     if (in.size() - pos < xlen) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     pos += xlen;
   }
@@ -437,40 +437,40 @@ RELOCO_API result<inflate_result> gzip_decompress(span<const std::byte> in, span
       ++pos;
     }
     if (pos == in.size()) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     ++pos;
   }
   if ((flags & fhcrc) != 0) {
     if (in.size() - pos < 2) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const std::uint32_t header_crc = crc<crc32_params, crc_mode::table>::compute(in.first(pos)) & 0xFFFFU;
     const std::uint32_t stored = static_cast<std::uint32_t>(in[pos]) | (static_cast<std::uint32_t>(in[pos + 1]) << 8U);
     if (header_crc != stored) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     pos += 2;
   }
   auto body = inflate(in.subspan(pos), out, work);
   if (!body) {
-    return unexpected(body.error());
+    return reloco::unexpected(body.error());
   }
   const std::size_t trailer = pos + body->consumed;
   if (in.size() - trailer < 8) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const span<const std::byte> written = out.first(body->produced);
   if (crc<crc32_params, crc_mode::table>::compute(written) != detail::inflate_load_le32(in, trailer) ||
       static_cast<std::uint32_t>(body->produced) != detail::inflate_load_le32(in, trailer + 4)) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   return inflate_result{trailer + 8, body->produced};
 }
 
 RELOCO_API result<std::uint32_t> gzip_uncompressed_size(span<const std::byte> in) noexcept {
   if (in.size() < 18 || static_cast<unsigned>(in[0]) != 0x1FU || static_cast<unsigned>(in[1]) != 0x8BU) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   return detail::inflate_load_le32(in, in.size() - 4);
 }

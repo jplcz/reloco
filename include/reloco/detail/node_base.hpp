@@ -183,7 +183,7 @@ public:
     auto block = alloc.allocate(node_size(type), node_alignment(type));
     RELOCO_END_UNSAFE_BUFFER_USAGE
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     return ::new (block->ptr) header();
   }
 

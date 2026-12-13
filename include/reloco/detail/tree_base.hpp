@@ -362,13 +362,13 @@ public:
   [[nodiscard]] result<tree_base> try_clone(allocator_ref alloc) const noexcept {
     auto cloned = try_allocate(alloc);
     if (!cloned)
-      return unexpected(cloned.error());
+      return reloco::unexpected(cloned.error());
     if (!root_)
       return std::move(*cloned);
 
     auto root_copy = try_clone_node(alloc, root_);
     if (!root_copy)
-      return unexpected(root_copy.error());
+      return reloco::unexpected(root_copy.error());
     cloned->root_ = *root_copy;
 
     // Walk the source and the copy in lockstep (parent links, no recursion), copying each missing child in turn.
@@ -391,7 +391,8 @@ public:
       }
       auto child_copy = try_clone_node(alloc, src_child);
       if (!child_copy)
-        return unexpected(child_copy.error()); // `cloned` (partial, left/right-consistent) is torn down by its dtor
+        return reloco::unexpected(
+            child_copy.error()); // `cloned` (partial, left/right-consistent) is torn down by its dtor
       *dst_slot = *child_copy;
       (*child_copy)->set_parent(dst);
       src = src_child;
@@ -451,13 +452,13 @@ public:
         current = current->right;
         insert_left = false;
       } else {
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
       }
     }
 
     auto node_res = node_base::try_allocate_node(alloc_, metadata_for<T>);
     if (!node_res)
-      return unexpected(node_res.error());
+      return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
     RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
@@ -466,7 +467,7 @@ public:
     RELOCO_END_UNSAFE_BUFFER_USAGE
     if (!ctor_res) {
       node_base::deallocate_node(alloc_, node, metadata_for<T>);
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
 
     node->set_parent(parent);
@@ -492,14 +493,14 @@ public:
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = find_node(key);
     if (!node)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::cref(value_of(node));
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
     header *node = find_node(key);
     if (!node)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     unlink_node(node);
     bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
     --size_;
@@ -514,7 +515,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const value_type>> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = first_;
     if (!node)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(value_of(node));
   }
 
@@ -526,7 +527,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const value_type>> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = last_;
     if (!node)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(value_of(node));
   }
 
@@ -544,7 +545,7 @@ public:
   [[nodiscard]] result<value_type> try_pop_first() & noexcept {
     header *node = first_;
     if (!node)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return pop_node(node);
   }
 
@@ -556,7 +557,7 @@ public:
   [[nodiscard]] result<value_type> try_pop_last() & noexcept {
     header *node = last_;
     if (!node)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return pop_node(node);
   }
 
@@ -764,10 +765,10 @@ private:
   [[nodiscard]] static result<header *> try_clone_node(allocator_ref alloc, const header *src) noexcept {
     auto value_copy = construction_helpers::try_clone(alloc, value_of(src));
     if (!value_copy)
-      return unexpected(value_copy.error());
+      return reloco::unexpected(value_copy.error());
     auto node_res = node_base::try_allocate_node(alloc, metadata_for<T>);
     if (!node_res)
-      return unexpected(node_res.error());
+      return reloco::unexpected(node_res.error());
     header *node = *node_res;
     RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
     auto ctor_res = construction_helpers::try_construct<T>(
@@ -775,7 +776,7 @@ private:
     RELOCO_END_UNSAFE_BUFFER_USAGE
     if (!ctor_res) {
       node_base::deallocate_node(alloc, node, metadata_for<T>);
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
     node->set_aux(src->aux());
     return node;

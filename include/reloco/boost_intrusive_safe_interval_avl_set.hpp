@@ -139,11 +139,11 @@ public:
   [[nodiscard]] result<T *> find_containing(address_type address) noexcept {
     auto it = this->upper_bound(address, this->key_comp());
     if (it == this->begin())
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     --it;
     if (address < end_of_(*it))
       return &*it;
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /** @copydoc safe_interval_list::find_overlap */
@@ -157,14 +157,14 @@ public:
       if (start < end_of_fn(item))
         return &item;
     }
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /** @copydoc safe_interval_list::find_gap */
   [[nodiscard]] result<interval_gap<address_type>> find_gap(address_type space_start, address_type space_end,
                                                             address_type min_size,
                                                             address_type alignment = address_type{1}) noexcept {
-    result<interval_gap<address_type>> found = unexpected(error::not_found);
+    result<interval_gap<address_type>> found = reloco::unexpected(error::not_found);
     for_each_gap(space_start, space_end,
                  [&found, min_size, alignment](address_type gap_start, address_type gap_end) noexcept {
                    if (auto candidate = fits(gap_start, gap_end, min_size, alignment); candidate) {
@@ -189,12 +189,12 @@ public:
                    return false; // Never stop early: the total needs every gap.
                  });
     if (total_slots == address_type{0})
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
 
     address_type pick = static_cast<address_type>(static_cast<address_type>(rng()) % total_slots);
     address_type step = alignment <= address_type{1} ? address_type{1} : alignment;
 
-    result<interval_gap<address_type>> chosen = unexpected(error::not_found);
+    result<interval_gap<address_type>> chosen = reloco::unexpected(error::not_found);
     for_each_gap(space_start, space_end,
                  [&chosen, &pick, step, min_size, alignment](address_type gap_start, address_type gap_end) noexcept {
                    address_type slots = slot_count(gap_start, gap_end, min_size, alignment);
@@ -225,14 +225,14 @@ public:
   result<T *> insert_sorted(T &target) noexcept {
     if (auto [it, inserted] = this->insert_unique(target); inserted)
       return &*it;
-    return unexpected(error::already_exists);
+    return reloco::unexpected(error::already_exists);
   }
 
   /** @copydoc safe_interval_list::try_resize */
   template <typename Resizer>
   result<T *> try_resize(T &target, address_type new_start, address_type new_end, Resizer resizer) noexcept {
     if (!(new_start < new_end))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     // Read the functors through local references so the loop does not touch `this` while it is borrowed.
     const auto &comp = this->key_comp();
     const auto &end_of_fn = end_of_;
@@ -242,13 +242,14 @@ public:
       if (comp.start_of(item) >= new_end)
         break; // Ascending order: no later item can overlap `[new_start, new_end)` either.
       if (new_start < end_of_fn(item))
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
     }
     resizer(target, new_start, new_end);
     this->erase(this->iterator_to(target));
     if (auto [it, inserted] = this->insert_unique(target); inserted)
       return &*it;
-    return unexpected(error::already_exists); // Should be unreachable: the overlap check above already excludes this.
+    return reloco::unexpected(
+        error::already_exists); // Should be unreachable: the overlap check above already excludes this.
   }
 
   /** @copydoc safe_interval_list::try_resize */
@@ -261,7 +262,7 @@ public:
     address_type size = static_cast<address_type>(end_of_(target) - start_of_(target));
     address_type new_end = static_cast<address_type>(new_start + size);
     if (new_end < new_start) // Overflow: the relocated range would wrap around.
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return try_resize(target, new_start, new_end, static_cast<Rebaser &&>(rebaser));
   }
 
@@ -325,7 +326,7 @@ private:
   fits(address_type gap_start, address_type gap_end, address_type min_size, address_type alignment) noexcept {
     address_type aligned_start = align_up(gap_start, alignment);
     if (aligned_start >= gap_end || static_cast<address_type>(gap_end - aligned_start) < min_size)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return interval_gap<address_type>{aligned_start, gap_end};
   }
 

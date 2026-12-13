@@ -545,7 +545,7 @@ template <typename T> [[nodiscard]] result<void> rebind(T &v, context &c) noexce
     }
     auto fresh = T::try_allocate(c.alloc);
     if (!fresh) {
-      return unexpected(fresh.error());
+      return reloco::unexpected(fresh.error());
     }
     v = std::move(*fresh);
   } else {
@@ -575,7 +575,7 @@ template <typename O> [[nodiscard]] result<void> fill_optional(O &v, context &c)
   if (!v.has_value()) {
     auto x = make<typename O::value_type>(c, allocator_ref());
     if (!x) {
-      return unexpected(x.error());
+      return reloco::unexpected(x.error());
     }
     v.emplace(std::move(*x));
   }
@@ -597,16 +597,16 @@ inline allocator_ref json_target(const json &v, const context &c) noexcept {
 template <typename S, typename U> [[nodiscard]] result<span<U>> resize_for(S &s, std::size_t n, context &c) noexcept {
   if constexpr (!is_fixed_array<S>::value) {
     if (auto r = rebind(s, c); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
   }
   if constexpr (is_fixed_array<S>::value) {
     if (n != s.size()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
   } else {
     if (auto r = s.try_resize(n); !r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
   }
   return span<U>(reinterpret_cast<U *>(s.data()), n);
@@ -618,22 +618,22 @@ template <typename I> [[nodiscard]] result<void> integer_from_event(const data_e
     if constexpr (std::is_signed_v<I>) {
       if (v < static_cast<std::int64_t>(std::numeric_limits<I>::min()) ||
           v > static_cast<std::int64_t>(std::numeric_limits<I>::max())) {
-        return unexpected(error::out_of_range);
+        return reloco::unexpected(error::out_of_range);
       }
       out = static_cast<I>(v);
       return {};
     } else {
-      return unexpected(error::out_of_range); // negative
+      return reloco::unexpected(error::out_of_range); // negative
     }
   }
   if (e.kind == data_kind::unsigned_integer) {
     if (e.value > static_cast<std::uint64_t>(std::numeric_limits<I>::max())) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     out = static_cast<I>(e.value);
     return {};
   }
-  return unexpected(e.kind == data_kind::number_text ? error::out_of_range : error::invalid_argument);
+  return reloco::unexpected(e.kind == data_kind::number_text ? error::out_of_range : error::invalid_argument);
 }
 
 inline result<std::size_t> decode_text(json_reader &, const data_event &e, span<char> out) noexcept {
@@ -654,7 +654,7 @@ template <typename R, std::size_t N>
   }
   auto n = decode_text(r, e, scratch.as_span());
   if (!n) {
-    return unexpected(n.error());
+    return reloco::unexpected(n.error());
   }
   return string_view(scratch.data(), *n);
 }
@@ -663,7 +663,7 @@ template <typename R> [[nodiscard]] result<void> skip_value(R &r, data_event e) 
   while (e.kind == data_kind::tag) {
     auto n = r.next();
     if (!n) {
-      return unexpected(n.error());
+      return reloco::unexpected(n.error());
     }
     e = *n;
   }
@@ -753,7 +753,7 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_parse(string_vi
     }
   }
   if (int_digits + frac_count == 0) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   long exp10 = 0;
   if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
@@ -788,12 +788,12 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_parse(string_vi
       break; // only zeros remain
     }
     if (ip > (~std::uint64_t{0} - d) / 10) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     ip = ip * 10 + d;
   }
   if ((ip >> (63U - F)) >> 1U != 0) { // ip << F would not fit 64 bits
-    return unexpected(error::out_of_range);
+    return reloco::unexpected(error::out_of_range);
   }
   // Fraction digits, into a buffer that is doubled F + 1 times.
   array<unsigned char, fx_frac_digits> frac{};
@@ -823,12 +823,12 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_parse(string_vi
   std::uint64_t mag = scaled | bits;
   if (round_up) {
     if (mag == ~std::uint64_t{0}) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     ++mag;
   }
   if (mag > limit) {
-    return unexpected(error::out_of_range);
+    return reloco::unexpected(error::out_of_range);
   }
   return fx_from_magnitude<Rep>(mag, negative);
 }
@@ -839,7 +839,7 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_from_double_bit
   const auto biased = static_cast<int>((bits >> 52U) & 0x7FFU);
   std::uint64_t mant = bits & ((std::uint64_t{1} << 52U) - 1);
   if (biased == 0x7FF) {
-    return unexpected(error::out_of_range); // infinity or NaN
+    return reloco::unexpected(error::out_of_range); // infinity or NaN
   }
   int exp2 = biased == 0 ? -1074 : biased - 1075; // value = mant * 2^exp2
   if (biased != 0) {
@@ -852,7 +852,7 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_from_double_bit
   std::uint64_t mag = 0;
   if (shift >= 0) {
     if (shift > 11 || (mant << static_cast<unsigned>(shift)) >> static_cast<unsigned>(shift) != mant) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     mag = mant << static_cast<unsigned>(shift);
   } else if (-shift <= 53) {
@@ -860,7 +860,7 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_from_double_bit
     mag = (mant >> s) + ((mant >> (s - 1)) & 1U);
   } // else below half of the last bit: 0
   if (mag > fx_limit<Rep>(negative)) {
-    return unexpected(error::out_of_range);
+    return reloco::unexpected(error::out_of_range);
   }
   return fx_from_magnitude<Rep>(mag, negative);
 }
@@ -969,18 +969,18 @@ template <typename Rep, unsigned F> [[nodiscard]] string_view fx_format(Rep raw,
 template <typename T> [[nodiscard]] result<void> fixed_from_event(const data_event &e, T &out) noexcept {
   using Rep = typename T::rep_type;
   constexpr unsigned F = T::frac_bits;
-  result<Rep> raw = unexpected(error::invalid_argument);
+  result<Rep> raw = reloco::unexpected(error::invalid_argument);
   switch (e.kind) {
   case data_kind::integer:
   case data_kind::unsigned_integer: {
     const bool negative = e.kind == data_kind::integer && e.as_int64() < 0;
     const std::uint64_t mag = negative ? std::uint64_t{0} - e.value : e.value;
     if (F < 64 && (mag >> (63U - F)) >> 1U != 0) { // mag << F would not fit 64 bits
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     const std::uint64_t scaled = mag << F;
     if (scaled > fx_limit<Rep>(negative)) {
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     }
     raw = fx_from_magnitude<Rep>(scaled, negative);
     break;
@@ -995,7 +995,7 @@ template <typename T> [[nodiscard]] result<void> fixed_from_event(const data_eve
     break;
   }
   if (!raw) {
-    return unexpected(raw.error());
+    return reloco::unexpected(raw.error());
   }
   out = T::from_raw(*raw);
   return {};
@@ -1007,7 +1007,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
 
 template <typename T> result<void> fields_from_dom(const json &j, T &v, context &c) noexcept {
   if (!j.is_object()) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   result<void> status{};
   reloco_json_fields(v, [&j, &c, &status](string_view name, auto &m) noexcept {
@@ -1021,7 +1021,7 @@ template <typename T> result<void> fields_from_dom(const json &j, T &v, context 
         if (missing_ok<T>()) {
           return true;
         }
-        status = unexpected(error::not_found);
+        status = reloco::unexpected(error::not_found);
         c.key(name);
         return false;
       }
@@ -1040,7 +1040,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     const allocator_ref a = json_target(v, c);
     auto copy = j.try_clone(a);
     if (!copy) {
-      return unexpected(copy.error());
+      return reloco::unexpected(copy.error());
     }
     store_json(v, std::move(*copy), a);
     return {};
@@ -1059,13 +1059,13 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
   } else if constexpr (has_fields<T>::value) {
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     return fields_from_dom(j, v, c);
   } else if constexpr (std::is_same_v<T, bool> || is_integer_v<T>) {
     auto r = j.get<T>();
     if (!r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     v = *r;
     return {};
@@ -1082,14 +1082,14 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
       e.kind = data_kind::float_bits;
       e.value = j.float_bits().value();
     } else {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return fixed_from_event(e, v);
   } else if constexpr (is_float_v<T>) {
 #ifdef RELOCO_ENABLE_FLOAT
     auto r = j.get<double>();
     if (!r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     v = static_cast<T>(*r);
 #endif
@@ -1098,13 +1098,13 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if constexpr (has_enum_names<T>::value) {
       auto name = j.get<string_view>();
       if (!name) {
-        return unexpected(name.error());
+        return reloco::unexpected(name.error());
       }
-      return enum_value(*name, v) ? result<void>{} : result<void>(unexpected(error::invalid_argument));
+      return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
       auto r = j.get<std::underlying_type_t<T>>();
       if (!r) {
-        return unexpected(r.error());
+        return reloco::unexpected(r.error());
       }
       v = static_cast<T>(*r);
       return {};
@@ -1112,14 +1112,14 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
   } else if constexpr (std::is_same_v<T, string_view>) {
     auto r = j.get<string_view>();
     if (!r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     v = *r;
     return {};
   } else if constexpr (is_string_v<T>) {
     auto r = j.get<string_view>();
     if (!r) {
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     }
     if (auto rb = rebind(v, c); !rb) {
       return rb;
@@ -1139,7 +1139,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (auto bin = j.get<span<const std::byte>>()) {
       auto out = resize_for<T, std::byte>(v, bin->size(), c);
       if (!out) {
-        return unexpected(out.error());
+        return reloco::unexpected(out.error());
       }
       for (std::size_t i = 0; i < bin->size(); ++i) {
         (*out)[i] = (*bin)[i];
@@ -1148,33 +1148,33 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     }
     auto text = j.get<string_view>(); // base64url, as json_writer writes byte strings
     if (!text) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     const std::size_t max = base64_decoded_max_size(text->size());
     if constexpr (is_fixed_array<T>::value) {
       auto n = base64_decode(*text, v.as_span(), base64_variant::url_unpadded);
       if (!n || *n != v.size()) {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
       return {};
     } else {
       auto out = resize_for<T, std::byte>(v, max, c);
       if (!out) {
-        return unexpected(out.error());
+        return reloco::unexpected(out.error());
       }
       auto n = base64_decode(*text, *out, base64_variant::url_unpadded);
       if (!n) {
-        return unexpected(n.error());
+        return reloco::unexpected(n.error());
       }
       return v.try_resize(*n);
     }
   } else if constexpr (is_map<T>::value) {
     if (!j.is_object()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     if (auto rb = rebind(v, c); !rb) {
       return rb;
@@ -1184,8 +1184,8 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     for (auto e : j.items()) {
       auto k = make<typename T::key_type>(c, elements);
       auto m = make<typename T::mapped_type>(c, elements);
-      result<void> r = !k   ? result<void>(unexpected(k.error()))
-                       : !m ? result<void>(unexpected(m.error()))
+      result<void> r = !k   ? result<void>(reloco::unexpected(k.error()))
+                       : !m ? result<void>(reloco::unexpected(m.error()))
                             : result<void>{};
       if (r) {
         r = k->try_append(e.key());
@@ -1195,7 +1195,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
       }
       if (r) {
         if (auto ins = v.try_insert(std::move(*k), std::move(*m)); !ins) {
-          r = unexpected(ins.error());
+          r = reloco::unexpected(ins.error());
         }
       }
       if (!r) {
@@ -1206,15 +1206,15 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     return {};
   } else if constexpr (is_fixed_array<T>::value || is_sequence<T>::value) {
     if (!j.is_array()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     if constexpr (is_fixed_array<T>::value) {
       if (j.size() != v.size()) {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
     } else {
       if (auto rb = rebind(v, c); !rb) {
@@ -1229,7 +1229,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         r = from_dom(e, v[i], c);
       } else {
         auto x = make<typename T::value_type>(c, allocator_of(v));
-        r = x ? from_dom(e, *x, c) : result<void>(unexpected(x.error()));
+        r = x ? from_dom(e, *x, c) : result<void>(reloco::unexpected(x.error()));
         if (r) {
           r = v.try_push_back(std::move(*x));
         }
@@ -1258,7 +1258,7 @@ template <typename T> result<void> put(json &out, const T &v, context &c) noexce
     return r;
   }
   auto added = out.try_push_back(std::move(child));
-  return added ? result<void>{} : result<void>(unexpected(added.error()));
+  return added ? result<void>{} : result<void>(reloco::unexpected(added.error()));
 }
 
 template <typename T> result<void> put(json &out, string_view key, const T &v, context &c) noexcept {
@@ -1267,7 +1267,7 @@ template <typename T> result<void> put(json &out, string_view key, const T &v, c
     return r;
   }
   auto added = out.try_append(key, std::move(child));
-  return added ? result<void>{} : result<void>(unexpected(added.error()));
+  return added ? result<void>{} : result<void>(reloco::unexpected(added.error()));
 }
 
 template <typename T> result<void> to_dom(json &out, const T &v, context &c) noexcept {
@@ -1275,7 +1275,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
   if constexpr (std::is_same_v<T, json>) {
     auto copy = v.try_clone(a);
     if (!copy) {
-      return unexpected(copy.error());
+      return reloco::unexpected(copy.error());
     }
     out = std::move(*copy);
     return {};
@@ -1286,7 +1286,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
   } else if constexpr (has_fields<T>::value) {
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     out = json::object(a);
     result<void> status{};
@@ -1310,11 +1310,11 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
     if constexpr (has_enum_names<T>::value) {
       string_view name;
       if (!enum_name(v, name)) {
-        return unexpected(error::invalid_argument); // a value with no listed name
+        return reloco::unexpected(error::invalid_argument); // a value with no listed name
       }
       auto s = json::try_string(name, a);
       if (!s) {
-        return unexpected(s.error());
+        return reloco::unexpected(s.error());
       }
       out = std::move(*s);
     } else {
@@ -1324,7 +1324,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
   } else if constexpr (std::is_same_v<T, string_view> || is_string_v<T>) {
     auto s = json::try_string(as_view(v), a);
     if (!s) {
-      return unexpected(s.error());
+      return reloco::unexpected(s.error());
     }
     out = std::move(*s);
     return {};
@@ -1337,14 +1337,14 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
   } else if constexpr (is_byte_container_v<T>) {
     auto b = json::try_binary(span<const std::byte>(v.data(), v.size()), a);
     if (!b) {
-      return unexpected(b.error());
+      return reloco::unexpected(b.error());
     }
     out = std::move(*b);
     return {};
   } else if constexpr (is_map<T>::value) {
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     out = json::object(a);
     for (const auto &e : v) {
@@ -1356,7 +1356,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
   } else if constexpr (is_fixed_array<T>::value || is_sequence<T>::value || is_span<T>::value) {
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     out = json::array(a);
     for (const auto &e : v) {
@@ -1412,7 +1412,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
     if constexpr (has_enum_names<T>::value) {
       string_view name;
       if (!enum_name(v, name)) {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
       w.string(name);
     } else {
@@ -1467,21 +1467,21 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
   for (;;) {
     auto k = r.next();
     if (!k) {
-      return unexpected(k.error());
+      return reloco::unexpected(k.error());
     }
     if (k->kind == data_kind::end_object) {
       break;
     }
     if (k->kind != data_kind::text) {
-      return unexpected(error::unsupported_operation); // CBOR map keys must be text
+      return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
     }
     auto key = event_text(r, *k, c.key_buf);
     if (!key) {
-      return unexpected(key.error());
+      return reloco::unexpected(key.error());
     }
     auto val = r.next();
     if (!val) {
-      return unexpected(val.error());
+      return reloco::unexpected(val.error());
     }
     bool matched = false;
     std::size_t index = 0;
@@ -1522,7 +1522,7 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
       if (missing_ok<T>()) {
         return true;
       }
-      status = unexpected(error::not_found);
+      status = reloco::unexpected(error::not_found);
       c.key(name);
       return false;
     }
@@ -1532,7 +1532,7 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
 
 template <typename R, typename S> result<void> read_string(R &r, const data_event &e, S &s, context &c) noexcept {
   if (e.kind != data_kind::text) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   if (!e.encoded) {
     if (auto rb = rebind(s, c); !rb) {
@@ -1543,17 +1543,17 @@ template <typename R, typename S> result<void> read_string(R &r, const data_even
   }
   auto out = resize_for<S, char>(s, static_cast<std::size_t>(e.value), c);
   if (!out) {
-    return unexpected(out.error());
+    return reloco::unexpected(out.error());
   }
   auto n = decode_text(r, e, *out);
-  return n ? result<void>{} : result<void>(unexpected(n.error()));
+  return n ? result<void>{} : result<void>(reloco::unexpected(n.error()));
 }
 
 template <typename R, typename T> result<void> read(R &r, data_event e, T &v, context &c) noexcept {
   while (e.kind == data_kind::tag) {
     auto n = r.next();
     if (!n) {
-      return unexpected(n.error());
+      return reloco::unexpected(n.error());
     }
     e = *n;
   }
@@ -1561,28 +1561,28 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     const allocator_ref a = json_target(v, c);
     auto j = json_from_stream(r, e, a);
     if (!j) {
-      return unexpected(j.error());
+      return reloco::unexpected(j.error());
     }
     store_json(v, std::move(*j), a);
     return {};
   } else if constexpr (has_adapter<T>::value || has_adl_hooks<T>::value) {
     auto j = json_from_stream(r, e, c.alloc); // a temporary, from the caller's allocator
     if (!j) {
-      return unexpected(j.error());
+      return reloco::unexpected(j.error());
     }
     return from_dom(*j, v, c);
   } else if constexpr (has_fields<T>::value) {
     if (e.kind != data_kind::begin_object) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     return read_fields(r, v, c);
   } else if constexpr (std::is_same_v<T, bool>) {
     if (e.kind != data_kind::boolean) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     v = e.boolean;
     return {};
@@ -1606,13 +1606,13 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
       array<char, 64> scratch{};
       auto bits = json_parse_double(e.text(), scratch.as_span());
       if (!bits) {
-        return unexpected(bits.error());
+        return reloco::unexpected(bits.error());
       }
       v = static_cast<T>(__builtin_bit_cast(double, *bits));
       return {};
     }
     default:
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
 #else
     return {};
@@ -1620,13 +1620,13 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
   } else if constexpr (std::is_enum_v<T>) {
     if constexpr (has_enum_names<T>::value) {
       if (e.kind != data_kind::text) {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
       auto name = event_text(r, e, c.key_buf);
       if (!name) {
-        return unexpected(name.error());
+        return reloco::unexpected(name.error());
       }
-      return enum_value(*name, v) ? result<void>{} : result<void>(unexpected(error::invalid_argument));
+      return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
       std::underlying_type_t<T> u{};
       if (auto s = integer_from_event(e, u); !s) {
@@ -1637,10 +1637,10 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     }
   } else if constexpr (std::is_same_v<T, string_view>) {
     if (e.kind != data_kind::text) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (e.encoded) {
-      return unexpected(error::unsupported_operation); // nothing to view: use a string member
+      return reloco::unexpected(error::unsupported_operation); // nothing to view: use a string member
     }
     v = e.text();
     return {};
@@ -1659,36 +1659,36 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     if (e.kind == data_kind::bytes) {
       auto out = resize_for<T, std::byte>(v, static_cast<std::size_t>(e.value), c);
       if (!out) {
-        return unexpected(out.error());
+        return reloco::unexpected(out.error());
       }
       auto n = cbor_reader::decode_string(e, *out);
-      return n ? result<void>{} : result<void>(unexpected(n.error()));
+      return n ? result<void>{} : result<void>(reloco::unexpected(n.error()));
     }
     if (e.kind != data_kind::text || e.encoded) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     const string_view text = e.text(); // base64url
     if constexpr (is_fixed_array<T>::value) {
       auto n = base64_decode(text, v.as_span(), base64_variant::url_unpadded);
-      return n && *n == v.size() ? result<void>{} : result<void>(unexpected(error::invalid_argument));
+      return n && *n == v.size() ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
       auto out = resize_for<T, std::byte>(v, base64_decoded_max_size(text.size()), c);
       if (!out) {
-        return unexpected(out.error());
+        return reloco::unexpected(out.error());
       }
       auto n = base64_decode(text, *out, base64_variant::url_unpadded);
       if (!n) {
-        return unexpected(n.error());
+        return reloco::unexpected(n.error());
       }
       return v.try_resize(*n);
     }
   } else if constexpr (is_map<T>::value) {
     if (e.kind != data_kind::begin_object) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     if (auto rb = rebind(v, c); !rb) {
       return rb;
@@ -1698,25 +1698,25 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     for (;;) {
       auto k = r.next();
       if (!k) {
-        return unexpected(k.error());
+        return reloco::unexpected(k.error());
       }
       if (k->kind == data_kind::end_object) {
         return {};
       }
       auto key = make<typename T::key_type>(c, elements);
       if (!key) {
-        return unexpected(key.error());
+        return reloco::unexpected(key.error());
       }
       auto m = make<typename T::mapped_type>(c, elements);
       if (!m) {
-        return unexpected(m.error());
+        return reloco::unexpected(m.error());
       }
       if (auto s = read_string(r, *k, *key, c); !s) {
-        return unexpected(k->kind == data_kind::text ? s.error() : error::unsupported_operation);
+        return reloco::unexpected(k->kind == data_kind::text ? s.error() : error::unsupported_operation);
       }
       auto val = r.next();
       if (!val) {
-        return unexpected(val.error());
+        return reloco::unexpected(val.error());
       }
       if (auto s = read(r, *val, *m, c); !s) {
         c.key(as_view(*key));
@@ -1731,7 +1731,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
         if (!k->encoded) {
           c.key(k->text());
         }
-        return unexpected(ins.error());
+        return reloco::unexpected(ins.error());
       }
       if (k->encoded) {
         c.forget();
@@ -1739,11 +1739,11 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     }
   } else if constexpr (is_fixed_array<T>::value || is_sequence<T>::value) {
     if (e.kind != data_kind::begin_array) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     level l(c);
     if (!l.ok) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     if constexpr (!is_fixed_array<T>::value) {
       if (auto rb = rebind(v, c); !rb) {
@@ -1754,12 +1754,12 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
     for (std::size_t i = 0;; ++i) {
       auto x = r.next();
       if (!x) {
-        return unexpected(x.error());
+        return reloco::unexpected(x.error());
       }
       if (x->kind == data_kind::end_array) {
         if constexpr (is_fixed_array<T>::value) {
           if (i != v.size()) {
-            return unexpected(error::invalid_argument);
+            return reloco::unexpected(error::invalid_argument);
           }
         }
         return {};
@@ -1767,13 +1767,13 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
       result<void> s{};
       if constexpr (is_fixed_array<T>::value) {
         if (i >= v.size()) {
-          return unexpected(error::invalid_argument);
+          return reloco::unexpected(error::invalid_argument);
         }
         s = read(r, *x, v[i], c);
       } else {
         auto item = make<typename T::value_type>(c, allocator_of(v));
         if (!item) {
-          return unexpected(item.error());
+          return reloco::unexpected(item.error());
         }
         s = read(r, *x, *item, c);
         if (s) {
@@ -1817,7 +1817,7 @@ template <typename T> [[nodiscard]] result<T> get_value(const json &j, data_path
     return out;
   }
   if (auto r = get_into(j, *out, where, a); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   return out;
 }
@@ -1829,7 +1829,7 @@ template <typename T> result<json> json::try_from(const T &v, allocator_ref allo
   detail::json_ser::context c;
   c.alloc = alloc;
   if (auto r = detail::json_ser::to_dom(out, v, c); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   return out;
 }
@@ -1878,7 +1878,7 @@ template <typename R, typename T>
   c.alloc = a;
   auto e = r.next();
   if (!e) {
-    return unexpected(e.error());
+    return reloco::unexpected(e.error());
   }
   return read(r, *e, v, c);
 }
@@ -1890,7 +1890,7 @@ template <typename T>
     return s;
   }
   auto end = r.next(); // only whitespace may follow
-  return end ? result<void>{} : result<void>(unexpected(end.error()));
+  return end ? result<void>{} : result<void>(reloco::unexpected(end.error()));
 }
 
 template <typename T>
@@ -1900,7 +1900,7 @@ template <typename T>
   if (auto s = read_top(r, v, where, a); !s) {
     return s;
   }
-  return r.consumed() == bytes.size() ? result<void>{} : result<void>(unexpected(error::bad_message));
+  return r.consumed() == bytes.size() ? result<void>{} : result<void>(reloco::unexpected(error::bad_message));
 }
 
 } // namespace detail::json_ser
@@ -1949,10 +1949,10 @@ template <typename T>
   buffer_sink sink(out.as_writable_bytes());
   json_writer w(sink, indent);
   if (auto r = write_data(w, v, work); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   if (auto r = w.finish(); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   return sink.size();
 }
@@ -1976,10 +1976,10 @@ template <typename T>
   buffer_sink sink(out);
   cbor_writer w(sink);
   if (auto r = write_data(w, v, work); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   if (auto r = w.finish(); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   return sink.size();
 }

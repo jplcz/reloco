@@ -77,16 +77,16 @@ public:
   /** @brief Reads one bit. */
   [[nodiscard]] result<bool> read_bit() noexcept {
     if (bits_remaining() == 0)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return take_bit();
   }
 
   /** @brief Reads an @p count -bit field (0 to 64) as an unsigned number. */
   [[nodiscard]] result<std::uint64_t> read_bits(unsigned count) noexcept {
     if (count > 64)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     if (count > bits_remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     std::uint64_t value = 0;
     for (unsigned i = 0; i < count; ++i) {
       const std::uint64_t bit = take_bit() ? 1U : 0U;
@@ -107,7 +107,7 @@ public:
   /** @brief Skips @p count bits. */
   [[nodiscard]] result<void> skip_bits(std::size_t count) noexcept {
     if (count > bits_remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     bit_pos_ += count;
     return {};
   }
@@ -148,7 +148,7 @@ public:
   /** @brief Writes one bit. */
   [[nodiscard]] result<void> write_bit(bool bit) noexcept {
     if (bits_remaining() == 0)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     put_bit(bit);
     return {};
   }
@@ -156,9 +156,9 @@ public:
   /** @brief Writes the low @p count bits (0 to 64) of @p value. Higher bits of @p value must be zero. */
   [[nodiscard]] result<void> write_bits(std::uint64_t value, unsigned count) noexcept {
     if (count > 64 || (count < 64 && (value >> count) != 0))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     if (count > bits_remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (unsigned i = 0; i < count; ++i) {
       const unsigned which = Order == bit_order::msb_first ? count - 1U - i : i;
       put_bit(((value >> which) & 1U) != 0);

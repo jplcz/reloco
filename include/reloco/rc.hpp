@@ -291,7 +291,7 @@ public:
    */
   [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     return ptr_;
   }
   result<T *> try_get() const && = delete;
@@ -325,9 +325,9 @@ public:
    */
   [[nodiscard]] result<T *> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (ptr_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (!is_unique())
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     return ptr_;
   }
   result<T *> try_get_mut() && = delete;
@@ -350,14 +350,14 @@ public:
     static_assert(std::is_copy_constructible_v<T>, "rc::try_make_mut requires a copy-constructible T");
     static_assert(!std::is_polymorphic_v<T>, "rc::try_make_mut would slice a polymorphic T");
     if (ptr_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (is_unique())
       return ptr_;
     const allocator_ref alloc = block_->allocator();
     result<rc<T>> fresh = block_->shared_count_ == 1 ? try_allocate_combined_rc<T>(alloc, std::move(*ptr_))
                                                      : try_allocate_combined_rc<T>(alloc, std::as_const(*ptr_));
     if (!fresh)
-      return unexpected(fresh.error());
+      return reloco::unexpected(fresh.error());
     *this = std::move(fresh.value());
     return ptr_;
   }
@@ -371,9 +371,9 @@ public:
    */
   [[nodiscard]] result<T> try_unwrap() & noexcept {
     if (ptr_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (block_->shared_count_ != 1)
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     T value(std::move(*ptr_));
     reset();
     return value;
@@ -386,7 +386,7 @@ public:
   [[nodiscard]] result<T> unwrap_or_clone() && noexcept {
     static_assert(std::is_copy_constructible_v<T>, "rc::unwrap_or_clone requires a copy-constructible T");
     if (ptr_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (block_->shared_count_ == 1) {
       T value(std::move(*ptr_));
       reset();
@@ -538,9 +538,9 @@ public:
    * `error::pointer_expired` if the object is already gone. */
   [[nodiscard]] result<rc<T>> lock() const noexcept {
     if (block_ == nullptr)
-      return unexpected(error::empty_pointer);
+      return reloco::unexpected(error::empty_pointer);
     if (!block_->try_add_shared())
-      return unexpected(error::pointer_expired);
+      return reloco::unexpected(error::pointer_expired);
     return rc<T>(block_, ptr_);
   }
 
@@ -650,13 +650,13 @@ template <typename T, typename... Args>
 [[nodiscard]] result<rc<T>> try_allocate_rc(allocator_ref alloc, Args &&...args) noexcept {
   auto object_block = alloc.allocate(sizeof(T), alignof(T));
   if (!object_block)
-    return unexpected(object_block.error());
+    return reloco::unexpected(object_block.error());
   auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
   auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
   if (!ctor_res) {
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   using control_block_t = detail::rc_control_block_separate<T>;
@@ -664,7 +664,7 @@ template <typename T, typename... Args>
   if (!cb_block) {
     raw_ptr->~T();
     alloc.deallocate(object_block->ptr, object_block->size);
-    return unexpected(cb_block.error());
+    return reloco::unexpected(cb_block.error());
   }
   auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
 
@@ -688,7 +688,7 @@ template <typename T, typename... Args>
 
   auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
 
   auto *cb = new (block->ptr) control_block_t(alloc);
   T *raw_ptr = cb->object();
@@ -698,7 +698,7 @@ template <typename T, typename... Args>
     allocator_ref alloc_copy = alloc;
     cb->~control_block_t();
     alloc_copy.deallocate(block->ptr, block->size);
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
@@ -727,7 +727,7 @@ template <typename T, typename F>
 
   auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
 
   auto *cb = new (block->ptr) control_block_t(alloc);
   T *raw_ptr = cb->object();

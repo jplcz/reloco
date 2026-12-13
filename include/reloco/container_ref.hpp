@@ -41,7 +41,7 @@
  * Every operation the adapted container does not support (e.g. a container
  * with no efficient front-insertion) must still be implemented by the
  * traits specialization -- it simply always returns
- * `unexpected(error::unsupported_operation)` for that operation. There is
+ * `reloco::unexpected(error::unsupported_operation)` for that operation. There is
  * no separate optional-capability flag/nullable-function-pointer scheme
  * here (unlike `collection_view_traits::has_data`): every fallible trait
  * function must exist, and reports its own support (or lack thereof)
@@ -111,7 +111,7 @@ namespace reloco {
  * Every fallible trait function must always be defined, even for an
  * operation the concrete container cannot support (e.g. `try_push_front`
  * for a container with no efficient front-insertion): such a function
- * should simply return `unexpected(error::unsupported_operation)` rather
+ * should simply return `reloco::unexpected(error::unsupported_operation)` rather
  * than being omitted -- there is no separate capability flag to gate it
  * out at the vtable level.
  *
@@ -255,7 +255,7 @@ public:
    */
   [[nodiscard]] result<void> try_push_back(element_type value) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->push_back(ctx_, std::move(value));
   }
 
@@ -268,7 +268,7 @@ public:
    */
   [[nodiscard]] result<void> try_push_front(element_type value) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->push_front(ctx_, std::move(value));
   }
 
@@ -283,7 +283,7 @@ public:
    */
   [[nodiscard]] result<void> try_insert_at(size_type index, element_type value) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->insert_at(ctx_, index, std::move(value));
   }
 
@@ -297,7 +297,7 @@ public:
    */
   [[nodiscard]] result<void> try_erase_at(size_type index) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->erase_at(ctx_, index);
   }
 
@@ -307,7 +307,7 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept {
     if (!vtbl_ || index >= vtbl_->size(ctx_))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(vtbl_->at(ctx_, index));
   }
 
@@ -487,7 +487,7 @@ public:
    */
   [[nodiscard]] result<void> try_insert_at(key_type key, element_type value) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->insert_at(ctx_, std::move(key), std::move(value));
   }
 
@@ -500,7 +500,7 @@ public:
    */
   [[nodiscard]] result<void> try_erase(const key_type &key) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->erase(ctx_, key);
   }
 
@@ -509,10 +509,10 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(const key_type &key) noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     T *found = vtbl_->find(ctx_, key);
     if (!found)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(*found);
   }
 

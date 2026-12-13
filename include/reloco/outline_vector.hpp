@@ -186,21 +186,21 @@ template <typename T> struct container_ref_traits<reloco::outline_vector<T>> {
   static result<void> try_push_back(reloco::outline_vector<T> &c, T value) noexcept {
     auto res = c.try_push_back(std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_push_front(reloco::outline_vector<T> &c, T value) noexcept {
     auto res = c.try_insert_at(0, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_insert_at(reloco::outline_vector<T> &c, std::size_t index, T value) noexcept {
     auto res = c.try_insert_at(index, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 

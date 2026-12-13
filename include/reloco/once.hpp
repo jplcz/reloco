@@ -136,7 +136,7 @@ public:
     if (!f_result) {
       state_.store(not_started, std::memory_order_release);
       futex_wake_all(state_);
-      return unexpected(f_result.error());
+      return reloco::unexpected(f_result.error());
     }
 
     state_.store(completed, std::memory_order_release);

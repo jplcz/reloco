@@ -321,7 +321,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) const & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(*found);
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) const && = delete;
@@ -335,7 +335,7 @@ public:
   template <typename K> [[nodiscard]] result<void> try_remove(const K &key) & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     derived().unlink(*found);
     return {};
   }
@@ -355,7 +355,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() const & noexcept {
     T *node = leftmost(root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(*node);
   }
   result<std::reference_wrapper<T>> try_first() const && = delete;
@@ -364,7 +364,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() const & noexcept {
     T *node = rightmost(root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(*node);
   }
   result<std::reference_wrapper<T>> try_last() const && = delete;
@@ -373,7 +373,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_first() & noexcept {
     T *node = leftmost(root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     derived().unlink(*node);
     return std::ref(*node);
   }
@@ -382,7 +382,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_last() & noexcept {
     T *node = rightmost(root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     derived().unlink(*node);
     return std::ref(*node);
   }
@@ -514,7 +514,7 @@ public:
   [[nodiscard]] result<void> try_remove_and_dispose(const K &key, Disposer disposer) & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     derived().unlink(*found);
     disposer(*found);
     return {};
@@ -766,7 +766,7 @@ public:
   [[nodiscard]] result<key_type> find_gap(const K &min_size, const K &lo, const K &hi, EndOf end_of) const & noexcept {
     const Compare less{};
     if (!less(lo, hi))
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     const KeyOf keyOf{};
     key_type cursor = lo;
 
@@ -783,11 +783,11 @@ public:
       if (less(cursor, node_end))
         cursor = node_end;
       if (!less(cursor, hi))
-        return unexpected(error::not_found);
+        return reloco::unexpected(error::not_found);
     }
     if (less(cursor, hi) && !less(hi - cursor, min_size))
       return cursor;
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
   template <typename K, typename EndOf>
   result<key_type> find_gap(const K &min_size, const K &lo, const K &hi, EndOf end_of) const && = delete;

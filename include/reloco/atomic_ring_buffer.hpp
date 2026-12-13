@@ -98,7 +98,7 @@ public:
     auto chunk1 = tx.chunk1();
 
     if (chunk1.size() < req_elems) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
 
     U *obj = new (chunk1.data()) U{std::forward<Args>(args)...};
@@ -163,7 +163,7 @@ public:
   [[nodiscard]] result<void> try_write(span<const T> data) & noexcept {
     auto [s1, s2] = write_slices(data.size()); // Request exact size!
     if (s1.size() + s2.size() < data.size()) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
 
     size_type s1_write = std::min(s1.size(), data.size());
@@ -184,7 +184,7 @@ public:
   [[nodiscard]] result<void> try_push(T value) & noexcept {
     auto [s1, s2] = write_slices(1);
     if (s1.empty())
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     s1[0] = value;
     commit(1);
     return {};
@@ -327,7 +327,7 @@ public:
   [[nodiscard]] result<T> try_pop() & noexcept {
     auto [s1, s2] = read_slices(1);
     if (s1.empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     T val = s1[0];
     consume(1);
     return val;
@@ -346,7 +346,7 @@ public:
     auto [s1, s2] = read_slices(req_elems); // Force cache refresh!
 
     if (s1.size() + s2.size() < req_elems) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
 
     U obj;
@@ -378,7 +378,7 @@ public:
 
     const std::size_t total_avail = s1.size() + s2.size();
     if (total_avail < offset + req_elems) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
 
     U obj;
@@ -418,7 +418,7 @@ public:
     auto [is_valid, total_size] = validator(*hdr_res);
 
     if (!is_valid || total_size < header_elems) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
 
     // Explicitly demand the FULL frame from the cache!
@@ -615,14 +615,14 @@ public:
    */
   [[nodiscard]] result<void> try_initialize(size_type requested_capacity) noexcept {
     if (this->data_ != nullptr) {
-      return unexpected(error::invalid_argument); // Prevent double initialization
+      return reloco::unexpected(error::invalid_argument); // Prevent double initialization
     }
 
     size_type cap = this->round_up_power_of_2(std::max<size_type>(requested_capacity, 2));
 
     auto res = alloc_.allocate(cap * sizeof(T), alignof(T));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
 
     // Safely write the immutable state

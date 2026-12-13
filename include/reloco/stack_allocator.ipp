@@ -21,7 +21,7 @@ RELOCO_API result<mem_block> allocator_traits<stack_allocator_tag>::allocate(val
   // std::align automatically updates current_ptr and space if successful
   void *aligned_ptr = std::align(alignment, bytes, current_ptr, space);
   if (!aligned_ptr) {
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   }
 
   ctx->offset = static_cast<std::size_t>(static_cast<std::byte *>(aligned_ptr) + bytes - ctx->buffer);
@@ -41,7 +41,7 @@ RELOCO_API result<std::size_t> allocator_traits<stack_allocator_tag>::expand_in_
       return new_size;
     }
   }
-  return unexpected(error::allocation_failed);
+  return reloco::unexpected(error::allocation_failed);
 }
 
 RELOCO_END_UNSAFE_CODE

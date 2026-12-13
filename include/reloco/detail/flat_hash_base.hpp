@@ -210,17 +210,17 @@ public:
   [[nodiscard]] result<flat_hash_base> try_clone(allocator_ref alloc) const noexcept {
     auto cloned = try_allocate(alloc);
     if (!cloned)
-      return unexpected(cloned.error());
+      return reloco::unexpected(cloned.error());
     auto reserve_res = cloned->try_reserve(size_);
     if (!reserve_res)
-      return unexpected(reserve_res.error());
+      return reloco::unexpected(reserve_res.error());
     for (const auto &value : *this) {
       auto value_copy = construction_helpers::try_clone(alloc, value);
       if (!value_copy)
-        return unexpected(value_copy.error());
+        return reloco::unexpected(value_copy.error());
       auto insert_res = cloned->try_insert(std::move(*value_copy));
       if (!insert_res)
-        return unexpected(insert_res.error());
+        return reloco::unexpected(insert_res.error());
     }
     return std::move(*cloned);
   }
@@ -283,11 +283,11 @@ public:
     const KeyOf key_of{};
     const key_type &key = key_of(value);
     if (find_slot(key) != npos)
-      return unexpected(error::already_exists);
+      return reloco::unexpected(error::already_exists);
 
     auto reserve_res = try_reserve(1);
     if (!reserve_res)
-      return unexpected(reserve_res.error());
+      return reloco::unexpected(reserve_res.error());
 
     size_type index = probe_for_insert(key);
     T &placed = slots_[index].emplace(std::move(value));
@@ -302,14 +302,14 @@ public:
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     size_type index = find_slot(key);
     if (index == npos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::cref(*slots_[index]);
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
     size_type index = find_slot(key);
     if (index == npos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     erase_slot(index);
     return {};
   }
@@ -323,7 +323,7 @@ public:
   template <typename Key> [[nodiscard]] result<value_type> try_take(const Key &key) & noexcept {
     size_type index = find_slot(key);
     if (index == npos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     value_type value(std::move(*slots_[index]));
     erase_slot(index);
     return value;
@@ -466,11 +466,11 @@ private:
   [[nodiscard]] result<void> grow_to(size_type new_capacity) & noexcept {
     auto new_slots_res = vector<optional<T>>::try_allocate(get_allocator());
     if (!new_slots_res)
-      return unexpected(new_slots_res.error());
+      return reloco::unexpected(new_slots_res.error());
     auto new_slots = std::move(*new_slots_res);
     auto resize_res = new_slots.try_resize(new_capacity);
     if (!resize_res)
-      return unexpected(resize_res.error());
+      return reloco::unexpected(resize_res.error());
 
     const KeyOf key_of{};
     size_type new_mask = new_capacity - 1;

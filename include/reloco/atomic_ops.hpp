@@ -165,7 +165,7 @@ expected<T, T> fetch_update(std::atomic<T> &a, std::memory_order success_order, 
   for (;;) {
     optional<T> next = f(current);
     if (!next.has_value())
-      return unexpected(current);
+      return reloco::unexpected(current);
     if (a.compare_exchange_weak(current, *next, success_order, failure_order))
       return current;
   }

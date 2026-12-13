@@ -137,7 +137,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
                                                   std::size_t alignment) noexcept {
     const allocator_ref *real = ctx->bound();
     if (real == nullptr)
-      return unexpected(error::not_initialized);
+      return reloco::unexpected(error::not_initialized);
     return real->allocate(bytes, alignment);
   }
 
@@ -156,7 +156,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
                                                            std::size_t new_size) noexcept {
     const allocator_ref *real = ctx->bound();
     if (real == nullptr)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return real->expand_in_place(ptr, old_size, new_size);
   }
 
@@ -164,7 +164,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
                                                     std::size_t new_size, std::size_t alignment) noexcept {
     const allocator_ref *real = ctx->bound();
     if (real == nullptr)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return real->reallocate(ptr, old_size, new_size, alignment);
   }
 

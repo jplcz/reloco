@@ -274,7 +274,7 @@ public:
     auto found = table_.try_find(owner);
     if (!found) {
       lock_.unlock();
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     }
     T &value = found->get().value;
     lock_.unlock();
@@ -301,7 +301,7 @@ public:
 
     auto created = allocate_node(owner, alloc, std::move(initial));
     if (!created)
-      return unexpected(created.error());
+      return reloco::unexpected(created.error());
     node *n = *created;
 
     lock_.lock();
@@ -335,7 +335,7 @@ public:
 
     auto created = allocate_node(owner, alloc, std::move(value));
     if (!created)
-      return unexpected(created.error());
+      return reloco::unexpected(created.error());
     node *n = *created;
 
     lock_.lock();
@@ -363,7 +363,7 @@ public:
     auto found = table_.try_find(owner);
     if (!found) {
       lock_.unlock();
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     }
     node &n = found->get();
     table_.remove(n);
@@ -405,7 +405,7 @@ private:
   [[nodiscard]] static result<node *> allocate_node(const OwnerKey &owner, allocator_ref alloc, T value) noexcept {
     auto block = alloc.allocate(sizeof(node), alignof(node));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *n = ::new (block->ptr) node{{}, owner, alloc, std::move(value)};
     return n;
   }

@@ -155,14 +155,14 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
   else if constexpr (has_try_allocate_v<T, Args...>) {
     auto res = T::try_allocate(alloc, std::forward<Args>(args)...);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     static_assert(std::is_nothrow_move_constructible_v<T>, "reloco requires noexcept move-construction.");
     new (storage) T(std::move(*res));
     return {};
   } else if constexpr (has_try_create_v<T, Args...>) {
     auto res = T::try_create(std::forward<Args>(args)...);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     static_assert(std::is_nothrow_move_constructible_v<T>, "reloco requires noexcept move-construction.");
     new (storage) T(std::move(*res));
     return {};
@@ -174,9 +174,9 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
       return {};
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     } catch (...) { // std-interop-ok: swallow any other constructor exception at the exception boundary into result<>
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     }
 #else
     new (storage) T(std::forward<Args>(args)...);
@@ -217,7 +217,7 @@ construction_helpers::try_allocate(allocator_ref alloc, Args &&...args) noexcept
     T shell;
     auto res = shell.try_construct(std::forward<Args>(args)...);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return result<T>(std::move(shell));
   } else {
 #if RELOCO_HAS_EXCEPTIONS
@@ -226,9 +226,9 @@ construction_helpers::try_allocate(allocator_ref alloc, Args &&...args) noexcept
       return result<T>(T(std::forward<Args>(args)...));
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     } catch (...) { // std-interop-ok: swallow any other constructor exception at the exception boundary into result<>
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     }
 #else
     return result<T>(T(std::forward<Args>(args)...));
@@ -267,9 +267,9 @@ result<T> construction_helpers::try_clone(allocator_ref alloc, const T &source) 
       return result<T>(T(source));
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     } catch (...) { // std-interop-ok: swallow any other constructor exception at the exception boundary into result<>
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     }
 #else
     return result<T>(T(source));
@@ -297,7 +297,7 @@ result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage,
                   "reloco requires noexcept move-construction for clone fallbacks.");
     auto res = try_clone<T>(alloc, source);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 #if RELOCO_HAS_EXCEPTIONS
     // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
     try {
@@ -305,9 +305,9 @@ result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage,
       return {};
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
                                  // into result<>
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     } catch (...) { // std-interop-ok: swallow any other constructor exception at the exception boundary into result<>
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     }
 #else
     new (storage) T(std::move(*res));

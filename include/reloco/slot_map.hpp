@@ -21,7 +21,7 @@
  * @code
  * reloco::slot_map<texture> textures;
  * auto key = textures.try_insert(load("grass.png"));
- * if (!key) return unexpected(key.error());
+ * if (!key) return reloco::unexpected(key.error());
  * if (auto tex = textures.try_get(*key)) bind(tex->get());
  * textures.remove(*key);          // *key is now stale
  * textures.contains(*key);        // false, also once the slot is reused
@@ -90,7 +90,7 @@ public:
   /** @brief Makes room for @p count values in total, so that many inserts cannot fail for lack of memory. */
   [[nodiscard]] result<void> try_reserve(size_type count) & noexcept {
     if (count > max_size)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     if (auto r = values_.try_reserve(count); !r)
       return r;
     if (auto r = owners_.try_reserve(count); !r)
@@ -104,18 +104,18 @@ public:
     const size_type live = values_.size();
     const bool reuse = free_head_ != npos;
     if (live >= max_size || (!reuse && slots_.size() >= max_size))
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     // Grow every array first; after this, nothing below can fail.
     if (auto r = values_.try_reserve(live + 1); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     if (auto r = owners_.try_reserve(live + 1); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
     if (!reuse) {
       if (auto r = slots_.try_reserve(slots_.size() + 1); !r)
-        return unexpected(r.error());
+        return reloco::unexpected(r.error());
     }
     if (auto r = values_.try_emplace_back(std::forward<Args>(args)...); !r)
-      return unexpected(r.error());
+      return reloco::unexpected(r.error());
 
     std::uint32_t index;
     if (reuse) {
@@ -146,7 +146,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_get(slot_key key) & noexcept RELOCO_LIFETIMEBOUND {
     const auto pos = live_position(key);
     if (!pos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(values_[*pos]);
   }
 
@@ -154,7 +154,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const T>> try_get(slot_key key) const & noexcept RELOCO_LIFETIMEBOUND {
     const auto pos = live_position(key);
     if (!pos)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::cref(values_[*pos]);
   }
 

@@ -14,7 +14,7 @@ RELOCO_BEGIN_UNSAFE_CODE
 RELOCO_API result<void> unowned_trivial_ring_base::try_write_base(const void *src, std::size_t count,
                                                                   std::size_t elem_size) noexcept {
   if (len_ + count > cap_)
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   if (count == 0)
     return {};
 
@@ -107,7 +107,7 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
   if (new_cap <= cap_)
     return {};
   if (new_cap > max_cap)
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
 
   const std::size_t required_bytes = new_cap * elem_size;
 
@@ -119,7 +119,7 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
     }
     auto res = alloc.allocate(required_bytes, align);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     char *new_data = static_cast<char *>(res->ptr);
     if (len_ > 0) {
@@ -155,7 +155,7 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
   auto res = data_ != nullptr ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, align)
                               : alloc.allocate(required_bytes, align);
   if (!res)
-    return unexpected(res.error());
+    return reloco::unexpected(res.error());
 
   char *new_data = static_cast<char *>(res->ptr);
   const std::size_t newly_allocated_cap = res->size / elem_size;

@@ -183,7 +183,7 @@ public:
         cur = hook_of(*cur).right;
         went_left = false;
       } else {
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
       }
     }
 
@@ -214,7 +214,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) & noexcept {
     T *found = find_and_splay(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(*found);
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) && = delete;
@@ -226,7 +226,7 @@ public:
   template <typename K> [[nodiscard]] result<void> try_remove(const K &key) & noexcept {
     T *found = find_and_splay(key);
     if (found == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     unlink(*found);
     return {};
   }
@@ -246,7 +246,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() & noexcept {
     T *node = this->leftmost(this->root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     splay(node);
     return std::ref(*node);
   }
@@ -255,7 +255,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() & noexcept {
     T *node = this->rightmost(this->root_);
     if (node == nullptr)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     splay(node);
     return std::ref(*node);
   }

@@ -51,7 +51,7 @@ RELOCO_END_ALLOW_USE_AFTER_DESTROY
 RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_ref alloc) noexcept {
   auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
   auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, inline_string<15>()};
 
   pthread_t handle;
@@ -59,7 +59,7 @@ RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_
   if (rc != 0) {
     box->~thread_entry_box();
     alloc.deallocate(block->ptr, block->size);
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   }
 
   thread t;
@@ -72,7 +72,7 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
                                                   optional<std::size_t> stack_size, inline_string<15> name) noexcept {
   auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
   auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, name};
 
   pthread_attr_t attr;
@@ -83,7 +83,7 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
       pthread_attr_destroy(&attr);
       box->~thread_entry_box();
       alloc.deallocate(block->ptr, block->size);
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     attr_ptr = &attr;
   }
@@ -95,7 +95,7 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
   if (rc != 0) {
     box->~thread_entry_box();
     alloc.deallocate(block->ptr, block->size);
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   }
 
   thread t;

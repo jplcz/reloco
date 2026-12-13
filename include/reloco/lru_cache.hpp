@@ -204,31 +204,31 @@ public:
   [[nodiscard]] static result<lru_cache> try_create(size_type capacity,
                                                     allocator_ref alloc = default_allocator()) noexcept {
     if (capacity == 0)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
 
     lru_cache cache;
     cache.capacity_ = capacity;
 
     auto nodes_res = vector<optional<node>>::try_allocate(alloc, capacity);
     if (!nodes_res)
-      return unexpected(nodes_res.error());
+      return reloco::unexpected(nodes_res.error());
     cache.nodes_ = std::move(*nodes_res);
     if (auto resize_res = cache.nodes_.try_resize(capacity); !resize_res)
-      return unexpected(resize_res.error());
+      return reloco::unexpected(resize_res.error());
 
     auto free_res = vector<size_type>::try_allocate(alloc, capacity);
     if (!free_res)
-      return unexpected(free_res.error());
+      return reloco::unexpected(free_res.error());
     cache.free_ = std::move(*free_res);
     for (size_type i = capacity; i-- > 0;)
       std::ignore = cache.free_.try_push_back(i);
 
     auto index_res = flat_hash_map<Key, size_type, Hash, KeyEqual>::try_allocate(alloc);
     if (!index_res)
-      return unexpected(index_res.error());
+      return reloco::unexpected(index_res.error());
     cache.index_ = std::move(*index_res);
     if (auto reserve_res = cache.index_.try_reserve(capacity); !reserve_res)
-      return unexpected(reserve_res.error());
+      return reloco::unexpected(reserve_res.error());
 
     return cache;
   }
@@ -243,18 +243,18 @@ public:
   [[nodiscard]] result<lru_cache> try_clone(allocator_ref alloc) const noexcept {
     auto cloned = try_create(capacity_, alloc);
     if (!cloned)
-      return unexpected(cloned.error());
+      return reloco::unexpected(cloned.error());
     for (size_type idx = tail_; idx != npos; idx = nodes_[idx].value().prev) {
       const node &n = nodes_[idx].value();
       auto key_copy = construction_helpers::try_clone(alloc, n.key);
       if (!key_copy)
-        return unexpected(key_copy.error());
+        return reloco::unexpected(key_copy.error());
       auto value_copy = construction_helpers::try_clone(alloc, n.value);
       if (!value_copy)
-        return unexpected(value_copy.error());
+        return reloco::unexpected(value_copy.error());
       auto put_res = cloned->try_put(std::move(*key_copy), std::move(*value_copy));
       if (!put_res)
-        return unexpected(put_res.error());
+        return reloco::unexpected(put_res.error());
     }
     return std::move(*cloned);
   }
@@ -294,7 +294,7 @@ public:
       std::ignore = free_.try_pop_back();
     } else {
       if (tail_ == npos)
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       idx = tail_;
       std::ignore = index_.try_remove(nodes_[idx].value().key);
       list_unlink(idx);
@@ -313,7 +313,7 @@ public:
       list_unlink(idx);
       nodes_[idx].reset();
       std::ignore = free_.try_push_back(idx);
-      return unexpected(insert_res.error());
+      return reloco::unexpected(insert_res.error());
     }
     return {};
   }
@@ -326,7 +326,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<Mapped>> try_get(const K &key) & noexcept {
     auto found = index_.try_at(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     size_type idx = found->get();
     list_touch(idx);
     return std::ref(nodes_[idx].value().value);
@@ -340,7 +340,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const Mapped>> try_peek(const K &key) const & noexcept {
     auto found = index_.try_at(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     return std::cref(nodes_[found->get()].value().value);
   }
 
@@ -351,7 +351,7 @@ public:
   template <typename K> [[nodiscard]] result<std::reference_wrapper<Mapped>> try_peek_mut(const K &key) & noexcept {
     auto found = index_.try_at(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     return std::ref(nodes_[found->get()].value().value);
   }
 
@@ -367,7 +367,7 @@ public:
   template <typename K> [[nodiscard]] result<Mapped> try_remove(const K &key) & noexcept {
     auto found = index_.try_remove_entry(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     size_type idx = found->second;
     list_unlink(idx);
     Mapped value(std::move(nodes_[idx].value().value));

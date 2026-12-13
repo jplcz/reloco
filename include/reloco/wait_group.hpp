@@ -97,7 +97,7 @@ public:
   [[nodiscard]] static result<wait_group> try_create(allocator_ref alloc = default_allocator()) noexcept {
     auto state = try_allocate_combined_shared<detail::wait_group_state>(alloc);
     if (!state)
-      return unexpected(state.error());
+      return reloco::unexpected(state.error());
     return wait_group(std::move(*state));
   }
 

@@ -278,7 +278,7 @@ namespace pt_helpers {
 [[nodiscard]] inline result<void> create_key(pthread_key_t &key, void (*deleter)(void *)) noexcept {
   const int rc = pthread_key_create(&key, deleter);
   if (rc != 0)
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   return {};
 }
 
@@ -346,7 +346,7 @@ template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)
     }
   }
   if (key_create_failed_)
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   return {};
 }
 
@@ -366,7 +366,7 @@ template <typename T, typename Tag, typename Enable> struct tls_provider<T *, Ta
   [[nodiscard]] static inline result<T *> get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(nullptr);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     return static_cast<T *>(detail::pt_helpers::get(key_holder::key()));
   }
 
@@ -374,7 +374,7 @@ template <typename T, typename Tag, typename Enable> struct tls_provider<T *, Ta
   static inline result<void> set(T *value, [[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(nullptr);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     detail::pt_helpers::set(key_holder::key(), value);
     return {};
   }
@@ -396,12 +396,12 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
   [[nodiscard]] static result<std::reference_wrapper<T>> get(allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(&deleter);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     void *ptr = detail::pt_helpers::get(key_holder::key());
     if (!ptr) {
       auto created = allocate_record(alloc);
       if (!created)
-        return unexpected(created.error());
+        return reloco::unexpected(created.error());
       ptr = *created;
       detail::pt_helpers::set(key_holder::key(), ptr);
     }
@@ -412,7 +412,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
   static result<void> set(T value, allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(&deleter);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     void *ptr = detail::pt_helpers::get(key_holder::key());
     if (ptr) {
       static_cast<record *>(ptr)->value = std::move(value);
@@ -420,7 +420,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
     }
     auto created = allocate_record(alloc, std::move(value));
     if (!created)
-      return unexpected(created.error());
+      return reloco::unexpected(created.error());
     detail::pt_helpers::set(key_holder::key(), *created);
     return {};
   }
@@ -442,7 +442,7 @@ private:
   [[nodiscard]] static result<void *> allocate_record(allocator_ref alloc, Args &&...args) noexcept {
     auto block = alloc.allocate(sizeof(record), alignof(record));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *rec = ::new (block->ptr) record{alloc, T(std::forward<Args>(args)...)};
     return static_cast<void *>(rec);
   }
@@ -465,7 +465,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && detail::tl
   [[nodiscard]] static result<T> get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(nullptr);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     T value{};
     void *ptr = detail::pt_helpers::get(key_holder::key());
     std::memcpy(&value, &ptr, sizeof(T));
@@ -476,7 +476,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && detail::tl
   static result<void> set(T value, [[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(nullptr);
     if (!ensured)
-      return unexpected(ensured.error());
+      return reloco::unexpected(ensured.error());
     void *ptr = nullptr;
     std::memcpy(&ptr, &value, sizeof(T));
     detail::pt_helpers::set(key_holder::key(), ptr);

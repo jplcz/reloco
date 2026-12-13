@@ -82,12 +82,12 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_add(T a, T b) no
   detail::assert_supported_int<T>();
   if constexpr (std::is_unsigned_v<T>) {
     if (b > static_cast<T>(std::numeric_limits<T>::max() - a))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   } else {
     if (b > 0 && a > static_cast<T>(std::numeric_limits<T>::max() - b))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (b < 0 && a < static_cast<T>(std::numeric_limits<T>::min() - b))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(a + b);
 }
@@ -100,12 +100,12 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_sub(T a, T b) no
   detail::assert_supported_int<T>();
   if constexpr (std::is_unsigned_v<T>) {
     if (b > a)
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   } else {
     if (b < 0 && a > static_cast<T>(std::numeric_limits<T>::max() + b))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     if (b > 0 && a < static_cast<T>(std::numeric_limits<T>::min() + b))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(a - b);
 }
@@ -120,25 +120,25 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_mul(T a, T b) no
     return static_cast<T>(0);
   if constexpr (std::is_unsigned_v<T>) {
     if (a > static_cast<T>(std::numeric_limits<T>::max() / b))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   } else {
     const T max_v = std::numeric_limits<T>::max();
     const T min_v = std::numeric_limits<T>::min();
     if (a > 0) {
       if (b > 0) {
         if (a > static_cast<T>(max_v / b))
-          return unexpected(error::integer_overflow);
+          return reloco::unexpected(error::integer_overflow);
       } else {
         if (b < static_cast<T>(min_v / a))
-          return unexpected(error::integer_overflow);
+          return reloco::unexpected(error::integer_overflow);
       }
     } else {
       if (b > 0) {
         if (a < static_cast<T>(min_v / b))
-          return unexpected(error::integer_overflow);
+          return reloco::unexpected(error::integer_overflow);
       } else {
         if (b < static_cast<T>(max_v / a))
-          return unexpected(error::integer_overflow);
+          return reloco::unexpected(error::integer_overflow);
       }
     }
   }
@@ -266,10 +266,10 @@ template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_
 template <typename T> [[nodiscard]] constexpr result<T> checked_div(T a, T b) noexcept {
   detail::assert_supported_int<T>();
   if (b == 0)
-    return unexpected(error::division_by_zero);
+    return reloco::unexpected(error::division_by_zero);
   if constexpr (std::is_signed_v<T>) {
     if (a == std::numeric_limits<T>::min() && b == static_cast<T>(-1))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(a / b);
 }
@@ -283,10 +283,10 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_div(T a, T b) no
 template <typename T> [[nodiscard]] constexpr result<T> checked_rem(T a, T b) noexcept {
   detail::assert_supported_int<T>();
   if (b == 0)
-    return unexpected(error::division_by_zero);
+    return reloco::unexpected(error::division_by_zero);
   if constexpr (std::is_signed_v<T>) {
     if (a == std::numeric_limits<T>::min() && b == static_cast<T>(-1))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(a % b);
 }
@@ -301,11 +301,11 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_neg(T a) noexcep
   detail::assert_supported_int<T>();
   if constexpr (std::is_unsigned_v<T>) {
     if (a != 0)
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<T>(0);
   } else {
     if (a == std::numeric_limits<T>::min())
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<T>(-a);
   }
 }
@@ -323,7 +323,7 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_abs(T a) noexcep
   detail::assert_supported_int<T>();
   static_assert(std::is_signed_v<T>, "checked_abs requires a signed integer type");
   if (a == std::numeric_limits<T>::min())
-    return unexpected(error::integer_overflow);
+    return reloco::unexpected(error::integer_overflow);
   return static_cast<T>(a < 0 ? -a : a);
 }
 
@@ -350,18 +350,18 @@ template <typename To, typename From> [[nodiscard]] constexpr result<To> checked
     // itself overflow when `To` is wider than `From`) never loses range.
     if (static_cast<intmax_t>(from) < static_cast<intmax_t>(std::numeric_limits<To>::min()) ||
         static_cast<intmax_t>(from) > static_cast<intmax_t>(std::numeric_limits<To>::max()))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<To>(from);
   } else if constexpr (!std::is_signed_v<From> && !std::is_signed_v<To>) {
     // Both unsigned: same reasoning as above, but in `uintmax_t`.
     if (static_cast<uintmax_t>(from) > static_cast<uintmax_t>(std::numeric_limits<To>::max()))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<To>(from);
   } else if constexpr (std::is_signed_v<From> && !std::is_signed_v<To>) {
     // Signed source, unsigned destination: negative values never fit, and
     // large positive values must still fit within `To`'s range.
     if (from < 0 || static_cast<uintmax_t>(from) > static_cast<uintmax_t>(std::numeric_limits<To>::max()))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<To>(from);
   } else {
     // Unsigned source, signed destination: `To`'s max is always
@@ -369,7 +369,7 @@ template <typename To, typename From> [[nodiscard]] constexpr result<To> checked
     // truncation regardless of how `To` compares in width to `From`)
     // covers every combination correctly.
     if (static_cast<uintmax_t>(from) > static_cast<uintmax_t>(std::numeric_limits<To>::max()))
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     return static_cast<To>(from);
   }
 }

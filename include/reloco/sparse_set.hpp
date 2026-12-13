@@ -149,12 +149,12 @@ public:
       if (!grown) {
         grown = this->sparse_.try_resize(needed);
         if (!grown)
-          return unexpected(grown.error());
+          return reloco::unexpected(grown.error());
       }
     }
     auto pushed = this->push(key);
     if (!pushed)
-      return unexpected(pushed.error());
+      return reloco::unexpected(pushed.error());
     return true;
   }
 
@@ -187,7 +187,7 @@ public:
    * `key >= Universe`. */
   [[nodiscard]] result<bool> try_insert(Index key) & noexcept {
     if (static_cast<std::size_t>(key) >= Universe)
-      return unexpected(error::out_of_range);
+      return reloco::unexpected(error::out_of_range);
     if (this->contains(key))
       return false;
     auto pushed = this->push(key);

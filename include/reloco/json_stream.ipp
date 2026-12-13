@@ -155,7 +155,7 @@ inline std::size_t json_decimal(std::uint64_t v, array<char, 24> &buf) noexcept 
 
 RELOCO_API result<std::size_t> json_format_double_int(std::uint64_t bits, span<char> out) noexcept {
   if (out.size() < json_int_float_chars) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   const bool negative = (bits >> 63U) != 0;
   const auto biased = static_cast<unsigned>((bits >> 52U) & 0x7FFU);
@@ -174,7 +174,7 @@ RELOCO_API result<std::size_t> json_format_double_int(std::uint64_t bits, span<c
     return len;
   }
   if (biased == 0) {
-    return unexpected(error::unsupported_operation); // subnormal: far below the range
+    return reloco::unexpected(error::unsupported_operation); // subnormal: far below the range
   }
   // x = m * 2^e. In units of u = 2^(e-2) (a quarter ulp) x is V = 4m, and the doubles next to it are 4 units
   // above and 4 (or 2, just above a power of two) below. Any decimal strictly closer than half way to either
@@ -192,7 +192,7 @@ RELOCO_API result<std::size_t> json_format_double_int(std::uint64_t bits, span<c
         digits[--at] = two64[i - 1];
       }
     } else if (e > 11) {
-      return unexpected(error::unsupported_operation); // above 2^64
+      return reloco::unexpected(error::unsupported_operation); // above 2^64
     } else {
       std::uint64_t ip = m << static_cast<unsigned>(e);
       do {
@@ -203,7 +203,7 @@ RELOCO_API result<std::size_t> json_format_double_int(std::uint64_t bits, span<c
   } else {
     const auto g = static_cast<unsigned>(2 - e); // fraction bits of V
     if (g > 124) {
-      return unexpected(error::unsupported_operation); // below 2^-70
+      return reloco::unexpected(error::unsupported_operation); // below 2^-70
     }
     using u128 = fixed_int<128, false>; // native where the compiler has it
     const std::uint64_t v = m << 2U;
@@ -586,7 +586,7 @@ RELOCO_API result<data_event> json_reader::next() noexcept {
     switch (state_) {
     case state::done:
       if (more) {
-        return unexpected(error::bad_message); // something after the value
+        return reloco::unexpected(error::bad_message); // something after the value
       }
       return data_event{};
     case state::after_value: {
@@ -596,7 +596,7 @@ RELOCO_API result<data_event> json_reader::next() noexcept {
         return close();
       }
       if (!more || c != ',') {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       ++pos_;
       state_ = object ? state::key : state::value;
@@ -610,7 +610,7 @@ RELOCO_API result<data_event> json_reader::next() noexcept {
       [[fallthrough]];
     case state::key: {
       if (!more || c != '"') {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       auto e = scan_string();
       if (!e) {
@@ -618,7 +618,7 @@ RELOCO_API result<data_event> json_reader::next() noexcept {
       }
       skip_whitespace();
       if (pos_ >= text_.size() || text_[pos_] != ':') {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       ++pos_;
       state_ = state::value;
@@ -638,13 +638,13 @@ RELOCO_API result<data_event> json_reader::next() noexcept {
 
 RELOCO_API result<data_event> json_reader::scan_value() noexcept {
   if (pos_ >= text_.size()) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const char c = text_[pos_];
   data_event e;
   if (c == '{' || c == '[') {
     if (depth_ >= data_max_depth) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     const bool object = c == '{';
     objects_.set(depth_, object);
@@ -680,7 +680,7 @@ RELOCO_API result<data_event> json_reader::scan_value() noexcept {
     e.kind = data_kind::null;
     pos_ += 4;
   } else {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   state_ = depth_ > 0 ? state::after_value : state::done;
   return e;
@@ -693,7 +693,7 @@ RELOCO_API result<data_event> json_reader::scan_string() noexcept {
   bool escaped = false;
   for (;;) {
     if (p >= text_.size()) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const auto c = static_cast<unsigned char>(text_[p]);
     if (c == '"') {
@@ -702,27 +702,27 @@ RELOCO_API result<data_event> json_reader::scan_string() noexcept {
     if (c == '\\') {
       escaped = true;
       if (p + 1 >= text_.size()) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       const char k = text_[p + 1];
       if (k == 'u') {
         ++p;
         const long cp = detail::json_unicode_escape(text_, p);
         if (cp < 0) {
-          return unexpected(error::bad_message);
+          return reloco::unexpected(error::bad_message);
         }
         decoded += encode_utf8(static_cast<char32_t>(cp)).length;
         continue;
       }
       if (detail::json_simple_escape(k) == 0) {
-        return unexpected(error::bad_message);
+        return reloco::unexpected(error::bad_message);
       }
       p += 2;
       ++decoded;
       continue;
     }
     if (c < 0x20) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     if (c < 0x80) {
       ++p;
@@ -731,7 +731,7 @@ RELOCO_API result<data_event> json_reader::scan_string() noexcept {
     }
     const utf_decoded d = decode_utf8(text_, p);
     if (!d.valid) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     p += d.length;
     decoded += d.length;
@@ -748,7 +748,7 @@ RELOCO_API result<data_event> json_reader::scan_string() noexcept {
 RELOCO_API result<data_event> json_reader::scan_number() noexcept {
   const detail::json_number_scan s = detail::json_scan_number(text_, pos_);
   if (!s.valid) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   data_event e;
   const std::uint64_t int_min_magnitude = std::uint64_t{1} << 63U;
@@ -770,7 +770,7 @@ RELOCO_API result<void> json_reader::skip() noexcept {
   const std::size_t target = depth_ - 1;
   while (depth_ > target) {
     if (auto e = next(); !e) {
-      return unexpected(e.error());
+      return reloco::unexpected(e.error());
     }
   }
   return {};
@@ -778,7 +778,7 @@ RELOCO_API result<void> json_reader::skip() noexcept {
 
 RELOCO_API result<std::size_t> json_reader::decode_string(const data_event &e, span<char> out) noexcept {
   if (e.value > out.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   const string_view t = e.text();
   std::size_t n = 0;
@@ -786,23 +786,23 @@ RELOCO_API result<std::size_t> json_reader::decode_string(const data_event &e, s
   while (p < t.size()) {
     if (t[p] != '\\') {
       if (n >= out.size()) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       out[n++] = t[p++];
       continue;
     }
     if (p + 1 >= t.size()) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (t[p + 1] == 'u') {
       ++p;
       const long cp = detail::json_unicode_escape(t, p);
       if (cp < 0) {
-        return unexpected(error::invalid_argument);
+        return reloco::unexpected(error::invalid_argument);
       }
       const utf8_encoded u = encode_utf8(static_cast<char32_t>(cp));
       if (u.length > out.size() - n) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       for (std::size_t i = 0; i < u.length; ++i) {
         out[n++] = u.units[i];
@@ -811,7 +811,7 @@ RELOCO_API result<std::size_t> json_reader::decode_string(const data_event &e, s
     }
     const char c = detail::json_simple_escape(t[p + 1]);
     if (c == 0 || n >= out.size()) {
-      return unexpected(c == 0 ? error::invalid_argument : error::capacity_exceeded);
+      return reloco::unexpected(c == 0 ? error::invalid_argument : error::capacity_exceeded);
     }
     out[n++] = c;
     p += 2;

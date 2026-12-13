@@ -76,7 +76,7 @@ public:
    */
   [[nodiscard]] result<write_guard> try_write_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     seq_.fetch_add(1, std::memory_order_acquire);
     return write_guard(this);
   }

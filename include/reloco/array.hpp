@@ -44,13 +44,13 @@ template <typename T, std::size_t N> struct RELOCO_OWNER RELOCO_COPYABLE array {
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[index]);
   }
 
@@ -218,27 +218,27 @@ template <typename T> struct RELOCO_COPYABLE array<T, 0> {
   RELOCO_GENERATE_EMPTY_CONTIGUOUS_ITERATORS(T)
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type) & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type) const & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
   }
 
   RELOCO_CHECKED [[nodiscard]] constexpr T &operator[](size_type) & noexcept RELOCO_LIFETIMEBOUND {

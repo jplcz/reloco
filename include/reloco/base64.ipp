@@ -54,7 +54,7 @@ constexpr int base64_value(char c, base64_variant v) noexcept {
 RELOCO_API result<std::size_t> base64_encode(span<const std::byte> in, span<char> out, base64_variant v) noexcept {
   const std::size_t needed = base64_encoded_size(in.size(), v);
   if (out.size() < needed) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   std::size_t o = 0;
   std::size_t i = 0;
@@ -92,7 +92,7 @@ RELOCO_API result<std::size_t> base64_decode(string_view in, span<std::byte> out
   std::size_t chars = in.size();
   if (detail::base64_padded(v)) {
     if (chars % 4 != 0) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (chars != 0 && in[chars - 1] == '=') {
       --chars;
@@ -101,28 +101,28 @@ RELOCO_API result<std::size_t> base64_decode(string_view in, span<std::byte> out
       }
     }
   } else if (chars % 4 == 1) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   // Validate everything first, so a failure writes nothing.
   for (std::size_t i = 0; i < chars; ++i) {
     if (detail::base64_value(in[i], v) < 0) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
   }
   const std::size_t tail = chars % 4;
   if (tail == 1) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   if (tail != 0) {
     // The bits of the last character that do not reach a whole byte must be zero (canonical encoding).
     const auto last = static_cast<unsigned>(detail::base64_value(in[chars - 1], v));
     if ((tail == 2 && (last & 0x0FU) != 0) || (tail == 3 && (last & 0x03U) != 0)) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
   }
   const std::size_t produced = chars / 4 * 3 + (tail == 0 ? 0 : tail - 1);
   if (out.size() < produced) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   std::size_t o = 0;
   std::size_t i = 0;

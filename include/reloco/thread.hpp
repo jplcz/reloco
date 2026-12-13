@@ -536,25 +536,25 @@ template <typename F, typename R>
   if constexpr (std::is_void_v<R>) {
     auto entry = function<void()>::try_allocate(alloc, std::forward<F>(f));
     if (!entry)
-      return unexpected(entry.error());
+      return reloco::unexpected(entry.error());
     auto spawned = thread::try_spawn(std::move(*entry), alloc);
     if (!spawned)
-      return unexpected(spawned.error());
+      return reloco::unexpected(spawned.error());
     join_handle<void> handle;
     handle.thread_ = std::move(*spawned);
     return handle;
   } else {
     auto slot = unique_ptr<detail::thread_result_slot<R>>::try_allocate(alloc);
     if (!slot)
-      return unexpected(slot.error());
+      return reloco::unexpected(slot.error());
     auto *raw_slot = slot->get();
     auto entry = function<void()>::try_allocate(
         alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept { raw_slot->value.emplace(captured_f()); });
     if (!entry)
-      return unexpected(entry.error());
+      return reloco::unexpected(entry.error());
     auto spawned = thread::try_spawn(std::move(*entry), alloc);
     if (!spawned)
-      return unexpected(spawned.error());
+      return reloco::unexpected(spawned.error());
     join_handle<R> handle;
     handle.thread_ = std::move(*spawned);
     handle.slot_ = std::move(*slot);
@@ -645,30 +645,30 @@ public:
                                 "joining thread by join()");
 
     if (name_error_)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
 
     if constexpr (std::is_void_v<R>) {
       auto entry = function<void()>::try_allocate(alloc, std::forward<F>(f));
       if (!entry)
-        return unexpected(entry.error());
+        return reloco::unexpected(entry.error());
       auto spawned = thread::try_spawn_named(std::move(*entry), alloc, stack_size_, name_);
       if (!spawned)
-        return unexpected(spawned.error());
+        return reloco::unexpected(spawned.error());
       join_handle<void> handle;
       handle.thread_ = std::move(*spawned);
       return handle;
     } else {
       auto slot = unique_ptr<detail::thread_result_slot<R>>::try_allocate(alloc);
       if (!slot)
-        return unexpected(slot.error());
+        return reloco::unexpected(slot.error());
       auto *raw_slot = slot->get();
       auto entry = function<void()>::try_allocate(
           alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept { raw_slot->value.emplace(captured_f()); });
       if (!entry)
-        return unexpected(entry.error());
+        return reloco::unexpected(entry.error());
       auto spawned = thread::try_spawn_named(std::move(*entry), alloc, stack_size_, name_);
       if (!spawned)
-        return unexpected(spawned.error());
+        return reloco::unexpected(spawned.error());
       join_handle<R> handle;
       handle.thread_ = std::move(*spawned);
       handle.slot_ = std::move(*slot);

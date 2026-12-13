@@ -93,7 +93,7 @@ public:
 
     auto block = alloc.allocate(count * sizeof(T), alignof(T));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *ptr = static_cast<T *>(block->ptr);
 
     size_type constructed = 0;
@@ -103,7 +103,7 @@ public:
         for (size_type i = 0; i < constructed; ++i)
           ptr[i].~T();
         alloc.deallocate(ptr, count * sizeof(T));
-        return unexpected(ctor_res.error());
+        return reloco::unexpected(ctor_res.error());
       }
     }
     return boxed_slice(ptr, count, alloc);
@@ -119,7 +119,7 @@ public:
 
     auto block = alloc.allocate(count * sizeof(T), alignof(T));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *ptr = static_cast<T *>(block->ptr);
 
     size_type constructed = 0;
@@ -129,7 +129,7 @@ public:
         for (size_type i = 0; i < constructed; ++i)
           ptr[i].~T();
         alloc.deallocate(ptr, count * sizeof(T));
-        return unexpected(ctor_res.error());
+        return reloco::unexpected(ctor_res.error());
       }
     }
     return boxed_slice(ptr, count, alloc);
@@ -145,7 +145,7 @@ public:
 
     auto block = alloc.allocate(items.size() * sizeof(T), alignof(T));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *ptr = static_cast<T *>(block->ptr);
 
     size_type constructed = 0;
@@ -155,7 +155,7 @@ public:
         for (size_type i = 0; i < constructed; ++i)
           ptr[i].~T();
         alloc.deallocate(ptr, items.size() * sizeof(T));
-        return unexpected(ctor_res.error());
+        return reloco::unexpected(ctor_res.error());
       }
     }
     return boxed_slice(ptr, items.size(), alloc);
@@ -192,7 +192,7 @@ public:
     allocator_ref alloc = v.get_allocator();
     auto block = alloc.allocate(count * sizeof(T), alignof(T));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *ptr = static_cast<T *>(block->ptr);
 
     for (size_type i = 0; i < count; ++i)
@@ -226,13 +226,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(ptr_[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(ptr_[index]);
   }
 

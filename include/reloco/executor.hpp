@@ -74,7 +74,7 @@ public:
    */
   [[nodiscard]] result<task_id> try_spawn(task<void> t) noexcept {
     if (t.done()) {
-      return unexpected(t.take().error());
+      return reloco::unexpected(t.take().error());
     }
     for (std::size_t i = 0; i < N; ++i) {
       if (!slots_[i].coro.has_value()) {
@@ -84,7 +84,7 @@ public:
         return i;
       }
     }
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
 
   /** @brief Number of tasks spawned and not yet finished. */
@@ -134,7 +134,7 @@ public:
   template <typename T, typename Idle> [[nodiscard]] result<T> block_on(task<T> t, Idle &&idle) noexcept {
     optional<result<T>> out;
     if (auto spawned = try_spawn(run_and_store<T>(std::move(t), out)); !spawned) {
-      return unexpected(spawned.error());
+      return reloco::unexpected(spawned.error());
     }
     for (;;) {
       run_until_idle();

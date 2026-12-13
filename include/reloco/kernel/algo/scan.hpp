@@ -32,14 +32,14 @@ template <std::integral Acc, std::integral T>
 [[nodiscard]] result<void> try_inclusive_scan(span<Acc> out, span<T> in) noexcept {
   auto b = try_bind<detail::scan_brand>(in.size(), out, in);
   if (!b)
-    return unexpected(b.error());
+    return reloco::unexpected(b.error());
   auto dst = b.value().template view<0>();
   auto src = b.value().template view<1>();
   Acc running{};
   for (auto i : b.value().domain()) {
     auto next = checked_add<Acc>(running, static_cast<Acc>(src(i)));
     if (!next)
-      return unexpected(next.error());
+      return reloco::unexpected(next.error());
     running = *next;
     dst(i) = running;
   }
@@ -51,7 +51,7 @@ template <std::integral Acc, std::integral T>
 [[nodiscard]] result<void> try_exclusive_scan(span<Acc> out, span<T> in, Acc init = Acc{}) noexcept {
   auto b = try_bind<detail::scan_brand>(in.size(), out, in);
   if (!b)
-    return unexpected(b.error());
+    return reloco::unexpected(b.error());
   auto dst = b.value().template view<0>();
   auto src = b.value().template view<1>();
   Acc running = init;
@@ -61,7 +61,7 @@ template <std::integral Acc, std::integral T>
     if (i.value() + 1 < n) { // the sum after the last element is never stored, so it must not report overflow
       auto next = checked_add<Acc>(running, static_cast<Acc>(src(i)));
       if (!next)
-        return unexpected(next.error());
+        return reloco::unexpected(next.error());
       running = *next;
     }
   }

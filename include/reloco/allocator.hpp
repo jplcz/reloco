@@ -259,7 +259,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block> allocate(std::size_t bytes,
                                                                       std::size_t alignment) const noexcept {
     if (!vtbl_)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->allocate(ctx_.get(), bytes, alignment);
   }
 
@@ -296,7 +296,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
                                                                                std::size_t new_size) const noexcept {
     if (!can_expand_in_place())
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->expand_in_place(ctx_.get(), ptr, old_size, new_size);
   }
 
@@ -312,7 +312,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block>
   reallocate(void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) const noexcept {
     if (!can_reallocate())
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);
   }
 

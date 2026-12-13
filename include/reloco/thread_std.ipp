@@ -27,7 +27,7 @@ RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_
     t.handle_ = std::thread(std::move(entry));
     return t;
   } catch (const std::system_error &) {
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   }
 #else
   thread t;
@@ -63,7 +63,7 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
                                                   optional<std::size_t> stack_size, inline_string<15> name) noexcept {
   (void)alloc; // Unused: std::thread manages its own internal storage.
   if (stack_size.has_value())
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 #if RELOCO_HAS_EXCEPTIONS
   try {
     thread t;
@@ -71,7 +71,7 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
     detail::apply_thread_name_std(t, name);
     return t;
   } catch (const std::system_error &) {
-    return unexpected(error::resource_exhausted);
+    return reloco::unexpected(error::resource_exhausted);
   }
 #else
   thread t;

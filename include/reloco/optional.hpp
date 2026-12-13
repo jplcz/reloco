@@ -368,13 +368,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_value() & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::ref(value_);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_value() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return std::cref(value_);
   }
 
@@ -385,13 +385,13 @@ public:
   [[nodiscard]] result<T> ok_or(error e) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
     if (has_value_)
       return value_;
-    return unexpected(e);
+    return reloco::unexpected(e);
   }
 
   [[nodiscard]] result<T> ok_or(error e) && noexcept(std::is_nothrow_move_constructible_v<T>) {
     if (has_value_)
       return std::move(value_);
-    return unexpected(e);
+    return reloco::unexpected(e);
   }
 
   template <typename U>
@@ -659,7 +659,7 @@ public:
     if (has_value_) {
       return value_;
     }
-    return unexpected(f());
+    return reloco::unexpected(f());
   }
 
   /**
@@ -909,7 +909,7 @@ template <typename T, typename E> [[nodiscard]] auto transpose(const optional<ex
   if (opt.value().has_value()) {
     return Out(optional<T>(opt.value().value()));
   }
-  return Out(unexpected(opt.value().error()));
+  return Out(reloco::unexpected(opt.value().error()));
 }
 
 /**
@@ -919,7 +919,7 @@ template <typename T, typename E> [[nodiscard]] auto transpose(const optional<ex
 template <typename T, typename E> [[nodiscard]] auto transpose(const expected<optional<T>, E> &res) noexcept {
   using Out = optional<expected<T, E>>;
   if (!res.has_value()) {
-    return Out(expected<T, E>(unexpected(res.error())));
+    return Out(expected<T, E>(reloco::unexpected(res.error())));
   }
   if (res.value().has_value()) {
     return Out(expected<T, E>(res.value().value()));

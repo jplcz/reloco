@@ -57,7 +57,7 @@ constexpr int hex_value(char c) noexcept {
 [[nodiscard]] inline result<std::size_t> hex_encode(span<const std::byte> in, span<char> out,
                                                     hex_case letters = hex_case::lower) noexcept {
   if (in.size() > out.size() / 2) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   const unsigned alpha = letters == hex_case::upper ? 'A' : 'a';
   std::size_t o = 0;
@@ -74,16 +74,16 @@ constexpr int hex_value(char c) noexcept {
 /** @brief Decodes @p in into @p out; returns the number of bytes written. Nothing is written on failure. */
 [[nodiscard]] inline result<std::size_t> hex_decode(string_view in, span<std::byte> out) noexcept {
   if (in.size() % 2 != 0) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   for (const char c : in) {
     if (detail::hex_value(c) < 0) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
   }
   const std::size_t produced = in.size() / 2;
   if (out.size() < produced) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   for (std::size_t i = 0; i < produced; ++i) {
     out[i] = static_cast<std::byte>((detail::hex_value(in[2 * i]) << 4) | detail::hex_value(in[2 * i + 1]));

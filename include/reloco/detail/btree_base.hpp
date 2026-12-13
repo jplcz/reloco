@@ -224,7 +224,7 @@ public:
     }
     auto root_copy = copy.try_copy_node(root_, nullptr, 0);
     if (!root_copy) {
-      return unexpected(root_copy.error());
+      return reloco::unexpected(root_copy.error());
     }
     copy.root_ = *root_copy;
     // Depth first, with parent links: after child i of a node comes child i + 1, then the parent's next child.
@@ -236,7 +236,7 @@ public:
         const node *src_child = child_of(src, next_child);
         auto child_copy = copy.try_copy_node(src_child, dst, next_child);
         if (!child_copy) {
-          return unexpected(child_copy.error()); // `copy` tears down what was built
+          return reloco::unexpected(child_copy.error()); // `copy` tears down what was built
         }
         src = src_child;
         dst = *child_copy;
@@ -304,7 +304,7 @@ public:
   try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     auto plan = prepare_insert(KeyOf{}(value));
     if (!plan) {
-      return unexpected(plan.error());
+      return reloco::unexpected(plan.error());
     }
     return std::ref(commit_insert(*plan, std::move(value)));
   }
@@ -318,7 +318,7 @@ public:
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     const const_iterator it = find(key);
     if (it.node_ == nullptr) {
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     return std::cref(*it);
   }
@@ -327,7 +327,7 @@ public:
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
     const const_iterator it = find(key);
     if (it.node_ == nullptr) {
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     static_cast<void>(remove_at(mutable_node(it.node_), it.index_));
     return {};
@@ -335,14 +335,14 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<const value_type>> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
     if (root_ == nullptr) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::cref(*begin());
   }
 
   [[nodiscard]] result<std::reference_wrapper<const value_type>> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
     if (root_ == nullptr) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::cref(*std::prev(end()));
   }
@@ -352,7 +352,7 @@ public:
 
   [[nodiscard]] result<value_type> try_pop_first() & noexcept {
     if (root_ == nullptr) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
     while (!n->leaf) {
@@ -363,7 +363,7 @@ public:
 
   [[nodiscard]] result<value_type> try_pop_last() & noexcept {
     if (root_ == nullptr) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
     while (!n->leaf) {
@@ -506,7 +506,7 @@ public:
       }
       auto plan = prepare_insert(key_of(*slot(first, 0)));
       if (!plan) {
-        return unexpected(plan.error());
+        return reloco::unexpected(plan.error());
       }
       static_cast<void>(commit_insert(*plan, other.remove_at(first, 0)));
     }
@@ -633,7 +633,7 @@ private:
     const std::size_t bytes = leaf ? sizeof(node) : sizeof(internal);
     auto block = alloc_.allocate(bytes, leaf ? alignof(node) : alignof(internal));
     if (!block) {
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     }
     node *n = leaf ? ::new (block->ptr) node : static_cast<node *>(::new (block->ptr) internal);
     n->leaf = leaf;
@@ -684,7 +684,7 @@ private:
   result<node *> try_copy_node(const node *src, node *parent, std::size_t index) noexcept {
     auto made = allocate_node(src->leaf);
     if (!made) {
-      return unexpected(made.error());
+      return reloco::unexpected(made.error());
     }
     node *n = *made;
     if (parent != nullptr) {
@@ -696,7 +696,7 @@ private:
         if (parent == nullptr) {
           destroy_node(n); // not linked anywhere yet
         }
-        return unexpected(copied.error());
+        return reloco::unexpected(copied.error());
       }
       ++n->count;
     }
@@ -718,7 +718,7 @@ private:
       for (const node *n = root_; n != nullptr;) {
         const std::size_t i = lower_index(n, key);
         if (i < n->count && !comp_(key, key_at(n, i))) {
-          return unexpected(error::already_exists);
+          return reloco::unexpected(error::already_exists);
         }
         if (n->count == capacity) {
           ++(n->leaf ? leaves : internals);
@@ -732,7 +732,7 @@ private:
       auto made = allocate_node(leaf);
       if (!made) {
         free_spares(plan);
-        return unexpected(made.error());
+        return reloco::unexpected(made.error());
       }
       node *&list = leaf ? plan.spare_leaves : plan.spare_internals;
       (*made)->parent = list;

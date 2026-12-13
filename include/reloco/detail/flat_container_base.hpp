@@ -121,7 +121,7 @@ public:
                                                                 size_type initial_cap = 0) noexcept {
     auto storage_res = Storage::try_allocate(alloc, initial_cap);
     if (!storage_res)
-      return unexpected(storage_res.error());
+      return reloco::unexpected(storage_res.error());
     return flat_container_base(std::move(*storage_res));
   }
 
@@ -141,7 +141,7 @@ public:
   [[nodiscard]] result<flat_container_base> try_clone(allocator_ref alloc) const noexcept {
     auto cloned_data = data_.try_clone(alloc);
     if (!cloned_data)
-      return unexpected(cloned_data.error());
+      return reloco::unexpected(cloned_data.error());
     return flat_container_base(std::move(*cloned_data));
   }
 
@@ -153,7 +153,7 @@ public:
   [[nodiscard]] result<flat_container_base> try_clone() const noexcept {
     auto cloned_data = data_.try_clone();
     if (!cloned_data)
-      return unexpected(cloned_data.error());
+      return reloco::unexpected(cloned_data.error());
     return flat_container_base(std::move(*cloned_data));
   }
 
@@ -219,7 +219,7 @@ public:
     const key_type &key = key_of(value);
     auto it = find_pos(key);
     if (it != data_.end() && !comp_(key, key_of(*it))) {
-      return unexpected(error::already_exists);
+      return reloco::unexpected(error::already_exists);
     }
     const auto index = static_cast<size_type>(std::distance(data_.begin(), it));
     return data_.try_insert_at(index, std::move(value));
@@ -239,19 +239,19 @@ public:
     if (it != data_.end() && !comp_(key, keyOf(*it))) {
       return std::cref(*it);
     }
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
     auto it = find_pos(key);
     const KeyOf keyOf;
     if (it == data_.end() || comp_(key, keyOf(*it))) {
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     const auto index = static_cast<size_type>(std::distance(data_.begin(), it));
     auto res = data_.try_erase_at(index);
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

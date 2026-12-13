@@ -78,7 +78,7 @@ public:
   /** @brief `error::operation_canceled` once cancellation was requested; success otherwise. */
   [[nodiscard]] result<void> check() const noexcept {
     if (is_cancelled())
-      return unexpected(error::operation_canceled);
+      return reloco::unexpected(error::operation_canceled);
     return {};
   }
 

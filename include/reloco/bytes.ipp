@@ -17,7 +17,7 @@ RELOCO_API result<bytes> bytes::try_copy_from(span<const std::byte> data, alloca
 
   auto block = alloc.allocate(data.size(), alignof(std::max_align_t));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
   auto *raw = static_cast<std::byte *>(block->ptr);
   // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
   std::memcpy(raw, data.data(), data.size());
@@ -25,7 +25,7 @@ RELOCO_API result<bytes> bytes::try_copy_from(span<const std::byte> data, alloca
   auto storage = try_allocate_combined_rc<detail::bytes_storage>(alloc, raw, block->size, alloc);
   if (!storage) {
     alloc.deallocate(raw, block->size);
-    return unexpected(storage.error());
+    return reloco::unexpected(storage.error());
   }
 
   bytes result;
@@ -38,7 +38,7 @@ RELOCO_API result<bytes> bytes::try_copy_from(span<const std::byte> data, alloca
 RELOCO_API result<void> bytes_mut::try_reserve(std::size_t additional) noexcept {
   const std::size_t required = len_ + additional;
   if (required < len_) // overflow
-    return unexpected(error::integer_overflow);
+    return reloco::unexpected(error::integer_overflow);
   if (required <= capacity_)
     return {};
 
@@ -58,7 +58,7 @@ RELOCO_API result<void> bytes_mut::try_put_slice(span<const std::byte> data) noe
   if (data.empty())
     return {};
   if (auto res = try_reserve(data.size()); !res)
-    return unexpected(res.error());
+    return reloco::unexpected(res.error());
   // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
   std::memcpy(data_ + len_, data.data(), data.size());
   len_ += data.size();
@@ -78,7 +78,7 @@ RELOCO_API result<bytes> bytes_mut::try_freeze() && noexcept {
 
   auto storage = try_allocate_combined_rc<detail::bytes_storage>(alloc_, data_, capacity_, alloc_);
   if (!storage)
-    return unexpected(storage.error());
+    return reloco::unexpected(storage.error());
 
   result.storage_ = std::move(*storage);
   result.ptr_ = data_;
@@ -106,7 +106,7 @@ RELOCO_API result<void> bytes_mut::grow_to(std::size_t new_cap) noexcept {
   }
   auto block = alloc_.allocate(new_cap, alignof(std::max_align_t));
   if (!block)
-    return unexpected(block.error());
+    return reloco::unexpected(block.error());
   if (data_) {
     // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy into the storage sized just above.
     std::memcpy(block->ptr, data_, len_);

@@ -108,7 +108,7 @@ public:
     } else {
       auto block = alloc.allocate(sizeof(decayed_f), alignof(decayed_f));
       if (!block)
-        return unexpected(block.error());
+        return reloco::unexpected(block.error());
       new (block->ptr) decayed_f(std::forward<F>(func));
       f.storage_.heap_ptr = block->ptr;
       f.vtable_ = &object_vtable_factory<decayed_f>::heap_instance;
@@ -186,11 +186,11 @@ public:
   template <typename... CallArgs> auto try_call(CallArgs &&...args) const noexcept {
     if constexpr (detail::is_result_v<R>) {
       if (!vtable_)
-        RELOCO_UNLIKELY { return R(unexpected(error::container_empty)); }
+        RELOCO_UNLIKELY { return R(reloco::unexpected(error::container_empty)); }
       return vtable_->invoke(&storage_, std::forward<CallArgs>(args)...);
     } else {
       if (!vtable_)
-        RELOCO_UNLIKELY { return result<R>(unexpected(error::container_empty)); }
+        RELOCO_UNLIKELY { return result<R>(reloco::unexpected(error::container_empty)); }
       return result<R>(vtable_->invoke(&storage_, std::forward<CallArgs>(args)...));
     }
   }
@@ -218,7 +218,7 @@ public:
 
     auto cloned_storage = vtable_->try_clone(&storage_, alloc_);
     if (!cloned_storage)
-      return unexpected(cloned_storage.error());
+      return reloco::unexpected(cloned_storage.error());
 
     function cloned;
     cloned.alloc_ = alloc_;
@@ -283,7 +283,7 @@ private:
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
             return result<void *>(nullptr); // SOO: copy_soo does the work.
           } else {
-            return unexpected(error::unsupported_operation);
+            return reloco::unexpected(error::unsupported_operation);
           }
         },
         [](const storage *src, storage *dest) noexcept {
@@ -310,10 +310,10 @@ private:
             const F &original = *static_cast<const F *>(s->heap_ptr);
             auto block = alloc.allocate(sizeof(F), alignof(F));
             if (!block)
-              return unexpected(block.error());
+              return reloco::unexpected(block.error());
             return result<void *>(new (block->ptr) F(original));
           } else {
-            return unexpected(error::unsupported_operation);
+            return reloco::unexpected(error::unsupported_operation);
           }
         },
         nullptr, // Never invoked: try_clone above never returns the sentinel.

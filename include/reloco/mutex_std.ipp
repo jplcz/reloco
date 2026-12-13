@@ -21,7 +21,7 @@ RELOCO_API void shared_mutex::lock_shared() & noexcept {RELOCO_DETAIL_MUTEX_LOCK
 
 RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & noexcept {
   if (!locker.owns_lock())
-    return unexpected(error::not_locked);
+    return reloco::unexpected(error::not_locked);
   std::unique_lock<std::mutex> native_lock(*locker.mutex()->native_handle(), std::adopt_lock);
   cv_.wait(native_lock);
   native_lock.release();

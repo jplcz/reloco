@@ -176,14 +176,14 @@ template <typename T> struct copy_construct_one_resolver {
             if (!value_ptr) {
               // --- Path A: Default construction ---
               if constexpr (!std::is_default_constructible_v<T>) {
-                return unexpected(error::invalid_argument);
+                return reloco::unexpected(error::invalid_argument);
               } else {
                 return construction_helpers::try_construct<T>(alloc, ptr);
               }
             } else {
               // --- Path B: Copy construction ---
               if constexpr (!is_try_constructible_v<T, const T &> && !std::is_copy_constructible_v<T>) {
-                return unexpected(error::unsupported_operation);
+                return reloco::unexpected(error::unsupported_operation);
               } else {
                 return construction_helpers::try_construct<T>(alloc, ptr, *static_cast<const T *>(value_ptr));
               }

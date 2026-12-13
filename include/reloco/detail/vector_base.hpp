@@ -234,7 +234,7 @@ template <typename T, typename = void> struct clone_range_resolver {
               }
             }
             RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            return unexpected(elem_res.error());
+            return reloco::unexpected(elem_res.error());
           }
           ++cloned;
         }
@@ -274,7 +274,7 @@ template <typename T> struct copy_construct_range_resolver {
               RELOCO_END_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
             }
             RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            return unexpected(ctor_res.error());
+            return reloco::unexpected(ctor_res.error());
           }
           ++constructed;
         }
@@ -689,7 +689,7 @@ public:
         T *ptr = static_cast<T *>(this->data_) + this->size_;
         auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
         if (!res)
-          RELOCO_UNLIKELY { return unexpected(res.error()); }
+          RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
         ++this->size_;
         return std::ref(*ptr);
@@ -704,7 +704,7 @@ public:
    */
   [[nodiscard]] result<void> try_push_back(const T &value) & noexcept {
     auto res = try_emplace_back(value);
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   /**
@@ -712,7 +712,7 @@ public:
    */
   [[nodiscard]] result<void> try_push_back(T &&value) & noexcept {
     auto res = try_emplace_back(std::move(value));
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   /**
@@ -765,7 +765,7 @@ public:
   [[nodiscard]] result<void> try_extend_from_within(const R &r) & noexcept {
     auto resolved = resolve_range(r, this->size());
     if (!resolved) {
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     }
     const auto sub = resolved.value();
     return try_append(span<const T>(this->data() + sub.start, sub.end - sub.start));
@@ -809,7 +809,7 @@ public:
     static_assert(std::is_nothrow_move_assignable_v<T> && std::is_nothrow_swappable_v<T>,
                   "inserting a span rotates elements and requires nothrow move-assignment and swap");
     if (index > this->size()) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     const size_type old_size = this->size();
     if (auto res = try_append(items); !res) {
@@ -827,7 +827,7 @@ public:
    */
   [[nodiscard]] result<void> try_erase_range(size_type first, size_type count) & noexcept {
     if (first > this->size() || count > this->size() - first) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     if (count == 0) {
       return {};
@@ -848,7 +848,7 @@ public:
   [[nodiscard]] result<void> try_erase_range(const R &r) & noexcept {
     auto resolved = resolve_range(r, this->size());
     if (!resolved) {
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     }
     return try_erase_range(resolved->start, resolved->end - resolved->start);
   }
@@ -866,18 +866,18 @@ public:
     static_assert(std::is_nothrow_move_constructible_v<T>, "drain requires a nothrow move-constructible element type");
     auto resolved = resolve_range(r, this->size());
     if (!resolved) {
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     }
     const size_type first = resolved->start;
     const size_type count = resolved->end - resolved->start;
     Container out;
     if (auto reserved = out.try_reserve(count); !reserved) {
-      return unexpected(reserved.error());
+      return reloco::unexpected(reserved.error());
     }
     T *items = static_cast<T *>(this->data_);
     for (size_type i = 0; i < count; ++i) {
       if (auto pushed = out.try_push_back(std::move(items[first + i])); !pushed) {
-        return unexpected(pushed.error());
+        return reloco::unexpected(pushed.error());
       }
     }
     std::ignore = try_erase_range(first, count);
@@ -893,7 +893,7 @@ public:
   [[nodiscard]] result<void> try_splice(const R &r, span<const T> items) & noexcept {
     auto resolved = resolve_range(r, this->size());
     if (!resolved) {
-      return unexpected(resolved.error());
+      return reloco::unexpected(resolved.error());
     }
     // Insert after the range, then erase the range: the insert is the only step that can fail.
     if (auto res = try_insert_span(resolved->end, items); !res) {
@@ -909,7 +909,7 @@ public:
   [[nodiscard]] result<void> try_swap_remove(size_type index) & noexcept {
     static_assert(std::is_nothrow_swappable_v<T>, "swap_remove requires nothrow swap");
     if (index >= this->size()) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     T *items = static_cast<T *>(this->data_);
     if (index + 1 != this->size()) {
@@ -999,10 +999,10 @@ public:
   [[nodiscard]] result<span<T>> try_append_for_overwrite(size_type count) & noexcept RELOCO_LIFETIMEBOUND {
     const size_type old_size = this->size();
     if (count > static_cast<size_type>(-1) - old_size) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     if (auto res = try_resize_for_overwrite(old_size + count); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
   }
@@ -1082,7 +1082,7 @@ public:
     const auto index = static_cast<size_type>(pos - this->begin());
     auto res = this->try_erase_at(index);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return this->begin() + index;
   }
 
@@ -1165,12 +1165,12 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_insert_at(size_type index,
                                                                 Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
 
     // Construct off to the side first (ensuring strong guarantee if construction fails)
     auto built = construction_helpers::try_allocate<T>(this->get_allocator(), std::forward<Args>(args)...);
     if (!built)
-      RELOCO_UNLIKELY { return unexpected(built.error()); }
+      RELOCO_UNLIKELY { return reloco::unexpected(built.error()); }
 
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&built](void *dest) noexcept -> result<void> {
@@ -1185,7 +1185,7 @@ public:
                                         Base::max_capacity(detail::metadata_for<T>));
 
     if (!res)
-      RELOCO_UNLIKELY { return unexpected(res.error()); }
+      RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
     T *ptr = static_cast<T *>(*res);
     return std::ref(*ptr);
@@ -1195,13 +1195,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(static_cast<T *>(this->data_)[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(static_cast<const T *>(this->data_)[index]);
   }
 
@@ -1247,25 +1247,25 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(static_cast<T *>(this->data_)[0]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(static_cast<const T *>(this->data_)[0]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(static_cast<T *>(this->data_)[this->size_ - 1]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
   }
 
@@ -1281,13 +1281,13 @@ public:
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return static_cast<T *>(this->data_);
   }
 
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return static_cast<const T *>(this->data_);
   }
 
@@ -1317,7 +1317,7 @@ private:
                                         Base::max_capacity(detail::metadata_for<T>));
 
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     // *res returns the raw void* pointer to the newly constructed element
     T *ptr = static_cast<T *>(*res);
@@ -1591,7 +1591,7 @@ public:
           RELOCO_UNLIKELY {
             // Rollback head on failure
             this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
-            return unexpected(res.error());
+            return reloco::unexpected(res.error());
           }
         ++this->len_;
         return std::ref(*ptr);
@@ -1601,17 +1601,17 @@ public:
 
   [[nodiscard]] result<void> try_push_front(const T &value) & noexcept {
     auto res = try_emplace_front(value);
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   [[nodiscard]] result<void> try_push_front(T &&value) & noexcept {
     auto res = try_emplace_front(std::move(value));
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   [[nodiscard]] result<void> try_pop_front() & noexcept {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
 
     if constexpr (!std::is_trivially_destructible_v<T>) {
       (static_cast<T *>(this->data_) + this->head_)->~T();
@@ -1635,7 +1635,7 @@ public:
         auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
 
         if (!res)
-          RELOCO_UNLIKELY { return unexpected(res.error()); }
+          RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
         ++this->len_;
         return std::ref(*ptr);
@@ -1645,17 +1645,17 @@ public:
 
   [[nodiscard]] result<void> try_push_back(const T &value) & noexcept {
     auto res = try_emplace_back(value);
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   [[nodiscard]] result<void> try_push_back(T &&value) & noexcept {
     auto res = try_emplace_back(std::move(value));
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
 
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
@@ -1695,13 +1695,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref((*this)[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref((*this)[index]);
   }
 
@@ -1784,7 +1784,7 @@ public:
                                               Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     return span<T>(static_cast<T *>(this->data_) + this->head_, this->len_);
   }
@@ -1839,7 +1839,7 @@ public:
       return {};
     }
     if (overlaps_storage(items)) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (auto res = this->try_reserve(this->len_ + items.size()); !res) {
       return res;
@@ -1860,7 +1860,7 @@ public:
   [[nodiscard]] result<void> try_assign(span<const T> items) & noexcept {
     static_assert(std::is_copy_constructible_v<T>, "assigning a span requires a copy-constructible element type");
     if (overlaps_storage(items)) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     if (auto res = this->try_reserve(items.size()); !res) {
       return res;
@@ -1873,7 +1873,7 @@ public:
   [[nodiscard]] result<void> try_append(typed_deque_base<T, OtherBase> &&other) & noexcept {
     auto res = this->try_reserve(this->len_ + other.len_);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     // Because `other` might be wrapped, we pull from its slices
     auto [s1, s2] = other.as_slices();
@@ -1912,7 +1912,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_at(size_type index,
                                                                  Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     if (index == this->len_)
       return try_emplace_back(std::forward<Args>(args)...);
     if (index == 0)
@@ -1920,14 +1920,14 @@ public:
 
     auto reserved = try_reserve(this->len_ + 1);
     if (!reserved)
-      return unexpected(reserved.error());
+      return reloco::unexpected(reserved.error());
 
     this->rotate_left(index);
     auto pushed = try_emplace_front(std::forward<Args>(args)...);
     if (!pushed) {
       // Restore the original arrangement; `len_` is unchanged since the push failed.
       this->rotate_right(index);
-      return unexpected(pushed.error());
+      return reloco::unexpected(pushed.error());
     }
     this->rotate_right(index);
     return std::ref((*this)[index]);
@@ -1935,12 +1935,12 @@ public:
 
   [[nodiscard]] result<void> try_insert_at(size_type index, const T &value) & noexcept {
     auto res = try_emplace_at(index, value);
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   [[nodiscard]] result<void> try_insert_at(size_type index, T &&value) & noexcept {
     auto res = try_emplace_at(index, std::move(value));
-    return res ? result<void>{} : unexpected(res.error());
+    return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
   /**
@@ -1951,7 +1951,7 @@ public:
    */
   [[nodiscard]] result<void> try_swap_remove_back(size_type index) & noexcept {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     const size_type last = this->len_ - 1;
     if (index != last)
       std::swap((*this)[index], (*this)[last]);
@@ -1966,7 +1966,7 @@ public:
    */
   [[nodiscard]] result<void> try_swap_remove_front(size_type index) & noexcept {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     if (index != 0)
       std::swap((*this)[index], (*this)[0]);
     return try_pop_front();
@@ -1987,7 +1987,7 @@ private:
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
-      RELOCO_UNLIKELY { return unexpected(res.error()); }
+      RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
     // Now retry the fast path which is guaranteed to succeed
     this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
@@ -1995,7 +1995,7 @@ private:
     auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
     if (!ctor_res) {
       this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
     ++this->len_;
     return std::ref(*ptr);
@@ -2005,7 +2005,7 @@ private:
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
-      RELOCO_UNLIKELY { return unexpected(res.error()); }
+      RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
     std::size_t tail = this->head_ + this->len_;
     if (tail >= this->cap_)
@@ -2014,7 +2014,7 @@ private:
     T *ptr = static_cast<T *>(this->data_) + tail;
     auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
     if (!ctor_res)
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
 
     ++this->len_;
     return std::ref(*ptr);

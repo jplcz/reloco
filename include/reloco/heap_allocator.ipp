@@ -38,18 +38,18 @@ RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::allocate(std:
 #if defined(_WIN32)
   void *ptr = _aligned_malloc(bytes == 0 ? 1 : bytes, alignment);
   if (!ptr)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   return mem_block{ptr, bytes};
 #else
   if (alignment <= alignof(std::max_align_t)) {
     void *ptr = std::malloc(bytes == 0 ? 1 : bytes);
     if (!ptr)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     return mem_block{ptr, bytes};
   }
   void *ptr = detail::heap_aligned_alloc(alignment, bytes == 0 ? alignment : bytes);
   if (!ptr)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   return mem_block{ptr, bytes};
 #endif
 }
@@ -69,13 +69,13 @@ RELOCO_API result<mem_block> allocator_traits<heap_allocator_tag>::reallocate(vo
   (void)old_size; // _aligned_realloc doesn't need the previous size.
   void *new_ptr = _aligned_realloc(ptr, new_size == 0 ? 1 : new_size, alignment);
   if (!new_ptr)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   return mem_block{new_ptr, new_size};
 #else
   if (alignment <= alignof(std::max_align_t)) {
     void *new_ptr = std::realloc(ptr, new_size == 0 ? 1 : new_size);
     if (!new_ptr)
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     return mem_block{new_ptr, new_size};
   }
 

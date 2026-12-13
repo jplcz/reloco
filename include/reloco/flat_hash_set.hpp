@@ -55,7 +55,7 @@ public:
   [[nodiscard]] static result<flat_hash_set> try_allocate(allocator_ref alloc) noexcept {
     auto res = base::try_allocate(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_hash_set(std::move(*res));
   }
 
@@ -67,14 +67,14 @@ public:
   [[nodiscard]] result<flat_hash_set> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_hash_set(std::move(*res));
   }
 
   [[nodiscard]] result<flat_hash_set> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_hash_set(std::move(*res));
   }
 
@@ -102,11 +102,11 @@ template <typename T, typename Hash, typename KeyEqual> struct container_ref_tra
 
   static result<void> try_insert_at(container_type &c, key_type &&key, element_type &&value) noexcept {
     if (key != value) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     auto res = c.try_insert(std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

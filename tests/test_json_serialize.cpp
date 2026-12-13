@@ -5,6 +5,7 @@
 // Class serialization (json_serialize.hpp): field macros, enum names, ADL hooks, json_adapter, built-in types,
 // the json value path and the streaming path, error locations, and allocation failures.
 
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <reloco/btree_map.hpp>
 #include <reloco/fixed_point.hpp>
@@ -88,8 +89,20 @@ reloco::result<void> from_json(const json &j, hooked &v) noexcept {
   if (comma == std::string::npos) {
     return reloco::unexpected(error::invalid_argument);
   }
-  v.x = std::atoi(text.substr(0, comma).c_str());
-  v.y = std::atoi(text.substr(comma + 1).c_str());
+  const auto to_int = [](const std::string &digits) noexcept {
+    int n = 0;
+    bool negative = false;
+    for (const char c : digits) {
+      if (c == '-') {
+        negative = true;
+      } else {
+        n = n * 10 + (c - '0');
+      }
+    }
+    return negative ? -n : n;
+  };
+  v.x = to_int(text.substr(0, comma));
+  v.y = to_int(text.substr(comma + 1));
   return {};
 }
 
@@ -187,7 +200,8 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
     if (budget > 0) {
       --budget;
     }
-    void *p = std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);
+    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
     if (p == nullptr) {
       return reloco::unexpected(reloco::error::allocation_failed);
     }
@@ -219,7 +233,8 @@ template <int N> long counted_live = 0;
 template <int N> struct reloco::allocator_traits<counted_tag<N>> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    void *p = std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment);
+    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
     if (p == nullptr) {
       return reloco::unexpected(reloco::error::allocation_failed);
     }

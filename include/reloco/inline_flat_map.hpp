@@ -56,7 +56,7 @@ public:
   [[nodiscard]] result<inline_flat_map> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return inline_flat_map(std::move(*res));
   }
 
@@ -68,7 +68,7 @@ public:
   [[nodiscard]] result<inline_flat_map> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return inline_flat_map(std::move(*res));
   }
 
@@ -83,7 +83,7 @@ public:
   [[nodiscard]] result<flat_map<Key, Mapped, Compare>> try_to_flat_map(allocator_ref alloc) const & noexcept {
     auto map_res = flat_map<Key, Mapped, Compare>::try_allocate(alloc, base::size());
     if (!map_res)
-      return unexpected(map_res.error());
+      return reloco::unexpected(map_res.error());
     flat_map<Key, Mapped, Compare> map = std::move(*map_res);
     bool failed = false;
     error first_error{};
@@ -103,7 +103,7 @@ public:
       }
     });
     if (failed)
-      return unexpected(first_error);
+      return reloco::unexpected(first_error);
     return map;
   }
 
@@ -124,7 +124,7 @@ public:
     auto map_res = flat_map<Key, Mapped, Compare>::try_allocate(alloc, base::size());
     if (!map_res) {
       base::clear();
-      return unexpected(map_res.error());
+      return reloco::unexpected(map_res.error());
     }
     flat_map<Key, Mapped, Compare> map = std::move(*map_res);
     bool failed = false;
@@ -143,7 +143,7 @@ public:
     });
     base::clear();
     if (failed)
-      return unexpected(first_error);
+      return reloco::unexpected(first_error);
     return map;
   }
 
@@ -165,7 +165,7 @@ public:
   try_insert(key_type key, mapped_type mapped) & noexcept RELOCO_LIFETIMEBOUND {
     auto res = base::try_insert(value_type(std::move(key), std::move(mapped)));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return std::ref(res->get().second);
   }
 
@@ -177,7 +177,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<mapped_type>> try_at(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
     auto &mutable_pair = const_cast<value_type &>(found->get());
@@ -193,7 +193,7 @@ public:
   try_at(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
-      return unexpected(found.error());
+      return reloco::unexpected(found.error());
     return std::cref(found->get().second);
   }
 
@@ -272,7 +272,7 @@ struct container_ref_traits<inline_flat_map<Key, Mapped, Capacity, Compare>> {
   static result<void> try_insert_at(container_type &c, key_type &&key, element_type &&value) noexcept {
     auto res = c.try_insert(std::move(key), std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

@@ -260,7 +260,7 @@ public:
    */
   [[nodiscard]] result<T> try_pop_front() & noexcept {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     T val = static_cast<const T *>(this->data_)[this->head_];
     this->head_ = (this->head_ + 1 == this->cap_) ? 0 : this->head_ + 1;
     --this->len_;
@@ -273,7 +273,7 @@ public:
    */
   [[nodiscard]] result<T> try_pop_back() & noexcept {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
@@ -350,7 +350,7 @@ public:
    */
   [[nodiscard]] result<T *> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
@@ -359,7 +359,7 @@ public:
 
   [[nodiscard]] result<const T *> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
@@ -368,13 +368,13 @@ public:
 
   [[nodiscard]] result<T *> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return static_cast<T *>(this->data_) + this->head_;
   }
 
   [[nodiscard]] result<T *> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (this->len_ == 0)
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
@@ -461,7 +461,7 @@ public:
 
     const std::size_t required_elements = sizeof(U) / sizeof(T);
     if (this->len_ < required_elements)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
 
     U obj;
     this->read_base(&obj, required_elements, sizeof(T));
@@ -481,7 +481,7 @@ public:
 
     const std::size_t required_elements = sizeof(U) / sizeof(T);
     if (required_elements > this->len_ || element_offset > this->len_ - required_elements) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
 
     U obj;
@@ -661,7 +661,7 @@ public:
 
     // A frame physically cannot fit if it's larger than the entire ring buffer capacity
     if (total_elems > this->cap_) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
 
     // Evict complete frames until we have enough contiguous free space
@@ -852,7 +852,7 @@ public:
     packed_writer writer(span<char>(encoded, Codec::max_header_size));
     Codec::encode(header, writer);
     if (!writer.ok())
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     const std::size_t header_bytes = writer.size();
 
     const std::size_t payload_elems = reloco::iter(payloads)
@@ -864,9 +864,9 @@ public:
     const std::size_t total_elems = header_bytes + payload_elems;
 
     if (Codec::frame_size(header, header_bytes) != total_elems)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     if (total_elems > this->cap_)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
 
     while (this->free_space() < total_elems) {
       typename Codec::header_type oldest{};
@@ -1752,7 +1752,7 @@ public:
         std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
         auto res = try_reserve(new_cap);
         if (!res)
-          return unexpected(res.error());
+          return reloco::unexpected(res.error());
       }
 
     std::size_t tail = this->head_ + this->len_;
@@ -1774,7 +1774,7 @@ public:
         std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
         auto res = try_reserve(new_cap);
         if (!res)
-          return unexpected(res.error());
+          return reloco::unexpected(res.error());
       }
 
     this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
@@ -1798,7 +1798,7 @@ public:
 
     auto res = try_reserve(new_len);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     std::size_t to_add = new_len - this->len_;
     for (std::size_t i = 0; i < to_add; ++i) {
@@ -1826,7 +1826,7 @@ public:
     if (this->len_ > 0) {
       auto res = clone.try_reserve(this->len_);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
 
       // Because T is trivial, we can just use our own read_slices!
       auto [s1, s2] = this->read_slices();

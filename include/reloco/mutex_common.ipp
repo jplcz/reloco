@@ -14,7 +14,7 @@
 RELOCO_API result<void> error_checking_mutex::lock() & noexcept {
   const auto self = std::this_thread::get_id();
   if (owner_.load(std::memory_order_relaxed) == self)
-    return unexpected(error::deadlock);
+    return reloco::unexpected(error::deadlock);
   mutex_.lock();
   owner_.store(self, std::memory_order_release);
   return {};
@@ -22,7 +22,7 @@ RELOCO_API result<void> error_checking_mutex::lock() & noexcept {
 
 RELOCO_API result<void> error_checking_mutex::unlock() & noexcept {
   if (owner_.load(std::memory_order_acquire) != std::this_thread::get_id())
-    return unexpected(error::invalid_owner);
+    return reloco::unexpected(error::invalid_owner);
   owner_.store(std::thread::id{}, std::memory_order_relaxed);
   mutex_.unlock();
   return {};

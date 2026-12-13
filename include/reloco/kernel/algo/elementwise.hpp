@@ -50,7 +50,7 @@ template <class T> constexpr void fill(span<T> out, const std::remove_const_t<T>
 template <class T> [[nodiscard]] result<void> try_copy(span<T> out, std::type_identity_t<span<const T>> in) noexcept {
   auto b = try_bind<detail::copy_brand>(in.size(), out, in);
   if (!b)
-    return unexpected(b.error());
+    return reloco::unexpected(b.error());
   auto dst = b.value().template view<0>();
   auto src = b.value().template view<1>();
   for (auto i : b.value().domain())
@@ -64,7 +64,7 @@ template <class T, class U, class F>
                                          F &&f) noexcept(std::is_nothrow_invocable_v<F &, const U &>) {
   auto b = try_bind<detail::transform_brand>(in.size(), out, in);
   if (!b)
-    return unexpected(b.error());
+    return reloco::unexpected(b.error());
   auto dst = b.value().template view<0>();
   auto src = b.value().template view<1>();
   for (auto i : b.value().domain())
@@ -89,10 +89,10 @@ template <class T, class U, class V, class F>
 [[nodiscard]] result<void> try_zip_transform(span<T> out, span<U> a, span<V> b,
                                              F &&f) noexcept(std::is_nothrow_invocable_v<F &, const U &, const V &>) {
   if (a.size() != b.size())
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   auto bd = try_bind<detail::zip_brand>(a.size(), out, a, b);
   if (!bd)
-    return unexpected(bd.error());
+    return reloco::unexpected(bd.error());
   auto dst = bd.value().template view<0>();
   auto lhs = bd.value().template view<1>();
   auto rhs = bd.value().template view<2>();

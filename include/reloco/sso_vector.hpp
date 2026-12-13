@@ -148,7 +148,7 @@ public:
     if (initial_cap > InlineCapacity) {
       auto res = vec.try_reserve(initial_cap);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
     }
     return vec;
   }
@@ -170,7 +170,7 @@ public:
     if (!vec)
       return vec;
     if (auto res = vec->try_append(items); !res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return vec;
   }
 
@@ -184,7 +184,7 @@ public:
       return vec;
     }
     if (auto res = vec->try_resize_for_overwrite(count); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return vec;
   }
@@ -213,7 +213,7 @@ public:
       return clone;
 
     if (auto reserve_res = clone.try_reserve(this->size_); !reserve_res) {
-      return unexpected(reserve_res.error());
+      return reloco::unexpected(reserve_res.error());
     }
 
     // clone_range is nullptr for some T (see clone_range_resolver), so the
@@ -224,7 +224,7 @@ public:
       if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
                                                                         clone.data_, this->size_, alloc);
           !clone_res) {
-        return unexpected(clone_res.error());
+        return reloco::unexpected(clone_res.error());
       }
     }
     RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
@@ -245,7 +245,7 @@ public:
                                                  const sso_vector &source) noexcept {
     auto res = source.try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     new (storage) sso_vector(std::move(*res));
     return {};
   }
@@ -293,21 +293,21 @@ template <typename T, std::size_t InlineCapacity> struct container_ref_traits<re
   static result<void> try_push_back(reloco::sso_vector<T, InlineCapacity> &c, T value) noexcept {
     auto res = c.try_push_back(std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_push_front(reloco::sso_vector<T, InlineCapacity> &c, T value) noexcept {
     auto res = c.try_insert_at(0, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_insert_at(reloco::sso_vector<T, InlineCapacity> &c, std::size_t index, T value) noexcept {
     auto res = c.try_insert_at(index, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 

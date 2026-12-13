@@ -92,7 +92,7 @@ public:
     unique_lock<mutex> lock(shared->guard);
     shared->sender_alive = false;
     if (!shared->receiver_alive) {
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     }
     shared->value.emplace(std::move(value));
     shared->ready.notify_one(); // Notified while the mutex is held, as kernel-style code requires.
@@ -141,7 +141,7 @@ public:
     unique_lock<mutex> lock(shared_->guard);
     auto waited = shared_->ready.wait(lock, [this] { return shared_->value.has_value() || !shared_->sender_alive; });
     if (!waited) {
-      return unexpected(waited.error());
+      return reloco::unexpected(waited.error());
     }
     return take();
   }
@@ -155,10 +155,10 @@ public:
     auto waited =
         shared_->ready.wait_for(lock, timeout, [this] { return shared_->value.has_value() || !shared_->sender_alive; });
     if (!waited) {
-      return unexpected(waited.error());
+      return reloco::unexpected(waited.error());
     }
     if (!*waited) {
-      return unexpected(error::timed_out);
+      return reloco::unexpected(error::timed_out);
     }
     return take();
   }
@@ -170,7 +170,7 @@ public:
   [[nodiscard]] result<T> try_recv() noexcept {
     unique_lock<mutex> lock(shared_->guard);
     if (!shared_->value.has_value() && shared_->sender_alive) {
-      return unexpected(error::try_again);
+      return reloco::unexpected(error::try_again);
     }
     return take();
   }
@@ -183,7 +183,7 @@ private:
   // Caller holds shared_->guard.
   result<T> take() noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     if (!shared_->value.has_value()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     result<T> out(std::move(*shared_->value));
     shared_->value.reset();
@@ -210,7 +210,7 @@ template <typename T>
   static_assert(std::is_nothrow_move_constructible_v<T>, "oneshot_channel: T must be nothrow move constructible");
   auto shared = try_allocate_combined_shared<detail::oneshot_shared<T>>(alloc);
   if (!shared) {
-    return unexpected(shared.error());
+    return reloco::unexpected(shared.error());
   }
   oneshot_sender<T> tx(*shared);
   oneshot_receiver<T> rx(std::move(*shared));

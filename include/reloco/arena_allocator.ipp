@@ -22,7 +22,7 @@ inline void arena_allocator_context::enter(detail::arena_block *block) noexcept 
 
 RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes, std::size_t alignment) noexcept {
   if (alignment == 0 || (alignment & (alignment - 1)) != 0)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   if (head_ != nullptr) {
     void *at = cursor_;
     std::size_t space = static_cast<std::size_t>(limit_ - cursor_);
@@ -37,13 +37,13 @@ RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes
   constexpr std::size_t header = sizeof(detail::arena_block);
   const std::size_t slack = alignment > alignof(std::max_align_t) ? alignment - 1 : 0;
   if (bytes > SIZE_MAX - header - slack)
-    return unexpected(error::allocation_failed);
+    return reloco::unexpected(error::allocation_failed);
   std::size_t size = header + bytes + slack;
   if (size < block_size_)
     size = block_size_;
   auto raw = upstream_.allocate(size, alignof(std::max_align_t));
   if (!raw)
-    return unexpected(raw.error());
+    return reloco::unexpected(raw.error());
   auto *block = static_cast<detail::arena_block *>(raw->ptr);
   block->prev = head_;
   block->size = raw->size;
@@ -76,7 +76,7 @@ RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *pt
     cursor_ = start + new_size;
     return new_size;
   }
-  return unexpected(error::allocation_failed);
+  return reloco::unexpected(error::allocation_failed);
 }
 
 RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,

@@ -202,11 +202,11 @@ public:
     bool long_enough = table.size() >= extent_ / B;
     RELOCO_FAULT_POINT_ARGS(fault::bind_extent, long_enough);
     if (!long_enough)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     bool compatible = describes_compatible(table, std::index_sequence_for<Ts...>{});
     RELOCO_FAULT_POINT_ARGS(fault::bind_disjoint, compatible);
     if (!compatible)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return detail::bind_access::make_block_span<Brand, B>(table);
   }
 
@@ -250,7 +250,7 @@ template <class Brand, bool AllowAlias, class... Ts>
   bool long_enough = ((views.size() >= n) && ...);
   RELOCO_FAULT_POINT_ARGS(fault::bind_extent, long_enough);
   if (!long_enough)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
 
   RELOCO_BEGIN_UNSAFE_CODE
   const reloco::array<range_info, sizeof...(Ts)> ranges{unsafe_describe(views)...};
@@ -258,7 +258,7 @@ template <class Brand, bool AllowAlias, class... Ts>
   bool compatible = ranges_are_compatible<AllowAlias>(ranges);
   RELOCO_FAULT_POINT_ARGS(fault::bind_disjoint, compatible);
   if (!compatible)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
 
   return bind_access::make_bound<Brand>(n, views...);
 }
@@ -302,7 +302,7 @@ with_bound(std::size_t n, F &&f,
 
   auto bound_views = try_bind<brand>(n, views...);
   if (!bound_views)
-    return out(unexpected(bound_views.error()));
+    return out(reloco::unexpected(bound_views.error()));
   if constexpr (std::is_void_v<returned>) {
     f(*bound_views);
     return out();

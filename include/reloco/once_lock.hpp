@@ -147,7 +147,7 @@ public:
       if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel, std::memory_order_acquire))
         break;
       if (expected == ready)
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
       // expected == initializing: wait for the racing call to settle, then retry the claim.
       futex_wait(state_, initializing);
     }
@@ -187,7 +187,7 @@ public:
     if (!init_result) {
       state_.store(empty, std::memory_order_release);
       futex_wake_all(state_);
-      return unexpected(init_result.error());
+      return reloco::unexpected(init_result.error());
     }
 
     ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
@@ -222,7 +222,7 @@ public:
     for (;;) {
       std::uint32_t settled = wait_until_settled();
       if (settled != ready)
-        return unexpected(error::not_initialized);
+        return reloco::unexpected(error::not_initialized);
 
       std::uint32_t expected = ready;
       if (state_.compare_exchange_strong(expected, empty, std::memory_order_acq_rel, std::memory_order_acquire)) {

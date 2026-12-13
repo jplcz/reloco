@@ -61,7 +61,7 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
   if (new_cap <= cap_)
     return {};
   if (new_cap > max_cap)
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
 
   const std::size_t elem_size = type.element_size;
   const std::size_t required_bytes = new_cap * elem_size;
@@ -81,10 +81,10 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
       }
       // We have to relocate to heap world
       if (size_ > 0 && !can_relocate(operations, type))
-        return unexpected(error::unsupported_operation);
+        return reloco::unexpected(error::unsupported_operation);
       auto res = alloc.allocate(required_bytes, type.element_alignment);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
       if (size_ > 0) {
         operations->move_range(type, res->ptr, data_, size_);
       }
@@ -113,15 +113,15 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
     auto res = data_ ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
                      : alloc.allocate(required_bytes, type.element_alignment);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     data_ = res->ptr;
     cap_ = res->size / elem_size;
   } else {
     if (size_ > 0 && !can_relocate(operations, type))
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     auto res = alloc.allocate(required_bytes, type.element_alignment);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     void *new_data = res->ptr;
     if (size_ > 0) {
@@ -150,12 +150,12 @@ result<void> unowned_vector_base::try_resize_base(const vector_operations *opera
 
   auto res = try_reserve_base(operations, alloc, type, count, inline_storage, max_inline, max_cap);
   if (!res)
-    return unexpected(res.error());
+    return reloco::unexpected(res.error());
 
   if (operations->copy_construct_range) {
     auto ctor_res = operations->copy_construct_range(type, alloc, data_, size_, count, value_ptr);
     if (!ctor_res) {
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
   }
 
@@ -184,7 +184,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
     // We might need to migrate to inline storage
     if (size_ <= max_inline) {
       if (size_ > 0 && !can_relocate(operations, type))
-        return unexpected(error::unsupported_operation);
+        return reloco::unexpected(error::unsupported_operation);
       if (size_ > 0) {
         operations->move_range(type, inline_storage, data_, size_);
       }
@@ -219,15 +219,15 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
   if (type.is_trivially_relocatable()) {
     auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     data_ = res->ptr;
     cap_ = res->size / elem_size;
   } else {
     if (!can_relocate(operations, type))
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     auto res = alloc.allocate(target_bytes, type.element_alignment);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     void *new_data = res->ptr;
 
@@ -245,7 +245,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
 RELOCO_API result<void> unowned_vector_base::try_pop_back_base(const vector_operations *operations,
                                                                const type_metadata &type) noexcept {
   if (size_ == 0)
-    return unexpected(error::container_empty);
+    return reloco::unexpected(error::container_empty);
 
   --size_;
   if (operations->destroy_range) {
@@ -257,10 +257,10 @@ RELOCO_API result<void> unowned_vector_base::try_pop_back_base(const vector_oper
 RELOCO_API result<void> unowned_vector_base::try_erase_at_base(const vector_operations *operations,
                                                                const type_metadata &type, std::size_t index) noexcept {
   if (index >= size_)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
 
   if (index + 1 < size_ && !can_relocate(operations, type))
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 
   char *byte_data = static_cast<char *>(data_);
   const std::size_t elem_size = type.element_size;
@@ -372,16 +372,16 @@ RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_o
                                                                   std::size_t max_cap) noexcept {
 
   if (index > size_)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
 
   if (index < size_ && !can_relocate(operations, type))
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 
   // Ensure capacity first
   if (size_ == cap_) {
     // Can't exceed max capacity if we're already full
     if (cap_ >= max_cap)
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
 
     std::size_t new_cap;
 
@@ -404,7 +404,7 @@ RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_o
     }
 
     if (auto res = try_reserve_base(operations, alloc, type, new_cap, inline_storage, max_inline, max_cap); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
   }
 
@@ -438,7 +438,7 @@ RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_o
         operations->move_range(type, dest, src, move_count);
       }
     }
-    return unexpected(ctor_res.error());
+    return reloco::unexpected(ctor_res.error());
   }
 
   ++size_;
@@ -583,7 +583,7 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
   if (new_cap <= cap_)
     return {};
   if (new_cap > max_cap)
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
 
   const std::size_t elem_size = type.element_size;
   const std::size_t required_bytes = new_cap * elem_size;
@@ -601,10 +601,10 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
 
       // Promote from inline to heap
       if (len_ > 0 && !can_relocate(ops, type))
-        return unexpected(error::unsupported_operation);
+        return reloco::unexpected(error::unsupported_operation);
       auto res = alloc.allocate(required_bytes, type.element_alignment);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
 
       const auto new_data = static_cast<char *>(res->ptr);
       if (len_ > 0) {
@@ -651,14 +651,14 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
 
   // Fallback: Allocate or Reallocate
   if (len_ > 0 && !can_relocate(ops, type))
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 
   auto res = data_ && type.is_trivially_relocatable()
                  ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
                  : alloc.allocate(required_bytes, type.element_alignment);
 
   if (!res)
-    return unexpected(res.error());
+    return reloco::unexpected(res.error());
 
   const auto new_data = static_cast<char *>(res->ptr);
   const std::size_t newly_allocated_cap = res->size / elem_size;
@@ -798,7 +798,7 @@ RELOCO_API result<void> unowned_deque_base::try_make_contiguous_base(const vecto
     return {};
 
   if (!can_relocate(ops, type))
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 
   const std::size_t elem_size = type.element_size;
   char *byte_data = static_cast<char *>(data_);
@@ -919,11 +919,11 @@ RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *op
 RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_operations *ops, const type_metadata &type,
                                                               std::size_t index) noexcept {
   if (index >= len_)
-    return unexpected(error::out_of_bounds);
+    return reloco::unexpected(error::out_of_bounds);
 
   // Pinned types can only erase when no element has to be shifted.
   if (index != 0 && index != len_ - 1 && !can_relocate(ops, type))
-    return unexpected(error::unsupported_operation);
+    return reloco::unexpected(error::unsupported_operation);
 
   char *byte_data = static_cast<char *>(data_);
   const std::size_t elem_size = type.element_size;

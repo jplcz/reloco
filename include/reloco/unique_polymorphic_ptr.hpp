@@ -59,12 +59,12 @@ public:
   [[nodiscard]] static result<unique_polymorphic_ptr> try_allocate(allocator_ref alloc, Args &&...args) noexcept {
     auto block = alloc.allocate(sizeof(Derived), alignof(Derived));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *storage = static_cast<Derived *>(block->ptr);
     auto ctor_res = construction_helpers::try_construct<Derived>(alloc, storage, std::forward<Args>(args)...);
     if (!ctor_res) {
       alloc.deallocate(block->ptr, block->size);
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
     return unique_polymorphic_ptr(storage, storage, block->size, destroy_as<Derived>, alloc);
   }

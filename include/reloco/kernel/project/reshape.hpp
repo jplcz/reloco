@@ -39,7 +39,7 @@ template <std::size_t N, class T, std::size_t R, class S>
   auto old_count = v.shape().try_elements();
   auto new_count = extents.try_elements();
   if (!old_count || !new_count || *old_count != *new_count)
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   reloco::array<std::size_t, N> str{};
   reloco::array<std::size_t, N> ext{};
   for (std::size_t d = 0; d < N; ++d)
@@ -51,7 +51,7 @@ template <std::size_t N, class T, std::size_t R, class S>
   std::size_t running = 1;
   for (std::size_t d = R; d-- > 0;) {
     if (v.extent(d) > 1 && v.stride(d) != running)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     running *= v.extent(d); // cannot overflow: the product of all extents was just computed
   }
   running = 1;
@@ -83,7 +83,7 @@ template <std::size_t N, class T, std::size_t R, class S>
     if (v.extent(src) == extents[d])
       str[d] = v.stride(src);
     else if (v.extent(src) != 1)
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
   }
   return detail::make_projection<const T, N>(span<const T>(v.storage()), 0, ext, str);
 }

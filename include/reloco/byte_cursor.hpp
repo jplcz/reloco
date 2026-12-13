@@ -87,7 +87,7 @@ public:
   /** @brief Moves to the absolute offset `offset` (`offset == size()` is allowed). */
   [[nodiscard]] result<void> try_seek(std::size_t offset) noexcept {
     if (offset > data_.size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     pos_ = offset;
     return {};
   }
@@ -95,7 +95,7 @@ public:
   /** @brief Skips `count` bytes. */
   [[nodiscard]] result<void> try_skip(std::size_t count) noexcept {
     if (count > remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     pos_ += count;
     return {};
   }
@@ -106,7 +106,7 @@ public:
    */
   [[nodiscard]] result<void> try_align(std::size_t alignment) noexcept {
     if (!detail::is_power_of_two(alignment))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return try_skip(detail::alignment_padding(pos_, alignment));
   }
 
@@ -114,7 +114,7 @@ public:
   template <typename T, byte_order Order> [[nodiscard]] result<T> try_peek() const noexcept {
     static_assert(is_wire_integer_v<T>, "byte_reader reads integers and enums only");
     if (remaining() < sizeof(T))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return unsafe_load<T, Order>(tail(0, sizeof(T)));
   }
 
@@ -160,14 +160,14 @@ public:
   /** @brief Returns a view of the next `count` bytes without consuming them. */
   [[nodiscard]] result<span<const std::byte>> try_peek_bytes(std::size_t count) const noexcept {
     if (count > remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return tail(0, count);
   }
 
   /** @brief Copies the next `out.size()` bytes into `out` and consumes them. */
   [[nodiscard]] result<void> try_read_into(span<std::byte> out) noexcept {
     if (out.size() > remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (std::size_t i = 0; i < out.size(); ++i)
       out.unsafe_at(i) = data_.unsafe_at(pos_ + i);
     pos_ += out.size();
@@ -182,7 +182,7 @@ public:
   [[nodiscard]] result<byte_reader> try_split(std::size_t count) noexcept {
     auto bytes = try_read_bytes(count);
     if (!bytes)
-      return unexpected(bytes.error());
+      return reloco::unexpected(bytes.error());
     return byte_reader(*bytes);
   }
 
@@ -199,7 +199,7 @@ public:
         return found;
       }
     }
-    return unexpected(error::not_found);
+    return reloco::unexpected(error::not_found);
   }
 
   /** @brief Reads an unsigned LEB128 (varint) value of at most 64 bits. */
@@ -208,12 +208,12 @@ public:
     std::uint64_t value = 0;
     for (unsigned shift = 0;; shift += 7) {
       if (cursor >= data_.size())
-        return unexpected(error::out_of_bounds);
+        return reloco::unexpected(error::out_of_bounds);
       const auto byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
       const std::uint64_t payload = byte & 0x7FU;
       // The 10th byte may only carry the single remaining bit.
       if (shift >= 64 || (shift == 63 && payload > 1))
-        return unexpected(error::integer_overflow);
+        return reloco::unexpected(error::integer_overflow);
       value |= payload << shift;
       if ((byte & 0x80U) == 0)
         break;
@@ -230,14 +230,14 @@ public:
     std::uint64_t byte = 0;
     do {
       if (cursor >= data_.size())
-        return unexpected(error::out_of_bounds);
+        return reloco::unexpected(error::out_of_bounds);
       if (shift >= 64)
-        return unexpected(error::integer_overflow);
+        return reloco::unexpected(error::integer_overflow);
       byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
       const std::uint64_t payload = byte & 0x7FU;
       // The 10th byte holds the sign bit and must be a plain sign extension (0x00 or 0x7F).
       if (shift == 63 && payload != 0 && payload != 0x7FU)
-        return unexpected(error::integer_overflow);
+        return reloco::unexpected(error::integer_overflow);
       value |= payload << shift;
       shift += 7;
     } while ((byte & 0x80U) != 0);
@@ -290,7 +290,7 @@ public:
   template <byte_order Order, typename T> [[nodiscard]] result<void> try_write(T value) noexcept {
     static_assert(is_wire_integer_v<T>, "byte_writer writes integers and enums only");
     if (remaining() < sizeof(T))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     unsafe_store<Order>(span<std::byte>(data_.data() + pos_, sizeof(T)), value);
     pos_ += sizeof(T);
     return {};
@@ -317,7 +317,7 @@ public:
   /** @brief Appends a copy of `bytes`. */
   [[nodiscard]] result<void> try_write_bytes(span<const std::byte> bytes) noexcept {
     if (bytes.size() > remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (std::size_t i = 0; i < bytes.size(); ++i)
       data_.unsafe_at(pos_ + i) = bytes.unsafe_at(i);
     pos_ += bytes.size();
@@ -327,7 +327,7 @@ public:
   /** @brief Appends `count` copies of `value`. */
   [[nodiscard]] result<void> try_fill(std::byte value, std::size_t count) noexcept {
     if (count > remaining())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     for (std::size_t i = 0; i < count; ++i)
       data_.unsafe_at(pos_ + i) = value;
     pos_ += count;
@@ -340,7 +340,7 @@ public:
   /** @brief Pads with zeros up to the next multiple of `alignment` (a power of two), measured from the buffer start. */
   [[nodiscard]] result<void> try_align(std::size_t alignment) noexcept {
     if (!detail::is_power_of_two(alignment))
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     return try_write_zeros(detail::alignment_padding(pos_, alignment));
   }
 
@@ -353,7 +353,7 @@ public:
     const std::size_t offset = pos_;
     auto zeroed = try_write_zeros(count);
     if (!zeroed)
-      return unexpected(zeroed.error());
+      return reloco::unexpected(zeroed.error());
     return offset;
   }
 
@@ -361,7 +361,7 @@ public:
   template <byte_order Order, typename T> [[nodiscard]] result<void> try_patch(std::size_t offset, T value) noexcept {
     static_assert(is_wire_integer_v<T>, "byte_writer writes integers and enums only");
     if (offset > pos_ || pos_ - offset < sizeof(T))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     unsafe_store<Order>(span<std::byte>(data_.data() + offset, sizeof(T)), value);
     return {};
   }

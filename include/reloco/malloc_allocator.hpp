@@ -248,7 +248,7 @@ public:
       // discipline. Loop back and retry the search afterward rather than
       // assuming the block the refill just added is still there.
       if (auto refill_res = refill(needed); !refill_res)
-        return unexpected(refill_res.error());
+        return reloco::unexpected(refill_res.error());
     }
   }
 
@@ -324,7 +324,7 @@ public:
       auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
       if (next->in_use()) {
         lock_.unlock();
-        return unexpected(error::allocation_failed);
+        return reloco::unexpected(error::allocation_failed);
       }
       // Absorb `next` entirely: extend hdr over it and drop it from the
       // free list -- exactly the forward half of free()'s own coalescing.
@@ -505,7 +505,7 @@ private:
 
     auto arena_res = upstream_.allocate(arena_bytes, alignof(std::max_align_t));
     if (!arena_res)
-      return unexpected(arena_res.error());
+      return reloco::unexpected(arena_res.error());
 
     auto *base = static_cast<std::byte *>(arena_res->ptr);
     const std::size_t actual_bytes = arena_res->size;

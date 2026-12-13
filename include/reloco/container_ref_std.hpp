@@ -18,7 +18,7 @@
  *
  * Every adapter function here wraps the underlying standard-library call in
  * `try`/`catch (...)`, converting any thrown exception into
- * `unexpected(error::allocation_failed)` so it never escapes past this
+ * `reloco::unexpected(error::allocation_failed)` so it never escapes past this
  * header's `noexcept` trait functions. When `RELOCO_HAS_EXCEPTIONS` is `0`
  * (e.g. built with `-fno-exceptions`), the call is made unguarded instead:
  * `try`/`catch` is not valid syntax in that mode, and the standard
@@ -63,7 +63,7 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
       c.push_back(std::move(value));
       return {};
     } catch (...) {
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     }
 #else
     c.push_back(std::move(value));
@@ -78,7 +78,7 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
       c.insert(c.begin(), std::move(value));
       return {};
     } catch (...) {
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     }
 #else
     c.insert(c.begin(), std::move(value));
@@ -88,14 +88,14 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
 
   static result<void> try_insert_at(std::vector<T> &c, std::size_t index, T value) noexcept {
     if (index > c.size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
 #if RELOCO_HAS_EXCEPTIONS
     // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
     try {
       c.insert(c.begin() + static_cast<typename std::vector<T>::difference_type>(index), std::move(value));
       return {};
     } catch (...) {
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     }
 #else
     c.insert(c.begin() + static_cast<typename std::vector<T>::difference_type>(index), std::move(value));
@@ -105,7 +105,7 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
 
   static result<void> try_erase_at(std::vector<T> &c, std::size_t index) noexcept {
     if (index >= c.size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     c.erase(c.begin() + static_cast<typename std::vector<T>::difference_type>(index));
     return {};
   }
@@ -147,23 +147,23 @@ template <typename Key, typename Value> struct container_ref_traits<std::map<Key
       auto [it, inserted] = c.emplace(std::move(key), std::move(value));
       (void)it;
       if (!inserted)
-        return unexpected(error::already_exists);
+        return reloco::unexpected(error::already_exists);
       return {};
     } catch (...) {
-      return unexpected(error::allocation_failed);
+      return reloco::unexpected(error::allocation_failed);
     }
 #else
     auto [it, inserted] = c.emplace(std::move(key), std::move(value));
     (void)it;
     if (!inserted)
-      return unexpected(error::already_exists);
+      return reloco::unexpected(error::already_exists);
     return {};
 #endif
   }
 
   static result<void> try_erase(std::map<Key, Value> &c, const Key &key) noexcept {
     if (c.erase(key) == 0)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return {};
   }
 };

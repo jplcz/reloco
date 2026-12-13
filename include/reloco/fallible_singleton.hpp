@@ -172,7 +172,7 @@ public:
 
     auto res = construction_helpers::try_construct<T>(alloc, ptr());
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
 
     initialized = true;
     return ptr();
@@ -266,7 +266,7 @@ public:
     if (!ctor_res) {
       state.store(empty, std::memory_order_release);
       futex_wake_all(state);
-      return unexpected(ctor_res.error());
+      return reloco::unexpected(ctor_res.error());
     }
 
     state.store(ready, std::memory_order_release);

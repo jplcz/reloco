@@ -34,14 +34,14 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
   const std::size_t n = in.size();
   for (;;) {
     if (ip == n) {
-      return unexpected(error::bad_message); // empty, or ended after a match instead of with literals
+      return reloco::unexpected(error::bad_message); // empty, or ended after a match instead of with literals
     }
     const auto token = static_cast<unsigned>(in[ip++]);
     std::size_t literals = token >> 4U;
     if (literals == 15) {
       for (;;) {
         if (ip == n) {
-          return unexpected(error::bad_message);
+          return reloco::unexpected(error::bad_message);
         }
         const auto more = static_cast<unsigned>(in[ip++]);
         literals += more;
@@ -51,10 +51,10 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
       }
     }
     if (n - ip < literals) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     if (out.size() - op < literals) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     for (std::size_t i = 0; i < literals; ++i) {
       out[op++] = in[ip++];
@@ -63,18 +63,18 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
       return op; // the last sequence has literals only
     }
     if (n - ip < 2) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const std::size_t offset = static_cast<std::size_t>(in[ip]) | (static_cast<std::size_t>(in[ip + 1]) << 8U);
     ip += 2;
     if (offset == 0 || offset > op) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     std::size_t length = (token & 0x0FU) + lz4_min_match;
     if ((token & 0x0FU) == 15) {
       for (;;) {
         if (ip == n) {
-          return unexpected(error::bad_message);
+          return reloco::unexpected(error::bad_message);
         }
         const auto more = static_cast<unsigned>(in[ip++]);
         length += more;
@@ -84,7 +84,7 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
       }
     }
     if (out.size() - op < length) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     for (std::size_t i = 0; i < length; ++i, ++op) {
       out[op] = out[op - offset];
@@ -95,13 +95,13 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
 inline result<void> lz4_put_length(span<std::byte> out, std::size_t &op, std::size_t value) noexcept {
   while (value >= 255) {
     if (op == out.size()) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     out[op++] = std::byte{255};
     value -= 255;
   }
   if (op == out.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   out[op++] = static_cast<std::byte>(value);
   return {};
@@ -110,7 +110,7 @@ inline result<void> lz4_put_length(span<std::byte> out, std::size_t &op, std::si
 inline result<void> lz4_put_sequence(span<const std::byte> in, span<std::byte> out, std::size_t &op, std::size_t anchor,
                                      std::size_t literals, std::size_t offset, std::size_t match) noexcept {
   if (op == out.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   const std::size_t token_at = op++;
   const std::size_t lit_code = literals < 15 ? literals : 15;
@@ -122,7 +122,7 @@ inline result<void> lz4_put_sequence(span<const std::byte> in, span<std::byte> o
     }
   }
   if (out.size() - op < literals) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   for (std::size_t i = 0; i < literals; ++i) {
     out[op++] = in[anchor + i];
@@ -131,7 +131,7 @@ inline result<void> lz4_put_sequence(span<const std::byte> in, span<std::byte> o
     return {};
   }
   if (out.size() - op < 2) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   out[op++] = static_cast<std::byte>(offset & 0xFFU);
   out[op++] = static_cast<std::byte>(offset >> 8U);
@@ -167,9 +167,9 @@ inline result<lz4_frame_result> lz4_decode_legacy(span<const std::byte> in, span
     auto written = lz4_decode(data, out.subspan(produced, room), 0);
     if (!written) {
       if (written.error() == error::capacity_exceeded && room == legacy_block) {
-        return unexpected(error::bad_message); // a block larger than the format allows
+        return reloco::unexpected(error::bad_message); // a block larger than the format allows
       }
-      return unexpected(written.error());
+      return reloco::unexpected(written.error());
     }
     produced += *written;
     pos += 4 + size;
@@ -188,7 +188,7 @@ RELOCO_API result<std::size_t> lz4_compress_block(span<const std::byte> in, span
   using namespace detail;
   const std::size_t n = in.size();
   if (n > lz4_max_input_size) {
-    return unexpected(error::invalid_argument);
+    return reloco::unexpected(error::invalid_argument);
   }
   std::size_t op = 0;
   std::size_t anchor = 0;
@@ -219,7 +219,7 @@ RELOCO_API result<std::size_t> lz4_compress_block(span<const std::byte> in, span
         ++length;
       }
       if (auto r = lz4_put_sequence(in, out, op, anchor, start - anchor, start - ref, length); !r) {
-        return unexpected(r.error());
+        return reloco::unexpected(r.error());
       }
       ip = start + length;
       anchor = ip;
@@ -229,7 +229,7 @@ RELOCO_API result<std::size_t> lz4_compress_block(span<const std::byte> in, span
     }
   }
   if (auto r = lz4_put_sequence(in, out, op, anchor, n - anchor, 0, 0); !r) {
-    return unexpected(r.error());
+    return reloco::unexpected(r.error());
   }
   return op;
 }
@@ -239,7 +239,7 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
   using namespace detail;
   const std::size_t header = 4 + 2 + (options.content_size ? 8 : 0) + 1;
   if (out.size() < header) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   lz4_store32(out, 0, lz4_frame_magic);
   const unsigned flg = 0x40U | 0x20U | (options.block_checksum ? 0x10U : 0U) | (options.content_size ? 0x08U : 0U) |
@@ -262,20 +262,20 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
     const std::size_t raw = in.size() - at < block ? in.size() - at : block;
     const span<const std::byte> chunk = in.subspan(at, raw);
     if (out.size() - op < 4) {
-      return unexpected(error::capacity_exceeded);
+      return reloco::unexpected(error::capacity_exceeded);
     }
     const std::size_t data_at = op + 4;
     // Compressed only if it saves space: give the compressor less room than the raw size.
     const std::size_t room = out.size() - data_at < raw - 1 ? out.size() - data_at : raw - 1;
     auto packed = raw > 1 ? lz4_compress_block(chunk, out.subspan(data_at, room), state)
-                          : result<std::size_t>(unexpected(error::capacity_exceeded));
+                          : result<std::size_t>(reloco::unexpected(error::capacity_exceeded));
     std::size_t stored = 0;
     if (packed) {
       stored = *packed;
       lz4_store32(out, op, static_cast<std::uint32_t>(stored));
     } else {
       if (out.size() - data_at < raw) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       for (std::size_t i = 0; i < raw; ++i) {
         out[data_at + i] = chunk[i];
@@ -286,7 +286,7 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
     op = data_at + stored;
     if (options.block_checksum) {
       if (out.size() - op < 4) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       const span<const std::byte> block_data = out.subspan(data_at, stored);
       lz4_store32(out, op, xxh32(block_data));
@@ -294,7 +294,7 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
     }
   }
   if (out.size() - op < 4 + (options.content_checksum ? 4U : 0U)) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
   lz4_store32(out, op, 0); // end mark
   op += 4;
@@ -308,12 +308,12 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
 RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> in, span<std::byte> out) noexcept {
   using namespace detail;
   if (in.size() < 4) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const std::uint32_t magic = lz4_load32(in, 0);
   if ((magic & 0xFFFFFFF0U) == 0x184D2A50U) {
     if (in.size() < 8 || in.size() - 8 < lz4_load32(in, 4)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     return lz4_frame_result{8 + static_cast<std::size_t>(lz4_load32(in, 4)), 0};
   }
@@ -321,15 +321,15 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
     return lz4_decode_legacy(in, out);
   }
   if (magic != lz4_frame_magic || in.size() < 7) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   const auto flg = static_cast<unsigned>(in[4]);
   const auto bd = static_cast<unsigned>(in[5]);
   if ((flg >> 6U) != 1U || (flg & 0x02U) != 0 || (bd & 0x8FU) != 0 || ((bd >> 4U) & 7U) < 4) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   if ((flg & 0x01U) != 0) {
-    return unexpected(error::unsupported_operation); // dictionary
+    return reloco::unexpected(error::unsupported_operation); // dictionary
   }
   const bool independent = (flg & 0x20U) != 0;
   const bool block_checksum = (flg & 0x10U) != 0;
@@ -340,24 +340,24 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
   std::uint64_t declared = 0;
   if (has_size) {
     if (in.size() - pos < 9) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     declared = lz4_load32(in, pos) | (static_cast<std::uint64_t>(lz4_load32(in, pos + 4)) << 32U);
     pos += 8;
   }
   const span<const std::byte> descriptor = in.subspan(4, pos - 4);
   if (static_cast<unsigned>(in[pos]) != ((xxh32(descriptor) >> 8U) & 0xFFU)) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   ++pos;
   if (has_size && declared > out.size()) {
-    return unexpected(error::capacity_exceeded);
+    return reloco::unexpected(error::capacity_exceeded);
   }
 
   std::size_t produced = 0;
   for (;;) {
     if (in.size() - pos < 4) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const std::uint32_t word = lz4_load32(in, pos);
     pos += 4;
@@ -366,17 +366,17 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
     }
     const std::size_t size = word & 0x7FFFFFFFU;
     if (size > max_block || in.size() - pos < size + (block_checksum ? 4U : 0U)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const span<const std::byte> data = in.subspan(pos, size);
     if (block_checksum && xxh32(data) != lz4_load32(in, pos + size)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     // A block decodes to at most max_block bytes; linked blocks may refer back into earlier output.
     const std::size_t limit = out.size() - produced < max_block ? out.size() : produced + max_block;
     if ((word & 0x80000000U) != 0) {
       if (out.size() - produced < size) {
-        return unexpected(error::capacity_exceeded);
+        return reloco::unexpected(error::capacity_exceeded);
       }
       for (std::size_t i = 0; i < size; ++i) {
         out[produced + i] = data[i];
@@ -388,9 +388,9 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
       if (!end) {
         // Hitting the per-block limit with room left in out means the block is oversized, not out short.
         if (end.error() == error::capacity_exceeded && limit != out.size()) {
-          return unexpected(error::bad_message);
+          return reloco::unexpected(error::bad_message);
         }
-        return unexpected(end.error());
+        return reloco::unexpected(end.error());
       }
       produced = base + *end;
     }
@@ -398,16 +398,16 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
   }
   if (content_checksum) {
     if (in.size() - pos < 4) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     const span<const std::byte> written = out.first(produced);
     if (xxh32(written) != lz4_load32(in, pos)) {
-      return unexpected(error::bad_message);
+      return reloco::unexpected(error::bad_message);
     }
     pos += 4;
   }
   if (has_size && declared != produced) {
-    return unexpected(error::bad_message);
+    return reloco::unexpected(error::bad_message);
   }
   return lz4_frame_result{pos, produced};
 }

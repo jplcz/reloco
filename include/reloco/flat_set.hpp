@@ -34,7 +34,7 @@ public:
   [[nodiscard]] static result<flat_set> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
     auto res = base::try_allocate(alloc, initial_cap);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_set(std::move(*res));
   }
 
@@ -48,14 +48,14 @@ public:
   [[nodiscard]] result<flat_set> try_clone(allocator_ref alloc) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_set(std::move(*res));
   }
 
   [[nodiscard]] result<flat_set> try_clone() const noexcept {
     auto res = base::try_clone();
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return flat_set(std::move(*res));
   }
 
@@ -89,11 +89,11 @@ template <typename T, typename Compare> struct container_ref_traits<flat_set<T, 
     // For a flat_set, key and value are the same. We ensure key uniqueness
     // and insert the value in sorted order.
     if (key != value) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     auto res = c.try_insert(std::move(value));
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

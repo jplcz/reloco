@@ -79,7 +79,7 @@ struct try_from_traits<array<T, N>, span<U>,
                                         std::is_default_constructible_v<T> && std::is_copy_assignable_v<T>>> {
   static result<array<T, N>> convert(span<U> &&s) noexcept {
     if (s.size() != N) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return detail::array_from_elements<T, N>(s);
   }
@@ -92,7 +92,7 @@ struct try_from_traits<array<T, N>, V,
                                         std::is_move_assignable_v<T>>> {
   static result<array<T, N>> convert(V &&v) noexcept {
     if (v.size() != N) {
-      return unexpected(error::invalid_argument);
+      return reloco::unexpected(error::invalid_argument);
     }
     return detail::array_from_elements<T, N>(std::move(v));
   }
@@ -135,7 +135,7 @@ struct try_from_traits<non_zero<T>, From, std::enable_if_t<detail::is_plain_int_
   static result<non_zero<T>> convert(From &&from) noexcept {
     auto narrowed = checked_cast<T>(from);
     if (!narrowed) {
-      return unexpected(narrowed.error());
+      return reloco::unexpected(narrowed.error());
     }
     return non_zero<T>::try_create(*narrowed);
   }
@@ -152,7 +152,7 @@ template <typename W, typename From> struct wrap_int {
   static result<W> convert(From &&from) noexcept {
     auto narrowed = checked_cast<typename W::value_type>(from);
     if (!narrowed) {
-      return unexpected(narrowed.error());
+      return reloco::unexpected(narrowed.error());
     }
     return W(*narrowed);
   }
@@ -180,7 +180,7 @@ struct try_from_traits<checked<T>, From, std::enable_if_t<detail::is_plain_int_v
 template <typename T> struct try_from_traits<T, optional<T>, std::enable_if_t<std::is_move_constructible_v<T>>> {
   static result<T> convert(optional<T> &&o) noexcept {
     if (!o.has_value()) {
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     }
     return std::move(*o);
   }

@@ -215,7 +215,7 @@ public:
       return status_;
     }
     if (depth_ != 0) {
-      return unexpected(error::invalid_state);
+      return reloco::unexpected(error::invalid_state);
     }
     return {};
   }
@@ -231,7 +231,7 @@ private:
   RELOCO_API void close(bool object) noexcept;
   void fail(error e) noexcept {
     if (status_) {
-      status_ = unexpected(e);
+      status_ = reloco::unexpected(e);
     }
   }
 

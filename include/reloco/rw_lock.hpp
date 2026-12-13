@@ -186,7 +186,7 @@ public:
    */
   [[nodiscard]] result<read_guard> try_read() & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) {
     if (!mutex_.try_lock_shared())
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     return read_guard(this);
   }
 
@@ -208,7 +208,7 @@ public:
    */
   [[nodiscard]] result<write_guard> try_write() & noexcept RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
-      return unexpected(error::busy);
+      return reloco::unexpected(error::busy);
     return write_guard(this);
   }
 

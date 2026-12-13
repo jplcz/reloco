@@ -338,7 +338,7 @@ public:
     lock_.lock();
     if (index >= capacity_ || slots_[index] == nullptr) {
       lock_.unlock();
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     T &value = *static_cast<T *>(slots_[index]);
     lock_.unlock();
@@ -355,7 +355,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(T initial = T{}) & noexcept {
     std::size_t index = tls_slot_index<T, Tag>::get();
     if (auto grown = ensure_capacity(index); !grown)
-      return unexpected(grown.error());
+      return reloco::unexpected(grown.error());
 
     lock_.lock();
     if (slots_[index] != nullptr) {
@@ -367,7 +367,7 @@ public:
 
     auto created = allocate_value(std::move(initial));
     if (!created)
-      return unexpected(created.error());
+      return reloco::unexpected(created.error());
     T *p = *created;
 
     lock_.lock();
@@ -390,7 +390,7 @@ public:
   template <typename T, typename Tag> [[nodiscard]] result<void> set(T value) & noexcept {
     std::size_t index = tls_slot_index<T, Tag>::get();
     if (auto grown = ensure_capacity(index); !grown)
-      return unexpected(grown.error());
+      return reloco::unexpected(grown.error());
 
     lock_.lock();
     if (slots_[index] != nullptr) {
@@ -402,7 +402,7 @@ public:
 
     auto created = allocate_value(std::move(value));
     if (!created)
-      return unexpected(created.error());
+      return reloco::unexpected(created.error());
     T *p = *created;
 
     lock_.lock();
@@ -424,7 +424,7 @@ public:
     lock_.lock();
     if (index >= capacity_ || slots_[index] == nullptr) {
       lock_.unlock();
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     }
     void *p = slots_[index];
     slots_[index] = nullptr;
@@ -469,7 +469,7 @@ private:
                                                          /*min_buckets=*/1, /*max_buckets=*/RELOCO_TLS_MAX_SLOTS);
     auto block = alloc_.allocate(new_capacity * sizeof(void *), alignof(void *));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *new_slots = static_cast<void **>(block->ptr);
 
     lock_.lock();
@@ -499,7 +499,7 @@ private:
   template <typename T> [[nodiscard]] result<T *> allocate_value(T value) noexcept {
     auto block = alloc_.allocate(sizeof(T), alignof(T));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     return ::new (block->ptr) T(std::move(value));
   }
 
@@ -571,7 +571,7 @@ public:
   template <typename T, typename Tag2> [[nodiscard]] static result<std::reference_wrapper<T>> try_find() noexcept {
     slot_vector *vec = current();
     if (vec == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return vec->template try_find<T, Tag2>();
   }
 
@@ -582,7 +582,7 @@ public:
                                                                        T initial = T{}) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
-      return unexpected(vec.error());
+      return reloco::unexpected(vec.error());
     return (*vec)->template get_or_create<T, Tag2>(std::move(initial));
   }
 
@@ -592,7 +592,7 @@ public:
   [[nodiscard]] static result<void> set(T value, allocator_ref alloc = default_allocator()) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
-      return unexpected(vec.error());
+      return reloco::unexpected(vec.error());
     return (*vec)->template set<T, Tag2>(std::move(value));
   }
 
@@ -601,7 +601,7 @@ public:
   template <typename T, typename Tag2> [[nodiscard]] static result<void> erase() noexcept {
     slot_vector *vec = current();
     if (vec == nullptr)
-      return unexpected(error::not_found);
+      return reloco::unexpected(error::not_found);
     return vec->template erase<T, Tag2>();
   }
 
@@ -639,7 +639,7 @@ private:
       return vec;
     auto block = alloc.allocate(sizeof(slot_vector), alignof(slot_vector));
     if (!block)
-      return unexpected(block.error());
+      return reloco::unexpected(block.error());
     auto *created = ::new (block->ptr) slot_vector(alloc);
     tls_local_state_traits<Tag>::set(created);
     return created;

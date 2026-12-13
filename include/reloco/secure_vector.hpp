@@ -119,7 +119,7 @@ public:
     secure_vector vec(alloc);
     if (initial_cap > 0) {
       if (auto res = vec.data_.try_reserve(initial_cap); !res) {
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
       }
     }
     return vec;
@@ -138,7 +138,7 @@ public:
     }
     for (const T &item : items) {
       if (auto res = vec->try_push_back(item); !res) {
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
       }
     }
     return vec;
@@ -153,7 +153,7 @@ public:
   [[nodiscard]] result<secure_vector> try_clone(allocator_ref alloc) const noexcept {
     secure_vector clone(alloc);
     if (auto res = clone.copy_from(data_); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return clone;
   }
@@ -166,7 +166,7 @@ public:
                                                  const secure_vector &source) noexcept {
     auto res = source.try_clone(alloc);
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     new (storage) secure_vector(std::move(*res));
     return {};
@@ -263,12 +263,12 @@ public:
                                                                 T value) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > data_.size()) {
       secure_wipe(value);
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     auto grown = grow_for_one();
     if (!grown) {
       secure_wipe(value);
-      return unexpected(grown.error());
+      return reloco::unexpected(grown.error());
     }
     auto res = data_.try_insert_at(index, value);
     secure_wipe(value);
@@ -378,10 +378,10 @@ private:
   [[nodiscard]] result<void> relocate(size_type new_cap) noexcept {
     secure_vector fresh(get_allocator());
     if (auto res = fresh.data_.try_reserve(new_cap); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     if (auto res = fresh.append_all(data_); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     wipe_storage();
     data_ = std::move(fresh.data_);
@@ -414,7 +414,7 @@ private:
     }
     const size_type cap = data_.capacity();
     if (cap > std::numeric_limits<size_type>::max() / sizeof(T) / 2) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     return relocate(cap == 0 ? 4 : cap * 2);
   }
@@ -468,7 +468,7 @@ template <typename T> struct container_ref_traits<reloco::secure_vector<T>> {
   static result<void> try_push_front(reloco::secure_vector<T> &c, T value) noexcept {
     auto res = c.try_insert_at(0, value);
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }
@@ -476,7 +476,7 @@ template <typename T> struct container_ref_traits<reloco::secure_vector<T>> {
   static result<void> try_insert_at(reloco::secure_vector<T> &c, std::size_t index, T value) noexcept {
     auto res = c.try_insert_at(index, value);
     if (!res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return {};
   }

@@ -159,7 +159,7 @@ public:
   [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_add(const duration &rhs) const noexcept {
     duration out;
     if (!try_add(rhs, out)) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     return out;
   }
@@ -181,7 +181,7 @@ public:
   [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_sub(const duration &rhs) const noexcept {
     duration out;
     if (!try_sub(rhs, out)) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     return out;
   }
@@ -199,7 +199,7 @@ public:
   [[nodiscard]] RELOCO_CONSTEXPR20 result<duration> checked_mul(std::uint32_t rhs) const noexcept {
     duration out;
     if (!try_mul(rhs, out)) {
-      return unexpected(error::integer_overflow);
+      return reloco::unexpected(error::integer_overflow);
     }
     return out;
   }
@@ -234,7 +234,7 @@ public:
    */
   [[nodiscard]] result<duration> checked_div(std::uint64_t rhs) const noexcept {
     if (rhs == 0)
-      return unexpected(error::division_by_zero);
+      return reloco::unexpected(error::division_by_zero);
     std::uint64_t secs_q = secs_ / rhs;
     const std::uint64_t secs_r = secs_ % rhs;
     std::uint64_t nanos_q = static_cast<std::uint64_t>(nanos_) / rhs;

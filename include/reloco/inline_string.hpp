@@ -71,7 +71,7 @@ public:
     if (!sv.empty()) {
       auto res = str.try_append(sv);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
     }
     return str;
   }
@@ -111,7 +111,7 @@ public:
 
     const size_type new_size = sv.size();
     if (new_size > Capacity) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
 
     // TraitsT::move handles both non-overlapping and overlapping memory (aliases)
@@ -126,7 +126,7 @@ public:
       return {};
 
     if (Capacity - size_ < sv.size()) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
 
     // Source [sv.data(), sv.data() + sv.size()) is within [data_, data_ + size_).
@@ -148,7 +148,7 @@ public:
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     --size_;
     data_[size_] = CharT();
     return {};
@@ -156,7 +156,7 @@ public:
 
   [[nodiscard]] result<void> try_insert(size_type pos, view_type sv) & noexcept {
     if (pos > size_ || Capacity - size_ < sv.size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     if (sv.empty())
       return {};
 
@@ -192,7 +192,7 @@ public:
 
   [[nodiscard]] result<void> try_erase(size_type pos = 0, size_type count = npos) & noexcept {
     if (pos > size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     const size_type actual = std::min(count, size_ - pos);
     if (actual == 0)
       return {};
@@ -204,7 +204,7 @@ public:
 
   [[nodiscard]] result<void> try_resize(size_type count, CharT ch = CharT()) & noexcept {
     if (count > Capacity) {
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     }
     if (count > size_) {
       TraitsT::assign(data_ + size_, count - size_, ch);
@@ -242,14 +242,14 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_[pos]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>>
   try_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[pos]);
   }
 
@@ -276,13 +276,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_[0]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[0]);
   }
 
@@ -303,13 +303,13 @@ public:
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::ref(data_[size_ - 1]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
-      return unexpected(error::container_empty);
+      return reloco::unexpected(error::container_empty);
     return std::cref(data_[size_ - 1]);
   }
 
@@ -352,7 +352,7 @@ public:
 
   /// Succeeds when @p new_cap fits the fixed capacity (there is nothing to allocate).
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
-    return new_cap <= Capacity ? result<void>{} : result<void>(unexpected(error::out_of_bounds));
+    return new_cap <= Capacity ? result<void>{} : result<void>(reloco::unexpected(error::out_of_bounds));
   }
 
   [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data_, size_); }

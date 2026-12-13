@@ -144,7 +144,7 @@ public:
     vector vec(alloc);
     if (initial_cap > 0) {
       if (auto res = vec.try_reserve(initial_cap); !res) {
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
       }
     }
     return vec;
@@ -169,7 +169,7 @@ public:
       return vec;
     }
     if (auto res = vec->try_resize(count); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return vec;
   }
@@ -192,7 +192,7 @@ public:
       return vec;
     }
     if (auto res = vec->try_resize_for_overwrite(count); !res) {
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     }
     return vec;
   }
@@ -214,7 +214,7 @@ public:
     }
     for (const T &item : items) {
       if (auto res = vec->try_push_back(item); !res) {
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
       }
     }
     return vec;
@@ -253,7 +253,7 @@ public:
    */
   [[nodiscard]] result<vector> try_split_off(size_type at) & noexcept {
     if (at > this->size_)
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     auto tail = try_allocate_from(this->get_allocator(), span<const T>(this->data() + at, this->size_ - at));
     if (!tail)
       return tail;
@@ -270,7 +270,7 @@ public:
       return clone;
 
     if (auto reserve_res = clone.try_reserve(this->size_); !reserve_res) {
-      return unexpected(reserve_res.error());
+      return reloco::unexpected(reserve_res.error());
     }
 
     // clone_range is nullptr for some T (see clone_range_resolver), so the
@@ -281,7 +281,7 @@ public:
       if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
                                                                         clone.data_, this->size_, alloc);
           !clone_res) {
-        return unexpected(clone_res.error());
+        return reloco::unexpected(clone_res.error());
       }
     }
     RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
@@ -296,7 +296,7 @@ public:
   [[nodiscard]] static result<void> try_clone_at(allocator_ref alloc, vector *storage, const vector &source) noexcept {
     auto res = source.try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     new (storage) vector(std::move(*res));
     return {};
   }
@@ -343,21 +343,21 @@ template <typename T> struct container_ref_traits<reloco::vector<T>> {
   static result<void> try_push_back(reloco::vector<T> &c, T value) noexcept {
     auto res = c.try_push_back(std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_push_front(reloco::vector<T> &c, T value) noexcept {
     auto res = c.try_insert_at(0, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 
   static result<void> try_insert_at(reloco::vector<T> &c, std::size_t index, T value) noexcept {
     auto res = c.try_insert_at(index, std::move(value));
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return {};
   }
 

@@ -82,16 +82,16 @@ public:
   template <typename G, std::enable_if_t<std::is_constructible_v<E, G &&>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr expected(unexpected<G> &&err) noexcept : m_has_value(false) {
+  constexpr expected(reloco::unexpected<G> &&err) noexcept : m_has_value(false) {
     new (&m_error) E(std::move(err.value()));
   }
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr expected(unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
+  constexpr expected(reloco::unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr expected(const unexpected<E> &err) noexcept : m_error(err.value()), m_has_value(false) {}
+  constexpr expected(const reloco::unexpected<E> &err) noexcept : m_error(err.value()), m_has_value(false) {}
 
   RELOCO_CONSTEXPR20 ~expected() noexcept {
     if (m_has_value)
@@ -221,13 +221,13 @@ public:
     using NewValue = decltype(f(value()));
     if (m_has_value)
       return expected<NewValue, E>(f(value()));
-    return expected<NewValue, E>(unexpected(m_error));
+    return expected<NewValue, E>(reloco::unexpected(m_error));
   }
 
   template <typename F> auto and_then(F &&f) const noexcept {
     if (m_has_value)
       return f(value());
-    return decltype(f(value()))(unexpected(m_error));
+    return decltype(f(value()))(reloco::unexpected(m_error));
   }
 
   /**
@@ -244,7 +244,7 @@ public:
     using NewError = decltype(f(error()));
     if (m_has_value)
       return expected<T, NewError>(m_value);
-    return expected<T, NewError>(unexpected(f(error())));
+    return expected<T, NewError>(reloco::unexpected(f(error())));
   }
 
   /**
@@ -264,7 +264,7 @@ public:
     if (m_has_value) {
       return other;
     }
-    return expected<U, E>(unexpected(m_error));
+    return expected<U, E>(reloco::unexpected(m_error));
   }
 
   /**
@@ -277,7 +277,7 @@ public:
   as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
     using result_t = expected<std::reference_wrapper<const typename detail::pointer_like<Q>::target>, E>;
     if (!m_has_value) {
-      return result_t(unexpected(m_error));
+      return result_t(reloco::unexpected(m_error));
     }
     auto *p = detail::pointer_like<Q>::raw(value());
     RELOCO_ASSERT(p != nullptr, "as_deref on a null pointer");
@@ -293,7 +293,7 @@ public:
   as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
     using result_t = expected<std::reference_wrapper<typename detail::pointer_like<Q>::target>, E>;
     if (!m_has_value) {
-      return result_t(unexpected(m_error));
+      return result_t(reloco::unexpected(m_error));
     }
     auto *p = detail::pointer_like<Q>::raw(value());
     RELOCO_ASSERT(p != nullptr, "as_deref_mut on a null pointer");
@@ -460,12 +460,12 @@ public:
   constexpr expected() noexcept : m_has_value(true) {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr expected(unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
+  constexpr expected(reloco::unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
 
   template <typename G, std::enable_if_t<!std::is_same_v<G, E> && std::is_constructible_v<E, G &&>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr expected(unexpected<G> &&err) noexcept : m_error(E(std::move(err.value()))), m_has_value(false) {}
+  constexpr expected(reloco::unexpected<G> &&err) noexcept : m_error(E(std::move(err.value()))), m_has_value(false) {}
 
   RELOCO_CONSTEXPR20 ~expected() noexcept {
     if (!m_has_value)
@@ -555,7 +555,7 @@ public:
   template <typename F> auto and_then(F &&f) const noexcept {
     if (m_has_value)
       return f();
-    return decltype(f())(unexpected(m_error));
+    return decltype(f())(reloco::unexpected(m_error));
   }
 
   /**
@@ -566,7 +566,7 @@ public:
     using NewError = decltype(f(error()));
     if (m_has_value)
       return expected<void, NewError>();
-    return expected<void, NewError>(unexpected(f(error())));
+    return expected<void, NewError>(reloco::unexpected(f(error())));
   }
 
   /**
@@ -664,9 +664,9 @@ template <typename T, typename E> [[nodiscard]] auto flatten(const expected<expe
   if (res.has_value()) {
     return res.value();
   }
-  return expected<T, E>(unexpected(res.error()));
+  return expected<T, E>(reloco::unexpected(res.error()));
 }
 
-template <typename E> expected(unexpected<E>) -> expected<void, E>;
+template <typename E> expected(reloco::unexpected<E>) -> expected<void, E>;
 
 } // namespace reloco

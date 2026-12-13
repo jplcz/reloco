@@ -256,7 +256,7 @@ public:
    */
   [[nodiscard]] result<const T *> try_data() const noexcept RELOCO_LIFETIMEBOUND {
     if (!supports_direct_access())
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return vtbl_->data(ctx_);
   }
 
@@ -284,7 +284,7 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
     if (!vtbl_ || index >= vtbl_->size(ctx_))
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::cref(vtbl_->at(ctx_, index));
   }
 
@@ -437,7 +437,7 @@ public:
    */
   [[nodiscard]] result<T *> try_data() noexcept RELOCO_LIFETIMEBOUND {
     if (!mvtbl_ || !mvtbl_->data)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
     return mvtbl_->data(this->context());
   }
 
@@ -477,7 +477,7 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept RELOCO_LIFETIMEBOUND {
     if (!mvtbl_ || index >= this->size())
-      return unexpected(error::out_of_bounds);
+      return reloco::unexpected(error::out_of_bounds);
     return std::ref(mvtbl_->at(this->context(), index));
   }
 

@@ -124,7 +124,7 @@ public:
     if (initial_cap > InlineCapacity) {
       auto res = deque.try_reserve(initial_cap);
       if (!res)
-        return unexpected(res.error());
+        return reloco::unexpected(res.error());
     }
     return deque;
   }
@@ -143,7 +143,7 @@ public:
     if (!deque)
       return deque;
     if (auto res = deque->try_append(items); !res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     return deque;
   }
 
@@ -160,7 +160,7 @@ public:
   [[nodiscard]] result<sso_vec_deque> try_clone(allocator_ref alloc) const noexcept {
     auto res = try_allocate(alloc, this->size());
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     sso_vec_deque clone = std::move(*res);
 
     if (this->size() == 0)
@@ -169,21 +169,21 @@ public:
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
     if (!ops->clone_range)
-      return unexpected(error::unsupported_operation);
+      return reloco::unexpected(error::unsupported_operation);
 
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
       auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
       if (!cr1)
-        return unexpected(cr1.error());
+        return reloco::unexpected(cr1.error());
       clone.len_ += s1.size();
     }
 
     if (!s2.empty()) {
       auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
       if (!cr2)
-        return unexpected(cr2.error());
+        return reloco::unexpected(cr2.error());
       clone.len_ += s2.size();
     }
 
@@ -202,7 +202,7 @@ public:
                                                  const sso_vec_deque &source) noexcept {
     auto res = source.try_clone(alloc);
     if (!res)
-      return unexpected(res.error());
+      return reloco::unexpected(res.error());
     new (storage) sso_vec_deque(std::move(*res));
     return {};
   }
