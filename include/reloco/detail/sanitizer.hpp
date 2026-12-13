@@ -56,7 +56,7 @@
 #endif
 #endif
 
-#if defined(RELOCO_USE_VALGRIND) && RELOCO_HAS_INCLUDE(<valgrind / memcheck.h>)
+#if defined(RELOCO_USE_VALGRIND) && RELOCO_HAS_INCLUDE("valgrind/memcheck.h")
 #define RELOCO_VALGRIND_ENABLED 1
 #endif
 

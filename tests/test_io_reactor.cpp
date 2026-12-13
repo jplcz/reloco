@@ -372,3 +372,21 @@ TEST_F(IoReactorTest, PostFromAnotherThread) {
   poster.join();
   EXPECT_EQ(runs.load(), posts);
 }
+
+TEST_F(IoReactorTest, NextExpiryForExternallyDrivenReactors) {
+  EXPECT_FALSE(r.next_expiry().has_value());
+  reactor::timer a, b;
+  int runs = 0;
+  a.on_expiry([&runs]() noexcept { ++runs; });
+  b.on_expiry([&runs]() noexcept { ++runs; });
+  a.start_after(r, duration::from_millis(30));
+  b.start_after(r, duration::from_millis(10));
+  ASSERT_TRUE(r.next_expiry().has_value());
+  EXPECT_EQ(*r.next_expiry(), b.deadline());
+  // Driven the way a kernel callout would: sleep until next_expiry, then poll.
+  while (auto at = r.next_expiry()) {
+    advance(*at - r.now());
+    (void)r.poll();
+  }
+  EXPECT_EQ(runs, 2);
+}

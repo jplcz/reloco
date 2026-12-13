@@ -1,0 +1,137 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+#include "../array.hpp"
+#include "../error_errno.hpp"
+#include "posix.hpp"
+
+#include <cerrno>
+#include <climits>
+#include <cstdint>
+
+#include <fcntl.h>
+#include <unistd.h>
+#if defined(__linux__)
+#include <sys/eventfd.h>
+#endif
+
+namespace reloco::io {
+
+namespace detail::posix {
+
+RELOCO_API error last_error() noexcept { return from_errno(errno); }
+
+RELOCO_API int timeout_ms(reloco::instant now, const optional<reloco::instant> &deadline) noexcept {
+  const optional<duration> left = remaining(now, deadline);
+  if (!left.has_value()) {
+    return -1;
+  }
+  const std::uint64_t nanos = left->as_nanos();
+  const std::uint64_t ms = nanos / 1'000'000U + (nanos % 1'000'000U != 0 ? 1U : 0U);
+  return ms > static_cast<std::uint64_t>(INT_MAX) ? INT_MAX : static_cast<int>(ms);
+}
+
+namespace {
+
+[[maybe_unused]] result<void> make_nonblocking_cloexec(int fd) noexcept {
+  const int fl = ::fcntl(fd, F_GETFL);
+  if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
+    return reloco::unexpected(last_error());
+  }
+  const int fdfl = ::fcntl(fd, F_GETFD);
+  if (fdfl < 0 || ::fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) < 0) {
+    return reloco::unexpected(last_error());
+  }
+  return {};
+}
+
+} // namespace
+
+} // namespace detail::posix
+
+RELOCO_API result<void> posix_wakeup::open() noexcept {
+  if (read_fd_ >= 0) {
+    return reloco::unexpected(error::busy);
+  }
+#if defined(__linux__)
+  const int fd = ::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+  if (fd < 0) {
+    return reloco::unexpected(detail::posix::last_error());
+  }
+  read_fd_ = fd;
+  write_fd_ = fd;
+#else
+  reloco::array<int, 2> fds{{-1, -1}};
+  RELOCO_BEGIN_UNSAFE_CODE
+  const int rc = ::pipe(fds.data());
+  RELOCO_END_UNSAFE_CODE
+  if (rc != 0) {
+    return reloco::unexpected(detail::posix::last_error());
+  }
+  read_fd_ = fds[0];
+  write_fd_ = fds[1];
+  if (auto r = detail::posix::make_nonblocking_cloexec(read_fd_); !r) {
+    close();
+    return r;
+  }
+  if (auto r = detail::posix::make_nonblocking_cloexec(write_fd_); !r) {
+    close();
+    return r;
+  }
+#endif
+  pending_.store(false, std::memory_order_relaxed);
+  return {};
+}
+
+RELOCO_API void posix_wakeup::close() noexcept {
+  if (write_fd_ >= 0 && write_fd_ != read_fd_) {
+    (void)::close(write_fd_);
+  }
+  if (read_fd_ >= 0) {
+    (void)::close(read_fd_);
+  }
+  read_fd_ = -1;
+  write_fd_ = -1;
+}
+
+RELOCO_API void posix_wakeup::signal() noexcept {
+  if (pending_.exchange(true, std::memory_order_acq_rel)) {
+    return; // already readable, or about to be
+  }
+  const int saved = errno; // signal handlers must not change errno
+  const std::uint64_t one = 1;
+  ssize_t n;
+  RELOCO_BEGIN_UNSAFE_CODE
+  do {
+    // 8 bytes for an eventfd; a pipe takes them too.
+    n = ::write(write_fd_, &one, sizeof(one));
+  } while (n < 0 && errno == EINTR);
+  RELOCO_END_UNSAFE_CODE
+  errno = saved; // EAGAIN means it is readable already, which is all we want
+}
+
+RELOCO_API void posix_wakeup::drain() noexcept {
+  reloco::array<std::uint64_t, 8> buf{};
+  RELOCO_BEGIN_UNSAFE_CODE
+  for (;;) {
+    const ssize_t n = ::read(read_fd_, buf.data(), sizeof(buf));
+    if (n > 0 && read_fd_ != write_fd_ && static_cast<std::size_t>(n) == sizeof(buf)) {
+      continue; // a pipe may hold more
+    }
+    if (n < 0 && errno == EINTR) {
+      continue;
+    }
+    break;
+  }
+  RELOCO_END_UNSAFE_CODE
+      // Clear the flag only now that the descriptor is empty. A signal before this line saw the flag set and did not
+      // write, but this exchange reads its store, so its work (queued before it signalled) is visible to the caller,
+      // who looks for work next. A signal after this line writes again. Clearing first instead would let the reads
+      // swallow a racing signal's byte while leaving the flag set: every later signal would be skipped.
+      (void) pending_.exchange(false, std::memory_order_acq_rel);
+}
+
+} // namespace reloco::io

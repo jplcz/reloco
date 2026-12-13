@@ -18,10 +18,13 @@
 - `json::read_from` reads one value from a reader positioned inside a larger document; `json::try_append` adds an object entry without looking for an existing one.
 - `RELOCO_ENABLE_FLOAT`: opt-in floating point for JSON text (`strtod`/`snprintf`). Without it CBOR floats still pass through as `double` bits.
 - `base64.hpp` and `hex.hpp`: strict base64 (standard and URL alphabets, padded or not) and hex encoding and decoding into caller buffers.
+- `io/reactor.hpp`: `reloco::io::basic_reactor<Platform>`, a single-threaded event loop over readiness watches (level, edge and oneshot), timers (red-black tree, drift-free periodic timers with overrun counts) and posted completions. Objects are intrusive and nothing allocates. `notify`, `post` and `stop` are lock-free and safe from other threads and interrupt handlers. Everything environment-specific sits behind a small platform contract, so the same loop runs in a kernel.
+- `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp`: user-space platforms. `io/platform.hpp` picks one as `reloco::io::reactor` (override with `RELOCO_IO_BACKEND_*` or `RELOCO_IO_PLATFORM`). `io/manual_platform.hpp` adds simulated time for tests. `docs/io-kernel-ports.md` sketches FreeBSD and Haiku kernel platforms.
 - `cache_line.hpp`: `cache_line_size` (and the `RELOCO_CACHE_LINE_SIZE` override) moved out of `atomic_ring_buffer.hpp` so other lock-free types can use it; `atomic_ring_buffer.hpp` still provides it.
 
 ### Fixed
 
+- `detail/sanitizer.hpp`: `RELOCO_USE_VALGRIND` never took effect. clang-format had turned `RELOCO_HAS_INCLUDE(<valgrind/memcheck.h>)` into `<valgrind / memcheck.h>`, a header that never exists.
 - `utf.hpp`: `utf8_to_utf16_length` was a non-inline function defined in the header, so including `utf.hpp` from two translation units failed to link.
 
 ## v0.8.0

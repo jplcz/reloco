@@ -1,0 +1,111 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file fd_table.hpp
+ * @brief The watch table behind `poll_platform` and `select_platform`: a fixed array of (descriptor, interest,
+ * watch) entries in the reactor, rebuilt into the kernel's format on every wait. Removal swaps the last entry
+ * into the hole, so the table stays dense; each watch remembers its slot.
+ */
+
+#include "../../array.hpp"
+#include "../../error.hpp"
+#include "../../value_ptr.hpp"
+#include "../events.hpp"
+#include "../reactor.hpp"
+
+#include <cstddef>
+
+namespace reloco::io::detail {
+
+/** @brief Per-watch state for table platforms: where the watch sits. */
+struct fd_slot {
+  static constexpr std::size_t none = ~std::size_t{0};
+  std::size_t index{none};
+};
+
+template <std::size_t Capacity> class fd_table {
+public:
+  static_assert(Capacity > 0, "io: a watch table needs room for one watch");
+
+  struct entry {
+    int fd{-1};
+    interest wanted{};
+    bool enabled{false};
+    bool oneshot{false};
+    value_ptr<watch_base> watch{};
+    value_ptr<fd_slot> slot{};
+  };
+
+  template <typename Watch>
+  [[nodiscard]] result<void> add(Watch &w, fd_slot &slot, int fd, interest what, trigger how) noexcept {
+    if (how == trigger::edge) {
+      return reloco::unexpected(error::unsupported_operation); // poll and select only know levels
+    }
+    if (count_ == Capacity) {
+      return reloco::unexpected(error::capacity_exceeded);
+    }
+    entry &e = entries_[count_];
+    e.fd = fd;
+    e.wanted = what;
+    e.enabled = true;
+    e.oneshot = how == trigger::oneshot;
+    e.watch = std::addressof(static_cast<watch_base &>(w));
+    e.slot = std::addressof(slot);
+    slot.index = count_++;
+    return {};
+  }
+
+  [[nodiscard]] result<void> modify(const fd_slot &slot, interest what, trigger how) noexcept {
+    if (how == trigger::edge) {
+      return reloco::unexpected(error::unsupported_operation);
+    }
+    entry &e = at(slot);
+    e.wanted = what;
+    e.enabled = true;
+    e.oneshot = how == trigger::oneshot;
+    return {};
+  }
+
+  void remove(fd_slot &slot) noexcept {
+    if (slot.index == fd_slot::none) {
+      return;
+    }
+    const std::size_t i = slot.index;
+    const std::size_t last = --count_;
+    if (i != last) {
+      entries_[i] = entries_[last];
+      entries_[i].slot->index = i;
+    }
+    entries_[last] = entry{};
+    slot.index = fd_slot::none;
+  }
+
+  /** @brief Reports @p events for entry @p i; a oneshot entry stops being asked for until `modify`. */
+  void deliver(std::size_t i, io_events events) noexcept {
+    entry &e = entries_[i];
+    if (events.empty() || !e.enabled) {
+      return;
+    }
+    if (e.oneshot) {
+      e.enabled = false;
+    }
+    e.watch->deliver(events);
+  }
+
+  [[nodiscard]] std::size_t size() const noexcept { return count_; }
+  [[nodiscard]] const entry &operator[](std::size_t i) const noexcept RELOCO_LIFETIMEBOUND { return entries_[i]; }
+
+private:
+  [[nodiscard]] entry &at(const fd_slot &slot) noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(slot.index < count_, "io: watch is not in the table");
+    return entries_[slot.index];
+  }
+
+  array<entry, Capacity> entries_{};
+  std::size_t count_{0};
+};
+
+} // namespace reloco::io::detail

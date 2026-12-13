@@ -26,9 +26,10 @@
  *   static void close(backend_type &) noexcept;
  *   static reloco::instant now(backend_type &) noexcept;
  *
- *   // Hook `w` to `source` / change what it asks for / unhook it. attach and modify report a source that is
- *   // already ready by calling w.notify() or w.deliver() (level semantics). detach is synchronous: once it
- *   // returns, the source calls w.notify() no more (a wake callback in flight on another CPU has finished).
+ *   // Hook `w` to `source` / change what it asks for / unhook it. A source that is already ready gets reported
+ *   // (level semantics): at once with w.notify() or w.deliver(), or by the next wait(), as poll() and epoll do.
+ *   // detach is synchronous: once it returns, nothing reports `w` any more (a wake callback in flight on
+ *   // another CPU has finished; readiness collected by a wait() has all been delivered).
  *   template <typename Watch> static result<void> attach(backend_type &, Watch &w, source_type, interest, trigger)
  * noexcept; template <typename Watch> static result<void> modify(backend_type &, Watch &w, interest, trigger) noexcept;
  *   template <typename Watch> static void detach(backend_type &, Watch &w) noexcept;
@@ -191,6 +192,7 @@ public:
       chain->prev_ = tail_;
       chain->next_ = nullptr;
       chain->in_local_ = true;
+      ++local_size_;
       if (tail_ != nullptr) {
         tail_->next_ = chain;
       } else {
@@ -205,14 +207,24 @@ public:
     return head_ != nullptr || incoming_.load(std::memory_order_acquire) != nullptr;
   }
 
+  /** @brief Ready nodes on the local queue (drained, not yet dispatched). */
+  [[nodiscard]] std::size_t local_size() const noexcept { return local_size_; }
+
+  /** @brief Takes the oldest node off the local queue and runs it. Reactor context; the queue must not be
+   * empty. Returns whether a callback ran (a disarmed watch's readiness is dropped). */
+  bool run_front() noexcept {
+    ready_node *node = head_;
+    RELOCO_DEBUG_ASSERT(node != nullptr, "io: run_front on an empty queue");
+    unlink(*node);
+    // Clears the queued bit together with the pending events: readiness noticed from here on queues it again.
+    const std::uint32_t pending = node->state_.exchange(0, std::memory_order_acq_rel);
+    return node->run_(*node, pending); // may destroy *node
+  }
+
   /** @brief Runs ready nodes, oldest first, until one runs a callback. Reactor context; false if none did. */
   bool dispatch_one() noexcept {
     while (head_ != nullptr) {
-      ready_node *node = head_;
-      unlink(*node);
-      // Clears the queued bit together with the pending events: readiness noticed from here on queues it again.
-      const std::uint32_t pending = node->state_.exchange(0, std::memory_order_acq_rel);
-      if (node->run_(*node, pending)) { // may destroy *node
+      if (run_front()) {
         return true;
       }
     }
@@ -246,6 +258,7 @@ private:
     node.prev_ = nullptr;
     node.next_ = nullptr;
     node.in_local_ = false;
+    --local_size_;
   }
 
   // NOLINTBEGIN(reloco-pointer-annotation)
@@ -253,6 +266,7 @@ private:
   ready_node *head_{nullptr};
   ready_node *tail_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
+  std::size_t local_size_{0};
   std::atomic<std::size_t> outstanding_{0};
   interrupt_fn interrupt_;
   void *ctx_;
@@ -600,19 +614,23 @@ public:
   // --- running ---
 
   /** @brief Runs callbacks until `stop` or until nothing is armed, pending or posted. @return Callbacks run. */
-  [[nodiscard]] result<std::size_t> run() noexcept { return run_loop(true, nullopt); }
+  [[nodiscard]] result<std::size_t> run() noexcept { return run_loop(nullopt); }
   /** @brief `run`, returning at @p deadline at the latest. */
   [[nodiscard]] result<std::size_t> run_until(reloco::instant deadline) noexcept {
-    return run_loop(true, optional<reloco::instant>(deadline));
+    return run_loop(optional<reloco::instant>(deadline));
   }
   [[nodiscard]] result<std::size_t> run_for(duration d) noexcept { return run_until(now() + d); }
   /** @brief Runs at most one callback, waiting for one if needed. */
-  [[nodiscard]] result<std::size_t> run_one() noexcept { return step(true, nullopt); }
-  /** @brief Runs every callback that is ready now, never sleeping. For a kernel's softirq or idle hook, or for
-   * embedding in another loop. */
-  [[nodiscard]] result<std::size_t> poll() noexcept { return run_loop(false, nullopt); }
+  [[nodiscard]] result<std::size_t> run_one() noexcept { return step(nullopt); }
+  /**
+   * @brief Runs the callbacks that are ready now, never sleeping: one pass, for a kernel's softirq or idle hook,
+   * or for embedding in another loop. What becomes ready during the pass (a level-triggered source still ready, a
+   * completion re-posted from its callback, a timer restarted with no delay) waits for the next pass, so `poll`
+   * always returns.
+   */
+  [[nodiscard]] result<std::size_t> poll() noexcept { return poll_pass(false); }
   /** @brief Runs at most one ready callback, never sleeping. */
-  [[nodiscard]] result<std::size_t> poll_one() noexcept { return step(false, nullopt); }
+  [[nodiscard]] result<std::size_t> poll_one() noexcept { return poll_pass(true); }
 
   /** @brief Makes `run*` return as soon as the running callback does. Any context. */
   void stop() noexcept {
@@ -646,6 +664,15 @@ public:
     value_ptr<basic_reactor> reactor_;
   };
 
+  /**
+   * @brief The deadline of the earliest pending timer, if any. Reactor context.
+   *
+   * For a reactor driven from outside rather than by `run`: a kernel that calls `poll` from a task queue or a
+   * deferred procedure call arms its own one-shot timer (a FreeBSD callout, a Haiku timer) for this instant after
+   * each `poll`, and has it schedule the next one.
+   */
+  [[nodiscard]] optional<reloco::instant> next_expiry() const noexcept { return next_deadline(nullopt); }
+
   /** @brief Objects armed, pending or posted (and work guards). */
   [[nodiscard]] std::size_t outstanding_work() const noexcept { return core_.outstanding(); }
 
@@ -675,13 +702,14 @@ private:
     (void)inserted;
   }
 
-  /** @brief Runs the earliest timer if it is due at @p at. */
-  bool fire_due_timer(reloco::instant at) noexcept {
+  /** @brief Runs the earliest timer if it is due at @p at and was started (or rescheduled) before
+   * @p sequence_limit. */
+  bool fire_due_timer(reloco::instant at, std::uint64_t sequence_limit = ~std::uint64_t{0}) noexcept {
     if (timers_.empty()) {
       return false;
     }
     timer &t = *timers_.begin();
-    if (at < t.deadline_) {
+    if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
       return false;
     }
     timers_.erase(timers_.iterator_to(t));
@@ -711,11 +739,10 @@ private:
   }
 
   /** @brief One callback, or none: ready nodes first, then due timers, then (if allowed) a wait. */
-  [[nodiscard]] result<std::size_t> step(bool may_wait, const optional<reloco::instant> &limit) noexcept {
+  [[nodiscard]] result<std::size_t> step(const optional<reloco::instant> &limit) noexcept {
     if (!open_) {
       return reloco::unexpected(error::not_initialized);
     }
-    bool polled = false;
     for (;;) {
       if (stopped()) {
         return std::size_t{0};
@@ -731,15 +758,6 @@ private:
       if (limit.has_value() && !(at < *limit)) {
         return std::size_t{0};
       }
-      if (!may_wait) {
-        if (polled) {
-          return std::size_t{0};
-        }
-        // Let a platform that collects readiness in wait() (epoll, kevent) do so, without sleeping.
-        polled = true;
-        RELOCO_TRY(Platform::wait(backend_, optional<reloco::instant>(at)));
-        continue;
-      }
       if (core_.outstanding() == 0 && !core_.has_ready()) {
         return std::size_t{0}; // out of work
       }
@@ -747,10 +765,49 @@ private:
     }
   }
 
-  [[nodiscard]] result<std::size_t> run_loop(bool may_wait, const optional<reloco::instant> &limit) noexcept {
+  [[nodiscard]] result<std::size_t> poll_pass(bool just_one) noexcept {
+    if (!open_) {
+      return reloco::unexpected(error::not_initialized);
+    }
+    if (stopped()) {
+      return std::size_t{0};
+    }
+    core_.drain_incoming();
+    reloco::instant at = now();
+    if (core_.local_size() == 0 && !timer_due(at)) {
+      // Let a platform that collects readiness in wait() (epoll, kevent, poll) do so, without sleeping.
+      RELOCO_TRY(Platform::wait(backend_, optional<reloco::instant>(at)));
+      core_.drain_incoming();
+      at = now();
+    }
+    std::size_t total = 0;
+    // Only what is ready now: nodes queued and timers started during the pass wait for the next one.
+    for (std::size_t budget = core_.local_size(); budget != 0 && core_.local_size() != 0 && !stopped(); --budget) {
+      if (core_.run_front()) {
+        ++total;
+        if (just_one) {
+          return total;
+        }
+      }
+    }
+    const std::uint64_t sequence_limit = timer_sequence_;
+    while (!stopped() && fire_due_timer(at, sequence_limit)) {
+      ++total;
+      if (just_one) {
+        break;
+      }
+    }
+    return total;
+  }
+
+  [[nodiscard]] bool timer_due(reloco::instant at) const noexcept {
+    return !timers_.empty() && !(at < timers_.begin()->deadline_);
+  }
+
+  [[nodiscard]] result<std::size_t> run_loop(const optional<reloco::instant> &limit) noexcept {
     std::size_t total = 0;
     for (;;) {
-      auto n = step(may_wait, limit);
+      auto n = step(limit);
       if (!n) {
         return n;
       }

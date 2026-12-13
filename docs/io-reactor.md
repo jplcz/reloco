@@ -1,0 +1,201 @@
+<!--
+SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+
+SPDX-License-Identifier: BSD-2-Clause
+-->
+
+# I/O reactor: `reloco::io`
+
+`#include <reloco/io/platform.hpp>` gives you `reloco::io::reactor`, an event loop on the best kernel interface
+the system has. `#include <reloco/io/reactor.hpp>` gives you `basic_reactor<Platform>` alone, so you can supply
+your own platform, a kernel's for example.
+
+## What it is for
+
+One loop that waits for three kinds of things and runs a callback when one happens:
+
+- **Readiness** of a source (`watch`): a descriptor became readable, a device has data, a peer hung up.
+- **Time** (`timer`): a deadline passed, once or periodically.
+- **Posted work** (`completion`): another thread, an interrupt handler or a signal handler asked the loop to run
+  something.
+
+The same loop runs in a process (on epoll, kqueue, poll or select) and inside a kernel, on the kernel's own sleep
+and wakeup primitives. The core contains no system calls, descriptors, threads or globals. Everything that depends
+on the environment sits in a small *platform* class, and the [kernel ports](io-kernel-ports.md) page shows what
+such a platform looks like on FreeBSD and Haiku.
+
+## A first example
+
+```cpp
+#include <reloco/io/platform.hpp>
+
+reloco::io::reactor r;
+if (!r.open()) { /* the platform could not start (no epoll instance, ...) */ }
+
+reloco::io::reactor::watch rx;
+rx.on_ready([&](reloco::io::io_events ev) noexcept {
+  if (ev.is_hangup()) { (void)rx.cancel(); return; }
+  // read from fd until EAGAIN ...
+});
+(void)rx.arm(r, fd, reloco::io::interest::readable());
+
+reloco::io::reactor::timer tick;
+tick.on_expiry([]() noexcept { /* once a second */ });
+tick.start_periodic(r, reloco::duration::from_secs(1));
+
+(void)r.run(); // until stop(), or until nothing is armed, pending or posted
+```
+
+## Objects
+
+| Type | Armed by | Callback | Safe from any thread or interrupt |
+| --- | --- | --- | --- |
+| `reactor::watch` | `arm(r, source, interest, trigger)` | `on_ready(void(io_events))` | `notify` (platform glue) |
+| `reactor::timer` | `start_at`, `start_after`, `start_periodic` | `on_expiry(void())` | nothing |
+| `reactor::completion` | `post()` | `on_run(void())` | `post` |
+
+They are all intrusive. You own them: as globals, inside your own structures, inside a coroutine frame. The reactor
+only links them, and nothing allocates. They cannot be copied or moved. A callback is a `reloco::inplace_function`
+with room for `RELOCO_IO_HANDLER_CAPACITY` bytes of captures (four pointers by default). A larger lambda fails to
+compile; capture a pointer to a structure instead.
+
+The reactor itself is also neither copyable nor movable, because objects point to it.
+
+### Events and triggers
+
+`io_events` is a small set of flags: `readable`, `writable`, `priority`, `error`, `hangup`. A watch asks for some of
+the first three (its *interest*) and always also gets `error` and `hangup`.
+
+| Trigger | Meaning |
+| --- | --- |
+| `trigger::level` (default) | The callback runs again after it returns, for as long as the source stays ready. |
+| `trigger::edge` | The callback runs when the source *becomes* ready. Read until it would block. |
+| `trigger::oneshot` | The callback runs once, then the watch is disarmed until `rearm`. |
+
+`rearm(interest)` also changes what a watch asks for. A oneshot watch that fired stays attached but does not count
+as work: `run` can return while it waits for `rearm`.
+
+### Timers
+
+Timers are kept in a red-black tree ordered by deadline. Timers with the same deadline fire in the order they were
+started. A periodic timer counts its next deadline from the previous one, not from when its callback ran, so it does
+not drift. If the loop was busy and whole periods passed, the timer runs once and `overruns()` says how many
+deadlines it skipped.
+
+### Completions
+
+`post()` queues the completion and wakes the loop. It is one atomic operation and a lock-free push, so it is safe
+from another thread, from an interrupt handler and, on the user-space platforms, from a signal handler. Posting a
+completion that is already queued does nothing and returns `false`. That makes a completion a coalescing "something
+changed, look again" signal as well as a way to hand work to the loop.
+
+### Lifetime rules
+
+- A callback may cancel, restart or destroy its own object. The reactor touches nothing after a callback returns.
+- `cancel()` removes an object completely, including readiness that was noticed but not yet dispatched, and
+  returns whether a callback was still to come.
+- Destroying an armed object cancels it.
+- Destroying the reactor while objects are still armed is a bug, and asserts.
+- On the descriptor platforms, cancel a watch *before* closing its descriptor.
+
+## Running the loop
+
+| Call | Sleeps? | Returns |
+| --- | --- | --- |
+| `run()` | yes | at `stop()`, or when nothing is armed, pending or posted |
+| `run_for(d)`, `run_until(t)` | yes | like `run`, or at the deadline |
+| `run_one()` | yes | after one callback |
+| `poll()` | no | after one pass over what is ready now |
+| `poll_one()` | no | after at most one callback |
+
+All of them return `result<std::size_t>`, the number of callbacks run, or the platform's error.
+
+`poll()` makes exactly one pass. Work that becomes ready during the pass waits for the next call: a level-triggered
+source that is still ready, a completion posted from its own callback, a timer restarted with no delay. So `poll()`
+always returns, which matters when it is called from a kernel's soft interrupt or idle hook, or from inside another
+event loop.
+
+`stop()` can be called from anywhere and makes the running `run*` return as soon as the current callback does.
+`restart()` clears it. A `reactor::work_guard` keeps `run` from returning for lack of work, for a loop that waits
+for posts from elsewhere.
+
+`next_expiry()` gives the earliest timer deadline, for a loop driven from outside by `poll`: see the
+[kernel ports](io-kernel-ports.md#two-ways-to-drive-the-reactor).
+
+### Threads
+
+The `single_threaded` policy, the only one so far, means one context runs the reactor and also does everything else:
+arming, starting, cancelling and destroying objects. Three things are safe from anywhere: `watch_base::notify`,
+`completion::post` and `stop`.
+
+## User-space platforms
+
+| Platform | Header | Triggers | Notes |
+| --- | --- | --- | --- |
+| `epoll_platform` | `epoll_platform.hpp` | level, edge, oneshot | Linux. One watch per descriptor. Woken through an `eventfd`. |
+| `kqueue_platform` | `kqueue_platform.hpp` | level, edge, oneshot | BSDs, macOS. One watch per descriptor. Woken through `EVFILT_USER`, or a pipe on older systems. `priority` needs `EVFILT_EXCEPT`. |
+| `poll_platform` | `poll_platform.hpp` | level, oneshot | Any Unix. A fixed table of `RELOCO_IO_POLL_CAPACITY` (64) watches; then `capacity_exceeded`. |
+| `select_platform` | `select_platform.hpp` | level, oneshot | Descriptors below `FD_SETSIZE` only. Errors and hangups show up as readable or writable. |
+
+`edge` on poll or select fails with `unsupported_operation`, because those calls only report levels. Each platform
+is a template with a size (`basic_epoll_platform<MaxEvents>`, `basic_poll_platform<Capacity>`, ...). Its buffers
+live inside the reactor, never on the stack. A failed system call is reported as a `reloco::error` translated from
+`errno`.
+
+### Choosing the platform
+
+`reloco::io::reactor` is `basic_reactor<default_platform>`, where `default_platform` is chosen in this order:
+
+1. `RELOCO_IO_PLATFORM` defined as a type name: that type.
+2. `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL` or `RELOCO_IO_BACKEND_SELECT`:
+   that platform. Defining more than one is an error.
+3. Otherwise epoll on Linux, kqueue on the BSDs and macOS, and poll on other Unix systems.
+
+Kernel builds (`RELOCO_KERNEL`) have no default. When nothing is chosen, `RELOCO_IO_HAS_DEFAULT_PLATFORM` is 0 and
+neither name exists.
+
+## Writing a platform
+
+A platform is a class with static functions. The reactor calls nothing else.
+
+```cpp
+struct my_platform {
+  using source_type = ...;   // what a watch watches
+  struct backend_type {...}; // per-reactor state, stored inside the reactor
+  struct watch_data {...};   // per-watch state, stored inside every watch
+
+  static result<void> open(backend_type &) noexcept;
+  static void close(backend_type &) noexcept;
+  static reloco::instant now(backend_type &) noexcept;
+
+  template <typename Watch> static result<void> attach(backend_type &, Watch &, source_type, interest, trigger) noexcept;
+  template <typename Watch> static result<void> modify(backend_type &, Watch &, interest, trigger) noexcept;
+  template <typename Watch> static void detach(backend_type &, Watch &) noexcept;
+  template <typename Watch> static void repoll(backend_type &, Watch &) noexcept;
+
+  static result<void> wait(backend_type &, const optional<reloco::instant> &deadline) noexcept;
+  static void interrupt(backend_type &) noexcept;
+};
+```
+
+The rules:
+
+- **Reporting readiness.** Call `w.notify(events)` from wherever the source becomes ready. It is lock-free and
+  wakes the reactor, so it is safe in an interrupt handler or with a spinlock held. From inside `wait`, which runs
+  on the reactor's own context, call `w.deliver(events)`, which does the same without the wakeup. Both are members
+  of the non-template base `watch_base`, so a C callback can reach them. `w.platform_data()` is your `watch_data`.
+- **attach / modify.** A source that is already ready must be reported, either at once or by the next `wait`.
+  `modify` also re-enables a oneshot watch.
+- **detach** is synchronous. Once it returns, nothing reports the watch any more. A wake callback still running on
+  another CPU has finished, and readiness a `wait` collected has all been delivered.
+- **repoll** runs after a level-triggered callback returns, while the watch is still armed. Report the source
+  again if it is still ready. Kernel wait objects usually wake only on changes, and this hook is what makes `level`
+  mean level. A platform whose kernel already re-reports levels (epoll, kqueue, poll) leaves it empty.
+- **wait** sleeps until `interrupt`, readiness or the deadline. No deadline means no limit. A deadline that is not
+  after `now()` means do not sleep at all, just collect what is ready. Returning early is always allowed; the
+  reactor looks again.
+- **interrupt** makes a sleeping `wait` return, or the next `wait` return at once. It must be safe in every context
+  where `notify` and `post` are.
+
+`io/manual_platform.hpp` is a complete small platform with simulated time, written the way a kernel platform would
+be. It is meant for tests of code built on the reactor. Its `manual_source` plays the part of a kernel wait queue.
