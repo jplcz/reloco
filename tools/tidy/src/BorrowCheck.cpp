@@ -241,9 +241,12 @@ Place placeOf(const Expr *e) {
       if (!isAliasingType(calleeReturn(mc)) || !receiverBorrowed(mc->getDirectCallee()))
         return {};
       Place p = placeOf(obj);
-      // `p->m()`: the receiver is the pointee, not the pointer's own storage.
+      // `p->m()`: the receiver is the pointee, not the pointer's own storage. Through an overloaded `operator->`
+      // (`view->m()`), placeOf of the operator call has already stepped to the pointee: do not step back.
       const auto *callee = llvm::dyn_cast<MemberExpr>(mc->getCallee());
-      if (p && callee && callee->isArrow() && !llvm::isa<CXXThisExpr>(strip(obj)))
+      const auto *arrow_call = llvm::dyn_cast<CXXOperatorCallExpr>(strip(obj));
+      const bool overloaded_arrow = arrow_call && arrow_call->getOperator() == OO_Arrow;
+      if (p && callee && callee->isArrow() && !overloaded_arrow && !llvm::isa<CXXThisExpr>(strip(obj)))
         p.pointee = !p.pointee;
       return p;
     }

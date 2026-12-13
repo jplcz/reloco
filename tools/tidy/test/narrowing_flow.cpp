@@ -45,3 +45,12 @@ std::uint8_t bad_loop_wide() noexcept {
     last = static_cast<std::uint8_t>(i);  // expect: reloco-narrowing-flow
   return last;
 }
+// Division by a constant bounds a dividend of either sign: [-35, 220] / 40 is [0, 5].
+std::uint8_t cube_level(std::uint8_t v) noexcept { return static_cast<std::uint8_t>((v - 35) / 40); }
+// ... and a negative result is still caught: [-300, -45] / 2 is [-150, -22].
+std::uint8_t bad_negative_quotient(std::uint8_t v) noexcept {
+  return static_cast<std::uint8_t>((v - 300) / 2);  // expect: reloco-narrowing-flow
+}
+// A negative divisor flips the range: [0, 255] / -1 is [-255, 0].
+std::int8_t bad_negative_divisor(std::uint8_t v) noexcept { return static_cast<std::int8_t>(v / -1); }  // expect: reloco-narrowing-flow
+std::int16_t negative_divisor(std::uint8_t v) noexcept { return static_cast<std::int16_t>(v / -2); }

@@ -280,3 +280,24 @@ struct argv_holder {
     return name.len();
   }
 };
+
+// --- `p->m()` through a smart pointer borrows the pointee once: rebinding the pointer is not a mutation of it ----
+struct tree_node;
+struct RELOCO_POINTER node_handle {
+  tree_node *n = nullptr;
+  tree_node *operator->() const noexcept RELOCO_LIFETIMEBOUND { return n; } // as reloco::value_ptr
+};
+struct tree_node {
+  node_handle first_child;
+  int value = 0;
+  node_handle child() const noexcept { return first_child; }
+};
+int depth(node_handle p) noexcept {
+  int steps = 0;
+  while (p.n != nullptr) {
+    const node_handle c = p->child();
+    p = c; // the node c was read from is untouched
+    ++steps;
+  }
+  return steps;
+}

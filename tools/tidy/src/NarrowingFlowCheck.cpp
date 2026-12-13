@@ -117,8 +117,12 @@ Range rangeOf(const Expr *e, ASTContext &ctx, int depth = 0) {
         return clampTo({l.lo >> static_cast<int>(r.hi), l.hi >> static_cast<int>(r.lo)}, full);
       break;
     case BO_Div:
-      if (r.lo > 0 && l.lo >= 0)
-        return clampTo({l.lo / r.hi, l.hi / r.lo}, full);
+      // A divisor that cannot be 0: division (truncating, as in C++) is monotonic in each operand on either side of 0,
+      // so the corners bound it, whatever the sign of the dividend.
+      if (r.lo > 0 || r.hi < 0) {
+        const i128 c[] = {l.lo / r.lo, l.lo / r.hi, l.hi / r.lo, l.hi / r.hi};
+        return clampTo({*std::min_element(c, c + 4), *std::max_element(c, c + 4)}, full);
+      }
       break;
     case BO_Add:
       return clampTo({l.lo + r.lo, l.hi + r.hi}, full);
