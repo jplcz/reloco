@@ -381,6 +381,19 @@
 //     this_thread::park(), but also usable directly); see
 //     reloco/tls_provider.hpp.
 //
+// RELOCO_ENABLE_FLOAT
+//     Define (to any value; tested with #ifdef) to enable floating point in
+//     reloco/json_stream.hpp and reloco/json.hpp: writing floats as JSON
+//     text, reading JSON numbers that are not 64-bit integers, json(double)
+//     and json::get<double>(). Off by default, so kernels and other code
+//     built without an FPU (-mgeneral-regs-only, -msoft-float) can use the
+//     CBOR/JSON code. When on, the conversions use the C library's snprintf
+//     and strtod (and so its locale's decimal point: keep the C locale).
+//     CBOR floats need no FPU either way: they are read, stored and written
+//     as the bits of a double. The conversions are inline in the headers,
+//     never in the shared library, so this is each consumer's choice; it
+//     must be the same in every translation unit of one program.
+//
 // RELOCO_ENABLE_CALL_LOCATION
 //     Set to 0 to make reloco/call_location.hpp's
 //     call_location_ref::current() default to call_location_ref::none()

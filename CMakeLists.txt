@@ -587,6 +587,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_mpmc_queue.cpp
         tests/test_btree.cpp
         tests/test_codecs.cpp
+        tests/test_cbor_json.cpp
+        tests/test_json_serialize.cpp
         tests/test_digraph.cpp
         tests/test_uninit.cpp
         tests/test_seqlock.cpp
@@ -630,6 +632,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         jplcz_reloco_enable_warnings(jplcz_reloco_codec_interop_tests)
         gtest_discover_tests(jplcz_reloco_codec_interop_tests)
     endif()
+
+    # The RELOCO_ENABLE_FLOAT path of json_stream.hpp/json.hpp: the macro must be the same in every translation
+    # unit that includes those headers, so it gets its own executable.
+    add_executable(jplcz_reloco_json_float_tests tests/test_json_float.cpp)
+    target_link_libraries(jplcz_reloco_json_float_tests PRIVATE jplcz_reloco GTest::gtest_main)
+    target_compile_definitions(jplcz_reloco_json_float_tests PRIVATE RELOCO_ENABLE_FLOAT)
+    jplcz_reloco_enable_warnings(jplcz_reloco_json_float_tests)
+    gtest_discover_tests(jplcz_reloco_json_float_tests)
 
     # checked_value/value_ref exercise Clang's -Wconsumed typestate tracking;
     # keep them as their own targets so a probed -Wconsumed flag only ever

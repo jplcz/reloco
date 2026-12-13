@@ -40,6 +40,7 @@ reported. Then pick the container or primitive you need.
 - [Ring buffers](ring-buffer.md) and [lock-free SPSC ring buffers](atomic-ring-buffer.md)
 - [Lock-free MPMC queue](mpmc-queue.md)
 - [Compression and checksums](compression.md): inflate (zlib, gzip), LZ4, Adler-32, base64, hex
+- [CBOR and JSON](cbor-json.md): streaming CBOR and JSON readers and writers, an nlohmann-style `json` value, and class serialization
 - [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md), [B-tree containers](btree.md),
   [flat hash containers](flat-hash-containers.md)
 - [Linked containers](linked-containers.md)

@@ -4200,6 +4200,82 @@ LZ4 compression and decompression:
 
 See [Compression and checksums](compression.md).
 
+## `cbor.hpp`
+
+`include/reloco/cbor.hpp`
+
+Streaming CBOR (RFC 8949), never allocating:
+
+- **`cbor_writer(sink)`:** chained calls (`begin_object(n)`, `key`,
+  `value`, `tag`, `bytes`, `float_bits`, ...) or `<<`. Uses preferred
+  serialization (shortest integers and exact-width floats), definite or
+  indefinite containers, and a sticky first error reported by `finish()`.
+- **`cbor_reader(bytes)`:** `next()` returns `data_event`s (also end events
+  for definite containers) and checks well-formedness. Also `skip()`,
+  `consumed()` for sequences, and `decode_string` for chunked strings.
+
+See [CBOR and JSON](cbor-json.md).
+
+## `json_stream.hpp`
+
+`include/reloco/json_stream.hpp`
+
+Streaming JSON text (RFC 8259), never allocating:
+
+- **`json_writer(sink, indent)`:** the same calls as `cbor_writer`; adds
+  commas, colons and escapes. CBOR-only items follow RFC 8949 section 6.1.
+- **`json_reader(text)`:** a strict pull parser returning `data_event`s.
+  Numbers that are not 64-bit integers come as `number_text`, and escaped
+  strings are copied out with `decode_string`.
+- Floats need `RELOCO_ENABLE_FLOAT` (C library `snprintf`/`strtod`) to be
+  read from text; without it `float_bits` is written in integer arithmetic
+  for 2^-70 <= |x| <= 2^64.
+
+See [CBOR and JSON](cbor-json.md).
+
+## `json.hpp`
+
+`include/reloco/json.hpp`
+
+`json`: a JSON/CBOR document value in the style of nlohmann::json,
+fallible and allocator-aware:
+
+- **Building and changing:** `try_set`, `try_push_back`, `erase`, `clear`.
+- **Reading:** `get<T>()` returns `result<T>`; const `operator[]` gives a
+  missing-aware `json_cref` view; `value(key, fallback)`; `try_at` for a
+  mutable reference.
+- **Converting:** `parse`, `from_cbor`, `dump`, `to_cbor`, or `write` into
+  either streaming writer.
+- **No recursion:** destroying, cloning, comparing and writing are
+  iterative.
+- **Your own types:** `try_from(v)`, `get<T>()`, `get_to(v)`, and
+  `try_set`/`try_push_back` taking them; see `json_serialize.hpp`.
+
+See [CBOR and JSON](cbor-json.md).
+
+## `json_serialize.hpp`
+
+`include/reloco/json_serialize.hpp` (included by `json.hpp`)
+
+Class serialization in the style of nlohmann::json:
+
+- **Describing:** `RELOCO_JSON_FIELDS`, `..._WITH_DEFAULTS`,
+  `..._INTRUSIVE`, `RELOCO_JSON_ENUM`; or ADL `to_json`/`from_json` hooks;
+  or a `json_adapter<T>` specialization.
+- **Built in:** integers, `bool`, strings, `string_view`, `optional`,
+  sequences, `array<T, N>`, string-keyed maps, byte containers, `json`,
+  `fixed_point` (exact, no FPU needed), and floats with
+  `RELOCO_ENABLE_FLOAT`.
+- **Streaming:** `write_data`/`read_data` with any writer or reader;
+  `write_json`, `write_cbor`, `read_json`, `read_cbor` for whole documents.
+  No allocation of their own.
+- **`data_path`:** where a read failed, as a JSON Pointer.
+- **Allocators:** reads take an allocator (`default_allocator()` unless
+  given) for everything they allocate in the caller's value, separate from
+  the document's.
+
+See [CBOR and JSON](cbor-json.md#your-own-types).
+
 ## `bit_reader<Order>` / `bit_writer<Order>`
 
 `include/reloco/bit_stream.hpp`

@@ -210,8 +210,8 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
 }
 
 /** @brief The UTF-16 code units UTF-8 @p text transcodes to. */
-[[nodiscard]] result<std::size_t> utf8_to_utf16_length(string_view text,
-                                                       utf_errors mode = utf_errors::strict) noexcept {
+[[nodiscard]] inline result<std::size_t> utf8_to_utf16_length(string_view text,
+                                                              utf_errors mode = utf_errors::strict) noexcept {
   std::size_t n = 0;
   for (std::size_t i = 0; i < text.size();) {
     const utf_decoded d = decode_utf8(text, i);

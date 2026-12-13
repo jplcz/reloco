@@ -10,8 +10,18 @@
 - `lz4.hpp`: LZ4 block compression and decompression, the LZ4 frame format (checksums, content size, linked or independent blocks) and decoding of the legacy format Linux uses, with a caller-provided `lz4_compress_state`.
 - `adler32.hpp`: Adler-32 with the `crc` presets' interface.
 - `xxhash.hpp`: `xxh32_hasher` and `xxh32`, XXH32 matching the reference.
+- `cbor.hpp`, `json_stream.hpp` and `data_event.hpp`: streaming CBOR (RFC 8949) and strict JSON (RFC 8259) writers and pull readers sharing one event model, never allocating; CBOR uses preferred serialization.
+- `json.hpp`: `json`, an nlohmann::json-style document value: parse JSON or CBOR, inspect with `get<T>()` and a missing-aware `operator[]`, change with `try_set`/`try_push_back`, write back as either. Fallible, allocator-aware, and iterative throughout, so nesting depth costs no stack.
+- `json_serialize.hpp`: nlohmann-style class serialization. Describe types with `RELOCO_JSON_FIELDS` (plus `_WITH_DEFAULTS` and `_INTRUSIVE` variants) and `RELOCO_JSON_ENUM`, or write ADL `to_json`/`from_json` hooks or a `json_adapter<T>`. Convert through a `json` value (`json::try_from`, `get<T>`, `get_to`) or stream straight to and from JSON text and CBOR (`write_json`, `write_cbor`, `read_json`, `read_cbor`, `write_data`, `read_data`) without allocating. Built-in support for strings, `optional`, sequences, maps, byte containers and `fixed_point` (exact decimal conversions in integer arithmetic, so fractional values work without floating point), and `data_path` reports where a read failed as a JSON Pointer. Reads take an allocator (`default_allocator()` unless given) for everything they allocate in the caller's value, separate from the document's allocator. Without `RELOCO_ENABLE_FLOAT`, `json_writer::float_bits` (and dumping a `json` value holding a float) writes the shortest round-trip decimal in integer arithmetic for magnitudes from 2^-70 to 2^64, which covers every `fixed_point` value.
+- `json`: null, booleans and numbers carry no allocator. Values stored in a document take its allocator, and are copied into it when they own memory from another. `dump(alloc)`, `to_cbor(alloc)`, `swap`, and `nullptr` overloads of `try_set`/`try_push_back` were added.
+- `json::read_from` reads one value from a reader positioned inside a larger document; `json::try_append` adds an object entry without looking for an existing one.
+- `RELOCO_ENABLE_FLOAT`: opt-in floating point for JSON text (`strtod`/`snprintf`). Without it CBOR floats still pass through as `double` bits.
 - `base64.hpp` and `hex.hpp`: strict base64 (standard and URL alphabets, padded or not) and hex encoding and decoding into caller buffers.
 - `cache_line.hpp`: `cache_line_size` (and the `RELOCO_CACHE_LINE_SIZE` override) moved out of `atomic_ring_buffer.hpp` so other lock-free types can use it; `atomic_ring_buffer.hpp` still provides it.
+
+### Fixed
+
+- `utf.hpp`: `utf8_to_utf16_length` was a non-inline function defined in the header, so including `utf.hpp` from two translation units failed to link.
 
 ## v0.8.0
 
