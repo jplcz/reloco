@@ -213,7 +213,12 @@
 // built with `-fvisibility=hidden` must still share the address-identity
 // symbols above (e.g. `type_id_tag<T>::tag`) with the library and every
 // other module, not keep its own hidden copy.
+// Spelled as a standard attribute where possible: GCC 11 and 12 reject a class head that mixes `__attribute__` with
+// `[[nodiscard]]` in either order (`struct [[nodiscard]] RELOCO_EXPORT mem_block`).
 #if (defined(RELOCO_ENABLE_EXPORT) || defined(RELOCO_SHARED) || defined(RELOCO_SHARED_BUILD)) &&                       \
+    RELOCO_HAS_CPP_ATTRIBUTE(gnu::visibility)
+#define RELOCO_EXPORT [[gnu::visibility("default")]]
+#elif (defined(RELOCO_ENABLE_EXPORT) || defined(RELOCO_SHARED) || defined(RELOCO_SHARED_BUILD)) &&                     \
     RELOCO_HAS_ATTRIBUTE(visibility)
 #define RELOCO_EXPORT __attribute__((visibility("default")))
 #else
