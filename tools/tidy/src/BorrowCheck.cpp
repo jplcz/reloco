@@ -124,12 +124,28 @@ bool rootIsConst(const ValueDecl *v) {
   return v && v->getType().getNonReferenceType().isConstQualified();
 }
 
+// `p->` through an overloaded operator (a smart pointer or view): placeOf of that call already designates the pointee.
+bool isOverloadedArrow(const Expr *e) {
+  const auto *oc = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(strip(e));
+  return oc && oc->getOperator() == OO_Arrow;
+}
+
+// A non-owning link to another object: a raw pointer, or reloco::value_ptr, which stands in for one.
+bool isLinkPointer(QualType t) {
+  if (t.isNull())
+    return false;
+  if (t->isPointerType())
+    return true;
+  const auto *spec = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
+  return spec && spec->getQualifiedNameAsString() == "reloco::value_ptr";
+}
+
 // Whether a pointer/view returned by `fd` keeps borrowing the receiver. A library method that returns a bare
-// `T *` without RELOCO_LIFETIMEBOUND hands out a handle to an object the receiver merely links to
-// (intrusive-list `pop_front()`, lookup tables), not to the receiver's own storage. Standard-library and
-// non-pointer results keep the conservative answer.
+// `T *` (or `reloco::value_ptr<T>`) without RELOCO_LIFETIMEBOUND hands out a handle to an object the receiver merely
+// links to (intrusive-list `pop_front()`, a tree node's parent, lookup tables), not to the receiver's own storage.
+// Standard-library and other results keep the conservative answer.
 bool receiverBorrowed(const FunctionDecl *fd) {
-  if (!fd || !fd->getReturnType()->isPointerType() || fd->hasAttr<LifetimeBoundAttr>())
+  if (!fd || !isLinkPointer(fd->getReturnType()) || fd->hasAttr<LifetimeBoundAttr>())
     return true;
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
   if (md) {
@@ -244,9 +260,7 @@ Place placeOf(const Expr *e) {
       // `p->m()`: the receiver is the pointee, not the pointer's own storage. Through an overloaded `operator->`
       // (`view->m()`), placeOf of the operator call has already stepped to the pointee: do not step back.
       const auto *callee = llvm::dyn_cast<MemberExpr>(mc->getCallee());
-      const auto *arrow_call = llvm::dyn_cast<CXXOperatorCallExpr>(strip(obj));
-      const bool overloaded_arrow = arrow_call && arrow_call->getOperator() == OO_Arrow;
-      if (p && callee && callee->isArrow() && !overloaded_arrow && !llvm::isa<CXXThisExpr>(strip(obj)))
+      if (p && callee && callee->isArrow() && !isOverloadedArrow(obj) && !llvm::isa<CXXThisExpr>(strip(obj)))
         p.pointee = !p.pointee;
       return p;
     }
@@ -786,8 +800,8 @@ public:
           // An implicit 'this' receiver would conflict with every member argument: 'g(x_)' is idiomatic.
           if (!hasUndecidableStep(obj) && !llvm::isa<CXXThisExpr>(strip(obj)))
             if (Place p = placeOf(obj)) {
-              // `ptr_->f()`: the receiver is the pointee, not the pointer member.
-              if (obj->getType()->isPointerType())
+              // `ptr_->f()`: the receiver is the pointee, not the pointer member (an overloaded `->` got there already).
+              if (obj->getType()->isPointerType() && !isOverloadedArrow(obj))
                 p.pointee = !p.pointee;
               args.push_back({obj, !md->isConst(), std::move(p)});
             }
