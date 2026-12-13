@@ -58,7 +58,7 @@ namespace reloco {
  * guaranteed to be greater than or equal to the originally requested size
  * (e.g., due to alignment padding, slab binning, or page-size rounding).
  */
-struct RELOCO_EXPORT RELOCO_COPYABLE [[nodiscard]] mem_block {
+struct [[nodiscard]] RELOCO_EXPORT RELOCO_COPYABLE mem_block {
   /** Pointer to the start of the allocated memory block, or `nullptr` if empty. */
   void *ptr;
   /** Actual capacity of the memory block in bytes (guaranteed to be >= requested size). */
