@@ -80,6 +80,7 @@ private:
                                         }};
 
   const vtable *vptr_{nullptr};
+  // NOLINTNEXTLINE(reloco-no-c-array): raw bytes the callable is placement-constructed into.
   alignas(std::max_align_t) std::byte storage_[Capacity];
 
 public:

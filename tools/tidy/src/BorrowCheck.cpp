@@ -899,6 +899,98 @@ const VarDecl *borrowedLocal(const Expr *e, const ASTContext &ctx) {
   return nullptr;
 }
 
+// --- captured borrows outliving their object ------------------------------------------------------------------
+
+// Whether parameter `p` is stored into the object the member function is called on (RELOCO_LIFETIME_CAPTURE_BY_THIS).
+bool capturedByThis(const ParmVarDecl *p) {
+#if RELOCO_TIDY_LLVM_MAJOR >= 20
+  for (const auto *a : p->specific_attrs<LifetimeCaptureByAttr>()) {
+    if (a->isThis())
+      return true;
+    for (const int i : a->params())
+      if (i == LifetimeCaptureByAttr::This)
+        return true;
+  }
+#else
+  (void)p;
+#endif
+  return false;
+}
+
+// `x.f(y)` where f stores its parameter into x: the local `x` borrows the local `y` from then on.
+struct Capture {
+  const VarDecl *holder = nullptr;
+  const VarDecl *held = nullptr;
+  const Expr *arg = nullptr;
+  const FunctionDecl *callee = nullptr;
+};
+
+// The automatic object `e` names, handles included (unlike localObjectRoot): a capture is stored in the object itself.
+const VarDecl *holderRoot(const Expr *e) {
+  const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(strip(e));
+  const auto *v = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+  if (!v || !v->hasLocalStorage() || v->isStaticLocal() || v->isImplicit() || llvm::isa<ParmVarDecl>(v))
+    return nullptr;
+  const QualType t = v->getType();
+  return t->isDependentType() || t->isReferenceType() || t->isPointerType() ? nullptr : v;
+}
+
+class CaptureVisitor : public RecursiveASTVisitor<CaptureVisitor> {
+public:
+  bool shouldVisitTemplateInstantiations() const { return false; }
+
+  bool VisitCXXMemberCallExpr(CXXMemberCallExpr *mc) {
+    const CXXMethodDecl *md = mc->getMethodDecl();
+    if (!md || md->isStatic())
+      return true;
+    const VarDecl *holder = holderRoot(mc->getImplicitObjectArgument());
+    if (!holder)
+      return true;
+    for (unsigned i = 0; i < mc->getNumArgs() && i < md->getNumParams(); ++i) {
+      const ParmVarDecl *p = md->getParamDecl(i);
+      if (!capturedByThis(p))
+        continue;
+      const Expr *arg = mc->getArg(i);
+      const VarDecl *held = p->getType()->isReferenceType() ? localObjectRoot(arg) : nullptr;
+      if (!held)
+        if (const auto *uo = llvm::dyn_cast_or_null<UnaryOperator>(strip(arg)); uo && uo->getOpcode() == UO_AddrOf)
+          held = localObjectRoot(uo->getSubExpr());
+      if (held && held != holder)
+        captures.push_back({holder, held, arg, md});
+    }
+    return true;
+  }
+
+  bool VisitDeclRefExpr(DeclRefExpr *dre) {
+    refs.push_back(dre);
+    return true;
+  }
+
+  std::vector<Capture> captures;
+  std::vector<const DeclRefExpr *> refs;
+};
+
+// The statement at whose end `v` is destroyed: its block, or the if/for/while/switch that declares it.
+const Stmt *scopeOf(const VarDecl *v, ASTContext &ctx) {
+  for (DynTypedNode cur = DynTypedNode::create(*v);;) {
+    auto parents = ctx.getParents(cur);
+    if (parents.empty())
+      return nullptr;
+    cur = parents[0];
+    const Stmt *st = cur.get<Stmt>();
+    if (!st)
+      continue;
+    if (llvm::isa<CompoundStmt>(st) || llvm::isa<IfStmt>(st) || llvm::isa<ForStmt>(st) || llvm::isa<WhileStmt>(st) ||
+        llvm::isa<SwitchStmt>(st) || llvm::isa<CXXForRangeStmt>(st))
+      return st;
+  }
+}
+
+bool hasNonTrivialDestructor(const VarDecl *v) {
+  const CXXRecordDecl *rd = v->getType().getCanonicalType()->getAsCXXRecordDecl();
+  return rd && rd->hasDefinition() && !rd->hasTrivialDestructor();
+}
+
 // The parameter through which an assignment target reaches caller-owned storage, or null.
 const ParmVarDecl *callerStorageParam(const Expr *e, bool indirect) {
   e = strip(e);
@@ -1151,6 +1243,64 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
                                  "aliasing is sound, mark the function RELOCO_BORROW_EXEMPT with a comment");
   });
   g_thisRoot = nullptr;
+
+  // A captured borrow must not outlive what it borrows: `holder.f(held)` with f's parameter
+  // RELOCO_LIFETIME_CAPTURE_BY_THIS, then `held` destroyed while `holder` is still used, or before a `holder` whose
+  // destructor may still reach it.
+  CaptureVisitor cv;
+  cv.TraverseStmt(fn->getBody());
+  ASTContext &ctx = *result.Context;
+  auto before = [&](SourceLocation a, SourceLocation b) { return sm.isBeforeInTranslationUnit(a, b); };
+  for (const Capture &c : cv.captures) {
+    const Stmt *heldScope = scopeOf(c.held, ctx);
+    const Stmt *holderScope = scopeOf(c.holder, ctx);
+    if (!heldScope || !holderScope || exempt(sm, c.arg->getBeginLoc()))
+      continue;
+    const SourceLocation heldEnd = heldScope->getEndLoc();
+    // The holder's destructor runs after the held object's when the held object is declared later in the same scope,
+    // or lives in a scope nested inside the holder's.
+    const bool destroyedFirst = heldScope == holderScope ? before(c.holder->getLocation(), c.held->getLocation())
+                                                         : before(heldEnd, holderScope->getEndLoc());
+    if (destroyedFirst && hasNonTrivialDestructor(c.holder)) {
+      diag(c.arg->getBeginLoc(), "'%0' is destroyed before '%1', which keeps a borrow of it (captured by %2) and "
+                                 "whose destructor may still use it")
+          << c.held->getName() << c.holder->getName() << c.callee;
+      diag(heldEnd, "'%0' is destroyed here", DiagnosticIDs::Note) << c.held->getName();
+      howToFix(c.arg->getBeginLoc(), "declare the borrowed object before its holder, or end the link before it goes "
+                                     "away; if the two unlink each other on destruction, drop "
+                                     "RELOCO_LIFETIME_CAPTURE_BY_THIS from the parameter");
+      continue;
+    }
+    // Otherwise only a use of the holder after the held object's scope ends (a loop that resumes counts) dangles.
+    for (const DeclRefExpr *r : cv.refs) {
+      if (r->getDecl() != c.holder)
+        continue;
+      // A loop that contains the held object's declaration but not the holder's comes back to every use inside it,
+      // after the held object of the previous iteration is gone.
+      bool nextIteration = false;
+      for (DynTypedNode cur = DynTypedNode::create(*r);;) {
+        auto parents = ctx.getParents(cur);
+        if (parents.empty() || !parents[0].get<Stmt>())
+          break;
+        cur = parents[0];
+        const Stmt *st = cur.get<Stmt>();
+        const bool loop = llvm::isa<ForStmt>(st) || llvm::isa<WhileStmt>(st) || llvm::isa<DoStmt>(st) ||
+                          llvm::isa<CXXForRangeStmt>(st);
+        if (loop && before(st->getBeginLoc(), c.held->getLocation()) &&
+            before(c.held->getLocation(), st->getEndLoc()) && before(c.holder->getLocation(), st->getBeginLoc()))
+          nextIteration = true;
+      }
+      if (!nextIteration && !(before(c.arg->getEndLoc(), r->getBeginLoc()) && before(heldEnd, r->getBeginLoc())))
+        continue;
+      diag(r->getBeginLoc(), "use of '%0' after '%1', which it borrows (captured by %2), was destroyed")
+          << c.holder->getName() << c.held->getName() << c.callee;
+      diag(c.arg->getBeginLoc(), "borrow captured here", DiagnosticIDs::Note);
+      diag(heldEnd, "'%0' is destroyed here", DiagnosticIDs::Note) << c.held->getName();
+      howToFix(r->getBeginLoc(), "keep the borrowed object alive as long as its holder, or link the holder to "
+                                 "something else first");
+      break;
+    }
+  }
 }
 
 void AliasedArgumentsCheck::registerMatchers(MatchFinder *finder) {

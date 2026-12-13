@@ -327,7 +327,7 @@ public:
    * @brief Rust `Result::unwrap_or_else` equivalent: returns the value if
    * present, otherwise invokes @p f with the error and returns its result.
    */
-  template <typename F> T unwrap_or_else(F &&f) const noexcept {
+  template <typename F> [[nodiscard]] T unwrap_or_else(F &&f) const noexcept {
     if (m_has_value)
       return m_value;
     return f(error());
@@ -403,7 +403,7 @@ public:
    * if present, otherwise a default-constructed `T`.
    */
   template <typename U = T, std::enable_if_t<std::is_nothrow_default_constructible_v<U>, int> = 0>
-  constexpr T unwrap_or_default() const noexcept {
+  [[nodiscard]] constexpr T unwrap_or_default() const noexcept {
     return m_has_value ? m_value : T();
   }
 

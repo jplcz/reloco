@@ -108,10 +108,10 @@ private:
         (periods >= (room + refill_tokens_ - 1) / refill_tokens_) ? capacity_ : tokens_ + periods * refill_tokens_;
   }
 
-  std::uint64_t capacity_;
-  std::uint64_t refill_tokens_;
-  std::uint64_t period_nanos_;
-  std::uint64_t tokens_;
+  std::uint64_t capacity_{};
+  std::uint64_t refill_tokens_{};
+  std::uint64_t period_nanos_{};
+  std::uint64_t tokens_{};
   instant last_;
 };
 

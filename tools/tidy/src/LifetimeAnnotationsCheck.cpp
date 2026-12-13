@@ -81,8 +81,11 @@ bool flows(const Expr *e, const ParmVarDecl *p) {
     return false;
   e = e->IgnoreParens();
   if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
-    if (ic->getCastKind() == CK_LValueToRValue)
-      return false;
+    // Reading a pointer parameter copies the pointer, which still points where the caller's did.
+    if (ic->getCastKind() == CK_LValueToRValue) {
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(ic->getSubExpr()->IgnoreParens());
+      return dre && dre->getDecl() == p && p->getType()->isPointerType();
+    }
     return flows(ic->getSubExpr(), p);
   }
   if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
@@ -115,6 +118,70 @@ bool flows(const Expr *e, const ParmVarDecl *p) {
 // Whether the constructor stores something derived from `p` into a member that aliases (pointer, reference, view):
 // `dev_(dev)` with a by-value member copies the pointee and borrows nothing. Declarations without a body, delegating
 // and base initialisers are answered conservatively with `true`.
+// Whether the function takes the address of parameter `p` (`&p`): a reference to a handle is then borrowed itself,
+// not copied as the view it is.
+bool takesAddressOf(const FunctionDecl *fd, const ParmVarDecl *p) {
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *p;
+    bool found = false;
+    bool VisitUnaryOperator(UnaryOperator *u) {
+      if (u->getOpcode() == UO_AddrOf)
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+            dre && dre->getDecl() == p)
+          found = true;
+      return !found;
+    }
+  } v;
+  v.p = p;
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(fd))
+    for (const CXXCtorInitializer *init : ctor->inits())
+      v.TraverseStmt(init->getInit());
+  if (fd->hasBody())
+    v.TraverseStmt(fd->getBody());
+  return v.found;
+}
+
+// Whether `e` designates a member of `*this` (possibly nested in by-value members): `m_`, `this->m_`, `m_.ptr`.
+bool isOwnMember(const Expr *e) {
+  e = e->IgnoreParenImpCasts();
+  const auto *me = llvm::dyn_cast<MemberExpr>(e);
+  if (!me || !llvm::isa<FieldDecl>(me->getMemberDecl()))
+    return false;
+  for (;;) {
+    const Expr *base = me->getBase()->IgnoreParenImpCasts();
+    if (llvm::isa<CXXThisExpr>(base))
+      return true;
+    const auto *inner = llvm::dyn_cast<MemberExpr>(base);
+    if (!inner || me->isArrow() || !llvm::isa<FieldDecl>(inner->getMemberDecl()))
+      return false;
+    me = inner;
+  }
+}
+
+// Whether the member function stores something derived from `p` into an aliasing member of `*this`.
+bool methodStoresIntoAliasingMember(const CXXMethodDecl *md, const ParmVarDecl *p) {
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *p;
+    bool found = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isAssignmentOp() && aliasesStorage(b->getLHS()->getType()) && isOwnMember(b->getLHS()) &&
+          flows(b->getRHS(), p))
+        found = true;
+      return !found;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      if (c->isAssignmentOp() && c->getNumArgs() == 2 && aliasesStorage(c->getArg(0)->getType()) &&
+          isOwnMember(c->getArg(0)) && flows(c->getArg(1), p))
+        found = true;
+      return !found;
+    }
+  } v;
+  v.p = p;
+  v.TraverseStmt(md->getBody());
+  return v.found;
+}
+
 bool storesIntoAliasingMember(const CXXConstructorDecl *ctor, const ParmVarDecl *p) {
   if (!ctor->hasBody())
     return true;
@@ -173,8 +240,34 @@ void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
   if (const auto *md = result.Nodes.getNodeAs<CXXMethodDecl>("method")) {
     const CXXRecordDecl *rd = md->getParent();
     if (md->getCanonicalDecl() != md || md->isTemplateInstantiation() || rd->isLambda() ||
-        rd->getTemplateSpecializationKind() == TSK_ImplicitInstantiation || md->isVirtual() ||
+        rd->getTemplateSpecializationKind() == TSK_ImplicitInstantiation ||
         exempt(*result.SourceManager, md->getLocation()))
+      return;
+    // A handle's member function that stores a parameter into the handle must say so, as its constructors must: callers
+    // then know the argument has to outlive the handle, and reloco-borrow-check holds them to it.
+    if (recordIsPointer(rd) && !md->isCopyAssignmentOperator() && !md->isMoveAssignmentOperator() &&
+        !inUnsafeTier(md)) {
+      const CXXMethodDecl *def = llvm::dyn_cast_or_null<CXXMethodDecl>(md->getDefinition());
+      for (unsigned i = 0; def && i < md->getNumParams(); ++i) {
+        const ParmVarDecl *p = md->getParamDecl(i);
+        const QualType t = p->getType();
+        if (t.isNull() || t->isDependentType() || !(t->isPointerType() || t->isLValueReferenceType()) ||
+            t->isFunctionPointerType() || hasCopiesAnnotation(p))
+          continue;
+        // Annotations may sit on any redeclaration; the definition's parameter is the one the body uses.
+        const ParmVarDecl *dp = def->getParamDecl(i);
+        if (isPointerLike(t) && !(t->isLValueReferenceType() && takesAddressOf(def, dp)))
+          continue;
+        if (hasBorrowAnnotation(p) || hasBorrowAnnotation(dp) || !methodStoresIntoAliasingMember(def, dp))
+          continue;
+        diag(p->getLocation(), "member function %0 stores parameter %1 into the handle; annotate it with "
+                               "RELOCO_LIFETIME_CAPTURE_BY_THIS")
+            << md << p;
+        howToFix(p->getLocation(), "'void attach(widget &w RELOCO_LIFETIME_CAPTURE_BY_THIS)'; if the two objects "
+                                   "unlink each other when either is destroyed, say so with NOLINT and a reason");
+      }
+    }
+    if (md->isVirtual())
       return;
     // Handles (gsl::pointer) hand out what they point to, not their own storage.
     if (recordIsPointer(rd) || md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || inUnsafeTier(md))
@@ -216,7 +309,10 @@ void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
       const QualType t = p->getType();
       if (t.isNull() || t->isDependentType() || !(t->isPointerType() || t->isLValueReferenceType()))
         continue;
-      if (t->isFunctionPointerType() || isPointerLike(t) || hasBorrowAnnotation(p) || hasCopiesAnnotation(p) || !storesIntoAliasingMember(ctor, p))
+      if (isPointerLike(t) && !(t->isLValueReferenceType() && takesAddressOf(ctor, p)))
+        continue;
+      if (t->isFunctionPointerType() || hasBorrowAnnotation(p) || hasCopiesAnnotation(p) ||
+          !storesIntoAliasingMember(ctor, p))
         continue;
       diag(p->getLocation(), "handle constructor borrows parameter %0; annotate it with RELOCO_LIFETIMEBOUND or "
                              "RELOCO_LIFETIME_CAPTURE_BY_THIS")

@@ -44,7 +44,7 @@
 namespace reloco {
 
 /** @brief Generational key into a `slot_map`. A default-constructed key is null and never matches a value. */
-struct slot_key {
+struct RELOCO_COPYABLE slot_key {
   std::uint32_t index = UINT32_MAX;
   std::uint32_t generation = 0; ///< Odd while the value lives; 0 only in the null key.
 
@@ -117,12 +117,10 @@ public:
     if (auto r = values_.try_emplace_back(std::forward<Args>(args)...); !r)
       return reloco::unexpected(r.error());
 
-    std::uint32_t index;
+    const std::uint32_t index = reuse ? free_head_ : static_cast<std::uint32_t>(slots_.size());
     if (reuse) {
-      index = free_head_;
       free_head_ = slots_[index].link;
     } else {
-      index = static_cast<std::uint32_t>(slots_.size());
       const auto pushed = slots_.try_push_back(slot{0, npos});
       RELOCO_ASSERT(pushed.has_value(), "slot_map: reserved slot push failed");
       (void)pushed;
@@ -243,7 +241,7 @@ private:
     (void)moved_value;
     (void)moved_owner;
     if (pos != last)
-      slots_[owners_[pos]].link = static_cast<std::uint32_t>(pos);
+      slots_[owners_[pos]].link = static_cast<std::uint32_t>(pos & UINT32_MAX); // pos < size() <= max_size
   }
 
   vector<T> values_;

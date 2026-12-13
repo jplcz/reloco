@@ -249,7 +249,8 @@ public:
   }
 
 private:
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
+  // Returns a caller-owned node, not storage of the list itself.
+  // NOLINTNEXTLINE(reloco-lifetime-annotations, reloco-ref-qualified-member): see above.
   [[nodiscard]] T *slow_last() const & noexcept {
     T *cur = first_;
     while (cur != nullptr && detail::c_slist_hook_access<T, Hook>::next(cur) != nullptr) {
@@ -259,7 +260,8 @@ private:
   }
 
   // Unlinks the run starting at *slot and ending at @p last; returns its first node.
-  T *detach_range(T **slot, T &last) noexcept {
+  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
+  T *detach_range(T **slot, T &last) & noexcept {
     T *first = *slot;
     *slot = detail::c_slist_hook_access<T, Hook>::next(&last);
     return first;

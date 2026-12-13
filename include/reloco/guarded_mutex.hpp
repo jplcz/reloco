@@ -206,7 +206,9 @@ public:
    * (like `std::pair`'s piecewise constructor). Use `reloco::forward_as_tuple(...)` to pass arguments by reference.
    */
   template <typename... VArgs, typename... MArgs>
-  guarded_mutex(std::piecewise_construct_t, tuple<VArgs...> value_args, tuple<MArgs...> mutex_args)
+  guarded_mutex(std::piecewise_construct_t, tuple<VArgs...> value_args,
+                tuple<MArgs...> mutex_args) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
+                                                     std::is_nothrow_constructible_v<MutexT, MArgs...>)
       : guarded_mutex(std::move(value_args), std::index_sequence_for<VArgs...>{}, std::move(mutex_args),
                       std::index_sequence_for<MArgs...>{}) {}
 
@@ -255,7 +257,9 @@ private:
   friend class condvar;
 
   template <typename... VArgs, std::size_t... VI, typename... MArgs, std::size_t... MI>
-  guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt, std::index_sequence<MI...>)
+  guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt,
+                std::index_sequence<MI...>) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
+                                                     std::is_nothrow_constructible_v<MutexT, MArgs...>)
       : value_(std::move(vt).template get<VI>()...), mutex_(std::move(mt).template get<MI>()...) {}
 
   T value_;

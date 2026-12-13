@@ -179,7 +179,7 @@ namespace reloco {
 namespace detail {
 
 /** @brief FNV-1a 64 of a registered `type_id` name; never 0 (0 means "no name identity"). */
-[[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *name) noexcept {
+[[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *RELOCO_STATIC_STR name) noexcept {
   std::uint64_t h = UINT64_C(0xcbf29ce484222325);
   RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
   for (; *name != '\0'; ++name) {
@@ -200,7 +200,7 @@ struct type_id_name_key_of<Tag, std::void_t<decltype(Tag::name_key)>>
  * (`const`, `volatile`, `&`, `&&`, `*`) applied on top of it. `key` is 0 when no registered base exists. */
 struct type_id_ident {
   std::uint64_t key = 0;
-  const char *name = nullptr;
+  const char *RELOCO_STATIC_STR name = nullptr;
   /** Qualifier chain, one octal digit (1-6) per step, outermost last; 0 for the registered type itself. */
   std::uint32_t quals = 0;
 };
@@ -209,12 +209,13 @@ struct type_id_ident {
 [[nodiscard]] constexpr type_id_ident type_id_qualify(type_id_ident base, std::uint32_t code) noexcept {
   if (base.key == 0 || base.quals >= (UINT32_C(1) << 28))
     return {}; // unregistered base, or a chain too deep to encode: address identity
-  std::uint64_t h = (base.key ^ code) * UINT64_C(0x100000001b3);
+  const std::uint64_t h = (base.key ^ code) * UINT64_C(0x100000001b3);
   return {h != 0 ? h : 1, base.name, base.quals * 8 + code};
 }
 
 /** @brief Compares two registered names (only reached when their keys already match). */
-[[nodiscard]] constexpr bool type_id_names_equal(const char *a, const char *b) noexcept {
+[[nodiscard]] constexpr bool type_id_names_equal(const char *RELOCO_STATIC_STR a,
+                                                 const char *RELOCO_STATIC_STR b) noexcept {
   // No pointer-equality shortcut: whether two equal literals share storage is unspecified, so that comparison is
   // not a constant expression.
   RELOCO_BEGIN_UNSAFE_BUFFER_USAGE

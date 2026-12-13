@@ -111,7 +111,7 @@ public:
   [[nodiscard]] std::uint32_t available() const noexcept { return count_.load(std::memory_order_relaxed); }
 
 private:
-  futex_word count_;
+  futex_word count_{0};
   std::atomic<std::uint32_t> waiters_{0};
 };
 

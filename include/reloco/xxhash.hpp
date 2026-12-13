@@ -147,8 +147,8 @@ private:
       write_u8(static_cast<std::uint8_t>((v >> (8U * i)) & 0xFFU));
   }
 
-  std::uint64_t seed_;
-  std::uint64_t v1_, v2_, v3_, v4_;
+  std::uint64_t seed_{};
+  std::uint64_t v1_{}, v2_{}, v3_{}, v4_{};
   std::uint64_t total_ = 0;
   array<std::uint8_t, 32> buffer_{};
   std::size_t buffered_ = 0;
@@ -205,7 +205,7 @@ public:
     } else {
       h = seed_ + P5;
     }
-    h += static_cast<std::uint32_t>(total_);
+    h += static_cast<std::uint32_t>(total_ & 0xFFFFFFFFU); // XXH32 adds the length modulo 2^32
     std::size_t i = 0;
     for (; i + 4 <= buffered_; i += 4) {
       h += read32(i) * P3;
@@ -253,8 +253,8 @@ private:
       write_u8(static_cast<std::uint8_t>((v >> (8U * i)) & 0xFFU));
   }
 
-  std::uint32_t seed_;
-  std::uint32_t v1_, v2_, v3_, v4_;
+  std::uint32_t seed_{};
+  std::uint32_t v1_{}, v2_{}, v3_{}, v4_{};
   std::uint64_t total_ = 0;
   array<std::uint8_t, 16> buffer_{};
   std::size_t buffered_ = 0;

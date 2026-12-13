@@ -83,7 +83,7 @@ public:
   constexpr result_type operator()() noexcept { return next(); }
 
 private:
-  std::uint64_t state_;
+  std::uint64_t state_{};
 };
 
 /** @brief xoshiro256**. */
@@ -145,7 +145,7 @@ private:
     return state;
   }
 
-  array<std::uint64_t, 4> state_;
+  array<std::uint64_t, 4> state_{};
 };
 
 /** @brief PCG-XSH-RR 64/32. */
@@ -164,7 +164,8 @@ public:
   [[nodiscard]] constexpr std::uint32_t next() noexcept {
     const std::uint64_t old_state = state_;
     state_ = old_state * 6364136223846793005ULL + inc_;
-    const auto xorshifted = static_cast<std::uint32_t>(((old_state >> 18) ^ old_state) >> 27);
+    // PCG keeps the low 32 bits of the xorshift on purpose.
+    const auto xorshifted = static_cast<std::uint32_t>((((old_state >> 18) ^ old_state) >> 27) & 0xFFFFFFFFU);
     const auto rot = static_cast<int>(old_state >> 59);
     return detail::rotr32(xorshifted, rot);
   }
@@ -174,8 +175,8 @@ public:
   constexpr result_type operator()() noexcept { return next(); }
 
 private:
-  std::uint64_t state_;
-  std::uint64_t inc_;
+  std::uint64_t state_{};
+  std::uint64_t inc_{};
 };
 
 /** @brief 64 random bits from @p rng: one draw from a 64-bit generator, two from a 32-bit one. */

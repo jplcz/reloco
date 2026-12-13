@@ -264,6 +264,9 @@ void NarrowingFlowCheck::check(const MatchFinder::MatchResult &result) {
   const Range sr = rangeOf(sub, ctx);
   if (fits(sr, dr))
     return;
+  // ... and so is the way back: a value proven to be a byte stored as a character (UTF-8 units, wire data).
+  if (isCharType(dst) && sr.lo >= 0 && sr.hi < (static_cast<i128>(1) << ctx.getIntWidth(dst)))
+    return;
 
   diag(ce->getBeginLoc(), "explicit cast from %0 to %1 may truncate or change the sign: value range [%2, %3] does not fit "
                           "[%4, %5]")

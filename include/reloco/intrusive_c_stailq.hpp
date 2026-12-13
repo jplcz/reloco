@@ -334,7 +334,8 @@ public:
 
 private:
   // Unlinks the run starting at *slot and ending at @p last; returns its first node. Fixes the tail.
-  T *detach_range(T **slot, T &last) noexcept {
+  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
+  T *detach_range(T **slot, T &last) & noexcept {
     T *first = *slot;
     *slot = detail::c_stailq_hook_access<T, Hook>::next(&last);
     if (*slot == nullptr) {

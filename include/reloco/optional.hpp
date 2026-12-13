@@ -79,6 +79,7 @@ public:
   RELOCO_SANITIZER_CONSTEXPR optional_storage() noexcept : has_value_(false) {
     detail::poison_memory_region(std::addressof(value_), sizeof(T));
   }
+  // NOLINTNEXTLINE(reloco-explicit-conversion): nullopt converts to an empty optional implicitly, as in std.
   RELOCO_SANITIZER_CONSTEXPR optional_storage(nullopt_t) noexcept : has_value_(false) {
     detail::poison_memory_region(std::addressof(value_), sizeof(T));
   }
@@ -181,6 +182,7 @@ protected:
 template <bool Enabled> struct optional_copy_ctor_gate {};
 template <> struct optional_copy_ctor_gate<false> {
   optional_copy_ctor_gate() = default;
+  ~optional_copy_ctor_gate() = default;
   optional_copy_ctor_gate(const optional_copy_ctor_gate &) = delete;
   optional_copy_ctor_gate(optional_copy_ctor_gate &&) = default;
   optional_copy_ctor_gate &operator=(const optional_copy_ctor_gate &) = default;
@@ -189,6 +191,7 @@ template <> struct optional_copy_ctor_gate<false> {
 template <bool Enabled> struct optional_move_ctor_gate {};
 template <> struct optional_move_ctor_gate<false> {
   optional_move_ctor_gate() = default;
+  ~optional_move_ctor_gate() = default;
   optional_move_ctor_gate(const optional_move_ctor_gate &) = default;
   optional_move_ctor_gate(optional_move_ctor_gate &&) = delete;
   optional_move_ctor_gate &operator=(const optional_move_ctor_gate &) = default;
@@ -197,6 +200,7 @@ template <> struct optional_move_ctor_gate<false> {
 template <bool Enabled> struct optional_copy_assign_gate {};
 template <> struct optional_copy_assign_gate<false> {
   optional_copy_assign_gate() = default;
+  ~optional_copy_assign_gate() = default;
   optional_copy_assign_gate(const optional_copy_assign_gate &) = default;
   optional_copy_assign_gate(optional_copy_assign_gate &&) = default;
   optional_copy_assign_gate &operator=(const optional_copy_assign_gate &) = delete;
@@ -205,6 +209,7 @@ template <> struct optional_copy_assign_gate<false> {
 template <bool Enabled> struct optional_move_assign_gate {};
 template <> struct optional_move_assign_gate<false> {
   optional_move_assign_gate() = default;
+  ~optional_move_assign_gate() = default;
   optional_move_assign_gate(const optional_move_assign_gate &) = default;
   optional_move_assign_gate(optional_move_assign_gate &&) = default;
   optional_move_assign_gate &operator=(const optional_move_assign_gate &) = default;

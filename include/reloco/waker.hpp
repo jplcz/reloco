@@ -38,7 +38,7 @@ public:
 
   /** @brief Wraps `fn(data)`. `fn` must not be null. */
   // NOLINTNEXTLINE(reloco-no-raw-pointer): the data pointer is type-erased by design, like function_ref
-  constexpr waker(wake_fn fn, void *data) noexcept : fn_(fn), data_(data) {}
+  constexpr waker(wake_fn fn, void *data RELOCO_LIFETIMEBOUND) noexcept : fn_(fn), data_(data) {}
 
   /** @brief Requests that the owner of this waker polls its future again. */
   void wake() const noexcept {

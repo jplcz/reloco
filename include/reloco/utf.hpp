@@ -56,24 +56,25 @@ inline constexpr bool is_utf16_unit_v =
 
 /** @brief One decoded code point: U+FFFD with `valid == false` for malformed input. */
 struct utf_decoded {
-  char32_t code_point;
-  std::size_t length; ///< Code units consumed: at least 1.
-  bool valid;
+  char32_t code_point = 0;
+  std::size_t length = 0; ///< Code units consumed: at least 1.
+  bool valid = false;
 };
 
 /** @brief Up to four UTF-8 bytes for one code point. */
 struct utf8_encoded {
-  array<char, 4> units;
-  std::size_t length;
+  array<char, 4> units{};
+  std::size_t length = 0;
   [[nodiscard]] constexpr string_view view() const & noexcept RELOCO_LIFETIMEBOUND {
     return string_view(units.data(), length);
   }
+  string_view view() const && = delete;
 };
 
 /** @brief One or two UTF-16 code units for one code point. */
 struct utf16_encoded {
-  array<char16_t, 2> units;
-  std::size_t length;
+  array<char16_t, 2> units{};
+  std::size_t length = 0;
 };
 
 /** @brief Whether @p cp is a Unicode scalar value: at most U+10FFFF and not a surrogate. */
@@ -108,19 +109,19 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     return out;
   const auto u = static_cast<std::uint32_t>(cp);
   if (u < 0x80u) {
-    out.units[0] = static_cast<char>(u);
+    out.units[0] = static_cast<char>(u & 0x7Fu);
     out.length = 1;
   } else if (u < 0x800u) {
-    out.units[0] = static_cast<char>(0xC0u | (u >> 6));
+    out.units[0] = static_cast<char>(0xC0u | ((u >> 6) & 0x1Fu));
     out.units[1] = static_cast<char>(0x80u | (u & 0x3Fu));
     out.length = 2;
   } else if (u < 0x10000u) {
-    out.units[0] = static_cast<char>(0xE0u | (u >> 12));
+    out.units[0] = static_cast<char>(0xE0u | ((u >> 12) & 0x0Fu));
     out.units[1] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
     out.units[2] = static_cast<char>(0x80u | (u & 0x3Fu));
     out.length = 3;
   } else {
-    out.units[0] = static_cast<char>(0xF0u | (u >> 18));
+    out.units[0] = static_cast<char>(0xF0u | ((u >> 18) & 0x07u));
     out.units[1] = static_cast<char>(0x80u | ((u >> 12) & 0x3Fu));
     out.units[2] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
     out.units[3] = static_cast<char>(0x80u | (u & 0x3Fu));
@@ -136,11 +137,11 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     return out;
   const auto u = static_cast<std::uint32_t>(cp);
   if (u < 0x10000u) {
-    out.units[0] = static_cast<char16_t>(u);
+    out.units[0] = static_cast<char16_t>(u & 0xFFFFu);
     out.length = 1;
   } else {
     const std::uint32_t v = u - 0x10000u;
-    out.units[0] = static_cast<char16_t>(0xD800u + (v >> 10));
+    out.units[0] = static_cast<char16_t>(0xD800u + ((v >> 10) & 0x3FFu));
     out.units[1] = static_cast<char16_t>(0xDC00u + (v & 0x3FFu));
     out.length = 2;
   }
@@ -154,8 +155,9 @@ public:
   class iterator {
   public:
     iterator(span<U> text, std::size_t pos) noexcept : text_(text), pos_(pos) {}
-    [[nodiscard]] char32_t operator*() const noexcept { return decode_utf16(text_, pos_).code_point; }
-    iterator &operator++() noexcept {
+    // decode_utf16 indexes the span, which checks the position.
+    [[nodiscard]] RELOCO_CHECKED char32_t operator*() const noexcept { return decode_utf16(text_, pos_).code_point; }
+    iterator &operator++() & noexcept {
       pos_ += decode_utf16(text_, pos_).length;
       return *this;
     }
@@ -186,7 +188,7 @@ private:
 }
 
 [[nodiscard]] constexpr std::size_t utf8_units_of(char32_t cp) noexcept {
-  return cp < 0x80u ? 1 : cp < 0x800u ? 2 : cp < 0x10000u ? 3 : 4;
+  return cp < 0x80u ? 1U : cp < 0x800u ? 2U : cp < 0x10000u ? 3U : 4U;
 }
 
 } // namespace detail
@@ -218,7 +220,7 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     char32_t cp = 0;
     if (!detail::utf_accept(d, mode, cp))
       return reloco::unexpected(error::invalid_argument);
-    n += cp >= 0x10000u ? 2 : 1;
+    n += cp >= 0x10000u ? 2U : 1U;
     i += d.length;
   }
   return n;

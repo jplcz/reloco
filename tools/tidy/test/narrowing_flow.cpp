@@ -65,3 +65,6 @@ std::uint8_t bad_wide_or(std::uint8_t x, std::uint16_t y) noexcept { return stat
 // A left shift by a known amount scales the range: [0, 15] << 4 is [0, 240].
 std::uint8_t high_nibble(std::uint8_t v) noexcept { return static_cast<std::uint8_t>((v & 0x0FU) << 4U); }
 std::uint8_t bad_shift(std::uint8_t v) noexcept { return static_cast<std::uint8_t>((v & 0x1FU) << 4U); }  // expect: reloco-narrowing-flow
+// A value proven to be a byte goes into a char as UTF-8 does; one that is not a byte still does not.
+char continuation_byte(std::uint32_t u) noexcept { return static_cast<char>(0x80U | (u & 0x3FU)); }
+char bad_unmasked_char(std::uint32_t u) noexcept { return static_cast<char>(0xC0U | (u >> 6)); }  // expect: reloco-narrowing-flow

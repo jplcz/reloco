@@ -26,7 +26,8 @@ template <typename T> std::size_t value_or_max(const reloco::result<T> &r) {
 } // namespace
 
 TEST(UtfTest, EncodeAndDecodeSingleCodePoints) {
-  EXPECT_EQ(std::string("\xF0\x9F\x98\x80"), std::string(reloco::encode_utf8(U'\U0001F600').view().data(), 4));
+  const auto emoji = reloco::encode_utf8(U'\U0001F600'); // view() borrows it, so it must be an lvalue
+  EXPECT_EQ(std::string("\xF0\x9F\x98\x80"), std::string(emoji.view().data(), 4));
   EXPECT_EQ(1u, reloco::encode_utf8(U'a').length);
   EXPECT_EQ(0u, reloco::encode_utf8(char32_t{0xD800}).length);
   EXPECT_EQ(0u, reloco::encode_utf8(char32_t{0x110000}).length);

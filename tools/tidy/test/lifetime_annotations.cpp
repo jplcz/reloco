@@ -58,3 +58,31 @@ struct RELOCO_POINTER scalar_from_pointee {
   int *p = nullptr;
   int n = 0;
 };
+
+// --- a handle's member function that stores a parameter must say so, as a constructor must ----
+struct gauge {
+  int level = 0;
+};
+struct RELOCO_POINTER dial {
+  gauge *target_ = nullptr;
+  int last_ = 0;
+  void attach(gauge &g) noexcept { target_ = &g; }  // expect: reloco-lifetime-annotations
+  void attach_marked(gauge &g RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { target_ = &g; }
+  void read(const gauge &g) noexcept { last_ = g.level; } // copies a value: no borrow
+  void local_only(gauge &g) noexcept {
+    gauge *p = &g; // a local, not the handle
+    p->level = 1;
+  }
+  virtual void repoint(gauge *g) noexcept { this->target_ = g; }  // expect: reloco-lifetime-annotations
+  void out_of_line(gauge &g) noexcept;  // expect: reloco-lifetime-annotations
+  virtual ~dial() = default;
+};
+void dial::out_of_line(gauge &g) noexcept { target_ = &g; }
+
+// --- a reference to a handle is copied as a view, unless its address is taken ----
+struct RELOCO_POINTER peer {
+  const peer *other_ = nullptr;
+  int v_ = 0;
+  void copy_from(const peer &p) noexcept { v_ = p.v_; }
+  void link(const peer &p) noexcept { other_ = &p; }  // expect: reloco-lifetime-annotations
+};

@@ -72,7 +72,7 @@ public:
   }
 
 private:
-  futex_word count_;
+  futex_word count_{0};
 };
 
 } // namespace reloco

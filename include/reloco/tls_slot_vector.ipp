@@ -17,7 +17,7 @@ namespace detail {
 
 RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noexcept {
   lock_.lock();
-  std::size_t index = count_.load(std::memory_order_relaxed);
+  const std::size_t index = count_.load(std::memory_order_relaxed);
   RELOCO_ASSERT(index < RELOCO_TLS_MAX_SLOTS,
                 "reloco::tls_slot_table::register_slot: RELOCO_TLS_MAX_SLOTS exceeded -- define a bigger "
                 "RELOCO_TLS_MAX_SLOTS before including <reloco/tls_slot_vector.hpp>");
@@ -42,5 +42,6 @@ RELOCO_API tls_destroy_fn tls_slot_table::destroy_for(std::size_t index) noexcep
 #if !defined(RELOCO_KERNEL)
 RELOCO_API void *tls_local_state_traits<void>::get() noexcept { return ptr_; }
 
+// NOLINTNEXTLINE(reloco-no-raw-pointer): the type-erased slot value of the void specialisation.
 RELOCO_API void tls_local_state_traits<void>::set(void *ptr) noexcept { ptr_ = ptr; }
 #endif

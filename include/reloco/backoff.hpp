@@ -136,10 +136,10 @@ private:
     current_ = doubled < max_ ? doubled : max_;
   }
 
-  duration initial_;
-  duration max_;
-  duration current_;
-  std::uint32_t max_retries_;
+  duration initial_{};
+  duration max_{};
+  duration current_{};
+  std::uint32_t max_retries_{};
   std::uint32_t retries_ = 0;
 };
 

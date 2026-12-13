@@ -320,3 +320,67 @@ struct linked_view {
     }
   }
 };
+
+// --- a borrow captured by a member function must not outlive what it borrows ----
+struct meter {
+  int level = 0;
+};
+struct RELOCO_POINTER watcher {
+  meter *m_ = nullptr;
+  void watch(meter &m RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { m_ = &m; }
+  void watch_ptr(meter *m RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { m_ = m; }
+  int read() const noexcept { return m_ ? m_->level : 0; }
+};
+struct RELOCO_POINTER unlinking_watcher { // its destructor reaches the meter
+  meter *m_ = nullptr;
+  void watch(meter &m RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { m_ = &m; }
+  ~unlinking_watcher() {
+    if (m_)
+      m_->level = 0;
+  }
+};
+void meter_declared_after_holder() noexcept {
+  unlinking_watcher w;
+  meter m;
+  w.watch(m);  // expect: reloco-borrow-check
+}
+void meter_declared_before_holder() noexcept {
+  meter m;
+  unlinking_watcher w;
+  w.watch(m);
+}
+void meter_in_inner_scope_destructor() noexcept {
+  unlinking_watcher w;
+  {
+    meter m;
+    w.watch(m);  // expect: reloco-borrow-check
+  }
+}
+int meter_in_inner_scope_used_later() noexcept {
+  watcher w;
+  {
+    meter m;
+    w.watch_ptr(&m);
+  }
+  return w.read();  // expect: reloco-borrow-check
+}
+int meter_in_inner_scope_not_used_later() noexcept {
+  watcher w;
+  int v = 0;
+  {
+    meter m;
+    w.watch(m);
+    v = w.read();
+  }
+  return v;
+}
+int meter_per_iteration(int n) noexcept {
+  watcher w;
+  int sum = 0;
+  for (int i = 0; i < n; ++i) {
+    sum += w.read();  // expect: reloco-borrow-check
+    meter m;
+    w.watch(m);
+  }
+  return sum;
+}

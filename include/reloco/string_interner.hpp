@@ -51,7 +51,7 @@
 namespace reloco {
 
 /** @brief Deduplicating string store handing out dense 32-bit symbols. Move-only. */
-class string_interner {
+class RELOCO_OWNER string_interner {
 public:
   /** @brief An interned string's identity: its index in interning order. Only meaningful with its interner. */
   struct symbol {
@@ -80,28 +80,27 @@ public:
       return *existing;
     if (strings_.size() >= UINT32_MAX)
       return reloco::unexpected(error::capacity_exceeded);
-    const auto id = symbol{static_cast<std::uint32_t>(strings_.size())};
+    const auto id = symbol{static_cast<std::uint32_t>(strings_.size() & UINT32_MAX)}; // checked just above
 
     string_view stored;
-    void *copy = nullptr;
+    mem_block copy{nullptr, 0};
     if (!text.empty()) {
       auto block = text_.allocate(text.size(), 1);
       if (!block)
         return reloco::unexpected(block.error());
-      copy = block->ptr;
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-      std::memcpy(copy, text.data(), text.size());
-      stored = string_view(static_cast<const char *>(copy), text.size());
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+      copy = *block;
+      RELOCO_BEGIN_UNSAFE_CODE // the arena just gave copy text.size() bytes
+          stored = unsafe_store(copy, text);
+      RELOCO_END_UNSAFE_CODE
     }
     // On any failure below, give the copy back: it is the arena's newest allocation, so the space is reused.
     if (auto pushed = strings_.try_push_back(stored); !pushed) {
-      text_.deallocate(copy, text.size());
+      text_.deallocate(copy.ptr, text.size());
       return reloco::unexpected(pushed.error());
     }
     if (auto inserted = index_.try_insert(stored, id.index); !inserted) {
       strings_.pop_back();
-      text_.deallocate(copy, text.size());
+      text_.deallocate(copy.ptr, text.size());
       return reloco::unexpected(inserted.error());
     }
     return id;
@@ -121,6 +120,7 @@ public:
     RELOCO_ASSERT(s.index < strings_.size(), "string_interner::resolve: symbol from another interner");
     return strings_[s.index];
   }
+  string_view resolve(symbol s) const && = delete;
 
   /** @brief Whether @p s names a string of this interner. */
   [[nodiscard]] bool contains(symbol s) const noexcept { return s.index < strings_.size(); }
@@ -140,6 +140,15 @@ public:
   }
 
 private:
+  // Copies @p text into @p block, which has room for it, and views the copy.
+  [[nodiscard]] static string_view unsafe_store(mem_block block, string_view text) noexcept {
+    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+    std::memcpy(block.ptr, text.data(), text.size());
+    const string_view stored(static_cast<const char *>(block.ptr), text.size());
+    RELOCO_END_UNSAFE_BUFFER_USAGE
+    return stored;
+  }
+
   arena_allocator_context text_;
   vector<string_view> strings_;
   flat_hash_map<string_view, std::uint32_t> index_;

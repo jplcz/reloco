@@ -65,7 +65,7 @@ public:
 
   [[nodiscard]] bool has_waiters() const noexcept { return waiters_.load(std::memory_order_seq_cst) != 0; }
 
-  futex_word state_;
+  futex_word state_{0};
 
 private:
   std::atomic<std::uint32_t> waiters_{0};

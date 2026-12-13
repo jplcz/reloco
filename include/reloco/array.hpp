@@ -29,6 +29,7 @@ template <typename T> class RELOCO_POINTER span;
 template <typename T, std::size_t N> struct RELOCO_OWNER RELOCO_COPYABLE array {
   static_assert(N > 0, "use the zero-size array specialization");
 
+  // NOLINTNEXTLINE(reloco-no-c-array): the storage behind reloco::array itself.
   alignas(effective_alignment_v<T>) T data_[N];
 
   using value_type = T;

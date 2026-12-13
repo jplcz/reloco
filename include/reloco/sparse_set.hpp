@@ -54,8 +54,8 @@ namespace reloco {
 /** @brief What `erase` did, for callers keeping a parallel array: the member at `from` moved to `to`. When the
  * erased key was the last member, `from == to` and nothing moved. */
 struct sparse_set_erase_result {
-  std::size_t to;
-  std::size_t from;
+  std::size_t to = 0;
+  std::size_t from = 0;
 };
 
 namespace detail {
@@ -83,7 +83,7 @@ public:
   }
 
   /** @brief Removes @p key by moving the last member into its slot. None when @p key was not a member. */
-  optional<sparse_set_erase_result> erase(Index key) & noexcept {
+  [[nodiscard]] optional<sparse_set_erase_result> erase(Index key) & noexcept {
     if (!contains(key))
       return nullopt;
     const size_type to = sparse_[key];

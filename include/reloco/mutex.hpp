@@ -350,8 +350,8 @@ public:
 
     struct timespec now{};
     clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
-    struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
-    int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
+    const struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
+    const int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
     RELOCO_ASSERT(rc == 0 || rc == ETIMEDOUT, "pthread_cond_timedwait failed");
     return rc != ETIMEDOUT;
   }
