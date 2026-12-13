@@ -203,6 +203,53 @@ Platform costs in `multi_threaded` mode:
   thread in `wait` and keeps all threads out of the kernel until the table has changed.
 - Kernel ports, whose sources call `notify` directly, need neither.
 
+## Coroutines
+
+`<reloco/io/coroutine.hpp>` (C++20) lets a `reloco::task` wait on the reactor. Each awaitable keeps the watch,
+timer or completion it needs inside itself, so inside the coroutine frame: waiting allocates nothing beyond the
+frame, which comes from `default_allocator()` like every `task` frame.
+
+| Awaitable | Yields | Ends when |
+|---|---|---|
+| `wait_ready(r, source, what[, cancel])` | `result<io_events>` | the source has `what` (or `error`/`hangup`); a oneshot watch |
+| `sleep_until(r, at[, cancel])`, `sleep_for(r, d[, cancel])` | `result<void>` | the deadline passes |
+| `schedule(r)` | nothing | the reactor gets to it: moves onto the reactor, or lets queued work run first |
+
+With a `cancel_signal`, a wait also ends when the signal is emitted, before or during the wait, with
+`error::operation_canceled`, and its watch or timer is cancelled. Awaiting the result again (`co_await
+std::move(r)`) passes an error up to the caller, as with every `result` in a `task`.
+
+```cpp
+reloco::task<void> serve(reactor &r, int fd, reactor::cancel_signal &stop) {
+  for (;;) {
+    auto ev = co_await reloco::io::wait_ready(r, fd, reloco::io::interest::readable(), stop);
+    co_await std::move(ev); // operation_canceled ends serve() once `stop` is emitted
+    // read until EAGAIN, write the replies ...
+  }
+}
+
+reactor::cancel_signal stop(r);
+(void)reloco::io::spawn(r, serve(r, fd, stop), [](reloco::result<void> &&) noexcept { /* finished */ });
+(void)r.run(); // returns once serve() has ended
+```
+
+`spawn(r, task[, done])` runs a task detached. It starts from the reactor, not inside `spawn`, keeps `run()` going
+until the task ends, then calls `done` with its `result<T>` on the reactor and frees the frame. It fails with
+`allocation_failed` when the frame cannot be allocated.
+
+Things to know:
+
+- A coroutine is resumed from a reactor callback, on whichever thread runs it, and runs on that thread until it
+  next suspends. With `multi_threaded` it can continue on a different thread after every `co_await`.
+- One wait, one winner. If readiness and cancellation arrive together, exactly one of them ends the wait. Even when
+  an event fires on another thread while the wait is still being set up, the coroutine is resumed only once it has
+  really suspended.
+- Parameters of a coroutine are copied into its frame, but what they refer to is not. Pass the reactor, sources and
+  signals by reference only if they outlive the task. A coroutine *lambda's* captures live in the lambda object, not
+  the frame, so prefer plain functions for spawned coroutines.
+- Destroying a suspended task cancels the wait it is in. With `multi_threaded`, end the task through its cancel
+  signal instead, so nothing resumes it while it is being destroyed.
+
 ## User-space platforms
 
 | Platform | Header | Triggers | Notes |

@@ -671,6 +671,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     gtest_discover_tests(jplcz_reloco_coroutine_tests TEST_PREFIX "Coroutine.")
 
+    add_executable(jplcz_reloco_io_coroutine_tests tests/test_io_coroutine.cpp)
+    target_link_libraries(jplcz_reloco_io_coroutine_tests PRIVATE
+        jplcz_reloco GTest::gtest_main)
+    jplcz_reloco_enable_warnings(jplcz_reloco_io_coroutine_tests)
+    set_target_properties(jplcz_reloco_io_coroutine_tests PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+    gtest_discover_tests(jplcz_reloco_io_coroutine_tests TEST_PREFIX "IoCoroutine.")
+
     # Bounds-proven kernel framework (C++20+). The same sources are built at each RELOCO_KERNEL_CHECKS level, so the
     # unchecked (level 0) path is proven to behave identically to the checked one.
     foreach(KERNEL_CHECKS_LEVEL 0 1)

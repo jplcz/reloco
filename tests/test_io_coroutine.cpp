@@ -1,0 +1,277 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/coroutine.hpp>
+#include <reloco/io/manual_platform.hpp>
+#include <reloco/io/platform.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if RELOCO_HAS_COROUTINES
+
+namespace {
+
+using reloco::duration;
+using reloco::error;
+using reloco::result;
+using reloco::task;
+using reloco::io::interest;
+using reloco::io::io_events;
+using reloco::io::manual_platform;
+using reloco::io::manual_source;
+using reactor = reloco::io::basic_reactor<manual_platform>;
+
+namespace io = reloco::io;
+
+class IoCoroutineTest : public ::testing::Test {
+protected:
+  void SetUp() override { ASSERT_TRUE(r.open()); }
+  reloco::instant now() noexcept { return r.now(); }
+  reactor r;
+};
+
+error error_of(const result<void> &v) noexcept { return v ? error{} : v.error(); }
+
+// ---- coroutine bodies (free functions: a coroutine lambda's captures die with the lambda) ----
+
+task<int> read_one(reactor &re, manual_source &src, std::string &log) {
+  auto ev = co_await io::wait_ready(re, &src, interest::readable());
+  if (!ev) {
+    co_return reloco::unexpected(ev.error());
+  }
+  log += "ready;";
+  co_return 42;
+}
+
+task<void> read_until_cancelled(reactor &re, manual_source &src, reactor::cancel_signal &sig) {
+  auto ev = co_await io::wait_ready(re, &src, interest::readable(), sig);
+  co_await std::move(ev); // propagates the error
+}
+
+task<void> long_sleep(reactor &re, reactor::cancel_signal &sig, bool &was_cancelled) {
+  auto s = co_await io::sleep_for(re, duration::from_secs(3600), sig);
+  was_cancelled = !s && s.error() == error::operation_canceled;
+}
+
+task<void> tick_three_times(reactor &re, std::vector<std::uint64_t> &at) {
+  const auto t0 = re.now();
+  for (int i = 0; i < 3; ++i) {
+    auto s = co_await io::sleep_for(re, duration::from_millis(250));
+    co_await std::move(s);
+    at.push_back((re.now() - t0).as_millis());
+  }
+}
+
+task<void> emit_after(reactor &re, duration d, reactor::cancel_signal &sig) {
+  auto s = co_await io::sleep_for(re, d);
+  co_await std::move(s);
+  sig.emit();
+}
+
+task<int> inner(reactor &re, manual_source &src) {
+  auto ev = co_await io::wait_ready(re, &src, interest::readable());
+  co_await std::move(ev);
+  co_return 7;
+}
+
+task<int> outer(reactor &re, manual_source &src) {
+  auto a = co_await inner(re, src);
+  const int v = co_await std::move(a);
+  co_await io::schedule(re);
+  co_return v * 6;
+}
+
+task<void> sleep_then_mark(reactor &re, bool &flag) {
+  (void)co_await io::sleep_for(re, duration::from_secs(1));
+  flag = true;
+}
+
+task<void> write_letters(reactor &re, char c, int n, std::string &log) {
+  for (int i = 0; i < n; ++i) {
+    log += c;
+    co_await io::schedule(re);
+  }
+}
+
+} // namespace
+
+TEST_F(IoCoroutineTest, WaitReadyResumesOnReadiness) {
+  manual_source rx;
+  std::string log;
+  result<int> outcome = reloco::unexpected(error::invalid_state);
+  ASSERT_TRUE(io::spawn(r, read_one(r, rx, log), [&outcome](result<int> &&v) noexcept { outcome = std::move(v); }));
+  EXPECT_EQ(log, ""); // spawn starts from the reactor, not inline
+  (void)r.poll();
+  EXPECT_EQ(rx.hooked(), 1U); // suspended in the wait
+  EXPECT_FALSE(outcome.has_value());
+  rx.set(io_events::readable());
+  (void)r.poll();
+  ASSERT_TRUE(outcome.has_value());
+  EXPECT_EQ(outcome.value(), 42);
+  EXPECT_EQ(log, "ready;");
+  EXPECT_EQ(rx.hooked(), 0U); // the oneshot watch is gone with the awaiter
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoCoroutineTest, ReadinessAlreadyThereResumesAtOnce) {
+  manual_source rx;
+  rx.set(io_events::readable());
+  std::string log;
+  int value = 0;
+  ASSERT_TRUE(io::spawn(r, read_one(r, rx, log), [&value](result<int> &&v) noexcept { value = v ? v.value() : -1; }));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(value, 42);
+}
+
+TEST_F(IoCoroutineTest, CancelSignalEndsTheWait) {
+  manual_source rx;
+  reactor::cancel_signal stop(r);
+  error got = error::invalid_state;
+  ASSERT_TRUE(
+      io::spawn(r, read_until_cancelled(r, rx, stop), [&got](result<void> &&v) noexcept { got = error_of(v); }));
+  (void)r.poll();
+  EXPECT_EQ(rx.hooked(), 1U);
+  stop.emit();
+  EXPECT_TRUE(r.run()); // returns: nothing is left once the task ends
+  EXPECT_EQ(got, error::operation_canceled);
+  EXPECT_EQ(rx.hooked(), 0U);
+}
+
+TEST_F(IoCoroutineTest, AlreadyEmittedSignalCancelsAtOnce) {
+  reactor::cancel_signal stop(r);
+  stop.emit();
+  bool cancelled = false;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, long_sleep(r, stop, cancelled)));
+  EXPECT_TRUE(r.run());
+  EXPECT_TRUE(cancelled);
+  EXPECT_EQ(now(), start); // never slept
+}
+
+TEST_F(IoCoroutineTest, SleepsInSequence) {
+  std::vector<std::uint64_t> at;
+  ASSERT_TRUE(io::spawn(r, tick_three_times(r, at)));
+  EXPECT_TRUE(r.run()); // the manual clock jumps to each deadline
+  EXPECT_EQ(at, (std::vector<std::uint64_t>{250, 500, 750}));
+}
+
+TEST_F(IoCoroutineTest, ReadWithTimeoutUsesOneSignal) {
+  // A sleeping helper emits the signal the read waits on: whichever comes first wins.
+  manual_source rx;
+  reactor::cancel_signal timed_out(r);
+  error got = error::invalid_state;
+  ASSERT_TRUE(
+      io::spawn(r, read_until_cancelled(r, rx, timed_out), [&got](result<void> &&v) noexcept { got = error_of(v); }));
+  ASSERT_TRUE(io::spawn(r, emit_after(r, duration::from_secs(5), timed_out)));
+  const auto start = now();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  EXPECT_EQ((now() - start).as_secs(), 5U);
+}
+
+TEST_F(IoCoroutineTest, TasksAwaitTasks) {
+  manual_source rx;
+  int value = 0;
+  ASSERT_TRUE(io::spawn(r, outer(r, rx), [&value](result<int> &&v) noexcept { value = v ? v.value() : -1; }));
+  (void)r.poll();
+  rx.set(io_events::readable());
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(value, 42);
+}
+
+TEST_F(IoCoroutineTest, SpawnKeepsRunGoingUntilTheTaskEnds) {
+  // Nothing else is armed: run() still waits for the sleeping task.
+  bool done = false;
+  ASSERT_TRUE(io::spawn(r, sleep_then_mark(r, done)));
+  EXPECT_EQ(r.outstanding_work(), 2U); // the spawn's guard and the scheduling completion
+  EXPECT_TRUE(r.run());
+  EXPECT_TRUE(done);
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoCoroutineTest, ManyTasksInterleave) {
+  std::string log;
+  ASSERT_TRUE(io::spawn(r, write_letters(r, 'a', 3, log)));
+  ASSERT_TRUE(io::spawn(r, write_letters(r, 'b', 3, log)));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(log, "ababab");
+}
+
+#if RELOCO_IO_HAS_POSIX && defined(RELOCO_IO_PLATFORM)
+
+namespace {
+
+using mt_reactor = reloco::io::basic_reactor<RELOCO_IO_PLATFORM, reloco::io::multi_threaded>;
+constexpr int pool_steps = 50;
+
+task<void> hop_around(mt_reactor &re, std::atomic<int> &total) {
+  for (int i = 0; i < pool_steps; ++i) {
+    co_await io::schedule(re);
+    total.fetch_add(1);
+    if (i % 10 == 0) {
+      (void)co_await io::sleep_for(re, duration::from_micros(100));
+    }
+  }
+}
+
+task<void> sleep_forever(mt_reactor &re, mt_reactor::cancel_signal &sig, std::atomic<int> &cancelled) {
+  auto s = co_await io::sleep_for(re, duration::from_secs(3600), sig);
+  if (!s && s.error() == error::operation_canceled) {
+    cancelled.fetch_add(1);
+  }
+}
+
+} // namespace
+
+TEST(IoCoroutineThreads, ManyTasksOnAThreadPool) {
+  mt_reactor r;
+  ASSERT_TRUE(r.open());
+  constexpr int tasks = 64;
+  std::atomic<int> total{0};
+  std::atomic<int> finished{0};
+  for (int i = 0; i < tasks; ++i) {
+    ASSERT_TRUE(io::spawn(r, hop_around(r, total), [&finished](result<void> &&) noexcept { finished.fetch_add(1); }));
+  }
+  std::vector<std::thread> pool;
+  for (int i = 0; i < 4; ++i) {
+    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  for (auto &t : pool) {
+    t.join(); // every run() returns once all tasks have ended
+  }
+  EXPECT_EQ(finished.load(), tasks);
+  EXPECT_EQ(total.load(), tasks * pool_steps);
+}
+
+TEST(IoCoroutineThreads, CancelFromAnotherThread) {
+  mt_reactor r;
+  ASSERT_TRUE(r.open());
+  mt_reactor::cancel_signal stop(r);
+  constexpr int tasks = 32;
+  std::atomic<int> cancelled{0};
+  for (int i = 0; i < tasks; ++i) {
+    ASSERT_TRUE(io::spawn(r, sleep_forever(r, stop, cancelled)));
+  }
+  std::vector<std::thread> pool;
+  for (int i = 0; i < 3; ++i) {
+    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  std::thread([&stop] { stop.emit(); }).join();
+  for (auto &t : pool) {
+    t.join();
+  }
+  EXPECT_EQ(cancelled.load(), tasks);
+}
+
+#endif
+
+#endif // RELOCO_HAS_COROUTINES
