@@ -117,6 +117,19 @@ One signal can stop many operations: give every operation of a connection its ow
 and emit it when the connection goes away. `slot.disconnect()` drops a callback that was queued but has not run. The
 signal must outlive its slots.
 
+`reactor::timeout_signal` is a cancel signal with a timer: `start_after(d)` or `start_at(t)`, and it emits itself
+when the time is up. Pass `timeout.signal()` to any operation that takes a signal; `expired()` then tells a timeout
+from another cancellation. `link(outer)` makes it follow another signal as well, so one signal covers both.
+
+```cpp
+reactor::timeout_signal timeout(r);
+timeout.start_after(reloco::duration::from_secs(5));
+io::async_read_some(rd, fd, buf, [&timeout](reloco::result<std::size_t> n) noexcept {
+  timeout.stop();
+  if (!n && timeout.expired()) { /* timed out */ }
+}, timeout.signal());
+```
+
 This is separate from `reloco::cancellation_source`, which work checks by polling or waits on by blocking.
 Code that has a `cancellation_source` and also wants to stop reactor operations emits a signal next to
 `source.cancel()`.
@@ -254,6 +267,35 @@ How they behave:
   `broken_pipe` rather than `SIGPIPE`; elsewhere (macOS), and for pipes, ignore `SIGPIPE` or set `SO_NOSIGPIPE`.
 - Constructed with a strand (`read_some_operation<R> rd(r, strand)`), the handler runs on that strand.
 
+## Signals
+
+`<reloco/io/signals.hpp>` (C++17, POSIX) delivers POSIX signals on the reactor, as an ordinary handler call rather
+than inside a signal handler.
+
+```cpp
+io::signal_set<reactor> sigs(r);
+(void)sigs.add(SIGINT);
+(void)sigs.add(SIGTERM);
+sigs.async_wait([&r](reloco::result<int> signo) noexcept {
+  if (signo) r.stop();
+});
+(void)r.run();
+```
+
+- **reloco changes a signal's action only when you `add` it**, and never installs, ignores or blocks a signal by
+  itself, `SIGPIPE` included. The first set to add a signal saves its previous action; the last to remove it
+  restores that action. Leave the action alone while a set has it.
+- The signal handler does only async-signal-safe things: it counts the signal for every set that added it and wakes
+  that set's descriptor (an eventfd or a pipe). Waiting is a descriptor operation, so it works on every platform.
+- `async_wait(handler[, cancel])` waits for one signal; the handler gets its number, exactly once and always from
+  the reactor. One wait at a time per set; only a pending wait keeps `run()` going. `cancel()` ends it.
+- Signals that arrive while nobody waits are counted and handed out by the next waits, one per occurrence. The
+  kernel itself merges a standard signal sent again while it is still pending.
+- Several sets, on one reactor or several, may add the same signal: each gets every occurrence. At most
+  `RELOCO_IO_MAX_SIGNAL_SETS` (16) sets have signals at a time, and only signals below 64; `SIGKILL` and `SIGSTOP`
+  cannot be caught.
+- Threads should not block a signal a set waits for, or no thread receives it.
+
 ## Coroutines
 
 `<reloco/io/coroutine.hpp>` (C++20) lets a `reloco::task` wait on the reactor. Each awaitable keeps the watch,
@@ -269,6 +311,7 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `async_read_some(r, fd, buf[, cancel])`, `async_read`, `async_write_some`, `async_write` | `result<std::size_t>` | as in [Reading and writing descriptors](#reading-and-writing-descriptors) (`<reloco/io/async_fd.hpp>`) |
 | `async_accept(r, fd[, cancel])` | `result<int>` | a connection is accepted |
 | `async_connect(r, fd, sockaddr[, cancel])` | `result<void>` | the connection is established |
+| `wait_signal(set[, cancel])` | `result<int>` | a signal of the `signal_set` arrives (`<reloco/io/signals.hpp>`) |
 | `with_timeout(r, d, make[, cancel])`, `with_deadline(r, at, make[, cancel])` | what the wrapped wait yields | the wrapped wait ends, or the time is up: `timed_out` |
 | `when_all(tasks...)` | `tuple<result<T>...>` | every task has finished |
 | `when_any(stop, tasks...)` | `when_any_result<T>{index, value}` | the first task has finished, `stop` is emitted, and the others have ended |
@@ -290,6 +333,10 @@ reactor::cancel_signal stop(r);
 (void)reloco::io::spawn(r, serve(r, fd, stop), [](reloco::result<void> &&) noexcept { /* finished */ });
 (void)r.run(); // returns once serve() has ended
 ```
+
+These are additions: every one has a C++17 form, which is the primary API. A coroutine form may still be
+implemented on its own, inside the coroutine frame, where that is cheaper. `with_timeout` matches
+`reactor::timeout_signal`. `when_all` and `when_any` combine tasks, so they exist only for coroutines.
 
 `with_timeout` wraps any wait that takes a cancel signal. It calls `make` with a signal of its own and turns the
 wait's `operation_canceled` into `timed_out` when the time ran out:

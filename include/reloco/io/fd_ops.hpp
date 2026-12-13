@@ -453,6 +453,17 @@ public:
     }
   }
 
+  /** @brief Ends at once with @p e, through @p handler on the reactor, like any other outcome: for an operation
+   * that cannot even start. */
+  template <typename Handler> void fail(Handler &&handler, error e) noexcept {
+    static_assert(std::is_nothrow_invocable_v<Handler &, result<value_type>>,
+                  "io: the handler must be callable noexcept with result<T>");
+    RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
+    busy_.store(true, std::memory_order_release);
+    handler_ = std::forward<Handler>(handler);
+    settle(reloco::unexpected(e));
+  }
+
 private:
   enum : int { idle, attempting, done };
 

@@ -149,6 +149,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "json.hpp"
 #include "json_stream.hpp"
 #include "io/posix.hpp"
+#include "io/signals.hpp"
 #include "lz4.hpp"
 #include "masked_byte_region.hpp"
 #include "masked_pointer.hpp"

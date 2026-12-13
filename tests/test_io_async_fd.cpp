@@ -458,3 +458,58 @@ TEST(IoAsyncFdThreads, CancellingReadsLosesNoData) {
 #endif // RELOCO_IO_PLATFORM
 
 #endif // RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX
+
+// ---- wait_signal: the coroutine form of signal_set::async_wait ----
+
+#include <reloco/io/signals.hpp>
+
+#include <csignal>
+
+#if RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX && defined(RELOCO_IO_PLATFORM)
+
+namespace {
+
+using sig_reactor = reloco::io::basic_reactor<RELOCO_IO_PLATFORM>;
+
+reloco::task<int> next_signal(reloco::io::signal_set<sig_reactor> &sigs) {
+  auto s = co_await reloco::io::wait_signal(sigs);
+  co_return co_await std::move(s);
+}
+
+reloco::task<void> signal_or_stop(reloco::io::signal_set<sig_reactor> &sigs, sig_reactor::cancel_signal &stop,
+                                  reloco::error &got) {
+  auto s = co_await reloco::io::wait_signal(sigs, stop);
+  got = s ? reloco::error{} : s.error();
+}
+
+} // namespace
+
+TEST(IoSignalsCoroutine, WaitSignal) {
+  sig_reactor r;
+  ASSERT_TRUE(r.open());
+  reloco::io::signal_set<sig_reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  int got = 0;
+  ASSERT_TRUE(
+      reloco::io::spawn(r, next_signal(sigs), [&got](reloco::result<int> &&v) noexcept { got = v ? v.value() : -1; }));
+  (void)r.poll();
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, SIGUSR1);
+}
+
+TEST(IoSignalsCoroutine, WaitSignalCancelled) {
+  sig_reactor r;
+  ASSERT_TRUE(r.open());
+  reloco::io::signal_set<sig_reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  sig_reactor::cancel_signal stop(r);
+  reloco::error got = reloco::error{};
+  ASSERT_TRUE(reloco::io::spawn(r, signal_or_stop(sigs, stop, got)));
+  (void)r.poll();
+  stop.emit();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, reloco::error::operation_canceled);
+}
+
+#endif

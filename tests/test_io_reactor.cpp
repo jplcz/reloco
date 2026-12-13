@@ -478,3 +478,61 @@ TEST_F(IoReactorTest, SlotMayDestroyItselfFromItsCallback) {
   EXPECT_EQ(ran(r.poll()), 1U);
   EXPECT_FALSE(s.has_value());
 }
+
+TEST_F(IoReactorTest, TimeoutSignalEmitsWhenTimeRunsOut) {
+  manual_source rx;
+  reactor::timeout_signal timeout(r);
+  reactor::cancel_slot slot;
+  bool cancelled = false;
+  slot.on_cancel([&cancelled]() noexcept { cancelled = true; });
+  slot.connect(timeout.signal());
+  timeout.start_after(duration::from_secs(3));
+  EXPECT_EQ(ran(r.run()), 2U); // the timer, then the slot
+  EXPECT_TRUE(cancelled);
+  EXPECT_TRUE(timeout.expired());
+  // Restart: cleared and armed again; stopping in time means no emit.
+  cancelled = false;
+  timeout.start_after(duration::from_secs(3));
+  EXPECT_FALSE(timeout.expired());
+  EXPECT_FALSE(timeout.signal().emitted());
+  timeout.stop();
+  EXPECT_EQ(ran(r.run()), 0U);
+  EXPECT_FALSE(cancelled);
+  (void)slot.disconnect();
+}
+
+TEST_F(IoReactorTest, TimeoutSignalFollowsALinkedSignal) {
+  reactor::cancel_signal outer(r);
+  reactor::timeout_signal timeout(r);
+  timeout.link(outer);
+  timeout.start_after(duration::from_secs(60));
+  outer.emit();
+  (void)r.poll();
+  (void)r.poll();
+  EXPECT_TRUE(timeout.signal().emitted());
+  EXPECT_FALSE(timeout.expired()); // stopped by the link, not by time
+  timeout.stop();
+  timeout.unlink();
+}
+
+// connect() is annotated as capturing the signal; the static analysis cannot see that disconnect() lets it go,
+// which is exactly what this test checks at run time.
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunknown-warning-option"
+#pragma clang diagnostic ignored "-Wlifetime-safety-use-after-scope"
+#endif
+TEST_F(IoReactorTest, ADisconnectedSlotMayOutliveItsSignal) {
+  reactor::cancel_slot slot;
+  slot.on_cancel([]() noexcept {});
+  {
+    reactor::cancel_signal sig(r);
+    slot.connect(sig);
+    EXPECT_FALSE(slot.disconnect());
+  } // the signal goes first; the slot must not touch it afterwards (ASan checks)
+  EXPECT_FALSE(slot.connected());
+  EXPECT_FALSE(slot.disconnect());
+}
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif

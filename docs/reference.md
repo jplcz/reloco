@@ -158,7 +158,7 @@ where, not a tutorial.
 | `poll_task.hpp` | `poll_task<T>`, `waker_slot` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
 | `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
-| `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
+| `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
 | `io/events.hpp` | `io::io_events`, `io::interest`, `io::trigger` | Readiness bits (readable, writable, priority, error, hangup) and level/edge/oneshot triggering |
 | `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll or select) and `io::reactor` on it |
 | `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp` | `io::epoll_platform`, `io::kqueue_platform`, `io::basic_poll_platform<N>`, `io::basic_select_platform<N>` | User-space reactor platforms; each needs only its own system header |
@@ -166,6 +166,7 @@ where, not a tutorial.
 | `io/manual_platform.hpp` | `io::manual_platform`, `io::manual_source` | Simulated-time platform with software wait objects, for testing reactor code |
 | `io/fd_ops.hpp` | `io::read_some_operation`, `read_operation`, `write_some_operation`, `write_operation`, `accept_operation`, `connect_operation`, `io::async_read_some`, ... | C++17 descriptor and socket operations with completion handlers, run by caller-owned operation objects; nothing allocated |
 | `io/async_fd.hpp` | `io::async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept`, `async_connect` | The same operations as C++20 awaitables |
+| `io/signals.hpp` | `io::signal_set<Reactor>`, `io::wait_signal` | POSIX signals delivered on the reactor through a handler (C++17) or `co_await` (C++20); changes a signal's action only for signals you add |
 | `io/coroutine.hpp` | `io::wait_ready`, `io::sleep_until`, `io::sleep_for`, `io::schedule`, `io::with_timeout`, `io::with_deadline`, `io::when_all`, `io::when_any`, `io::spawn` | C++20 awaitables that let a `task<T>` wait on a reactor, each with an optional `cancel_signal`, plus timeouts and combinators |
 | `hint.hpp` | `hint::spin_loop()` | Architecture spin-wait hint (`pause`/`yield`/...) for busy-wait loops, matching Rust's `std::hint::spin_loop()`; no OS dependency, usable in a freestanding/bare-kernel build |
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
@@ -4395,6 +4396,25 @@ a `void(result<T>) noexcept` handler: exactly once, always from the reactor, nev
 `op.cancel()`, `op.busy()`. In C++20 the same names take the reactor and are awaited. Both try the system call first,
 wait on a oneshot watch only if it would block, take an optional `cancel_signal`, and never discard data a
 cancelled operation had already moved. Socket writes use `MSG_NOSIGNAL` where available.
+
+## `io::signal_set<Reactor>`
+
+`include/reloco/io/signals.hpp`
+
+`add(signo)`, `remove(signo)`, `clear()`; `async_wait(handler[, cancel])` hands the next signal's number to a
+`void(result<int>) noexcept` handler on the reactor, `cancel()`, `busy()`; C++20 `co_await io::wait_signal(set[,
+cancel])`. A self-pipe design: the async-signal-safe handler counts the signal per set and wakes the set's
+`posix_wakeup`, so it works with every platform. Signals arriving between waits are kept. reloco installs a handler
+only for signals added here, restoring the previous action when the last set removes it, and never touches any
+other signal (not even `SIGPIPE`). Up to `RELOCO_IO_MAX_SIGNAL_SETS` sets; signals below 64.
+
+## `io::timeout_signal`
+
+`include/reloco/io/reactor.hpp` (`reactor::timeout_signal`)
+
+A `cancel_signal` with a timer: `start_after(d)`/`start_at(t)` emit it when the time is up, `stop()`, `expired()`,
+`signal()`, and `link(outer)` to follow another signal too. The C++17 way to put a timeout on any operation that
+takes a cancel signal.
 
 ## `backoff` / `retry_backoff`
 

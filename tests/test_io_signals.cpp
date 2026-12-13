@@ -1,0 +1,242 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/platform.hpp>
+#include <reloco/io/poll_platform.hpp>
+#include <reloco/io/signals.hpp>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#if RELOCO_IO_HAS_POSIX && defined(RELOCO_IO_PLATFORM)
+
+#include <signal.h>
+#include <unistd.h>
+
+namespace {
+
+using reloco::error;
+using reloco::result;
+
+namespace io = reloco::io;
+
+using reactor = io::basic_reactor<RELOCO_IO_PLATFORM>;
+
+template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
+
+// A previous action to check restore() against.
+std::atomic<int> previous_handler_runs{0};
+void previous_handler(int) noexcept { previous_handler_runs.fetch_add(1); }
+
+class IoSignalsTest : public ::testing::Test {
+protected:
+  void SetUp() override { ASSERT_TRUE(r.open()); }
+  reactor r;
+};
+
+} // namespace
+
+TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
+  io::signal_set<reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  std::optional<result<int>> got;
+  sigs.async_wait([&got](result<int> signo) noexcept { got.emplace(signo); });
+  (void)r.poll();
+  EXPECT_FALSE(got.has_value());
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  EXPECT_TRUE(r.run()); // the wait was the only work
+  ASSERT_TRUE(got.has_value());
+  ASSERT_TRUE(got->has_value());
+  EXPECT_EQ(got->value(), SIGUSR1);
+}
+
+TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
+  io::signal_set<reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  ASSERT_TRUE(sigs.add(SIGUSR2));
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  ASSERT_EQ(::raise(SIGUSR2), 0);
+  ASSERT_EQ(::raise(SIGUSR1), 0); // raise() delivers before it returns: three occurrences
+  std::vector<int> seen;
+  for (int i = 0; i < 3; ++i) {
+    bool inline_call = true;
+    sigs.async_wait([&seen, &inline_call](result<int> signo) noexcept {
+      EXPECT_FALSE(inline_call); // never inside async_wait, even with signals pending
+      seen.push_back(signo.value_or(-1));
+    });
+    inline_call = false;
+    EXPECT_TRUE(r.run());
+  }
+  ASSERT_EQ(seen.size(), 3U);
+  EXPECT_EQ(std::count(seen.begin(), seen.end(), SIGUSR1), 2);
+  EXPECT_EQ(std::count(seen.begin(), seen.end(), SIGUSR2), 1);
+}
+
+TEST_F(IoSignalsTest, EverySetGetsEveryOccurrence) {
+  io::signal_set<reactor> a(r);
+  io::signal_set<reactor> b(r);
+  ASSERT_TRUE(a.add(SIGUSR1));
+  ASSERT_TRUE(b.add(SIGUSR1));
+  int got_a = 0;
+  int got_b = 0;
+  a.async_wait([&got_a](result<int> s) noexcept { got_a = s.value_or(-1); });
+  b.async_wait([&got_b](result<int> s) noexcept { got_b = s.value_or(-1); });
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got_a, SIGUSR1);
+  EXPECT_EQ(got_b, SIGUSR1);
+}
+
+TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
+  struct ::sigaction sa{};
+  sa.sa_handler = &previous_handler;
+  (void)::sigemptyset(&sa.sa_mask);
+  struct ::sigaction saved{};
+  ASSERT_EQ(::sigaction(SIGUSR2, &sa, &saved), 0);
+  previous_handler_runs = 0;
+  {
+    io::signal_set<reactor> a(r);
+    io::signal_set<reactor> b(r);
+    ASSERT_TRUE(a.add(SIGUSR2));
+    ASSERT_TRUE(b.add(SIGUSR2));
+    ASSERT_TRUE(a.remove(SIGUSR2));
+    ASSERT_EQ(::raise(SIGUSR2), 0);
+    EXPECT_EQ(previous_handler_runs.load(), 0); // b still has it
+    EXPECT_EQ(error_of(a.remove(SIGUSR2)), error::not_found);
+  } // b's destructor removes the last one
+  ASSERT_EQ(::raise(SIGUSR2), 0);
+  EXPECT_EQ(previous_handler_runs.load(), 1);
+  ASSERT_EQ(::sigaction(SIGUSR2, &saved, nullptr), 0);
+}
+
+TEST_F(IoSignalsTest, RemovingASignalDropsItsPendingOccurrences) {
+  io::signal_set<reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  ASSERT_TRUE(sigs.add(SIGUSR2));
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  ASSERT_TRUE(sigs.remove(SIGUSR1));
+  ASSERT_EQ(::raise(SIGUSR2), 0);
+  int got = 0;
+  sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, SIGUSR2);
+}
+
+TEST_F(IoSignalsTest, BadSignalsAreRefused) {
+  io::signal_set<reactor> sigs(r);
+  EXPECT_EQ(error_of(sigs.add(SIGKILL)), error::invalid_argument);
+  EXPECT_EQ(error_of(sigs.add(SIGSTOP)), error::invalid_argument);
+  EXPECT_EQ(error_of(sigs.add(0)), error::invalid_argument);
+  EXPECT_EQ(error_of(sigs.add(64)), error::invalid_argument);
+  EXPECT_TRUE(sigs.add(SIGUSR1));
+  EXPECT_TRUE(sigs.add(SIGUSR1)); // twice: fine
+}
+
+TEST_F(IoSignalsTest, WaitingWithNoSignalsFailsFromTheReactor) {
+  io::signal_set<reactor> sigs(r);
+  error got = error{};
+  bool ran = false;
+  sigs.async_wait([&got, &ran](result<int> s) noexcept {
+    got = error_of(s);
+    ran = true;
+  });
+  EXPECT_FALSE(ran);
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::invalid_state);
+}
+
+TEST_F(IoSignalsTest, CancelEndsAPendingWait) {
+  io::signal_set<reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  error got = error{};
+  sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); });
+  (void)r.poll();
+  sigs.cancel();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  // A cancel_signal works too.
+  reactor::cancel_signal stop(r);
+  sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); }, stop);
+  stop.emit();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+}
+
+TEST_F(IoSignalsTest, StopTheReactorOnASignal) {
+  // The usual use: run until SIGTERM, with other work keeping run() busy.
+  io::signal_set<reactor> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGTERM));
+  reactor::work_guard keep_running(r);
+  sigs.async_wait([this](result<int> s) noexcept {
+    if (s) {
+      r.stop();
+    }
+  });
+  std::thread killer([] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    (void)::kill(::getpid(), SIGTERM); // to the process: any thread may take it
+  });
+  EXPECT_TRUE(r.run());
+  killer.join();
+  EXPECT_TRUE(r.stopped());
+}
+
+TEST_F(IoSignalsTest, WorksOnOtherPlatformsToo) {
+  io::basic_reactor<io::poll_platform> pr;
+  ASSERT_TRUE(pr.open());
+  io::signal_set<io::basic_reactor<io::poll_platform>> sigs(pr);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  int got = 0;
+  sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
+  ASSERT_EQ(::raise(SIGUSR1), 0);
+  EXPECT_TRUE(pr.run());
+  EXPECT_EQ(got, SIGUSR1);
+}
+
+TEST(IoSignalsThreads, SignalsFromAnotherThreadOnAPool) {
+  using mt = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
+  mt r;
+  ASSERT_TRUE(r.open());
+  io::signal_set<mt> sigs(r);
+  ASSERT_TRUE(sigs.add(SIGUSR1));
+  constexpr int rounds = 50;
+  std::atomic<int> got{0};
+  struct waiter {
+    io::signal_set<mt> &sigs;
+    std::atomic<int> &got;
+    void next() noexcept {
+      sigs.async_wait([this](result<int> s) noexcept {
+        if (s && got.fetch_add(1) + 1 < rounds) {
+          next();
+        }
+      });
+    }
+  } w{sigs, got};
+  w.next();
+  std::vector<std::thread> pool;
+  for (int i = 0; i < 3; ++i) {
+    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  // One signal at a time: the kernel merges a standard signal sent again while still pending.
+  for (int i = 0; i < rounds; ++i) {
+    const int before = got.load();
+    (void)::kill(::getpid(), SIGUSR1);
+    while (got.load() == before) {
+      std::this_thread::yield();
+    }
+  }
+  for (auto &t : pool) {
+    t.join(); // the last handler starts no wait: run() returns
+  }
+  EXPECT_EQ(got.load(), rounds);
+}
+
+#endif // RELOCO_IO_HAS_POSIX && RELOCO_IO_PLATFORM

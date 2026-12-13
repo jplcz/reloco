@@ -125,6 +125,7 @@ template <typename Reactor> class io_completion;
 template <typename Reactor> class io_strand;
 template <typename Reactor> class io_cancel_signal;
 template <typename Reactor> class io_cancel_slot;
+template <typename Reactor> class io_timeout_signal;
 
 namespace detail {
 
@@ -714,8 +715,8 @@ public:
 
   io_cancel_slot() noexcept : ready_node(ops) {}
   ~io_cancel_slot() {
-    if (signal_) {
-      signal_->reactor_->destroy_slot(*this);
+    if (reactor_) {
+      reactor_->destroy_slot(*this);
     }
   }
   io_cancel_slot(const io_cancel_slot &) = delete;
@@ -734,9 +735,9 @@ public:
   }
   /** @brief Disconnects, dropping a callback queued but not yet run. Does not wait for a callback running on
    * another thread. @return Whether a callback was still to come. */
-  bool disconnect() noexcept { return signal_ ? signal_->reactor_->disconnect_slot(*this) : false; }
+  bool disconnect() noexcept { return reactor_ ? reactor_->disconnect_slot(*this) : false; }
 
-  [[nodiscard]] bool connected() const noexcept { return signal_ ? signal_->reactor_->read_locked(connected_) : false; }
+  [[nodiscard]] bool connected() const noexcept { return reactor_ ? reactor_->read_locked(connected_) : false; }
 
 private:
   friend Reactor;
@@ -750,7 +751,8 @@ private:
   static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish};
 
   handler_type handler_{};
-  value_ptr<io_cancel_signal<Reactor>> signal_{}; // the last signal connected to (kept for the destructor)
+  value_ptr<Reactor> reactor_{};                  // set at the first connect; kept for the destructor
+  value_ptr<io_cancel_signal<Reactor>> signal_{}; // the signal connected to; used only while connected
   RELOCO_BEGIN_UNSAFE_CODE
   // NOLINTBEGIN(reloco-pointer-annotation)
   io_cancel_slot *slot_prev_{nullptr};
@@ -758,6 +760,81 @@ private:
   // NOLINTEND(reloco-pointer-annotation)
   RELOCO_END_UNSAFE_CODE
   bool connected_{false};
+};
+
+/**
+ * @brief A `cancel_signal` that emits itself when its timer expires: a timeout for any operation that takes a cancel
+ * signal (descriptor operations, signal waits, coroutine waits).
+ *
+ * @code
+ * reactor::timeout_signal timeout(r);
+ * timeout.start_after(reloco::duration::from_secs(5));
+ * io::async_read_some(rd, fd, buf, [&timeout](reloco::result<std::size_t> n) noexcept {
+ *   if (!n && timeout.expired()) { ... } // operation_canceled because time ran out
+ *   timeout.stop();
+ * }, timeout.signal());
+ * @endcode
+ *
+ * `link(outer)` also emits it when @p outer is emitted, so one signal covers "time is up" and "stop everything".
+ * Start, stop and link it from one thread at a time, and not while its timer may be firing on another thread: from
+ * the reactor (a handler), or before the reactor runs. The operations it is passed to must end before it is
+ * destroyed, like with any signal.
+ */
+template <typename Reactor> class io_timeout_signal {
+public:
+  explicit io_timeout_signal(Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), signal_(r) {
+    timer_.on_expiry([this]() noexcept {
+      expired_.store(true, std::memory_order_release);
+      (void)signal_.emit();
+    });
+    outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
+  }
+  io_timeout_signal(const io_timeout_signal &) = delete;
+  io_timeout_signal &operator=(const io_timeout_signal &) = delete;
+  io_timeout_signal(io_timeout_signal &&) = delete;
+  io_timeout_signal &operator=(io_timeout_signal &&) = delete;
+  ~io_timeout_signal() = default;
+
+  /** @brief Emits the signal at @p deadline. Restarting re-arms it: the signal and `expired()` are cleared. */
+  void start_at(reloco::instant deadline) noexcept {
+    reset();
+    timer_.start_at(*reactor_, deadline);
+  }
+  /** @brief Emits the signal after @p d. */
+  void start_after(duration d) noexcept {
+    reset();
+    timer_.start_after(*reactor_, d);
+  }
+  /** @brief Stops the timer. The signal stays as it is (emitted if time already ran out). */
+  void stop() noexcept { (void)timer_.cancel(); }
+
+  /** @brief Also emits the signal when @p outer is emitted (at once if it already was). */
+  void link(typename Reactor::cancel_signal &outer RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    outer_slot_.connect(outer);
+  }
+  /** @brief Undoes `link`. */
+  void unlink() noexcept { (void)outer_slot_.disconnect(); }
+
+  /** @brief The signal to pass to operations. */
+  [[nodiscard]] typename Reactor::cancel_signal &signal() & noexcept RELOCO_LIFETIMEBOUND { return signal_; }
+  typename Reactor::cancel_signal &signal() && = delete;
+
+  /** @brief Whether the time ran out (rather than the signal being emitted through `link`). */
+  [[nodiscard]] bool expired() const noexcept { return expired_.load(std::memory_order_acquire); }
+
+private:
+  void reset() noexcept {
+    (void)timer_.cancel();
+    expired_.store(false, std::memory_order_relaxed);
+    signal_.reset();
+  }
+
+  // Destroyed in reverse: the slot and the timer (which emit signal_) before signal_.
+  value_ptr<Reactor> reactor_;
+  std::atomic<bool> expired_{false};
+  typename Reactor::cancel_signal signal_;
+  typename Reactor::timer timer_{};
+  typename Reactor::cancel_slot outer_slot_{};
 };
 
 // ---- reactor ----------------------------------------------------------------------------------------------------
@@ -784,6 +861,7 @@ public:
   using strand = io_strand<basic_reactor>;
   using cancel_signal = io_cancel_signal<basic_reactor>;
   using cancel_slot = io_cancel_slot<basic_reactor>;
+  using timeout_signal = io_timeout_signal<basic_reactor>;
 
   basic_reactor() noexcept = default;
   ~basic_reactor() {
@@ -1326,7 +1404,8 @@ private:
   void connect_slot(cancel_slot &s, cancel_signal &sig) noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
     guard g(lock_);
-    RELOCO_ASSERT(!s.signal_ || s.signal_->reactor_.get() == this, "io: slot of another reactor");
+    RELOCO_ASSERT(!s.reactor_ || s.reactor_.get() == this, "io: slot of another reactor");
+    s.reactor_ = this;
     (void)disconnect_slot_locked(s);
     s.signal_ = &sig;
     s.slot_prev_ = nullptr;

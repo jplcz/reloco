@@ -89,6 +89,7 @@
 #include <reloco/io/posix.hpp>
 #include <reloco/io/reactor.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/signals.hpp>
 #include <reloco/iterator.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/latch.hpp>

@@ -424,3 +424,26 @@ TEST(IoFdOpsThreads, ManyStreamsAndACancelLoseNoData) {
 #endif // RELOCO_IO_PLATFORM
 
 #endif // RELOCO_IO_HAS_POSIX
+
+#if RELOCO_IO_HAS_POSIX
+TYPED_TEST(IoFdOpsTest, TimeoutSignalEndsAReadThatNeverCompletes) {
+  using reactor = typename TestFixture::reactor;
+  io::read_some_operation<reactor> rd(this->r);
+  typename reactor::timeout_signal timeout(this->r);
+  std::string buf(16, '\0');
+  error got = error{};
+  bool timed_out = false;
+  timeout.start_after(reloco::duration::from_millis(20));
+  io::async_read_some(
+      rd, this->sp.a(), bytes_of(buf),
+      [&got, &timed_out, &timeout](result<std::size_t> n) noexcept {
+        got = error_of(n);
+        timed_out = timeout.expired();
+        timeout.stop();
+      },
+      timeout.signal());
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  EXPECT_TRUE(timed_out);
+}
+#endif
