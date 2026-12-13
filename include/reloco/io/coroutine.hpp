@@ -275,7 +275,7 @@ struct detached {
     void return_void() noexcept {}
     [[noreturn]] void unhandled_exception() noexcept { RELOCO_TRAP(); }
   };
-  bool started;
+  bool started{false};
 };
 
 struct ignore_result {

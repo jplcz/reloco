@@ -91,7 +91,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     FD_ZERO(&b.except_set);
     FD_SET(b.wakeup.fd(), &b.read_set);
     for (std::size_t i = 0; i < n; ++i) {
-      const auto &e = b.table[i];
+      const auto &e = b.table.entry_at(i);
       if (!e.enabled) {
         continue;
       }
@@ -135,7 +135,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
       b.wakeup.drain();
     }
     for (std::size_t i = 0; i < n; ++i) {
-      const auto &e = b.table[i];
+      const auto &e = b.table.entry_at(i);
       if (!e.enabled) {
         continue;
       }

@@ -58,7 +58,7 @@ struct manual_platform {
   };
 
   /** @brief A watch's hook into a source: the wait-queue entry. */
-  struct watch_data {
+  struct RELOCO_POINTER watch_data {
     RELOCO_BEGIN_UNSAFE_CODE
     // NOLINTNEXTLINE(reloco-pointer-annotation)
     watch_data *next{nullptr};
@@ -117,9 +117,7 @@ public:
     wake(events);
   }
   /** @brief Removes @p events from the source's state (no wakeup: readiness went away). */
-  void clear(io_events events) noexcept {
-    state_ = io_events(static_cast<io_events::bits_type>(state_.bits() & ~events.bits()));
-  }
+  void clear(io_events events) noexcept { state_ = state_.without(events); }
   /** @brief Wakes the hooked watches with @p events without changing the state (an edge, a one-off event). */
   void pulse(io_events events) noexcept { wake(events); }
 
@@ -197,10 +195,10 @@ result<void> manual_platform::modify(backend_type &, Watch &w, interest what, tr
 
 template <typename Watch> void manual_platform::detach(backend_type &, Watch &w) noexcept {
   watch_data &d = w.platform_data();
-  if (d.source) {
-    d.source->unhook(d);
+  const value_ptr<manual_source> source = std::exchange(d.source, nullptr);
+  if (source) {
+    source->unhook(d);
   }
-  d.source = nullptr;
   d.watch = nullptr;
 }
 

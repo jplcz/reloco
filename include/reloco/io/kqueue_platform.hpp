@@ -70,19 +70,29 @@ template <typename U> [[nodiscard]] inline watch_base *from_udata(U u) noexcept 
 }
 RELOCO_END_UNSAFE_CODE
 
+RELOCO_BEGIN_UNSAFE_CODE
 /** @brief `EV_SET`, with each value cast to its field's type (they differ: NetBSD widens filter and flags). */
 [[nodiscard]] inline struct ::kevent make_event(std::uintptr_t ident, int filter, unsigned flags, unsigned fflags,
                                                 watch_base *watch) noexcept {
   struct ::kevent ev{};
+  // The EVFILT_*, EV_* and NOTE_* constants are defined for these fields, so each fits its own field.
+  // NOLINTBEGIN(reloco-narrowing-flow)
   ev.ident = static_cast<decltype(ev.ident)>(ident);
   ev.filter = static_cast<decltype(ev.filter)>(filter);
   ev.flags = static_cast<decltype(ev.flags)>(flags);
   ev.fflags = static_cast<decltype(ev.fflags)>(fflags);
+  // NOLINTEND(reloco-narrowing-flow)
   ev.udata = to_udata<decltype(ev.udata)>(watch);
   return ev;
 }
+RELOCO_END_UNSAFE_CODE
 
-[[nodiscard]] inline std::uintptr_t fd_ident(int fd) noexcept { return static_cast<std::uintptr_t>(fd); }
+/** @brief A file descriptor as a kevent ident. Watches only take open descriptors, which are never negative. */
+[[nodiscard]] inline std::uintptr_t fd_ident(int fd) noexcept {
+  RELOCO_DEBUG_ASSERT(fd >= 0, "io: negative file descriptor");
+  // NOLINTNEXTLINE(reloco-narrowing-flow): fd >= 0 (asserted above).
+  return static_cast<std::uintptr_t>(fd);
+}
 
 } // namespace detail::kq
 
@@ -205,8 +215,8 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
     }
     for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
       const struct ::kevent &ev = b.events[i];
-      watch_base *watch = detail::kq::from_udata(ev.udata);
-      if (watch == nullptr) {
+      const value_ptr<watch_base> watch = detail::kq::from_udata(ev.udata);
+      if (!watch) {
 #if defined(EVFILT_USER)
         // EV_CLEAR consumed the trigger when kevent returned it; clear the flag after (see posix_wakeup::drain).
         (void)b.pending.exchange(false, std::memory_order_acq_rel);
@@ -215,9 +225,7 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
 #endif
         continue;
       }
-      RELOCO_BEGIN_UNSAFE_CODE
       watch->deliver(from_kevent(ev));
-      RELOCO_END_UNSAFE_CODE
     }
     return {};
   }
@@ -237,7 +245,7 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
 
 private:
   static int apply(backend_type &b, const struct ::kevent &change) noexcept {
-    int rc;
+    int rc = 0;
     RELOCO_BEGIN_UNSAFE_CODE
     do {
       rc = ::kevent(b.kq, &change, 1, nullptr, 0, nullptr);
@@ -272,8 +280,7 @@ private:
     if (apply(b, ev) != 0 && (want || errno != ENOENT)) {
       return reloco::unexpected(detail::posix::last_error());
     }
-    d.registered =
-        want ? (d.registered | bit) : io_events(static_cast<io_events::bits_type>(d.registered.bits() & ~bit.bits()));
+    d.registered = want ? (d.registered | bit) : d.registered.without(bit);
     return {};
   }
 

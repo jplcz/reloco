@@ -77,7 +77,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
     const std::size_t n = b.table.size();
     b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0};
     for (std::size_t i = 0; i < n; ++i) {
-      const auto &e = b.table[i];
+      const auto &e = b.table.entry_at(i);
       // A disabled oneshot stays in the set with no events: poll ignores it (but still reports POLLNVAL).
       b.fds[i + 1] = pollfd{e.enabled ? e.fd : -1, e.enabled ? to_poll(e.wanted) : short{0}, 0};
     }
@@ -117,6 +117,7 @@ private:
     if (what.any_of(io_events::priority())) {
       e |= POLLPRI;
     }
+    // NOLINTNEXTLINE(reloco-narrowing-flow): POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
     return static_cast<short>(e);
   }
 

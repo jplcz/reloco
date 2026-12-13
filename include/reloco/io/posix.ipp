@@ -32,7 +32,11 @@ RELOCO_API int timeout_ms(reloco::instant now, const optional<reloco::instant> &
   }
   const std::uint64_t nanos = left->as_nanos();
   const std::uint64_t ms = nanos / 1'000'000U + (nanos % 1'000'000U != 0 ? 1U : 0U);
-  return ms > static_cast<std::uint64_t>(INT_MAX) ? INT_MAX : static_cast<int>(ms);
+  if (ms > static_cast<std::uint64_t>(INT_MAX)) {
+    return INT_MAX;
+  }
+  // NOLINTNEXTLINE(reloco-narrowing-flow): ms <= INT_MAX was checked just above.
+  return static_cast<int>(ms);
 }
 
 namespace {
@@ -72,7 +76,7 @@ RELOCO_API posix_sync::condition::condition() noexcept {
 #if defined(__APPLE__)
   const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
 #else
-  pthread_condattr_t attr;
+  pthread_condattr_t attr{};
   (void)::pthread_condattr_init(&attr);
   (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
   const int rc = ::pthread_cond_init(&c_, &attr);
@@ -101,10 +105,14 @@ RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::ins
 #else
   timespec at{};
   (void)::clock_gettime(CLOCK_MONOTONIC, &at);
+  // The monotonic clock is never negative and tv_nsec is below a second, so these conversions keep their values;
+  // a deadline centuries ahead could wrap tv_sec, which only shortens the wait (callers loop on spurious wakeups).
+  // NOLINTBEGIN(reloco-narrowing-flow)
   const std::uint64_t total = static_cast<std::uint64_t>(at.tv_nsec) + nanos % 1'000'000'000U;
   at.tv_sec = static_cast<decltype(at.tv_sec)>(static_cast<std::uint64_t>(at.tv_sec) + nanos / 1'000'000'000U +
                                                total / 1'000'000'000U);
   at.tv_nsec = static_cast<decltype(at.tv_nsec)>(total % 1'000'000'000U);
+  // NOLINTEND(reloco-narrowing-flow)
   (void)::pthread_cond_timedwait(&c_, &m.m_, &at);
 #endif
 }
@@ -162,7 +170,7 @@ RELOCO_API void posix_wakeup::signal() noexcept {
   }
   const int saved = errno; // signal handlers must not change errno
   const std::uint64_t one = 1;
-  ssize_t n;
+  ssize_t n = 0;
   RELOCO_BEGIN_UNSAFE_CODE
   do {
     // 8 bytes for an eventfd; a pipe takes them too.

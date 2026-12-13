@@ -10,6 +10,7 @@
  */
 
 #include "../detail/compat.hpp"
+#include "../lifetime.hpp"
 
 #include <cstdint>
 
@@ -19,9 +20,9 @@ namespace reloco::io {
  * @brief A set of readiness conditions. Used both for what a watch asks for and for what it is told:
  * `readable`, `writable` and `priority` can be asked for; `error` and `hangup` are always reported.
  */
-class io_events {
+class RELOCO_COPYABLE io_events {
 public:
-  using bits_type = std::uint8_t;
+  using bits_type = std::uint32_t;
 
   static constexpr bits_type readable_bit = 1U << 0U;
   static constexpr bits_type writable_bit = 1U << 1U;
@@ -31,7 +32,7 @@ public:
   static constexpr bits_type all_bits = 0x1FU;
 
   constexpr io_events() noexcept = default;
-  constexpr explicit io_events(bits_type bits) noexcept : bits_(static_cast<bits_type>(bits & all_bits)) {}
+  constexpr explicit io_events(bits_type bits) noexcept : bits_(bits & all_bits) {}
 
   [[nodiscard]] static constexpr io_events none() noexcept { return io_events(); }
   [[nodiscard]] static constexpr io_events readable() noexcept { return io_events(readable_bit); }
@@ -51,15 +52,17 @@ public:
   [[nodiscard]] constexpr bool any_of(io_events other) const noexcept { return (bits_ & other.bits_) != 0; }
 
   [[nodiscard]] friend constexpr io_events operator|(io_events a, io_events b) noexcept {
-    return io_events(static_cast<bits_type>(a.bits_ | b.bits_));
+    return io_events(a.bits_ | b.bits_);
   }
   [[nodiscard]] friend constexpr io_events operator&(io_events a, io_events b) noexcept {
-    return io_events(static_cast<bits_type>(a.bits_ & b.bits_));
+    return io_events(a.bits_ & b.bits_);
   }
-  constexpr io_events &operator|=(io_events other) noexcept {
-    bits_ = static_cast<bits_type>(bits_ | other.bits_);
+  constexpr io_events &operator|=(io_events other) & noexcept {
+    bits_ |= other.bits_;
     return *this;
   }
+  /** @brief These events with every one of @p other cleared. */
+  [[nodiscard]] constexpr io_events without(io_events other) const noexcept { return io_events(bits_ & ~other.bits_); }
   [[nodiscard]] friend constexpr bool operator==(io_events a, io_events b) noexcept { return a.bits_ == b.bits_; }
   [[nodiscard]] friend constexpr bool operator!=(io_events a, io_events b) noexcept { return a.bits_ != b.bits_; }
 

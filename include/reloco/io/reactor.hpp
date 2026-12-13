@@ -141,7 +141,7 @@ struct null_sync {
     void notify_one() noexcept {}
     void notify_all() noexcept {}
   };
-  struct thread_id {
+  struct RELOCO_COPYABLE thread_id {
     [[nodiscard]] friend constexpr bool operator==(thread_id, thread_id) noexcept { return true; }
     [[nodiscard]] friend constexpr bool operator!=(thread_id, thread_id) noexcept { return false; }
   };
@@ -234,7 +234,7 @@ protected:
     void (*finish)(ready_node &) noexcept;                         // after the callback, if not destroyed
   };
 
-  constexpr explicit ready_node(const node_ops &ops) noexcept : ops_(&ops) {}
+  constexpr explicit ready_node(const node_ops &ops RELOCO_LIFETIMEBOUND) noexcept : ops_(&ops) {}
   ~ready_node() = default;
 
   /** @brief Its callback is running (on some thread). Under the reactor's lock. */
@@ -327,27 +327,28 @@ RELOCO_END_UNSAFE_CODE
  * @brief The part of a watch that platform glue sees: `notify` (from a wake callback, any context) and `deliver`
  * (from inside the platform's `wait`). Not a template.
  */
-class watch_base : public detail::ready_node {
+class RELOCO_POINTER watch_base : public detail::ready_node {
 public:
   /** @brief The source has @p events. Lock-free and safe from any context: another thread, a wake callback
    * running with a spinlock held, an interrupt handler. Wakes the reactor. */
   void notify(io_events events) noexcept {
     // Read the core first: once mark_ready() publishes this watch, another thread may run it and destroy it.
-    detail::reactor_core *core = core_.get();
-    if (core != nullptr && core->mark_ready(*this, events.bits())) {
+    const value_ptr<detail::reactor_core> core = core_;
+    if (core && core->mark_ready(*this, events.bits())) {
       core->interrupt();
     }
   }
 
   /** @brief `notify` for a platform's `wait`, which the reactor leaves by itself: no wakeup needed. */
   void deliver(io_events events) noexcept {
-    if (core_) {
-      (void)core_->mark_ready(*this, events.bits());
+    const value_ptr<detail::reactor_core> core = core_;
+    if (core) {
+      (void)core->mark_ready(*this, events.bits());
     }
   }
 
 protected:
-  constexpr explicit watch_base(const node_ops &ops) noexcept : ready_node(ops) {}
+  constexpr explicit watch_base(const node_ops &ops RELOCO_LIFETIMEBOUND) noexcept : ready_node(ops) {}
   ~watch_base() = default;
 
   // Set when first armed and kept: notify() may race with nothing but its own source, which detach() quiesces.
@@ -395,6 +396,8 @@ public:
       reactor_->destroy_watch(*this);
     }
   }
+  io_watch(const io_watch &) = delete;
+  io_watch &operator=(const io_watch &) = delete;
   io_watch(io_watch &&) = delete;
   io_watch &operator=(io_watch &&) = delete;
 
@@ -443,7 +446,7 @@ public:
   [[nodiscard]] bool armed() const noexcept { return reactor_ ? reactor_->read_locked(armed_) : false; }
 
   /** @brief The platform's per-watch state (a kernel wait-queue entry, a knote...). For platform glue. */
-  [[nodiscard]] typename platform_type::watch_data &platform_data() noexcept RELOCO_LIFETIMEBOUND { return data_; }
+  [[nodiscard]] typename platform_type::watch_data &platform_data() & noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 private:
   friend Reactor;
@@ -453,8 +456,7 @@ private:
     if (!self.attached_ || !self.armed_) {
       return false; // cancelled, or a oneshot that fired: readiness waits for rearm
     }
-    const io_events events =
-        io_events::filter(io_events(static_cast<io_events::bits_type>(pending & events_mask)), self.interest_);
+    const io_events events = io_events::filter(io_events(pending & events_mask), self.interest_);
     if (events.empty()) {
       return false;
     }
@@ -506,6 +508,8 @@ public:
     strand_ = &s;
   }
   ~io_completion() { reactor_->destroy_completion(*this); }
+  io_completion(const io_completion &) = delete;
+  io_completion &operator=(const io_completion &) = delete;
   io_completion(io_completion &&) = delete;
   io_completion &operator=(io_completion &&) = delete;
 
@@ -880,7 +884,7 @@ public:
   [[nodiscard]] std::size_t outstanding_work() const noexcept { return core_.outstanding(); }
 
   /** @brief The platform's backend state. For platform glue. */
-  [[nodiscard]] typename Platform::backend_type &backend() noexcept RELOCO_LIFETIMEBOUND { return backend_; }
+  [[nodiscard]] typename Platform::backend_type &backend() & noexcept RELOCO_LIFETIMEBOUND { return backend_; }
 
 private:
   friend watch;
@@ -899,14 +903,15 @@ private:
   static constexpr bool sync_detach_with_wait = multi && detail::delivers_in_wait<Platform>::value;
   static constexpr bool serialize_control = multi && !detail::concurrent_control<Platform>::value;
 
+  RELOCO_BEGIN_UNSAFE_CODE
+  // The C-style hook reactor_core calls: the context is this reactor.
   static void interrupt_thunk(void *ctx) noexcept {
-    RELOCO_BEGIN_UNSAFE_CODE
     auto *self = static_cast<basic_reactor *>(ctx);
-    RELOCO_END_UNSAFE_CODE
     if (self->open_) {
       Platform::interrupt(self->backend_);
     }
   }
+  RELOCO_END_UNSAFE_CODE
 
   template <typename T> [[nodiscard]] T read_locked(const T &field) const noexcept {
     guard g(lock_);
@@ -1401,11 +1406,11 @@ private:
 
   [[nodiscard]] optional<reloco::instant> next_deadline(const optional<reloco::instant> &limit) const noexcept {
     if (timers_.empty()) {
-      return limit;
+      return optional<reloco::instant>(limit);
     }
     const reloco::instant first = timers_.begin()->deadline_;
     if (limit.has_value() && *limit < first) {
-      return limit;
+      return optional<reloco::instant>(limit);
     }
     return optional<reloco::instant>(first);
   }

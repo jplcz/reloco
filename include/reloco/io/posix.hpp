@@ -52,7 +52,7 @@ struct posix_sync {
 
   private:
     friend class condition;
-    pthread_mutex_t m_;
+    pthread_mutex_t m_{};
   };
 
   class condition {
@@ -68,10 +68,10 @@ struct posix_sync {
     RELOCO_API void notify_all() noexcept;
 
   private:
-    pthread_cond_t c_;
+    pthread_cond_t c_{};
   };
 
-  class thread_id {
+  class RELOCO_COPYABLE thread_id {
   public:
     constexpr thread_id() noexcept = default;
     explicit thread_id(pthread_t t) noexcept : t_(t), valid_(true) {}

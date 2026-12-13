@@ -30,7 +30,7 @@ template <std::size_t Capacity> class fd_table {
 public:
   static_assert(Capacity > 0, "io: a watch table needs room for one watch");
 
-  struct entry {
+  struct RELOCO_POINTER entry {
     int fd{-1};
     interest wanted{};
     bool enabled{false};
@@ -96,10 +96,15 @@ public:
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return count_; }
-  [[nodiscard]] const entry &operator[](std::size_t i) const noexcept RELOCO_LIFETIMEBOUND { return entries_[i]; }
+  /** @brief The @p i th watch, `i < size()`. */
+  [[nodiscard]] const entry &entry_at(std::size_t i) const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(i < count_, "io: watch table index out of range");
+    return entries_[i];
+  }
+  const entry &entry_at(std::size_t) const && = delete;
 
 private:
-  [[nodiscard]] entry &at(const fd_slot &slot) noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] entry &at(const fd_slot &slot) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(slot.index < count_, "io: watch is not in the table");
     return entries_[slot.index];
   }
