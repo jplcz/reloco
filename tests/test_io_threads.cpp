@@ -1,0 +1,407 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/epoll_platform.hpp>
+#include <reloco/io/kqueue_platform.hpp>
+#include <reloco/io/poll_platform.hpp>
+#include <reloco/io/select_platform.hpp>
+
+#if RELOCO_IO_HAS_POSIX
+
+#include <atomic>
+#include <chrono>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace {
+
+using reloco::duration;
+using reloco::io::io_events;
+using reloco::io::multi_threaded;
+using reloco::io::trigger;
+
+constexpr int thread_count = 4;
+
+/** Flags overlapping callbacks: enter() returns false if someone else is inside. */
+struct overlap_detector {
+  std::atomic<int> inside{0};
+  std::atomic<int> overlaps{0};
+  void enter() {
+    if (inside.fetch_add(1) != 0) {
+      overlaps.fetch_add(1);
+    }
+  }
+  void leave() { inside.fetch_sub(1); }
+};
+
+struct test_pipe {
+  int rd{-1};
+  int wr{-1};
+  test_pipe() {
+    int fds[2] = {-1, -1}; // NOLINT
+    RELOCO_BEGIN_UNSAFE_CODE
+    EXPECT_EQ(::pipe(fds), 0);
+    rd = fds[0];
+    wr = fds[1];
+    RELOCO_END_UNSAFE_CODE(void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
+    (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
+  }
+  ~test_pipe() {
+    ::close(rd);
+    ::close(wr);
+  }
+  test_pipe(const test_pipe &) = delete;
+  test_pipe &operator=(const test_pipe &) = delete;
+  void put() const {
+    const char c = 'x';
+    EXPECT_EQ(::write(wr, &c, 1), 1);
+  }
+};
+
+template <typename Platform> class IoThreadsTest : public ::testing::Test {
+protected:
+  using reactor = reloco::io::basic_reactor<Platform, multi_threaded>;
+
+  void SetUp() override { ASSERT_TRUE(r.open()); }
+  void TearDown() override { stop_threads(); }
+
+  /** Starts `thread_count` threads in run(), kept alive by a work guard until stop_threads(). */
+  void start_threads() {
+    guard.emplace(r);
+    for (int i = 0; i < thread_count; ++i) {
+      threads.emplace_back([this] {
+        auto n = r.run();
+        EXPECT_TRUE(n.has_value());
+      });
+    }
+  }
+  void stop_threads() {
+    if (threads.empty()) {
+      return;
+    }
+    r.stop();
+    for (auto &t : threads) {
+      t.join();
+    }
+    threads.clear();
+    guard.reset();
+    r.restart();
+  }
+
+  /** Waits up to 10 s for `pred`. */
+  template <typename Pred> static bool eventually(Pred pred) {
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!pred()) {
+      if (std::chrono::steady_clock::now() > until) {
+        return false;
+      }
+      std::this_thread::sleep_for(std::chrono::microseconds(200));
+    }
+    return true;
+  }
+
+  reactor r;
+  std::optional<typename reactor::work_guard> guard;
+  std::vector<std::thread> threads;
+};
+
+using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_EPOLL
+    reloco::io::epoll_platform,
+#endif
+#if RELOCO_IO_HAS_KQUEUE
+    reloco::io::kqueue_platform,
+#endif
+#if RELOCO_IO_HAS_SELECT
+    reloco::io::select_platform,
+#endif
+    reloco::io::poll_platform>;
+
+class platform_names {
+public:
+  template <typename T> static std::string GetName(int) {
+#if RELOCO_IO_HAS_EPOLL
+    if (std::is_same_v<T, reloco::io::epoll_platform>) {
+      return "epoll";
+    }
+#endif
+#if RELOCO_IO_HAS_KQUEUE
+    if (std::is_same_v<T, reloco::io::kqueue_platform>) {
+      return "kqueue";
+    }
+#endif
+#if RELOCO_IO_HAS_SELECT
+    if (std::is_same_v<T, reloco::io::select_platform>) {
+      return "select";
+    }
+#endif
+    return "poll";
+  }
+};
+
+} // namespace
+
+TYPED_TEST_SUITE(IoThreadsTest, platforms, platform_names);
+
+TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  constexpr int completions = 16;
+  constexpr int rounds = 500;
+  std::atomic<int> runs{0};
+  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  for (int i = 0; i < completions; ++i) {
+    cs.push_back(std::make_unique<typename reactor::completion>(this->r));
+    cs.back()->on_run([&runs]() noexcept { runs.fetch_add(1); });
+  }
+  std::atomic<int> posted{0};
+  std::vector<std::thread> posters;
+  for (int p = 0; p < 4; ++p) {
+    posters.emplace_back([&cs, &posted, p] {
+      for (int k = 0; k < rounds; ++k) {
+        for (int i = p; i < completions; i += 4) {
+          if (cs[static_cast<std::size_t>(i)]->post()) {
+            posted.fetch_add(1);
+          }
+        }
+      }
+    });
+  }
+  for (auto &t : posters) {
+    t.join();
+  }
+  // Coalescing: each successful post runs exactly once.
+  EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
+  EXPECT_EQ(runs.load(), posted.load());
+  this->stop_threads();
+}
+
+TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  overlap_detector d;
+  std::atomic<int> runs{0};
+  typename reactor::completion c(this->r);
+  c.on_run([&d, &runs]() noexcept {
+    d.enter();
+    std::this_thread::yield();
+    d.leave();
+    runs.fetch_add(1);
+  });
+  std::vector<std::thread> posters;
+  for (int p = 0; p < 4; ++p) {
+    posters.emplace_back([&c] {
+      for (int k = 0; k < 2000; ++k) {
+        (void)c.post(); // also while it runs: queued again behind itself
+      }
+    });
+  }
+  for (auto &t : posters) {
+    t.join();
+  }
+  // A level-triggered watch on a readable pipe is reported over and over, by whichever thread is free.
+  test_pipe p;
+  p.put();
+  overlap_detector wd;
+  std::atomic<int> watch_runs{0};
+  typename reactor::watch w;
+  w.on_ready([&wd, &watch_runs](io_events) noexcept {
+    wd.enter();
+    std::this_thread::yield();
+    wd.leave();
+    watch_runs.fetch_add(1);
+  });
+  ASSERT_TRUE(w.arm(this->r, p.rd, io_events::readable()));
+  EXPECT_TRUE(this->eventually([&watch_runs] { return watch_runs.load() > 200; }));
+  (void)w.cancel();
+  this->stop_threads();
+  EXPECT_GT(runs.load(), 0);
+  EXPECT_EQ(d.overlaps.load(), 0);
+  EXPECT_EQ(wd.overlaps.load(), 0);
+}
+
+TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  typename reactor::strand s(this->r);
+  overlap_detector d;
+  std::atomic<int> runs{0};
+  constexpr int n = 8;
+  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  for (int i = 0; i < n; ++i) {
+    cs.push_back(std::make_unique<typename reactor::completion>(this->r, s));
+    cs.back()->on_run([&d, &runs]() noexcept {
+      d.enter();
+      std::this_thread::yield();
+      d.leave();
+      runs.fetch_add(1);
+    });
+  }
+  // A timer on the strand too.
+  typename reactor::timer t;
+  t.set_strand(s);
+  std::atomic<int> ticks{0};
+  t.on_expiry([&d, &ticks]() noexcept {
+    d.enter();
+    d.leave();
+    ticks.fetch_add(1);
+  });
+  t.start_periodic(this->r, duration::from_micros(200));
+  std::atomic<int> posted{0};
+  std::vector<std::thread> posters;
+  for (int p = 0; p < 4; ++p) {
+    posters.emplace_back([&cs, &posted] {
+      for (int k = 0; k < 1000; ++k) {
+        for (auto &c : cs) {
+          if (c->post()) {
+            posted.fetch_add(1);
+          }
+        }
+      }
+    });
+  }
+  for (auto &th : posters) {
+    th.join();
+  }
+  EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
+  (void)t.cancel();
+  this->stop_threads();
+  EXPECT_GE(runs.load(), n);
+  EXPECT_EQ(runs.load(), posted.load());
+  EXPECT_EQ(d.overlaps.load(), 0);
+}
+
+TYPED_TEST(IoThreadsTest, DestroyWaitsForACallbackRunningElsewhere) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  std::atomic<bool> started{false};
+  std::atomic<bool> finished{false};
+  auto c = std::make_unique<typename reactor::completion>(this->r);
+  c->on_run([&started, &finished]() noexcept {
+    started.store(true);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    finished.store(true);
+  });
+  c->post();
+  ASSERT_TRUE(this->eventually([&started] { return started.load(); }));
+  c.reset(); // blocks until the callback returned
+  EXPECT_TRUE(finished.load());
+  this->stop_threads();
+}
+
+TYPED_TEST(IoThreadsTest, CallbacksMayDestroyTheirOwnObject) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  constexpr int n = 200;
+  std::atomic<int> destroyed{0};
+  std::vector<typename reactor::completion *> cs;
+  for (int i = 0; i < n; ++i) {
+    auto *c = new typename reactor::completion(this->r); // NOLINT: deleted by its own callback
+    c->on_run([c, &destroyed]() noexcept {
+      auto &count = destroyed; // the captures live in *c: copy what is needed before deleting it
+      delete c;                // NOLINT
+      count.fetch_add(1);
+    });
+    cs.push_back(c);
+  }
+  for (auto *c : cs) {
+    c->post();
+  }
+  EXPECT_TRUE(this->eventually([&destroyed] { return destroyed.load() == n; }));
+  this->stop_threads();
+}
+
+TYPED_TEST(IoThreadsTest, CancelAndDestroyWatchesWhileThreadsWait) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  test_pipe p;
+  p.put(); // always readable: every armed watch is reported in every wait
+  std::atomic<int> runs{0};
+  for (int i = 0; i < 300; ++i) {
+    auto w = std::make_unique<typename reactor::watch>();
+    w->on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
+    // A fresh watch every time: epoll and kqueue take one watch per descriptor, and the previous one is gone.
+    ASSERT_TRUE(w->arm(this->r, p.rd, io_events::readable()));
+    if (i % 3 == 0) {
+      std::this_thread::yield();
+    }
+    w.reset(); // cancel + wait for a running callback; a wait in progress must not deliver to it afterwards
+  }
+  this->stop_threads();
+  SUCCEED() << runs.load() << " callbacks";
+}
+
+TYPED_TEST(IoThreadsTest, WatchArmedFromAnotherThreadIsSeen) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads(); // the threads are already asleep in the platform's wait
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  test_pipe p;
+  std::atomic<int> runs{0};
+  typename reactor::watch w;
+  w.on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
+  ASSERT_TRUE(w.arm(this->r, p.rd, io_events::readable(), trigger::oneshot));
+  p.put();
+  EXPECT_TRUE(this->eventually([&runs] { return runs.load() == 1; }));
+  (void)w.cancel();
+  this->stop_threads();
+}
+
+TYPED_TEST(IoThreadsTest, TimerStartedFromAnotherThreadWakesTheWaiter) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  std::atomic<bool> fired{false};
+  typename reactor::timer t;
+  t.on_expiry([&fired]() noexcept { fired.store(true); });
+  const auto start = std::chrono::steady_clock::now();
+  t.start_after(this->r, duration::from_millis(20));
+  EXPECT_TRUE(this->eventually([&fired] { return fired.load(); }));
+  EXPECT_LT(std::chrono::steady_clock::now() - start, std::chrono::seconds(2));
+  this->stop_threads();
+}
+
+TYPED_TEST(IoThreadsTest, AllThreadsReturnWhenOutOfWork) {
+  using reactor = typename TestFixture::reactor;
+  std::atomic<int> runs{0};
+  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  for (int i = 0; i < 32; ++i) {
+    cs.push_back(std::make_unique<typename reactor::completion>(this->r));
+    cs.back()->on_run([&runs]() noexcept {
+      std::this_thread::sleep_for(std::chrono::microseconds(100));
+      runs.fetch_add(1);
+    });
+    cs.back()->post();
+  }
+  std::vector<std::thread> ts;
+  std::atomic<std::size_t> total{0};
+  for (int i = 0; i < thread_count; ++i) {
+    ts.emplace_back([this, &total] {
+      auto n = this->r.run(); // no guard: returns once everything ran
+      ASSERT_TRUE(n.has_value());
+      total.fetch_add(*n);
+    });
+  }
+  for (auto &t : ts) {
+    t.join();
+  }
+  EXPECT_EQ(runs.load(), 32);
+  EXPECT_EQ(total.load(), 32U);
+}
+
+TYPED_TEST(IoThreadsTest, StopWakesEveryThread) {
+  this->start_threads();
+  std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  this->stop_threads(); // joins: hangs if a thread missed the stop
+  SUCCEED();
+}
+
+#endif // RELOCO_IO_HAS_POSIX

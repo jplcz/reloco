@@ -39,6 +39,12 @@ namespace reloco::io {
 
 template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_platform {
   using source_type = int;
+  /** @brief Locks for `basic_reactor<..., multi_threaded>`. */
+  using sync = posix_sync;
+  /** @brief `wait` delivers readiness itself (so `cancel` lets a wait in progress finish first). */
+  static constexpr bool delivers_in_wait = true;
+  /** @brief The kernel lets descriptors be added and removed while another thread waits. */
+  static constexpr bool concurrent_control = false;
 
   struct backend_type {
     posix_wakeup wakeup{};

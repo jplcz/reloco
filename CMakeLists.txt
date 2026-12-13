@@ -589,6 +589,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_no_sanitize.cpp
         tests/test_io_reactor.cpp
         tests/test_io_platforms.cpp
+        tests/test_io_threads.cpp
         tests/test_codecs.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp

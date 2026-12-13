@@ -13,6 +13,7 @@
 #include <cstdint>
 
 #include <fcntl.h>
+#include <time.h>
 #include <unistd.h>
 #if defined(__linux__)
 #include <sys/eventfd.h>
@@ -51,6 +52,64 @@ namespace {
 } // namespace
 
 } // namespace detail::posix
+
+// ---- posix_sync ----
+
+RELOCO_API posix_sync::mutex::mutex() noexcept {
+  const int rc = ::pthread_mutex_init(&m_, nullptr);
+  RELOCO_ASSERT(rc == 0, "io: pthread_mutex_init failed");
+  (void)rc;
+}
+RELOCO_API posix_sync::mutex::~mutex() { (void)::pthread_mutex_destroy(&m_); }
+RELOCO_API void posix_sync::mutex::lock() noexcept {
+  const int rc = ::pthread_mutex_lock(&m_);
+  RELOCO_ASSERT(rc == 0, "io: pthread_mutex_lock failed");
+  (void)rc;
+}
+RELOCO_API void posix_sync::mutex::unlock() noexcept { (void)::pthread_mutex_unlock(&m_); }
+
+RELOCO_API posix_sync::condition::condition() noexcept {
+#if defined(__APPLE__)
+  const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
+#else
+  pthread_condattr_t attr;
+  (void)::pthread_condattr_init(&attr);
+  (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+  const int rc = ::pthread_cond_init(&c_, &attr);
+  (void)::pthread_condattr_destroy(&attr);
+#endif
+  RELOCO_ASSERT(rc == 0, "io: pthread_cond_init failed");
+  (void)rc;
+}
+RELOCO_API posix_sync::condition::~condition() { (void)::pthread_cond_destroy(&c_); }
+
+RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::instant> &deadline) noexcept {
+  if (!deadline.has_value()) {
+    (void)::pthread_cond_wait(&c_, &m.m_);
+    return;
+  }
+  const optional<duration> left = detail::posix::remaining(reloco::instant::now(), deadline);
+  if (left->is_zero()) {
+    return;
+  }
+  const std::uint64_t nanos = left->as_nanos();
+#if defined(__APPLE__)
+  timespec rel{};
+  rel.tv_sec = static_cast<decltype(rel.tv_sec)>(nanos / 1'000'000'000U);
+  rel.tv_nsec = static_cast<decltype(rel.tv_nsec)>(nanos % 1'000'000'000U);
+  (void)::pthread_cond_timedwait_relative_np(&c_, &m.m_, &rel);
+#else
+  timespec at{};
+  (void)::clock_gettime(CLOCK_MONOTONIC, &at);
+  const std::uint64_t total = static_cast<std::uint64_t>(at.tv_nsec) + nanos % 1'000'000'000U;
+  at.tv_sec = static_cast<decltype(at.tv_sec)>(static_cast<std::uint64_t>(at.tv_sec) + nanos / 1'000'000'000U +
+                                               total / 1'000'000'000U);
+  at.tv_nsec = static_cast<decltype(at.tv_nsec)>(total % 1'000'000'000U);
+  (void)::pthread_cond_timedwait(&c_, &m.m_, &at);
+#endif
+}
+RELOCO_API void posix_sync::condition::notify_one() noexcept { (void)::pthread_cond_signal(&c_); }
+RELOCO_API void posix_sync::condition::notify_all() noexcept { (void)::pthread_cond_broadcast(&c_); }
 
 RELOCO_API result<void> posix_wakeup::open() noexcept {
   if (read_fd_ >= 0) {

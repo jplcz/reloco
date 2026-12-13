@@ -47,6 +47,8 @@ class manual_source;
 
 struct manual_platform {
   using source_type = value_ptr<manual_source>;
+  static constexpr bool delivers_in_wait = false; // sources call notify(); wait() only sleeps
+  static constexpr bool concurrent_control = true;
 
   struct backend_type {
     reloco::instant clock{reloco::instant() + duration::from_secs(1000)};

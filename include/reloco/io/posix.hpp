@@ -30,7 +30,63 @@
 
 #if RELOCO_IO_HAS_POSIX
 
+#include <pthread.h>
+
 namespace reloco::io {
+
+/**
+ * @brief The `sync` of the user-space platforms, for `basic_reactor<..., multi_threaded>`: a pthread mutex, a
+ * condition variable on the monotonic clock, and pthread identities.
+ */
+struct posix_sync {
+  class condition;
+
+  class mutex {
+  public:
+    RELOCO_API mutex() noexcept;
+    RELOCO_API ~mutex();
+    mutex(const mutex &) = delete;
+    mutex &operator=(const mutex &) = delete;
+    RELOCO_API void lock() noexcept;
+    RELOCO_API void unlock() noexcept;
+
+  private:
+    friend class condition;
+    pthread_mutex_t m_;
+  };
+
+  class condition {
+  public:
+    RELOCO_API condition() noexcept;
+    RELOCO_API ~condition();
+    condition(const condition &) = delete;
+    condition &operator=(const condition &) = delete;
+    /** @brief Releases @p m, sleeps until notified or until @p deadline (on `reloco::instant::now()`'s clock),
+     * takes @p m again. May return early. */
+    RELOCO_API void wait(mutex &m, const optional<reloco::instant> &deadline) noexcept;
+    RELOCO_API void notify_one() noexcept;
+    RELOCO_API void notify_all() noexcept;
+
+  private:
+    pthread_cond_t c_;
+  };
+
+  class thread_id {
+  public:
+    constexpr thread_id() noexcept = default;
+    explicit thread_id(pthread_t t) noexcept : t_(t), valid_(true) {}
+    [[nodiscard]] friend bool operator==(const thread_id &a, const thread_id &b) noexcept {
+      return a.valid_ == b.valid_ && (!a.valid_ || ::pthread_equal(a.t_, b.t_) != 0);
+    }
+    [[nodiscard]] friend bool operator!=(const thread_id &a, const thread_id &b) noexcept { return !(a == b); }
+
+  private:
+    pthread_t t_{};
+    bool valid_{false};
+  };
+
+  [[nodiscard]] static thread_id current_thread() noexcept { return thread_id(::pthread_self()); }
+};
 
 /**
  * @brief A descriptor that becomes readable when `signal` is called: an `eventfd` on Linux, a pipe elsewhere.

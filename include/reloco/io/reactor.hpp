@@ -11,16 +11,15 @@
  * ## The platform
  *
  * Everything that differs between environments sits behind a platform traits class: how a watch is hooked to its
- * source, how the loop sleeps, how it is woken, and what time it is. The core names no file descriptor, system
- * call, thread library or global, so the same reactor runs on `epoll` in a process and on a kernel's own wait
- * queues, with timers and posted work behaving identically.
+ * source, how the loop sleeps, how it is woken, what time it is, and (for `multi_threaded`) which locks to use.
+ * The core names no file descriptor, system call, thread library or global, so the same reactor runs on `epoll`
+ * in a process and on a kernel's own wait queues and locks.
  *
  * @code
  * struct my_platform {
- *   using source_type = ...;   // what a watch watches: an fd; a kernel wait queue, sleep channel or condition
+ *   using source_type = ...;   // what a watch watches: an fd; a kernel wait object
  *   struct backend_type {...}; // per-reactor state: an epoll fd; a kernel wait object to park on
- *   struct watch_data {...};   // per-watch state embedded in each watch: nothing for epoll; a Linux
- *                              // wait_queue_entry, a FreeBSD knote, a Haiku condition-variable entry
+ *   struct watch_data {...};   // per-watch state embedded in each watch (a wait-queue entry, a knote...)
  *
  *   static result<void> open(backend_type &) noexcept;
  *   static void close(backend_type &) noexcept;
@@ -28,50 +27,66 @@
  *
  *   // Hook `w` to `source` / change what it asks for / unhook it. A source that is already ready gets reported
  *   // (level semantics): at once with w.notify() or w.deliver(), or by the next wait(), as poll() and epoll do.
- *   // detach is synchronous: once it returns, nothing reports `w` any more (a wake callback in flight on
- *   // another CPU has finished; readiness collected by a wait() has all been delivered).
- *   template <typename Watch> static result<void> attach(backend_type &, Watch &w, source_type, interest, trigger)
- * noexcept; template <typename Watch> static result<void> modify(backend_type &, Watch &w, interest, trigger) noexcept;
- *   template <typename Watch> static void detach(backend_type &, Watch &w) noexcept;
- *   // After a level-triggered watch's callback returned (and the watch is still armed): report the source
- *   // again if it is still ready. Kernel wait queues wake on changes only, so this is what makes `level`
- *   // level; a platform whose kernel already does it (epoll, kqueue) does nothing.
- *   template <typename Watch> static void repoll(backend_type &, Watch &w) noexcept;
+ *   // detach is synchronous: once it returns, the source calls w.notify() no more (a wake callback in flight on
+ *   // another CPU has finished).
+ *   template <typename Watch> static result<void> attach(backend_type &, Watch &, source_type, interest, trigger)
+ * noexcept; template <typename Watch> static result<void> modify(backend_type &, Watch &, interest, trigger) noexcept;
+ *   template <typename Watch> static void detach(backend_type &, Watch &) noexcept;
+ *   // After a level-triggered watch's callback returned (and the watch is still armed): report the source again
+ *   // if it is still ready. Kernel wait queues wake on changes only; epoll, kqueue and poll do nothing here.
+ *   template <typename Watch> static void repoll(backend_type &, Watch &) noexcept;
  *
  *   // Sleep until interrupt(), readiness, or `deadline` (none: no limit; a time not after now(): do not sleep).
  *   // A platform that collects readiness here (epoll_wait, kevent) reports it with w.deliver().
  *   static result<void> wait(backend_type &, const optional<reloco::instant> &deadline) noexcept;
- *   // Make a sleeping wait() return. Safe from any context post() and notify() are (another thread, an
- *   // interrupt handler).
+ *   // Make a sleeping wait() return, or the next one return at once. Safe wherever post() and notify() are.
  *   static void interrupt(backend_type &) noexcept;
+ *
+ *   // Only for basic_reactor<my_platform, multi_threaded>:
+ *   struct sync {
+ *     class mutex;     // lock(), unlock(): the reactor's lock, never taken from interrupt context
+ *     class condition; // wait(mutex &, const optional<instant> &deadline), notify_one(), notify_all()
+ *     using thread_id = ...; // equality-comparable
+ *     static thread_id current_thread() noexcept;
+ *   };
+ *   static constexpr bool delivers_in_wait = ...;   // wait() calls deliver(); default true
+ *   static constexpr bool concurrent_control = ...; // attach/modify/detach may run during another thread's
+ *                                                   // wait(); default false
  * };
  * @endcode
  *
  * In a kernel, readiness arrives through the kernel's own low-level primitives: the wake function of a Linux
- * `wait_queue_entry`, a FreeBSD knote's event callback or a sleep channel, a Haiku condition-variable entry. That
- * callback calls `watch_base::notify(events)`, which is one atomic OR and a lock-free push, safe with a spinlock
- * held and in interrupt context. `watch_base` is not a template, so a C callback with only a pointer to the
- * watch's `watch_data` can reach it.
+ * `wait_queue_entry`, a FreeBSD sleep queue or knote, a Haiku condition-variable entry. That callback calls
+ * `watch_base::notify(events)`: one atomic OR and a lock-free push, safe with a spinlock held and in interrupt
+ * context. `watch_base` is not a template, so a C callback with only a pointer to the watch can reach it.
  *
  * ## Objects
  *
- * `watch`, `timer` and `completion` (nested in the reactor type: `my_reactor::timer`) are intrusive: the caller
- * owns them (statically, inside its own structures, inside a coroutine frame), the reactor links them and never
- * allocates or frees anything. They cannot be copied or moved. Callbacks are `reloco::inplace_function` with
- * room for `RELOCO_IO_HANDLER_CAPACITY` bytes of captures; a larger callable fails to compile.
+ * `watch`, `timer`, `completion` and `strand` (nested in the reactor type: `my_reactor::timer`) are intrusive: the
+ * caller owns them, the reactor links them and never allocates. They cannot be copied or moved. Callbacks are
+ * `reloco::inplace_function` with room for `RELOCO_IO_HANDLER_CAPACITY` bytes of captures. Set an object's
+ * callback before arming, starting or posting it, never while it may run.
  *
  * ## Threads and contexts
  *
- * With the `single_threaded` policy, one context runs the reactor (`run*`, `poll*`) and does everything else
- * too: arming, starting, cancelling, destroying objects. Three things are safe from anywhere, including another
- * thread or an interrupt handler: `watch_base::notify`, `completion::post` and `stop`.
+ * `single_threaded`: one context runs the reactor (`run*`, `poll*`) and does everything else too.
+ *
+ * `multi_threaded`: any number of threads run the reactor, and objects may be armed, started, cancelled, posted
+ * and destroyed from any thread. One object's callbacks never run concurrently with each other; objects on the
+ * same `strand` never run concurrently with each other either. Locks come from `Platform::sync`.
+ *
+ * With either policy three things are safe from anywhere, including interrupt handlers: `watch_base::notify`,
+ * `completion::post` and `stop`.
  *
  * ## Lifetime
  *
- * A callback may re-arm, cancel or destroy its own object: the reactor touches nothing after a callback returns.
- * `cancel()` removes an object from the reactor, including readiness already noticed but not yet dispatched, and
- * returns whether a callback was still to come. Destroying an armed object cancels it. Destroying the reactor
- * while anything is still armed is a bug (asserted).
+ * A callback may re-arm, cancel or destroy its own object: the reactor touches nothing of it afterwards. The
+ * callback's own captures live in the object, so a callback that destroys its object must copy what it still
+ * needs into locals first.
+ * `cancel()` removes an object from the reactor, including readiness noticed but not yet dispatched, and returns
+ * whether a callback was still to come; it does not wait for a callback already running on another thread.
+ * Destroying an object cancels it and, if its callback is running on another thread, waits for it to return.
+ * Destroying the reactor while anything is still armed is a bug (asserted).
  */
 
 #include "../detail/assert.hpp"
@@ -87,6 +102,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 #ifndef RELOCO_IO_HANDLER_CAPACITY
@@ -98,51 +114,155 @@ namespace reloco::io {
 
 /** @brief Threading policy: one context runs the reactor and manages its objects. */
 struct single_threaded {};
+/** @brief Threading policy: any number of threads run the reactor; objects are usable from any thread. Needs
+ * `Platform::sync`. */
+struct multi_threaded {};
 
 template <typename Platform, typename Threading = single_threaded> class basic_reactor;
+template <typename Reactor> class io_watch;
+template <typename Reactor> class io_timer;
+template <typename Reactor> class io_completion;
+template <typename Reactor> class io_strand;
 
 namespace detail {
 
+/** @brief The `sync` of a single-threaded reactor: nothing to lock, one thread. */
+struct null_sync {
+  struct mutex {
+    void lock() noexcept {}
+    void unlock() noexcept {}
+  };
+  struct condition {
+    void wait(mutex &, const optional<reloco::instant> &) noexcept {
+      RELOCO_ASSERT(false, "io: a single-threaded reactor waited for another thread");
+    }
+    void notify_one() noexcept {}
+    void notify_all() noexcept {}
+  };
+  struct thread_id {
+    [[nodiscard]] friend constexpr bool operator==(thread_id, thread_id) noexcept { return true; }
+    [[nodiscard]] friend constexpr bool operator!=(thread_id, thread_id) noexcept { return false; }
+  };
+  static thread_id current_thread() noexcept { return {}; }
+};
+
+template <typename Platform, typename Threading> struct sync_for {
+  using type = null_sync;
+};
+template <typename Platform> struct sync_for<Platform, multi_threaded> {
+  using type = typename Platform::sync;
+};
+
+template <typename P, typename = void> struct delivers_in_wait : std::true_type {};
+template <typename P>
+struct delivers_in_wait<P, std::void_t<decltype(P::delivers_in_wait)>> : std::bool_constant<P::delivers_in_wait> {};
+template <typename P, typename = void> struct concurrent_control : std::false_type {};
+template <typename P>
+struct concurrent_control<P, std::void_t<decltype(P::concurrent_control)>> : std::bool_constant<P::concurrent_control> {
+};
+
+/** @brief Holds a lock, with unlock/lock in between (around a callback, around a wait). */
+template <typename Mutex> class lock_holder {
+public:
+  explicit lock_holder(Mutex &m RELOCO_LIFETIMEBOUND) noexcept : mutex_(std::addressof(m)) { mutex_->lock(); }
+  ~lock_holder() {
+    if (held_) {
+      mutex_->unlock();
+    }
+  }
+  lock_holder(const lock_holder &) = delete;
+  lock_holder &operator=(const lock_holder &) = delete;
+  void unlock() noexcept {
+    held_ = false;
+    mutex_->unlock();
+  }
+  void lock() noexcept {
+    mutex_->lock();
+    held_ = true;
+  }
+
+private:
+  value_ptr<Mutex> mutex_;
+  bool held_{true};
+};
+
 class reactor_core;
+class ready_node;
 
 // The reactor's queues link nodes through raw pointers: the nodes are caller-owned, and every link is made and
-// broken by the reactor alone (or, for the lock-free incoming stack, by a single compare-exchange).
+// broken by the reactor under its lock (or, for the lock-free incoming stack, by a single compare-exchange).
 RELOCO_BEGIN_UNSAFE_CODE
 
-/** @brief Something the reactor dispatches from its ready queue: a watch or a completion. */
+/** @brief A running callback's record, on the dispatching thread's stack. */
+struct frame_base {
+  bool destroyed{false}; // the object was destroyed by its own callback: touch nothing of it afterwards
+};
+
+/** @brief What a strand needs: whether one of its objects is running, and the ones waiting their turn. */
+class strand_base {
+protected:
+  strand_base() noexcept = default;
+  ~strand_base() = default;
+
+private:
+  template <typename, typename> friend class reloco::io::basic_reactor;
+  // NOLINTBEGIN(reloco-pointer-annotation)
+  ready_node *head_{nullptr};
+  ready_node *tail_{nullptr};
+  // NOLINTEND(reloco-pointer-annotation)
+  bool busy_{false};
+};
+
+/** @brief Something the reactor dispatches: a watch, a timer or a completion. */
 class ready_node {
 public:
-  /** @brief Runs the node's callback for @p pending; returns whether a callback ran (a disarmed watch drops it). */
-  using run_fn = bool (*)(ready_node &, std::uint32_t pending) noexcept;
-
-  /** @brief In the state word: the low 8 bits hold pending `io_events`; this bit says the node is queued. */
+  static constexpr std::uint32_t events_mask = 0xFFU;
+  /** @brief In the state word: the low 8 bits hold pending `io_events`; this bit says the node is queued (or held
+   * back because its callback is running). */
   static constexpr std::uint32_t queued_bit = 1U << 8U;
 
   ready_node(const ready_node &) = delete;
   ready_node &operator=(const ready_node &) = delete;
 
 protected:
-  constexpr explicit ready_node(run_fn run) noexcept : run_(run) {}
+  /** @brief Per-type behaviour. `prepare` and `finish` run under the reactor's lock, `invoke` without it. */
+  struct node_ops {
+    bool (*prepare)(ready_node &, std::uint32_t pending) noexcept; // false: nothing to run (a disarmed watch)
+    void (*invoke)(ready_node &) noexcept;                         // the callback; may destroy the node
+    void (*finish)(ready_node &) noexcept;                         // after the callback, if not destroyed
+  };
+
+  constexpr explicit ready_node(const node_ops &ops) noexcept : ops_(&ops) {}
   ~ready_node() = default;
+
+  /** @brief Its callback is running (on some thread). Under the reactor's lock. */
+  [[nodiscard]] bool running() const noexcept { return running_; }
+  [[nodiscard]] bool queued_or_held() const noexcept { return place_ != place::none || deferred_; }
+
+  std::atomic<std::uint32_t> state_{0};
+  strand_base *strand_{nullptr}; // NOLINT(reloco-pointer-annotation)
 
 private:
   friend class reactor_core;
+  template <typename, typename> friend class reloco::io::basic_reactor;
+
+  enum class place : std::uint8_t { none, local, strand };
 
   // NOLINTBEGIN(reloco-pointer-annotation)
+  const node_ops *ops_;
   ready_node *incoming_next_{nullptr};
   ready_node *prev_{nullptr};
   ready_node *next_{nullptr};
+  frame_base *frame_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
-  bool in_local_{false};
-
-protected:
-  std::atomic<std::uint32_t> state_{0};
-  run_fn run_;
+  place place_{place::none};
+  bool running_{false};
+  bool deferred_{false}; // became ready again while running: queued again when the callback returns
 };
 
 /**
- * @brief The non-template part of a reactor: its ready queues, its work count, and how to wake it. Watches and
- * completions reach their reactor through this, so `notify` and `post` need no template.
+ * @brief The non-template part of a reactor reachable from any context: the lock-free incoming stack, the work
+ * count, and how to wake the reactor. `notify` and `post` need nothing else.
  */
 class reactor_core {
 public:
@@ -152,8 +272,8 @@ public:
   reactor_core(const reactor_core &) = delete;
   reactor_core &operator=(const reactor_core &) = delete;
 
-  /** @brief Marks @p node ready with @p bits; queues it if it was not queued. Lock-free; any context. Returns
-   * whether it queued the node. */
+  /** @brief Marks @p node ready with @p bits; pushes it if it was not queued. Lock-free; any context. Returns
+   * whether it pushed the node. */
   bool mark_ready(ready_node &node, std::uint32_t bits) noexcept {
     const std::uint32_t old = node.state_.fetch_or(bits | ready_node::queued_bit, std::memory_order_acq_rel);
     if ((old & ready_node::queued_bit) != 0) {
@@ -171,102 +291,27 @@ public:
   void add_work() noexcept { outstanding_.fetch_add(1, std::memory_order_relaxed); }
   void remove_work() noexcept {
     RELOCO_DEBUG_ASSERT(outstanding_.load(std::memory_order_relaxed) != 0, "io: work count underflow");
-    outstanding_.fetch_sub(1, std::memory_order_relaxed);
+    outstanding_.fetch_sub(1, std::memory_order_release);
   }
   [[nodiscard]] std::size_t outstanding() const noexcept { return outstanding_.load(std::memory_order_acquire); }
 
-  /** @brief Moves everything pushed since the last call onto the local queue, oldest first. Reactor context. */
-  void drain_incoming() noexcept {
+  /** @brief Takes everything pushed so far, oldest first, linked through `incoming_next_`. One taker at a time. */
+  [[nodiscard]] ready_node *take_incoming() noexcept {
     ready_node *stack = incoming_.exchange(nullptr, std::memory_order_acquire);
-    // The stack is newest first: reverse it into a chain, then append.
-    ready_node *chain = nullptr;
+    ready_node *chain = nullptr; // the stack is newest first: reverse it
     while (stack != nullptr) {
       ready_node *next = stack->incoming_next_;
       stack->incoming_next_ = chain;
       chain = stack;
       stack = next;
     }
-    while (chain != nullptr) {
-      ready_node *next = chain->incoming_next_;
-      chain->incoming_next_ = nullptr;
-      chain->prev_ = tail_;
-      chain->next_ = nullptr;
-      chain->in_local_ = true;
-      ++local_size_;
-      if (tail_ != nullptr) {
-        tail_->next_ = chain;
-      } else {
-        head_ = chain;
-      }
-      tail_ = chain;
-      chain = next;
-    }
+    return chain;
   }
-
-  [[nodiscard]] bool has_ready() const noexcept {
-    return head_ != nullptr || incoming_.load(std::memory_order_acquire) != nullptr;
-  }
-
-  /** @brief Ready nodes on the local queue (drained, not yet dispatched). */
-  [[nodiscard]] std::size_t local_size() const noexcept { return local_size_; }
-
-  /** @brief Takes the oldest node off the local queue and runs it. Reactor context; the queue must not be
-   * empty. Returns whether a callback ran (a disarmed watch's readiness is dropped). */
-  bool run_front() noexcept {
-    ready_node *node = head_;
-    RELOCO_DEBUG_ASSERT(node != nullptr, "io: run_front on an empty queue");
-    unlink(*node);
-    // Clears the queued bit together with the pending events: readiness noticed from here on queues it again.
-    const std::uint32_t pending = node->state_.exchange(0, std::memory_order_acq_rel);
-    return node->run_(*node, pending); // may destroy *node
-  }
-
-  /** @brief Runs ready nodes, oldest first, until one runs a callback. Reactor context; false if none did. */
-  bool dispatch_one() noexcept {
-    while (head_ != nullptr) {
-      if (run_front()) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /** @brief Takes @p node out of the queues, including readiness pushed but not yet drained. Reactor context;
-   * the caller guarantees nothing marks it ready concurrently. Returns whether it was queued. */
-  bool remove(ready_node &node) noexcept {
-    drain_incoming();
-    const bool queued = node.in_local_;
-    if (queued) {
-      unlink(node);
-    }
-    node.state_.store(0, std::memory_order_relaxed);
-    return queued;
-  }
+  [[nodiscard]] bool has_incoming() const noexcept { return incoming_.load(std::memory_order_acquire) != nullptr; }
 
 private:
-  void unlink(ready_node &node) noexcept {
-    if (node.prev_ != nullptr) {
-      node.prev_->next_ = node.next_;
-    } else {
-      head_ = node.next_;
-    }
-    if (node.next_ != nullptr) {
-      node.next_->prev_ = node.prev_;
-    } else {
-      tail_ = node.prev_;
-    }
-    node.prev_ = nullptr;
-    node.next_ = nullptr;
-    node.in_local_ = false;
-    --local_size_;
-  }
-
-  // NOLINTBEGIN(reloco-pointer-annotation)
+  // NOLINTNEXTLINE(reloco-pointer-annotation)
   std::atomic<ready_node *> incoming_{nullptr};
-  ready_node *head_{nullptr};
-  ready_node *tail_{nullptr};
-  // NOLINTEND(reloco-pointer-annotation)
-  std::size_t local_size_{0};
   std::atomic<std::size_t> outstanding_{0};
   interrupt_fn interrupt_;
   void *ctx_;
@@ -278,19 +323,21 @@ RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief The part of a watch that platform glue sees: `notify` (from a wake callback, any context) and `deliver`
- * (from inside the platform's `wait`, on the reactor's context). Not a template.
+ * (from inside the platform's `wait`). Not a template.
  */
 class watch_base : public detail::ready_node {
 public:
   /** @brief The source has @p events. Lock-free and safe from any context: another thread, a wake callback
    * running with a spinlock held, an interrupt handler. Wakes the reactor. */
   void notify(io_events events) noexcept {
-    if (core_ && core_->mark_ready(*this, events.bits())) {
-      core_->interrupt();
+    // Read the core first: once mark_ready() publishes this watch, another thread may run it and destroy it.
+    detail::reactor_core *core = core_.get();
+    if (core != nullptr && core->mark_ready(*this, events.bits())) {
+      core->interrupt();
     }
   }
 
-  /** @brief `notify` for a platform's `wait`, which runs on the reactor's own context: no wakeup needed. */
+  /** @brief `notify` for a platform's `wait`, which the reactor leaves by itself: no wakeup needed. */
   void deliver(io_events events) noexcept {
     if (core_) {
       (void)core_->mark_ready(*this, events.bits());
@@ -298,10 +345,35 @@ public:
   }
 
 protected:
-  constexpr explicit watch_base(run_fn run) noexcept : ready_node(run) {}
+  constexpr explicit watch_base(const node_ops &ops) noexcept : ready_node(ops) {}
   ~watch_base() = default;
 
+  // Set when first armed and kept: notify() may race with nothing but its own source, which detach() quiesces.
   value_ptr<detail::reactor_core> core_{};
+};
+
+// ---- strand -----------------------------------------------------------------------------------------------------
+
+/**
+ * @brief A group of objects whose callbacks never run concurrently with each other, in a multi-threaded reactor
+ * (in a single-threaded one, nothing runs concurrently anyway). Put an object on a strand with its `set_strand`
+ * before arming, starting or posting it. Ready objects of a busy strand wait their turn in readiness order.
+ *
+ * Destroy a strand only after the objects on it (or after taking them off it).
+ */
+template <typename Reactor> class io_strand final : public detail::strand_base {
+public:
+  explicit io_strand(Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(reactor)) {}
+  ~io_strand() { reactor_->destroy_strand(*this); }
+  io_strand(const io_strand &) = delete;
+  io_strand &operator=(const io_strand &) = delete;
+
+private:
+  friend Reactor;
+  template <typename> friend class io_watch;
+  template <typename> friend class io_timer;
+  template <typename> friend class io_completion;
+  value_ptr<Reactor> reactor_;
 };
 
 // ---- watch ------------------------------------------------------------------------------------------------------
@@ -315,13 +387,24 @@ public:
   using source_type = typename platform_type::source_type;
   using handler_type = inplace_function<void(io_events), RELOCO_IO_HANDLER_CAPACITY>;
 
-  io_watch() noexcept : watch_base(&io_watch::run) {}
-  ~io_watch() { (void)cancel(); }
+  io_watch() noexcept : watch_base(ops) {}
+  ~io_watch() {
+    if (reactor_) {
+      reactor_->destroy_watch(*this);
+    }
+  }
   io_watch(io_watch &&) = delete;
   io_watch &operator=(io_watch &&) = delete;
 
   /** @brief The callback, run with the events that occurred (within the interest, plus `error` and `hangup`). */
   template <typename F> void on_ready(F &&f) noexcept { handler_ = std::forward<F>(f); }
+
+  /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before arming. */
+  void set_strand(typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    RELOCO_ASSERT(!attached_, "io: set_strand on an armed watch");
+    RELOCO_ASSERT(!reactor_ || reactor_.get() == s.reactor_.get(), "io: strand of another reactor");
+    strand_ = &s;
+  }
 
   /**
    * @brief Starts watching @p source for @p what on @p reactor.
@@ -329,109 +412,76 @@ public:
    */
   [[nodiscard]] result<void> arm(Reactor &reactor RELOCO_LIFETIME_CAPTURE_BY_THIS, source_type source, interest what,
                                  trigger how = trigger::level) noexcept {
-    if (reactor_) {
-      return reloco::unexpected(error::busy);
-    }
-    if (!handler_) {
-      return reloco::unexpected(error::invalid_argument);
-    }
-    reactor_ = std::addressof(reactor);
-    core_ = std::addressof(reactor.core_);
-    interest_ = what;
-    trigger_ = how;
-    armed_ = true;
-    reactor.core_.add_work();
-    if (auto r = platform_type::attach(reactor.backend_, *this, source, what, how); !r) {
-      reactor.core_.remove_work();
-      (void)reactor.core_.remove(*this);
-      armed_ = false;
-      core_ = nullptr;
-      reactor_ = nullptr;
-      return r;
-    }
-    return {};
+    return reactor.arm_watch(*this, source, what, how);
   }
 
   /** @brief Changes the interest, or re-enables a oneshot watch after it fired. */
-  [[nodiscard]] result<void> rearm(interest what) noexcept { return rearm(what, trigger_); }
+  [[nodiscard]] result<void> rearm(interest what) noexcept {
+    if (!reactor_) {
+      return reloco::unexpected(error::invalid_state);
+    }
+    return reactor_->rearm_watch(*this, what, nullopt);
+  }
   [[nodiscard]] result<void> rearm(interest what, trigger how) noexcept {
     if (!reactor_) {
       return reloco::unexpected(error::invalid_state);
     }
-    interest_ = what;
-    trigger_ = how;
-    if (!armed_) {
-      armed_ = true;
-      reactor_->core_.add_work();
-    }
-    return platform_type::modify(reactor_->backend_, *this, what, how);
+    return reactor_->rearm_watch(*this, what, optional<trigger>(how));
   }
 
   /**
-   * @brief Stops watching: unhooks the source and drops readiness not yet dispatched. Reactor context.
-   * @return Whether the watch was armed (a callback could still have come).
+   * @brief Stops watching: unhooks the source and drops readiness not yet dispatched. Does not wait for a
+   * callback running on another thread. @return Whether the watch was armed.
    */
-  bool cancel() noexcept {
-    if (!reactor_) {
-      return false;
-    }
-    platform_type::detach(reactor_->backend_, *this); // synchronous: no notify() after this
-    (void)reactor_->core_.remove(*this);
-    if (reactor_->dispatching_.get() == this) {
-      reactor_->dispatching_ = nullptr; // cancelled from its own callback: nothing to repoll afterwards
-    }
-    const bool was_armed = armed_;
-    if (armed_) {
-      reactor_->core_.remove_work();
-    }
-    armed_ = false;
-    core_ = nullptr;
-    reactor_ = nullptr;
-    return was_armed;
-  }
+  bool cancel() noexcept { return reactor_ ? reactor_->cancel_watch(*this) : false; }
 
   /** @brief Attached to a reactor (between `arm` and `cancel`), even if a oneshot fired. */
-  [[nodiscard]] bool attached() const noexcept { return static_cast<bool>(reactor_); }
+  [[nodiscard]] bool attached() const noexcept { return reactor_ ? reactor_->read_locked(attached_) : false; }
   /** @brief Will run its callback on readiness. */
-  [[nodiscard]] bool armed() const noexcept { return armed_; }
-  [[nodiscard]] interest wanted() const noexcept { return interest_; }
-  [[nodiscard]] trigger how() const noexcept { return trigger_; }
+  [[nodiscard]] bool armed() const noexcept { return reactor_ ? reactor_->read_locked(armed_) : false; }
 
   /** @brief The platform's per-watch state (a kernel wait-queue entry, a knote...). For platform glue. */
   [[nodiscard]] typename platform_type::watch_data &platform_data() noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 private:
-  static bool run(detail::ready_node &node, std::uint32_t pending) noexcept {
+  friend Reactor;
+
+  static bool prepare(detail::ready_node &node, std::uint32_t pending) noexcept {
     auto &self = static_cast<io_watch &>(node);
-    if (!self.armed_) {
-      return false; // a oneshot that already fired: readiness waits for rearm
+    if (!self.attached_ || !self.armed_) {
+      return false; // cancelled, or a oneshot that fired: readiness waits for rearm
     }
     const io_events events =
-        io_events::filter(io_events(static_cast<io_events::bits_type>(pending & 0xFFU)), self.interest_);
+        io_events::filter(io_events(static_cast<io_events::bits_type>(pending & events_mask)), self.interest_);
     if (events.empty()) {
       return false;
     }
     if (self.trigger_ == trigger::oneshot) {
       self.armed_ = false;
-      self.reactor_->core_.remove_work();
+      self.core_->remove_work();
     }
-    Reactor &reactor = *self.reactor_;
-    reactor.dispatching_ = std::addressof(self);
-    self.handler_(events); // may cancel or destroy self, which clears `dispatching_`
-    if (reactor.dispatching_.get() == std::addressof(self)) {
-      reactor.dispatching_ = nullptr;
-      if (self.armed_ && self.trigger_ == trigger::level) {
-        platform_type::repoll(reactor.backend_, self);
-      }
-    }
+    self.events_ = events;
     return true;
   }
+  static void invoke(detail::ready_node &node) noexcept {
+    auto &self = static_cast<io_watch &>(node);
+    self.handler_(self.events_);
+  }
+  static void finish(detail::ready_node &node) noexcept {
+    auto &self = static_cast<io_watch &>(node);
+    if (self.attached_ && self.armed_ && self.trigger_ == trigger::level) {
+      platform_type::repoll(self.reactor_->backend_, self);
+    }
+  }
+  static constexpr node_ops ops{&io_watch::prepare, &io_watch::invoke, &io_watch::finish};
 
   handler_type handler_{};
-  value_ptr<Reactor> reactor_{};
+  value_ptr<Reactor> reactor_{}; // bound at the first arm
   typename platform_type::watch_data data_{};
   interest interest_{};
+  io_events events_{};
   trigger trigger_{trigger::level};
+  bool attached_{false};
   bool armed_{false};
 };
 
@@ -440,15 +490,20 @@ private:
 /**
  * @brief Work posted to a reactor: `post` queues it from any context, and the reactor runs its callback once.
  * Posting it again before it ran does nothing, so a completion also works as a coalescing "something changed"
- * signal.
+ * signal. Posting it while its callback runs queues it to run again afterwards.
  */
 template <typename Reactor> class io_completion final : public detail::ready_node {
 public:
   using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
 
   explicit io_completion(Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
-      : ready_node(&io_completion::run), reactor_(std::addressof(reactor)) {}
-  ~io_completion() { (void)cancel(); }
+      : ready_node(ops), reactor_(std::addressof(reactor)) {}
+  io_completion(Reactor &reactor RELOCO_LIFETIMEBOUND, typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+      : io_completion(reactor) {
+    RELOCO_ASSERT(s.reactor_.get() == reactor_.get(), "io: strand of another reactor");
+    strand_ = &s;
+  }
+  ~io_completion() { reactor_->destroy_completion(*this); }
   io_completion(io_completion &&) = delete;
   io_completion &operator=(io_completion &&) = delete;
 
@@ -459,33 +514,31 @@ public:
    * @return False if it was already queued. */
   bool post() noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(handler_), "io: completion posted without a callback");
+    // Nothing of *this is touched once mark_ready() publishes it: another thread may run it and destroy it.
+    detail::reactor_core &core = reactor_->core_;
     // Count the work before it becomes visible, so the reactor never sees it queued but uncounted.
-    reactor_->core_.add_work();
-    if (!reactor_->core_.mark_ready(*this, 0)) {
-      reactor_->core_.remove_work();
+    core.add_work();
+    if (!core.mark_ready(*this, 0)) {
+      core.remove_work();
       return false;
     }
-    reactor_->core_.interrupt();
+    core.interrupt();
     return true;
   }
 
-  /** @brief Takes back a post that has not run yet. Reactor context; a `post` racing with this (or with the
-   * destructor) is a bug. @return Whether a post was taken back. */
-  bool cancel() noexcept {
-    if (reactor_->core_.remove(*this)) {
-      reactor_->core_.remove_work();
-      return true;
-    }
-    return false;
-  }
+  /** @brief Takes back a post that has not run yet. @return Whether a post was taken back. */
+  bool cancel() noexcept { return reactor_->cancel_completion(*this); }
 
 private:
-  static bool run(detail::ready_node &node, std::uint32_t) noexcept {
-    auto &self = static_cast<io_completion &>(node);
-    self.reactor_->core_.remove_work();
-    self.handler_(); // may destroy or re-post self
+  friend Reactor;
+
+  static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
+    static_cast<io_completion &>(node).reactor_->core_.remove_work();
     return true;
   }
+  static void invoke(detail::ready_node &node) noexcept { static_cast<io_completion &>(node).handler_(); }
+  static void finish(detail::ready_node &) noexcept {}
+  static constexpr node_ops ops{&io_completion::prepare, &io_completion::invoke, &io_completion::finish};
 
   handler_type handler_{};
   value_ptr<Reactor> reactor_;
@@ -493,46 +546,53 @@ private:
 
 // ---- timer ------------------------------------------------------------------------------------------------------
 
-/** @brief A one-shot or periodic timer on a reactor's clock. Reactor context throughout. */
-template <typename Reactor> class io_timer {
+/** @brief A one-shot or periodic timer on a reactor's clock. */
+template <typename Reactor> class io_timer final : public detail::ready_node {
 public:
   using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
 
-  io_timer() noexcept = default;
-  ~io_timer() { (void)cancel(); }
+  io_timer() noexcept : ready_node(ops) {}
+  ~io_timer() {
+    if (reactor_) {
+      reactor_->destroy_timer(*this);
+    }
+  }
   io_timer(const io_timer &) = delete;
   io_timer &operator=(const io_timer &) = delete;
 
   template <typename F> void on_expiry(F &&f) noexcept { handler_ = std::forward<F>(f); }
 
+  /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before starting. */
+  void set_strand(typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    RELOCO_ASSERT(!reactor_ || reactor_.get() == s.reactor_.get(), "io: strand of another reactor");
+    strand_ = &s;
+  }
+
   /** @brief Runs the callback once at @p deadline (restarting the timer if it was pending). */
   void start_at(Reactor &reactor RELOCO_LIFETIME_CAPTURE_BY_THIS, reloco::instant deadline) noexcept {
-    start(reactor, deadline, duration());
+    reactor.start_timer(*this, deadline, duration());
   }
   /** @brief Runs the callback once, @p delay from now. */
   void start_after(Reactor &reactor RELOCO_LIFETIME_CAPTURE_BY_THIS, duration delay) noexcept {
-    start(reactor, reactor.now() + delay, duration());
+    reactor.start_timer(*this, reactor.now() + delay, duration());
   }
   /** @brief Runs the callback every @p period, the first time one period from now. Periods are counted from the
    * previous deadline, not from when the callback ran, so the timer does not drift. */
   void start_periodic(Reactor &reactor RELOCO_LIFETIME_CAPTURE_BY_THIS, duration period) noexcept {
     RELOCO_ASSERT(!period.is_zero(), "io: periodic timer with a zero period");
-    start(reactor, reactor.now() + period, period);
+    reactor.start_timer(*this, reactor.now() + period, period);
   }
 
-  /** @brief Stops the timer. @return Whether it was pending. */
-  bool cancel() noexcept {
-    if (!reactor_) {
-      return false;
-    }
-    reactor_->timers_.erase(reactor_->timers_.iterator_to(*this));
-    reactor_->core_.remove_work();
-    reactor_ = nullptr;
-    return true;
-  }
+  /** @brief Stops the timer, including an expiry not yet dispatched. Does not wait for a callback running on
+   * another thread. @return Whether a callback was still to come. */
+  bool cancel() noexcept { return reactor_ ? reactor_->cancel_timer(*this) : false; }
 
-  [[nodiscard]] bool pending() const noexcept { return static_cast<bool>(reactor_); }
-  [[nodiscard]] reloco::instant deadline() const noexcept { return deadline_; }
+  /** @brief Started and not yet expired (a periodic timer stays pending until cancelled). */
+  [[nodiscard]] bool pending() const noexcept { return reactor_ ? reactor_->read_locked(pending_) : false; }
+  /** @brief The next deadline. */
+  [[nodiscard]] reloco::instant deadline() const noexcept {
+    return reactor_ ? reactor_->read_locked(deadline_) : deadline_;
+  }
   /** @brief For a periodic timer, inside its callback: deadlines that passed without a run (0 when on time). */
   [[nodiscard]] std::uint64_t overruns() const noexcept { return overruns_; }
 
@@ -552,37 +612,49 @@ private:
     }
   };
 
-  void start(Reactor &reactor, reloco::instant deadline, duration period) noexcept {
-    RELOCO_DEBUG_ASSERT(static_cast<bool>(handler_), "io: timer started without a callback");
-    (void)cancel();
-    reactor_ = std::addressof(reactor);
-    deadline_ = deadline;
-    period_ = period;
-    overruns_ = 0;
-    reactor.core_.add_work();
-    reactor.insert_timer(*this);
+  static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
+    auto &self = static_cast<io_timer &>(node);
+    self.overruns_ = self.queued_overruns_;
+    self.queued_overruns_ = 0;
+    return true;
   }
+  static void invoke(detail::ready_node &node) noexcept { static_cast<io_timer &>(node).handler_(); }
+  static void finish(detail::ready_node &) noexcept {}
+  static constexpr node_ops ops{&io_timer::prepare, &io_timer::invoke, &io_timer::finish};
 
   intrusive_rbtree_hook<io_timer> hook_{};
   handler_type handler_{};
-  value_ptr<Reactor> reactor_{};
+  value_ptr<Reactor> reactor_{}; // bound at the first start
   reloco::instant deadline_{};
   duration period_{};
   std::uint64_t sequence_{0};
-  std::uint64_t overruns_{0};
+  std::uint64_t queued_overruns_{0}; // under the lock, for the expiry waiting to run
+  std::uint64_t overruns_{0};        // for the running callback
+  bool pending_{false};              // in the timer tree
 };
 
 // ---- reactor ----------------------------------------------------------------------------------------------------
 
 /** @brief The event loop (see the file comment). Not copyable or movable: objects refer to it. */
 template <typename Platform, typename Threading> class basic_reactor {
-  static_assert(std::is_same_v<Threading, single_threaded>, "io: only the single_threaded policy exists so far");
+  static_assert(std::is_same_v<Threading, single_threaded> || std::is_same_v<Threading, multi_threaded>,
+                "io: the threading policy is single_threaded or multi_threaded");
+
+  static constexpr bool multi = std::is_same_v<Threading, multi_threaded>;
+  using sync = typename detail::sync_for<Platform, Threading>::type;
+  using mutex_type = typename sync::mutex;
+  using condition_type = typename sync::condition;
+  using thread_id = typename sync::thread_id;
+  using guard = detail::lock_holder<mutex_type>;
+  using node = detail::ready_node;
 
 public:
   using platform_type = Platform;
+  using threading_type = Threading;
   using watch = io_watch<basic_reactor>;
   using completion = io_completion<basic_reactor>;
   using timer = io_timer<basic_reactor>;
+  using strand = io_strand<basic_reactor>;
 
   basic_reactor() noexcept = default;
   ~basic_reactor() {
@@ -592,7 +664,8 @@ public:
   basic_reactor(const basic_reactor &) = delete;
   basic_reactor &operator=(const basic_reactor &) = delete;
 
-  /** @brief Sets up the platform's backend (an epoll instance, a kernel wait object). */
+  /** @brief Sets up the platform's backend (an epoll instance, a kernel wait object). Before any thread runs
+   * the reactor. */
   [[nodiscard]] result<void> open() noexcept {
     if (open_) {
       return reloco::unexpected(error::busy);
@@ -601,6 +674,7 @@ public:
     open_ = true;
     return {};
   }
+  /** @brief Tears the backend down. After every thread left the reactor. */
   void close() noexcept {
     if (open_) {
       Platform::close(backend_);
@@ -613,7 +687,8 @@ public:
 
   // --- running ---
 
-  /** @brief Runs callbacks until `stop` or until nothing is armed, pending or posted. @return Callbacks run. */
+  /** @brief Runs callbacks until `stop` or until nothing is armed, pending, posted or running. @return Callbacks
+   * this call ran. */
   [[nodiscard]] result<std::size_t> run() noexcept { return run_loop(nullopt); }
   /** @brief `run`, returning at @p deadline at the latest. */
   [[nodiscard]] result<std::size_t> run_until(reloco::instant deadline) noexcept {
@@ -632,7 +707,7 @@ public:
   /** @brief Runs at most one ready callback, never sleeping. */
   [[nodiscard]] result<std::size_t> poll_one() noexcept { return poll_pass(true); }
 
-  /** @brief Makes `run*` return as soon as the running callback does. Any context. */
+  /** @brief Makes every `run*` return as soon as its running callback does. Any context. */
   void stop() noexcept {
     stopped_.store(true, std::memory_order_release);
     if (open_) {
@@ -665,13 +740,16 @@ public:
   };
 
   /**
-   * @brief The deadline of the earliest pending timer, if any. Reactor context.
+   * @brief The deadline of the earliest pending timer, if any.
    *
    * For a reactor driven from outside rather than by `run`: a kernel that calls `poll` from a task queue or a
    * deferred procedure call arms its own one-shot timer (a FreeBSD callout, a Haiku timer) for this instant after
    * each `poll`, and has it schedule the next one.
    */
-  [[nodiscard]] optional<reloco::instant> next_expiry() const noexcept { return next_deadline(nullopt); }
+  [[nodiscard]] optional<reloco::instant> next_expiry() const noexcept {
+    guard g(lock_);
+    return next_deadline(nullopt);
+  }
 
   /** @brief Objects armed, pending or posted (and work guards). */
   [[nodiscard]] std::size_t outstanding_work() const noexcept { return core_.outstanding(); }
@@ -683,8 +761,16 @@ private:
   friend watch;
   friend completion;
   friend timer;
+  friend strand;
+
+  struct frame : detail::frame_base {
+    thread_id thread{};
+  };
 
   using timer_tree = intrusive_rbtree<timer, &timer::hook_, typename timer::key_of>;
+
+  static constexpr bool sync_detach_with_wait = multi && detail::delivers_in_wait<Platform>::value;
+  static constexpr bool serialize_control = multi && !detail::concurrent_control<Platform>::value;
 
   static void interrupt_thunk(void *ctx) noexcept {
     RELOCO_BEGIN_UNSAFE_CODE
@@ -695,6 +781,330 @@ private:
     }
   }
 
+  template <typename T> [[nodiscard]] T read_locked(const T &field) const noexcept {
+    guard g(lock_);
+    return field;
+  }
+
+  // ---- queues (lock held) ----
+
+  RELOCO_BEGIN_UNSAFE_CODE
+  void append_local(node &n) noexcept {
+    n.prev_ = tail_;
+    n.next_ = nullptr;
+    n.place_ = node::place::local;
+    if (tail_ != nullptr) {
+      tail_->next_ = &n;
+    } else {
+      head_ = &n;
+    }
+    tail_ = &n;
+    ++local_size_;
+  }
+  void unlink_local(node &n) noexcept {
+    if (n.prev_ != nullptr) {
+      n.prev_->next_ = n.next_;
+    } else {
+      head_ = n.next_;
+    }
+    if (n.next_ != nullptr) {
+      n.next_->prev_ = n.prev_;
+    } else {
+      tail_ = n.prev_;
+    }
+    n.prev_ = nullptr;
+    n.next_ = nullptr;
+    n.place_ = node::place::none;
+    --local_size_;
+  }
+  static void append_strand(detail::strand_base &s, node &n) noexcept {
+    n.prev_ = s.tail_;
+    n.next_ = nullptr;
+    n.place_ = node::place::strand;
+    if (s.tail_ != nullptr) {
+      s.tail_->next_ = &n;
+    } else {
+      s.head_ = &n;
+    }
+    s.tail_ = &n;
+  }
+  static void unlink_strand(detail::strand_base &s, node &n) noexcept {
+    if (n.prev_ != nullptr) {
+      n.prev_->next_ = n.next_;
+    } else {
+      s.head_ = n.next_;
+    }
+    if (n.next_ != nullptr) {
+      n.next_->prev_ = n.prev_;
+    } else {
+      s.tail_ = n.prev_;
+    }
+    n.prev_ = nullptr;
+    n.next_ = nullptr;
+    n.place_ = node::place::none;
+  }
+
+  void drain_incoming() noexcept {
+    node *chain = core_.take_incoming();
+    while (chain != nullptr) {
+      node *next = chain->incoming_next_;
+      chain->incoming_next_ = nullptr;
+      append_local(*chain);
+      chain = next;
+    }
+  }
+
+  /**
+   * @brief Takes @p n out of every queue, including readiness pushed but not yet drained and readiness held back
+   * while its callback runs. The caller guarantees that its source no longer reports it. Returns whether it was
+   * queued or held.
+   */
+  bool remove_node(node &n) noexcept {
+    drain_incoming();
+    bool removed = n.deferred_;
+    n.deferred_ = false;
+    if (n.place_ == node::place::local) {
+      unlink_local(n);
+      removed = true;
+    } else if (n.place_ == node::place::strand) {
+      unlink_strand(*n.strand_, n);
+      removed = true;
+    }
+    if (removed) {
+      // Only now that it is in no queue: a post() from here on queues it afresh.
+      n.state_.store(0, std::memory_order_release);
+    }
+    return removed;
+  }
+
+  /** @brief Runs the oldest dispatchable node. Returns whether a callback ran. Lock held on entry and exit. */
+  bool dispatch_one(guard &g) noexcept {
+    while (head_ != nullptr) {
+      node &n = *head_;
+      unlink_local(n);
+      if (n.running_) {
+        n.deferred_ = true; // its callback runs on another thread: once it returns
+        continue;
+      }
+      detail::strand_base *s = n.strand_;
+      if (s != nullptr && s->busy_) {
+        append_strand(*s, n); // its strand is busy: once the strand's callback returns
+        continue;
+      }
+      // Clears the queued bit with the pending events: readiness noticed from here on queues it again.
+      const std::uint32_t pending = n.state_.exchange(0, std::memory_order_acq_rel);
+      if (!n.ops_->prepare(n, pending)) {
+        continue;
+      }
+      n.running_ = true;
+      ++running_;
+      if (s != nullptr) {
+        s->busy_ = true;
+      }
+      frame f;
+      f.thread = sync::current_thread();
+      n.frame_ = &f;
+      if constexpr (multi) {
+        if (head_ != nullptr && idle_ != 0) {
+          idle_cv_.notify_one(); // more to do: let another thread take it
+        }
+      }
+      g.unlock();
+      n.ops_->invoke(n); // may destroy n
+      g.lock();
+      --running_;
+      if (!f.destroyed) {
+        n.frame_ = nullptr;
+        n.running_ = false;
+        n.ops_->finish(n);
+        if (n.deferred_) {
+          n.deferred_ = false;
+          append_local(n);
+        }
+      }
+      if (s != nullptr) {
+        s->busy_ = false;
+        if (s->head_ != nullptr) {
+          node &next = *s->head_;
+          unlink_strand(*s, next);
+          append_local(next);
+        }
+      }
+      if constexpr (multi) {
+        if (waiters_ != 0) {
+          done_cv_.notify_all();
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+  RELOCO_END_UNSAFE_CODE
+
+  // ---- object lifetime (lock held) ----
+
+  /** @brief If @p n's callback is running: from the destructor inside that very callback, mark the frame so
+   * the dispatcher leaves @p n alone; from another thread, wait for the callback to return. */
+  void settle(guard &, node &n, bool destroying) noexcept {
+    if (!n.running_) {
+      return;
+    }
+    RELOCO_BEGIN_UNSAFE_CODE
+    auto &f = static_cast<frame &>(*n.frame_);
+    RELOCO_END_UNSAFE_CODE
+    if (f.thread == sync::current_thread()) {
+      if (destroying) {
+        f.destroyed = true;
+      }
+      return;
+    }
+    if (destroying) {
+      ++waiters_;
+      while (n.running_) {
+        done_cv_.wait(lock_, nullopt);
+      }
+      --waiters_;
+    }
+  }
+
+  /**
+   * @brief For a platform whose watch table may not change during a wait (poll, select): gets every thread out of
+   * `wait` and keeps it out until the scope ends. While a scope is open no thread enters `wait` (they idle
+   * instead): otherwise the waiting thread, woken, would go straight back in and the scope would never open.
+   */
+  class control_scope {
+  public:
+    control_scope(basic_reactor &r RELOCO_LIFETIMEBOUND, guard &) noexcept : r_(std::addressof(r)) {
+      if constexpr (serialize_control) {
+        ++r_->control_pending_;
+        if (r_->polling_) {
+          ++r_->waiters_;
+          while (r_->polling_) {
+            Platform::interrupt(r_->backend_);
+            r_->done_cv_.wait(r_->lock_, nullopt);
+          }
+          --r_->waiters_;
+        }
+      }
+    }
+    ~control_scope() {
+      if constexpr (serialize_control) {
+        if (--r_->control_pending_ == 0 && r_->idle_ != 0) {
+          r_->idle_cv_.notify_one(); // someone waits in the platform again
+        }
+      }
+    }
+    control_scope(const control_scope &) = delete;
+    control_scope &operator=(const control_scope &) = delete;
+
+  private:
+    value_ptr<basic_reactor> r_;
+  };
+
+  /** @brief After `detach`, for a platform that delivers from inside `wait`: let a wait in progress, which may
+   * hold readiness for the detached watch, finish delivering it. */
+  void await_wait_cycle(guard &) noexcept {
+    if constexpr (sync_detach_with_wait) {
+      if (polling_) {
+        const std::uint64_t cycle = wait_cycle_;
+        ++waiters_;
+        Platform::interrupt(backend_);
+        while (polling_ && wait_cycle_ == cycle) {
+          done_cv_.wait(lock_, nullopt);
+        }
+        --waiters_;
+      }
+    }
+  }
+
+  result<void> arm_watch(watch &w, typename Platform::source_type source, interest what, trigger how) noexcept {
+    guard g(lock_);
+    if (w.attached_) {
+      return reloco::unexpected(error::busy);
+    }
+    if (!w.handler_) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    RELOCO_ASSERT(w.strand_ == nullptr || static_cast<strand &>(*w.strand_).reactor_.get() == this,
+                  "io: strand of another reactor");
+    RELOCO_ASSERT(!w.reactor_ || w.reactor_.get() == this, "io: watch armed on another reactor");
+    control_scope scope(*this, g);
+    w.reactor_ = this;
+    w.core_ = std::addressof(core_);
+    w.interest_ = what;
+    w.trigger_ = how;
+    w.attached_ = true;
+    w.armed_ = true;
+    core_.add_work();
+    if (auto r = Platform::attach(backend_, w, source, what, how); !r) {
+      (void)remove_node(w);
+      w.attached_ = false;
+      w.armed_ = false;
+      core_.remove_work();
+      return r;
+    }
+    return {};
+  }
+
+  result<void> rearm_watch(watch &w, interest what, const optional<trigger> &how) noexcept {
+    guard g(lock_);
+    if (!w.attached_) {
+      return reloco::unexpected(error::invalid_state);
+    }
+    control_scope scope(*this, g);
+    w.interest_ = what;
+    if (how.has_value()) {
+      w.trigger_ = *how;
+    }
+    if (!w.armed_) {
+      w.armed_ = true;
+      core_.add_work();
+    }
+    return Platform::modify(backend_, w, what, w.trigger_);
+  }
+
+  bool cancel_watch_locked(guard &g, watch &w) noexcept {
+    if (!w.attached_) {
+      return false;
+    }
+    control_scope scope(*this, g);
+    Platform::detach(backend_, w); // synchronous: no notify() after this
+    await_wait_cycle(g);           // nor a deliver() from a wait already in progress
+    (void)remove_node(w);
+    const bool was_armed = w.armed_;
+    if (w.armed_) {
+      core_.remove_work();
+    }
+    w.armed_ = false;
+    w.attached_ = false;
+    return was_armed;
+  }
+  bool cancel_watch(watch &w) noexcept {
+    guard g(lock_);
+    return cancel_watch_locked(g, w);
+  }
+  void destroy_watch(watch &w) noexcept {
+    guard g(lock_);
+    (void)cancel_watch_locked(g, w);
+    settle(g, w, true);
+  }
+
+  bool cancel_completion(completion &c) noexcept {
+    guard g(lock_);
+    if (remove_node(c)) {
+      core_.remove_work();
+      return true;
+    }
+    return false;
+  }
+  void destroy_completion(completion &c) noexcept {
+    guard g(lock_);
+    if (remove_node(c)) {
+      core_.remove_work();
+    }
+    settle(g, c, true);
+  }
+
   void insert_timer(timer &t) noexcept {
     t.sequence_ = timer_sequence_++;
     const auto inserted = timers_.try_insert(t);
@@ -702,29 +1112,77 @@ private:
     (void)inserted;
   }
 
-  /** @brief Runs the earliest timer if it is due at @p at and was started (or rescheduled) before
-   * @p sequence_limit. */
-  bool fire_due_timer(reloco::instant at, std::uint64_t sequence_limit = ~std::uint64_t{0}) noexcept {
-    if (timers_.empty()) {
-      return false;
-    }
-    timer &t = *timers_.begin();
-    if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
-      return false;
-    }
-    timers_.erase(timers_.iterator_to(t));
-    if (!t.period_.is_zero()) {
-      // Periodic: the next deadline after `at`, counted from the last one; the passed ones are overruns.
-      const std::uint64_t late = (at - t.deadline_).as_nanos() / t.period_.as_nanos();
-      t.overruns_ = late;
-      t.deadline_ = t.deadline_ + duration::from_nanos(t.period_.as_nanos() * (late + 1U));
-      insert_timer(t);
-    } else {
-      t.reactor_ = nullptr;
+  bool cancel_timer_locked(timer &t) noexcept {
+    bool was = false;
+    if (t.pending_) {
+      timers_.erase(timers_.iterator_to(t));
+      t.pending_ = false;
       core_.remove_work();
+      was = true;
     }
-    t.handler_(); // may destroy or restart t
-    return true;
+    if (remove_node(t)) { // an expiry queued, not yet run
+      t.queued_overruns_ = 0;
+      was = true;
+    }
+    return was;
+  }
+  void start_timer(timer &t, reloco::instant deadline, duration period) noexcept {
+    RELOCO_DEBUG_ASSERT(static_cast<bool>(t.handler_), "io: timer started without a callback");
+    guard g(lock_);
+    RELOCO_ASSERT(!t.reactor_ || t.reactor_.get() == this, "io: timer started on another reactor");
+    (void)cancel_timer_locked(t);
+    t.reactor_ = this;
+    t.deadline_ = deadline;
+    t.period_ = period;
+    t.pending_ = true;
+    core_.add_work();
+    insert_timer(t);
+    if (polling_ && &*timers_.begin() == &t) {
+      Platform::interrupt(backend_); // the thread in wait() sleeps until a later deadline
+    }
+  }
+  bool cancel_timer(timer &t) noexcept {
+    guard g(lock_);
+    return cancel_timer_locked(t);
+  }
+  void destroy_timer(timer &t) noexcept {
+    guard g(lock_);
+    (void)cancel_timer_locked(t);
+    settle(g, t, true);
+  }
+
+  void destroy_strand(strand &s) noexcept {
+    guard g(lock_);
+    RELOCO_ASSERT(!s.busy_ && s.head_ == nullptr, "io: strand destroyed while its objects are in use");
+    (void)s;
+  }
+
+  /** @brief Queues due timers (started before @p sequence_limit) as ready nodes. */
+  void collect_due_timers(reloco::instant at, std::uint64_t sequence_limit = ~std::uint64_t{0}) noexcept {
+    while (!timers_.empty()) {
+      timer &t = *timers_.begin();
+      if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
+        return;
+      }
+      timers_.erase(timers_.iterator_to(t));
+      std::uint64_t late = 0;
+      if (!t.period_.is_zero()) {
+        // Periodic: the next deadline after `at`, counted from the last one; the passed ones are overruns.
+        late = (at - t.deadline_).as_nanos() / t.period_.as_nanos();
+        t.deadline_ = t.deadline_ + duration::from_nanos(t.period_.as_nanos() * (late + 1U));
+        insert_timer(t);
+      } else {
+        t.pending_ = false;
+        core_.remove_work();
+      }
+      const std::uint32_t old = t.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
+      if ((old & node::queued_bit) != 0) {
+        t.queued_overruns_ += late + 1U; // the previous expiry has not run yet: this one joins it
+      } else {
+        t.queued_overruns_ = late;
+        append_local(t);
+      }
+    }
   }
 
   [[nodiscard]] optional<reloco::instant> next_deadline(const optional<reloco::instant> &limit) const noexcept {
@@ -738,70 +1196,108 @@ private:
     return optional<reloco::instant>(first);
   }
 
-  /** @brief One callback, or none: ready nodes first, then due timers, then (if allowed) a wait. */
+  [[nodiscard]] bool out_of_work() const noexcept {
+    return core_.outstanding() == 0 && running_ == 0 && head_ == nullptr && !core_.has_incoming();
+  }
+
+  /** @brief Everyone re-checks: idle threads wake, a sleeping wait() returns. */
+  void wake_everyone() noexcept {
+    if constexpr (multi) {
+      if (idle_ != 0) {
+        idle_cv_.notify_all();
+      }
+      if (polling_) {
+        Platform::interrupt(backend_);
+      }
+    }
+  }
+
+  /** @brief Sleeps in the platform with the lock released; this thread is the one in `wait`. */
+  [[nodiscard]] result<void> platform_wait(guard &g, const optional<reloco::instant> &deadline) noexcept {
+    polling_ = true;
+    g.unlock();
+    auto r = Platform::wait(backend_, deadline);
+    g.lock();
+    polling_ = false;
+    ++wait_cycle_;
+    if constexpr (multi) {
+      if (waiters_ != 0) {
+        done_cv_.notify_all();
+      }
+      if (idle_ != 0) {
+        idle_cv_.notify_one(); // someone else takes over waiting while this thread dispatches
+      }
+    }
+    return r;
+  }
+
+  /** @brief One callback, or none: dispatches what is ready, else waits (in the platform, or for the thread in
+   * the platform). */
   [[nodiscard]] result<std::size_t> step(const optional<reloco::instant> &limit) noexcept {
+    guard g(lock_);
     if (!open_) {
       return reloco::unexpected(error::not_initialized);
     }
     for (;;) {
       if (stopped()) {
+        wake_everyone();
         return std::size_t{0};
       }
-      core_.drain_incoming();
-      if (core_.dispatch_one()) {
-        return std::size_t{1};
-      }
+      drain_incoming();
       const reloco::instant at = now();
-      if (fire_due_timer(at)) {
+      collect_due_timers(at);
+      if (dispatch_one(g)) {
         return std::size_t{1};
       }
       if (limit.has_value() && !(at < *limit)) {
         return std::size_t{0};
       }
-      if (core_.outstanding() == 0 && !core_.has_ready()) {
-        return std::size_t{0}; // out of work
+      if (out_of_work()) {
+        wake_everyone();
+        return std::size_t{0};
       }
-      RELOCO_TRY(Platform::wait(backend_, next_deadline(limit)));
+      if (!polling_ && control_pending_ == 0) {
+        RELOCO_TRY(platform_wait(g, next_deadline(limit)));
+        continue;
+      }
+      if constexpr (multi) {
+        ++idle_;
+        idle_cv_.wait(lock_, limit);
+        --idle_;
+      }
     }
   }
 
   [[nodiscard]] result<std::size_t> poll_pass(bool just_one) noexcept {
+    guard g(lock_);
     if (!open_) {
       return reloco::unexpected(error::not_initialized);
     }
     if (stopped()) {
       return std::size_t{0};
     }
-    core_.drain_incoming();
+    drain_incoming();
+    const std::uint64_t sequence_limit = timer_sequence_;
     reloco::instant at = now();
-    if (core_.local_size() == 0 && !timer_due(at)) {
+    collect_due_timers(at, sequence_limit);
+    if (head_ == nullptr && !polling_ && control_pending_ == 0) {
       // Let a platform that collects readiness in wait() (epoll, kevent, poll) do so, without sleeping.
-      RELOCO_TRY(Platform::wait(backend_, optional<reloco::instant>(at)));
-      core_.drain_incoming();
+      RELOCO_TRY(platform_wait(g, optional<reloco::instant>(at)));
+      drain_incoming();
       at = now();
+      collect_due_timers(at, sequence_limit);
     }
     std::size_t total = 0;
     // Only what is ready now: nodes queued and timers started during the pass wait for the next one.
-    for (std::size_t budget = core_.local_size(); budget != 0 && core_.local_size() != 0 && !stopped(); --budget) {
-      if (core_.run_front()) {
+    for (std::size_t budget = local_size_; budget != 0 && head_ != nullptr && !stopped(); --budget) {
+      if (dispatch_one(g)) {
         ++total;
         if (just_one) {
-          return total;
+          break;
         }
       }
     }
-    const std::uint64_t sequence_limit = timer_sequence_;
-    while (!stopped() && fire_due_timer(at, sequence_limit)) {
-      ++total;
-      if (just_one) {
-        break;
-      }
-    }
     return total;
-  }
-
-  [[nodiscard]] bool timer_due(reloco::instant at) const noexcept {
-    return !timers_.empty() && !(at < timers_.begin()->deadline_);
   }
 
   [[nodiscard]] result<std::size_t> run_loop(const optional<reloco::instant> &limit) noexcept {
@@ -820,11 +1316,25 @@ private:
 
   typename Platform::backend_type backend_{};
   detail::reactor_core core_{&basic_reactor::interrupt_thunk, this};
+  mutable mutex_type lock_{};
+  condition_type idle_cv_{}; // threads with nothing to do while another is in the platform's wait
+  condition_type done_cv_{}; // a callback returned, or a wait ended: for settle() and quiescing
   timer_tree timers_;
-  /** @brief The watch whose callback is running, until it returns, is cancelled or is destroyed. */
-  value_ptr<watch> dispatching_{};
+  RELOCO_BEGIN_UNSAFE_CODE
+  // NOLINTBEGIN(reloco-pointer-annotation)
+  node *head_{nullptr};
+  node *tail_{nullptr};
+  // NOLINTEND(reloco-pointer-annotation)
+  RELOCO_END_UNSAFE_CODE
+  std::size_t local_size_{0};
+  std::size_t running_{0};         // callbacks running now
+  std::size_t idle_{0};            // threads waiting on idle_cv_
+  std::size_t waiters_{0};         // threads waiting on done_cv_
+  std::size_t control_pending_{0}; // control_scope objects open: nobody enters Platform::wait
   std::uint64_t timer_sequence_{0};
+  std::uint64_t wait_cycle_{0};
   std::atomic<bool> stopped_{false};
+  bool polling_{false}; // a thread is in Platform::wait
   bool open_{false};
 };
 

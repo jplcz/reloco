@@ -124,9 +124,52 @@ for posts from elsewhere.
 
 ### Threads
 
-The `single_threaded` policy, the only one so far, means one context runs the reactor and also does everything else:
-arming, starting, cancelling and destroying objects. Three things are safe from anywhere: `watch_base::notify`,
+The second template argument picks the threading policy.
+
+- **`single_threaded`** (the default): one context runs the reactor and also does everything else: arming,
+  starting, cancelling and destroying objects. Nothing is locked.
+- **`multi_threaded`**: any number of threads call `run` or `poll` on the same reactor, and objects can be armed,
+  started, posted, cancelled and destroyed from any thread. The locks come from the platform (`Platform::sync`),
+  so a kernel uses its own mutexes and condition variables.
+
+With either policy three things are safe from anywhere, including interrupt handlers: `watch_base::notify`,
 `completion::post` and `stop`.
+
+```cpp
+using mt_reactor = reloco::io::basic_reactor<reloco::io::epoll_platform, reloco::io::multi_threaded>;
+mt_reactor r;
+(void)r.open();
+mt_reactor::work_guard guard(r);
+std::thread workers[4];
+for (auto &t : workers) t = std::thread([&r] { (void)r.run(); });
+// ... arm, post, start from anywhere ...
+r.stop();
+for (auto &t : workers) t.join();
+```
+
+What `multi_threaded` guarantees:
+
+- **One object's callbacks never overlap.** A watch that becomes ready again, or a completion posted again, while its
+  callback runs on one thread is held back and dispatched after that callback returns.
+- **Strands.** Objects put on the same `reactor::strand` (`set_strand(s)` on a watch or timer, or a completion
+  constructed with the strand) never run concurrently with each other either. Ready objects of a busy strand wait
+  their turn, in the order they became ready.
+- **`cancel()` does not wait.** It stops future callbacks and returns whether one was still to come, but a callback
+  already running on another thread finishes.
+- **Destroying waits.** The destructor cancels and then, if the object's callback is running on another thread,
+  waits for it to return. Called from inside the object's own callback, it does not wait (the reactor then touches
+  nothing of the object). Do not destroy an object from a callback that the object's own callback is waiting for.
+- **Leader and followers.** One thread at a time sleeps in the platform's `wait`. The others wait on a condition
+  variable and take over as work arrives, so a burst of readiness spreads over the threads.
+
+Platform costs in `multi_threaded` mode:
+
+- **epoll and kqueue** collect readiness inside `wait`. A watch cancelled while another thread is in `wait` may
+  already be in that wait's event buffer, so `cancel` interrupts the wait and lets it finish first. Arming and
+  re-arming need nothing extra.
+- **poll and select** hand the whole watch table to the kernel. Every arm, re-arm and cancel interrupts the
+  thread in `wait` and keeps all threads out of the kernel until the table has changed.
+- Kernel ports, whose sources call `notify` directly, need neither.
 
 ## User-space platforms
 
@@ -175,6 +218,16 @@ struct my_platform {
 
   static result<void> wait(backend_type &, const optional<reloco::instant> &deadline) noexcept;
   static void interrupt(backend_type &) noexcept;
+
+  // Only for basic_reactor<my_platform, multi_threaded>:
+  struct sync {
+    class mutex;      // lock(), unlock()
+    class condition;  // wait(mutex &, const optional<reloco::instant> &deadline), notify_one(), notify_all()
+    using thread_id = ...;  // == and !=
+    static thread_id current_thread() noexcept;
+  };
+  static constexpr bool delivers_in_wait = ...;   // default true
+  static constexpr bool concurrent_control = ...; // default false
 };
 ```
 
@@ -196,6 +249,17 @@ The rules:
   reactor looks again.
 - **interrupt** makes a sleeping `wait` return, or the next `wait` return at once. It must be safe in every context
   where `notify` and `post` are.
+- **sync** is needed only by `multi_threaded`. `mutex` is the reactor's lock: it is held only briefly, never
+  around a callback or a `wait`, and never taken from interrupt context. `condition` waits release the mutex,
+  may wake early, and take an absolute deadline on the platform's clock. `current_thread()` identifies the caller,
+  so a destructor called from inside its own callback is recognized. The user-space platforms use `posix_sync`
+  (pthreads).
+- **delivers_in_wait** says `wait` calls `deliver`. Then `cancel` lets a wait in progress finish before it
+  returns, because that wait may hold readiness for the watch being cancelled. A kernel port whose sources call
+  `notify` sets it to `false`.
+- **concurrent_control** says `attach`, `modify` and `detach` may run while another thread is in `wait`, as
+  epoll, kqueue and a kernel source with its own lock allow. When it is `false` (poll, select), the reactor gets
+  every thread out of `wait` before changing a watch.
 
 `io/manual_platform.hpp` is a complete small platform with simulated time, written the way a kernel platform would
 be. It is meant for tests of code built on the reactor. Its `manual_source` plays the part of a kernel wait queue.

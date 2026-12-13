@@ -47,6 +47,16 @@ Both ports use the same handshake between `interrupt` and `wait`. It is the same
 An interrupt that comes after the sleeper registered finds it. An interrupt that came before is seen by the check.
 Either way, nothing is lost.
 
+## Several threads
+
+Both ports also supply `sync` (mutex, condition variable, thread identity) from the kernel's own primitives, so
+`basic_reactor<freebsd_platform, multi_threaded>` and `basic_reactor<haiku_platform, multi_threaded>` work with a
+pool of kernel threads all calling `run()`: FreeBSD `mtx(9)` and `condvar(9)` with `curthread`, Haiku `mutex` and
+`ConditionVariable` with `thread_get_current_thread_id()`. The reactor's mutex is never held around a callback or a
+sleep, and never taken by `notify` or `post`, which stay lock-free. Both ports set `delivers_in_wait = false` and
+`concurrent_control = true`: their sources report through `notify` under their own lock, so cancelling a watch
+never has to interrupt a sleeping thread.
+
 ## Two ways to drive the reactor
 
 - **A thread of its own.** A kernel thread calls `r.run()`, which sleeps in `wait` between events. This is the
@@ -92,6 +102,7 @@ runs callbacks.
 #include <sys/param.h>
 #include <sys/systm.h>
 #include <sys/callout.h>
+#include <sys/condvar.h>
 #include <sys/kernel.h>
 #include <sys/lock.h>
 #include <sys/mutex.h>
@@ -139,6 +150,39 @@ struct freebsd_platform {
   };
 
   // A watch's entry in its source's list: the counterpart of a Linux wait_queue_entry.
+  // ---- for basic_reactor<freebsd_platform, multi_threaded> ----
+  struct sync {
+    class mutex {
+    public:
+      mutex() noexcept { mtx_init(&m_, "ioreact", nullptr, MTX_DEF); }
+      ~mutex() { mtx_destroy(&m_); }
+      void lock() noexcept { mtx_lock(&m_); }
+      void unlock() noexcept { mtx_unlock(&m_); }
+      struct mtx m_;
+    };
+    class condition {
+    public:
+      condition() noexcept { cv_init(&cv_, "ioreact"); }
+      ~condition() { cv_destroy(&cv_); }
+      void wait(mutex &m, const reloco::optional<reloco::instant> &deadline) noexcept {
+        if (deadline.has_value()) {
+          (void)cv_timedwait_sbt(&cv_, &m.m_, to_sbt(*deadline), 0, C_ABSOLUTE); // EWOULDBLOCK: fine
+        } else {
+          cv_wait(&cv_, &m.m_);
+        }
+      }
+      void notify_one() noexcept { cv_signal(&cv_); }
+      void notify_all() noexcept { cv_broadcast(&cv_); }
+
+    private:
+      struct cv cv_;
+    };
+    using thread_id = const struct thread *;
+    static thread_id current_thread() noexcept { return curthread; }
+  };
+  static constexpr bool delivers_in_wait = false;  // sources call notify(); wait() only sleeps
+  static constexpr bool concurrent_control = true; // the source lock makes attach/detach safe at any time
+
   struct watch_data {
     TAILQ_ENTRY(watch_data) link{};
     reloco::value_ptr<reloco::io::watch_base> watch{};
@@ -522,6 +566,40 @@ struct haiku_platform {
     struct timer timer{};
     std::atomic<bool> timer_armed{false};
   };
+
+  // ---- for basic_reactor<haiku_platform, multi_threaded> ----
+  struct sync {
+    class mutex {
+    public:
+      mutex() noexcept { mutex_init(&m_, "io reactor"); }
+      ~mutex() { mutex_destroy(&m_); }
+      void lock() noexcept { mutex_lock(&m_); }
+      void unlock() noexcept { mutex_unlock(&m_); }
+      ::mutex m_;
+    };
+    class condition {
+    public:
+      condition() noexcept { cv_.Init(this, "io reactor idle"); }
+      void wait(mutex &m, const reloco::optional<reloco::instant> &deadline) noexcept {
+        // Wait(mutex*) releases the mutex once the entry is registered, so no notify is lost (**check** the
+        // overload on your revision; older ones need Add() + mutex_unlock() + entry.Wait() + mutex_lock()).
+        if (deadline.has_value()) {
+          (void)cv_.Wait(&m.m_, B_ABSOLUTE_TIMEOUT, to_bigtime(*deadline));
+        } else {
+          (void)cv_.Wait(&m.m_);
+        }
+      }
+      void notify_one() noexcept { cv_.NotifyOne(); }
+      void notify_all() noexcept { cv_.NotifyAll(); }
+
+    private:
+      ConditionVariable cv_;
+    };
+    using thread_id = ::thread_id; // Haiku's own type, from <OS.h>
+    static thread_id current_thread() noexcept { return thread_get_current_thread_id(); }
+  };
+  static constexpr bool delivers_in_wait = false;
+  static constexpr bool concurrent_control = true;
 
   struct watch_data : DoublyLinkedListLinkImpl<watch_data> {
     reloco::value_ptr<reloco::io::watch_base> watch{};

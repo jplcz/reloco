@@ -90,6 +90,12 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
   static_assert(MaxEvents > 0 && MaxEvents <= 0x7FFFFFFF, "io: MaxEvents out of range");
 
   using source_type = int;
+  /** @brief Locks for `basic_reactor<..., multi_threaded>`. */
+  using sync = posix_sync;
+  /** @brief `wait` delivers readiness itself (so `cancel` lets a wait in progress finish first). */
+  static constexpr bool delivers_in_wait = true;
+  /** @brief The kernel lets descriptors be added and removed while another thread waits. */
+  static constexpr bool concurrent_control = true;
 
   struct backend_type {
     int kq{-1};
