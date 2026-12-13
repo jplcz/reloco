@@ -251,6 +251,9 @@ Intra-procedural and flow-sensitive (NLL-style):
 - A *shared* borrow (const target) excludes mutation of the place: assignment, `++`/`--`, a
   non-const method call, a non-const reference argument, or a move (`&&` argument).
 - A *mutable* borrow excludes every use of an overlapping place.
+- Whether a view borrows mutably follows what it can write: `T *` and `span<T>` borrow mutably, `const T *` and
+  `span<const T>` shared. A view whose `data()` returns only pointers to const (`string_view`, though it is
+  templated on `char`) borrows shared.
 - A range-for borrows its range for the whole body, mutably if the loop variable is a non-const reference.
 - Disjoint fields do not overlap.
 - **Derived borrows**: a variable initialised from another borrowing variable keeps everything that variable borrows

@@ -44,6 +44,7 @@
 
 - reloco-tidy: storing a pointer parameter's value (`p_(p)`, `p_ = p`) and storing the address of a reference to a handle (`other_ = &peer`) were not seen as borrows by `reloco-lifetime-annotations`.
 - reloco-tidy: `reloco-borrow-check` and `reloco-aliased-arguments` treated `reloco::value_ptr` differently from a raw pointer, reporting `v.owner_->remove(v)` and use of a node after reading its stored `value_ptr` link.
+- reloco-tidy: `reloco-borrow-check` took a `string_view` (any view templated on a non-const `char`) for a mutable borrow, so reading the object it views, as `const string_view shown = text(); ... selection_start()`, was reported. A view whose `data()` returns only pointers to const now borrows shared.
 - `detail/sanitizer.hpp`: `RELOCO_USE_VALGRIND` never took effect. clang-format had turned `RELOCO_HAS_INCLUDE(<valgrind/memcheck.h>)` into `<valgrind / memcheck.h>`, a header that never exists.
 - `utf.hpp`: `utf8_to_utf16_length` was a non-inline function defined in the header, so including `utf.hpp` from two translation units failed to link.
 

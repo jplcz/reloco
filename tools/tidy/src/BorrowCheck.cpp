@@ -321,6 +321,20 @@ bool isMutableTarget(QualType t) {
   if (t->isPointerType())
     return !t->getPointeeType().isConstQualified();
   if (const auto *rd = t->getAsCXXRecordDecl()) {
+    // A view whose data() gives only pointers to const (string_view over char) reads its target, whatever the
+    // element type it is templated on.
+    bool hasData = false;
+    bool mutableData = false;
+    if (const CXXRecordDecl *def = rd->getDefinition()) {
+      for (const CXXMethodDecl *md : def->methods()) {
+        if (md->getIdentifier() && md->getName() == "data" && md->getReturnType()->isPointerType()) {
+          hasData = true;
+          mutableData = mutableData || !md->getReturnType()->getPointeeType().isConstQualified();
+        }
+      }
+    }
+    if (hasData && !mutableData)
+      return false;
     // gsl::Pointer views are templated on the element: span<T> mutable, span<const T> shared.
     if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
       const auto &args = spec->getTemplateArgs();

@@ -384,3 +384,28 @@ int meter_per_iteration(int n) noexcept {
   }
   return sum;
 }
+
+// --- a string view over `char` reads its characters: its data() gives `const char *` whatever it is templated on ----
+template <typename CharT> struct RELOCO_POINTER basic_text_view {
+  const CharT *p = nullptr;
+  unsigned long n = 0;
+  const CharT *data() const noexcept { return p; }
+  unsigned long size() const noexcept { return n; }
+};
+struct text_field {
+  char buf_[8] = {};
+  unsigned long scroll_ = 0;
+  basic_text_view<char> text() const noexcept RELOCO_LIFETIMEBOUND { return {&buf_[0], 8}; }
+  unsigned long selection() const noexcept { return scroll_; }
+  unsigned long draw() noexcept {
+    const basic_text_view<char> shown = text();
+    const unsigned long from = selection(); // reading this while shown reads it too
+    return shown.size() + from + scroll_;
+  }
+  void clear() noexcept { scroll_ = 0; }
+  unsigned long draw_then_clear() noexcept {
+    const basic_text_view<char> shown = text();
+    clear(); // expect: reloco-borrow-check
+    return shown.size();
+  }
+};
