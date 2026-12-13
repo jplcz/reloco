@@ -586,6 +586,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_atomic_ring_buffer.cpp
         tests/test_mpmc_queue.cpp
         tests/test_btree.cpp
+        tests/test_no_sanitize.cpp
         tests/test_codecs.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp

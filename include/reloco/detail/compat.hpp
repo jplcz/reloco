@@ -69,6 +69,48 @@
 #define RELOCO_HAS_FEATURE(feature) 0
 #endif
 
+/**
+ * @brief Function attributes that turn off one sanitizer's instrumentation in that function, for code that must
+ * read memory a sanitizer would flag: another thread's or its own unused stack (stack painting and high-water
+ * marks), poisoned allocator slack, a crash handler walking damaged memory. Each expands to nothing where the
+ * compiler has no such attribute, and costs nothing when the sanitizer is off.
+ *
+ * - `RELOCO_NO_SANITIZE_ADDRESS`: AddressSanitizer and HWAddressSanitizer, and their kernel forms (KASAN,
+ *   KHWASAN).
+ * - `RELOCO_NO_SANITIZE_THREAD`: ThreadSanitizer (KCSAN in a kernel built with Clang).
+ * - `RELOCO_NO_SANITIZE_MEMORY`: MemorySanitizer (Clang only).
+ * - `RELOCO_NO_SANITIZE_UNDEFINED`: UndefinedBehaviorSanitizer.
+ *
+ * Put the attribute on the function that does the access. GCC and Clang do not inline such a function into an
+ * instrumented one, so the access stays uninstrumented; code it calls is instrumented as usual.
+ */
+#if defined(__clang__) && RELOCO_HAS_ATTRIBUTE(no_sanitize)
+#define RELOCO_NO_SANITIZE_ADDRESS                                                                                     \
+  __attribute__((no_sanitize("address", "hwaddress", "kernel-address", "kernel-hwaddress")))
+#define RELOCO_NO_SANITIZE_THREAD __attribute__((no_sanitize("thread")))
+#define RELOCO_NO_SANITIZE_MEMORY __attribute__((no_sanitize("memory")))
+#define RELOCO_NO_SANITIZE_UNDEFINED __attribute__((no_sanitize("undefined")))
+#elif defined(__GNUC__)
+#if __GNUC__ >= 11
+#define RELOCO_NO_SANITIZE_ADDRESS __attribute__((no_sanitize_address, no_sanitize("hwaddress", "kernel-hwaddress")))
+#else
+#define RELOCO_NO_SANITIZE_ADDRESS __attribute__((no_sanitize_address))
+#endif
+#define RELOCO_NO_SANITIZE_THREAD __attribute__((no_sanitize_thread))
+#define RELOCO_NO_SANITIZE_MEMORY
+#define RELOCO_NO_SANITIZE_UNDEFINED __attribute__((no_sanitize_undefined))
+#elif defined(_MSC_VER)
+#define RELOCO_NO_SANITIZE_ADDRESS __declspec(no_sanitize_address)
+#define RELOCO_NO_SANITIZE_THREAD
+#define RELOCO_NO_SANITIZE_MEMORY
+#define RELOCO_NO_SANITIZE_UNDEFINED
+#else
+#define RELOCO_NO_SANITIZE_ADDRESS
+#define RELOCO_NO_SANITIZE_THREAD
+#define RELOCO_NO_SANITIZE_MEMORY
+#define RELOCO_NO_SANITIZE_UNDEFINED
+#endif
+
 #if RELOCO_CXX17 && RELOCO_HAS_CPP_ATTRIBUTE(nodiscard)
 #define RELOCO_NODISCARD [[nodiscard]]
 #else

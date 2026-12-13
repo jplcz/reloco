@@ -6104,6 +6104,15 @@ gating), and `RELOCO_BLOCK_RVALUE_ACCESS(Type)` (deletes a container's
 rvalue accessors so a borrow can never outlive a temporary). See
 [Lifetime safety](lifetime-safety.md).
 
+`include/reloco/detail/compat.hpp` also provides function attributes that
+turn off one sanitizer's instrumentation in a single function:
+`RELOCO_NO_SANITIZE_ADDRESS` (ASan, HWASan, KASAN, KHWASAN),
+`RELOCO_NO_SANITIZE_THREAD`, `RELOCO_NO_SANITIZE_MEMORY` (Clang) and
+`RELOCO_NO_SANITIZE_UNDEFINED`. They are for code that must read memory a
+sanitizer would flag, such as unused stack when measuring a high-water mark,
+or damaged memory in a crash handler. Each expands to nothing where the
+compiler lacks the attribute.
+
 ## `reloco_config.hpp`
 
 `include/reloco/reloco_config.hpp`
