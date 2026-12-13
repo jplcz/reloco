@@ -54,3 +54,14 @@ std::uint8_t bad_negative_quotient(std::uint8_t v) noexcept {
 // A negative divisor flips the range: [0, 255] / -1 is [-255, 0].
 std::int8_t bad_negative_divisor(std::uint8_t v) noexcept { return static_cast<std::int8_t>(v / -1); }  // expect: reloco-narrowing-flow
 std::int16_t negative_divisor(std::uint8_t v) noexcept { return static_cast<std::int16_t>(v / -2); }
+// Or/xor of non-negative operands stays below the next power of two: flag enums combine within their type.
+enum class flags8 : std::uint8_t { a = 1, b = 0x80 };
+flags8 combine(flags8 x, flags8 y) noexcept {
+  return static_cast<flags8>(static_cast<std::uint8_t>(x) | static_cast<std::uint8_t>(y));
+}
+std::uint8_t toggle(std::uint8_t x, std::uint8_t y) noexcept { return static_cast<std::uint8_t>(x ^ y); }
+// ... but a wider operand still overflows the byte.
+std::uint8_t bad_wide_or(std::uint8_t x, std::uint16_t y) noexcept { return static_cast<std::uint8_t>(x | y); }  // expect: reloco-narrowing-flow
+// A left shift by a known amount scales the range: [0, 15] << 4 is [0, 240].
+std::uint8_t high_nibble(std::uint8_t v) noexcept { return static_cast<std::uint8_t>((v & 0x0FU) << 4U); }
+std::uint8_t bad_shift(std::uint8_t v) noexcept { return static_cast<std::uint8_t>((v & 0x1FU) << 4U); }  // expect: reloco-narrowing-flow

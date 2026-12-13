@@ -112,6 +112,20 @@ Range rangeOf(const Expr *e, ASTContext &ctx, int depth = 0) {
       if (r.lo > 0)
         return clampTo({l.lo >= 0 ? 0 : -(r.hi - 1), r.hi - 1}, full);
       break;
+    case BO_Or:
+    case BO_Xor:
+      // Non-negative operands set no bit above the highest one either of them can have.
+      if (l.lo >= 0 && r.lo >= 0) {
+        i128 cover = 1;
+        while (cover <= std::max(l.hi, r.hi))
+          cover <<= 1;
+        return clampTo({bo->getOpcode() == BO_Or ? std::max(l.lo, r.lo) : 0, cover - 1}, full);
+      }
+      break;
+    case BO_Shl:
+      if (r.lo >= 0 && r.hi < 64 && l.lo >= 0 && l.hi < (static_cast<i128>(1) << 62))
+        return clampTo({l.lo << static_cast<int>(r.lo), l.hi << static_cast<int>(r.hi)}, full);
+      break;
     case BO_Shr:
       if (r.lo >= 0 && r.hi < 64 && l.lo >= 0)
         return clampTo({l.lo >> static_cast<int>(r.hi), l.hi >> static_cast<int>(r.lo)}, full);
