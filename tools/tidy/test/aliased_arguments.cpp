@@ -4,6 +4,7 @@
 
 // checks: reloco-aliased-arguments
 #include <reloco/lifetime.hpp>
+#include <reloco/value_ptr.hpp>
 
 struct pair_t {
   int a = 0;
@@ -131,3 +132,18 @@ struct self_ref_t {
     peer_->swap_with(*peer_); // expect: reloco-aliased-arguments
   }
 };
+
+// --- `link->f(x)` through reloco::value_ptr passes the pointee, as a raw pointer would ----
+struct tree_group;
+struct tree_item {
+  reloco::value_ptr<tree_group> owner_{};
+  tree_item *raw_owner_ = nullptr;
+  void leave() & noexcept;
+};
+struct tree_group {
+  void remove(tree_item &child) & noexcept { child.owner_ = nullptr; }
+};
+void tree_item::leave() & noexcept {
+  owner_->remove(*this);
+}
+void detach(tree_item &v) noexcept { v.owner_->remove(v); }

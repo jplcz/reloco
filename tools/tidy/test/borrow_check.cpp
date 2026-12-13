@@ -4,6 +4,7 @@
 
 // checks: reloco-borrow-check
 #include <reloco/lifetime.hpp>
+#include <reloco/value_ptr.hpp>
 
 struct buf {
   int a = 0;
@@ -301,3 +302,21 @@ int depth(node_handle p) noexcept {
   }
   return steps;
 }
+
+// --- a method returning a stored reloco::value_ptr hands out a link, as one returning `T *` does ----
+struct linked_view;
+struct linked_group {
+  int children = 0;
+  void adopt(linked_view &) & noexcept { ++children; }
+};
+struct linked_view {
+  reloco::value_ptr<linked_group> owner_{};
+  int slot = 0;
+  reloco::value_ptr<linked_group> owner() const noexcept { return owner_; }
+  void attach_sibling(linked_view &sibling) & noexcept {
+    if (const reloco::value_ptr<linked_group> o = owner()) {
+      slot = 1; // this object is not what o points at
+      o->adopt(sibling);
+    }
+  }
+};
