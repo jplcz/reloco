@@ -405,3 +405,26 @@ TYPED_TEST(IoThreadsTest, StopWakesEveryThread) {
 }
 
 #endif // RELOCO_IO_HAS_POSIX
+
+#if RELOCO_IO_HAS_POSIX
+TYPED_TEST(IoThreadsTest, CancelSignalFromAnotherThread) {
+  using reactor = typename TestFixture::reactor;
+  this->start_threads();
+  constexpr int n = 64;
+  typename reactor::cancel_signal sig(this->r);
+  std::atomic<int> runs{0};
+  std::vector<std::unique_ptr<typename reactor::cancel_slot>> slots;
+  for (int i = 0; i < n; ++i) {
+    slots.push_back(std::make_unique<typename reactor::cancel_slot>());
+    slots.back()->on_cancel([&runs]() noexcept { runs.fetch_add(1); });
+    slots.back()->connect(sig);
+  }
+  std::thread emitter([&sig] { EXPECT_TRUE(sig.emit()); });
+  emitter.join();
+  EXPECT_TRUE(this->eventually([&runs] { return runs.load() == n; }));
+  // Destroying slots while others may still be running is safe.
+  slots.clear();
+  this->stop_threads();
+  EXPECT_EQ(runs.load(), n);
+}
+#endif

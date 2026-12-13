@@ -390,3 +390,91 @@ TEST_F(IoReactorTest, NextExpiryForExternallyDrivenReactors) {
   }
   EXPECT_EQ(runs, 2);
 }
+
+TEST_F(IoReactorTest, CancelSignalRunsConnectedSlots) {
+  reactor::cancel_signal sig(r);
+  std::string order;
+  reactor::cancel_slot a, b, late;
+  a.on_cancel([&order]() noexcept { order += 'a'; });
+  b.on_cancel([&order]() noexcept { order += 'b'; });
+  late.on_cancel([&order]() noexcept { order += 'L'; });
+  a.connect(sig);
+  b.connect(sig);
+  EXPECT_EQ(ran(r.poll()), 0U); // nothing emitted
+  EXPECT_TRUE(sig.emit());
+  EXPECT_FALSE(sig.emit()); // sticky: emitting again does nothing
+  EXPECT_TRUE(sig.emitted());
+  EXPECT_EQ(ran(r.poll()), 2U);
+  EXPECT_EQ(order.size(), 2U);
+  EXPECT_EQ(ran(r.poll()), 0U); // once per emit
+  // Connected after the emit: runs at once.
+  late.connect(sig);
+  EXPECT_EQ(ran(r.poll()), 1U);
+  EXPECT_EQ(order.back(), 'L');
+  // reset: usable again.
+  sig.reset();
+  EXPECT_FALSE(sig.emitted());
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_TRUE(sig.emit());
+  EXPECT_EQ(ran(r.poll()), 3U);
+  EXPECT_TRUE(a.connected());
+  EXPECT_FALSE(a.disconnect()); // everything already ran: no callback was still to come
+  EXPECT_FALSE(a.connected());
+  (void)b.disconnect();
+  (void)late.disconnect();
+}
+
+TEST_F(IoReactorTest, CancelSlotDisconnectDropsAQueuedCallback) {
+  reactor::cancel_signal sig(r);
+  int runs = 0;
+  reactor::cancel_slot s;
+  s.on_cancel([&runs]() noexcept { ++runs; });
+  s.connect(sig);
+  sig.emit();
+  EXPECT_EQ(ran(r.poll_one()), 1U);
+  EXPECT_EQ(runs, 1);
+  sig.reset();
+  sig.emit();
+  // Emitted, slots not yet fanned out: disconnecting first means no callback.
+  EXPECT_FALSE(s.disconnect()); // nothing was queued yet, but it is disconnected now
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_EQ(runs, 1);
+  EXPECT_FALSE(s.connected());
+}
+
+TEST_F(IoReactorTest, CancelSlotCancelsAnOperation) {
+  // The typical use: a read with a timeout. Whichever comes first cancels the other.
+  manual_source rx;
+  reactor::cancel_signal timed_out(r);
+  reactor::timer deadline;
+  reactor::watch w;
+  reactor::cancel_slot stop_read;
+  std::string what;
+  w.on_ready([&what, &deadline](io_events) noexcept {
+    what = "read";
+    (void)deadline.cancel();
+  });
+  deadline.on_expiry([&timed_out]() noexcept { timed_out.emit(); });
+  stop_read.on_cancel([&what, &w]() noexcept {
+    what = "timeout";
+    (void)w.cancel();
+  });
+  ASSERT_TRUE(w.arm(r, &rx, readable, trigger::oneshot));
+  stop_read.connect(timed_out);
+  deadline.start_after(r, duration::from_secs(5));
+  EXPECT_EQ(ran(r.run()), 2U); // the expiry, then the slot; then nothing is left
+  EXPECT_EQ(what, "timeout");
+  EXPECT_FALSE(w.attached());
+  (void)stop_read.disconnect();
+}
+
+TEST_F(IoReactorTest, SlotMayDestroyItselfFromItsCallback) {
+  reactor::cancel_signal sig(r);
+  std::optional<reactor::cancel_slot> s;
+  s.emplace();
+  s->on_cancel([&s]() noexcept { s.reset(); });
+  s->connect(sig);
+  sig.emit();
+  EXPECT_EQ(ran(r.poll()), 1U);
+  EXPECT_FALSE(s.has_value());
+}

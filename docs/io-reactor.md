@@ -89,6 +89,38 @@ from another thread, from an interrupt handler and, on the user-space platforms,
 completion that is already queued does nothing and returns `false`. That makes a completion a coalescing "something
 changed, look again" signal as well as a way to hand work to the loop.
 
+### Cancellation
+
+`reactor::cancel_signal` is a stop request that can be raised from anywhere and is answered on the reactor.
+`emit()` is lock-free and safe in interrupt handlers. Every `reactor::cancel_slot` connected to the signal then
+runs its callback on the reactor, as an ordinary object: serialized, on its strand if it has one, and safe to
+destroy from any thread.
+
+The signal is sticky. Once emitted it stays emitted until `reset()`, and a slot connected afterwards runs at once,
+so it does not matter whether the operation started before or after the stop request. Slots queued by one emit run
+in the same `poll()` pass as the emit.
+
+```cpp
+// A read that gives up after 5 seconds.
+reactor::cancel_signal timed_out(r);
+reactor::timer deadline;
+deadline.on_expiry([&]() noexcept { timed_out.emit(); });
+
+reactor::cancel_slot stop_read;
+stop_read.on_cancel([&]() noexcept { (void)rx.cancel(); /* report the timeout */ });
+stop_read.connect(timed_out);
+
+deadline.start_after(r, reloco::duration::from_secs(5));
+```
+
+One signal can stop many operations: give every operation of a connection its own slot on the connection's signal,
+and emit it when the connection goes away. `slot.disconnect()` drops a callback that was queued but has not run. The
+signal must outlive its slots.
+
+This is separate from `reloco::cancellation_source`, which work checks by polling or waits on by blocking.
+Code that has a `cancellation_source` and also wants to stop reactor operations emits a signal next to
+`source.cancel()`.
+
 ### Lifetime rules
 
 - A callback may cancel, restart or destroy its own object. The reactor touches nothing after a callback returns.

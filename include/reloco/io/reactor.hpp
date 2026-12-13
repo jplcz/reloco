@@ -123,6 +123,8 @@ template <typename Reactor> class io_watch;
 template <typename Reactor> class io_timer;
 template <typename Reactor> class io_completion;
 template <typename Reactor> class io_strand;
+template <typename Reactor> class io_cancel_signal;
+template <typename Reactor> class io_cancel_slot;
 
 namespace detail {
 
@@ -633,6 +635,127 @@ private:
   bool pending_{false};              // in the timer tree
 };
 
+// ---- cancellation -----------------------------------------------------------------------------------------------
+
+/**
+ * @brief A request to stop, raised from anywhere and answered on the reactor. `emit()` is lock-free and safe from
+ * any context, including interrupt handlers; every `cancel_slot` connected to the signal then runs its callback on
+ * the reactor, like any other object (serialized, on its strand, safely destructible).
+ *
+ * The signal is sticky: once emitted it stays emitted until `reset()`, and a slot connected afterwards runs at
+ * once. That makes it fit for "stop this connection" or "this request timed out": the code that starts an
+ * operation connects a slot whose callback cancels it, whenever that happens to be.
+ *
+ * The signal must outlive the slots connected to it.
+ */
+template <typename Reactor> class io_cancel_signal final : public detail::ready_node {
+public:
+  explicit io_cancel_signal(Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
+      : ready_node(ops), reactor_(std::addressof(reactor)) {}
+  ~io_cancel_signal() { reactor_->destroy_signal(*this); }
+  io_cancel_signal(const io_cancel_signal &) = delete;
+  io_cancel_signal &operator=(const io_cancel_signal &) = delete;
+
+  /** @brief Requests cancellation: every connected slot's callback runs on the reactor. Any context. Returns
+   * false if the signal was already emitted (nothing more happens). */
+  bool emit() noexcept {
+    if (emitted_.exchange(true, std::memory_order_acq_rel)) {
+      return false;
+    }
+    // As in post(): nothing of *this is touched once it is published.
+    detail::reactor_core &core = reactor_->core_;
+    if (core.mark_ready(*this, 0)) {
+      core.interrupt();
+    }
+    return true;
+  }
+
+  [[nodiscard]] bool emitted() const noexcept { return emitted_.load(std::memory_order_acquire); }
+
+  /** @brief Makes the signal usable again. Slots already queued by the last emit still run. Not concurrently
+   * with `emit`. */
+  void reset() noexcept { reactor_->reset_signal(*this); }
+
+private:
+  friend Reactor;
+  template <typename> friend class io_cancel_slot;
+
+  // Dispatching the signal itself runs no callback: it queues its slots (under the reactor's lock).
+  static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
+    auto &self = static_cast<io_cancel_signal &>(node);
+    self.reactor_->fan_out(self);
+    return false;
+  }
+  static void invoke(detail::ready_node &) noexcept {}
+  static void finish(detail::ready_node &) noexcept {}
+  static constexpr node_ops ops{&io_cancel_signal::prepare, &io_cancel_signal::invoke, &io_cancel_signal::finish};
+
+  value_ptr<Reactor> reactor_;
+  RELOCO_BEGIN_UNSAFE_CODE
+  // NOLINTBEGIN(reloco-pointer-annotation)
+  io_cancel_slot<Reactor> *first_{nullptr}; // connected slots, under the reactor's lock
+  // NOLINTEND(reloco-pointer-annotation)
+  RELOCO_END_UNSAFE_CODE
+  std::atomic<bool> emitted_{false};
+};
+
+/**
+ * @brief A callback run when the `cancel_signal` it is connected to is emitted. Connect and disconnect from any
+ * thread; destroying the slot disconnects it (and waits for its callback running on another thread, like every
+ * object).
+ */
+template <typename Reactor> class io_cancel_slot final : public detail::ready_node {
+public:
+  using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
+
+  io_cancel_slot() noexcept : ready_node(ops) {}
+  ~io_cancel_slot() {
+    if (signal_) {
+      signal_->reactor_->destroy_slot(*this);
+    }
+  }
+  io_cancel_slot(const io_cancel_slot &) = delete;
+  io_cancel_slot &operator=(const io_cancel_slot &) = delete;
+
+  /** @brief The callback. Set it before connecting. */
+  template <typename F> void on_cancel(F &&f) noexcept { handler_ = std::forward<F>(f); }
+
+  /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before connecting. */
+  void set_strand(typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { strand_ = &s; }
+
+  /** @brief Connects to @p signal (moving from another signal if connected). If @p signal was already emitted, the
+   * callback runs soon. */
+  void connect(io_cancel_signal<Reactor> &signal RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    signal.reactor_->connect_slot(*this, signal);
+  }
+  /** @brief Disconnects, dropping a callback queued but not yet run. Does not wait for a callback running on
+   * another thread. @return Whether a callback was still to come. */
+  bool disconnect() noexcept { return signal_ ? signal_->reactor_->disconnect_slot(*this) : false; }
+
+  [[nodiscard]] bool connected() const noexcept { return signal_ ? signal_->reactor_->read_locked(connected_) : false; }
+
+private:
+  friend Reactor;
+  template <typename> friend class io_cancel_signal;
+
+  static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
+    return static_cast<io_cancel_slot &>(node).connected_;
+  }
+  static void invoke(detail::ready_node &node) noexcept { static_cast<io_cancel_slot &>(node).handler_(); }
+  static void finish(detail::ready_node &) noexcept {}
+  static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish};
+
+  handler_type handler_{};
+  value_ptr<io_cancel_signal<Reactor>> signal_{}; // the last signal connected to (kept for the destructor)
+  RELOCO_BEGIN_UNSAFE_CODE
+  // NOLINTBEGIN(reloco-pointer-annotation)
+  io_cancel_slot *slot_prev_{nullptr};
+  io_cancel_slot *slot_next_{nullptr};
+  // NOLINTEND(reloco-pointer-annotation)
+  RELOCO_END_UNSAFE_CODE
+  bool connected_{false};
+};
+
 // ---- reactor ----------------------------------------------------------------------------------------------------
 
 /** @brief The event loop (see the file comment). Not copyable or movable: objects refer to it. */
@@ -655,6 +778,8 @@ public:
   using completion = io_completion<basic_reactor>;
   using timer = io_timer<basic_reactor>;
   using strand = io_strand<basic_reactor>;
+  using cancel_signal = io_cancel_signal<basic_reactor>;
+  using cancel_slot = io_cancel_slot<basic_reactor>;
 
   basic_reactor() noexcept = default;
   ~basic_reactor() {
@@ -762,6 +887,8 @@ private:
   friend completion;
   friend timer;
   friend strand;
+  friend cancel_signal;
+  friend cancel_slot;
 
   struct frame : detail::frame_base {
     thread_id thread{};
@@ -1151,6 +1278,93 @@ private:
     settle(g, t, true);
   }
 
+  // ---- cancellation (lock held where noted) ----
+
+  RELOCO_BEGIN_UNSAFE_CODE
+  /** @brief Lock held: queues every slot connected to @p sig that is not queued already. */
+  void fan_out(cancel_signal &sig) noexcept {
+    for (cancel_slot *s = sig.first_; s != nullptr; s = s->slot_next_) {
+      if (queue_slot(*s)) {
+        ++fanned_out_; // part of the emit being dispatched: poll() runs them in the same pass
+      }
+    }
+  }
+  bool queue_slot(cancel_slot &s) noexcept {
+    const std::uint32_t old = s.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
+    if ((old & node::queued_bit) == 0) {
+      append_local(s);
+      return true;
+    }
+    return false;
+  }
+  void unlink_slot(cancel_slot &s) noexcept {
+    cancel_signal &sig = *s.signal_;
+    if (s.slot_prev_ != nullptr) {
+      s.slot_prev_->slot_next_ = s.slot_next_;
+    } else {
+      sig.first_ = s.slot_next_;
+    }
+    if (s.slot_next_ != nullptr) {
+      s.slot_next_->slot_prev_ = s.slot_prev_;
+    }
+    s.slot_prev_ = nullptr;
+    s.slot_next_ = nullptr;
+    s.connected_ = false;
+  }
+  bool disconnect_slot_locked(cancel_slot &s) noexcept {
+    if (!s.connected_) {
+      return false;
+    }
+    unlink_slot(s);
+    return remove_node(s);
+  }
+  void connect_slot(cancel_slot &s, cancel_signal &sig) noexcept {
+    RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
+    guard g(lock_);
+    RELOCO_ASSERT(!s.signal_ || s.signal_->reactor_.get() == this, "io: slot of another reactor");
+    (void)disconnect_slot_locked(s);
+    s.signal_ = &sig;
+    s.slot_prev_ = nullptr;
+    s.slot_next_ = sig.first_;
+    if (sig.first_ != nullptr) {
+      sig.first_->slot_prev_ = &s;
+    }
+    sig.first_ = &s;
+    s.connected_ = true;
+    if (sig.emitted()) {
+      (void)queue_slot(s); // already cancelled: run soon
+      if constexpr (multi) {
+        if (idle_ != 0) {
+          idle_cv_.notify_one();
+        }
+      }
+      if (polling_) {
+        Platform::interrupt(backend_);
+      }
+    }
+  }
+  RELOCO_END_UNSAFE_CODE
+
+  bool disconnect_slot(cancel_slot &s) noexcept {
+    guard g(lock_);
+    return disconnect_slot_locked(s);
+  }
+  void destroy_slot(cancel_slot &s) noexcept {
+    guard g(lock_);
+    (void)disconnect_slot_locked(s);
+    settle(g, s, true);
+  }
+  void reset_signal(cancel_signal &sig) noexcept {
+    guard g(lock_);
+    (void)remove_node(sig);
+    sig.emitted_.store(false, std::memory_order_release);
+  }
+  void destroy_signal(cancel_signal &sig) noexcept {
+    guard g(lock_);
+    RELOCO_ASSERT(sig.first_ == nullptr, "io: cancel_signal destroyed with slots connected");
+    (void)remove_node(sig);
+  }
+
   void destroy_strand(strand &s) noexcept {
     guard g(lock_);
     RELOCO_ASSERT(!s.busy_ && s.head_ == nullptr, "io: strand destroyed while its objects are in use");
@@ -1289,8 +1503,12 @@ private:
     }
     std::size_t total = 0;
     // Only what is ready now: nodes queued and timers started during the pass wait for the next one.
+    fanned_out_ = 0;
     for (std::size_t budget = local_size_; budget != 0 && head_ != nullptr && !stopped(); --budget) {
-      if (dispatch_one(g)) {
+      const bool ran = dispatch_one(g);
+      budget += fanned_out_; // slots queued by a signal in this pass belong to it
+      fanned_out_ = 0;
+      if (ran) {
         ++total;
         if (just_one) {
           break;
@@ -1327,6 +1545,7 @@ private:
   // NOLINTEND(reloco-pointer-annotation)
   RELOCO_END_UNSAFE_CODE
   std::size_t local_size_{0};
+  std::size_t fanned_out_{0};      // slots a signal queued during the current poll() pass
   std::size_t running_{0};         // callbacks running now
   std::size_t idle_{0};            // threads waiting on idle_cv_
   std::size_t waiters_{0};         // threads waiting on done_cv_
