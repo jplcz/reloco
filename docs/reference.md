@@ -158,6 +158,15 @@ where, not a tutorial.
 | `poll_task.hpp` | `poll_task<T>`, `waker_slot` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
 | `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
+| `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
+| `io/events.hpp` | `io::io_events`, `io::interest`, `io::trigger` | Readiness bits (readable, writable, priority, error, hangup) and level/edge/oneshot triggering |
+| `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll or select) and `io::reactor` on it |
+| `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp` | `io::epoll_platform`, `io::kqueue_platform`, `io::basic_poll_platform<N>`, `io::basic_select_platform<N>` | User-space reactor platforms; each needs only its own system header |
+| `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |
+| `io/manual_platform.hpp` | `io::manual_platform`, `io::manual_source` | Simulated-time platform with software wait objects, for testing reactor code |
+| `io/fd_ops.hpp` | `io::read_some_operation`, `read_operation`, `write_some_operation`, `write_operation`, `accept_operation`, `connect_operation`, `io::async_read_some`, ... | C++17 descriptor and socket operations with completion handlers, run by caller-owned operation objects; nothing allocated |
+| `io/async_fd.hpp` | `io::async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept`, `async_connect` | The same operations as C++20 awaitables |
+| `io/coroutine.hpp` | `io::wait_ready`, `io::sleep_until`, `io::sleep_for`, `io::schedule`, `io::with_timeout`, `io::with_deadline`, `io::when_all`, `io::when_any`, `io::spawn` | C++20 awaitables that let a `task<T>` wait on a reactor, each with an optional `cancel_signal`, plus timeouts and combinators |
 | `hint.hpp` | `hint::spin_loop()` | Architecture spin-wait hint (`pause`/`yield`/...) for busy-wait loops, matching Rust's `std::hint::spin_loop()`; no OS dependency, usable in a freestanding/bare-kernel build |
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |
 | `semaphore.hpp` | `semaphore` | Counting semaphore on a futex word (C++20 `std::counting_semaphore` for C++17); no system call when uncontended |
@@ -4309,6 +4318,83 @@ The owner keeps a `cancellation_source` and hands `token()`s to the work.
 cancellation, which makes poll intervals and retry delays interruptible. A
 default-constructed token is never cancelled. Tokens refer to their source,
 which must outlive them and cannot move.
+
+## `io::basic_reactor<Platform, Threading>`
+
+`include/reloco/io/reactor.hpp`
+
+Runs callbacks when watched sources become ready, timers expire or work is
+posted. The platform supplies the clock, the wait and the attach/detach of
+watches, so the same core runs on epoll, kqueue, poll and select and, through
+a kernel's own wait objects and timers, inside a kernel
+([io-kernel-ports.md](io-kernel-ports.md)). Nothing allocates: every object
+embeds its links and its callback (`inplace_function`,
+`RELOCO_IO_HANDLER_CAPACITY` bytes).
+
+- `open()`/`close()`, `now()`; `run()`, `run_until(t)`, `run_for(d)`,
+  `run_one()`, `poll()`, `poll_one()` return how many callbacks ran. `run`
+  returns when no work is left or after `stop()`; `restart()` clears the stop.
+- `work_guard` keeps `run` going with nothing armed; `outstanding_work()`.
+- `next_expiry()` is the earliest timer, for a kernel that drives the reactor
+  with `poll()` and its own one-shot timer.
+- `watch`: `on_ready(f)`, `arm(r, source, interest[, trigger])`,
+  `rearm(interest[, trigger])`, `cancel()`, `attached()`, `armed()`.
+- `timer`: `on_expiry(f)`, `start_at`, `start_after`, `start_periodic`,
+  `cancel()`, `pending()`, `deadline()`, `overruns()`.
+- `completion(r[, strand])`: `on_run(f)`, `post()` (lock-free, from any
+  context, once per run), `cancel()`.
+- `strand(r)`: objects with `set_strand(s)` never run concurrently.
+- `cancel_signal(r)` / `cancel_slot`: see below.
+
+`single_threaded` (default) takes no locks. With `multi_threaded`, many
+threads may `run()` and objects may be used from any thread: one object's
+callbacks never overlap, `cancel()` does not wait, destroying an object
+waits for its callback running elsewhere. The locks come from
+`Platform::sync`. `watch_base::notify`, `completion::post`,
+`cancel_signal::emit` and `stop` are safe from any context, interrupt
+handlers included.
+
+## `io::cancel_signal` / `io::cancel_slot`
+
+`include/reloco/io/reactor.hpp` (`reactor::cancel_signal`, `reactor::cancel_slot`)
+
+A stop request answered on the reactor. `emit()` is lock-free and safe from
+any context; every slot connected to the signal then runs its `on_cancel`
+callback on the reactor, as an ordinary object (serialized, on its strand).
+The signal is sticky until `reset()`: a slot connected after the emit runs at
+once. `slot.disconnect()` drops a queued callback; destroying a slot
+disconnects it. The signal must outlive its slots. Unlike
+`cancellation_source`, which work polls or blocks on, this one runs code on
+the reactor.
+
+## `io::wait_ready` / `io::sleep_for` / `io::schedule` / `io::spawn`
+
+`include/reloco/io/coroutine.hpp` (C++20)
+
+Awaitables for `task<T>` on a reactor: `wait_ready(r, source, interest[,
+cancel])` yields `result<io_events>`, `sleep_until(r, t[, cancel])` and
+`sleep_for(r, d[, cancel])` yield `result<void>`, `schedule(r)` continues on
+the reactor. A wait whose signal is emitted ends with
+`error::operation_canceled`. Each awaitable holds its watch, timer or
+completion inside the coroutine frame, so waiting allocates nothing more.
+`spawn(r, task[, done])` runs a task detached: it starts from the reactor,
+keeps `run()` going until it ends, then passes its `result<T>` to `done`.
+`schedule(r, strand)` continues on a strand. `with_timeout(r, d, make[, cancel])` and `with_deadline` wrap a
+wait built around their own signal and yield `timed_out` when the time runs out. `when_all(tasks...)` yields a
+`tuple` of results; `when_any(stop, tasks...)` yields the first finisher's index and result, emitting `stop` for
+the others.
+
+## `io::fd_operation` / `io::async_read_some` and friends
+
+`include/reloco/io/fd_ops.hpp` (C++17), `include/reloco/io/async_fd.hpp` (C++20)
+
+Non-blocking descriptor operations: `async_read_some`, `async_read` (until full or end of file),
+`async_write_some`, `async_write` (all), `async_accept` (non-blocking, close-on-exec result) and `async_connect`.
+In C++17 each runs on an operation object (`read_some_operation<R> op(r[, strand])`, ...) and ends with a call to
+a `void(result<T>) noexcept` handler: exactly once, always from the reactor, never inside the starting call.
+`op.cancel()`, `op.busy()`. In C++20 the same names take the reactor and are awaited. Both try the system call first,
+wait on a oneshot watch only if it would block, take an optional `cancel_signal`, and never discard data a
+cancelled operation had already moved. Socket writes use `MSG_NOSIGNAL` where available.
 
 ## `backoff` / `retry_backoff`
 

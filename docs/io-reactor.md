@@ -203,6 +203,57 @@ Platform costs in `multi_threaded` mode:
   thread in `wait` and keeps all threads out of the kernel until the table has changed.
 - Kernel ports, whose sources call `notify` directly, need neither.
 
+## Reading and writing descriptors
+
+The reactor reports readiness; `<reloco/io/fd_ops.hpp>` (C++17, POSIX) adds the operations that most code wants on
+top of it: `async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept` and `async_connect`.
+Each is run by an operation object that the caller owns and that holds everything the operation needs: a watch, a
+completion, a cancel slot and the handler. Starting one allocates nothing.
+
+```cpp
+struct session {
+  session(reactor &r, int fd) noexcept : fd(fd), rd(r), wr(r) {}
+  void read() noexcept {
+    io::async_read_some(rd, fd, reloco::span<std::byte>(buf), [this](reloco::result<std::size_t> n) noexcept {
+      if (!n || n.value() == 0) return; // error, cancelled, or end of file
+      io::async_write(wr, fd, reloco::span<const std::byte>(buf).first(n.value()),
+                      [this](reloco::result<std::size_t> w) noexcept { if (w) read(); });
+    });
+  }
+  int fd;
+  reloco::array<std::byte, 4096> buf{};
+  io::read_some_operation<reactor> rd;
+  io::write_operation<reactor> wr;
+};
+```
+
+| Operation object | Started by | Handler gets |
+|---|---|---|
+| `read_some_operation<R>` | `async_read_some(op, fd, buf, h[, cancel])` | bytes read, at most `buf.size()`; 0 at end of file |
+| `read_operation<R>` | `async_read(op, fd, buf, h[, cancel])` | bytes read: `buf.size()`, or fewer at end of file |
+| `write_some_operation<R>` | `async_write_some(op, fd, data, h[, cancel])` | bytes written |
+| `write_operation<R>` | `async_write(op, fd, data, h[, cancel])` | `data.size()` |
+| `accept_operation<R>` | `async_accept(op, listen_fd, h[, cancel])` | a new non-blocking, close-on-exec descriptor |
+| `connect_operation<R>` | `async_connect(op, fd, sockaddr, h[, cancel])` | success once connected, or the error |
+
+How they behave:
+
+- **The handler runs exactly once per start, and always from the reactor**, never inside the `async_*` call. When
+  the system call succeeds at once, the outcome is posted. So a handler that starts the next operation, as above,
+  never recurses: the stack stays flat however long the chain.
+- Each operation tries the system call first and waits for readiness only if it would block. It then tries again
+  from the reactor, rearming after a spurious wakeup or partial progress. A descriptor that is already ready costs
+  no reactor round trip.
+- `op.cancel()`, or emitting the `cancel_signal` passed at the start, ends the operation with
+  `operation_canceled`. If the operation has already moved data, it completes normally instead, so nothing read from
+  the descriptor is thrown away. `async_read` and `async_write` may have moved part of the buffer before an error or
+  cancellation; use the `_some` forms to account for every byte.
+- Start an operation object again only from its handler or after its handler has run (`busy()` tells). Run one read
+  and one write at a time per descriptor. Destroying an operation object drops a handler that has not run.
+- The descriptor must be non-blocking. Writes to sockets use `MSG_NOSIGNAL` where it exists, so a closed peer gives
+  `broken_pipe` rather than `SIGPIPE`; elsewhere (macOS), and for pipes, ignore `SIGPIPE` or set `SO_NOSIGPIPE`.
+- Constructed with a strand (`read_some_operation<R> rd(r, strand)`), the handler runs on that strand.
+
 ## Coroutines
 
 `<reloco/io/coroutine.hpp>` (C++20) lets a `reloco::task` wait on the reactor. Each awaitable keeps the watch,
@@ -214,6 +265,13 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `wait_ready(r, source, what[, cancel])` | `result<io_events>` | the source has `what` (or `error`/`hangup`); a oneshot watch |
 | `sleep_until(r, at[, cancel])`, `sleep_for(r, d[, cancel])` | `result<void>` | the deadline passes |
 | `schedule(r)` | nothing | the reactor gets to it: moves onto the reactor, or lets queued work run first |
+| `schedule(r, strand)` | nothing | as `schedule(r)`, and the code up to the next suspension runs on the strand |
+| `async_read_some(r, fd, buf[, cancel])`, `async_read`, `async_write_some`, `async_write` | `result<std::size_t>` | as in [Reading and writing descriptors](#reading-and-writing-descriptors) (`<reloco/io/async_fd.hpp>`) |
+| `async_accept(r, fd[, cancel])` | `result<int>` | a connection is accepted |
+| `async_connect(r, fd, sockaddr[, cancel])` | `result<void>` | the connection is established |
+| `with_timeout(r, d, make[, cancel])`, `with_deadline(r, at, make[, cancel])` | what the wrapped wait yields | the wrapped wait ends, or the time is up: `timed_out` |
+| `when_all(tasks...)` | `tuple<result<T>...>` | every task has finished |
+| `when_any(stop, tasks...)` | `when_any_result<T>{index, value}` | the first task has finished, `stop` is emitted, and the others have ended |
 
 With a `cancel_signal`, a wait also ends when the signal is emitted, before or during the wait, with
 `error::operation_canceled`, and its watch or timer is cancelled. Awaiting the result again (`co_await
@@ -232,6 +290,19 @@ reactor::cancel_signal stop(r);
 (void)reloco::io::spawn(r, serve(r, fd, stop), [](reloco::result<void> &&) noexcept { /* finished */ });
 (void)r.run(); // returns once serve() has ended
 ```
+
+`with_timeout` wraps any wait that takes a cancel signal. It calls `make` with a signal of its own and turns the
+wait's `operation_canceled` into `timed_out` when the time ran out:
+
+```cpp
+auto n = co_await io::with_timeout(r, reloco::duration::from_secs(5),
+                                   [&](auto &sig) noexcept { return io::async_read_some(r, fd, buf, sig); });
+```
+
+`when_all` and `when_any` run several tasks at once. The tasks start inside the `co_await`, and the awaiting
+coroutine resumes on the thread that finishes the last one. Each child needs a small frame of its own. `when_any`
+emits its `stop` signal when the first task finishes and still waits for the others, so give `stop` to their waits;
+all its tasks yield the same `T`.
 
 `spawn(r, task[, done])` runs a task detached. It starts from the reactor, not inside `spawn`, keeps `run()` going
 until the task ends, then calls `done` with its `result<T>` on the reactor and frees the frame. It fails with

@@ -76,10 +76,12 @@
 #include <reloco/intrusive_c_tailq.hpp>
 #include <reloco/intrusive_hash_table.hpp>
 #include <reloco/intrusive_iteration.hpp>
+#include <reloco/io/async_fd.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/detail/fd_table.hpp>
 #include <reloco/io/epoll_platform.hpp>
 #include <reloco/io/events.hpp>
+#include <reloco/io/fd_ops.hpp>
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/platform.hpp>

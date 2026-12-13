@@ -124,6 +124,9 @@ namespace detail::posix {
 /** @brief The error for the current `errno`. */
 RELOCO_API error last_error() noexcept;
 
+/** @brief Sets `O_NONBLOCK` and `FD_CLOEXEC` on @p fd. */
+RELOCO_API result<void> make_nonblocking_cloexec(int fd) noexcept;
+
 /** @brief Time left until @p deadline: none for no deadline, zero if it has passed. */
 [[nodiscard]] inline optional<duration> remaining(reloco::instant now,
                                                   const optional<reloco::instant> &deadline) noexcept {

@@ -40,11 +40,14 @@
 
 #if RELOCO_HAS_COROUTINES
 
+#include "../array.hpp"
+#include "../tuple.hpp"
 #include "../value_ptr.hpp"
 #include "reactor.hpp"
 
 #include <atomic>
 #include <coroutine>
+#include <cstddef>
 #include <type_traits>
 #include <utility>
 
@@ -239,6 +242,8 @@ sleep_awaiter<Reactor> sleep_for(Reactor &r RELOCO_LIFETIMEBOUND, duration d,
 template <typename Reactor> class [[nodiscard]] schedule_awaiter {
 public:
   explicit schedule_awaiter(Reactor &r RELOCO_LIFETIMEBOUND) noexcept : completion_(r) {}
+  schedule_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+      : completion_(r, s) {}
   schedule_awaiter(const schedule_awaiter &) = delete;
   schedule_awaiter &operator=(const schedule_awaiter &) = delete;
 
@@ -259,6 +264,113 @@ private:
  */
 template <typename Reactor> schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND) noexcept {
   return schedule_awaiter<Reactor>(r);
+}
+
+/**
+ * @brief `co_await`: continues the coroutine on @p s. The code from here to the coroutine's next suspension runs
+ * as a callback of the strand, so never concurrently with the strand's other objects, or with another coroutine
+ * doing the same. After the next `co_await` it is off the strand again: `schedule(r, s)` once more to get back.
+ */
+template <typename Reactor>
+schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND,
+                                   typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept {
+  return schedule_awaiter<Reactor>(r, s);
+}
+
+// ---- timeouts ---------------------------------------------------------------------------------------------------
+
+/**
+ * @brief Awaitable of `with_timeout`/`with_deadline`: a private cancel signal, a timer that emits it at the
+ * deadline, and the wrapped awaitable, built by the caller's function around that signal.
+ */
+template <typename Reactor, typename Inner> class [[nodiscard]] timeout_awaiter {
+public:
+  template <typename Make>
+  timeout_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make &make,
+                  value_ptr<typename Reactor::cancel_signal> outer) noexcept
+      : reactor_(std::addressof(r)), deadline_(deadline), outer_(outer), signal_(r), inner_(make(signal_)) {}
+  timeout_awaiter(const timeout_awaiter &) = delete;
+  timeout_awaiter &operator=(const timeout_awaiter &) = delete;
+  timeout_awaiter(timeout_awaiter &&) = delete;
+  timeout_awaiter &operator=(timeout_awaiter &&) = delete;
+  ~timeout_awaiter() = default;
+
+  [[nodiscard]] bool await_ready() noexcept {
+    timer_.on_expiry([this]() noexcept {
+      expired_.store(true, std::memory_order_release);
+      (void)signal_.emit();
+    });
+    timer_.start_at(*reactor_, deadline_);
+    if (outer_) {
+      outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
+      outer_slot_.connect(*outer_);
+    }
+    return inner_.await_ready();
+  }
+
+  template <typename H> decltype(auto) await_suspend(H h) noexcept { return inner_.await_suspend(h); }
+
+  /** @brief The wrapped awaitable's result, with `operation_canceled` turned into `timed_out` when the deadline
+   * passed first. */
+  [[nodiscard]] auto await_resume() noexcept {
+    auto r = inner_.await_resume();
+    if (!r && r.error() == error::operation_canceled && expired_.load(std::memory_order_acquire)) {
+      return decltype(r)(reloco::unexpected(error::timed_out));
+    }
+    return r;
+  }
+
+private:
+  // Destroyed in reverse: the wrapped awaitable (and its slot on signal_) first, signal_ last.
+  value_ptr<Reactor> reactor_;
+  reloco::instant deadline_;
+  value_ptr<typename Reactor::cancel_signal> outer_;
+  std::atomic<bool> expired_{false};
+  typename Reactor::cancel_signal signal_;
+  typename Reactor::timer timer_{};
+  typename Reactor::cancel_slot outer_slot_{};
+  Inner inner_;
+};
+
+namespace detail {
+template <typename Reactor, typename Make>
+using timeout_inner_t = std::invoke_result_t<Make &, typename Reactor::cancel_signal &>;
+}
+
+/**
+ * @brief `co_await`: the awaitable that @p make builds around a cancel signal, ended with `timed_out` if it has not
+ * finished by @p deadline.
+ *
+ * @code
+ * auto n = co_await io::with_timeout(r, reloco::duration::from_secs(5),
+ *                                    [&](auto &sig) noexcept { return io::async_read_some(r, fd, buf, sig); });
+ * @endcode
+ *
+ * @p make is called once, at once, with the signal; the wrapped wait must take it (every reactor wait does).
+ */
+template <typename Reactor, typename Make>
+timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
+with_deadline(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make) noexcept {
+  return {r, deadline, make, nullptr};
+}
+/** @brief `with_deadline` that also ends, with `operation_canceled`, when @p cancel is emitted. */
+template <typename Reactor, typename Make>
+timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
+with_deadline(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make,
+              typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  return {r, deadline, make, std::addressof(cancel)};
+}
+/** @brief `with_deadline(r, r.now() + d, make)`. */
+template <typename Reactor, typename Make>
+timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>> with_timeout(Reactor &r RELOCO_LIFETIMEBOUND,
+                                                                              duration d, Make make) noexcept {
+  return {r, r.now() + d, make, nullptr};
+}
+template <typename Reactor, typename Make>
+timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
+with_timeout(Reactor &r RELOCO_LIFETIMEBOUND, duration d, Make make,
+             typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  return {r, r.now() + d, make, std::addressof(cancel)};
 }
 
 // ---- spawn ------------------------------------------------------------------------------------------------------
@@ -305,6 +417,176 @@ result<void> spawn(Reactor &r, reloco::task<T> t, Done done = {}) noexcept {
     return reloco::unexpected(error::allocation_failed);
   }
   return {};
+}
+
+// ---- when_all / when_any ---------------------------------------------------------------------------------------
+
+namespace detail {
+
+/** @brief Counts children still running, plus one for the parent's setup; whoever brings it to zero resumes the
+ * parent. */
+class join_counter {
+public:
+  void start(std::coroutine_handle<> parent, std::size_t children) noexcept {
+    parent_ = parent;
+    pending_.store(children + 1, std::memory_order_relaxed);
+  }
+  void arrive() noexcept {
+    const std::coroutine_handle<> parent = parent_;
+    if (pending_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+      parent.resume();
+    }
+  }
+  /** @brief The parent's setup is done: true to stay suspended. */
+  [[nodiscard]] bool setup_done() noexcept { return pending_.fetch_sub(1, std::memory_order_acq_rel) != 1; }
+
+private:
+  std::coroutine_handle<> parent_{};
+  std::atomic<std::size_t> pending_{0};
+};
+
+template <std::size_t I, typename State, typename T> detached when_all_child(State &st, reloco::task<T> t) noexcept {
+  auto r = co_await std::move(t);
+  st.results.template get<I>() = std::move(r);
+  st.join.arrive();
+}
+
+template <typename... T> struct when_all_state {
+  tuple<result<T>...> results{result<T>(reloco::unexpected(error::invalid_state))...};
+  join_counter join{};
+};
+
+} // namespace detail
+
+/** @brief Awaitable of `when_all`. */
+template <typename... T> class [[nodiscard]] when_all_awaiter {
+public:
+  explicit when_all_awaiter(reloco::task<T> &&...tasks) noexcept : tasks_(std::move(tasks)...) {}
+  when_all_awaiter(const when_all_awaiter &) = delete;
+  when_all_awaiter &operator=(const when_all_awaiter &) = delete;
+  when_all_awaiter(when_all_awaiter &&) = delete;
+  when_all_awaiter &operator=(when_all_awaiter &&) = delete;
+  ~when_all_awaiter() = default;
+
+  [[nodiscard]] bool await_ready() const noexcept { return sizeof...(T) == 0; }
+  bool await_suspend(std::coroutine_handle<> parent) noexcept {
+    state_.join.start(parent, sizeof...(T));
+    start_all(std::index_sequence_for<T...>{});
+    return state_.join.setup_done();
+  }
+  [[nodiscard]] tuple<result<T>...> await_resume() noexcept { return std::move(state_.results); }
+
+private:
+  template <std::size_t... I> void start_all(std::index_sequence<I...>) noexcept { (start<I>(), ...); }
+  template <std::size_t I> void start() noexcept {
+    if (!detail::when_all_child<I>(state_, std::move(tasks_.template get<I>())).started) {
+      state_.results.template get<I>() = reloco::unexpected(error::allocation_failed);
+      state_.join.arrive();
+    }
+  }
+
+  tuple<reloco::task<T>...> tasks_;
+  detail::when_all_state<T...> state_{};
+};
+
+/**
+ * @brief `co_await`: runs every task at once and yields a `tuple` of their `result`s when all have finished.
+ *
+ * The tasks start inside the `co_await`, on the awaiting thread, and each runs until it first suspends; the
+ * awaiting coroutine resumes on the thread that finishes the last one. Each task needs a small frame of its own to
+ * be watched in (`allocation_failed` in its slot if that cannot be allocated). Not tied to a reactor.
+ *
+ * @code
+ * auto [a, b] = co_await io::when_all(fetch(r, x), fetch(r, y));
+ * @endcode
+ */
+template <typename... T> when_all_awaiter<T...> when_all(reloco::task<T>... tasks) noexcept {
+  return when_all_awaiter<T...>(std::move(tasks)...);
+}
+
+/** @brief What `when_any` yields: which task finished first, and its result. */
+template <typename T> struct when_any_result {
+  std::size_t index;
+  result<T> value;
+};
+
+namespace detail {
+
+template <typename Signal, typename T> struct when_any_state {
+  static constexpr std::size_t none = ~std::size_t{0};
+  value_ptr<Signal> signal{};
+  std::atomic<std::size_t> winner{none};
+  result<T> value{reloco::unexpected(error::invalid_state)};
+  join_counter join{};
+};
+
+template <typename State, typename T> detached when_any_child(State &st, reloco::task<T> t, std::size_t i) noexcept {
+  auto r = co_await std::move(t);
+  std::size_t expected = State::none;
+  if (st.winner.compare_exchange_strong(expected, i, std::memory_order_acq_rel)) {
+    st.value = std::move(r);
+    (void)st.signal->emit(); // tell the others to stop
+  }
+  st.join.arrive();
+}
+
+} // namespace detail
+
+/** @brief Awaitable of `when_any`. */
+template <typename Signal, typename T, std::size_t N> class [[nodiscard]] when_any_awaiter {
+public:
+  template <typename... Tasks>
+  explicit when_any_awaiter(Signal &signal RELOCO_LIFETIMEBOUND, Tasks &&...tasks) noexcept
+      : tasks_{std::move(tasks)...} {
+    state_.signal = std::addressof(signal);
+  }
+  when_any_awaiter(const when_any_awaiter &) = delete;
+  when_any_awaiter &operator=(const when_any_awaiter &) = delete;
+  when_any_awaiter(when_any_awaiter &&) = delete;
+  when_any_awaiter &operator=(when_any_awaiter &&) = delete;
+  ~when_any_awaiter() = default;
+
+  [[nodiscard]] bool await_ready() const noexcept { return false; }
+  bool await_suspend(std::coroutine_handle<> parent) noexcept {
+    state_.join.start(parent, N);
+    for (std::size_t i = 0; i < N; ++i) {
+      if (!detail::when_any_child(state_, std::move(tasks_[i]), i).started) {
+        state_.join.arrive();
+      }
+    }
+    return state_.join.setup_done();
+  }
+  [[nodiscard]] when_any_result<T> await_resume() noexcept {
+    const std::size_t w = state_.winner.load(std::memory_order_acquire);
+    if (w == state_type::none) {
+      return when_any_result<T>{w, result<T>(reloco::unexpected(error::allocation_failed))};
+    }
+    return when_any_result<T>{w, std::move(state_.value)};
+  }
+
+private:
+  using state_type = detail::when_any_state<Signal, T>;
+  array<reloco::task<T>, N> tasks_;
+  state_type state_{};
+};
+
+/**
+ * @brief `co_await`: runs every task at once, and when the first finishes, emits @p stop and yields its index and
+ * result. It still waits for the others to end, so they must stop when @p stop is emitted: give it to their waits.
+ *
+ * @code
+ * reactor::cancel_signal stop(r);
+ * auto first = co_await io::when_any(stop, read_from(r, a, stop), read_from(r, b, stop));
+ * @endcode
+ *
+ * Use a signal of its own: `when_any` emits it, and it stays emitted until `reset()`. All tasks yield the same
+ * `T`. Starting and resuming work as for `when_all`.
+ */
+template <typename Signal, typename T, typename... More>
+when_any_awaiter<Signal, T, 1 + sizeof...(More)> when_any(Signal &stop RELOCO_LIFETIMEBOUND, reloco::task<T> first,
+                                                          More... more) noexcept {
+  static_assert((std::is_same_v<More, reloco::task<T>> && ...), "io::when_any: every task must yield the same type");
+  return when_any_awaiter<Signal, T, 1 + sizeof...(More)>(stop, std::move(first), std::move(more)...);
 }
 
 } // namespace reloco::io

@@ -275,3 +275,153 @@ TEST(IoCoroutineThreads, CancelFromAnotherThread) {
 #endif
 
 #endif // RELOCO_HAS_COROUTINES
+
+// ---- timeouts, when_all, when_any, strands ----
+
+namespace {
+
+task<int> sleep_and_return(reactor &re, duration d, int value) {
+  auto s = co_await io::sleep_for(re, d);
+  co_await std::move(s);
+  co_return value;
+}
+
+task<int> sleep_and_return_unless(reactor &re, duration d, int value, reactor::cancel_signal &stop) {
+  auto s = co_await io::sleep_for(re, d, stop);
+  co_await std::move(s);
+  co_return value;
+}
+
+task<void> sleep_void(reactor &re, duration d) {
+  auto s = co_await io::sleep_for(re, d);
+  co_await std::move(s);
+}
+
+task<void> sleep_with_timeout(reactor &re, duration sleep, duration limit, error &got) {
+  auto s =
+      co_await io::with_timeout(re, limit, [&re, sleep](auto &sig) noexcept { return io::sleep_for(re, sleep, sig); });
+  got = s ? error{} : s.error();
+}
+
+task<void> sleep_with_timeout_or_stop(reactor &re, reactor::cancel_signal &stop, error &got) {
+  auto s = co_await io::with_timeout(
+      re, duration::from_secs(10),
+      [&re](auto &sig) noexcept { return io::sleep_for(re, duration::from_secs(60), sig); }, stop);
+  got = s ? error{} : s.error();
+}
+
+task<void> both(reactor &re, int &a_out, error &b_out) {
+  auto [a, b] =
+      co_await io::when_all(sleep_and_return(re, duration::from_secs(3), 1), sleep_void(re, duration::from_secs(2)));
+  a_out = a ? a.value() : -1;
+  b_out = b ? error{} : b.error();
+}
+
+task<void> race(reactor &re, reactor::cancel_signal &stop, std::size_t &index, int &value) {
+  auto first = co_await io::when_any(stop, sleep_and_return_unless(re, duration::from_secs(5), 5, stop),
+                                     sleep_and_return_unless(re, duration::from_secs(1), 1, stop),
+                                     sleep_and_return_unless(re, duration::from_secs(9), 9, stop));
+  index = first.index;
+  value = first.value ? first.value.value() : -1;
+}
+
+} // namespace
+
+TEST_F(IoCoroutineTest, WithTimeoutTimesOut) {
+  error got = error::invalid_state;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, sleep_with_timeout(r, duration::from_secs(60), duration::from_secs(2), got)));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::timed_out);
+  EXPECT_EQ((now() - start).as_secs(), 2U);
+}
+
+TEST_F(IoCoroutineTest, WithTimeoutLetsAFasterWaitFinish) {
+  error got = error::invalid_state;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, sleep_with_timeout(r, duration::from_secs(1), duration::from_secs(5), got)));
+  EXPECT_TRUE(r.run()); // returns at 1 s: the timeout's timer went away with the awaiter
+  EXPECT_EQ(got, error{});
+  EXPECT_EQ((now() - start).as_secs(), 1U);
+}
+
+TEST_F(IoCoroutineTest, WithTimeoutAlsoHonoursAnOuterSignal) {
+  reactor::cancel_signal stop(r);
+  error got = error::invalid_state;
+  ASSERT_TRUE(io::spawn(r, sleep_with_timeout_or_stop(r, stop, got)));
+  (void)r.poll();
+  stop.emit();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::operation_canceled); // cancelled, not timed out
+}
+
+TEST_F(IoCoroutineTest, WhenAllWaitsForEveryTask) {
+  int a = 0;
+  error b = error::invalid_state;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, both(r, a, b)));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(a, 1);
+  EXPECT_EQ(b, error{});
+  EXPECT_EQ((now() - start).as_secs(), 3U); // concurrently: the longest, not the sum
+}
+
+TEST_F(IoCoroutineTest, WhenAnyTakesTheFirstAndStopsTheRest) {
+  reactor::cancel_signal stop(r);
+  std::size_t index = 99;
+  int value = 0;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, race(r, stop, index, value)));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(index, 1U);
+  EXPECT_EQ(value, 1);
+  EXPECT_EQ((now() - start).as_secs(), 1U); // the others ended on the signal
+  EXPECT_TRUE(stop.emitted());
+}
+
+#if RELOCO_IO_HAS_POSIX && defined(RELOCO_IO_PLATFORM)
+
+namespace {
+
+struct shared_counter {
+  int value = 0; // not atomic: the strand must keep the increments apart
+  bool inside = false;
+  bool overlapped = false;
+};
+
+task<void> count_on_strand(mt_reactor &re, mt_reactor::strand &s, shared_counter &c) {
+  for (int i = 0; i < 200; ++i) {
+    co_await io::schedule(re, s);
+    if (c.inside) {
+      c.overlapped = true;
+    }
+    c.inside = true;
+    ++c.value;
+    std::this_thread::yield();
+    c.inside = false;
+  }
+}
+
+} // namespace
+
+TEST(IoCoroutineThreads, ScheduleOnAStrandSerializes) {
+  mt_reactor r;
+  ASSERT_TRUE(r.open());
+  mt_reactor::strand s(r);
+  shared_counter c;
+  constexpr int tasks = 8;
+  for (int i = 0; i < tasks; ++i) {
+    ASSERT_TRUE(io::spawn(r, count_on_strand(r, s, c)));
+  }
+  std::vector<std::thread> pool;
+  for (int i = 0; i < 4; ++i) {
+    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  for (auto &t : pool) {
+    t.join();
+  }
+  EXPECT_FALSE(c.overlapped);
+  EXPECT_EQ(c.value, tasks * 200);
+}
+
+#endif

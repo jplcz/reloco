@@ -39,9 +39,7 @@ RELOCO_API int timeout_ms(reloco::instant now, const optional<reloco::instant> &
   return static_cast<int>(ms);
 }
 
-namespace {
-
-[[maybe_unused]] result<void> make_nonblocking_cloexec(int fd) noexcept {
+RELOCO_API result<void> make_nonblocking_cloexec(int fd) noexcept {
   const int fl = ::fcntl(fd, F_GETFL);
   if (fl < 0 || ::fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0) {
     return reloco::unexpected(last_error());
@@ -52,8 +50,6 @@ namespace {
   }
   return {};
 }
-
-} // namespace
 
 } // namespace detail::posix
 

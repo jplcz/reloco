@@ -1,0 +1,283 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file async_fd.hpp
+ * @brief Non-blocking file descriptor and socket operations as `co_await`-able reactor waits (C++20, POSIX):
+ * `async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept`, `async_connect`.
+ *
+ * @code
+ * reloco::task<void> echo(reactor &r, int fd, reactor::cancel_signal &stop) {
+ *   reloco::array<std::byte, 4096> buf{};
+ *   for (;;) {
+ *     auto n = co_await reloco::io::async_read_some(r, fd, reloco::span<std::byte>(buf), stop);
+ *     const std::size_t got = co_await std::move(n); // an error, or operation_canceled, ends echo()
+ *     if (got == 0) co_return {};                     // end of file
+ *     auto w = co_await reloco::io::async_write(r, fd, reloco::span<const std::byte>(buf).first(got), stop);
+ *     co_await std::move(w);
+ *   }
+ * }
+ * @endcode
+ *
+ * Each operation first tries the system call. Only if it would block does it arm a oneshot watch and suspend;
+ * when the descriptor becomes ready it tries again on the reactor, rearming after a spurious wakeup or partial
+ * progress. So a descriptor that is already ready costs no reactor round trip, and the watch, like every reactor
+ * object, lives inside the awaiter, in the coroutine frame: nothing is allocated.
+ *
+ * The descriptor must be non-blocking (`async_accept` returns non-blocking, close-on-exec descriptors). Run one read
+ * and one write at a time per descriptor: two operations waiting for the same readiness on one descriptor would
+ * each register a watch for it, which epoll rejects.
+ *
+ * With a `cancel_signal`, an operation ends with `operation_canceled` once the signal is emitted and nothing has
+ * completed yet. An operation that had already transferred data when the signal came completes normally instead, so
+ * no data read from the descriptor is lost. `async_read` and `async_write` may have transferred part of the buffer
+ * before an error or cancellation; use the `_some` forms to account for every byte.
+ *
+ * Writes to sockets use `MSG_NOSIGNAL` where it exists, so a closed peer gives `broken_pipe` rather than `SIGPIPE`.
+ * Elsewhere (macOS), and for pipes, ignore `SIGPIPE` or set `SO_NOSIGPIPE`.
+ *
+ * For C++17 and callback-driven code, `fd_ops.hpp` has the same operations with completion handlers.
+ *
+ * Empty unless `RELOCO_HAS_COROUTINES` and `RELOCO_IO_HAS_POSIX`.
+ */
+
+#include "coroutine.hpp"
+#include "fd_ops.hpp"
+
+#if RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX
+
+#include "../error_errno.hpp"
+#include "../optional.hpp"
+#include "../span.hpp"
+
+#include <atomic>
+#include <cerrno>
+#include <coroutine>
+#include <cstddef>
+#include <cstring>
+#include <type_traits>
+#include <utility>
+
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace reloco::io {
+
+/**
+ * @brief Awaitable of the `async_*` operations: tries @p Op, and while it would block, waits for the descriptor on
+ * a oneshot watch and tries again from the reactor callback.
+ *
+ * The outcome is decided once. `state_` tells who decides: the callback trying the operation (`attempting`), or
+ * nobody yet (`idle`), or it is decided (`done`). A cancellation that finds the callback attempting only leaves a
+ * flag; the callback then completes with what the attempt gave, or with `operation_canceled` if it would block, so
+ * bytes the attempt already moved are never thrown away. The watch's callbacks never overlap (the reactor
+ * serializes them), so rearming from inside the callback cannot lose a readiness report.
+ */
+template <typename Reactor, typename Op> class [[nodiscard]] fd_awaiter {
+public:
+  using value_type = typename Op::value_type;
+
+  fd_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, int fd, Op op, value_ptr<typename Reactor::cancel_signal> cancel) noexcept
+      : reactor_(std::addressof(r)), fd_(fd), op_(std::move(op)), cancel_(cancel) {}
+  fd_awaiter(const fd_awaiter &) = delete;
+  fd_awaiter &operator=(const fd_awaiter &) = delete;
+  fd_awaiter(fd_awaiter &&) = delete;
+  fd_awaiter &operator=(fd_awaiter &&) = delete;
+  ~fd_awaiter() = default;
+
+  [[nodiscard]] bool await_ready() noexcept {
+    if (cancel_ && cancel_->emitted()) {
+      outcome_ = reloco::unexpected(error::operation_canceled);
+      return true;
+    }
+    if (auto r = op_.attempt(); r.has_value()) {
+      outcome_ = std::move(*r);
+      return true;
+    }
+    return false;
+  }
+
+  bool await_suspend(std::coroutine_handle<> h) noexcept {
+    sync_.set_handle(h);
+    watch_.on_ready([this](io_events) noexcept { on_ready(); });
+    if (cancel_) {
+      slot_.on_cancel([this]() noexcept { on_cancel(); });
+      slot_.connect(*cancel_);
+    }
+    if (auto armed = watch_.arm(*reactor_, fd_, Op::wanted, trigger::oneshot); !armed && decide()) {
+      outcome_ = reloco::unexpected(armed.error());
+      (void)slot_.disconnect();
+      return false; // never suspended, and nobody else will complete
+    }
+    return sync_.finish_setup(); // nothing of *this after this line
+  }
+
+  [[nodiscard]] result<value_type> await_resume() noexcept { return std::move(outcome_); }
+
+private:
+  enum : int { idle, attempting, done };
+
+  /** @brief Takes the decision from `idle`. */
+  [[nodiscard]] bool decide() noexcept {
+    int expected = idle;
+    return state_.compare_exchange_strong(expected, done, std::memory_order_acq_rel);
+  }
+
+  void finish(result<value_type> &&outcome) noexcept {
+    outcome_ = std::move(outcome);
+    sync_.complete(); // may resume, and so destroy, *this
+  }
+
+  void on_ready() noexcept {
+    int expected = idle;
+    if (!state_.compare_exchange_strong(expected, attempting, std::memory_order_acq_rel)) {
+      return; // already decided
+    }
+    if (auto r = op_.attempt(); r.has_value()) {
+      state_.store(done, std::memory_order_release);
+      (void)slot_.disconnect();
+      finish(std::move(*r));
+      return;
+    }
+    if (cancel_requested_.load(std::memory_order_acquire)) {
+      state_.store(done, std::memory_order_release);
+      finish(reloco::unexpected(error::operation_canceled));
+      return;
+    }
+    if (auto again = watch_.rearm(Op::wanted, trigger::oneshot); !again) {
+      state_.store(done, std::memory_order_release);
+      (void)slot_.disconnect();
+      finish(reloco::unexpected(again.error()));
+      return;
+    }
+    state_.store(idle, std::memory_order_release);
+    // A cancellation that came during the attempt found it `attempting` and left only the flag.
+    if (cancel_requested_.load(std::memory_order_acquire) && decide()) {
+      (void)watch_.cancel();
+      finish(reloco::unexpected(error::operation_canceled));
+    }
+  }
+
+  void on_cancel() noexcept {
+    cancel_requested_.store(true, std::memory_order_release);
+    if (decide()) {
+      (void)watch_.cancel();
+      finish(reloco::unexpected(error::operation_canceled));
+    }
+  }
+
+  // Everything the callbacks touch is declared before watch_ and slot_, so it outlives their destructors (which
+  // wait for a callback still running on another thread).
+  value_ptr<Reactor> reactor_;
+  int fd_{-1};
+  Op op_;
+  value_ptr<typename Reactor::cancel_signal> cancel_;
+  result<value_type> outcome_{reloco::unexpected(error::invalid_state)};
+  detail::wait_sync sync_{};
+  std::atomic<int> state_{idle};
+  std::atomic<bool> cancel_requested_{false};
+  typename Reactor::watch watch_{};
+  typename Reactor::cancel_slot slot_{};
+};
+
+// ---- the operations ---------------------------------------------------------------------------------------------
+// Each takes an optional cancel_signal as its last argument.
+
+/** @brief Reads what is available, at most `buf.size()` bytes, waiting until something is. Yields the count; 0 means
+ * end of file (or an empty @p buf). */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::read_some_op> async_read_some(Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+                                                              span<std::byte> buf RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::read_some_op(fd, buf), nullptr};
+}
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::read_some_op>
+async_read_some(Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+                typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::read_some_op(fd, buf), std::addressof(cancel)};
+}
+
+/** @brief Reads until @p buf is full or the end of file. Yields the count: less than `buf.size()` only at the end
+ * of file. */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::read_all_op> async_read(Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+                                                        span<std::byte> buf RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::read_all_op(fd, buf), nullptr};
+}
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::read_all_op>
+async_read(Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+           typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::read_all_op(fd, buf), std::addressof(cancel)};
+}
+
+/** @brief Writes as much of @p data as fits now, waiting until something does. Yields the count. */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::write_some_op>
+async_write_some(Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::write_some_op(fd, data), nullptr};
+}
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::write_some_op>
+async_write_some(Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
+                 typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::write_some_op(fd, data), std::addressof(cancel)};
+}
+
+/** @brief Writes all of @p data. Yields `data.size()`. */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::write_all_op> async_write(Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+                                                          span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::write_all_op(fd, data), nullptr};
+}
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::write_all_op>
+async_write(Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
+            typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::write_all_op(fd, data), std::addressof(cancel)};
+}
+
+/** @brief Accepts a connection on the listening socket @p fd. Yields the new descriptor (non-blocking,
+ * close-on-exec), which the caller closes. Use `getpeername` for the peer's address. */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::accept_op> async_accept(Reactor &r RELOCO_LIFETIMEBOUND, int fd) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::accept_op(fd), nullptr};
+}
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::accept_op>
+async_accept(Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+             typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::accept_op(fd), std::addressof(cancel)};
+}
+
+/** @brief Connects the non-blocking socket @p fd to @p addr (a `sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, ...;
+ * copied, so it may be a temporary). Ends when the connection is established, or with its error. */
+template <typename Reactor, typename SockAddr>
+fd_awaiter<Reactor, detail::fd::connect_op> async_connect(Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+                                                          const SockAddr &addr) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), nullptr};
+}
+template <typename Reactor, typename SockAddr>
+fd_awaiter<Reactor, detail::fd::connect_op>
+async_connect(Reactor &r RELOCO_LIFETIMEBOUND, int fd, const SockAddr &addr,
+              typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, fd, detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), std::addressof(cancel)};
+}
+
+} // namespace reloco::io
+
+#endif // RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX

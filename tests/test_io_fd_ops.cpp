@@ -1,0 +1,426 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The callback (C++17) forms of the descriptor operations.
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/epoll_platform.hpp>
+#include <reloco/io/fd_ops.hpp>
+#include <reloco/io/kqueue_platform.hpp>
+#include <reloco/io/platform.hpp>
+#include <reloco/io/poll_platform.hpp>
+#include <reloco/io/select_platform.hpp>
+
+#include <array>
+#include <atomic>
+#include <cstddef>
+#include <memory>
+#include <optional>
+#include <string>
+#include <thread>
+#include <type_traits>
+#include <vector>
+
+#if RELOCO_IO_HAS_POSIX
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace {
+
+using reloco::error;
+using reloco::result;
+using reloco::span;
+
+namespace io = reloco::io;
+
+span<std::byte> bytes_of(std::string &s) noexcept {
+  return span<std::byte>(reinterpret_cast<std::byte *>(s.data()), s.size());
+}
+span<const std::byte> bytes_of(const std::string &s) noexcept {
+  return span<const std::byte>(reinterpret_cast<const std::byte *>(s.data()), s.size());
+}
+
+void make_nonblocking(int fd) { (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK); }
+
+struct socket_pair {
+  int fds[2] = {-1, -1};
+  socket_pair() {
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
+      make_nonblocking(fds[0]);
+      make_nonblocking(fds[1]);
+    }
+  }
+  socket_pair(const socket_pair &) = delete;
+  socket_pair &operator=(const socket_pair &) = delete;
+  ~socket_pair() {
+    close_end(0);
+    close_end(1);
+  }
+  void close_end(int i) {
+    int &fd = i == 0 ? fds[0] : fds[1];
+    if (fd >= 0) {
+      ::close(fd);
+      fd = -1;
+    }
+  }
+  [[nodiscard]] int a() const noexcept { return fds[0]; }
+  [[nodiscard]] int b() const noexcept { return fds[1]; }
+};
+
+int nonblocking_tcp_socket() {
+  const int fd = ::socket(AF_INET, SOCK_STREAM, 0);
+  if (fd >= 0) {
+    make_nonblocking(fd);
+  }
+  return fd;
+}
+
+int listening_socket(sockaddr_in &addr) {
+  const int fd = nonblocking_tcp_socket();
+  addr = sockaddr_in{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(fd, 8) != 0) {
+    return -1;
+  }
+  socklen_t len = sizeof(addr);
+  (void)::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
+  return fd;
+}
+
+template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
+
+template <typename Platform> class IoFdOpsTest : public ::testing::Test {
+protected:
+  using reactor = io::basic_reactor<Platform>;
+  void SetUp() override { ASSERT_TRUE(r.open()); }
+  reactor r;
+  socket_pair sp;
+};
+
+using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_EPOLL
+    io::epoll_platform,
+#endif
+#if RELOCO_IO_HAS_KQUEUE
+    io::kqueue_platform,
+#endif
+    io::poll_platform, io::select_platform>;
+
+class platform_names {
+public:
+  template <typename T> static std::string GetName(int) {
+    if (std::is_same_v<T, io::poll_platform>) {
+      return "poll";
+    }
+    if (std::is_same_v<T, io::select_platform>) {
+      return "select";
+    }
+#if RELOCO_IO_HAS_KQUEUE
+    if (std::is_same_v<T, io::kqueue_platform>) {
+      return "kqueue";
+    }
+#endif
+    return "epoll";
+  }
+};
+
+TYPED_TEST_SUITE(IoFdOpsTest, platforms, platform_names);
+
+} // namespace
+
+TYPED_TEST(IoFdOpsTest, ReadSomeCompletesOnReadiness) {
+  using reactor = typename TestFixture::reactor;
+  io::read_some_operation<reactor> rd(this->r);
+  std::string buf(16, '\0');
+  std::optional<result<std::size_t>> got;
+  io::async_read_some(rd, this->sp.a(), bytes_of(buf),
+                      [&got](result<std::size_t> n) noexcept { got.emplace(std::move(n)); });
+  EXPECT_TRUE(rd.busy());
+  (void)this->r.poll();
+  EXPECT_FALSE(got.has_value()); // nothing to read yet
+  ASSERT_EQ(::write(this->sp.b(), "hello", 5), 5);
+  EXPECT_TRUE(this->r.run());
+  ASSERT_TRUE(got.has_value());
+  ASSERT_TRUE(got->has_value());
+  EXPECT_EQ(got->value(), 5U);
+  EXPECT_EQ(buf.substr(0, 5), "hello");
+  EXPECT_FALSE(rd.busy());
+}
+
+TYPED_TEST(IoFdOpsTest, AnImmediateResultIsPostedNeverInline) {
+  using reactor = typename TestFixture::reactor;
+  ASSERT_EQ(::write(this->sp.b(), "now", 3), 3);
+  io::read_some_operation<reactor> rd(this->r);
+  std::string buf(16, '\0');
+  bool ran = false;
+  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
+  EXPECT_FALSE(ran); // the data was there, but the handler waits for the reactor
+  EXPECT_EQ(this->r.poll().value_or(0), 1U);
+  EXPECT_TRUE(ran);
+}
+
+TYPED_TEST(IoFdOpsTest, HandlersThatRestartDoNotRecurse) {
+  using reactor = typename TestFixture::reactor;
+  // Plenty of data: every read completes at once, and each handler starts the next read.
+  const std::string data(1000, 'd');
+  ASSERT_EQ(::write(this->sp.b(), data.data(), data.size()), static_cast<ssize_t>(data.size()));
+  this->sp.close_end(1);
+  io::read_some_operation<reactor> rd(this->r);
+  std::string one(1, '\0');
+  int depth = 0;
+  int max_depth = 0;
+  std::size_t total = 0;
+  struct reader {
+    io::read_some_operation<reactor> &rd;
+    int fd;
+    std::string &one;
+    int &depth;
+    int &max_depth;
+    std::size_t &total;
+    void next() noexcept {
+      io::async_read_some(rd, fd, bytes_of(one), [this](result<std::size_t> n) noexcept {
+        ++depth;
+        max_depth = depth > max_depth ? depth : max_depth;
+        if (n && n.value() > 0) {
+          total += n.value();
+          next();
+        }
+        --depth;
+      });
+    }
+  } rdr{rd, this->sp.a(), one, depth, max_depth, total};
+  rdr.next();
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(total, data.size());
+  EXPECT_EQ(max_depth, 1); // each handler returned before the next one ran
+}
+
+TYPED_TEST(IoFdOpsTest, ReadAllAndWriteAllMoveEverything) {
+  using reactor = typename TestFixture::reactor;
+  const std::string data(2U << 20U, 'w'); // more than the socket buffer holds
+  std::string in(data.size(), '\0');
+  io::write_operation<reactor> wr(this->r);
+  io::read_operation<reactor> rd(this->r);
+  std::size_t written = 0;
+  std::size_t read = 0;
+  io::async_write(wr, this->sp.b(), bytes_of(data),
+                  [&written](result<std::size_t> n) noexcept { written = n.value_or(0); });
+  io::async_read(rd, this->sp.a(), bytes_of(in), [&read](result<std::size_t> n) noexcept { read = n.value_or(0); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(written, data.size());
+  EXPECT_EQ(read, data.size());
+  EXPECT_TRUE(in == data);
+}
+
+TYPED_TEST(IoFdOpsTest, ReadAllStopsShortAtEndOfFile) {
+  using reactor = typename TestFixture::reactor;
+  ASSERT_EQ(::write(this->sp.b(), "12345", 5), 5);
+  this->sp.close_end(1);
+  io::read_operation<reactor> rd(this->r);
+  std::string in(10, '\0');
+  std::size_t read = 0;
+  io::async_read(rd, this->sp.a(), bytes_of(in), [&read](result<std::size_t> n) noexcept { read = n.value_or(99); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(read, 5U);
+}
+
+TYPED_TEST(IoFdOpsTest, CancelEndsAPendingReadAndTheNextOneWorks) {
+  using reactor = typename TestFixture::reactor;
+  io::read_some_operation<reactor> rd(this->r);
+  std::string buf(16, '\0');
+  error got = error::invalid_state;
+  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
+  (void)this->r.poll();
+  rd.cancel();
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  rd.cancel(); // nothing runs: does nothing
+  ASSERT_EQ(::write(this->sp.b(), "after", 5), 5);
+  std::size_t n = 0;
+  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&n](result<std::size_t> v) noexcept { n = v.value_or(0); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(n, 5U);
+  EXPECT_EQ(buf.substr(0, 5), "after");
+}
+
+TYPED_TEST(IoFdOpsTest, CancelSignalEndsAPendingRead) {
+  using reactor = typename TestFixture::reactor;
+  typename reactor::cancel_signal stop(this->r);
+  io::read_some_operation<reactor> rd(this->r);
+  std::string buf(16, '\0');
+  error got = error::invalid_state;
+  io::async_read_some(
+      rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); }, stop);
+  (void)this->r.poll();
+  stop.emit();
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  // Already emitted: the next start ends at once (still from the reactor).
+  got = error::invalid_state;
+  io::async_read_some(
+      rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); }, stop);
+  EXPECT_EQ(got, error::invalid_state);
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+}
+
+TYPED_TEST(IoFdOpsTest, DestroyingAPendingOperationDropsItsHandler) {
+  using reactor = typename TestFixture::reactor;
+  bool ran = false;
+  std::string buf(16, '\0');
+  {
+    io::read_some_operation<reactor> rd(this->r);
+    io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
+    (void)this->r.poll();
+  }
+  EXPECT_TRUE(this->r.run()); // nothing is left armed
+  EXPECT_FALSE(ran);
+}
+
+TYPED_TEST(IoFdOpsTest, WriteToAClosedPeerIsBrokenPipe) {
+  using reactor = typename TestFixture::reactor;
+  this->sp.close_end(1);
+  const std::string data(1U << 20U, 'y');
+  io::write_operation<reactor> wr(this->r);
+  error got = error::invalid_state;
+  io::async_write(wr, this->sp.a(), bytes_of(data), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::broken_pipe);
+}
+
+TYPED_TEST(IoFdOpsTest, AcceptAndConnect) {
+  using reactor = typename TestFixture::reactor;
+  sockaddr_in addr{};
+  const int listener = listening_socket(addr);
+  ASSERT_GE(listener, 0);
+  const int client = nonblocking_tcp_socket();
+  ASSERT_GE(client, 0);
+  io::accept_operation<reactor> acc(this->r);
+  io::connect_operation<reactor> con(this->r);
+  int accepted = -1;
+  error connected = error::invalid_state;
+  io::async_accept(acc, listener, [&accepted](result<int> c) noexcept { accepted = c.value_or(-1); });
+  io::async_connect(con, client, addr, [&connected](result<void> c) noexcept { connected = error_of(c); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(connected, error{});
+  ASSERT_GE(accepted, 0);
+  EXPECT_NE(::fcntl(accepted, F_GETFL) & O_NONBLOCK, 0);
+  EXPECT_NE(::fcntl(accepted, F_GETFD) & FD_CLOEXEC, 0);
+  ::close(accepted);
+  ::close(client);
+  ::close(listener);
+}
+
+TYPED_TEST(IoFdOpsTest, ConnectToAClosedPortIsRefused) {
+  using reactor = typename TestFixture::reactor;
+  sockaddr_in addr{};
+  const int listener = listening_socket(addr);
+  ASSERT_GE(listener, 0);
+  ::close(listener);
+  const int client = nonblocking_tcp_socket();
+  io::connect_operation<reactor> con(this->r);
+  error got = error::invalid_state;
+  io::async_connect(con, client, addr, [&got](result<void> c) noexcept { got = error_of(c); });
+  EXPECT_TRUE(this->r.run());
+  EXPECT_EQ(got, error::connection_refused);
+  ::close(client);
+}
+
+#if defined(RELOCO_IO_PLATFORM)
+
+namespace {
+
+using mt_reactor = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
+
+void run_pool(mt_reactor &r, int threads) {
+  std::vector<std::thread> pool;
+  for (int i = 0; i < threads; ++i) {
+    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  for (auto &t : pool) {
+    t.join();
+  }
+}
+
+// Reads a stream to its end with one read_some_operation, restarting from each handler. After `stop` is emitted it
+// keeps reading without the signal: a cancelled read must have lost nothing.
+struct stream_reader {
+  stream_reader(mt_reactor &reactor, int descriptor, mt_reactor::cancel_signal &signal, std::size_t threshold) noexcept
+      : rd(reactor), fd(descriptor), stop(signal), emit_after(threshold) {}
+  void next() noexcept {
+    auto handler = [this](result<std::size_t> n) noexcept {
+      if (!n && n.error() == error::operation_canceled) {
+        cancelled = true;
+        next();
+        return;
+      }
+      if (n && n.value() > 0) {
+        total += n.value();
+        if (total >= emit_after) {
+          (void)stop.emit(); // the first reader a quarter through stops everyone, mid-transfer
+        }
+        next();
+      }
+    };
+    if (cancelled) {
+      io::async_read_some(rd, fd, bytes_of(buf), handler);
+    } else {
+      io::async_read_some(rd, fd, bytes_of(buf), handler, stop);
+    }
+  }
+  io::read_some_operation<mt_reactor> rd;
+  int fd;
+  mt_reactor::cancel_signal &stop;
+  std::size_t emit_after;
+  std::string buf = std::string(4096, '\0');
+  std::size_t total = 0;
+  bool cancelled = false;
+};
+
+} // namespace
+
+TEST(IoFdOpsThreads, ManyStreamsAndACancelLoseNoData) {
+  mt_reactor r;
+  ASSERT_TRUE(r.open());
+  mt_reactor::cancel_signal stop(r);
+  constexpr std::size_t streams = 8;
+  const std::string data(512U << 10U, 'm');
+  std::vector<std::unique_ptr<socket_pair>> pairs;
+  std::vector<std::unique_ptr<stream_reader>> readers;
+  std::vector<std::unique_ptr<io::write_operation<mt_reactor>>> writers;
+  std::atomic<std::size_t> written{0};
+  for (std::size_t i = 0; i < streams; ++i) {
+    pairs.push_back(std::make_unique<socket_pair>());
+    readers.push_back(std::make_unique<stream_reader>(r, pairs.back()->a(), stop, data.size() / 4));
+    writers.push_back(std::make_unique<io::write_operation<mt_reactor>>(r));
+    socket_pair &p = *pairs.back();
+    io::async_write(*writers.back(), p.b(), bytes_of(data), [&written, &p](result<std::size_t> n) noexcept {
+      written += n.value_or(0);
+      ::shutdown(p.b(), SHUT_WR); // end of file for the reader
+    });
+    readers.back()->next();
+  }
+  run_pool(r, 4);
+  EXPECT_EQ(written.load(), streams * data.size());
+  std::size_t received = 0;
+  int cancelled = 0;
+  for (const auto &rd : readers) {
+    received += rd->total;
+    cancelled += rd->cancelled ? 1 : 0;
+  }
+  EXPECT_EQ(received, streams * data.size());
+  EXPECT_TRUE(stop.emitted());
+  EXPECT_GT(cancelled, 0); // at least the emitting reader's next read
+  RecordProperty("streams_cancelled_mid_transfer", cancelled);
+}
+
+#endif // RELOCO_IO_PLATFORM
+
+#endif // RELOCO_IO_HAS_POSIX

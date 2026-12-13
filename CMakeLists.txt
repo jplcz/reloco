@@ -590,6 +590,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_reactor.cpp
         tests/test_io_platforms.cpp
         tests/test_io_threads.cpp
+        tests/test_io_fd_ops.cpp
         tests/test_codecs.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp
@@ -671,7 +672,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     gtest_discover_tests(jplcz_reloco_coroutine_tests TEST_PREFIX "Coroutine.")
 
-    add_executable(jplcz_reloco_io_coroutine_tests tests/test_io_coroutine.cpp)
+    add_executable(jplcz_reloco_io_coroutine_tests tests/test_io_coroutine.cpp tests/test_io_async_fd.cpp)
     target_link_libraries(jplcz_reloco_io_coroutine_tests PRIVATE
         jplcz_reloco GTest::gtest_main)
     jplcz_reloco_enable_warnings(jplcz_reloco_io_coroutine_tests)
