@@ -30,8 +30,20 @@
 - `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp`: user-space platforms. `io/platform.hpp` picks one as `reloco::io::reactor` (override with `RELOCO_IO_BACKEND_*` or `RELOCO_IO_PLATFORM`). `io/manual_platform.hpp` adds simulated time for tests. `docs/io-kernel-ports.md` sketches FreeBSD and Haiku kernel platforms.
 - `cache_line.hpp`: `cache_line_size` (and the `RELOCO_CACHE_LINE_SIZE` override) moved out of `atomic_ring_buffer.hpp` so other lock-free types can use it; `atomic_ring_buffer.hpp` still provides it.
 
+- reloco-tidy: `reloco-lifetime-annotations` also requires `RELOCO_LIFETIME_CAPTURE_BY_THIS` on parameters that a `RELOCO_POINTER` class's member functions store into the object, and `reloco-borrow-check` reports a local destroyed while another local that captured it through such a parameter still needs it (used later, or destroyed later with a non-trivial destructor).
+- reloco-tidy: `reloco-narrowing-flow` bounds `|`, `^` and `<<`, and accepts a value proven to be a byte stored into `char`.
+
+### Changed
+
+- `utf8_encoded::view()` and `string_interner::resolve()` can no longer be called on a temporary (deleted `const &&` overloads): bind the result to a variable first.
+- `sparse_set::erase`, `expected::unwrap_or_else` and `expected::unwrap_or_default` are `[[nodiscard]]`.
+- `waker`'s `data` argument is `RELOCO_LIFETIMEBOUND`; `mem_block` and `slot_key` are `RELOCO_COPYABLE`.
+- Every public header now passes the strict reloco-tidy profile in C++17, C++20 and C++23 modes.
+
 ### Fixed
 
+- reloco-tidy: storing a pointer parameter's value (`p_(p)`, `p_ = p`) and storing the address of a reference to a handle (`other_ = &peer`) were not seen as borrows by `reloco-lifetime-annotations`.
+- reloco-tidy: `reloco-borrow-check` and `reloco-aliased-arguments` treated `reloco::value_ptr` differently from a raw pointer, reporting `v.owner_->remove(v)` and use of a node after reading its stored `value_ptr` link.
 - `detail/sanitizer.hpp`: `RELOCO_USE_VALGRIND` never took effect. clang-format had turned `RELOCO_HAS_INCLUDE(<valgrind/memcheck.h>)` into `<valgrind / memcheck.h>`, a header that never exists.
 - `utf.hpp`: `utf8_to_utf16_length` was a non-inline function defined in the header, so including `utf.hpp` from two translation units failed to link.
 
