@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#pragma once
+
+/** @file manual_platform.hpp
+ * @brief `reloco::io::manual_platform`: a reactor platform driven by hand, with simulated time. For tests of
+ * code built on the reactor, and a working example of a platform built on kernel-style wait objects.
+ *
+ * A `manual_source` stands for a kernel wait object (a Linux wait queue head, a FreeBSD knlist, a Haiku condition
+ * variable). Watches hook onto it through an entry embedded in each watch, as a Linux `wait_queue_entry` would,
+ * and `manual_source::set` wakes them the way a wake function does: by calling `notify` on each.
+ *
+ * Time is simulated. `now()` starts at a fixed instant and moves only when the test advances it, or when the
+ * reactor waits with a deadline and nothing woke it: then the clock jumps to the deadline, so a test of a
+ * ten-minute timeout runs instantly. A wait with no deadline and nothing to wake it calls the idle hook, where a
+ * test can make a source ready, post a completion or stop the reactor; without a hook it fails with `timed_out`
+ * (the reactor would otherwise sleep forever).
+ *
+ * @code
+ * using reactor = reloco::io::basic_reactor<reloco::io::manual_platform>;
+ * reactor r;
+ * (void)r.open();
+ * reloco::io::manual_source rx;
+ * reactor::watch w;
+ * w.on_ready([&](reloco::io::io_events ev) noexcept { ... });
+ * (void)w.arm(r, &rx, reloco::io::interest::readable());
+ * rx.set(reloco::io::io_events::readable());   // like a driver's interrupt handler waking the queue
+ * (void)r.poll();                               // runs the callback
+ * @endcode
+ *
+ * Single-threaded, like a single-threaded reactor: everything happens on the test's thread, except what the
+ * reactor allows from anywhere (`post`, `notify`, `stop`), which ends in `interrupt`, an atomic flag.
+ */
+
+#include "../inplace_function.hpp"
+#include "reactor.hpp"
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+namespace reloco::io {
+
+class manual_source;
+
+struct manual_platform {
+  using source_type = value_ptr<manual_source>;
+
+  struct backend_type {
+    reloco::instant clock{reloco::instant() + duration::from_secs(1000)};
+    std::atomic<bool> interrupted{false}; // interrupt() comes from any context
+    std::size_t waits{0};
+    inplace_function<void(), 4 * sizeof(void *)> on_idle{};
+  };
+
+  /** @brief A watch's hook into a source: the wait-queue entry. */
+  struct watch_data {
+    RELOCO_BEGIN_UNSAFE_CODE
+    // NOLINTNEXTLINE(reloco-pointer-annotation)
+    watch_data *next{nullptr};
+    RELOCO_END_UNSAFE_CODE
+    value_ptr<watch_base> watch{};
+    value_ptr<manual_source> source{};
+    interest wanted{};
+  };
+
+  static result<void> open(backend_type &) noexcept { return {}; }
+  static void close(backend_type &) noexcept {}
+  static reloco::instant now(backend_type &b) noexcept { return b.clock; }
+
+  template <typename Watch>
+  static result<void> attach(backend_type &, Watch &w, source_type source, interest what, trigger how) noexcept;
+  template <typename Watch> static result<void> modify(backend_type &, Watch &w, interest what, trigger) noexcept;
+  template <typename Watch> static void detach(backend_type &, Watch &w) noexcept;
+  template <typename Watch> static void repoll(backend_type &, Watch &w) noexcept;
+
+  static result<void> wait(backend_type &b, const optional<reloco::instant> &deadline) noexcept {
+    ++b.waits;
+    if (b.interrupted.exchange(false, std::memory_order_acquire)) {
+      return {};
+    }
+    if (deadline.has_value()) {
+      if (b.clock < *deadline) {
+        b.clock = *deadline; // nothing woke us: sleep until the deadline
+      }
+      return {};
+    }
+    if (b.on_idle) {
+      b.on_idle();
+      b.interrupted.store(false, std::memory_order_relaxed);
+      return {};
+    }
+    return reloco::unexpected(error::timed_out);
+  }
+
+  static void interrupt(backend_type &b) noexcept { b.interrupted.store(true, std::memory_order_release); }
+
+  /** @brief Moves the simulated clock forward by @p d. */
+  static void advance(backend_type &b, duration d) noexcept { b.clock = b.clock + d; }
+};
+
+/** @brief A wait object for `manual_platform`: level-triggered readiness that wakes the watches hooked onto it. */
+class manual_source {
+public:
+  manual_source() noexcept = default;
+  manual_source(const manual_source &) = delete;
+  manual_source &operator=(const manual_source &) = delete;
+  ~manual_source() { RELOCO_ASSERT(first_ == nullptr, "io: manual_source destroyed with watches attached"); }
+
+  /** @brief Adds @p events to the source's state and wakes every hooked watch that asked for one of them. */
+  void set(io_events events) noexcept {
+    state_ |= events;
+    wake(events);
+  }
+  /** @brief Removes @p events from the source's state (no wakeup: readiness went away). */
+  void clear(io_events events) noexcept {
+    state_ = io_events(static_cast<io_events::bits_type>(state_.bits() & ~events.bits()));
+  }
+  /** @brief Wakes the hooked watches with @p events without changing the state (an edge, a one-off event). */
+  void pulse(io_events events) noexcept { wake(events); }
+
+  [[nodiscard]] io_events state() const noexcept { return state_; }
+  [[nodiscard]] std::size_t hooked() const noexcept {
+    std::size_t n = 0;
+    RELOCO_BEGIN_UNSAFE_CODE
+    for (const manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
+      ++n;
+    }
+    RELOCO_END_UNSAFE_CODE
+    return n;
+  }
+
+private:
+  friend struct manual_platform;
+
+  void wake(io_events events) noexcept {
+    RELOCO_BEGIN_UNSAFE_CODE
+    for (manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
+      if (io_events::filter(events, e->wanted).any_of(events)) {
+        e->watch->notify(events);
+      }
+    }
+    RELOCO_END_UNSAFE_CODE
+  }
+
+  RELOCO_BEGIN_UNSAFE_CODE
+  void hook(manual_platform::watch_data &entry) noexcept {
+    entry.next = first_;
+    first_ = &entry;
+  }
+  void unhook(manual_platform::watch_data &entry) noexcept {
+    for (manual_platform::watch_data **link = &first_; *link != nullptr; link = &(*link)->next) {
+      if (*link == &entry) {
+        *link = entry.next;
+        entry.next = nullptr;
+        return;
+      }
+    }
+  }
+  // NOLINTNEXTLINE(reloco-pointer-annotation)
+  manual_platform::watch_data *first_{nullptr};
+  RELOCO_END_UNSAFE_CODE
+  io_events state_{};
+};
+
+template <typename Watch>
+result<void> manual_platform::attach(backend_type &, Watch &w, source_type source, interest what, trigger) noexcept {
+  if (!source) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  watch_data &d = w.platform_data();
+  d.watch = std::addressof(static_cast<watch_base &>(w));
+  d.source = source;
+  d.wanted = what;
+  source->hook(d);
+  const io_events ready = io_events::filter(source->state_, what);
+  if (!ready.empty()) {
+    w.notify(ready); // already ready: level semantics
+  }
+  return {};
+}
+
+template <typename Watch>
+result<void> manual_platform::modify(backend_type &, Watch &w, interest what, trigger) noexcept {
+  watch_data &d = w.platform_data();
+  d.wanted = what;
+  const io_events ready = io_events::filter(d.source->state_, what);
+  if (!ready.empty()) {
+    w.notify(ready);
+  }
+  return {};
+}
+
+template <typename Watch> void manual_platform::detach(backend_type &, Watch &w) noexcept {
+  watch_data &d = w.platform_data();
+  if (d.source) {
+    d.source->unhook(d);
+  }
+  d.source = nullptr;
+  d.watch = nullptr;
+}
+
+template <typename Watch> void manual_platform::repoll(backend_type &, Watch &w) noexcept {
+  watch_data &d = w.platform_data();
+  const io_events ready = io_events::filter(d.source->state_, d.wanted);
+  if (!ready.empty()) {
+    w.deliver(ready);
+  }
+}
+
+} // namespace reloco::io
