@@ -460,7 +460,8 @@ TEST_F(JsonStreamTest, WriterErrors) {
   expect(error::invalid_state, [](reloco::json_writer &) {});
   expect(error::invalid_argument, [](reloco::json_writer &w) { w.value(reloco::string_view("\xc3", 1)); });
   expect(error::invalid_argument, [](reloco::json_writer &w) { w.number_text("01"); });
-  expect(error::unsupported_operation, [](reloco::json_writer &w) { w.float_bits(0x3ff8000000000000ULL); });
+  // Without RELOCO_ENABLE_FLOAT, floats are written in integer arithmetic, for a limited range only.
+  expect(error::unsupported_operation, [](reloco::json_writer &w) { w.float_bits(0x0000000000000001ULL); });
   expect(error::unsupported_operation, [](reloco::json_writer &w) { w.simple(16); });
   expect(error::capacity_exceeded, [](reloco::json_writer &w) {
     for (std::size_t i = 0; i <= reloco::data_max_depth; ++i) {
@@ -520,7 +521,10 @@ TEST_F(JsonValueTest, FloatsNeedTheOptIn) {
   auto n = j.value().to_cbor(reloco::span<std::byte>(out.data(), out.size()));
   ASSERT_TRUE(n);
   EXPECT_EQ(tohex(reloco::span<const std::byte>(out.data(), n.value())), "82f93e00fb3ff199999999999a");
-  EXPECT_EQ(j.value().dump().error(), error::unsupported_operation);
+  // Dumping writes them in integer arithmetic.
+  auto text = j.value().dump();
+  ASSERT_TRUE(text);
+  EXPECT_EQ(std::string(text.value().data(), text.value().size()), "[1.5,1.1]");
 }
 
 TEST_F(JsonValueTest, BuildAndModify) {
