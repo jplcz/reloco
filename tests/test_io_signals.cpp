@@ -98,7 +98,7 @@ TEST_F(IoSignalsTest, EverySetGetsEveryOccurrence) {
 TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
   struct ::sigaction sa{};
   sa.sa_handler = &previous_handler;
-  (void)::sigemptyset(&sa.sa_mask);
+  (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
   struct ::sigaction saved{};
   ASSERT_EQ(::sigaction(SIGUSR2, &sa, &saved), 0);
   previous_handler_runs = 0;

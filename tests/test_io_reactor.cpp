@@ -353,7 +353,7 @@ TEST_F(IoReactorTest, Errors) {
 }
 
 TEST_F(IoReactorTest, PostFromAnotherThread) {
-  constexpr int posts = 1000;
+  static constexpr int posts = 1000; // static: MSVC will not use a local constexpr in a capture-less lambda
   std::atomic<int> runs{0};
   reactor::completion c(r);
   c.on_run([&runs]() noexcept { runs.fetch_add(1); });

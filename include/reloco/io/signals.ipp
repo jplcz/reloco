@@ -110,7 +110,7 @@ inline void on_signal(int signo) noexcept {
   struct ::sigaction sa{};
   sa.sa_handler = &on_signal;
   sa.sa_flags = SA_RESTART; // interrupted system calls elsewhere in the program go on
-  (void)::sigemptyset(&sa.sa_mask);
+  (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
   if (::sigaction(signo, &sa, &reg.previous[index(signo)]) != 0) {
     return reloco::unexpected(detail::posix::last_error());
   }
