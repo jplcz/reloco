@@ -14,7 +14,8 @@
  * number of watches. Prefer `epoll_platform` or `kqueue_platform` for many descriptors.
  *
  * `poll` reports levels only: `level` and `oneshot` work, `edge` fails with `unsupported_operation`. Several
- * watches may share a descriptor.
+ * watches may share a descriptor: each wait hands it to the kernel once, with the union of their interests (some
+ * kernels, macOS among them, report only one of several `pollfd` entries for the same descriptor).
  */
 
 #include "../array.hpp"
@@ -49,7 +50,8 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
   struct backend_type {
     posix_wakeup wakeup{};
     detail::fd_table<Capacity> table{};
-    array<pollfd, Capacity + 1> fds{}; // [0] is the wakeup
+    array<pollfd, Capacity + 1> fds{};       // [0] is the wakeup
+    array<std::size_t, Capacity> fd_index{}; // table entry -> its fds slot; 0 when it is not polled
   };
 
   using watch_data = detail::fd_slot;
@@ -76,14 +78,28 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
   static result<void> wait(backend_type &b, const optional<reloco::instant> &deadline) noexcept {
     const std::size_t n = b.table.size();
     b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0};
+    std::size_t polled = 1;
     for (std::size_t i = 0; i < n; ++i) {
       const auto &e = b.table.entry_at(i);
-      // A disabled oneshot stays in the set with no events: poll ignores it (but still reports POLLNVAL).
-      b.fds[i + 1] = pollfd{e.enabled ? e.fd : -1, e.enabled ? to_poll(e.wanted) : short{0}, 0};
+      if (!e.enabled) { // a disabled oneshot waits for its rearm
+        b.fd_index[i] = 0;
+        continue;
+      }
+      std::size_t j = 1;
+      while (j < polled && b.fds[j].fd != e.fd) {
+        ++j;
+      }
+      if (j == polled) {
+        b.fds[j] = pollfd{e.fd, 0, 0};
+        ++polled;
+      }
+      // NOLINTNEXTLINE(reloco-narrowing-flow): POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
+      b.fds[j].events = static_cast<short>(b.fds[j].events | to_poll(e.wanted));
+      b.fd_index[i] = j;
     }
     const int timeout = detail::posix::timeout_ms(reloco::instant::now(), deadline);
     RELOCO_BEGIN_UNSAFE_CODE
-    const int rc = ::poll(b.fds.data(), static_cast<nfds_t>(n + 1), timeout);
+    const int rc = ::poll(b.fds.data(), static_cast<nfds_t>(polled), timeout);
     RELOCO_END_UNSAFE_CODE
     if (rc < 0) {
       if (errno == EINTR) {
@@ -98,7 +114,10 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
       b.wakeup.drain();
     }
     for (std::size_t i = 0; i < n; ++i) {
-      b.table.deliver(i, from_poll(b.fds[i + 1].revents));
+      const std::size_t j = b.fd_index[i];
+      if (j != 0) {
+        b.table.deliver(i, io_events::filter(from_poll(b.fds[j].revents), b.table.entry_at(i).wanted));
+      }
     }
     return {};
   }
