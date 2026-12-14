@@ -361,8 +361,12 @@ public:
 
 #if RELOCO_TYPE_ID_BY_NAME
   [[nodiscard]] constexpr bool operator==(type_id other) const noexcept {
-    return tag_ == other.tag_ || (key_ != 0 && key_ == other.key_ && quals_ == other.quals_ &&
-                                  detail::type_id_names_equal(ident_, other.ident_));
+    // Named on both sides, the names decide (the same tag means the same name), so no addresses of two tags are
+    // compared: gcc 11 cannot do that in a constant expression for unregistered qualified forms (`T &`).
+    if (key_ != 0 && other.key_ != 0) {
+      return key_ == other.key_ && quals_ == other.quals_ && detail::type_id_names_equal(ident_, other.ident_);
+    }
+    return tag_ == other.tag_;
   }
   [[nodiscard]] constexpr bool operator!=(type_id other) const noexcept { return !(*this == other); }
 

@@ -195,7 +195,7 @@ public:
       out.link_after(last, **node);
       last = *node;
     }
-    return std::move(out);
+    return out;
   }
 
   [[nodiscard]] result<Derived> try_clone() const noexcept { return try_clone(alloc_); }

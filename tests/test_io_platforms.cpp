@@ -79,13 +79,13 @@ struct test_pipe {
 template <typename Platform> class IoPlatformTest : public ::testing::Test {
 protected:
   using reactor = reloco::io::basic_reactor<Platform>;
-  void SetUp() override { ASSERT_TRUE(r.open()); }
+  void SetUp() override { ASSERT_TRUE(reactor_.open()); }
   static constexpr bool has_edge = !std::is_same_v<Platform, reloco::io::poll_platform>
 #if RELOCO_IO_HAS_SELECT
                                    && !std::is_same_v<Platform, reloco::io::select_platform>
 #endif
       ;
-  reactor r;
+  reactor reactor_;
 };
 
 using platforms = ::testing::Types<
@@ -127,7 +127,7 @@ public:
 TYPED_TEST_SUITE(IoPlatformTest, platforms, platform_names);
 
 TYPED_TEST(IoPlatformTest, ReadableLevelTriggered) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe p;
   int runs = 0;
   io_events seen;
@@ -149,7 +149,7 @@ TYPED_TEST(IoPlatformTest, ReadableLevelTriggered) {
 }
 
 TYPED_TEST(IoPlatformTest, WritableAndInterestChange) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe p;
   io_events seen;
   typename TestFixture::reactor::watch w;
@@ -163,7 +163,7 @@ TYPED_TEST(IoPlatformTest, WritableAndInterestChange) {
 }
 
 TYPED_TEST(IoPlatformTest, HangupWhenWriterCloses) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe p;
   io_events seen;
   typename TestFixture::reactor::watch w;
@@ -177,7 +177,7 @@ TYPED_TEST(IoPlatformTest, HangupWhenWriterCloses) {
 }
 
 TYPED_TEST(IoPlatformTest, OneshotUntilRearmed) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe p;
   int runs = 0;
   typename TestFixture::reactor::watch w;
@@ -194,7 +194,7 @@ TYPED_TEST(IoPlatformTest, OneshotUntilRearmed) {
 }
 
 TYPED_TEST(IoPlatformTest, EdgeTriggered) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe p;
   int runs = 0;
   typename TestFixture::reactor::watch w;
@@ -215,7 +215,7 @@ TYPED_TEST(IoPlatformTest, EdgeTriggered) {
 }
 
 TYPED_TEST(IoPlatformTest, CancelledWatchIsNotReported) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   test_pipe a, b;
   int runs_a = 0;
   int runs_b = 0;
@@ -241,7 +241,7 @@ TYPED_TEST(IoPlatformTest, CancelledWatchIsNotReported) {
 }
 
 TYPED_TEST(IoPlatformTest, TimersUseTheRealClock) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   typename TestFixture::reactor::timer t;
   int runs = 0;
   t.on_expiry([&runs]() noexcept { ++runs; });
@@ -258,7 +258,7 @@ TYPED_TEST(IoPlatformTest, TimersUseTheRealClock) {
 }
 
 TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   constexpr int rounds = 2000;
   std::atomic<int> runs{0};
   typename TestFixture::reactor::completion c(r);
@@ -290,7 +290,7 @@ TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
 }
 
 TYPED_TEST(IoPlatformTest, StopFromAnotherThread) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   typename TestFixture::reactor::work_guard guard(r);
   std::thread stopper([&r] {
     std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -302,7 +302,7 @@ TYPED_TEST(IoPlatformTest, StopFromAnotherThread) {
 }
 
 TYPED_TEST(IoPlatformTest, Errors) {
-  auto &r = this->r;
+  auto &r = this->reactor_;
   typename TestFixture::reactor::watch w;
   w.on_ready([](io_events) noexcept {});
   EXPECT_EQ(w.arm(r, -1, readable).error(), reloco::error::bad_file_descriptor);

@@ -220,7 +220,7 @@ public:
     btree_base copy(alloc);
     copy.comp_ = comp_;
     if (root_ == nullptr) {
-      return std::move(copy);
+      return copy;
     }
     auto root_copy = copy.try_copy_node(root_, nullptr, 0);
     if (!root_copy) {
@@ -248,7 +248,7 @@ public:
       dst = dst->parent;
     }
     copy.size_ = size_;
-    return std::move(copy);
+    return copy;
   }
 
   [[nodiscard]] result<btree_base> try_clone() const noexcept { return try_clone(alloc_); }

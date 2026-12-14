@@ -153,14 +153,14 @@ public:
 TYPED_TEST_SUITE(IoThreadsTest, platforms, platform_names);
 
 TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   constexpr int completions = 16;
   constexpr int rounds = 500;
   std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
   for (int i = 0; i < completions; ++i) {
-    cs.push_back(std::make_unique<typename reactor::completion>(this->r));
+    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
     cs.back()->on_run([&runs]() noexcept { runs.fetch_add(1); });
   }
   std::atomic<int> posted{0};
@@ -186,11 +186,11 @@ TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
 }
 
 TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   overlap_detector d;
   std::atomic<int> runs{0};
-  typename reactor::completion c(this->r);
+  typename reactor_type::completion c(this->r);
   c.on_run([&d, &runs]() noexcept {
     d.enter();
     std::this_thread::yield();
@@ -213,7 +213,7 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
   p.put();
   overlap_detector wd;
   std::atomic<int> watch_runs{0};
-  typename reactor::watch w;
+  typename reactor_type::watch w;
   w.on_ready([&wd, &watch_runs](io_events) noexcept {
     wd.enter();
     std::this_thread::yield();
@@ -230,15 +230,15 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
 }
 
 TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
-  typename reactor::strand s(this->r);
+  typename reactor_type::strand s(this->r);
   overlap_detector d;
   std::atomic<int> runs{0};
   constexpr int n = 8;
-  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
   for (int i = 0; i < n; ++i) {
-    cs.push_back(std::make_unique<typename reactor::completion>(this->r, s));
+    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r, s));
     cs.back()->on_run([&d, &runs]() noexcept {
       d.enter();
       std::this_thread::yield();
@@ -247,7 +247,7 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
     });
   }
   // A timer on the strand too.
-  typename reactor::timer t;
+  typename reactor_type::timer t;
   t.set_strand(s);
   std::atomic<int> ticks{0};
   t.on_expiry([&d, &ticks]() noexcept {
@@ -281,11 +281,11 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
 }
 
 TYPED_TEST(IoThreadsTest, DestroyWaitsForACallbackRunningElsewhere) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   std::atomic<bool> started{false};
   std::atomic<bool> finished{false};
-  auto c = std::make_unique<typename reactor::completion>(this->r);
+  auto c = std::make_unique<typename reactor_type::completion>(this->r);
   c->on_run([&started, &finished]() noexcept {
     started.store(true);
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -299,13 +299,13 @@ TYPED_TEST(IoThreadsTest, DestroyWaitsForACallbackRunningElsewhere) {
 }
 
 TYPED_TEST(IoThreadsTest, CallbacksMayDestroyTheirOwnObject) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   constexpr int n = 200;
   std::atomic<int> destroyed{0};
-  std::vector<typename reactor::completion *> cs;
+  std::vector<typename reactor_type::completion *> cs;
   for (int i = 0; i < n; ++i) {
-    auto *c = new typename reactor::completion(this->r); // NOLINT: deleted by its own callback
+    auto *c = new typename reactor_type::completion(this->r); // NOLINT: deleted by its own callback
     c->on_run([c, &destroyed]() noexcept {
       auto &count = destroyed; // the captures live in *c: copy what is needed before deleting it
       delete c;                // NOLINT
@@ -321,13 +321,13 @@ TYPED_TEST(IoThreadsTest, CallbacksMayDestroyTheirOwnObject) {
 }
 
 TYPED_TEST(IoThreadsTest, CancelAndDestroyWatchesWhileThreadsWait) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   test_pipe p;
   p.put(); // always readable: every armed watch is reported in every wait
   std::atomic<int> runs{0};
   for (int i = 0; i < 300; ++i) {
-    auto w = std::make_unique<typename reactor::watch>();
+    auto w = std::make_unique<typename reactor_type::watch>();
     w->on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
     // A fresh watch every time: epoll and kqueue take one watch per descriptor, and the previous one is gone.
     ASSERT_TRUE(w->arm(this->r, p.rd, io_events::readable()));
@@ -341,12 +341,12 @@ TYPED_TEST(IoThreadsTest, CancelAndDestroyWatchesWhileThreadsWait) {
 }
 
 TYPED_TEST(IoThreadsTest, WatchArmedFromAnotherThreadIsSeen) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads(); // the threads are already asleep in the platform's wait
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   test_pipe p;
   std::atomic<int> runs{0};
-  typename reactor::watch w;
+  typename reactor_type::watch w;
   w.on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
   ASSERT_TRUE(w.arm(this->r, p.rd, io_events::readable(), trigger::oneshot));
   p.put();
@@ -356,11 +356,11 @@ TYPED_TEST(IoThreadsTest, WatchArmedFromAnotherThreadIsSeen) {
 }
 
 TYPED_TEST(IoThreadsTest, TimerStartedFromAnotherThreadWakesTheWaiter) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   std::this_thread::sleep_for(std::chrono::milliseconds(5));
   std::atomic<bool> fired{false};
-  typename reactor::timer t;
+  typename reactor_type::timer t;
   t.on_expiry([&fired]() noexcept { fired.store(true); });
   const auto start = std::chrono::steady_clock::now();
   t.start_after(this->r, duration::from_millis(20));
@@ -370,11 +370,11 @@ TYPED_TEST(IoThreadsTest, TimerStartedFromAnotherThreadWakesTheWaiter) {
 }
 
 TYPED_TEST(IoThreadsTest, AllThreadsReturnWhenOutOfWork) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor::completion>> cs;
+  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
   for (int i = 0; i < 32; ++i) {
-    cs.push_back(std::make_unique<typename reactor::completion>(this->r));
+    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
     cs.back()->on_run([&runs]() noexcept {
       std::this_thread::sleep_for(std::chrono::microseconds(100));
       runs.fetch_add(1);
@@ -408,14 +408,14 @@ TYPED_TEST(IoThreadsTest, StopWakesEveryThread) {
 
 #if RELOCO_IO_HAS_POSIX
 TYPED_TEST(IoThreadsTest, CancelSignalFromAnotherThread) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->start_threads();
   constexpr int n = 64;
-  typename reactor::cancel_signal sig(this->r);
+  typename reactor_type::cancel_signal sig(this->r);
   std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor::cancel_slot>> slots;
+  std::vector<std::unique_ptr<typename reactor_type::cancel_slot>> slots;
   for (int i = 0; i < n; ++i) {
-    slots.push_back(std::make_unique<typename reactor::cancel_slot>());
+    slots.push_back(std::make_unique<typename reactor_type::cancel_slot>());
     slots.back()->on_cancel([&runs]() noexcept { runs.fetch_add(1); });
     slots.back()->connect(sig);
   }

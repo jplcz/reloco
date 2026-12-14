@@ -136,8 +136,8 @@ TYPED_TEST_SUITE(IoFdOpsTest, platforms, platform_names);
 } // namespace
 
 TYPED_TEST(IoFdOpsTest, ReadSomeCompletesOnReadiness) {
-  using reactor = typename TestFixture::reactor;
-  io::read_some_operation<reactor> rd(this->r);
+  using reactor_type = typename TestFixture::reactor;
+  io::read_some_operation<reactor_type> rd(this->r);
   std::string buf(16, '\0');
   std::optional<result<std::size_t>> got;
   io::async_read_some(rd, this->sp.a(), bytes_of(buf),
@@ -155,9 +155,9 @@ TYPED_TEST(IoFdOpsTest, ReadSomeCompletesOnReadiness) {
 }
 
 TYPED_TEST(IoFdOpsTest, AnImmediateResultIsPostedNeverInline) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   ASSERT_EQ(::write(this->sp.b(), "now", 3), 3);
-  io::read_some_operation<reactor> rd(this->r);
+  io::read_some_operation<reactor_type> rd(this->r);
   std::string buf(16, '\0');
   bool ran = false;
   io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
@@ -167,18 +167,18 @@ TYPED_TEST(IoFdOpsTest, AnImmediateResultIsPostedNeverInline) {
 }
 
 TYPED_TEST(IoFdOpsTest, HandlersThatRestartDoNotRecurse) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   // Plenty of data: every read completes at once, and each handler starts the next read.
   const std::string data(1000, 'd');
   ASSERT_EQ(::write(this->sp.b(), data.data(), data.size()), static_cast<ssize_t>(data.size()));
   this->sp.close_end(1);
-  io::read_some_operation<reactor> rd(this->r);
+  io::read_some_operation<reactor_type> rd(this->r);
   std::string one(1, '\0');
   int depth = 0;
   int max_depth = 0;
   std::size_t total = 0;
   struct reader {
-    io::read_some_operation<reactor> &rd;
+    io::read_some_operation<reactor_type> &rd;
     int fd;
     std::string &one;
     int &depth;
@@ -203,11 +203,11 @@ TYPED_TEST(IoFdOpsTest, HandlersThatRestartDoNotRecurse) {
 }
 
 TYPED_TEST(IoFdOpsTest, ReadAllAndWriteAllMoveEverything) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   const std::string data(2U << 20U, 'w'); // more than the socket buffer holds
   std::string in(data.size(), '\0');
-  io::write_operation<reactor> wr(this->r);
-  io::read_operation<reactor> rd(this->r);
+  io::write_operation<reactor_type> wr(this->r);
+  io::read_operation<reactor_type> rd(this->r);
   std::size_t written = 0;
   std::size_t read = 0;
   io::async_write(wr, this->sp.b(), bytes_of(data),
@@ -220,10 +220,10 @@ TYPED_TEST(IoFdOpsTest, ReadAllAndWriteAllMoveEverything) {
 }
 
 TYPED_TEST(IoFdOpsTest, ReadAllStopsShortAtEndOfFile) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   ASSERT_EQ(::write(this->sp.b(), "12345", 5), 5);
   this->sp.close_end(1);
-  io::read_operation<reactor> rd(this->r);
+  io::read_operation<reactor_type> rd(this->r);
   std::string in(10, '\0');
   std::size_t read = 0;
   io::async_read(rd, this->sp.a(), bytes_of(in), [&read](result<std::size_t> n) noexcept { read = n.value_or(99); });
@@ -232,8 +232,8 @@ TYPED_TEST(IoFdOpsTest, ReadAllStopsShortAtEndOfFile) {
 }
 
 TYPED_TEST(IoFdOpsTest, CancelEndsAPendingReadAndTheNextOneWorks) {
-  using reactor = typename TestFixture::reactor;
-  io::read_some_operation<reactor> rd(this->r);
+  using reactor_type = typename TestFixture::reactor;
+  io::read_some_operation<reactor_type> rd(this->r);
   std::string buf(16, '\0');
   error got = error::invalid_state;
   io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
@@ -251,9 +251,9 @@ TYPED_TEST(IoFdOpsTest, CancelEndsAPendingReadAndTheNextOneWorks) {
 }
 
 TYPED_TEST(IoFdOpsTest, CancelSignalEndsAPendingRead) {
-  using reactor = typename TestFixture::reactor;
-  typename reactor::cancel_signal stop(this->r);
-  io::read_some_operation<reactor> rd(this->r);
+  using reactor_type = typename TestFixture::reactor;
+  typename reactor_type::cancel_signal stop(this->r);
+  io::read_some_operation<reactor_type> rd(this->r);
   std::string buf(16, '\0');
   error got = error::invalid_state;
   io::async_read_some(
@@ -272,11 +272,11 @@ TYPED_TEST(IoFdOpsTest, CancelSignalEndsAPendingRead) {
 }
 
 TYPED_TEST(IoFdOpsTest, DestroyingAPendingOperationDropsItsHandler) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   bool ran = false;
   std::string buf(16, '\0');
   {
-    io::read_some_operation<reactor> rd(this->r);
+    io::read_some_operation<reactor_type> rd(this->r);
     io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
     (void)this->r.poll();
   }
@@ -285,10 +285,10 @@ TYPED_TEST(IoFdOpsTest, DestroyingAPendingOperationDropsItsHandler) {
 }
 
 TYPED_TEST(IoFdOpsTest, WriteToAClosedPeerIsBrokenPipe) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   this->sp.close_end(1);
   const std::string data(1U << 20U, 'y');
-  io::write_operation<reactor> wr(this->r);
+  io::write_operation<reactor_type> wr(this->r);
   error got = error::invalid_state;
   io::async_write(wr, this->sp.a(), bytes_of(data), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
   EXPECT_TRUE(this->r.run());
@@ -296,14 +296,14 @@ TYPED_TEST(IoFdOpsTest, WriteToAClosedPeerIsBrokenPipe) {
 }
 
 TYPED_TEST(IoFdOpsTest, AcceptAndConnect) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   sockaddr_in addr{};
   const int listener = listening_socket(addr);
   ASSERT_GE(listener, 0);
   const int client = nonblocking_tcp_socket();
   ASSERT_GE(client, 0);
-  io::accept_operation<reactor> acc(this->r);
-  io::connect_operation<reactor> con(this->r);
+  io::accept_operation<reactor_type> acc(this->r);
+  io::connect_operation<reactor_type> con(this->r);
   int accepted = -1;
   error connected = error::invalid_state;
   io::async_accept(acc, listener, [&accepted](result<int> c) noexcept { accepted = c.value_or(-1); });
@@ -319,13 +319,13 @@ TYPED_TEST(IoFdOpsTest, AcceptAndConnect) {
 }
 
 TYPED_TEST(IoFdOpsTest, ConnectToAClosedPortIsRefused) {
-  using reactor = typename TestFixture::reactor;
+  using reactor_type = typename TestFixture::reactor;
   sockaddr_in addr{};
   const int listener = listening_socket(addr);
   ASSERT_GE(listener, 0);
   ::close(listener);
   const int client = nonblocking_tcp_socket();
-  io::connect_operation<reactor> con(this->r);
+  io::connect_operation<reactor_type> con(this->r);
   error got = error::invalid_state;
   io::async_connect(con, client, addr, [&got](result<void> c) noexcept { got = error_of(c); });
   EXPECT_TRUE(this->r.run());
@@ -427,9 +427,9 @@ TEST(IoFdOpsThreads, ManyStreamsAndACancelLoseNoData) {
 
 #if RELOCO_IO_HAS_POSIX
 TYPED_TEST(IoFdOpsTest, TimeoutSignalEndsAReadThatNeverCompletes) {
-  using reactor = typename TestFixture::reactor;
-  io::read_some_operation<reactor> rd(this->r);
-  typename reactor::timeout_signal timeout(this->r);
+  using reactor_type = typename TestFixture::reactor;
+  io::read_some_operation<reactor_type> rd(this->r);
+  typename reactor_type::timeout_signal timeout(this->r);
   std::string buf(16, '\0');
   error got = error{};
   bool timed_out = false;

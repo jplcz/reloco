@@ -828,7 +828,7 @@ public:
       const auto step = detail::decode_utf8(sv, i);
       if (!step.valid)
         return reloco::unexpected(error::invalid_argument);
-      n += step.code_point >= char32_t{0x10000} ? 2 : 1;
+      n += step.code_point >= char32_t{0x10000} ? size_type{2} : size_type{1};
       i += step.length;
     }
     return n;
