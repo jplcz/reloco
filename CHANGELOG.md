@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.9.0
+
 ### Added
 
 - `RELOCO_NO_SANITIZE_ADDRESS` (also HWASan and the kernel KASAN/KHWASAN), `RELOCO_NO_SANITIZE_THREAD`, `RELOCO_NO_SANITIZE_MEMORY` and `RELOCO_NO_SANITIZE_UNDEFINED` (`detail/compat.hpp`): turn off one sanitizer in one function, for code that must read memory a sanitizer flags (stack high-water marks, crash handlers). They expand to nothing where unsupported.
