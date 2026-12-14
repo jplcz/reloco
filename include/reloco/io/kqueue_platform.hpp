@@ -290,10 +290,10 @@ private:
       return reloco::unexpected(error::unsupported_operation);
     }
 #endif
-    RELOCO_TRY(set_filter(b, w, EVFILT_READ, 0, io_events::readable(), what, how));
-    RELOCO_TRY(set_filter(b, w, EVFILT_WRITE, 0, io_events::writable(), what, how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_READ, 0, io_events::readable(), what, how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_WRITE, 0, io_events::writable(), what, how));
 #if defined(EVFILT_EXCEPT) && defined(NOTE_OOB)
-    RELOCO_TRY(set_filter(b, w, EVFILT_EXCEPT, NOTE_OOB, io_events::priority(), what, how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_EXCEPT, NOTE_OOB, io_events::priority(), what, how));
 #endif
     return {};
   }

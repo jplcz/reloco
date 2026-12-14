@@ -877,7 +877,7 @@ public:
     if (open_) {
       return reloco::unexpected(error::busy);
     }
-    RELOCO_TRY(Platform::open(backend_));
+    RELOCO_RETURN_IF_ERROR(Platform::open(backend_));
     open_ = true;
     return {};
   }
@@ -1555,7 +1555,7 @@ private:
         return std::size_t{0};
       }
       if (!polling_ && control_pending_ == 0) {
-        RELOCO_TRY(platform_wait(g, next_deadline(limit)));
+        RELOCO_RETURN_IF_ERROR(platform_wait(g, next_deadline(limit)));
         continue;
       }
       if constexpr (multi) {
@@ -1580,7 +1580,7 @@ private:
     collect_due_timers(at, sequence_limit);
     if (head_ == nullptr && !polling_ && control_pending_ == 0) {
       // Let a platform that collects readiness in wait() (epoll, kevent, poll) do so, without sleeping.
-      RELOCO_TRY(platform_wait(g, optional<reloco::instant>(at)));
+      RELOCO_RETURN_IF_ERROR(platform_wait(g, optional<reloco::instant>(at)));
       drain_incoming();
       at = now();
       collect_due_timers(at, sequence_limit);

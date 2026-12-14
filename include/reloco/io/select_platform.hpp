@@ -54,7 +54,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
   using watch_data = detail::fd_slot;
 
   static result<void> open(backend_type &b) noexcept {
-    RELOCO_TRY(b.wakeup.open());
+    RELOCO_RETURN_IF_ERROR(b.wakeup.open());
     if (b.wakeup.fd() >= FD_SETSIZE) {
       b.wakeup.close();
       return reloco::unexpected(error::too_many_open_files);
