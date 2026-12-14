@@ -208,7 +208,8 @@ private:
 
 template <typename T> class task_promise : public task_promise_core<T, task_promise<T>> {
 public:
-  template <typename U = T, std::enable_if_t<std::is_constructible_v<T, U &&>, int> = 0>
+  // Not a result<bool> into a task<bool>: that would co_return its has_value() (detail::converts_to_value_v).
+  template <typename U = T, std::enable_if_t<detail::converts_to_value_v<T, U, void>, int> = 0>
   void return_value(U &&value) noexcept {
     this->emplace_result(std::forward<U>(value));
   }

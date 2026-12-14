@@ -308,3 +308,56 @@ TEST(ExpectedTest, AsDerefBorrowsThePointee) {
   ASSERT_FALSE(err.has_value());
   EXPECT_EQ(err.error(), reloco::error::out_of_range);
 }
+
+namespace {
+
+using bool_result = reloco::result<bool>;
+
+bool_result answer(int mode) noexcept {
+  if (mode == 2) {
+    return reloco::unexpected(reloco::error::io_error);
+  }
+  return mode == 1;
+}
+
+// Returned from a loop and from an if initializer: gcc 11 and 12 copied these through the converting constructor.
+bool_result from_loop(int mode) noexcept {
+  for (;;) {
+    const bool_result r = answer(mode);
+    if (!r || !*r || mode >= 0) {
+      return r;
+    }
+  }
+}
+
+bool_result from_if(int mode) noexcept {
+  if (const bool_result r = answer(mode); !r || *r || mode >= 0) {
+    return r;
+  }
+  return true;
+}
+
+} // namespace
+
+TEST(ExpectedTest, ABoolResultCopiesAsItself) {
+  static_assert(!reloco::detail::converts_to_value_v<bool, const bool_result &, bool_result>);
+  static_assert(!reloco::detail::converts_to_value_v<bool, reloco::result<int>, bool_result>);
+  static_assert(reloco::detail::converts_to_value_v<bool, bool, bool_result>);
+  using nested = reloco::result<reloco::result<int>>;
+  static_assert(reloco::detail::converts_to_value_v<reloco::result<int>, reloco::result<int>, nested>);
+
+  for (bool_result (*f)(int) : {&from_loop, &from_if}) {
+    const bool_result no = f(0);
+    ASSERT_TRUE(no.has_value());
+    EXPECT_FALSE(no.value());
+    const bool_result yes = f(1);
+    ASSERT_TRUE(yes.has_value());
+    EXPECT_TRUE(yes.value());
+    const bool_result failed = f(2);
+    ASSERT_FALSE(failed.has_value());
+    EXPECT_EQ(failed.error(), reloco::error::io_error);
+  }
+  const nested wrapped = reloco::result<int>(7); // an inner result is still a value of an outer one
+  ASSERT_TRUE(wrapped.has_value());
+  EXPECT_EQ(wrapped.value().value(), 7);
+}

@@ -32,6 +32,24 @@ template <typename E> unexpected(E) -> unexpected<E>;
 
 struct RELOCO_EXPORT expected_tag_t {};
 
+namespace detail {
+
+/**
+ * @brief Whether a `T` value may be made from a `U` by `expected<T, E>(U &&)` (or `co_return`ed into a `task<T>`):
+ * not when `U` is the expected itself (that is a copy or a move), nor, for a `bool` `T`, any expected at all, which
+ * `explicit operator bool` would turn into its `has_value()`, as `std::expected` rules out too. Without this, some
+ * compilers (gcc 11 and 12) copied a `const result<bool>` returned from a loop or an `if` initializer through the
+ * converting constructor: false became true, and an error false.
+ */
+template <typename T, typename U, typename Self>
+inline constexpr bool converts_to_value_v =
+    !std::is_same_v<std::remove_cv_t<std::remove_reference_t<U>>, Self> &&
+    (!std::is_same_v<std::remove_cv_t<T>, bool> ||
+     !std::is_base_of_v<expected_tag_t, std::remove_cv_t<std::remove_reference_t<U>>>) &&
+    std::is_constructible_v<T, U &&>;
+
+} // namespace detail
+
 // reloco types are trivially relocatable: copy/move are the implicit, bitwise ones.
 // NOLINTNEXTLINE(reloco-rule-of-five)
 template <typename T, typename E> class RELOCO_COPYABLE [[nodiscard]] expected : expected_tag_t {
@@ -59,7 +77,7 @@ public:
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(T &&val) noexcept : m_value(std::move(val)), m_has_value(true) {}
 
-  template <typename U, std::enable_if_t<std::is_constructible_v<T, U &&>, int> = 0>
+  template <typename U, std::enable_if_t<detail::converts_to_value_v<T, U, expected>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(U &&val) noexcept : m_has_value(true) {
