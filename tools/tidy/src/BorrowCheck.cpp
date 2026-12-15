@@ -167,6 +167,25 @@ bool receiverBorrowed(const FunctionDecl *fd) {
 
 Place placeOf(const Expr *e);
 
+// Rust's lifetime elision for an unannotated free function: with exactly one reference, pointer or view parameter, a
+// returned reference/pointer/view borrows from that parameter (`T &same(T &v)`, `const char *find(string_view s)`).
+// Any lifetime annotation on the function replaces the rule; members follow the receiver instead (receiverBorrowed).
+bool elidedFlowsToReturn(const FunctionDecl *fd, unsigned i) {
+  if (!fd || i >= fd->getNumParams() || !isAliasingType(fd->getReturnType()))
+    return false;
+  if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && md->isInstance())
+    return false;
+  if (!declReturnLifetimes(fd).empty())
+    return false;
+  unsigned aliasing = 0;
+  for (unsigned p = 0; p < fd->getNumParams(); ++p) {
+    if (fd->getParamDecl(p)->hasAttr<LifetimeBoundAttr>() || !declParamLifetimes(fd, p).empty())
+      return false;
+    aliasing += isAliasingType(fd->getParamDecl(p)->getType()) ? 1u : 0u;
+  }
+  return aliasing == 1 && isAliasingType(fd->getParamDecl(i)->getType());
+}
+
 // A pointer value read out of a place (`string_view(argv[0])`, `span(p.data_)`) designates what that pointer
 // points at, not the place that stores the pointer.
 Place placeOfPointerRead(const Expr *e) {
@@ -296,7 +315,7 @@ Place placeOf(const Expr *e) {
     if (hasStatic(declReturnLifetimes(fd)))
       return {}; // a 'static result borrows from no caller-owned object
     for (unsigned i = 0; i < call->getNumArgs() && i < fd->getNumParams(); ++i)
-      if (paramFlowsToReturn(fd, i))
+      if (paramFlowsToReturn(fd, i) || elidedFlowsToReturn(fd, i))
         if (Place p = placeOf(call->getArg(i)))
           return p;
     return {};
@@ -915,6 +934,123 @@ const VarDecl *borrowedLocal(const Expr *e, const ASTContext &ctx) {
   return nullptr;
 }
 
+// --- borrows of temporaries ----------------------------------------------------------------------------------------
+
+// The temporary a borrowing expression keeps referring to after the full expression ends, if any: the same resolution
+// as placeOf (annotated or elided call arguments, the receiver of a member call, a view built from a container), but
+// ending at a temporary that is not lifetime-extended. `int *p = first_of(item{});`, `const char *s =
+// std::string(n, 'x').c_str();`, `span<const int> v = make_vector();`.
+const Expr *borrowedTemporary(const Expr *e) {
+  if (!e)
+    return nullptr;
+  e = e->IgnoreParens();
+  if (const auto *mte = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+    return mte->getExtendingDecl() ? nullptr : mte;
+  if (const auto *ew = llvm::dyn_cast<ExprWithCleanups>(e))
+    return borrowedTemporary(ew->getSubExpr());
+  if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {
+    switch (ce->getCastKind()) {
+    case CK_NoOp:
+    case CK_DerivedToBase:
+    case CK_UncheckedDerivedToBase:
+    case CK_UserDefinedConversion:
+    case CK_ConstructorConversion:
+    case CK_ArrayToPointerDecay:
+      return borrowedTemporary(ce->getSubExpr());
+    default:
+      return nullptr; // a value read out (a copy), or a pointer value: its pointee is not the temporary
+    }
+  }
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(e))
+    return !me->isArrow() && llvm::isa<FieldDecl>(me->getMemberDecl()) ? borrowedTemporary(me->getBase()) : nullptr;
+  if (const auto *uo = llvm::dyn_cast<UnaryOperator>(e))
+    return uo->getOpcode() == UO_AddrOf ? borrowedTemporary(uo->getSubExpr()) : nullptr;
+  if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e))
+    return as->getBase()->IgnoreParenImpCasts()->getType()->isArrayType() ? borrowedTemporary(as->getBase()) : nullptr;
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e)) {
+    if (const Expr *t = borrowedTemporary(co->getTrueExpr()))
+      return t;
+    return borrowedTemporary(co->getFalseExpr());
+  }
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    if (ctor->getNumArgs() > 0 && isAliasingType(ctor->getType()) && !ctor->getConstructor()->isCopyOrMoveConstructor())
+      return borrowedTemporary(ctor->getArg(0));
+    return nullptr;
+  }
+  const auto *call = llvm::dyn_cast<CallExpr>(e);
+  if (!call || !isAliasingType(calleeReturn(call)))
+    return nullptr;
+  const FunctionDecl *fd = call->getDirectCallee();
+  if (!fd || hasStatic(declReturnLifetimes(fd)))
+    return nullptr;
+  unsigned skip = 0;
+  const Expr *receiver = nullptr;
+  bool receiverIsPointee = false;
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call)) {
+    receiver = mc->getImplicitObjectArgument();
+    const auto *callee = llvm::dyn_cast<MemberExpr>(mc->getCallee());
+    receiverIsPointee = callee && callee->isArrow();
+  } else if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(call); oc && llvm::isa<CXXMethodDecl>(fd)) {
+    skip = 1;
+    receiver = oc->getNumArgs() > 0 ? oc->getArg(0) : nullptr;
+    // `*view` / `view->` reach what a temporary view points at, not the view itself.
+    receiverIsPointee = (oc->getOperator() == OO_Star || oc->getOperator() == OO_Arrow) && receiver &&
+                        isAliasingType(receiver->getType());
+  }
+  if (receiver && !receiverIsPointee && receiverBorrowed(fd)) {
+    const LifetimeSet ret = declReturnLifetimes(fd);
+    if (ret.empty() || sharesLifetime(declThisLifetimes(fd), ret))
+      if (const Expr *t = borrowedTemporary(receiver))
+        return t;
+  }
+  for (unsigned i = skip; i < call->getNumArgs(); ++i)
+    if (paramFlowsToReturn(fd, i - skip) || elidedFlowsToReturn(fd, i - skip))
+      if (const Expr *t = borrowedTemporary(call->getArg(i)))
+        return t;
+  return nullptr;
+}
+
+struct TemporaryBorrow {
+  const VarDecl *var = nullptr;           // the local borrowing it; null for a range-for
+  const Expr *temporary = nullptr;
+  const CXXForRangeStmt *loop = nullptr;
+};
+
+class TemporaryVisitor : public RecursiveASTVisitor<TemporaryVisitor> {
+public:
+  explicit TemporaryVisitor(const LangOptions &lo) : lo_(lo) {}
+  bool shouldVisitTemplateInstantiations() const { return false; }
+
+  bool VisitVarDecl(VarDecl *vd) {
+    if (!isTrackedVar(vd) || llvm::isa<ParmVarDecl>(vd) || !vd->hasInit() || !isAliasingType(vd->getType()))
+      return true;
+    if (const Expr *t = borrowedTemporary(vd->getInit()))
+      found.push_back({vd, t, nullptr});
+    return true;
+  }
+
+  bool VisitCXXForRangeStmt(CXXForRangeStmt *fs) {
+    // C++23 extends every temporary of the range initialiser to the end of the loop.
+    if (lo_.CPlusPlus23 || !fs->getRangeInit())
+      return true;
+    if (const Expr *t = borrowedTemporary(fs->getRangeInit()))
+      found.push_back({nullptr, t, fs});
+    return true;
+  }
+
+  bool VisitDeclRefExpr(DeclRefExpr *dre) {
+    if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl()))
+      refs.push_back({v, dre});
+    return true;
+  }
+
+  std::vector<TemporaryBorrow> found;
+  std::vector<std::pair<const VarDecl *, const DeclRefExpr *>> refs;
+
+private:
+  const LangOptions &lo_;
+};
+
 // --- captured borrows outliving their object ------------------------------------------------------------------
 
 // Whether parameter `p` is stored into the object the member function is called on (RELOCO_LIFETIME_CAPTURE_BY_THIS).
@@ -1259,6 +1395,37 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
                                  "aliasing is sound, mark the function RELOCO_BORROW_EXEMPT with a comment");
   });
   g_thisRoot = nullptr;
+
+  // A local reference, pointer or view that borrows a temporary dangles once its statement ends.
+  {
+    TemporaryVisitor tv(result.Context->getLangOpts());
+    tv.TraverseStmt(fn->getBody());
+    for (const TemporaryBorrow &tb : tv.found) {
+      if (exempt(sm, tb.temporary->getBeginLoc()))
+        continue;
+      if (tb.loop) {
+        diag(tb.loop->getRangeInit()->getBeginLoc(), "the range-for iterates over part of a temporary that is "
+                                                     "destroyed before the loop body runs (before C++23)");
+        diag(tb.temporary->getBeginLoc(), "temporary created here", DiagnosticIDs::Note);
+        howToFix(tb.loop->getRangeInit()->getBeginLoc(), "keep the object alive first: 'const auto obj = make(); "
+                                                         "for (auto &x : obj.items()) ...'");
+        continue;
+      }
+      const DeclRefExpr *laterUse = nullptr;
+      for (const auto &[v, r] : tv.refs)
+        if (v == tb.var && sm.isBeforeInTranslationUnit(tb.var->getInit()->getEndLoc(), r->getBeginLoc()) &&
+            (!laterUse || sm.isBeforeInTranslationUnit(r->getBeginLoc(), laterUse->getBeginLoc())))
+          laterUse = r;
+      if (!laterUse)
+        continue;
+      diag(laterUse->getBeginLoc(), "use of '%0', which borrows a temporary destroyed at the end of its declaration")
+          << tb.var->getName();
+      diag(tb.temporary->getBeginLoc(), "temporary created here, borrowed by '%0'", DiagnosticIDs::Note)
+          << tb.var->getName();
+      howToFix(laterUse->getBeginLoc(), "store the object in a local first ('const auto obj = make(); auto *p = "
+                                        "first_of(obj);'), or keep a copy of the value instead of a reference");
+    }
+  }
 
   // A captured borrow must not outlive what it borrows: `holder.f(held)` with f's parameter
   // RELOCO_LIFETIME_CAPTURE_BY_THIS, then `held` destroyed while `holder` is still used, or before a `holder` whose

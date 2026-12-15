@@ -62,8 +62,18 @@ RELOCO_TIDY_CHECK(NoexceptCheck);
 // explicit copies T(x) / T y(x) / static_cast<T>(x) (Rust's .clone()) are allowed.
 RELOCO_TIDY_CHECK(ImplicitCopyCheck);
 // Aliasing accessors need [[clang::lifetimebound]]; handle constructors need
-// lifetimebound or lifetime_capture_by on borrowed parameters.
-RELOCO_TIDY_CHECK(LifetimeAnnotationsCheck);
+// lifetimebound or lifetime_capture_by on borrowed parameters; a function returning an alias of a parameter needs
+// lifetimebound on that parameter.
+class LifetimeAnnotationsCheck : public RelocoCheck {
+public:
+  using RelocoCheck::RelocoCheck;
+  void registerMatchers(MatchFinder *finder) override;
+  void check(const MatchFinder::MatchResult &result) override;
+  bool isLanguageVersionSupported(const LangOptions &lo) const override { return lo.CPlusPlus; }
+
+private:
+  void checkReturnedParameters(const clang::FunctionDecl *fd, const MatchFinder::MatchResult &result);
+};
 // Classes that hold borrowed storage must be gsl::pointer, owners gsl::owner.
 RELOCO_TIDY_CHECK(PointerAnnotationCheck);
 // std:: facilities that have a reloco/microfmt/structo equivalent are banned.

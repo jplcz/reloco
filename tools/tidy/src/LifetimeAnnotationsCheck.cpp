@@ -224,9 +224,142 @@ bool storesIntoAliasingMember(const CXXConstructorDecl *ctor, const ParmVarDecl 
   return v.found;
 }
 
+// A reference, pointer or gsl::Pointer type, dependent ones included (`T &` in a template).
+bool aliasingShape(QualType t) {
+  if (t.isNull())
+    return false;
+  if (t->isReferenceType() || t->isPointerType())
+    return !t->isFunctionPointerType();
+  return aliasesStorage(t);
+}
+
+// The return statements of a function body (lambdas in it return for themselves).
+std::vector<const Expr *> returnedValues(const FunctionDecl *fd) {
+  struct V : RecursiveASTVisitor<V> {
+    std::vector<const Expr *> out;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      if (r->getRetValue())
+        out.push_back(r->getRetValue());
+      return true;
+    }
+  } v;
+  v.TraverseStmt(fd->getBody());
+  return v.out;
+}
+
+bool annotatedAnywhere(const FunctionDecl *fd, unsigned i);
+
+// Whether a call's result borrows its argument `i`: the callee says so (RELOCO_LIFETIMEBOUND, RELOCO_LT), or Rust's
+// elision rule gives it the only reference/pointer/view parameter of an unannotated free function (std::move,
+// std::forward, std::addressof).
+bool callBorrowsArg(const FunctionDecl *fd, unsigned i) {
+  if (!fd || i >= fd->getNumParams())
+    return false;
+  if (annotatedAnywhere(fd, i) || paramFlowsToReturn(fd, i))
+    return true;
+  if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && md->isInstance())
+    return false;
+  if (!declReturnLifetimes(fd).empty())
+    return false;
+  unsigned aliasing = 0;
+  for (unsigned p = 0; p < fd->getNumParams(); ++p) {
+    if (annotatedAnywhere(fd, p))
+      return false;
+    aliasing += aliasingShape(fd->getParamDecl(p)->getType()) ? 1u : 0u;
+  }
+  return aliasing == 1 && aliasingShape(fd->getParamDecl(i)->getType());
+}
+
+// Whether the value returned as `e` borrows the storage parameter `p` designates. Stricter than `flows`: a raw pointer
+// parameter is a link to another object, so only a sub-object reached through it (`&p->a`, `p->a` returned by
+// reference) borrows, never the pointer itself, a pointer read out of its pointee or `p + n`; and a call passes a
+// borrow through only for arguments its callee annotates (or elision gives), plus its receiver.
+bool returnFlows(const Expr *e, const ParmVarDecl *p, bool subObject = false) {
+  if (!e)
+    return false;
+  e = e->IgnoreParens();
+  const bool pointerParam = p->getType()->isPointerType();
+  if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+    if (ic->getCastKind() == CK_LValueToRValue) {
+      // Copying a reference/view parameter's value out copies a scalar or a pointer: a borrow only if it is a view.
+      // Reading a pointer parameter to reach a member of its pointee (`&p->a`) borrows that member.
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(ic->getSubExpr()->IgnoreParens());
+      return dre && dre->getDecl() == p && (pointerParam ? subObject : aliasesStorage(ic->getType()));
+    }
+    return returnFlows(ic->getSubExpr(), p, subObject);
+  }
+  if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+    return returnFlows(mt->getSubExpr(), p, subObject);
+  if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
+    return returnFlows(bt->getSubExpr(), p, subObject);
+  if (const auto *ew = llvm::dyn_cast<ExprWithCleanups>(e))
+    return returnFlows(ew->getSubExpr(), p, subObject);
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
+    return dre->getDecl() == p && (!pointerParam || subObject);
+  if (const auto *uo = llvm::dyn_cast<UnaryOperator>(e)) {
+    if (uo->getOpcode() == UO_AddrOf)
+      return returnFlows(uo->getSubExpr(), p, subObject);
+    if (uo->getOpcode() == UO_Deref) // `*p` is the pointee itself: a link unless a member of it is reached
+      return subObject && returnFlows(uo->getSubExpr(), p, true);
+    return false;
+  }
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+    if (!llvm::isa<FieldDecl>(me->getMemberDecl()))
+      return false;
+    return returnFlows(me->getBase(), p, true);
+  }
+  if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e))
+    return returnFlows(as->getBase(), p, true);
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e))
+    return returnFlows(co->getTrueExpr(), p, subObject) || returnFlows(co->getFalseExpr(), p, subObject);
+  if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    // A view built from (or copied out of) a parameter keeps viewing what the parameter designates.
+    if (!aliasesStorage(ce->getType()))
+      return false;
+    for (const Expr *a : ce->arguments())
+      if (returnFlows(a, p, subObject))
+        return true;
+    return false;
+  }
+  if (const auto *call = llvm::dyn_cast<CallExpr>(e)) {
+    if (!aliasingShape(call->getType()) && !call->isGLValue())
+      return false;
+    const FunctionDecl *fd = call->getDirectCallee();
+    unsigned skip = 0;
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call)) {
+      if (returnFlows(mc->getImplicitObjectArgument(), p, true))
+        return true;
+    } else if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(call);
+               oc && llvm::isa_and_nonnull<CXXMethodDecl>(fd)) {
+      skip = 1;
+      if (oc->getNumArgs() > 0 && returnFlows(oc->getArg(0), p, true))
+        return true;
+    }
+    for (unsigned i = skip; i < call->getNumArgs(); ++i)
+      if (callBorrowsArg(fd, i - skip) && returnFlows(call->getArg(i), p, subObject))
+        return true;
+    return false;
+  }
+  return false;
+}
+
+// Whether parameter `i` carries a borrow annotation on any redeclaration of `fd`.
+bool annotatedAnywhere(const FunctionDecl *fd, unsigned i) {
+  for (const FunctionDecl *rd : fd->redecls())
+    if (i < rd->getNumParams() && hasBorrowAnnotation(rd->getParamDecl(i)))
+      return true;
+  return false;
+}
+
 } // namespace
 
 void LifetimeAnnotationsCheck::registerMatchers(MatchFinder *finder) {
+  // Any function definition returning an alias of one of its parameters.
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(cxxConstructorDecl()),
+                                  unless(cxxDestructorDecl()), unless(isDeleted()))
+                         .bind("fn"),
+                     this);
   finder->addMatcher(cxxMethodDecl(unless(isImplicit()), unless(isStaticStorageClass()), unless(cxxConstructorDecl()),
                                    unless(cxxDestructorDecl()), unless(isDeleted()))
                          .bind("method"),
@@ -237,6 +370,10 @@ void LifetimeAnnotationsCheck::registerMatchers(MatchFinder *finder) {
 }
 
 void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
+  if (const auto *fd = result.Nodes.getNodeAs<FunctionDecl>("fn")) {
+    checkReturnedParameters(fd, result);
+    return;
+  }
   if (const auto *md = result.Nodes.getNodeAs<CXXMethodDecl>("method")) {
     const CXXRecordDecl *rd = md->getParent();
     if (md->getCanonicalDecl() != md || md->isTemplateInstantiation() || rd->isLambda() ||
@@ -320,6 +457,61 @@ void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
       howToFix(p->getLocation(), "'view(const buf &b RELOCO_LIFETIMEBOUND)' for a handle that borrows the argument, or "
                                  "'RELOCO_LIFETIME_CAPTURE_BY_THIS' when the parameter is stored into *this");
     }
+  }
+}
+
+// Rust's lifetime elision decides what an unannotated result borrows, and reloco-borrow-check holds callers to it: the
+// only reference/pointer/view parameter of a free function, or the receiver of a member. A function whose result
+// borrows a parameter elision would not pick (one of several such parameters, or a parameter of a member function)
+// must say which: Rust rejects it without a lifetime, and here callers would otherwise be unchecked.
+void LifetimeAnnotationsCheck::checkReturnedParameters(const FunctionDecl *fd, const MatchFinder::MatchResult &result) {
+  if (fd->isTemplateInstantiation() || !fd->hasBody() || inUnsafeTier(fd) ||
+      exempt(*result.SourceManager, fd->getLocation()))
+    return;
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  if (md) {
+    const CXXRecordDecl *rd = md->getParent();
+    if (rd->isLambda() || rd->getTemplateSpecializationKind() == TSK_ImplicitInstantiation ||
+        md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator())
+      return;
+  }
+  const QualType ret = fd->getReturnType();
+  if (!aliasingShape(ret) || isStaticStrType(ret, *result.Context))
+    return;
+  // Named lifetimes say exactly what the result borrows; reloco-lifetime-names checks them.
+  for (const FunctionDecl *rd : fd->redecls())
+    if (!declReturnLifetimes(rd).empty())
+      return;
+  unsigned aliasingParams = 0;
+  for (const ParmVarDecl *p : fd->parameters())
+    aliasingParams += aliasingShape(p->getType()) ? 1u : 0u;
+  // Elision covers it: the only such parameter of a free (or static) function.
+  if ((!md || md->isStatic()) && aliasingParams < 2)
+    return;
+  const std::vector<const Expr *> returns = returnedValues(fd);
+  const FunctionDecl *first = fd->getFirstDecl();
+  for (unsigned i = 0; i < fd->getNumParams() && i < first->getNumParams(); ++i) {
+    const ParmVarDecl *p = fd->getParamDecl(i);
+    if (!aliasingShape(p->getType()) || hasCopiesAnnotation(p) || annotatedAnywhere(fd, i))
+      continue;
+    if (std::none_of(returns.begin(), returns.end(), [&](const Expr *e) { return returnFlows(e, p); }))
+      continue;
+    const ParmVarDecl *declared = first->getParamDecl(i);
+    {
+      auto d = diag(declared->getLocation(), "%0 returns an alias of parameter %1, which lifetime elision does not "
+                                             "assume (%select{it has several reference, pointer or view "
+                                             "parameters|it is a member function, whose result is assumed to borrow "
+                                             "its object}2); annotate the parameter with RELOCO_LIFETIMEBOUND")
+               << fd << declared << (md && md->isInstance() ? 1 : 0);
+      const SourceManager &sm = *result.SourceManager;
+      const LangOptions &lo = result.Context->getLangOpts();
+      if (declared->getIdentifier() && declared->getLocation().isValid() && !declared->getLocation().isMacroID())
+        d << FixItHint::CreateInsertion(Lexer::getLocForEndOfToken(declared->getLocation(), 0, sm, lo),
+                                        " RELOCO_LIFETIMEBOUND");
+    }
+    howToFix(declared->getLocation(), "'const item &pick(const item &a RELOCO_LIFETIMEBOUND, const item &b "
+                                      "RELOCO_LIFETIMEBOUND, bool first)', or RELOCO_LT/RELOCO_LT_RETURN to say "
+                                      "exactly which parameters the result comes from");
   }
 }
 

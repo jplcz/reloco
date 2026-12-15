@@ -1,0 +1,254 @@
+# SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+"""Memory-error kernels for badcode.py.
+
+Each kernel is a small piece of C++ that breaks a rule whose violation is a memory error, together with a fixed twin
+that must run clean. Bodies are statement lists. Placeholders:
+
+  {X}      the kernel's subject object (when the kernel has one). Contexts reach it in different ways: directly, through
+           a reference or a pointer, through a helper returning a reference, or as a member of a local struct.
+  @@       marks the statement that completes the error; the macro context wraps it.
+
+`runtime` says whether ASan/UBSan is expected to catch the bad variant (and so must stay silent on the good one).
+`checks` lists the reloco-tidy checks that should report it; any memory check reporting it counts as caught.
+"""
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Kernel:
+    name: str
+    rule: str
+    checks: list
+    bad: list
+    good: list
+    subject: tuple = None  # (type, constructor arguments or None)
+    headers: list = field(default_factory=list)
+    prelude_bad: str = ""
+    prelude_good: str = ""
+    runtime: bool = True
+
+
+VEC = ("std::vector<int>", "1, 7")
+STR = ("std::string", "40, 'x'")
+
+KERNELS = [
+    Kernel(
+        "vector_ref_then_push",
+        "a reference into a vector is used after push_back reallocated it",
+        ["reloco-borrow-check"],
+        bad=["int &r = {X}[0];", "@@for (int i = 0; i < 64; ++i) {X}.push_back(i);", "sink(r);"],
+        good=["for (int i = 0; i < 64; ++i) {X}.push_back(i);", "int &r = {X}[0];", "sink(r);"],
+        subject=VEC, headers=["vector"]),
+    Kernel(
+        "range_for_push",
+        "a vector grows while a range-for iterates it",
+        ["reloco-borrow-check", "reloco-iterator-invalidation"],
+        bad=["for (int &e : {X}) {", "@@  if (e == 7) {X}.push_back(e + 1);", "}"],
+        good=["int found = 0;", "for (int &e : {X}) {", "  if (e == 7) ++found;", "}",
+              "for (int i = 0; i < found; ++i) {X}.push_back(8);"],
+        subject=("std::vector<int>", "4, 7"), headers=["vector"]),
+    Kernel(
+        "iterator_after_clear",
+        "an iterator is dereferenced after its container released the storage",
+        ["reloco-borrow-check", "reloco-iterator-invalidation"],
+        bad=["auto it = {X}.begin();", "@@{X}.clear();", "{X}.shrink_to_fit();", "sink(*it);"],
+        good=["auto it = {X}.begin();", "sink(*it);", "{X}.clear();", "{X}.shrink_to_fit();"],
+        subject=VEC, headers=["vector"]),
+    Kernel(
+        "string_view_then_assign",
+        "a string_view is read after the string it views was reassigned",
+        ["reloco-borrow-check"],
+        bad=["std::string_view sv = {X};", "@@{X} = std::string(80, 'y');", "sink(static_cast<long>(sv[0]));"],
+        good=["{X} = std::string(80, 'y');", "std::string_view sv = {X};", "sink(static_cast<long>(sv[0]));"],
+        subject=STR, headers=["string", "string_view"]),
+    Kernel(
+        "span_then_resize",
+        "a span is read after the vector it views was resized",
+        ["reloco-borrow-check"],
+        bad=["std::span<int> sp({X});", "@@{X}.resize(100);", "sink(sp[0]);"],
+        good=["{X}.resize(100);", "std::span<int> sp({X});", "sink(sp[0]);"],
+        subject=VEC, headers=["vector", "span"]),
+    Kernel(
+        "map_ref_then_erase",
+        "a reference to a map value is used after the entry was erased",
+        ["reloco-borrow-check"],
+        bad=["{X}[1] = std::string(40, 'x');", "std::string &r = {X}[1];", "@@{X}.erase(1);",
+             "sink(static_cast<long>(r.size()));"],
+        good=["{X}[1] = std::string(40, 'x');", "std::string &r = {X}[1];", "sink(static_cast<long>(r.size()));",
+              "{X}.erase(1);"],
+        subject=("std::map<int, std::string>", None), headers=["map", "string"]),
+    Kernel(
+        "raw_get_then_reset",
+        "a pointer from unique_ptr::get() is used after reset()",
+        ["reloco-borrow-check"],
+        bad=["std::string *raw = {X}.get();", "@@{X}.reset();", "sink(static_cast<long>(raw->size()));"],
+        good=["std::string *raw = {X}.get();", "sink(static_cast<long>(raw->size()));", "{X}.reset();"],
+        subject=("std::unique_ptr<std::string>", "std::make_unique<std::string>(40, 'x')"),
+        headers=["memory", "string"]),
+    Kernel(
+        "unique_use_after_move",
+        "a unique_ptr is dereferenced after being moved from",
+        ["reloco-use-after-move"],
+        bad=["std::unique_ptr<std::string> other = std::move({X});", "@@sink(static_cast<long>({X}->size()));"],
+        good=["std::unique_ptr<std::string> other = std::move({X});", "sink(static_cast<long>(other->size()));"],
+        subject=("std::unique_ptr<std::string>", "std::make_unique<std::string>(40, 'x')"),
+        headers=["memory", "string"]),
+    Kernel(
+        "double_owner",
+        "a second unique_ptr is built from another one's get(): double free",
+        ["reloco-borrow-check", "reloco-lifetime-annotations"],
+        bad=["@@std::unique_ptr<std::string> second({X}.get());", "sink(static_cast<long>(second->size()));"],
+        good=["std::unique_ptr<std::string> second = std::move({X});", "sink(static_cast<long>(second->size()));"],
+        subject=("std::unique_ptr<std::string>", "std::make_unique<std::string>(40, 'x')"),
+        headers=["memory", "string"]),
+    Kernel(
+        "optional_emplace_self",
+        "optional::emplace is given (part of) the value it destroys",
+        ["reloco-aliased-arguments"],
+        bad=["@@{X}.emplace(*{X});", "sink(static_cast<long>({X}->size()));"],
+        good=["std::string copy = *{X};", "{X}.emplace(copy);", "sink(static_cast<long>({X}->size()));"],
+        subject=("std::optional<std::string>", "std::string(40, 'x')"), headers=["optional", "string"]),
+    Kernel(
+        "aliased_push_all",
+        "a function appends a vector to itself through two references",
+        ["reloco-aliased-arguments"],
+        bad=["@@push_all({X}, {X});"],
+        good=["const std::vector<int> copy = {X};", "push_all({X}, copy);"],
+        subject=("std::vector<int>", "4, 7"), headers=["vector"],
+        prelude_bad="void push_all(std::vector<int> &dst, const std::vector<int> &src) {\n"
+                    "  for (int v : src) dst.push_back(v);\n}\n",
+        prelude_good="void push_all(std::vector<int> &dst, const std::vector<int> &src) {\n"
+                     "  for (int v : src) dst.push_back(v);\n}\n"),
+    Kernel(
+        "lambda_capture_out_of_scope",
+        "a lambda capturing a local by reference is called after the local's scope ended",
+        ["reloco-borrow-check", "reloco-escaping-local"],
+        bad=["std::function<long()> f;", "{", "  std::string s(40, 'x');",
+             "  f = [&s]() { return static_cast<long>(s.size()); };", "}", "@@sink(f());"],
+        good=["std::function<long()> f;", "{", "  std::string s(40, 'x');",
+              "  f = [s]() { return static_cast<long>(s.size()); };", "}", "sink(f());"],
+        headers=["functional", "string"]),
+    Kernel(
+        "lambda_returned_capturing_local",
+        "a function returns a lambda that captures one of its locals by reference",
+        ["reloco-escaping-local", "reloco-borrow-check"],
+        bad=["@@sink(make_reader()());"],
+        good=["sink(make_reader()());"],
+        headers=["functional", "string"],
+        prelude_bad="std::function<long()> make_reader() {\n  std::string s(40, 'x');\n"
+                    "  return [&s]() { return static_cast<long>(s[0]); };\n}\n",
+        prelude_good="std::function<long()> make_reader() {\n  std::string s(40, 'x');\n"
+                     "  return [s]() { return static_cast<long>(s[0]); };\n}\n"),
+    Kernel(
+        "closure_invalidates_ref",
+        "calling a lambda that grows a captured vector invalidates a reference into it",
+        ["reloco-borrow-check"],
+        bad=["auto grow = [&]() { for (int i = 0; i < 64; ++i) {X}.push_back(i); };", "int &r = {X}[0];", "@@grow();",
+             "sink(r);"],
+        good=["auto grow = [&]() { for (int i = 0; i < 64; ++i) {X}.push_back(i); };", "grow();", "int &r = {X}[0];",
+              "sink(r);"],
+        subject=VEC, headers=["vector"]),
+    Kernel(
+        "closure_moves_captured",
+        "a lambda that refers to a captured owner is called after the owner was moved out",
+        ["reloco-use-after-move", "reloco-borrow-check"],
+        bad=["auto read = [&]() { return static_cast<long>({X}->size()); };",
+             "std::unique_ptr<std::string> other = std::move({X});", "@@sink(read());"],
+        good=["auto read = [&]() { return static_cast<long>({X}->size()); };", "sink(read());",
+              "std::unique_ptr<std::string> other = std::move({X});"],
+        subject=("std::unique_ptr<std::string>", "std::make_unique<std::string>(40, 'x')"),
+        headers=["memory", "string"]),
+    Kernel(
+        "std_function_self_reset",
+        "a callable stored in std::function clears that std::function while it runs",
+        ["reloco-self-reset-callable"],
+        bad=["std::function<long()> cb;", "cb = [&cb, s = std::string(40, 'x')]() {", "@@  cb = nullptr;",
+             "  return static_cast<long>(s[0]);", "};", "sink(cb());"],
+        good=["std::function<long()> cb;", "cb = [s = std::string(40, 'x')]() { return static_cast<long>(s[0]); };",
+              "sink(cb());", "cb = nullptr;"],
+        headers=["functional", "string"]),
+    Kernel(
+        "inplace_function_self_reset",
+        "a callable stored in reloco::inplace_function resets it while it runs",
+        ["reloco-self-reset-callable"],
+        bad=["reloco::inplace_function<long(), 64> cb;", "cb = [&cb, s = std::string(40, 'x')]() noexcept {",
+             "@@  cb.reset();", "  return static_cast<long>(s[0]);", "};", "sink(cb());"],
+        good=["reloco::inplace_function<long(), 64> cb;",
+              "cb = [s = std::string(40, 'x')]() noexcept { return static_cast<long>(s[0]); };", "sink(cb());",
+              "cb.reset();"],
+        headers=["string", "reloco/inplace_function.hpp"]),
+    Kernel(
+        "reference_member_dangles",
+        "an object keeps a reference member to a temporary passed to its constructor",
+        ["reloco-lifetime-annotations", "reloco-borrow-check"],
+        bad=["holder h(std::string(40, 'x'));", "@@sink(static_cast<long>(h.s[0]));"],
+        good=["const std::string text(40, 'x');", "holder h(text);", "sink(static_cast<long>(h.s[0]));"],
+        headers=["string"],
+        prelude_bad="struct holder {\n  const std::string &s;\n  explicit holder(const std::string &x) : s(x) {}\n};\n",
+        prelude_good="struct holder {\n  const std::string &s;\n  explicit holder(const std::string &x) : s(x) {}\n};\n"),
+    Kernel(
+        "out_param_escapes_local",
+        "a function stores the address of its local through an out-parameter",
+        ["reloco-escaping-local"],
+        bad=["int *p = nullptr;", "get_ptr(&p);", "@@sink(*p);"],
+        good=["int *p = nullptr;", "get_ptr(&p);", "sink(*p);"],
+        prelude_bad="void get_ptr(int **out) {\n  int x = 1;\n  *out = &x;\n}\n",
+        prelude_good="void get_ptr(int **out) {\n  static int x = 1;\n  *out = &x;\n}\n"),
+    Kernel(
+        "range_for_over_temporary_member",
+        "a range-for iterates a reference into a temporary that dies before the loop body runs",
+        ["reloco-borrow-check", "reloco-lifetime-annotations"],
+        bad=["long t = 0;", "@@for (int v : make_box().get()) t += v;", "sink(t);"],
+        good=["long t = 0;", "const box b = make_box();", "for (int v : b.get()) t += v;", "sink(t);"],
+        headers=["vector"],
+        prelude_bad="struct box {\n  std::vector<int> items{1, 2, 3};\n"
+                    "  const std::vector<int> &get() const [[clang::lifetimebound]] { return items; }\n};\nbox make_box() { return box{}; }\n",
+        prelude_good="struct box {\n  std::vector<int> items{1, 2, 3};\n"
+                     "  const std::vector<int> &get() const [[clang::lifetimebound]] { return items; }\n};\nbox make_box() { return box{}; }\n"),
+    Kernel(
+        "c_str_of_temporary",
+        "a pointer from c_str() of a temporary string is used after the full expression",
+        ["reloco-borrow-check", "reloco-lifetime-annotations"],
+        bad=["const char *p = std::string(40, 'x').c_str();", "@@sink(p[0]);"],
+        good=["const std::string s(40, 'x');", "const char *p = s.c_str();", "sink(p[0]);"],
+        headers=["string"]),
+    Kernel(
+        "return_ref_to_local",
+        "a function returns a reference to its local",
+        ["reloco-escaping-local", "reloco-lifetime-annotations"],
+        bad=["@@sink(static_cast<long>(name()[0]));"],
+        good=["sink(static_cast<long>(name()[0]));"],
+        headers=["string"],
+        prelude_bad="const std::string &name() {\n  std::string s(40, 'x');\n  return s;\n}\n",
+        prelude_good="const std::string &name() {\n  static const std::string s(40, 'x');\n  return s;\n}\n"),
+    Kernel(
+        "reloco_vector_ref_then_push",
+        "a reference into a reloco::vector is used after try_push_back reallocated it",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_push_back(7);", "int &r = {X}[0];",
+             "@@for (int i = 0; i < 64; ++i) (void){X}.try_push_back(i);", "sink(r);"],
+        good=["(void){X}.try_push_back(7);", "for (int i = 0; i < 64; ++i) (void){X}.try_push_back(i);",
+              "int &r = {X}[0];", "sink(r);"],
+        subject=("reloco::vector<int>", None), headers=["reloco/vector.hpp"]),
+    Kernel(
+        "reloco_span_then_grow",
+        "a reloco::span is read after the reloco::vector it views grew",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_push_back(7);", "reloco::span<int> sp({X});",
+             "@@for (int i = 0; i < 64; ++i) (void){X}.try_push_back(i);", "sink(sp[0]);"],
+        good=["(void){X}.try_push_back(7);", "for (int i = 0; i < 64; ++i) (void){X}.try_push_back(i);",
+              "reloco::span<int> sp({X});", "sink(sp[0]);"],
+        subject=("reloco::vector<int>", None), headers=["reloco/vector.hpp", "reloco/span.hpp"]),
+    Kernel(
+        "reloco_optional_emplace_self",
+        "reloco::optional::emplace is given the value it destroys",
+        ["reloco-aliased-arguments"],
+        bad=["@@{X}.emplace(*{X});", "sink(static_cast<long>({X}->size()));"],
+        good=["std::string copy = *{X};", "{X}.emplace(copy);", "sink(static_cast<long>({X}->size()));"],
+        subject=("reloco::optional<std::string>", "std::string(40, 'x')"),
+        headers=["string", "reloco/optional.hpp"]),
+]

@@ -86,3 +86,31 @@ struct RELOCO_POINTER peer {
   void copy_from(const peer &p) noexcept { v_ = p.v_; }
   void link(const peer &p) noexcept { other_ = &p; }  // expect: reloco-lifetime-annotations
 };
+
+// --- results borrowing a parameter: elision covers one reference/pointer/view parameter of a free function ---------
+struct item {
+  int v = 0;
+  item *next = nullptr;
+};
+template <typename T> T &same(T &x) noexcept { return x; }        // elision: borrows x
+int *field_of(item &it) noexcept { return &it.v; }                  // elision: borrows it
+item *link_of(item *it) noexcept { return it->next; }               // a linked object, not a borrow
+int *field_through(item *it) noexcept { return &it->v; }            // elision: borrows *it
+const item &pick(const item &a RELOCO_LIFETIMEBOUND, const item &b RELOCO_LIFETIMEBOUND, bool first) noexcept {  // expect: reloco-lifetime-annotations
+  return first ? a : b;  // both parameters are reported, on the line above
+}
+const int &first_value(const item &a RELOCO_LIFETIMEBOUND, const item &b) noexcept {  // expect: reloco-lifetime-annotations
+  return a.v + b.v > 0 ? a.v : a.v;
+}
+const item &pick_ok(const item &a RELOCO_LIFETIMEBOUND, const item &b RELOCO_LIFETIMEBOUND, bool first) noexcept {
+  return first ? a : b;
+}
+item *either_link(item *a, item *b) noexcept { return a->next ? a : b; }  // links, not borrows
+int sum_of(const item &a, const item &b) noexcept { return a.v + b.v; }  // returns no alias
+struct registry {
+  item own;
+  const item &own_item() const & noexcept RELOCO_LIFETIMEBOUND { return own; }
+  static const item &larger(const item &a RELOCO_LIFETIMEBOUND, const item &b RELOCO_LIFETIMEBOUND) noexcept {  // expect: reloco-lifetime-annotations
+    return a.v > b.v ? a : b;
+  }
+};

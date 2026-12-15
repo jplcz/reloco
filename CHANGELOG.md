@@ -31,6 +31,9 @@
   `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them; `scripts/fuzz-coverage.sh` reports corpus coverage.
   See `docs/fuzzing.md`.
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
+- reloco-tidy: `reloco-borrow-check` applies Rust's lifetime elision: an unannotated free function with exactly one reference, pointer or view parameter returns a borrow of it, so `int &r = same(v)[0];` keeps `v` borrowed.
+- reloco-tidy: `reloco-borrow-check` reports a local reference, pointer or view that borrows a temporary destroyed at the end of its declaration (`const int *p = first_of(item{});`, `const char *s = std::string(n, 'x').c_str();`), and, before C++23, a range-for over part of a temporary.
+- reloco-tidy: `reloco-lifetime-annotations` requires `RELOCO_LIFETIMEBOUND` on a parameter whose alias is returned when lifetime elision would not pick it: one of several reference, pointer or view parameters, or a parameter of a member function.
 - reloco-tidy: `reloco-self-reset-callable` flags a lambda that resets, reassigns or moves the `function`, `inplace_function` or `std::function` it is stored in, which destroys it and its captures mid-call.
 - `mpmc_queue` and `spsc_ring_buffer` have fault points (`reloco::fault::mpmc_*`, `reloco::fault::spsc_*`) where a thread could be preempted, so a single-threaded test can run other threads' operations there. Without `RELOCO_ENABLE_FAULT_INJECTION` they compile to nothing.
 

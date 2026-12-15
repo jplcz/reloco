@@ -6,6 +6,10 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/value_ptr.hpp>
 
+#include <string>
+#include <string_view>
+#include <vector>
+
 struct buf {
   int a = 0;
   int b = 0;
@@ -409,3 +413,98 @@ struct text_field {
     return shown.size();
   }
 };
+
+// --- lifetime elision: an unannotated free function with one reference parameter returns a borrow of it ------------
+template <typename T> T &same(T &v) noexcept { return v; }
+int *first_of(buf &b) noexcept { return &b.a; }
+int &pick(buf &x, buf &y, bool which) noexcept { return which ? x.a : y.a; }
+int &stored(const buf &) noexcept;
+const int &annotated(const buf &b RELOCO_LIFETIMEBOUND, int &other) noexcept;
+void reset_buf(buf &b) noexcept;
+
+int elided_reference() noexcept {
+  buf b;
+  int &r = same(b).a;
+  reset_buf(b); // expect: reloco-borrow-check
+  return r;
+}
+int elided_pointer() noexcept {
+  buf b;
+  int *p = first_of(b);
+  reset_buf(b); // expect: reloco-borrow-check
+  return *p;
+}
+int elision_needs_a_single_reference() noexcept {
+  buf x;
+  buf y;
+  int &r = pick(x, y, true); // two reference parameters: no elided borrow (annotate to get one)
+  reset_buf(x);
+  return r;
+}
+int annotation_replaces_elision() noexcept {
+  buf b;
+  int n = 0;
+  const int &r = annotated(b, n);
+  n = 1; // `n` is not lifetimebound
+  return r;
+}
+int elided_from_a_const_parameter() noexcept {
+  buf b;
+  int &r = stored(b); // elided: borrows b (as Rust would, even though the result is not const)
+  reset_buf(b);       // expect: reloco-borrow-check
+  return r;
+}
+
+// --- borrows of temporaries: a reference, pointer or view into a temporary dangles after its statement ---------------
+struct cell {
+  int v = 0;
+  const int &get() const & RELOCO_LIFETIMEBOUND { return v; }
+};
+const int *value_of(const cell &c) noexcept { return &c.v; }  // elision: borrows c
+template <typename T> const T &same_c(const T &x) noexcept { return x; }
+struct crate {
+  std::vector<int> items{1, 2};
+  const std::vector<int> &get() const RELOCO_LIFETIMEBOUND { return items; }
+};
+crate make_crate() { return {}; }
+std::vector<int> make_vec() { return {1, 2}; }
+int consume(const int *) noexcept;
+
+int temp_elided() noexcept {
+  const int *p = value_of(cell{});
+  return *p; // expect: reloco-borrow-check
+}
+int temp_through_same() noexcept {
+  const cell &r = same_c(cell{});
+  return r.v; // expect: reloco-borrow-check
+}
+int temp_c_str() {
+  const char *s = std::string(40, 'x').c_str();
+  return s[0]; // expect: reloco-borrow-check
+}
+int temp_member_call() noexcept {
+  const int &r = cell{}.get();
+  return r; // expect: reloco-borrow-check
+}
+int temp_view() {
+  std::string_view sv = std::string(40, 'x');
+  return sv[0]; // expect: reloco-borrow-check
+}
+int temp_range_for() {
+  int t = 0;
+  for (int v : make_crate().get()) // expect: reloco-borrow-check
+    t += v;
+  return t;
+}
+int temp_extended() noexcept {
+  const cell &r = cell{};   // bound directly: lifetime-extended to r
+  const int &m = cell{}.v;  // a member of a directly bound temporary: extended too
+  return r.v + m;
+}
+int temp_same_statement() noexcept { return consume(value_of(cell{})); }
+int temp_range_over_value() {
+  int t = 0;
+  for (int v : make_vec()) // the range itself is extended
+    t += v;
+  return t;
+}
