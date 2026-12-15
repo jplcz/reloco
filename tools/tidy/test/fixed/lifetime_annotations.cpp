@@ -114,3 +114,7 @@ struct registry {
     return a.v > b.v ? a : b;
   }
 };
+struct chooser {
+  int own = 0;
+  int &pick_param(int &x RELOCO_LIFETIMEBOUND) noexcept { return x; }  // expect: reloco-lifetime-annotations
+};

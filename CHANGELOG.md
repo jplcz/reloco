@@ -33,6 +33,7 @@
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
 - reloco-tidy: `reloco-borrow-check` applies Rust's lifetime elision: an unannotated free function with exactly one reference, pointer or view parameter returns a borrow of it, so `int &r = same(v)[0];` keeps `v` borrowed.
 - reloco-tidy: `reloco-borrow-check` reports a local reference, pointer or view that borrows a temporary destroyed at the end of its declaration (`const int *p = first_of(item{});`, `const char *s = std::string(n, 'x').c_str();`), and, before C++23, a range-for over part of a temporary.
+- reloco-tidy: `reloco-borrow-check` follows a pointer local to its pointee on both sides: `int &r = p->a;` borrows it, and `(*p).push_back(1);` or `p->a = 2;` while `r` is live is reported.
 - reloco-tidy: `reloco-lifetime-annotations` requires `RELOCO_LIFETIMEBOUND` on a parameter whose alias is returned when lifetime elision would not pick it: one of several reference, pointer or view parameters, or a parameter of a member function.
 - reloco-tidy: `reloco-self-reset-callable` flags a lambda that resets, reassigns or moves the `function`, `inplace_function` or `std::function` it is stored in, which destroys it and its captures mid-call.
 - `mpmc_queue` and `spsc_ring_buffer` have fault points (`reloco::fault::mpmc_*`, `reloco::fault::spsc_*`) where a thread could be preempted, so a single-threaded test can run other threads' operations there. Without `RELOCO_ENABLE_FAULT_INJECTION` they compile to nothing.
@@ -62,6 +63,7 @@
 - `expected`'s converting constructor no longer takes the `expected` itself, nor, for an `expected<bool, E>`, any `expected`, as `std::expected` rules out. gcc 11 and 12 picked it to copy a `const result<bool>` returned from a loop or an `if` initializer, building the bool from `explicit operator bool`: false came back true, and an error false. `task<bool>` likewise no longer takes a `result` in `co_return`.
 - gcc 11 and 12 build again: `type_id`'s `==` on two named types compares the names first, so it stays a constant expression for their qualified forms (gcc 11 would not compare two tags' addresses there); no redundant `std::move` in `btree` and `owning_list` `try_clone`; no sign conversion in `try_utf16_length`; tests no longer shadow their fixture's members.
 - `optional::emplace`, `insert` and `replace` assert, in debug builds, when an argument lies inside the value they replace (`o.emplace(*o)`, `o.insert(o->name)`): the old value was destroyed, or moved out, before the argument was read.
+- reloco-tidy: `reloco-lifetime-annotations` no longer tells a member that returns only an alias of a parameter (`int &pick(int &x)`) that it returns an alias of its object.
 - reloco-tidy: `reloco-aliased-arguments` missed a member reached through an overloaded `operator->` (`opt.emplace(opt->field)`).
 
 ## v0.9.0

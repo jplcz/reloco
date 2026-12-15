@@ -344,6 +344,37 @@ bool returnFlows(const Expr *e, const ParmVarDecl *p, bool subObject = false) {
   return false;
 }
 
+// Whether `s` refers to the object (`this`, explicitly or through an implicit member access).
+bool mentionsThis(const Stmt *s) {
+  struct V : RecursiveASTVisitor<V> {
+    bool found = false;
+    bool VisitCXXThisExpr(CXXThisExpr *) {
+      found = true;
+      return false;
+    }
+  } v;
+  v.TraverseStmt(const_cast<Stmt *>(s));
+  return v.found;
+}
+
+// A member whose every returned value comes from a parameter and never from the object returns no alias of the object
+// (checkReturnedParameters asks for the parameter's annotation instead).
+bool returnsOnlyParameters(const CXXMethodDecl *md) {
+  const FunctionDecl *def = md->getDefinition();
+  if (!def || !def->hasBody())
+    return false;
+  const std::vector<const Expr *> returns = returnedValues(def);
+  if (returns.empty())
+    return false;
+  for (const Expr *e : returns) {
+    if (mentionsThis(e))
+      return false;
+    if (std::none_of(def->param_begin(), def->param_end(), [&](const ParmVarDecl *p) { return returnFlows(e, p); }))
+      return false;
+  }
+  return true;
+}
+
 // Whether parameter `i` carries a borrow annotation on any redeclaration of `fd`.
 bool annotatedAnywhere(const FunctionDecl *fd, unsigned i) {
   for (const FunctionDecl *rd : fd->redecls())
@@ -411,7 +442,7 @@ void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
       return;
     const QualType ret = md->getReturnType();
     if (!isAliasing(ret) || isStaticStrType(ret, *result.Context) || refersToOwnClass(ret, rd) ||
-        thisIsLifetimeBound(md, *result.Context))
+        thisIsLifetimeBound(md, *result.Context) || returnsOnlyParameters(md))
       return;
     // Scoped: LLVM 19 allows only one live DiagnosticBuilder, so the note is emitted after it is destroyed.
     {

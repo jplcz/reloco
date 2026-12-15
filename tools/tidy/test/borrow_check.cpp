@@ -508,3 +508,26 @@ int temp_range_over_value() {
     t += v;
   return t;
 }
+
+// --- through a pointer local: `*p` and `p->field` reach the pointee -------------------------------------------------
+int via_pointer_deref() noexcept {
+  buf b;
+  buf *p = &b;
+  int &r = (*p).a;
+  (*p).a = 2; // expect: reloco-borrow-check
+  return r;
+}
+int via_pointer_arrow() noexcept {
+  buf b;
+  buf *p = &b;
+  int &r = p->a;
+  p->a = 2; // expect: reloco-borrow-check
+  return r;
+}
+int via_pointer_disjoint() noexcept {
+  buf b;
+  buf *p = &b;
+  int &r = p->a;
+  p->b = 2; // a different field
+  return r;
+}

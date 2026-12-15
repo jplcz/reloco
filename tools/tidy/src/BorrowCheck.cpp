@@ -238,12 +238,17 @@ Place placeOf(const Expr *e) {
   }
   if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
     // Through an overloaded `operator->` (`opt->field`, `view->field`) placeOf of the operator call has already
-    // stepped to the object the field belongs to; a raw pointer's pointee is not tracked.
-    if (me->isArrow() && !llvm::isa<CXXThisExpr>(strip(me->getBase())) && !isOverloadedArrow(me->getBase()))
-      return {};
+    // stepped to the object the field belongs to. Through a raw pointer local, `p->field` is `(*p).field`: a field of
+    // the pointee (one step; `p->next->v` is a linked object and is not tracked).
+    const bool rawArrow = me->isArrow() && !llvm::isa<CXXThisExpr>(strip(me->getBase())) && !isOverloadedArrow(me->getBase());
     Place p = placeOf(me->getBase());
     if (!p)
       return {};
+    if (rawArrow) {
+      if (p.pointee || !p.path.empty() || !me->getBase()->getType()->isPointerType())
+        return {};
+      p.pointee = true;
+    }
     if (const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
       p.path.push_back(fd);
     return p;
@@ -626,9 +631,24 @@ private:
     const bool thisRooted = llvm::isa<CXXThisExpr>(root);
     for (;;) {
       const auto *parent = parentOf(top);
+      // `*p` and `p->field` reach the object a pointer local points at: the pointee place, as placeOf builds it for
+      // borrows, so `int &r = (*p)[0]; (*p).push_back(1); use(r);` conflicts. One step only: `p->next->v` is a
+      // linked object.
+      if (const auto *uo = parent ? llvm::dyn_cast<UnaryOperator>(parent) : nullptr;
+          uo && uo->getOpcode() == UO_Deref && !thisRooted && !out.pointee && out.path.empty() &&
+          strip(uo->getSubExpr()) == strip(top) && top->getType()->isPointerType()) {
+        out.pointee = true;
+        top = uo;
+        continue;
+      }
       const auto *me = parent ? llvm::dyn_cast<MemberExpr>(parent) : nullptr;
-      if (!me || (me->isArrow() && !thisRooted) || strip(me->getBase()) != strip(top))
+      if (!me || strip(me->getBase()) != strip(top))
         break;
+      if (me->isArrow() && !thisRooted) {
+        if (out.pointee || !out.path.empty() || !top->getType()->isPointerType())
+          break;
+        out.pointee = true;
+      }
       if (const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
         out.path.push_back(fd);
       else

@@ -283,6 +283,9 @@ Intra-procedural and flow-sensitive (NLL-style):
 - A *pointee* is a different object from the pointer that stores it: `*p`, `p->m()`, `view->m()`, `*view`, and a view
   built from a pointer value (`string_view(argv_[0])`) borrow what the pointer points at. A pointee only conflicts
   with a pointee of the same pointer, so rewriting `argv_` does not invalidate a view of its strings.
+  Through a pointer local this works both ways: `int &r = p->a;` or `int &r = (*p)[0];` borrows the pointee, and
+  `p->a = 2;` or `(*p).push_back(1);` accesses it, so they conflict like the same code on the object itself. Only one
+  step is followed: `p->next->v` is a linked object.
 - A bare `T *` or `reloco::value_ptr<T>` returned by a non-standard-library method that is **not**
   `RELOCO_LIFETIMEBOUND` does not borrow its receiver (intrusive-list `pop_front()`, a tree node's `parent()`, lookup
   tables handing out linked nodes). `link->f()` through a `value_ptr` designates the pointee, as through a raw pointer. `RELOCO_LIFETIMEBOUND` and
