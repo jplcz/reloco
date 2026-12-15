@@ -115,3 +115,39 @@ TEST(TokenBucketTest, ClockGoingBackwardsAddsNothing) {
   EXPECT_FALSE(bucket.try_take(t0 - ms(500)));
   EXPECT_TRUE(bucket.try_take(t0 + ms(10)));
 }
+
+TEST(TokenBucketTest, WaitLongerThanSixtyFourBitsOfNanosecondsIsExact) {
+  // 2^40 tokens refilled one per 2^34 ns: the wait for a full bucket is 2^74 ns, past what uint64 nanoseconds hold.
+  const std::uint64_t capacity = std::uint64_t{1} << 40U;
+  const std::uint64_t period = std::uint64_t{1} << 34U;
+  const reloco::instant t0 = reloco::instant{} + reloco::duration::from_secs(1);
+  reloco::token_bucket bucket(capacity, 1, reloco::duration::from_nanos(period), t0);
+  ASSERT_TRUE(bucket.try_take(t0, capacity));
+  const reloco::duration wait = bucket.time_until(t0, capacity);
+  // capacity * period ns = 2^74 ns = 18889465931478 s + 580854784 ns.
+  EXPECT_EQ(wait.as_secs(), 18889465931478U);
+  EXPECT_EQ(wait.subsec_nanos(), 580854784U);
+}
+
+TEST(TokenBucketTest, RefillAmountNearSixtyFourBitsDoesNotOverfill) {
+  const std::uint64_t half = std::uint64_t{1} << 63U;
+  const reloco::instant t0 = reloco::instant{} + reloco::duration::from_secs(1);
+  reloco::token_bucket bucket(half + 5, half, ms(10), t0);
+  ASSERT_TRUE(bucket.try_take(t0, half + 5));
+  EXPECT_EQ(bucket.available(t0 + ms(10)), half); // one period adds 2^63 tokens, 5 short of full
+  EXPECT_EQ(bucket.time_until(t0 + ms(10), half + 5), ms(10));
+  // 2^63 + 5 missing at 2^63 + 1 per period: two periods. Rounding the count up must not wrap to zero periods.
+  reloco::token_bucket big(half + 5, half + 1, ms(10), t0);
+  ASSERT_TRUE(big.try_take(t0, half + 5));
+  EXPECT_EQ(big.time_until(t0, half + 5), ms(20));
+}
+
+TEST(TokenBucketTest, WaitBeyondDurationMaxIsMax) {
+  // 2^40 tokens at one per 2^55 ns: about 2^95 ns, more than a duration holds. Part of a period has already passed,
+  // which must not be taken off the saturated value.
+  const std::uint64_t capacity = std::uint64_t{1} << 40U;
+  const reloco::instant t0 = reloco::instant{} + reloco::duration::from_secs(1);
+  reloco::token_bucket bucket(capacity, 1, reloco::duration::from_nanos(std::uint64_t{1} << 55U), t0);
+  ASSERT_TRUE(bucket.try_take(t0, capacity));
+  EXPECT_EQ(bucket.time_until(t0 + ms(1), capacity), reloco::duration::max());
+}

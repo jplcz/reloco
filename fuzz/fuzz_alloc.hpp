@@ -22,6 +22,7 @@ struct failing_allocator_tag {};
 struct allocator_state {
   long outstanding = 0;
   bool fail_next = false;
+  long budget = -1; ///< Allocations left before every later one fails; -1 means no limit.
 };
 
 inline allocator_state alloc_state;
@@ -44,11 +45,21 @@ struct tracked {
 template <> struct reloco::allocator_traits<reloco_fuzz::failing_allocator_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    if (reloco_fuzz::alloc_state.fail_next) {
-      reloco_fuzz::alloc_state.fail_next = false;
+    auto &state = reloco_fuzz::alloc_state;
+    if (state.fail_next || state.budget == 0) {
+      state.fail_next = false;
       return reloco::unexpected(reloco::error::allocation_failed);
     }
-    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+    if (state.budget > 0) {
+      --state.budget;
+    }
+    void *p = nullptr;
+    if (alignment <= alignof(std::max_align_t)) {
+      p = std::malloc(bytes == 0 ? 1 : bytes);
+    } else {
+      // aligned_alloc wants a size that is a multiple of the alignment.
+      p = std::aligned_alloc(alignment, (bytes + alignment - 1) / alignment * alignment + alignment);
+    }
     if (p == nullptr) {
       return reloco::unexpected(reloco::error::allocation_failed);
     }

@@ -365,6 +365,36 @@ protected:
   }
 };
 
+TEST_F(JsonSerializeTest, EmptyByteSequenceRoundTrips) {
+  // An empty vector<std::byte> has no data(): writing it and reading "" or CBOR 0x40 into it must not touch it.
+  cfg::iface i;
+  std::string text;
+  {
+    reloco::string out;
+    ASSERT_TRUE(reloco::write_json(i, out));
+    text = str(out.view());
+  }
+  EXPECT_NE(text.find(R"("mac":"")"), std::string::npos);
+
+  cfg::iface back;
+  (void)back.mac.try_push_back(std::byte{1});
+  ASSERT_TRUE(reloco::read_json(text, back));
+  EXPECT_TRUE(back.mac.empty());
+
+  reloco::array<std::byte, 256> buf{};
+  auto n = reloco::write_cbor(i, buf.as_span());
+  ASSERT_TRUE(n);
+  (void)back.mac.try_push_back(std::byte{1});
+  ASSERT_TRUE(reloco::read_cbor(buf.as_span().first(*n), back));
+  EXPECT_TRUE(back.mac.empty());
+
+  auto j = json::try_from(i);
+  ASSERT_TRUE(j);
+  auto again = j.value().get<cfg::iface>();
+  ASSERT_TRUE(again);
+  EXPECT_TRUE(again.value().mac.empty());
+}
+
 TEST_F(JsonSerializeTest, StructToAndFromJsonValue) {
   auto j = json::try_from(sample());
   ASSERT_TRUE(j);

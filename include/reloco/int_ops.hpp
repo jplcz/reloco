@@ -172,7 +172,9 @@ template <typename T> [[nodiscard]] constexpr T wrapping_sub(T a, T b) noexcept 
 template <typename T> [[nodiscard]] constexpr T wrapping_mul(T a, T b) noexcept {
   detail::assert_supported_int<T>();
   using U = std::make_unsigned_t<T>;
-  return static_cast<T>(static_cast<U>(static_cast<U>(a) * static_cast<U>(b)));
+  // At least as wide as unsigned int: a narrower U would be promoted to int, and 0xFFFF * 0xFFFF overflows int.
+  using P = std::common_type_t<U, unsigned>;
+  return static_cast<T>(static_cast<U>(static_cast<P>(static_cast<U>(a)) * static_cast<P>(static_cast<U>(b))));
 }
 
 /**

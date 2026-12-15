@@ -28,6 +28,7 @@
 #include "detail/assert.hpp"
 #include "duration.hpp"
 #include "instant.hpp"
+#include "int_ops.hpp"
 
 #include <cstdint>
 
@@ -75,11 +76,16 @@ public:
     if (n > capacity_)
       return duration::max();
     const std::uint64_t missing = n - tokens_;
-    const std::uint64_t periods = (missing + refill_tokens_ - 1) / refill_tokens_;
+    // Rounded up without `missing + refill_tokens_ - 1`, which wraps when refill_tokens_ is near 2^64.
+    const std::uint64_t periods = missing / refill_tokens_ + (missing % refill_tokens_ != 0 ? 1U : 0U);
     // last_ marks the start of the current, partly elapsed period.
     const std::uint64_t into_period = last_ < now ? (now - last_).as_nanos() : 0;
-    const std::uint64_t total = periods * period_nanos_ - into_period;
-    return duration::from_nanos(total);
+    // into_period < period_nanos_ <= periods * period_nanos_, so the difference is never negative. A wait longer
+    // than a duration holds stays max(): subtracting from a saturated value would pass for a finite wait.
+    const auto whole = whole_periods(periods);
+    if (!whole)
+      return duration::max();
+    return whole->saturating_sub(duration::from_nanos(into_period));
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
@@ -92,6 +98,30 @@ public:
   [[nodiscard]] std::uint64_t capacity() const noexcept { return capacity_; }
 
 private:
+  /**
+   * @brief `periods * period_nanos_` nanoseconds, exact even beyond 2^64 nanoseconds (about 584 years);
+   * `error::integer_overflow` if that is more than a duration holds. Splits the period into whole seconds and
+   * nanoseconds, and @p periods into multiples of a billion and a remainder, so every product fits 64 bits or is
+   * checked.
+   */
+  [[nodiscard]] result<duration> whole_periods(std::uint64_t periods) const noexcept {
+    const std::uint64_t billion = duration::nanos_per_sec;
+    const std::uint64_t period_secs = period_nanos_ / billion;
+    const std::uint64_t period_subsec = period_nanos_ % billion; // < 2^30
+    const std::uint64_t high = periods / billion;                // < 2^35
+    const std::uint64_t low = periods % billion;
+    const std::uint64_t low_nanos = low * period_subsec; // < 10^18
+    // periods * period_subsec nanoseconds = high * period_subsec seconds + low_nanos nanoseconds.
+    auto secs = checked_mul(periods, period_secs);
+    if (secs)
+      secs = checked_add(*secs, high * period_subsec);
+    if (secs)
+      secs = checked_add(*secs, low_nanos / billion);
+    if (!secs)
+      return reloco::unexpected(secs.error());
+    return duration::from_secs(*secs).checked_add(duration::from_nanos(low_nanos % billion));
+  }
+
   void refill(instant now) noexcept {
     if (!(last_ < now))
       return; // time did not advance (or the caller's clock went backwards): nothing to add
@@ -104,8 +134,11 @@ private:
     if (tokens_ >= capacity_)
       return;
     const std::uint64_t room = capacity_ - tokens_;
-    tokens_ =
-        (periods >= (room + refill_tokens_ - 1) / refill_tokens_) ? capacity_ : tokens_ + periods * refill_tokens_;
+    // Full once periods * refill_tokens_ >= room; compared by division, since neither the product nor
+    // `room + refill_tokens_ - 1` (a rounded-up quotient) may fit 64 bits.
+    tokens_ = (periods >= room / refill_tokens_ + (room % refill_tokens_ != 0 ? 1U : 0U))
+                  ? capacity_
+                  : tokens_ + periods * refill_tokens_;
   }
 
   std::uint64_t capacity_{};

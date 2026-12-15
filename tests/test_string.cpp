@@ -36,6 +36,28 @@ TEST(StringTest, TryConvertToOtherOwners) {
   EXPECT_FALSE(tiny);
 }
 
+TEST(StringTest, AssigningEmptyKeepsTheStringTerminated) {
+  auto s = reloco::string::try_create("abc");
+  ASSERT_TRUE(s);
+  ASSERT_TRUE(s->try_assign(""));
+  EXPECT_TRUE(s->empty());
+  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+  EXPECT_STREQ(s->unsafe_c_str(), ""); // was "abc": the old characters stayed unterminated
+  RELOCO_END_UNSAFE_BUFFER_USAGE
+}
+
+TEST(StringTest, InsertGrowsOnlyWhenFull) {
+  // Each try_insert used to double the capacity even with room to spare: 40 inserts asked for terabytes.
+  reloco::string s;
+  reloco::sso_string t;
+  for (int i = 0; i < 40; ++i) {
+    ASSERT_TRUE(s.try_insert(0, "x"));
+    ASSERT_TRUE(t.try_insert(0, "x"));
+  }
+  EXPECT_LE(s.capacity(), 128U);
+  EXPECT_LE(t.capacity(), 128U);
+}
+
 TEST(StringTest, TryConcatJoinsPartsWithOneAllocation) {
   auto s =
       reloco::string::try_concat(reloco::string_view("dir"), reloco::string_view("/"), reloco::string_view("file"));

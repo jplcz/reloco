@@ -81,6 +81,15 @@ TEST(IntOpsTest, WrappingSubWrapsUnsigned) { EXPECT_EQ(wrapping_sub<uint8_t>(0, 
 
 TEST(IntOpsTest, WrappingMulWraps) { EXPECT_EQ(wrapping_mul<uint8_t>(200, 2), static_cast<uint8_t>(400)); }
 
+// 16-bit operands promote to int, where 0xFFFF * 0xFFFF overflows: the product must be taken unsigned (UBSan).
+TEST(IntOpsTest, WrappingMulOfSixteenBitTypesDoesNotOverflowInt) {
+  EXPECT_EQ(wrapping_mul<uint16_t>(0xFFFF, 0xFFFF), 1U);
+  EXPECT_EQ(wrapping_mul<int16_t>(-32768, -32768), 0);
+  EXPECT_EQ(wrapping_mul<int16_t>(-1, -1), 1);
+  EXPECT_EQ(reloco::overflowing_mul<uint16_t>(0xFFFF, 0xFFFF).value, 1U);
+  static_assert(wrapping_mul<uint16_t>(0xFFFF, 0xFFFF) == 1U, "constant evaluation would reject the overflow");
+}
+
 TEST(IntOpsTest, SaturatingAddClampsToMax) { EXPECT_EQ(saturating_add<uint8_t>(255, 10), 255); }
 
 TEST(IntOpsTest, SaturatingSubClampsToMin) { EXPECT_EQ(saturating_sub<uint8_t>(0, 10), 0); }

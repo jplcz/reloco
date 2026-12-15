@@ -315,6 +315,16 @@ TEST(StringOpsLimits, InlineCapacityIsReportedAndRolledBack) {
   EXPECT_EQ(s->view(), reloco::string_view("abcd"));
   EXPECT_FALSE(s->try_pad_left(9));
   EXPECT_EQ(s->view(), reloco::string_view("abcd"));
+  EXPECT_FALSE(s->try_pad_right(9));
+  EXPECT_EQ(s->view(), reloco::string_view("abcd"));
+  EXPECT_FALSE(s->try_center(9)); // the left half fits, the whole width does not
+  EXPECT_EQ(s->view(), reloco::string_view("abcd"));
+
+  // Replacing with something longer needs room for the result only, not for the result plus the replaced range.
+  auto full = reloco::inline_string<8>::try_create("abcdefg");
+  ASSERT_TRUE(full);
+  ASSERT_TRUE(full->try_replace_range(1, 2, "XYZ"));
+  EXPECT_EQ(full->view(), reloco::string_view("aXYZdefg"));
   const std::array<std::uint8_t, 3> three{1, 2, 3};
   EXPECT_FALSE(s->try_append_display(point{1, 2}));
   EXPECT_EQ(s->view(), reloco::string_view("abcd"));

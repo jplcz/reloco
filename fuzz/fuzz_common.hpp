@@ -7,6 +7,7 @@
 // Shared helpers for the fuzz harnesses. Every harness defines LLVMFuzzerTestOneInput; it is linked either with
 // libFuzzer (-fsanitize=fuzzer) or with standalone_main.cpp, which replays corpus files without fuzzing.
 
+#include <reloco/error.hpp>
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
 
@@ -29,7 +30,23 @@
     }                                                                                                                  \
   } while (false)
 
+/** @brief Like RELOCO_FUZZ_CHECK(r.has_value()) for a `result`, naming the error when it fails. */
+#define RELOCO_FUZZ_CHECK_OK(expr)                                                                                     \
+  do {                                                                                                                 \
+    const auto &reloco_fuzz_r_ = (expr);                                                                               \
+    if (!reloco_fuzz_r_) {                                                                                             \
+      ::reloco_fuzz::failed_result(__FILE__, __LINE__, #expr, reloco_fuzz_r_.error());                                \
+    }                                                                                                                  \
+  } while (false)
+
 namespace reloco_fuzz {
+
+RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+[[noreturn]] inline void failed_result(const char *file, int line, const char *expr, reloco::error e) noexcept {
+  std::fprintf(stderr, "%s:%d: fuzz invariant failed: %s gave %s\n", file, line, expr, reloco::error_name(e));
+  std::abort();
+}
+RELOCO_END_UNSAFE_BUFFER_USAGE
 
 // The harnesses talk to C-style fuzzer input and to reference libraries that take raw pointers.
 RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
@@ -53,6 +70,15 @@ public:
     const unsigned lo = take_byte();
     const unsigned hi = take_byte();
     return static_cast<std::uint16_t>(lo | (hi << 8U));
+  }
+
+  /** @brief The next eight bytes as a little-endian value (missing bytes read as 0). */
+  std::uint64_t take_u64() noexcept {
+    std::uint64_t v = 0;
+    for (unsigned i = 0; i < 64; i += 8) {
+      v |= std::uint64_t{take_byte()} << i;
+    }
+    return v;
   }
 
   [[nodiscard]] reloco::span<const std::byte> bytes() const noexcept {

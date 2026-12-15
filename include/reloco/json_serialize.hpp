@@ -609,7 +609,18 @@ template <typename S, typename U> [[nodiscard]] result<span<U>> resize_for(S &s,
       return reloco::unexpected(r.error());
     }
   }
+  if (n == 0) {
+    return span<U>(); // data() of an empty container asserts
+  }
   return span<U>(reinterpret_cast<U *>(s.data()), n);
+}
+
+/** @brief The bytes of a byte container; empty without touching `data()`, which asserts on an empty container. */
+template <typename T> [[nodiscard]] span<const std::byte> bytes_of(const T &v) noexcept {
+  if (v.size() == 0) {
+    return {};
+  }
+  return span<const std::byte>(v.data(), v.size());
 }
 
 template <typename I> [[nodiscard]] result<void> integer_from_event(const data_event &e, I &out) noexcept {
@@ -1335,7 +1346,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
     }
     return to_dom(out, *v, c);
   } else if constexpr (is_byte_container_v<T>) {
-    auto b = json::try_binary(span<const std::byte>(v.data(), v.size()), a);
+    auto b = json::try_binary(bytes_of(v), a);
     if (!b) {
       return reloco::unexpected(b.error());
     }
@@ -1427,7 +1438,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
       return write(w, *v, c);
     }
   } else if constexpr (is_byte_container_v<T>) {
-    w.bytes(span<const std::byte>(v.data(), v.size()));
+    w.bytes(bytes_of(v));
   } else if constexpr (is_map<T>::value) {
     w.begin_object(v.size());
     for (const auto &e : v) {

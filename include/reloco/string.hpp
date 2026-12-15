@@ -241,6 +241,8 @@ public:
   [[nodiscard]] result<void> try_assign(view_type sv) & noexcept {
     if (sv.empty()) {
       size_ = 0;
+      if (cap_ > 0) // with no buffer, data() is the shared empty string, already terminated
+        data_[0] = CharT();
       return {};
     }
 
@@ -396,9 +398,11 @@ public:
     }
 
     const size_type len = sv.size();
-    auto res = try_reserve(std::max(cap_ * 2, size_ + len));
-    if (!res)
-      return res;
+    if (size_ + len > cap_) { // grow only when needed, as try_append does: doubling every time grows exponentially
+      auto res = try_reserve(std::max(cap_ * 2, size_ + len));
+      if (!res)
+        return res;
+    }
 
     TraitsT::move(data_ + pos + len, data_ + pos, size_ - pos);
     TraitsT::copy(data_ + pos, sv.data(), len);

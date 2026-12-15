@@ -22,10 +22,20 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |
 | `fuzz_maps` | `map`, `tree_map`, `btree_map` (B = 2 and default), `flat_map`, `sso_flat_map`, `flat_hash_map` | Compared with `std::map` after every operation, with injected allocation failures; no element leaked or destroyed twice |
 | `fuzz_sequences` | `vector`, `sso_vector`, `inline_vector`, `vec_deque`, `sso_vec_deque`, `inline_vec_deque` | Compared with `std::deque` after every operation, with injected allocation failures; no element leaked or destroyed twice |
+| `fuzz_json_serialize`, `fuzz_json_serialize_float` | `read_json`/`read_cbor` into `RELOCO_JSON_FIELDS` structs (heap containers, fixed-capacity members, `fixed_point`, enums, `optional`, maps, a `json` member; floats in the second), `write_json`, `write_cbor`, `json::get_to` | Allocation failures injected; a failed read leaves a writable value and a valid `data_path`; values survive CBOR exactly, JSON text is a fixed point (except where documented lossy: non-finite floats); the `json::parse` + `get_to` path gives what the streaming path gives |
+| `fuzz_checksums` | every `crc` preset (bitwise and table), `adler32`, `xxh32`/`xxh64`, `siphash13`/`siphash24` | Hashing in fuzzer-chosen pieces, byte by byte and with `write_u32` gives the one-shot value; `resume` continues a prefix; **differential against zlib** (`crc32`, `adler32`), **libxxhash** and the SipHash paper's reference algorithm |
+| `fuzz_allocators` | `tlsf_allocator` (fixed pool and growing), `pool_allocator`, `bucket_allocator`, `arena_allocator`, `stack_allocator` | Random allocate/free/reallocate/expand-in-place with alignments up to 256 and upstream failures: blocks are as large and aligned as asked, never overlap, keep their contents; reallocate keeps the prefix; nothing is left with the upstream; TLSF coalesces its pool back after everything is freed |
+| `fuzz_numbers` | `try_parse`/`from_str`/`try_consume_int` in every radix, `int_ops` (checked, wrapping, saturating, overflowing; `checked_cast`, `try_from`, the wrapper types), `detail::wide_int`, `fixed_point` | Parsing against a model of the grammar (overflow reported before trailing junk); arithmetic **differential against the compiler's overflow builtins and `__int128`**; `wide_int<64/128>` against native integers, `wide_int<256>` by identities and exact products; `fixed_point::sqrt` exact (floor of the true root), `mul`/`div` against a wider `fixed_point` |
+| `fuzz_strings` | `string_view` searches, comparisons, trimming, splitting, UTF-8 counting, case conversions; `string`, `sso_string`, `inline_string` edits | Views against `std::string_view`; 24 editing operations against `std::string`, with arguments that alias the string itself and injected allocation failures: a failed edit changes nothing |
+| `fuzz_sets` | `set`, `tree_set`, `btree_set` (B = 2 and default), `flat_set`, `inline_flat_set`, `sso_flat_set`, `flat_hash_set` | Compared with `std::set` after every operation (insert, erase, find, bounds, first/last, pop, retain, take), with injected allocation failures; no element leaked or destroyed twice |
+| `fuzz_collections` | `binary_heap`, `lru_cache`, `slot_map`, `sparse_set`, `inline_sparse_set`, `bloom_filter`, `string_interner` | Each against a model: heap order and `into_sorted_vec`; LRU eviction and promotion order; stale `slot_map` keys stay stale and keys are never reused; sparse-set dense order and erase results; no Bloom false negatives, also after merging; interned symbols are dense and resolve back |
+| `fuzz_intrusive` | `intrusive_rbtree`, `intrusive_splay_tree`, `intrusive_hash_table` | Against `std::map`, plus the structure read from the hooks after every operation: parent links, key order, the red-black rules (black root, no red-red, equal black height), hash chains' `pprev` links and bucket placement across `rehash` |
+| `fuzz_lists` | `list`, `slist`, `tailq`, `stailq`, `circular_list` | Two lists against `std::vector` models, with injected allocation failures and optionally different allocators: inserts, pops, erase, append, prepend, every splice overload (and its `invalid_argument`/`out_of_bounds` cases), reverse, retain, clone |
+| `fuzz_time` | `token_bucket`, `timer_queue` | Bucket against an exact 128-bit model with parameters over the whole 64-bit range; `time_until` is tight (enough tokens after the wait, too few a nanosecond earlier), exact past 2^64 ns, `max()` past what a `duration` holds; timers wake exactly the due sleepers, once |
 
 Each harness starts with control bytes that pick a mode, an output size or a container; the comment at the top of
-each file describes its input layout. The zlib and liblz4 comparisons are compiled in when CMake finds the
-libraries (`zlib1g-dev`, `liblz4-dev`).
+each file describes its input layout. The zlib, liblz4 and libxxhash comparisons are compiled in when CMake finds
+the libraries (`zlib1g-dev`, `liblz4-dev`, `libxxhash-dev`).
 
 ## Running
 
@@ -56,6 +66,19 @@ the corpus or reproduce a crash in a debugger:
 build-fuzz/fuzz/fuzz_inflate path/to/crash-file
 ```
 
+## Coverage
+
+```sh
+CXX=clang++ scripts/fuzz-coverage.sh                    # the seed corpora
+JPLCZ_RELOCO_FUZZ_CORPORA=build-fuzz/fuzz-work CXX=clang++ scripts/fuzz-coverage.sh   # plus what a run found
+```
+
+The script builds the harnesses with Clang's source-based coverage (standalone engine, no sanitizers) in
+`build-fuzz-coverage/`, replays the corpora, and writes `coverage/summary.txt` (lines, regions and branches per file
+of `include/reloco`) and an HTML report, `coverage/html/index.html`. Uncovered branches in a parser show where seeds
+or harness modes are missing; a header the summary leaves out entirely has no harness. It uses the `llvm-profdata`
+and `llvm-cov` matching `CXX` (`clang++-22` uses `llvm-cov-22`).
+
 ## Corpus and regressions
 
 Either way, every harness is registered with CTest as `Fuzz.<harness>.corpus`, which replays
@@ -79,8 +102,10 @@ files as an artifact.
   documented ones, round trips, agreement with a reference implementation, and that a failed operation changes
   nothing. Accepting "any error" hides bugs: the allocator bug below was missed until each operation's allowed
   errors were narrowed.
-- For containers, use `fuzz/fuzz_alloc.hpp`: `failing_allocator_tag` fails the next allocation on request and counts
-  outstanding blocks, and `reloco_fuzz::tracked` counts live elements.
+- Check a `result` with `RELOCO_FUZZ_CHECK_OK(expr)`: it names the error when it fails.
+- For containers, use `fuzz/fuzz_alloc.hpp`: `failing_allocator_tag` fails the next allocation on request (or every
+  allocation after a budget runs out) and counts outstanding blocks, and `reloco_fuzz::tracked` counts live elements.
+- Add the harness to `scripts/fuzz-coverage.sh` too.
 
 ## What the harnesses found
 
@@ -96,3 +121,15 @@ Fixed while writing them, each with a unit test and a corpus file:
 - `json_reader` read `-0` as a negative `integer` event; it is now `unsigned_integer` 0.
 - `lz4_decompress_block` accepted blocks whose last match is followed by fewer than five literals, which the
   format forbids and liblz4 rejects.
+- `write_json`, `write_cbor` and `json::try_from` of a struct with an empty byte-sequence member (`vector<std::byte>`,
+  `inline_vector<std::byte, N>`), and reading an empty byte string into one, called `data()` on the empty container,
+  which asserts.
+- `wrapping_mul` of 16-bit types multiplied after promotion to `int`, which overflows (undefined behaviour) for
+  `0xFFFF * 0xFFFF`.
+- `string`/`sso_string`/`inline_string`: `try_center` left the string half padded when it ran out of room;
+  `try_replace_range` with a longer replacement failed on a fixed-capacity string that had room for the result;
+  `string::try_assign("")` left the buffer unterminated; `try_insert` doubled the capacity on every call, even with
+  room to spare.
+- `token_bucket::time_until`: waits longer than 2^64 nanoseconds (about 584 years) wrapped around to short ones, a
+  wait beyond `duration::max()` came back as a finite one, and a refill of nearly 2^64 tokens per period rounded
+  the number of periods down to zero. `refill` had the same rounding wrap and filled the bucket a period early.

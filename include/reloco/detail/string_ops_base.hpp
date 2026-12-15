@@ -172,7 +172,9 @@ public:
   /// Inserts @p sv at the front.
   [[nodiscard]] result<void> try_prepend(view_type sv) & noexcept { return self().try_insert(0, sv); }
 
-  /// Replaces `[pos, pos + count)` (clamped to the end) with @p sv. Safe when @p sv aliases this string.
+  /// Replaces `[pos, pos + count)` (clamped to the end) with @p sv. Safe when @p sv aliases this string, though a
+  /// fixed-capacity string then needs room for `size() + sv.size()` characters while it works; otherwise only the
+  /// result has to fit.
   [[nodiscard]] result<void> try_replace_range(size_type pos, size_type count, view_type sv) & noexcept {
     if (pos > self().size())
       return reloco::unexpected(error::out_of_bounds);
@@ -182,9 +184,19 @@ public:
         TraitsT::move(self().data() + pos, sv.data(), sv.size());
       return count == sv.size() ? result<void>{} : self().try_erase(pos + sv.size(), count - sv.size());
     }
-    if (auto r = self().try_insert(pos, sv); !r)
+    if (aliases_self(sv)) {
+      // Insert a copy first (try_insert handles the aliasing), then drop the replaced characters.
+      if (auto r = self().try_insert(pos, sv); !r)
+        return r;
+      return self().try_erase(pos + sv.size(), count);
+    }
+    // Insert only the characters beyond `count`, then overwrite the range: the string never holds more than the
+    // result, so a fixed-capacity string that can hold the result succeeds.
+    if (auto r = self().try_insert(pos + count, sv.substr(count)); !r)
       return r;
-    return self().try_erase(pos + sv.size(), count);
+    if (count != 0)
+      TraitsT::copy(self().data() + pos, sv.data(), count);
+    return {};
   }
 
   /// Range flavour of `try_replace_range`: replaces the characters selected by @p r (`range{1, 3}`, `range_from{2}`,
@@ -439,6 +451,9 @@ public:
     const size_type old = self().size();
     if (old >= width)
       return {};
+    // Room for the whole width first: padding the left half and then failing to grow would leave it half-done.
+    if (auto r = self().try_reserve(width); !r)
+      return r;
     if (auto r = try_pad_left(old + (width - old) / 2, ch); !r)
       return r;
     return self().try_resize(width, ch);

@@ -359,9 +359,11 @@ public:
     }
 
     const size_type len = sv.size();
-    auto res = try_reserve(std::max(cap_ * 2, size_ + len));
-    if (!res)
-      return res;
+    if (size_ + len > cap_) { // grow only when needed, as try_append does: doubling every time grows exponentially
+      auto res = try_reserve(std::max(cap_ * 2, size_ + len));
+      if (!res)
+        return res;
+    }
 
     TraitsT::move(data_ + pos + len, data_ + pos, size_ - pos);
     TraitsT::copy(data_ + pos, sv.data(), len);
