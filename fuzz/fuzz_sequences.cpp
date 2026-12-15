@@ -6,7 +6,7 @@
 //
 // Input: [container] then operations of two bytes each: [opcode] [argument]. Opcode bit 7 makes the operation's
 // first allocation fail. Containers: vector, sso_vector (4 inline), inline_vector (32), vec_deque, sso_vec_deque
-// (4 inline), inline_vec_deque (32). Elements count their live instances and are not trivially relocatable, so
+// (4 inline), inline_vec_deque (32), and outline_vector and outline_vec_deque over a caller's buffer of 32 elements. Elements count their live instances and are not trivially relocatable, so
 // the element-by-element move paths run. Checked after every operation: the same elements as the model, a failed
 // operation changes nothing, and at the end no element is alive and nothing is allocated.
 
@@ -14,12 +14,15 @@
 
 #include <reloco/inline_vec_deque.hpp>
 #include <reloco/inline_vector.hpp>
+#include <reloco/outline_vec_deque.hpp>
+#include <reloco/outline_vector.hpp>
 #include <reloco/sso_vec_deque.hpp>
 #include <reloco/sso_vector.hpp>
 #include <reloco/vec_deque.hpp>
 #include <reloco/vector.hpp>
 
 #include <algorithm>
+#include <array>
 #include <deque>
 #include <type_traits>
 #include <utility>
@@ -64,8 +67,17 @@ template <typename C> void check_equal(const C &c, const model &ref) {
 
 template <typename C> void run_on(C &c, input &in);
 
+template <typename C> struct is_outline : std::false_type {};
+template <typename T> struct is_outline<reloco::outline_vector<T>> : std::true_type {};
+template <typename T> struct is_outline<reloco::outline_vec_deque<T>> : std::true_type {};
+
 template <typename C> void run(input &in) {
-  if constexpr (has_allocate<C>::value) {
+  if constexpr (is_outline<C>::value) {
+    // The caller's buffer: 32 elements' worth, aligned for them, outliving the container.
+    alignas(tracked) std::array<std::byte, 32 * sizeof(tracked)> storage{};
+    C c(reloco::span<std::byte>(storage.data(), storage.size()));
+    run_on(c, in);
+  } else if constexpr (has_allocate<C>::value) {
     auto made = C::try_allocate(alloc.ref());
     if (made) {
       run_on(*made, in);
@@ -226,7 +238,7 @@ template <typename C> void run_and_check(input &in) {
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
   input in(data, size);
-  switch (in.take_byte() % 6U) {
+  switch (in.take_byte() % 8U) {
   case 0:
     run_and_check<reloco::vector<tracked>>(in);
     break;
@@ -242,8 +254,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   case 4:
     run_and_check<reloco::sso_vec_deque<tracked, 4>>(in);
     break;
-  default:
+  case 5:
     run_and_check<reloco::inline_vec_deque<tracked, 32>>(in);
+    break;
+  case 6:
+    run_and_check<reloco::outline_vector<tracked>>(in);
+    break;
+  default:
+    run_and_check<reloco::outline_vec_deque<tracked>>(in);
     break;
   }
   return 0;

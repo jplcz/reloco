@@ -4,7 +4,27 @@
 
 ### Added
 
-- `fuzz/`: libFuzzer harnesses for inflate (differential against zlib), LZ4 (against liblz4), the CBOR and JSON readers and writers, the `json` value (with allocation failures injected, with and without `RELOCO_ENABLE_FLOAT`), base64/hex/UTF transcoding, `byte_reader`, the map and vector/deque containers (against `std::map`/`std::deque`), `json_serialize` reads into described structs, the checksums and hashes (against zlib, libxxhash and the SipHash reference), the allocator backends, number parsing and integer/`wide_int`/`fixed_point` arithmetic (against the compiler's overflow builtins and `__int128`), strings and string views, the sets, heap, LRU cache, slot map, sparse sets, Bloom filter and string interner, the intrusive red-black tree, splay tree and hash table (checking their structure from the hooks), the owning linked lists, `token_bucket`/`timer_queue` on simulated time, and the I/O reactor on `manual_platform` (watches, timers and completions driven by callbacks that cancel, rearm and destroy objects). `JPLCZ_RELOCO_BUILD_FUZZERS` builds them; without libFuzzer (GCC) they replay inputs only. Each seed corpus runs as a CTest test. `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them, and `scripts/fuzz-coverage.sh` reports what the corpora cover. See `docs/fuzzing.md`.
+- `fuzz/`: libFuzzer harnesses, each checking its subject against a model or a reference implementation:
+  - Compression and encodings: inflate (against zlib), LZ4 (against liblz4), base64, hex and UTF transcoding,
+    `byte_reader`.
+  - Data formats: the CBOR and JSON readers and writers, the `json` value (with and without `RELOCO_ENABLE_FLOAT`),
+    `json_serialize` reads into described structs.
+  - Containers: maps, sets, vectors and deques, inline and outline forms included (against `std::map`, `std::set`,
+    `std::deque`); `secure_vector`, checking that vacated and freed memory is wiped; strings and string views; the
+    owning linked lists; heap, LRU cache, slot map, sparse sets, Bloom filter, string interner; the intrusive
+    red-black tree, splay tree and hash table, checking their structure from the hooks.
+  - Ownership: `shared_ptr`/`weak_ptr` and `rc`/`weak_rc` against a reference-count model; `unique_ptr`,
+    `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function` and `cow`.
+  - Allocators: TLSF, pool, bucket, arena, stack, `malloc_allocator`, the process heap and `deferred_allocator`.
+  - Numbers and hashes: parsing, checked and wrapping integer arithmetic, `wide_int` and `fixed_point` (against the
+    compiler's overflow builtins and `__int128`); the checksums and hashes (against zlib, libxxhash and the SipHash
+    reference).
+  - Time and I/O: `token_bucket` and `timer_queue` on simulated time; the I/O reactor on `manual_platform`.
+
+  Allocation failures are injected wherever an operation allocates. `JPLCZ_RELOCO_BUILD_FUZZERS` builds the
+  harnesses; without libFuzzer (GCC) they only replay inputs. Each seed corpus runs as a CTest test.
+  `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them; `scripts/fuzz-coverage.sh` reports corpus coverage.
+  See `docs/fuzzing.md`.
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
 
 ### Changed
@@ -23,6 +43,7 @@
 - `string`, `sso_string`, `inline_string`: `try_center` leaves the string unchanged when it fails, as the other padding functions do; `try_replace_range` with a longer replacement no longer needs room for the old and new text at once (except when the replacement points into the string itself); `string::try_assign` of an empty view keeps the buffer terminated; `try_insert` grows only when the string is full, instead of doubling the capacity on every call.
 - `io::basic_reactor::poll` runs each object at most once per pass, as documented: cancelling or destroying an object from a callback no longer moves readiness noticed during the pass (a level-triggered watch reported again, a completion posted again) into the pass still running.
 - `token_bucket::time_until` is exact for waits longer than 2^64 nanoseconds (it wrapped around to a short wait), returns `duration::max()` for a wait longer than a `duration` holds, and no longer rounds the periods needed down to zero when the refill per period is near 2^64. `refill` no longer fills the bucket early when the room and the refill per period add up to more than 2^64.
+- `malloc_allocator`: a failed `expand_in_place` (also `realloc`'s in-place attempt) no longer corrupts the heap. It left the block grown over a free neighbor, so a later allocation could overlap the live block. A failed expand now changes nothing.
 
 - `expected`'s converting constructor no longer takes the `expected` itself, nor, for an `expected<bool, E>`, any `expected`, as `std::expected` rules out. gcc 11 and 12 picked it to copy a `const result<bool>` returned from a loop or an `if` initializer, building the bool from `explicit operator bool`: false came back true, and an error false. `task<bool>` likewise no longer takes a `result` in `co_return`.
 - gcc 11 and 12 build again: `type_id`'s `==` on two named types compares the names first, so it stays a constant expression for their qualified forms (gcc 11 would not compare two tags' addresses there); no redundant `std::move` in `btree` and `owning_list` `try_clone`; no sign conversion in `try_utf16_length`; tests no longer shadow their fixture's members.

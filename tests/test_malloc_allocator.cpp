@@ -155,6 +155,32 @@ TEST_F(MallocAllocatorTest, ReallocGrowsByMovingWhenNoRoom) {
   heap.free(b->ptr);
 }
 
+TEST_F(MallocAllocatorTest, FailedExpandInPlaceLeavesTheBlockAsItWas) {
+  // a, a free gap, then c in use: growing a past the gap must fail and change nothing. It used to keep the gap
+  // (without its footer), so freeing c coalesced backward into the gap and the next allocation landed inside a.
+  auto a = heap.malloc(32);
+  auto b = heap.malloc(32);
+  auto c = heap.malloc(32);
+  ASSERT_TRUE(a.has_value() && b.has_value() && c.has_value());
+  heap.free(b->ptr);
+
+  EXPECT_FALSE(ref.expand_in_place(a->ptr, a->size, a->size + 1000).has_value());
+  auto same = ref.expand_in_place(a->ptr, a->size, a->size);
+  ASSERT_TRUE(same.has_value());
+  EXPECT_EQ(*same, a->size);
+
+  heap.free(c->ptr);
+  auto d = heap.malloc(64);
+  ASSERT_TRUE(d.has_value());
+  std::memset(a->ptr, 0xA5, a->size);
+  std::memset(d->ptr, 0x5A, d->size);
+  // Growing a in place now must not reach d.
+  EXPECT_FALSE(ref.expand_in_place(a->ptr, a->size, a->size + 64).has_value());
+  heap.free(a->ptr);
+  EXPECT_EQ(static_cast<unsigned char *>(d->ptr)[0], 0x5A);
+  heap.free(d->ptr);
+}
+
 TEST_F(MallocAllocatorTest, ReallocShrinks) {
   auto a = heap.malloc(128);
   ASSERT_TRUE(a.has_value());

@@ -6,7 +6,7 @@
 //
 // Input: [container] then operations of two bytes each: [opcode] [key]. Opcode bit 7 makes the operation's first
 // allocation fail. Containers: map (red-black), tree_map, btree_map with B = 2 and the default B, flat_map,
-// sso_flat_map (4 entries inline), flat_hash_map. Checked after every operation: the same entries as the model (in key order for the ordered maps),
+// sso_flat_map (4 entries inline), flat_hash_map, inline_flat_map (16 entries, capacity_exceeded beyond). Checked after every operation: the same entries as the model (in key order for the ordered maps),
 // a failed operation changes nothing, and at the end no element is alive and nothing is allocated.
 
 #include "fuzz_alloc.hpp"
@@ -14,6 +14,7 @@
 #include <reloco/btree_map.hpp>
 #include <reloco/flat_hash_map.hpp>
 #include <reloco/flat_map.hpp>
+#include <reloco/inline_flat_map.hpp>
 #include <reloco/map.hpp>
 #include <reloco/sso_flat_map.hpp>
 #include <reloco/tree_map.hpp>
@@ -74,12 +75,35 @@ template <bool Ordered, typename M> void check_equal(const M &m, const model &re
   }
 }
 
+/** @brief The fixed capacity of an inline map; 0 for the growable ones. */
+template <typename M> struct inline_capacity : std::integral_constant<std::size_t, 0> {};
+template <typename K, typename V, std::size_t N, typename C>
+struct inline_capacity<reloco::inline_flat_map<K, V, N, C>> : std::integral_constant<std::size_t, N> {};
+
+template <typename M, bool Ordered> void run_on(M &m, input &in);
+
 template <typename M, bool Ordered> void run(input &in) {
-  auto made = M::try_allocate(alloc.ref());
-  if (!made) {
-    return;
+  if constexpr (inline_capacity<M>::value != 0) {
+    M m; // no allocator: the capacity is part of the type
+    run_on<M, Ordered>(m, in);
+  } else {
+    auto made = M::try_allocate(alloc.ref());
+    if (made) {
+      run_on<M, Ordered>(*made, in);
+    }
   }
-  M &m = *made;
+}
+
+/** @brief An insert's failure other than already_exists: memory, or a full inline map. */
+template <typename M> bool insert_error(error e, std::size_t size) {
+  if constexpr (inline_capacity<M>::value != 0) {
+    return e == error::capacity_exceeded && size == inline_capacity<M>::value;
+  } else {
+    return e == error::allocation_failed;
+  }
+}
+
+template <typename M, bool Ordered> void run_on(M &m, input &in) {
   model ref;
   std::uint32_t counter = 0;
 
@@ -98,7 +122,7 @@ template <typename M, bool Ordered> void run(input &in) {
       } else if (r.error() == error::already_exists) {
         RELOCO_FUZZ_CHECK(ref.count(key) == 1);
       } else {
-        RELOCO_FUZZ_CHECK(r.error() == error::allocation_failed);
+        RELOCO_FUZZ_CHECK(insert_error<M>(r.error(), ref.size()));
       }
       break;
     }
@@ -195,7 +219,7 @@ template <typename M, bool Ordered> void run_and_check(input &in) {
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
   input in(data, size);
-  switch (in.take_byte() % 7U) {
+  switch (in.take_byte() % 8U) {
   case 0:
     run_and_check<reloco::map<key_type, tracked>, true>(in);
     break;
@@ -214,8 +238,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   case 5:
     run_and_check<reloco::sso_flat_map<key_type, tracked, 4>, true>(in);
     break;
-  default:
+  case 6:
     run_and_check<reloco::flat_hash_map<key_type, tracked>, false>(in);
+    break;
+  default:
+    run_and_check<reloco::inline_flat_map<key_type, tracked, 16>, true>(in);
     break;
   }
   return 0;

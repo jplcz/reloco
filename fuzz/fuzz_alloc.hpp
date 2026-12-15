@@ -23,7 +23,21 @@ struct allocator_state {
   long outstanding = 0;
   bool fail_next = false;
   long budget = -1; ///< Allocations left before every later one fails; -1 means no limit.
+  bool expect_wiped = false; ///< Every block freed must be all zero bytes (for secure containers).
 };
+
+/** @brief Whether the @p bytes bytes at @p p are all zero. */
+inline bool all_zero(const void *p, std::size_t bytes) noexcept {
+  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+  const auto *b = static_cast<const unsigned char *>(p);
+  for (std::size_t i = 0; i < bytes; ++i) {
+    if (b[i] != 0) {
+      return false;
+    }
+  }
+  RELOCO_END_UNSAFE_BUFFER_USAGE
+  return true;
+}
 
 inline allocator_state alloc_state;
 
@@ -66,7 +80,10 @@ template <> struct reloco::allocator_traits<reloco_fuzz::failing_allocator_tag> 
     ++reloco_fuzz::alloc_state.outstanding;
     return reloco::mem_block{p, bytes};
   }
-  static void deallocate(void *p, std::size_t) noexcept {
+  static void deallocate(void *p, std::size_t bytes) noexcept {
+    if (reloco_fuzz::alloc_state.expect_wiped) {
+      RELOCO_FUZZ_CHECK(reloco_fuzz::all_zero(p, bytes)); // a secret left in freed memory
+    }
     --reloco_fuzz::alloc_state.outstanding;
     std::free(p);
   }

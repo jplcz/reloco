@@ -7,7 +7,9 @@
 //
 // Input: [backend] then operations of four bytes each: [opcode] [size low] [size high] [argument]. Opcode bit 7
 // makes the upstream allocator's next allocation fail. Backends: tlsf_allocator over a fixed pool, tlsf_allocator
-// growing from an upstream, pool_allocator, bucket_allocator, arena_allocator, stack_allocator.
+// growing from an upstream, pool_allocator, bucket_allocator, arena_allocator, stack_allocator, malloc_allocator
+// (4 KiB arenas from an upstream), the process heap (heap_allocator), and deferred_allocator (refusing everything
+// before it is bound, then forwarding to an upstream).
 //
 // Every live block is filled with its own byte pattern. Checked: a block is at least the size asked for and
 // aligned as asked; live blocks never overlap; their contents survive every other operation; reallocate keeps the
@@ -19,6 +21,9 @@
 
 #include <reloco/arena_allocator.hpp>
 #include <reloco/bucket_allocator.hpp>
+#include <reloco/deferred_allocator.hpp>
+#include <reloco/heap_allocator.hpp>
+#include <reloco/malloc_allocator.hpp>
 #include <reloco/pool_allocator.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/tlsf_allocator.hpp>
@@ -197,7 +202,7 @@ alignas(256) std::byte stack_memory[pool_bytes];
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
   input in(data, size);
   alloc_state = {};
-  const std::uint8_t backend = in.take_byte() % 6U;
+  const std::uint8_t backend = in.take_byte() % 9U;
   {
     switch (backend) {
     case 0: {
@@ -226,9 +231,28 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
       run(arena.ref(), in, false);
       break;
     }
-    default: {
+    case 5: {
       reloco::stack_allocator stack{reloco::stack_allocator_context(stack_memory, pool_bytes)};
       run(stack.ref(), in, false);
+      break;
+    }
+    case 6: {
+      reloco::malloc_allocator<> heap{upstream.ref(), 4096};
+      run(heap.ref(), in, false);
+      break;
+    }
+    case 7:
+      run(reloco::allocator<reloco::heap_allocator_tag>::ref(), in, false);
+      break;
+    default: {
+      reloco::deferred_allocator deferred;
+      RELOCO_FUZZ_CHECK(!deferred.is_bound());
+      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+      RELOCO_FUZZ_CHECK(!deferred.ref().allocate(16, 8).has_value()); // nothing to forward to yet
+      RELOCO_END_UNSAFE_BUFFER_USAGE
+      RELOCO_FUZZ_CHECK_OK(deferred.try_bind(upstream.ref()));
+      RELOCO_FUZZ_CHECK(deferred.is_bound() && !deferred.try_bind(upstream.ref()).has_value()); // bound once
+      run(deferred.ref(), in, false);
       break;
     }
     }

@@ -320,14 +320,24 @@ public:
                                       user_ptr);
     };
 
-    while (capacity_of() < new_size) {
-      auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
+    // First see whether the free neighbors give enough room, changing
+    // nothing: a block grown over a neighbor and then left as it was
+    // would keep the neighbor's footer inside it, and freeing the block
+    // after it would coalesce backward into memory this one still owns.
+    const std::size_t have = capacity_of();
+    std::size_t grown = hdr->size();
+    while (have + (grown - hdr->size()) < new_size) {
+      auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
       if (next->in_use()) {
         lock_.unlock();
         return reloco::unexpected(error::allocation_failed);
       }
-      // Absorb `next` entirely: extend hdr over it and drop it from the
-      // free list -- exactly the forward half of free()'s own coalescing.
+      grown += next->size();
+    }
+    // Absorb those neighbors entirely: extend hdr over them and drop them
+    // from the free list -- exactly the forward half of free()'s own coalescing.
+    while (hdr->size() < grown) {
+      auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
       remove_free(next);
       hdr->set(hdr->size() + next->size(), true);
     }
