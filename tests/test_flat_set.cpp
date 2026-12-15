@@ -179,3 +179,21 @@ TEST(FlatSetTest, ReserveAndShrink) {
   ASSERT_TRUE(set.shrink_to_fit().has_value());
   EXPECT_TRUE(set.contains(1));
 }
+
+TEST(FlatSetTest, BoundsPopAndRetain) {
+  auto set_res = reloco::flat_set<int>::try_create();
+  ASSERT_TRUE(set_res.has_value());
+  auto &set = *set_res;
+  for (int k : {1, 2, 3, 4, 5, 6}) {
+    ASSERT_TRUE(set.try_insert(k));
+  }
+  EXPECT_EQ(*set.lower_bound(3), 3);
+  EXPECT_EQ(*set.upper_bound(3), 4);
+  EXPECT_EQ(set.upper_bound(6), set.end());
+  EXPECT_EQ(set.try_pop_first().value(), 1);
+  EXPECT_EQ(set.try_pop_last().value(), 6);
+  set.retain([](const int &k) noexcept { return k % 2 == 0; });
+  ASSERT_EQ(set.size(), 2U);
+  EXPECT_EQ(*set.begin(), 2);
+  EXPECT_EQ(*std::next(set.begin()), 4);
+}

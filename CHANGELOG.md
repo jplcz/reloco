@@ -2,7 +2,22 @@
 
 ## Unreleased
 
+### Added
+
+- `fuzz/`: libFuzzer harnesses for inflate (differential against zlib), LZ4 (against liblz4), the CBOR and JSON readers and writers, the `json` value (with allocation failures injected, with and without `RELOCO_ENABLE_FLOAT`), base64/hex/UTF transcoding, `byte_reader`, and the map and vector/deque containers (against `std::map`/`std::deque`). `JPLCZ_RELOCO_BUILD_FUZZERS` builds them; without libFuzzer (GCC) they replay inputs only. Each seed corpus runs as a CTest test. `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them. See `docs/fuzzing.md`.
+- `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
+
+### Changed
+
+- `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
+- `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
+
 ### Fixed
+
+- `json_reader` and `cbor_reader`: an error is final, as documented. A failure after the reader had moved on (a key read, its colon missing) let the next `next()` resume mid-document.
+- Containers no longer require the allocator's optional `reallocate`: `vector` and `vec_deque` of trivially relocatable elements, `string`, `sso_string` and `ring_buffer` could not grow (or shrink) past their first capacity on an allocator without it (`error::unsupported_operation`), and neither could `json::to_cbor`/`dump` with such an allocator. `bucket_allocator` likewise copies a large block when its upstream cannot reallocate it.
+- `sso_vector` (and `sso_flat_map`, `sso_flat_set`, built on it): moving elements from the inline buffer to the heap, or back in `shrink_to_fit`, destroyed them a second time when they were not trivially relocatable.
+- `vec_deque::clear()` (and its inline and SSO forms) did not compile for elements with a non-trivial destructor.
 
 - `expected`'s converting constructor no longer takes the `expected` itself, nor, for an `expected<bool, E>`, any `expected`, as `std::expected` rules out. gcc 11 and 12 picked it to copy a `const result<bool>` returned from a loop or an `if` initializer, building the bool from `explicit operator bool`: false came back true, and an error false. `task<bool>` likewise no longer takes a `result` in `co_return`.
 - gcc 11 and 12 build again: `type_id`'s `==` on two named types compares the names first, so it stays a constant expression for their qualified forms (gcc 11 would not compare two tags' addresses there); no redundant `std::move` in `btree` and `owning_list` `try_clone`; no sign conversion in `try_utf16_length`; tests no longer shadow their fixture's members.

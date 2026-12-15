@@ -256,6 +256,48 @@ public:
     return {};
   }
 
+  /**
+   * @brief The first element whose key is not less than @p key (`std::map::lower_bound`), or `end()`. Binary
+   * search: `O(log n)`.
+   */
+  template <typename Key>
+  [[nodiscard]] const_iterator lower_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
+    return find_pos(key);
+  }
+  template <typename Key> const_iterator lower_bound(const Key &) const && = delete;
+
+  /** @brief The first element whose key is greater than @p key (`std::map::upper_bound`), or `end()`. */
+  template <typename Key>
+  [[nodiscard]] const_iterator upper_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
+    return std::upper_bound(
+        data_.begin(), data_.end(), key,
+        [this](const Key &target, const value_type &elem) noexcept { return comp_(target, KeyOf{}(elem)); });
+  }
+  template <typename Key> const_iterator upper_bound(const Key &) const && = delete;
+
+  /**
+   * @brief Removes and returns the element with the smallest key (Rust `BTreeMap::pop_first`). Fails with
+   * `error::container_empty` if there is none. Shifts every other element down: `O(n)`.
+   */
+  [[nodiscard]] result<value_type> try_pop_first() & noexcept { return try_take_at(0); }
+
+  /**
+   * @brief Removes and returns the element with the greatest key (Rust `BTreeMap::pop_last`). Fails with
+   * `error::container_empty` if there is none. `O(1)`.
+   */
+  [[nodiscard]] result<value_type> try_pop_last() & noexcept {
+    return data_.empty() ? result<value_type>(reloco::unexpected(error::container_empty))
+                         : try_take_at(data_.size() - 1);
+  }
+
+  /**
+   * @brief Keeps only the elements for which @p pred(element) returns `true`, in one pass that preserves their
+   * order (Rust `Vec::retain`). @p pred sees each element as const.
+   */
+  template <typename Pred> void retain(Pred &&pred) & noexcept {
+    data_.retain([&pred](const value_type &elem) noexcept { return pred(elem); });
+  }
+
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return data_.begin(); }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return data_.end(); }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return data_.cbegin(); }
@@ -276,6 +318,18 @@ protected:
   explicit flat_container_base(Storage &&storage) noexcept : data_(std::move(storage)) {}
 
 private:
+  /** @brief Moves out the element at @p index and erases its slot. */
+  [[nodiscard]] result<value_type> try_take_at(size_type index) noexcept {
+    if (index >= data_.size()) {
+      return reloco::unexpected(error::container_empty);
+    }
+    value_type taken(std::move(data_[index]));
+    if (auto res = data_.try_erase_at(index); !res) {
+      return reloco::unexpected(res.error());
+    }
+    return taken;
+  }
+
   template <typename Key> [[nodiscard]] auto find_pos(const Key &key) const noexcept {
     return std::lower_bound(
         data_.begin(), data_.end(), key,

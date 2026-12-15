@@ -1,0 +1,104 @@
+# SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+# Fuzz harnesses for reloco's parsers (see docs/fuzzing.md). Included from the top-level CMakeLists.txt when
+# JPLCZ_RELOCO_BUILD_FUZZERS is ON.
+#
+# JPLCZ_RELOCO_FUZZ_ENGINE picks how each harness is linked:
+#   libfuzzer:  with -fsanitize=fuzzer (Clang only), for real fuzzing; add sanitizers with
+#               JPLCZ_RELOCO_FUZZ_SANITIZERS.
+#   standalone: with standalone_main.cpp, which only replays the inputs it is given. Works with any compiler.
+# Either way, each harness is registered with CTest to replay its seed corpus (fuzz/corpus/<name>), so the seeds
+# and every crash reproducer added there run as regression tests.
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(_reloco_default_fuzz_engine libfuzzer)
+else()
+    set(_reloco_default_fuzz_engine standalone)
+endif()
+set(JPLCZ_RELOCO_FUZZ_ENGINE "${_reloco_default_fuzz_engine}" CACHE STRING
+    "How fuzz harnesses are linked: libfuzzer (Clang) or standalone (replays inputs only)")
+set_property(CACHE JPLCZ_RELOCO_FUZZ_ENGINE PROPERTY STRINGS libfuzzer standalone)
+set(JPLCZ_RELOCO_FUZZ_SANITIZERS "address,undefined" CACHE STRING
+    "Sanitizers for the libfuzzer engine (-fsanitize=fuzzer,<these>); empty for none")
+
+if(JPLCZ_RELOCO_FUZZ_ENGINE STREQUAL "libfuzzer" AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "JPLCZ_RELOCO_FUZZ_ENGINE=libfuzzer needs Clang; use standalone with ${CMAKE_CXX_COMPILER_ID}")
+endif()
+
+# The reference libraries, when installed, turn the inflate and LZ4 harnesses into differential fuzzers.
+find_package(ZLIB QUIET)
+find_path(JPLCZ_RELOCO_FUZZ_LZ4_INCLUDE_DIR NAMES lz4frame.h)
+find_library(JPLCZ_RELOCO_FUZZ_LZ4_LIBRARY NAMES lz4)
+
+if(JPLCZ_RELOCO_FUZZ_ENGINE STREQUAL "standalone")
+    add_library(jplcz_reloco_fuzz_standalone_main OBJECT standalone_main.cpp)
+    set_target_properties(jplcz_reloco_fuzz_standalone_main PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+endif()
+
+set(JPLCZ_RELOCO_FUZZ_TARGETS "")
+
+# add_jplcz_reloco_fuzzer(<name> <source> [DEFINITIONS ...] [CORPUS <dir name>])
+function(add_jplcz_reloco_fuzzer NAME SOURCE)
+    cmake_parse_arguments(ARG "" "CORPUS" "DEFINITIONS" ${ARGN})
+    if(NOT ARG_CORPUS)
+        set(ARG_CORPUS ${NAME})
+    endif()
+    set(target jplcz_reloco_${NAME})
+
+    add_executable(${target} ${SOURCE})
+    target_link_libraries(${target} PRIVATE jplcz_reloco)
+    target_compile_definitions(${target} PRIVATE ${ARG_DEFINITIONS})
+    jplcz_reloco_enable_warnings(${target})
+    set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
+        OUTPUT_NAME ${NAME}
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/fuzz")
+
+    if(JPLCZ_RELOCO_FUZZ_ENGINE STREQUAL "libfuzzer")
+        if(JPLCZ_RELOCO_FUZZ_SANITIZERS)
+            set(flags "-fsanitize=fuzzer,${JPLCZ_RELOCO_FUZZ_SANITIZERS}")
+        else()
+            set(flags "-fsanitize=fuzzer")
+        endif()
+        target_compile_options(${target} PRIVATE ${flags} -fno-omit-frame-pointer -fno-sanitize-recover=all)
+        target_link_options(${target} PRIVATE ${flags})
+        # Replay the corpus and stop: -runs=0 runs every input once and fuzzes nothing.
+        set(replay_args -runs=0)
+    else()
+        target_sources(${target} PRIVATE $<TARGET_OBJECTS:jplcz_reloco_fuzz_standalone_main>)
+        set(replay_args "")
+    endif()
+
+    set(corpus "${CMAKE_CURRENT_SOURCE_DIR}/corpus/${ARG_CORPUS}")
+    add_test(NAME Fuzz.${NAME}.corpus COMMAND ${target} ${replay_args} "${corpus}")
+
+    set(JPLCZ_RELOCO_FUZZ_TARGETS ${JPLCZ_RELOCO_FUZZ_TARGETS} ${target} PARENT_SCOPE)
+endfunction()
+
+add_jplcz_reloco_fuzzer(fuzz_inflate fuzz_inflate.cpp)
+if(ZLIB_FOUND)
+    target_link_libraries(jplcz_reloco_fuzz_inflate PRIVATE ZLIB::ZLIB)
+    target_compile_definitions(jplcz_reloco_fuzz_inflate PRIVATE RELOCO_FUZZ_HAVE_ZLIB=1)
+endif()
+
+add_jplcz_reloco_fuzzer(fuzz_lz4 fuzz_lz4.cpp)
+if(JPLCZ_RELOCO_FUZZ_LZ4_INCLUDE_DIR AND JPLCZ_RELOCO_FUZZ_LZ4_LIBRARY)
+    target_include_directories(jplcz_reloco_fuzz_lz4 SYSTEM PRIVATE ${JPLCZ_RELOCO_FUZZ_LZ4_INCLUDE_DIR})
+    target_link_libraries(jplcz_reloco_fuzz_lz4 PRIVATE ${JPLCZ_RELOCO_FUZZ_LZ4_LIBRARY})
+    target_compile_definitions(jplcz_reloco_fuzz_lz4 PRIVATE RELOCO_FUZZ_HAVE_LZ4=1)
+endif()
+
+add_jplcz_reloco_fuzzer(fuzz_data_stream fuzz_data_stream.cpp)
+add_jplcz_reloco_fuzzer(fuzz_json_value fuzz_json_value.cpp)
+# RELOCO_ENABLE_FLOAT must match in every translation unit, so the float path is its own executable.
+add_jplcz_reloco_fuzzer(fuzz_json_value_float fuzz_json_value.cpp
+    DEFINITIONS RELOCO_ENABLE_FLOAT CORPUS fuzz_json_value)
+add_jplcz_reloco_fuzzer(fuzz_text_codecs fuzz_text_codecs.cpp)
+add_jplcz_reloco_fuzzer(fuzz_byte_cursor fuzz_byte_cursor.cpp)
+add_jplcz_reloco_fuzzer(fuzz_maps fuzz_maps.cpp)
+add_jplcz_reloco_fuzzer(fuzz_sequences fuzz_sequences.cpp)
+
+add_custom_target(jplcz_reloco_fuzzers DEPENDS ${JPLCZ_RELOCO_FUZZ_TARGETS})

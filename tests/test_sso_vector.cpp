@@ -608,3 +608,43 @@ TEST(SsoVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
   EXPECT_TRUE(destroyed[3]);
   RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
+
+namespace {
+
+long sso_live = 0;
+
+/** @brief Not trivially relocatable, and counts its live instances. */
+struct sso_counted {
+  int value;
+  explicit sso_counted(int v) noexcept : value(v) { ++sso_live; }
+  sso_counted(sso_counted &&o) noexcept : value(o.value) { ++sso_live; }
+  sso_counted(const sso_counted &o) noexcept : value(o.value) { ++sso_live; }
+  sso_counted &operator=(sso_counted &&) noexcept = default;
+  sso_counted &operator=(const sso_counted &) noexcept = default;
+  ~sso_counted() { --sso_live; }
+};
+
+} // namespace
+
+TEST(SsoVectorTest, SpillAndShrinkDestroyEachElementOnce) {
+  // Moving inline elements to the heap, and back with shrink_to_fit, relocates them: they were destroyed a second
+  // time afterwards (found by fuzzing sso_flat_map).
+  sso_live = 0;
+  {
+    auto v = sso_vector<sso_counted, 2>::try_create();
+    ASSERT_TRUE(v);
+    for (int i = 0; i < 5; ++i) {
+      ASSERT_TRUE(v->try_push_back(sso_counted(i)));
+      EXPECT_EQ(sso_live, i + 1);
+    }
+    while (v->size() > 2) {
+      ASSERT_TRUE(v->try_pop_back());
+    }
+    EXPECT_EQ(sso_live, 2);
+    ASSERT_TRUE(v->shrink_to_fit());
+    EXPECT_EQ(sso_live, 2);
+    EXPECT_EQ((*v)[0].value, 0);
+    EXPECT_EQ((*v)[1].value, 1);
+  }
+  EXPECT_EQ(sso_live, 0);
+}

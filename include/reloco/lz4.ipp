@@ -32,6 +32,7 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
   std::size_t ip = 0;
   std::size_t op = start;
   const std::size_t n = in.size();
+  bool matched = false;
   for (;;) {
     if (ip == n) {
       return reloco::unexpected(error::bad_message); // empty, or ended after a match instead of with literals
@@ -60,7 +61,12 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
       out[op++] = in[ip++];
     }
     if (ip == n) {
-      return op; // the last sequence has literals only
+      // The last sequence has literals only, and after a match at least lz4_last_literals of them: the format's
+      // end-of-block rule, which the reference decoder enforces too.
+      if (matched && literals < lz4_last_literals) {
+        return reloco::unexpected(error::bad_message);
+      }
+      return op;
     }
     if (n - ip < 2) {
       return reloco::unexpected(error::bad_message);
@@ -89,6 +95,7 @@ inline result<std::size_t> lz4_decode(span<const std::byte> in, span<std::byte> 
     for (std::size_t i = 0; i < length; ++i, ++op) {
       out[op] = out[op - offset];
     }
+    matched = true;
   }
 }
 

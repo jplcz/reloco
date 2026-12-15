@@ -36,6 +36,7 @@
 #include "value_ptr.hpp"
 #include "value_ref.hpp"
 #include <cstddef>
+#include <cstring>
 #include <type_traits>
 #include <utility>
 
@@ -466,6 +467,32 @@ template <typename Tag> class allocator<Tag, true> {
 public:
   [[nodiscard]] static constexpr allocator_ref ref() noexcept { return allocator_ref(Tag{}); }
 };
+
+namespace detail {
+
+/**
+ * @brief Resizes a block whose contents may be moved as plain bytes (characters, trivially relocatable
+ * elements): `reallocate` when @p alloc has it, else a new block, the first `min(old_size, new_size)` bytes copied
+ * over, and the old block released. `reallocate` is optional for an allocator (see `allocator_traits`), so
+ * containers that grow by resizing their buffer go through this. On failure the old block is untouched.
+ */
+[[nodiscard]] inline result<mem_block> reallocate_bytes(allocator_ref alloc, void *ptr, std::size_t old_size,
+                                                        std::size_t new_size, std::size_t alignment) noexcept {
+  if (alloc.can_reallocate()) {
+    return alloc.reallocate(ptr, old_size, new_size, alignment);
+  }
+  auto block = alloc.allocate(new_size, alignment);
+  if (!block) {
+    return block;
+  }
+  const std::size_t keep = old_size < new_size ? old_size : new_size;
+  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy between two blocks of at least `keep` bytes.
+  std::memcpy(block->ptr, ptr, keep);
+  alloc.deallocate(ptr, old_size);
+  return block;
+}
+
+} // namespace detail
 
 } // namespace reloco
 

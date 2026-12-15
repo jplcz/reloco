@@ -35,6 +35,9 @@ public headers with it (needs libclang-N-dev / llvm-N-dev matching clang-tidy-N)
     OFF)
 option(JPLCZ_RELOCO_BUILD_BENCHMARKS
        "Build the kernel framework benchmarks (benchmarks/kernel, C++20)" OFF)
+option(JPLCZ_RELOCO_BUILD_FUZZERS
+    "Build the fuzz harnesses (fuzz/, see docs/fuzzing.md): libFuzzer targets with Clang, corpus replay \
+executables otherwise; each replays its seed corpus as a CTest test" OFF)
 option(JPLCZ_RELOCO_BUILD_DEMOS
     "Build demos/ (small standalone example programs)" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
 option(JPLCZ_RELOCO_INSTALL
@@ -553,6 +556,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_alignment.cpp
         tests/test_flat_set.cpp
         tests/test_flat_map.cpp
+        tests/test_no_reallocate.cpp
         tests/test_inline_flat_set.cpp
         tests/test_inline_flat_map.cpp
         tests/test_sso_flat_set.cpp
@@ -1008,6 +1012,11 @@ if(JPLCZ_RELOCO_BUILD_DEMOS)
     endif()
 
     add_subdirectory(demos)
+endif()
+
+if(JPLCZ_RELOCO_BUILD_FUZZERS)
+    enable_testing()
+    add_subdirectory(fuzz)
 endif()
 
 if(JPLCZ_RELOCO_INSTALL)

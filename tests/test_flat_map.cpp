@@ -209,3 +209,40 @@ TEST(FlatMapTest, IsTriviallyRelocatableRegardlessOfMappedType) {
   EXPECT_TRUE((reloco::is_trivially_relocatable_v<reloco::flat_map<int, int>>));
   EXPECT_TRUE((reloco::is_trivially_relocatable_v<reloco::flat_map<int, std::string>>));
 }
+
+TEST(FlatMapTest, BoundsPopAndRetain) {
+  auto map_res = reloco::flat_map<int, std::string>::try_create();
+  ASSERT_TRUE(map_res.has_value());
+  auto &map = *map_res;
+  for (int k : {10, 20, 30, 40}) {
+    ASSERT_TRUE(map.try_insert(k, std::to_string(k)));
+  }
+
+  EXPECT_EQ(map.lower_bound(20)->first, 20);
+  EXPECT_EQ(map.lower_bound(21)->first, 30);
+  EXPECT_EQ(map.upper_bound(20)->first, 30);
+  EXPECT_EQ(map.lower_bound(5)->first, 10);
+  EXPECT_EQ(map.lower_bound(41), map.end());
+  EXPECT_EQ(map.upper_bound(40), map.end());
+
+  auto first = map.try_pop_first();
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first->first, 10);
+  EXPECT_EQ(first->second, "10");
+  auto last = map.try_pop_last();
+  ASSERT_TRUE(last);
+  EXPECT_EQ(last->first, 40);
+  EXPECT_EQ(map.size(), 2U);
+
+  // retain sees the key as const and may change the mapped value it keeps.
+  map.retain([](const int &key, std::string &value) noexcept {
+    value += "!";
+    return key != 20;
+  });
+  ASSERT_EQ(map.size(), 1U);
+  EXPECT_EQ(map.try_at(30).value().get(), "30!");
+
+  ASSERT_TRUE(map.try_pop_first());
+  EXPECT_EQ(map.try_pop_first().error(), reloco::error::container_empty);
+  EXPECT_EQ(map.try_pop_last().error(), reloco::error::container_empty);
+}

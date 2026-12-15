@@ -263,6 +263,8 @@ public:
   [[nodiscard]] static RELOCO_API result<std::size_t> decode_string(const data_event &e, span<std::byte> out) noexcept;
 
 private:
+  /** @brief `next` without the sticky error. */
+  RELOCO_API result<data_event> read() noexcept;
   RELOCO_API data_event close() noexcept;
   RELOCO_API void count_item() noexcept;
 
@@ -271,6 +273,9 @@ private:
   std::size_t depth_ = 0;
   bool done_ = false;
   bool tagged_ = false;
+  /** @brief Set by the first error, which every later `next` returns. */
+  bool failed_ = false;
+  error error_ = error::bad_message;
   detail::data_bit_stack objects_;
   detail::data_bit_stack indefinite_;
   /** @brief Per level: items left (definite) or items read (indefinite, for the key/value parity). */

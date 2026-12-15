@@ -86,13 +86,9 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
       if (!res)
         return reloco::unexpected(res.error());
       if (size_ > 0) {
+        // Relocates: each element is moved and its source destroyed (relocate_one), so nothing is left in the
+        // inline storage to destroy, and it needs no freeing.
         operations->move_range(type, res->ptr, data_, size_);
-      }
-      // We don't have to "free" inline storage, just destroy the contents
-      if (!type.is_trivially_relocatable()) {
-        // If type is trivially relocatable, then move_range has already killed source objects
-        // so we can't destroy them
-        destroy_elements_base(operations, type);
       }
       data_ = res->ptr;
       cap_ = res->size / elem_size;
@@ -109,7 +105,8 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
     }
   }
 
-  if (type.is_trivially_relocatable()) {
+  // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
+  if (type.is_trivially_relocatable() && (!data_ || alloc.can_reallocate())) {
     auto res = data_ ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
                      : alloc.allocate(required_bytes, type.element_alignment);
     if (!res)
@@ -186,13 +183,8 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
       if (size_ > 0 && !can_relocate(operations, type))
         return reloco::unexpected(error::unsupported_operation);
       if (size_ > 0) {
+        // Relocates: the heap elements are destroyed as they move, so only the block is left to free.
         operations->move_range(type, inline_storage, data_, size_);
-      }
-      // Destroy heap elements
-      if (!type.is_trivially_relocatable()) {
-        // Only if they're not trivially relocatable. Trivial relocation prohibits source destruction
-        // from being ran
-        destroy_elements_base(operations, type);
       }
       if (data_) {
         alloc.deallocate(data_, cap_ * elem_size);
@@ -216,7 +208,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
 
   const std::size_t target_bytes = size_ * elem_size;
 
-  if (type.is_trivially_relocatable()) {
+  if (type.is_trivially_relocatable() && alloc.can_reallocate()) {
     auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);
     if (!res)
       return reloco::unexpected(res.error());
@@ -653,9 +645,10 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
   if (len_ > 0 && !can_relocate(ops, type))
     return reloco::unexpected(error::unsupported_operation);
 
-  auto res = data_ && type.is_trivially_relocatable()
-                 ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
-                 : alloc.allocate(required_bytes, type.element_alignment);
+  // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
+  const bool in_place_bytes = data_ && type.is_trivially_relocatable() && alloc.can_reallocate();
+  auto res = in_place_bytes ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
+                            : alloc.allocate(required_bytes, type.element_alignment);
 
   if (!res)
     return reloco::unexpected(res.error());
@@ -663,7 +656,7 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
   const auto new_data = static_cast<char *>(res->ptr);
   const std::size_t newly_allocated_cap = res->size / elem_size;
 
-  if (data_ && type.is_trivially_relocatable()) {
+  if (in_place_bytes) {
     // `reallocate` perfectly preserved the bytes, including the logical wrap-around.
     // We fix the wrap exactly the same way as `expand_in_place`.
     if (len_ > 0 && head_ + len_ > cap_) {

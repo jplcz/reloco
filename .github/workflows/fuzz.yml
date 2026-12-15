@@ -1,0 +1,97 @@
+# SPDX-FileCopyrightText: 2026 Jarosław Pelczar <jarek@jpelczar.com>
+#
+# SPDX-License-Identifier: BSD-2-Clause
+
+name: Fuzz
+
+on:
+  push:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
+  schedule:
+    - cron: "17 3 * * 1" # weekly, longer runs
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds per harness
+        default: "300"
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect fuzz-relevant changes
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.filter.outputs.build }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Classify changed files
+        id: filter
+        uses: dorny/paths-filter@v4
+        with:
+          filters: |
+            build:
+              - ".github/workflows/fuzz.yml"
+              - "CMakeLists.txt"
+              - "include/**"
+              - "fuzz/**"
+              - "scripts/run-fuzzers.sh"
+
+  fuzz:
+    needs: changes
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' ||
+       needs.changes.outputs.build == 'true') &&
+      (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    name: libFuzzer (ASan, UBSan)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools and reference libraries
+        run: sudo apt-get update && sudo apt-get install -y clang ninja-build zlib1g-dev liblz4-dev
+
+      - name: Fuzz
+        env:
+          CXX: clang++
+          JPLCZ_RELOCO_FUZZ_JOBS: "4"
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            seconds=1200
+          elif [ -n "${{ github.event.inputs.seconds }}" ]; then
+            seconds="${{ github.event.inputs.seconds }}"
+          else
+            seconds=120
+          fi
+          ./scripts/run-fuzzers.sh build-fuzz "${seconds}"
+
+      - name: Replay the corpus as tests
+        if: always()
+        run: ctest --test-dir build-fuzz --output-on-failure
+
+      - name: Upload crash files
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: fuzz-crashes
+          path: |
+            build-fuzz/fuzz-work/*/crash-*
+            build-fuzz/fuzz-work/*/leak-*
+            build-fuzz/fuzz-work/*/timeout-*
+            build-fuzz/fuzz-work/*/oom-*
+            build-fuzz/fuzz-work/*/log.txt
+          if-no-files-found: ignore

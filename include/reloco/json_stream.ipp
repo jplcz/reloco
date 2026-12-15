@@ -579,6 +579,20 @@ RELOCO_API data_event json_reader::close() noexcept {
 }
 
 RELOCO_API result<data_event> json_reader::next() noexcept {
+  if (failed_) {
+    return reloco::unexpected(error_);
+  }
+  auto e = read();
+  if (!e) {
+    // Final: some failures come after the reader has moved past input (a key read, its colon missing), so reading
+    // on would resume mid-document.
+    failed_ = true;
+    error_ = e.error();
+  }
+  return e;
+}
+
+RELOCO_API result<data_event> json_reader::read() noexcept {
   for (;;) {
     skip_whitespace();
     const bool more = pos_ < text_.size();
@@ -753,8 +767,10 @@ RELOCO_API result<data_event> json_reader::scan_number() noexcept {
   data_event e;
   const std::uint64_t int_min_magnitude = std::uint64_t{1} << 63U;
   if (s.integral && !s.overflow && (!s.negative || s.magnitude <= int_min_magnitude)) {
-    e.kind = s.negative ? data_kind::integer : data_kind::unsigned_integer;
-    e.value = s.negative ? 0 - s.magnitude : s.magnitude;
+    // `integer` is for negative values only: -0 is the unsigned 0, as the writer (and CBOR) would give it back.
+    const bool negative = s.negative && s.magnitude != 0;
+    e.kind = negative ? data_kind::integer : data_kind::unsigned_integer;
+    e.value = negative ? 0 - s.magnitude : s.magnitude;
   } else {
     e.kind = data_kind::number_text;
     e.raw = text_.substr(pos_, s.end - pos_).as_bytes();

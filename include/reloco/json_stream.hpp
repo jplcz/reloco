@@ -268,6 +268,8 @@ public:
 private:
   enum class state : std::uint8_t { value, value_or_end, key, key_or_end, after_value, done };
 
+  /** @brief `next` without the sticky error. */
+  RELOCO_API result<data_event> read() noexcept;
   RELOCO_API result<data_event> scan_value() noexcept;
   RELOCO_API result<data_event> scan_string() noexcept;
   RELOCO_API result<data_event> scan_number() noexcept;
@@ -279,6 +281,9 @@ private:
   std::size_t depth_ = 0;
   detail::data_bit_stack objects_;
   state state_ = state::value;
+  /** @brief Set by the first error, which every later `next` returns. */
+  bool failed_ = false;
+  error error_ = error::bad_message;
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

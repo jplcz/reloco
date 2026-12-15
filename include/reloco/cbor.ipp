@@ -220,6 +220,19 @@ RELOCO_API void cbor_reader::count_item() noexcept {
 }
 
 RELOCO_API result<data_event> cbor_reader::next() noexcept {
+  if (failed_) {
+    return reloco::unexpected(error_);
+  }
+  auto e = read();
+  if (!e) {
+    // Final, whatever the failing path had already consumed.
+    failed_ = true;
+    error_ = e.error();
+  }
+  return e;
+}
+
+RELOCO_API result<data_event> cbor_reader::read() noexcept {
   data_event e;
   if (done_) {
     return e;

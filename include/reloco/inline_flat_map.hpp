@@ -246,6 +246,18 @@ public:
     return found;
   }
 
+  /**
+   * @brief Rust `BTreeMap::retain` equivalent: keeps only the entries for which @p pred(key, mapped) returns `true`.
+   * @p pred may change the mapped value (that cannot break the key order) but sees the key as const.
+   */
+  template <typename Pred> void retain(Pred &&pred) & noexcept {
+    base::retain([&pred](const value_type &entry) noexcept {
+      // elements are stored const to protect the key; the mapped value is mutable by the API contract.
+      // NOLINTNEXTLINE(reloco-banned-construct)
+      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+    });
+  }
+
 private:
   explicit inline_flat_map(base &&b) noexcept : base(std::move(b)) {}
 };

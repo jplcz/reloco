@@ -1671,7 +1671,8 @@ public:
 
   void clear() noexcept {
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      this->destroy_elements_base(detail::get_operations_for<T>(), detail::metadata_for<T>());
+      // The ring may wrap: destroy_elements handles both halves.
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
     }
     this->len_ = 0;
     this->head_ = 0;

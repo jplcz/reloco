@@ -211,11 +211,11 @@ public:
   [[nodiscard]] result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
                                                        std::size_t alignment) noexcept {
     if (find_bucket(old_size) == bucket_count) {
-      // Ditto for reallocate(): the old block belongs to upstream_, not
-      // to any bucket, so upstream_ is the only thing that can resize it.
-      if (!upstream_.can_reallocate())
-        return reloco::unexpected(error::allocation_failed);
-      return upstream_.reallocate(ptr, old_size, new_size, alignment);
+      // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
+      // generic copy below still works (deallocate_block releases the old block to upstream_), since
+      // reallocate is optional for an allocator.
+      if (upstream_.can_reallocate())
+        return upstream_.reallocate(ptr, old_size, new_size, alignment);
     }
 
     // Generic allocate/copy/deallocate scheme: route the new size through

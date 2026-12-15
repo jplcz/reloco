@@ -11,7 +11,8 @@
  *
  * Blocks:
  * - `lz4_decompress_block(in, out)`: decodes one block; returns the bytes written. Strict bounds checking, so
- *   untrusted input is safe.
+ *   untrusted input is safe. As in the reference decoder, a match offset of 0 and a block whose last match is
+ *   followed by fewer than 5 literals are `error::bad_message`.
  * - `lz4_compress_block(in, out, state)`: greedy compression, equivalent to `LZ4_compress_default` (output differs
  *   byte for byte, but any LZ4 decoder reads it). `state` is a 16 KiB hash table the caller provides, so nothing
  *   large lands on the stack. Size `out` with `lz4_compress_bound(in.size())` to never fail.

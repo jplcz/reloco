@@ -359,6 +359,15 @@ TEST_F(Lz4Test, MalformedBlocks) {
             error::bad_message);
   std::vector<std::byte> small(10);
   EXPECT_EQ(reloco::lz4_decompress_block(bytes_of(lz4_block), writable(small)).error(), error::capacity_exceeded);
+
+  // The last match must be followed by at least five literals, as the reference decoder requires (found by
+  // fuzzing against liblz4); a block of literals only may be shorter.
+  const std::vector<std::uint8_t> short_tail = {0x14, 'a', 0x01, 0x00, 0x40, 'b', 'c', 'd', 'e'};
+  EXPECT_EQ(reloco::lz4_decompress_block(bytes_of(short_tail), writable(out)).error(), error::bad_message);
+  const std::vector<std::uint8_t> five_tail = {0x14, 'a', 0x01, 0x00, 0x50, 'b', 'c', 'd', 'e', 'f'};
+  EXPECT_EQ(reloco::lz4_decompress_block(bytes_of(five_tail), writable(out)).value(), 14U);
+  const std::vector<std::uint8_t> literals_only = {0x20, 'h', 'i'};
+  EXPECT_EQ(reloco::lz4_decompress_block(bytes_of(literals_only), writable(out)).value(), 2U);
 }
 
 TEST_F(Lz4Test, CompressRoundTrips) {

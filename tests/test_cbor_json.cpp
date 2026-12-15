@@ -421,6 +421,35 @@ TEST_F(JsonStreamTest, IsStrict) {
   EXPECT_EQ(e.error(), error::capacity_exceeded);
 }
 
+TEST_F(JsonStreamTest, NegativeZeroIsUnsigned) {
+  // `integer` events are negative; -0 reads as unsigned 0, as writing it back gives (found by fuzzing).
+  reloco::json_reader r("-0");
+  const auto e = r.next();
+  ASSERT_TRUE(e);
+  EXPECT_EQ(e->kind, data_kind::unsigned_integer);
+  EXPECT_EQ(e->value, 0U);
+  reloco::json_reader negative("-1");
+  EXPECT_EQ(negative.next().value().kind, data_kind::integer);
+}
+
+TEST_F(JsonStreamTest, ErrorIsFinal) {
+  // The key is read before its missing colon is found; reading on must not resume after it (found by fuzzing).
+  const std::string text = R"({"a""b":1})";
+  reloco::json_reader r(reloco::string_view(text.data(), text.size()));
+  EXPECT_EQ(r.next().value().kind, data_kind::begin_object);
+  EXPECT_EQ(r.next().error(), error::bad_message);
+  EXPECT_EQ(r.next().error(), error::bad_message);
+  EXPECT_FALSE(r.skip());
+}
+
+TEST_F(CborTest, ErrorIsFinal) {
+  const auto bytes = unhex("82ff01"); // a break inside a definite array
+  reloco::cbor_reader r(view(bytes));
+  EXPECT_EQ(r.next().value().kind, data_kind::begin_array);
+  EXPECT_EQ(r.next().error(), error::bad_message);
+  EXPECT_EQ(r.next().error(), error::bad_message);
+}
+
 TEST_F(JsonStreamTest, WritesCompactAndIndented) {
   auto doc = [](reloco::json_writer &w) {
     w.begin_object().key("a").begin_array() << 1 << -2 << true << nullptr;

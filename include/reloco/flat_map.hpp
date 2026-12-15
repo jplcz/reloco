@@ -11,7 +11,8 @@
  * `flat_map<Key, Mapped, Compare>` is a thin derived class of
  * `detail::flat_container_base<vector<std::pair<Key, Mapped>>, Compare,
  * detail::pair_key_of>` (see `detail/flat_container_base.hpp`): the base
- * already implements `contains`/`try_find`/`try_remove`/iteration/cloning
+ * already implements `contains`/`try_find`/`try_remove`/`lower_bound`/
+ * `upper_bound`/`try_pop_first`/`try_pop_last`/`retain`/iteration/cloning
  * against any `Storage` that looks like `vector<T>`/`inline_vector<T,
  * Capacity>`, keyed by `detail::pair_key_of` (`value.first`) since a map's
  * key is only part of each stored element. This file adds the
@@ -172,6 +173,18 @@ public:
     if (found)
       modify(found->get());
     return found;
+  }
+
+  /**
+   * @brief Rust `BTreeMap::retain` equivalent: keeps only the entries for which @p pred(key, mapped) returns `true`.
+   * @p pred may change the mapped value (that cannot break the key order) but sees the key as const.
+   */
+  template <typename Pred> void retain(Pred &&pred) & noexcept {
+    base::retain([&pred](const value_type &entry) noexcept {
+      // elements are stored const to protect the key; the mapped value is mutable by the API contract.
+      // NOLINTNEXTLINE(reloco-banned-construct)
+      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+    });
   }
 
 private:
