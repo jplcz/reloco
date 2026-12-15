@@ -113,6 +113,21 @@ bool isReinitName(llvm::StringRef n) {
          n == "init";
 }
 
+// The lambda a variable holds when it is initialised with one (the closure, or a callable wrapper built from it).
+const LambdaExpr *heldLambda(const VarDecl *v) {
+  const Expr *e = v && v->hasInit() ? v->getInit() : nullptr;
+  while (e) {
+    e = e->IgnoreImplicit();
+    if (const auto *le = llvm::dyn_cast<LambdaExpr>(e))
+      return le;
+    const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+    if (!ce || ce->getNumArgs() != 1)
+      return nullptr;
+    e = ce->getArg(0);
+  }
+  return nullptr;
+}
+
 class Analysis {
 public:
   Analysis(ASTContext &ctx) : ctx_(ctx) {}
@@ -178,6 +193,23 @@ public:
     if (root) {
       if (moved.empty())
         return;
+      // Calling (or handing on) a lambda that captures by reference uses what it captured.
+      if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(root))
+        if (const LambdaExpr *le = heldLambda(llvm::dyn_cast<VarDecl>(dre->getDecl()))) {
+          for (const LambdaCapture &c : le->captures()) {
+            if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef)
+              continue;
+            const MovedKey captured{llvm::dyn_cast<VarDecl>(c.getCapturedVar()), {}};
+            if (!captured.root)
+              continue;
+            for (const auto &[moved_key, at] : moved)
+              if (moved_key.overlaps(captured)) {
+                report(root, moved_key, at);
+                return;
+              }
+          }
+          return;
+        }
       const Expr *top = climb(root);
       auto key = placeOfExpr(top);
       // A bare `this` (method call, `*this`) is not a use of one moved member: that would flag every idiom.
@@ -296,7 +328,14 @@ void UseAfterMoveCheck::check(const MatchFinder::MatchResult &result) {
         an.step(cs->getStmt(), s, [&](const Expr *use, const MovedKey &key, SourceLocation movedAt) {
           if (!reported.insert(use).second || exempt(*result.SourceManager, use->getBeginLoc()))
             return;
-          diag(use->getBeginLoc(), "%0 is used after it was moved from") << key.str();
+          const auto *dre = llvm::dyn_cast<DeclRefExpr>(use);
+          const auto *closure = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+          if (closure && heldLambda(closure) && closure != key.root)
+            diag(use->getBeginLoc(), "%0 is used after it was moved from, through the lambda %1 that captures it by "
+                                     "reference")
+                << key.str() << closure;
+          else
+            diag(use->getBeginLoc(), "%0 is used after it was moved from") << key.str();
           diag(movedAt, "moved here", DiagnosticIDs::Note);
           howToFix(use->getBeginLoc(), "reassign it ('x = T{};') or call a reinitialising member ('x.clear();') before "
                                        "reuse, copy explicitly ('T copy(x);') instead of moving, or restructure so the "

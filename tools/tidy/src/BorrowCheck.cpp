@@ -372,6 +372,20 @@ bool isMutableTarget(QualType t) {
   return !t.isConstQualified();
 }
 
+// The lambda an expression stores: the closure itself, or a callable wrapper built from one.
+const LambdaExpr *storedLambda(const Expr *e) {
+  while (e) {
+    e = strip(e);
+    if (const auto *le = llvm::dyn_cast<LambdaExpr>(e))
+      return le;
+    const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+    if (!ce || ce->getNumArgs() != 1)
+      return nullptr;
+    e = ce->getArg(0);
+  }
+  return nullptr;
+}
+
 struct Borrow {
   const VarDecl *var = nullptr;     // the borrowing variable; null for a range-for
   Place place;
@@ -386,7 +400,8 @@ enum class Access { read, mutate, borrow_mut };
 
 class Analyzer : public RecursiveASTVisitor<Analyzer> {
 public:
-  using Reporter = std::function<void(const Expr *, llvm::StringRef, const Borrow &, Access)>;
+  // The last argument is the access inside a named lambda's body when the reported use is a call of that lambda.
+  using Reporter = std::function<void(const Expr *, llvm::StringRef, const Borrow &, Access, const Expr *)>;
 
   Analyzer(ASTContext &ctx) : ctx_(ctx), sm_(ctx.getSourceManager()) {}
 
@@ -395,6 +410,8 @@ public:
   bool VisitVarDecl(VarDecl *vd) {
     if (!isTrackedVar(vd) || llvm::isa<ParmVarDecl>(vd) || !vd->hasInit())
       return true;
+    if (const LambdaExpr *le = storedLambda(vd->getInit()))
+      lambdas_.push_back({vd, le});
     const QualType t = vd->getType();
     if (t.isNull() || t->isDependentType() || !isAliasingType(t))
       return true;
@@ -500,8 +517,33 @@ public:
 
   void finish(const Reporter &report) {
     computeLiveRanges();
-    for (const Borrow &b : borrows_)
+    for (const Borrow &b : borrows_) {
+      // A call of a named lambda performs, at the call, what its body does to the objects it captures by reference.
+      for (const NamedLambda &nl : lambdas_)
+        for (const Expr *call : callsOf(nl))
+          for (const Expr *root : refs_) {
+            if (!inBody(root, nl) || !capturedByReference(root, nl.lambda))
+              continue;
+            const ValueDecl *v = rootDecl(root);
+            if (v != b.place.var || v == b.var || !later(call->getBeginLoc(), b.start) ||
+                later(call->getBeginLoc(), b.end) || sm_.isBeforeInTranslationUnit(call->getBeginLoc(), nl.var->getLocation()))
+              continue;
+            Place q;
+            const Expr *top = topOfPlace(root, q);
+            if (!q || !q.overlaps(b.place))
+              continue;
+            const Access a = classify(top);
+            if (!b.mut && a == Access::read)
+              continue;
+            const std::string name = isThisRoot(q.var) ? (q.path.empty() ? "this" : q.path.front()->getName().str())
+                                                        : q.var->getName().str();
+            if (leavesAfter(call, b))
+              continue;
+            report(call, name, b, a, root);
+          }
       for (const Expr *root : refs_) {
+        if (insideNamedLambda(root))
+          continue; // runs where the lambda is called (above), not where it is defined
         const ValueDecl *v = rootDecl(root);
         if (v != b.place.var && v != b.var)
           continue;
@@ -518,12 +560,53 @@ public:
                                                     : q.var->getName().str();
         if (leavesAfter(root, b))
           continue;
-        report(root, name, b, a);
+        report(root, name, b, a, nullptr);
       }
+    }
   }
 
 
 private:
+  struct NamedLambda {
+    const VarDecl *var;     // the closure, or a std::function/reloco::function initialised from it
+    const LambdaExpr *lambda;
+  };
+
+  bool inBody(const Expr *e, const NamedLambda &nl) const {
+    const SourceRange r = nl.lambda->getBody()->getSourceRange();
+    return !sm_.isBeforeInTranslationUnit(e->getBeginLoc(), r.getBegin()) &&
+           !sm_.isBeforeInTranslationUnit(r.getEnd(), e->getBeginLoc());
+  }
+
+  bool insideNamedLambda(const Expr *e) const {
+    return std::any_of(lambdas_.begin(), lambdas_.end(), [&](const NamedLambda &nl) { return inBody(e, nl); });
+  }
+
+  // Whether the body's reference reaches the enclosing function's object: a by-reference capture, or `this`.
+  static bool capturedByReference(const Expr *root, const LambdaExpr *le) {
+    if (llvm::isa<CXXThisExpr>(root)) {
+      for (const LambdaCapture &c : le->captures())
+        if (c.capturesThis() && c.getCaptureKind() == LCK_This)
+          return true;
+      return false;
+    }
+    const ValueDecl *v = rootDecl(root);
+    for (const LambdaCapture &c : le->captures())
+      if (c.capturesVariable() && c.getCapturedVar() == v)
+        return c.getCaptureKind() == LCK_ByRef;
+    return false;
+  }
+
+  // Where a named lambda may run: every use of its variable after the declaration (a call, or handing it to code that
+  // may call it).
+  std::vector<const Expr *> callsOf(const NamedLambda &nl) const {
+    std::vector<const Expr *> out;
+    for (const Expr *r : refs_)
+      if (rootDecl(r) == nl.var && !insideNamedLambda(r))
+        out.push_back(r);
+    return out;
+  }
+
   void addBorrow(Borrow b) {
     for (const Borrow &o : borrows_)
       if (o.var == b.var && o.place.var == b.place.var && o.place.path == b.place.path && o.place.pointee == b.place.pointee)
@@ -758,6 +841,20 @@ private:
       for (const Expr *dre : refs_) {
         if (rootDecl(dre) != b.var)
           continue;
+        // A borrow used inside a named lambda's body stays live up to the lambda's last call.
+        bool viaLambda = false;
+        for (const NamedLambda &nl : lambdas_) {
+          if (!inBody(dre, nl))
+            continue;
+          viaLambda = true;
+          for (const Expr *call : callsOf(nl))
+            if (later(call->getEndLoc(), b.end)) {
+              b.end = call->getEndLoc();
+              b.lastUse = call->getBeginLoc();
+            }
+        }
+        if (viaLambda)
+          continue;
         SourceLocation use = dre->getEndLoc();
         // A use inside a loop that does not contain the declaration is live until the loop ends.
         for (const Stmt *cur = dre;;) {
@@ -789,6 +886,7 @@ public:
   std::vector<const Expr *> refs_;
   std::vector<const CompoundStmt *> blocks_;
   std::vector<const Stmt *> loops_;
+  std::vector<NamedLambda> lambdas_;
 };
 
 // One call argument together with how the callee binds it.
@@ -1094,8 +1192,9 @@ struct Capture {
   const VarDecl *holder = nullptr;
   const VarDecl *held = nullptr;
   const Expr *arg = nullptr;
-  const FunctionDecl *callee = nullptr;
+  const FunctionDecl *callee = nullptr; // null: a lambda capturing `held` by reference was stored in `holder`
 };
+
 
 // The automatic object `e` names, handles included (unlike localObjectRoot): a capture is stored in the object itself.
 const VarDecl *holderRoot(const Expr *e) {
@@ -1129,6 +1228,24 @@ public:
           held = localObjectRoot(uo->getSubExpr());
       if (held && held != holder)
         captures.push_back({holder, held, arg, md});
+    }
+    return true;
+  }
+
+  // `f = [&s] { ... };`: the callable in `f` keeps referring to `s`.
+  bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
+    if (oc->getOperator() != OO_Equal || oc->getNumArgs() != 2)
+      return true;
+    const VarDecl *holder = holderRoot(oc->getArg(0));
+    const LambdaExpr *le = storedLambda(oc->getArg(1));
+    if (!holder || !le)
+      return true;
+    for (const LambdaCapture &c : le->captures()) {
+      if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef)
+        continue;
+      const auto *held = llvm::dyn_cast<VarDecl>(c.getCapturedVar());
+      if (held && held != holder && held->hasLocalStorage() && !held->getType()->isReferenceType())
+        captures.push_back({holder, held, le, nullptr});
     }
     return true;
   }
@@ -1194,8 +1311,25 @@ public:
     const ParmVarDecl *param;
   };
 
-  explicit EscapeVisitor(ASTContext &ctx) : ctx_(ctx) {}
+  // A lambda capturing a local by reference that outlives the call: returned, or stored through a parameter or into
+  // a member of the object.
+  struct LambdaHit {
+    const LambdaExpr *lambda;
+    const VarDecl *local;
+    const LambdaCapture *capture;
+    int where; // 0 returned, 1 stored through a parameter, 2 stored in a member
+    const NamedDecl *target;
+  };
+
+  EscapeVisitor(ASTContext &ctx, const FunctionDecl *fn) : ctx_(ctx), fn_(fn) {}
   bool shouldVisitTemplateInstantiations() const { return false; }
+
+  bool VisitReturnStmt(ReturnStmt *rs) {
+    if (rs->getRetValue() && enclosingFunction(rs) == fn_)
+      if (const LambdaExpr *le = storedLambda(rs->getRetValue()))
+        addLambda(le, 0, nullptr);
+    return true;
+  }
 
   bool VisitBinaryOperator(BinaryOperator *bo) {
     if (bo->getOpcode() == BO_Assign)
@@ -1204,14 +1338,48 @@ public:
   }
 
   bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
-    if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2)
+    if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
       consider(oc->getArg(0), oc->getArg(1));
+      if (const LambdaExpr *le = storedLambda(oc->getArg(1))) {
+        if (const ParmVarDecl *param = callerStorageParam(oc->getArg(0), false))
+          addLambda(le, 1, param);
+        else if (const auto *me = llvm::dyn_cast_or_null<MemberExpr>(strip(oc->getArg(0)));
+                 me && llvm::isa<CXXThisExpr>(strip(me->getBase())))
+          addLambda(le, 2, me->getMemberDecl());
+      }
+    }
     return true;
   }
 
   std::vector<Hit> hits;
+  std::vector<LambdaHit> lambdaHits;
 
 private:
+  // The function or lambda whose body directly contains `s`.
+  const Decl *enclosingFunction(const Stmt *s) {
+    for (DynTypedNode cur = DynTypedNode::create(*s);;) {
+      auto parents = ctx_.getParents(cur);
+      if (parents.empty())
+        return nullptr;
+      cur = parents[0];
+      if (const auto *le = cur.get<LambdaExpr>())
+        return le->getCallOperator();
+      if (const auto *fd = cur.get<FunctionDecl>())
+        return fd;
+    }
+  }
+
+  void addLambda(const LambdaExpr *le, int where, const NamedDecl *target) {
+    for (const LambdaCapture &c : le->captures()) {
+      if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef)
+        continue;
+      const auto *v = llvm::dyn_cast<VarDecl>(c.getCapturedVar());
+      // A reference variable captured by reference refers to its referent, which is not this function's.
+      if (v && v->hasLocalStorage() && !v->getType()->isReferenceType() && v->getDeclContext() == fn_)
+        lambdaHits.push_back({le, v, &c, where, target});
+    }
+  }
+
   void consider(const Expr *lhs, const Expr *rhs) {
     const QualType lt = lhs->getType();
     if (lt.isNull() || lt->isDependentType() || lt->isReferenceType() || !isAliasingType(lt))
@@ -1224,6 +1392,7 @@ private:
   }
 
   ASTContext &ctx_;
+  const FunctionDecl *fn_;
 };
 
 // --- reloco-lifetime-names ------------------------------------------------------
@@ -1400,13 +1569,15 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
   an.TraverseStmt(fn->getBody());
 
   const SourceManager &sm = *result.SourceManager;
-  an.finish([&](const Expr *use, llvm::StringRef name, const Borrow &b, Access a) {
+  an.finish([&](const Expr *use, llvm::StringRef name, const Borrow &b, Access a, const Expr *inLambda) {
     if (exempt(sm, use->getBeginLoc()) || exempt(sm, b.declLoc))
       return;
     const llvm::StringRef what = a == Access::read ? "use" : a == Access::mutate ? "mutation" : "mutable borrow";
     const std::string borrower = b.var ? "'" + b.var->getName().str() + "'" : "the enclosing range-for loop";
-    diag(use->getBeginLoc(), "%0 of '%1' while it is %2 borrowed by %3")
-        << what << name << (b.mut ? "mutably" : "shared") << borrower;
+    diag(use->getBeginLoc(), "%0 of '%1'%select{| by this call of the lambda}2 while it is %3 borrowed by %4")
+        << what << name << (inLambda != nullptr) << (b.mut ? "mutably" : "shared") << borrower;
+    if (inLambda)
+      diag(inLambda->getBeginLoc(), "the lambda accesses '%0' here", DiagnosticIDs::Note) << name;
     diag(b.declLoc, "borrow created here", DiagnosticIDs::Note);
     if (b.var)
       diag(b.lastUse, "borrow is still used here", DiagnosticIDs::Note);
@@ -1464,7 +1635,8 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
     // or lives in a scope nested inside the holder's.
     const bool destroyedFirst = heldScope == holderScope ? before(c.holder->getLocation(), c.held->getLocation())
                                                          : before(heldEnd, holderScope->getEndLoc());
-    if (destroyedFirst && hasNonTrivialDestructor(c.holder)) {
+    // A stored lambda is not run by its holder's destructor: only a later use (a call) dangles.
+    if (destroyedFirst && c.callee && hasNonTrivialDestructor(c.holder)) {
       diag(c.arg->getBeginLoc(), "'%0' is destroyed before '%1', which keeps a borrow of it (captured by %2) and "
                                  "whose destructor may still use it")
           << c.held->getName() << c.holder->getName() << c.callee;
@@ -1495,8 +1667,13 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
       }
       if (!nextIteration && !(before(c.arg->getEndLoc(), r->getBeginLoc()) && before(heldEnd, r->getBeginLoc())))
         continue;
-      diag(r->getBeginLoc(), "use of '%0' after '%1', which it borrows (captured by %2), was destroyed")
-          << c.holder->getName() << c.held->getName() << c.callee;
+      if (c.callee)
+        diag(r->getBeginLoc(), "use of '%0' after '%1', which it borrows (captured by %2), was destroyed")
+            << c.holder->getName() << c.held->getName() << c.callee;
+      else
+        diag(r->getBeginLoc(), "use of '%0' after '%1', which the lambda stored in it captures by reference, was "
+                               "destroyed")
+            << c.holder->getName() << c.held->getName();
       diag(c.arg->getBeginLoc(), "borrow captured here", DiagnosticIDs::Note);
       diag(heldEnd, "'%0' is destroyed here", DiagnosticIDs::Note) << c.held->getName();
       howToFix(r->getBeginLoc(), "keep the borrowed object alive as long as its holder, or link the holder to "
@@ -1704,12 +1881,27 @@ void EscapingLocalCheck::check(const MatchFinder::MatchResult &result) {
   if (!fn || !fn->hasBody() || fn->isTemplateInstantiation() || hasExemptAnnotation(fn) || inUnsafeTier(fn) ||
       exempt(*result.SourceManager, fn->getLocation()))
     return;
-  EscapeVisitor visitor(*result.Context);
+  EscapeVisitor visitor(*result.Context, fn);
   visitor.TraverseStmt(fn->getBody());
+  for (const auto &h : visitor.lambdaHits) {
+    const SourceLocation at = h.capture->getLocation().isValid() ? h.capture->getLocation() : h.lambda->getBeginLoc();
+    if (exempt(*result.SourceManager, at))
+      continue;
+    if (h.where == 0)
+      diag(at, "the returned lambda captures local %0 by reference, which dangles when the function returns")
+          << h.local;
+    else
+      diag(at, "a lambda capturing local %0 by reference is stored %select{|through parameter %2|in member %2}1 "
+               "and dangles when the function returns")
+          << h.local << h.where << h.target;
+    diag(h.local->getLocation(), "local declared here", DiagnosticIDs::Note);
+    howToFix(at, "capture it by value ('[s]', or '[s = std::move(s)]'), or capture an object that outlives the "
+                 "lambda");
+  }
   for (const auto &h : visitor.hits) {
     if (exempt(*result.SourceManager, h.rhs->getBeginLoc()))
       continue;
-    diag(h.rhs->getBeginLoc(), "pointer into local '%0' is stored through parameter '%1' and dangles when the "
+    diag(h.rhs->getBeginLoc(), "pointer into local %0 is stored through parameter %1 and dangles when the "
                                "function returns")
         << h.local << h.param;
     diag(h.local->getLocation(), "local declared here", DiagnosticIDs::Note);

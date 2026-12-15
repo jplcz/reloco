@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <functional>
 
 struct buf {
   int a = 0;
@@ -530,4 +531,43 @@ int via_pointer_disjoint() noexcept {
   int &r = p->a;
   p->b = 2; // a different field
   return r;
+}
+
+// --- lambdas: a call performs what the body does to by-reference captures; a stored lambda borrows them -------------
+void use_int(int) noexcept;
+void lambda_call_mutates() {
+  std::vector<int> v(1, 7);
+  auto grow = [&]() { v.push_back(1); };
+  int &r = v[0];
+  grow(); // expect: reloco-borrow-check
+  use_int(r);
+}
+void lambda_uses_live_borrow() {
+  std::vector<int> v(1, 7);
+  int &r = v[0];
+  auto read = [&]() { use_int(r); };
+  v.push_back(2); // expect: reloco-borrow-check
+  read();
+}
+void lambda_read_between_calls() {
+  std::vector<int> v;
+  auto add = [&](int x) { v.push_back(x); };
+  add(1);
+  use_int(static_cast<int>(v.size())); // fine: Rust would reject it, but no call is running
+  add(2);
+}
+void lambda_by_copy() {
+  std::vector<int> v(1, 7);
+  auto grow = [v]() mutable { v.push_back(1); };
+  int &r = v[0];
+  grow(); // grows its own copy
+  use_int(r);
+}
+void stored_lambda_outlives_capture() {
+  std::function<int()> f;
+  {
+    int n = 1;
+    f = [&n]() { return n; };
+  }
+  use_int(f()); // expect: reloco-borrow-check
 }

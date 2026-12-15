@@ -5,6 +5,7 @@
 // checks: reloco-use-after-move
 #include <string>
 #include <utility>
+#include <memory>
 
 void sink(std::string s) noexcept;
 
@@ -180,4 +181,18 @@ void ok_forward_lvalue() noexcept {
   std::string s;
   fwd_value(std::forward<std::string &>(s));
   (void)s.size();
+}
+
+// --- a lambda capturing by reference uses its captures when it is called ---------------------------------------------
+void lambda_reads_moved() {
+  auto p = std::make_unique<std::string>("x");
+  auto read = [&]() { return p->size(); };
+  auto other = std::move(p);
+  (void)read(); // expect: reloco-use-after-move
+}
+void lambda_copy_of_moved() {
+  std::string s = "x";
+  auto read = [s]() { return s.size(); };
+  std::string other = std::move(s);
+  (void)read();
 }

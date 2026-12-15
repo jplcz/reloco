@@ -194,7 +194,7 @@ CLion runs clang-tidy itself, so use its external-tool path for the plugin:
 | `reloco-atomic-context` | Sleeping (`RELOCO_MIGHT_SLEEP`, or inferred transitively) while inside an atomic scope (irq/preemption/spinlock guards, `RELOCO_ENTER_ATOMIC`), and calls to `RELOCO_ATOMIC_ONLY` functions outside one. Full rules, macros and limits: [atomic-context.md](atomic-context.md). | Linux's `might_sleep()` / sparse context checking. |
 | `reloco-lock-balance` | Every `lock`/`lock_shared`/`write_lock`/`read_lock` is released on all paths; double lock/unlock reported. `RELOCO_LOCK_IMPL` opts out. Full rules: [lock-discipline.md](lock-discipline.md); applying annotations to derived, wrapped and legacy locks: [lock-annotations.md](lock-annotations.md). | Linux sparse `__must_hold`, clang `-Wthread-safety`. |
 | `reloco-lock-alias` | No pointers to locks or `&lock` (references are fine) so lock tracking stays sound. See [lock-discipline.md](lock-discipline.md). | Rust's exclusive borrow of a lock. |
-| `reloco-use-after-move` | A local or parameter passed to `std::move` may not be read again on any path (loops included) until it is reassigned or reinitialised (`x = ...`, `x.clear()`, `reset`, `assign`, `emplace`). A move is `std::move(x)`, `static_cast<T &&>(x)` or `std::forward<T>(x)` with a non-reference `T` (`std::forward<T &>` is not a move). Trivially copyable types are exempt (a move is a copy). Moves are tracked per field: after `std::move(p.first)` the field, its sub-fields and the whole `p` are moved-from, while `p.second` stays valid; `p.first = ...` or `p.first.clear()` revives it, and assigning `p` revives everything. The same applies to members of `this` (`std::move(name_)` then `name_.size()`); a bare `this`/`*this` is not treated as a use. Emits a note at the move. | Rust's "borrow of moved value". |
+| `reloco-use-after-move` | A local or parameter passed to `std::move` may not be read again on any path (loops included) until it is reassigned or reinitialised (`x = ...`, `x.clear()`, `reset`, `assign`, `emplace`). A move is `std::move(x)`, `static_cast<T &&>(x)` or `std::forward<T>(x)` with a non-reference `T` (`std::forward<T &>` is not a move). Trivially copyable types are exempt (a move is a copy). Calling a lambda stored in a local, or passing it on, uses what it captures by reference: `auto read = [&] { return p->size(); }; auto q = std::move(p); read();` is reported at `read()`. Moves are tracked per field: after `std::move(p.first)` the field, its sub-fields and the whole `p` are moved-from, while `p.second` stays valid; `p.first = ...` or `p.first.clear()` revives it, and assigning `p` revives everything. The same applies to members of `this` (`std::move(name_)` then `name_.size()`); a bare `this`/`*this` is not treated as a use. Emits a note at the move. | Rust's "borrow of moved value". |
 | `reloco-iterator-invalidation` | Inside a range-for, the iterated container may not be modified (non-const member other than `at`/`front`/`back`/`begin`/`end`/`find`/`size`..., assignment, or passing it to a mutable-reference parameter), unless the change is immediately followed by `break`/`return`. Iterators bound to variables are covered by `reloco-borrow-check`. | Hidden iterators dangle after reallocation. |
 | `reloco-leak` | **Opt-in by type.** A local or by-value parameter of a `RELOCO_MUST_CONSUME` class must be consumed on every path that leaves the function: `std::move(x)`, `return x`, `&x` (escape) or a `RELOCO_CONSUMES` member. Reported at the exit, with a note at the declaration. | Linear resources (transactions, tokens) cannot be dropped silently. |
 | `reloco-lock-guard` | In a class that owns a mutex (a `RELOCO_CAPABILITY` member), every other mutable member must be `RELOCO_GUARDED_BY(mutex)`, `RELOCO_UNGUARDED`, const, a reference, atomic or a synchronisation primitive. Fix-it appends `RELOCO_GUARDED_BY(mu)` when there is exactly one mutex. Enable `-Wthread-safety` so access to guarded members is then enforced by Clang. | Every shared field names its lock. |
@@ -300,6 +300,14 @@ Intra-procedural and flow-sensitive (NLL-style):
   non-trivial destructor (declared later in the same scope, or in a nested scope), or when `holder` is used after
   `held`'s scope ends. A loop that declares `held` inside and `holder` outside reaches every use of `holder` in it
   again after `held` is gone.
+- **Lambdas**: a lambda (or a `std::function`/`reloco::function` built from one) stored in a local runs where it is
+  used, not where it is written. Each later use of the variable (a call, or handing it to a function that may call it)
+  performs what the body does to the objects it captures by reference, and a borrow that the body uses stays live up
+  to that use. `auto grow = [&] { v.push_back(1); }; int &r = v[0]; grow(); use(r);` is reported at `grow()`. Unlike
+  Rust, the lambda does not hold its captures borrowed between calls: reading `v` between two calls of `grow` is fine,
+  because no call is running then. Captures by copy are the lambda's own objects.
+  `f = [&s] { ... };` makes the local `f` borrow `s` like a captured borrow above: calling `f` after `s`'s scope ends is
+  reported (destroying `f` is not, since a lambda does not run on destruction).
 - Exemptions: `RELOCO_BORROW_EXEMPT` on the function (put the reason in a comment above it) or a `NOLINT` on the line.
   Method calls are field-insensitive (a non-const call mutates every member), which is the usual reason for exemption.
 
@@ -445,6 +453,11 @@ void ok(int **out, int *in) noexcept {
   *out = in;       // fine: 'in' already points at caller-owned memory
 }
 ```
+
+A lambda capturing a local by reference must not outlive the function either: returning it (directly, or as a
+`std::function`) or storing it through a pointer or non-const reference parameter, or into a member of `this`
+(`on_done_ = [&n] { ... };`), is reported at the capture. Capturing by copy, capturing a reference parameter (whose
+referent belongs to the caller) or `this` is fine.
 
 Flagged: a store whose target is reached through a pointer parameter (`*p`, `p->f`, `p[i]`) or a
 non-const reference parameter, whose type is a pointer or `RELOCO_POINTER` view, and whose value is

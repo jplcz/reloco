@@ -4,6 +4,7 @@
 
 // checks: reloco-escaping-local
 #include <reloco/lifetime.hpp>
+#include <functional>
 
 // A tiny view over ints, standing in for reloco::span.
 struct RELOCO_POINTER view {
@@ -97,3 +98,28 @@ RELOCO_UNSAFE_BUFFER_USAGE void unsafe_tier(int **out) noexcept {
   int x = 0;
   *out = &x;
 }
+
+// --- lambdas capturing locals by reference must not outlive the function --------------------------------------------
+std::function<int()> returns_capturing_lambda() {
+  int n = 1;
+  return [&n]() { return n; }; // expect: reloco-escaping-local
+}
+void stores_capturing_lambda(std::function<int()> &out) {
+  int n = 1;
+  out = [&n]() { return n; }; // expect: reloco-escaping-local
+}
+struct armed {
+  std::function<int()> on_done_;
+  void arm() {
+    int n = 1;
+    on_done_ = [&n]() { return n; }; // expect: reloco-escaping-local
+  }
+  void arm_this() {
+    on_done_ = [this]() { return 1; };
+  }
+};
+std::function<int()> returns_copying_lambda() {
+  int n = 1;
+  return [n]() { return n; };
+}
+std::function<int()> returns_lambda_over_reference(int &n) { return [&n]() { return n; }; }
