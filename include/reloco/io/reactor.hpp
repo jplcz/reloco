@@ -249,7 +249,7 @@ private:
   friend class reactor_core;
   template <typename, typename> friend class reloco::io::basic_reactor;
 
-  enum class place : std::uint8_t { none, local, strand };
+  enum class place : std::uint8_t { none, local, strand, held };
 
   // NOLINTBEGIN(reloco-pointer-annotation)
   const node_ops *ops_;
@@ -1027,6 +1027,34 @@ private:
     n.place_ = node::place::none;
     --local_size_;
   }
+  // Readiness that remove_node() took off the incoming stack while looking for its node: held back until the next
+  // drain_incoming(), so that what became ready during a poll() pass still waits for the next pass.
+  void append_held(node &n) noexcept {
+    n.prev_ = held_tail_;
+    n.next_ = nullptr;
+    n.place_ = node::place::held;
+    if (held_tail_ != nullptr) {
+      held_tail_->next_ = &n;
+    } else {
+      held_head_ = &n;
+    }
+    held_tail_ = &n;
+  }
+  void unlink_held(node &n) noexcept {
+    if (n.prev_ != nullptr) {
+      n.prev_->next_ = n.next_;
+    } else {
+      held_head_ = n.next_;
+    }
+    if (n.next_ != nullptr) {
+      n.next_->prev_ = n.prev_;
+    } else {
+      held_tail_ = n.prev_;
+    }
+    n.prev_ = nullptr;
+    n.next_ = nullptr;
+    n.place_ = node::place::none;
+  }
   static void append_strand(detail::strand_base &s, node &n) noexcept {
     n.prev_ = s.tail_;
     n.next_ = nullptr;
@@ -1054,13 +1082,24 @@ private:
     n.place_ = node::place::none;
   }
 
-  void drain_incoming() noexcept {
+  /** @brief Moves what was pushed so far, oldest first, to the end of the held list. */
+  void hold_incoming() noexcept {
     node *chain = core_.take_incoming();
     while (chain != nullptr) {
       node *next = chain->incoming_next_;
       chain->incoming_next_ = nullptr;
-      append_local(*chain);
+      append_held(*chain);
       chain = next;
+    }
+  }
+
+  /** @brief Queues for dispatch, oldest first, the held readiness and then everything pushed since. */
+  void drain_incoming() noexcept {
+    hold_incoming();
+    while (held_head_ != nullptr) {
+      node &n = *held_head_;
+      unlink_held(n);
+      append_local(n);
     }
   }
 
@@ -1070,11 +1109,14 @@ private:
    * queued or held.
    */
   bool remove_node(node &n) noexcept {
-    drain_incoming();
+    hold_incoming(); // not drain_incoming(): during a poll() pass, the pass's queue must not grow
     bool removed = n.deferred_;
     n.deferred_ = false;
     if (n.place_ == node::place::local) {
       unlink_local(n);
+      removed = true;
+    } else if (n.place_ == node::place::held) {
+      unlink_held(n);
       removed = true;
     } else if (n.place_ == node::place::strand) {
       unlink_strand(*n.strand_, n);
@@ -1495,7 +1537,8 @@ private:
   }
 
   [[nodiscard]] bool out_of_work() const noexcept {
-    return core_.outstanding() == 0 && running_ == 0 && head_ == nullptr && !core_.has_incoming();
+    return core_.outstanding() == 0 && running_ == 0 && head_ == nullptr && held_head_ == nullptr &&
+           !core_.has_incoming();
   }
 
   /** @brief Everyone re-checks: idle threads wake, a sleeping wait() returns. */
@@ -1626,6 +1669,8 @@ private:
   // NOLINTBEGIN(reloco-pointer-annotation)
   node *head_{nullptr};
   node *tail_{nullptr};
+  node *held_head_{nullptr}; // see append_held()
+  node *held_tail_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
   RELOCO_END_UNSAFE_CODE
   std::size_t local_size_{0};

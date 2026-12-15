@@ -536,3 +536,33 @@ TEST_F(IoReactorTest, ADisconnectedSlotMayOutliveItsSignal) {
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
+
+TEST_F(IoReactorTest, CancelDuringPollKeepsNewReadinessForTheNextPass) {
+  // a stays ready (level), so after each run it is reported again: for the next pass. b's callback cancels d,
+  // which was queued in the same pass; cancelling must not pull a's new report into the pass still running.
+  manual_source sa;
+  manual_source sb;
+  manual_source sd;
+  sa.set(readable);
+  sb.set(readable);
+  sd.set(readable);
+  int a_runs = 0;
+  int d_runs = 0;
+  reactor::watch a;
+  reactor::watch b;
+  reactor::watch d;
+  a.on_ready([&a_runs](io_events) noexcept { ++a_runs; });
+  b.on_ready([&d](io_events) noexcept { (void)d.cancel(); });
+  d.on_ready([&d_runs](io_events) noexcept { ++d_runs; });
+  ASSERT_TRUE(a.arm(r, &sa, readable));
+  ASSERT_TRUE(b.arm(r, &sb, readable));
+  ASSERT_TRUE(d.arm(r, &sd, readable));
+
+  EXPECT_EQ(ran(r.poll()), 2U); // a and b; d was cancelled before its turn
+  EXPECT_EQ(a_runs, 1);
+  EXPECT_EQ(d_runs, 0);
+  EXPECT_EQ(ran(r.poll()), 2U); // a and b again, each once
+  EXPECT_EQ(a_runs, 2);
+  (void)a.cancel();
+  (void)b.cancel();
+}

@@ -32,6 +32,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_intrusive` | `intrusive_rbtree`, `intrusive_splay_tree`, `intrusive_hash_table` | Against `std::map`, plus the structure read from the hooks after every operation: parent links, key order, the red-black rules (black root, no red-red, equal black height), hash chains' `pprev` links and bucket placement across `rehash` |
 | `fuzz_lists` | `list`, `slist`, `tailq`, `stailq`, `circular_list` | Two lists against `std::vector` models, with injected allocation failures and optionally different allocators: inserts, pops, erase, append, prepend, every splice overload (and its `invalid_argument`/`out_of_bounds` cases), reverse, retain, clone |
 | `fuzz_time` | `token_bucket`, `timer_queue` | Bucket against an exact 128-bit model with parameters over the whole 64-bit range; `time_until` is tight (enough tokens after the wait, too few a nanosecond earlier), exact past 2^64 ns, `max()` past what a `duration` holds; timers wake exactly the due sleepers, once |
+| `fuzz_reactor` | `io::basic_reactor` on `manual_platform`: watches (level, edge, oneshot), one-shot and periodic timers, completions, `poll`, `run_until`, `stop` | Programs of arm/rearm/cancel/destroy, source changes, timer starts, posts and clock moves, with callbacks that cancel, rearm, restart, post or destroy any object (their own included) or stop the reactor. Every callback is checked against a model: only live, armed objects run, with events they were told of, never before a deadline, at most once per `poll`; periodic timers do not drift; `cancel`/`post` report what the model expects; after two quiet polls nothing due is left, every armed watch with events has run, and the work count is exact |
 
 Each harness starts with control bytes that pick a mode, an output size or a container; the comment at the top of
 each file describes its input layout. The zlib, liblz4 and libxxhash comparisons are compiled in when CMake finds
@@ -133,3 +134,6 @@ Fixed while writing them, each with a unit test and a corpus file:
 - `token_bucket::time_until`: waits longer than 2^64 nanoseconds (about 584 years) wrapped around to short ones, a
   wait beyond `duration::max()` came back as a finite one, and a refill of nearly 2^64 tokens per period rounded
   the number of periods down to zero. `refill` had the same rounding wrap and filled the bucket a period early.
+- `io::basic_reactor::poll`: a callback that cancelled or destroyed an object pulled readiness noticed during the
+  pass (a level-triggered watch's re-check, a re-posted completion) into the same pass, so one object could run twice
+  in one `poll`, against its documented promise.
