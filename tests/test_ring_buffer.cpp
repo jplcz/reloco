@@ -25,6 +25,45 @@ TEST(RingBufferTest, PeekWithHugeOffsetIsRejected) {
   EXPECT_TRUE(rb.peek_struct<std::uint32_t>(1).has_value());
 }
 
+TEST(RingBufferTest, OperationsWithoutStorageAreNoOps) {
+  // A ring that has not allocated yet has capacity 0: consume, align_write_head and the back-inserter push_back
+  // divided by it (and push_back then wrote through the null storage pointer).
+  ring_buffer<std::uint8_t> ring;
+  ASSERT_EQ(ring.capacity(), 0U);
+  ring.consume(5);
+  ring.align_write_head(8);
+  ring.push_back(std::uint8_t{1});
+  EXPECT_TRUE(ring.empty());
+  EXPECT_EQ(ring.capacity(), 0U);
+
+  // Once it has storage they work as before.
+  ASSERT_TRUE(ring.try_push_back(std::uint8_t{7}).has_value());
+  ring.push_back(std::uint8_t{8});
+  EXPECT_EQ(ring.size(), 2U);
+  ring.consume(1);
+  ASSERT_EQ(ring.size(), 1U);
+  EXPECT_EQ(ring.front(), 8U);
+}
+
+TEST(RingBufferTest, AlignWriteHeadAcrossTheWrap) {
+  // The tail is 4 bytes short of an 8-byte boundary but only 1 byte before the end of the storage: padding 4 bytes
+  // used to wrap the write position to index 3, which is not aligned. It pads through the wrap to index 0 instead.
+  alignas(8) std::array<std::uint8_t, 13> storage{};
+  outline_ring_buffer<std::uint8_t> ring(span<std::uint8_t>(storage.data(), storage.size()));
+  ring.push_front_overwrite(1); // head moves to index 12
+  ring.unwrite(1);              // empty, tail still at index 12
+  ring.align_write_head(8);
+  EXPECT_EQ(ring.size(), 1U);
+  auto free = ring.write_slices();
+  EXPECT_EQ(free.first.data(), storage.data());
+
+  // Without room to reach an aligned index it does nothing.
+  // The next write is at index 9; the next aligned index is 0, 4 bytes on, and only 3 are free.
+  ASSERT_TRUE(ring.try_resize(10).has_value());
+  ring.align_write_head(8);
+  EXPECT_EQ(ring.size(), 10U);
+}
+
 TEST(RingBufferTest, BasicBulkReadWrite) {
   auto rb = ring_buffer<char>();
   ASSERT_TRUE(rb.try_reserve(10).has_value());

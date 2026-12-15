@@ -212,6 +212,7 @@ CLion runs clang-tidy itself, so use its external-tool path for the plugin:
 | `reloco-mutable-member` | A `mutable` member must be an atomic, lock, `once_flag` or reloco cell, or be `RELOCO_GUARDED_BY` a lock. See below. | `mutable` hides mutation behind a const interface (Rust's interior mutability needs `Cell`/`Mutex`); `const_cast` is already banned. |
 | `reloco-virtual-call-in-ctor` | No unqualified virtual call on `this` from a constructor or destructor (unless the class or method is `final`). See below. | The call dispatches to the class under construction/destruction, never to a derived override. |
 | `reloco-virtual-default-argument` | A virtual function may not have default arguments. See below. | Defaults are bound to the static type, so a call through a base reference ignores the override's default. |
+| `reloco-self-reset-callable` | A lambda stored in an owning callable wrapper (`reloco::function`, `reloco::inplace_function`, `std::function`) may not reset, reassign, swap or move that same wrapper. See below. | The wrapper runs the callable in its own storage: changing it mid-call destroys the running callable and its captures (use after free). |
 | `reloco-slicing` | A polymorphic class may not be copy/move-constructed from an object of a derived class (by-value parameters, `T t = derived;`). See below. | The derived part is silently cut off (object slicing). |
 | `reloco-implicit-bool` | Pointers, integers, floats and member pointers may not be used as conditions (`if (p)`, `while (n)`, `!n`, `a && p`); compare explicitly. Types with `explicit operator bool` are fine. See below. | Hides what is being tested (null vs zero vs valid) and mixes up `if (n)` for counts and flags. |
 | `reloco-lambda-default-capture` | Lambdas must list their captures: `[=]` and `[&]` (also with extras like `[&, a]`) are flagged, with the implicitly captured names in the message. See below. | A default capture silently grabs new variables and `this`, and `[&]` makes escaping lambdas dangle. |
@@ -314,8 +315,10 @@ void receiver() noexcept {
 Arguments are compared as places (a local plus a field path, as in `reloco-borrow-check`). A pair is
 flagged when the places overlap and at least one is bound mutably: a non-const lvalue reference
 parameter, a non-const pointer parameter given `&place`, or the implicit object of a non-const
-method. By-value and rvalue-reference parameters are copies or moves and never conflict, so
-`v.set(v.get())` is fine. Array subscripts and arbitrary pointers are skipped because overlap cannot be
+method. A member reached through an overloaded `operator->` belongs to the object it points at, so
+`opt.emplace(opt->field)` overlaps `opt` (an `optional` destroys its value before reading the argument;
+`emplace(*opt)`, `insert(opt.value())` and `replace(*opt)` are flagged the same way). By-value and
+rvalue-reference parameters are copies or moves and never conflict, so `v.set(v.get())` is fine. Array subscripts and arbitrary pointers are skipped because overlap cannot be
 decided. `RELOCO_BORROW_EXEMPT`, unsafe regions and `NOLINT` suppress it.
 
 ### `reloco-lifetime-names`
@@ -503,6 +506,28 @@ struct explicit_binding {
 
 Fix by calling a non-virtual helper, qualifying the call, marking the class or method `final`, or moving
 the work to an `init()` step run after construction. Unsafe regions and `NOLINT` suppress it.
+
+### `reloco-self-reset-callable`
+
+```cpp
+reloco::inplace_function<void(), 32> cb;
+cb = [&cb, name = std::string("job")]() noexcept {
+  cb = nullptr;   // flagged: destroys this lambda, and `name` with it
+  log(name);      // reads a destroyed capture
+};
+struct conn {
+  reloco::function<void()> on_done_;
+  void arm() noexcept { on_done_ = [this]() noexcept { on_done_.reset(); }; }  // flagged
+};
+```
+
+The check follows the store into a local, a member of `this` (assignment or constructor initializer) and
+an initialized variable, then looks in the lambda for assignments, `reset`/`swap`/`assign`/`clear`/
+`release`/`emplace`, and `std::move`/`std::forward`/`std::exchange`/`swap` of that wrapper, also through
+init-captures that alias it (`[&self = cb]`, `[self = &cb]`). Calling the wrapper again (recursion) is fine.
+The `Wrappers` option (semicolon-separated qualified names) sets the wrapper templates. Fix by letting the
+caller clear the wrapper after the call returns, or by moving the callable out before calling it
+(`auto run = std::move(cb); run();`). Unsafe regions and `NOLINT` suppress it.
 
 ### `reloco-slicing`
 

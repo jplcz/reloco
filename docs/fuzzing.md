@@ -35,11 +35,30 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_reactor` | `io::basic_reactor` on `manual_platform`: watches (level, edge, oneshot), one-shot and periodic timers, completions, `poll`, `run_until`, `stop` | Programs of arm/rearm/cancel/destroy, source changes, timer starts, posts and clock moves, with callbacks that cancel, rearm, restart, post or destroy any object (their own included) or stop the reactor. Every callback is checked against a model: only live, armed objects run, with events they were told of, never before a deadline, at most once per `poll`; periodic timers do not drift; `cancel`/`post` report what the model expects; after two quiet polls nothing due is left, every armed watch with events has run, and the work count is exact |
 | `fuzz_secure` | `secure_vector` | Against `std::vector` with injected allocation failures; every element a shrink vacates is zeroed, and every block the vector gives back to its allocator is all zeros |
 | `fuzz_shared` | `shared_ptr`/`weak_ptr` (separate, combined and adopted control blocks), `rc`/`weak_rc` | Copy, move, swap, reset, downgrade, `lock`/`upgrade`, and for `rc` `try_get_mut`, `try_make_mut`, `try_unwrap`, against a reference-count model: strong and weak counts, `is_unique`, `expired`, which object each pointer reaches, and exactly the model's objects alive |
-| `fuzz_owners` | `unique_ptr`, `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function`, `cow` | Each against a model with injected allocation failures: inline and heap payloads for `any`/`function`, destruction through a base pointer, `intrusive_from_this` and use counts, a borrowed `cow` source never changed; no value leaked or destroyed twice, nothing left allocated |
+| `fuzz_owners` | `unique_ptr`, `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function`, `cow`, `inplace_function`, `optional` | Each against a model with injected allocation failures: inline and heap payloads for `any`/`function`, destruction through a base pointer, `intrusive_from_this` and use counts, a borrowed `cow` source never changed, captures relocated intact by `inplace_function` moves and swaps, `optional` moves emptying their source; no value leaked or destroyed twice, nothing left allocated |
+| `fuzz_bytes` | `bytes_mut`, `bytes` (directly on the counting allocator, and over a `malloc_allocator` so growth expands in place, reallocates or copies) | Against byte-vector models: pushes, slices and integers in both byte orders, freezing, slicing and splitting views of one shared buffer (in and out of range), copies and moves; a failed operation changes nothing, a moved-from view is empty, later writes never reach frozen bytes |
+| `fuzz_rings` | `ring_buffer`, `inline_ring_buffer`, `outline_ring_buffer`, `sso_ring_buffer`, of bytes and of 32-bit elements | Against `std::deque`: both ends, overwriting pushes, bulk and overwriting writes, `read`, `peek`, `consume`, `truncate`, `unwrite`, `try_reserve`, `try_resize`, `make_contiguous`, read and write slices with `commit`, `find`, `ring_buffer_ref`, object reads and writes, and `align_write_head` against the padding computed from the storage addresses; rings with no storage yet included |
+| `fuzz_mpmc` | `mpmc_queue` (inline, outline, heap), under simulated concurrency | See *Simulated concurrency* below. Up to five threads interleaved at the queue's fault points; positions are claimed and published in order, a pop gets exactly the value pushed at its position, failures happen exactly when a cell is still held, nothing lost, duplicated or leaked |
+| `fuzz_spsc` | `spsc_ring_buffer` (inline, outline, heap), under a simulated second thread | The consumer runs inside producer operations and the producer inside consumer ones; values arrive in order, failures only when space or data was missing at the start, data a read transaction holds is never overwritten before it is released, `try_peek_object` at offsets up to `SIZE_MAX` |
+| `fuzz_c_lists` | `c_list`, `c_slist`, `c_stailq`, `c_tailq` | Two lists over one node pool, every insertion, removal, range and whole-list splice overload and move, with arguments that meet the preconditions; the links read back give the model's order, every `prev` points at the slot that points to its node, `front`/`back` agree |
 
 Each harness starts with control bytes that pick a mode, an output size or a container; the comment at the top of
 each file describes its input layout. The zlib, liblz4 and libxxhash comparisons are compiled in when CMake finds
 the libraries (`zlib1g-dev`, `liblz4-dev`, `libxxhash-dev`).
+
+## Simulated concurrency
+
+`fuzz_mpmc` and `fuzz_spsc` test lock-free structures in a single thread through their fault points (see
+[fault injection](fault-injection.md)): `mpmc_queue` and `spsc_ring_buffer` mark the places where a thread could be
+preempted (after reading the other side's index or claiming a cell, before publishing or releasing it). The harness
+defines `RELOCO_ENABLE_FAULT_INJECTION` and arms a hook on each; the hook takes a byte of input and runs nothing, or
+an operation of another simulated thread, which reaches fault points of its own. One input is thus one interleaving,
+replayed exactly, and ASan sees every element's lifetime. The model is kept in terms of positions (which push claimed
+which cell, which pop released it), so results are checked exactly even in the middle of other operations.
+
+Without `RELOCO_ENABLE_FAULT_INJECTION` the fault points compile to nothing. To check that a harness of this kind
+would notice a broken algorithm, temporarily break the code (release a cell before reading it, report one free slot
+too many) and replay the seeds: they must fail.
 
 ## Running
 
@@ -143,3 +162,12 @@ Fixed while writing them, each with a unit test and a corpus file:
 - `malloc_allocator`: an `expand_in_place` (or `realloc`'s in-place attempt) that failed after absorbing a free
   neighbor left the block grown with the neighbor's stale footer inside it; freeing the next block coalesced into
   memory still in use, and a later allocation overlapped a live block.
+- `bytes`: a moved-from `bytes` kept its pointer and length while giving up the buffer, so reading it after the new
+  owner let go was a use after free. It is now empty.
+- `ring_buffer` (and the SSO ring) with no storage yet: `consume`, `align_write_head` and the back-inserter
+  `push_back` divided by the zero capacity; `push_back` then wrote through the null storage pointer.
+- `ring_buffer::align_write_head`: padding that ran past the end of the storage wrapped the write position to an
+  index that was not aligned.
+- `spsc_ring_buffer::try_peek_object`: `offset + size` wrapped around for a huge offset, passed the bounds check,
+  and the copy read far outside the ring. `try_write` of nothing into a full ring, and `read` into an empty span,
+  passed null pointers to `memcpy`.

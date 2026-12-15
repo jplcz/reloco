@@ -207,8 +207,9 @@ public:
       }
     }
 
-    auto res = cap_ == 0 ? alloc_.allocate(required_bytes, alignof(CharT))
-                         : detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), required_bytes, alignof(CharT));
+    auto res =
+        cap_ == 0 ? alloc_.allocate(required_bytes, alignof(CharT))
+                  : detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), required_bytes, alignof(CharT));
     if (!res)
       return reloco::unexpected(res.error());
 

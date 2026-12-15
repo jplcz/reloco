@@ -50,6 +50,7 @@
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "fault_injection.hpp"
 #include "lifetime.hpp"
 #include "span.hpp"
 #include <atomic>
@@ -59,6 +60,23 @@
 #include <utility>
 
 namespace reloco {
+
+/**
+ * @brief Fault points of `mpmc_queue` (see `docs/fault-injection.md`), for simulating other threads in a
+ * single-threaded test: a hook runs where a thread could be preempted, and may push and pop on the same queue
+ * itself. Each receives the position (`std::size_t &`) the operation is about to claim or has claimed; it must not
+ * change it.
+ */
+namespace fault {
+/** @brief Before trying to claim position `pos` for a push: other operations here make the claim fail and retry. */
+RELOCO_FAULT_TAG(mpmc_push_claim);
+/** @brief After claiming `pos` for a push, before the element is constructed and published. */
+RELOCO_FAULT_TAG(mpmc_push_publish);
+/** @brief Before trying to claim position `pos` for a pop. */
+RELOCO_FAULT_TAG(mpmc_pop_claim);
+/** @brief After claiming `pos` for a pop, before the element is moved out and its cell released. */
+RELOCO_FAULT_TAG(mpmc_pop_release);
+} // namespace fault
 
 /**
  * @brief One queue slot: a sequence number and room for one `T`. Exposed so `outline_mpmc_queue` can be given
@@ -113,6 +131,7 @@ public:
       const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
       const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
       if (diff == 0) {
+        RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_claim, pos);
         if (enqueue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
           break;
         }
@@ -122,6 +141,7 @@ public:
         pos = enqueue_pos_.load(std::memory_order_relaxed);
       }
     }
+    RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_publish, pos);
     ::new (static_cast<void *>(c->storage)) T(std::forward<Args>(args)...);
     c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release);
     return {};
@@ -142,6 +162,7 @@ public:
       const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
       const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
       if (diff == 0) {
+        RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_claim, pos);
         if (dequeue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
           break;
         }
@@ -151,6 +172,7 @@ public:
         pos = dequeue_pos_.load(std::memory_order_relaxed);
       }
     }
+    RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_release, pos);
     T *element = std::launder(reinterpret_cast<T *>(c->storage));
     result<T> out(std::move(*element));
     element->~T();

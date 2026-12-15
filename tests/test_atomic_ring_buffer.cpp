@@ -23,6 +23,34 @@ TEST(SpscSmokeTest, HeapBufferRoundsUpCapacity) {
   EXPECT_EQ(*val, 'A');
 }
 
+TEST(SpscSmokeTest, PeekObjectRejectsAnOffsetThatWouldWrap) {
+  // offset + sizeof(object) wrapped around to a small number, passed the bounds check, and the copy read far
+  // outside the ring.
+  inline_spsc_ring_buffer<std::uint32_t, 8> ring;
+  ASSERT_TRUE(ring.try_push(1).has_value());
+  ASSERT_TRUE(ring.try_push(2).has_value());
+  auto far = ring.try_peek_object<std::uint64_t>(static_cast<std::size_t>(-1));
+  ASSERT_FALSE(far.has_value());
+  EXPECT_EQ(far.error(), error::out_of_bounds);
+  EXPECT_TRUE(ring.try_peek_object<std::uint64_t>(0).has_value());
+  EXPECT_FALSE(ring.try_peek_object<std::uint64_t>(1).has_value());
+}
+
+TEST(SpscSmokeTest, EmptyWritesAndReadsCopyNothing) {
+  // An empty write into a full ring, or an empty read, passed null pointers to memcpy (undefined even for size 0).
+  inline_spsc_ring_buffer<std::uint32_t, 2> ring;
+  ASSERT_TRUE(ring.try_push(1).has_value());
+  ASSERT_TRUE(ring.try_push(2).has_value());
+  EXPECT_TRUE(ring.try_write(span<const std::uint32_t>()).has_value());
+  EXPECT_EQ(ring.read(span<std::uint32_t>()), 0U);
+  heap_spsc_ring_buffer<std::uint32_t> uninitialized;
+  EXPECT_TRUE(uninitialized.try_write(span<const std::uint32_t>()).has_value());
+  EXPECT_EQ(uninitialized.read(span<std::uint32_t>()), 0U);
+  auto first = ring.try_pop();
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(*first, 1U);
+}
+
 TEST(SpscSmokeTest, InlineBufferStrictCapacity) {
   // Compile-time guaranteed capacity of 16.
   inline_spsc_ring_buffer<char, 16> buf;

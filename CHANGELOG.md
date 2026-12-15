@@ -14,7 +14,12 @@
     owning linked lists; heap, LRU cache, slot map, sparse sets, Bloom filter, string interner; the intrusive
     red-black tree, splay tree and hash table, checking their structure from the hooks.
   - Ownership: `shared_ptr`/`weak_ptr` and `rc`/`weak_rc` against a reference-count model; `unique_ptr`,
-    `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function` and `cow`.
+    `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function`, `cow`, `inplace_function` and
+    `optional`; `bytes`/`bytes_mut`.
+  - Ring buffers: `ring_buffer` in all its storage forms, against `std::deque`.
+  - Lock-free queues under simulated concurrency: `mpmc_queue` and `spsc_ring_buffer` run other threads' operations
+    at fault points inside each operation, one interleaving per input.
+  - The `sys/queue.h`-style intrusive lists `c_list`, `c_slist`, `c_stailq` and `c_tailq`.
   - Allocators: TLSF, pool, bucket, arena, stack, `malloc_allocator`, the process heap and `deferred_allocator`.
   - Numbers and hashes: parsing, checked and wrapping integer arithmetic, `wide_int` and `fixed_point` (against the
     compiler's overflow builtins and `__int128`); the checksums and hashes (against zlib, libxxhash and the SipHash
@@ -26,6 +31,8 @@
   `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them; `scripts/fuzz-coverage.sh` reports corpus coverage.
   See `docs/fuzzing.md`.
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
+- reloco-tidy: `reloco-self-reset-callable` flags a lambda that resets, reassigns or moves the `function`, `inplace_function` or `std::function` it is stored in, which destroys it and its captures mid-call.
+- `mpmc_queue` and `spsc_ring_buffer` have fault points (`reloco::fault::mpmc_*`, `reloco::fault::spsc_*`) where a thread could be preempted, so a single-threaded test can run other threads' operations there. Without `RELOCO_ENABLE_FAULT_INJECTION` they compile to nothing.
 
 ### Changed
 
@@ -44,9 +51,15 @@
 - `io::basic_reactor::poll` runs each object at most once per pass, as documented: cancelling or destroying an object from a callback no longer moves readiness noticed during the pass (a level-triggered watch reported again, a completion posted again) into the pass still running.
 - `token_bucket::time_until` is exact for waits longer than 2^64 nanoseconds (it wrapped around to a short wait), returns `duration::max()` for a wait longer than a `duration` holds, and no longer rounds the periods needed down to zero when the refill per period is near 2^64. `refill` no longer fills the bucket early when the room and the refill per period add up to more than 2^64.
 - `malloc_allocator`: a failed `expand_in_place` (also `realloc`'s in-place attempt) no longer corrupts the heap. It left the block grown over a free neighbor, so a later allocation could overlap the live block. A failed expand now changes nothing.
+- `bytes`: a moved-from `bytes` is empty. It kept its pointer and length while giving up the buffer, so reading it after the new owner let go was a use after free.
+- `ring_buffer` and `sso_ring_buffer` with no storage yet: `consume`, `align_write_head` and the back-inserter `push_back` no longer divide by the zero capacity (`push_back` then wrote through a null pointer).
+- `ring_buffer::align_write_head` pads through the end of the storage to an aligned index at its start; padding that ran past the end used to leave the write position unaligned.
+- `spsc_ring_buffer::try_peek_object` rejects an offset that wraps `offset + size` around; it read far outside the ring. `try_write` of nothing and `read` into an empty span no longer pass null pointers to `memcpy`.
 
 - `expected`'s converting constructor no longer takes the `expected` itself, nor, for an `expected<bool, E>`, any `expected`, as `std::expected` rules out. gcc 11 and 12 picked it to copy a `const result<bool>` returned from a loop or an `if` initializer, building the bool from `explicit operator bool`: false came back true, and an error false. `task<bool>` likewise no longer takes a `result` in `co_return`.
 - gcc 11 and 12 build again: `type_id`'s `==` on two named types compares the names first, so it stays a constant expression for their qualified forms (gcc 11 would not compare two tags' addresses there); no redundant `std::move` in `btree` and `owning_list` `try_clone`; no sign conversion in `try_utf16_length`; tests no longer shadow their fixture's members.
+- `optional::emplace`, `insert` and `replace` assert, in debug builds, when an argument lies inside the value they replace (`o.emplace(*o)`, `o.insert(o->name)`): the old value was destroyed, or moved out, before the argument was read.
+- reloco-tidy: `reloco-aliased-arguments` missed a member reached through an overloaded `operator->` (`opt.emplace(opt->field)`).
 
 ## v0.9.0
 

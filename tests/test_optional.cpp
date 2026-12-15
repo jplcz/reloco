@@ -7,6 +7,7 @@
 #include "reloco/optional.hpp"
 #include <gtest/gtest.h>
 #include <memory>
+#include <string>
 
 RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
@@ -57,6 +58,45 @@ protected:
 };
 
 // --- Tests ---
+
+// The aliasing asserts are debug-only.
+#if !defined(NDEBUG) || defined(RELOCO_DEBUG)
+namespace {
+// Each overwrites the value with one built from (part of) that same value: the old value is destroyed (or moved
+// out, for replace) before the argument is read.
+void emplace_from_own_value() {
+  optional<std::string> o(std::string(40, 'x'));
+  o.emplace(*o);
+}
+void insert_from_own_value() {
+  optional<std::string> o(std::string(40, 'x'));
+  o.insert(*o);
+}
+void replace_from_own_value() {
+  optional<std::string> o(std::string(40, 'x'));
+  (void)o.replace(*o);
+}
+} // namespace
+
+TEST(OptionalAliasingDeathTest, OverwritingFromTheOwnValueTraps) {
+  EXPECT_DEATH(emplace_from_own_value(), "");
+  EXPECT_DEATH(insert_from_own_value(), "");
+  EXPECT_DEATH(replace_from_own_value(), "");
+}
+#endif
+
+TEST(OptionalAliasingTest, ArgumentsOutsideTheValueAreFine) {
+  optional<std::string> o(std::string(40, 'x'));
+  const std::string other(10, 'y');
+  o.emplace(other);
+  EXPECT_EQ(o.value(), other);
+  const optional<std::string> old = o.replace(std::string(3, 'z'));
+  EXPECT_EQ(old.value(), other);
+  EXPECT_EQ(o.value(), "zzz");
+  optional<std::string> empty;
+  empty.emplace(o.value()); // another optional's value
+  EXPECT_EQ(empty.value(), "zzz");
+}
 
 TEST_F(OptionalTest, EmptyState) {
   optional<int> empty1;

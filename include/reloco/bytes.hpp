@@ -122,9 +122,21 @@ public:
   constexpr bytes() noexcept = default;
 
   bytes(const bytes &) = default;
-  bytes(bytes &&) noexcept = default;
+  /** @brief Takes over @p other's view; @p other is left empty, so it never points into a buffer it no longer keeps
+   * alive. */
+  bytes(bytes &&other) noexcept
+      : storage_(std::move(other.storage_)), ptr_(std::exchange(other.ptr_, nullptr)),
+        len_(std::exchange(other.len_, 0)) {}
   bytes &operator=(const bytes &) = default;
-  bytes &operator=(bytes &&) noexcept = default;
+  /** @brief Takes over @p other's view; @p other is left empty. */
+  bytes &operator=(bytes &&other) noexcept {
+    if (this != &other) {
+      storage_ = std::move(other.storage_);
+      ptr_ = std::exchange(other.ptr_, nullptr);
+      len_ = std::exchange(other.len_, 0);
+    }
+    return *this;
+  }
 
   ~bytes() noexcept = default;
 

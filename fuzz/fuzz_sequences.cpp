@@ -6,9 +6,10 @@
 //
 // Input: [container] then operations of two bytes each: [opcode] [argument]. Opcode bit 7 makes the operation's
 // first allocation fail. Containers: vector, sso_vector (4 inline), inline_vector (32), vec_deque, sso_vec_deque
-// (4 inline), inline_vec_deque (32), and outline_vector and outline_vec_deque over a caller's buffer of 32 elements. Elements count their live instances and are not trivially relocatable, so
-// the element-by-element move paths run. Checked after every operation: the same elements as the model, a failed
-// operation changes nothing, and at the end no element is alive and nothing is allocated.
+// (4 inline), inline_vec_deque (32), and outline_vector and outline_vec_deque over a caller's buffer of 32 elements.
+// Elements count their live instances and are not trivially relocatable, so the element-by-element move paths run.
+// Checked after every operation: the same elements as the model, a failed operation changes nothing, and at the end no
+// element is alive and nothing is allocated.
 
 #include "fuzz_alloc.hpp"
 
@@ -38,8 +39,8 @@ using model = std::deque<std::uint32_t>;
 
 reloco::allocator<reloco_fuzz::failing_allocator_tag> alloc;
 
-#define RELOCO_FUZZ_HAS(name, expr)                                                                                   \
-  template <typename C, typename = void> struct name : std::false_type {};                                         \
+#define RELOCO_FUZZ_HAS(name, expr)                                                                                    \
+  template <typename C, typename = void> struct name : std::false_type {};                                             \
   template <typename C> struct name<C, std::void_t<decltype(expr)>> : std::true_type {};
 
 RELOCO_FUZZ_HAS(has_allocate, C::try_allocate(std::declval<reloco::allocator_ref>()))
@@ -188,8 +189,7 @@ template <typename C> void run_on(C &c, input &in) {
         static std::size_t modulus;
         modulus = 2 + arg % 3;
         c.retain([](const tracked &t) noexcept { return t.value % modulus != 0; });
-        ref.erase(std::remove_if(ref.begin(), ref.end(), [](std::uint32_t v) { return v % modulus == 0; }),
-                  ref.end());
+        ref.erase(std::remove_if(ref.begin(), ref.end(), [](std::uint32_t v) { return v % modulus == 0; }), ref.end());
       }
       break;
     case 11:

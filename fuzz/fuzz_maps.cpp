@@ -6,8 +6,9 @@
 //
 // Input: [container] then operations of two bytes each: [opcode] [key]. Opcode bit 7 makes the operation's first
 // allocation fail. Containers: map (red-black), tree_map, btree_map with B = 2 and the default B, flat_map,
-// sso_flat_map (4 entries inline), flat_hash_map, inline_flat_map (16 entries, capacity_exceeded beyond). Checked after every operation: the same entries as the model (in key order for the ordered maps),
-// a failed operation changes nothing, and at the end no element is alive and nothing is allocated.
+// sso_flat_map (4 entries inline), flat_hash_map, inline_flat_map (16 entries, capacity_exceeded beyond). Checked after
+// every operation: the same entries as the model (in key order for the ordered maps), a failed operation changes
+// nothing, and at the end no element is alive and nothing is allocated.
 
 #include "fuzz_alloc.hpp"
 
@@ -41,8 +42,7 @@ template <typename M>
 struct has_bounds<M, std::void_t<decltype(std::declval<M &>().lower_bound(key_type{}))>> : std::true_type {};
 
 template <typename M, typename = void> struct has_pop : std::false_type {};
-template <typename M>
-struct has_pop<M, std::void_t<decltype(std::declval<M &>().try_pop_first())>> : std::true_type {};
+template <typename M> struct has_pop<M, std::void_t<decltype(std::declval<M &>().try_pop_first())>> : std::true_type {};
 
 template <typename M, typename = void> struct has_retain : std::false_type {};
 template <typename M>

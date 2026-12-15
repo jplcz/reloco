@@ -258,6 +258,26 @@ TEST(BytesTest, DefaultConstructedIsEmpty) {
   EXPECT_EQ(b.data(), nullptr);
 }
 
+TEST(BytesTest, MovedFromIsEmpty) {
+  // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
+  // it was a use after free.
+  auto made = bytes::try_copy_from(str_span("hello"));
+  ASSERT_TRUE(made.has_value());
+  bytes source = std::move(*made);
+  bytes moved(std::move(source));
+  EXPECT_TRUE(source.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+  EXPECT_EQ(source.data(), nullptr);
+  EXPECT_FALSE(source.try_at(0).has_value());
+
+  bytes assigned;
+  assigned = std::move(moved);
+  EXPECT_TRUE(moved.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+  EXPECT_FALSE(moved.try_at(0).has_value());
+  ASSERT_EQ(assigned.size(), 5U);
+  assigned.clear();
+  EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
+}
+
 TEST(BytesTest, TryCopyFromEmptySpanProducesEmptyBytes) {
   auto res = bytes::try_copy_from(reloco::span<const std::byte>());
   ASSERT_TRUE(res.has_value());

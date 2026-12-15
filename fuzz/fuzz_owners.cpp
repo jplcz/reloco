@@ -17,6 +17,10 @@
 //   the right and the wrong type, call.
 // - cow over a vector: borrow, own, to_mut (clones a borrowed value), into_owned, try_clone; the borrowed source is
 //   never changed.
+// - inplace_function: small and large captures (relocated, never heap-allocated); move, move-assign, swap (both,
+//   one or neither engaged), reset, call.
+// - optional: emplace, insert, replace, take, take_if, get_or_insert, swap, copy and move (Rust-style: moving
+//   empties the source) construction and assignment.
 // Checked after every operation: exactly the model's values are alive; at the end nothing is alive or allocated.
 
 #include "fuzz_alloc.hpp"
@@ -25,7 +29,9 @@
 #include <reloco/boxed_slice.hpp>
 #include <reloco/cow.hpp>
 #include <reloco/function.hpp>
+#include <reloco/inplace_function.hpp>
 #include <reloco/intrusive_ptr.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 #include <reloco/unique_ptr.hpp>
 #include <reloco/vector.hpp>
@@ -58,7 +64,7 @@ long live_of(const std::array<std::uint32_t, slots> &m) {
   return n;
 }
 
-// ---- unique_ptr ------------------------------------------------------------------------------------------------------
+// ---- unique_ptr -----------------------------------------------------------------------------------------------------
 
 void run_unique(input &in) {
   std::array<reloco::unique_ptr<tracked>, slots> s{};
@@ -104,7 +110,7 @@ void run_unique(input &in) {
   }
 }
 
-// ---- unique_polymorphic_ptr ------------------------------------------------------------------------------------------
+// ---- unique_polymorphic_ptr -----------------------------------------------------------------------------------------
 
 struct base {
   virtual ~base() = default;
@@ -150,7 +156,8 @@ void run_polymorphic(input &in) {
     case 0: {
       const std::uint32_t v = ++counter;
       const bool large = (op & 0x40U) != 0;
-      auto r = large ? ptr::try_allocate<large_derived>(heap.ref(), v) : ptr::try_allocate<small_derived>(heap.ref(), v);
+      auto r =
+          large ? ptr::try_allocate<large_derived>(heap.ref(), v) : ptr::try_allocate<small_derived>(heap.ref(), v);
       if (r) {
         s[a] = std::move(*r);
         m[a] = v;
@@ -188,7 +195,7 @@ void run_polymorphic(input &in) {
   }
 }
 
-// ---- intrusive_ptr ---------------------------------------------------------------------------------------------------
+// ---- intrusive_ptr --------------------------------------------------------------------------------------------------
 
 struct counted : reloco::intrusive_ref_counted<counted, reloco::local_refcount> {
   tracked t;
@@ -274,7 +281,7 @@ void run_intrusive(input &in) {
   }
 }
 
-// ---- boxed_slice -----------------------------------------------------------------------------------------------------
+// ---- boxed_slice ----------------------------------------------------------------------------------------------------
 
 struct cell {
   tracked t{7};
@@ -371,7 +378,7 @@ void run_boxed(input &in) {
   }
 }
 
-// ---- any and function ------------------------------------------------------------------------------------------------
+// ---- any and function -----------------------------------------------------------------------------------------------
 
 struct big {
   std::array<std::uint64_t, 12> pad{};
@@ -406,7 +413,8 @@ void run_any(input &in) {
     case 0: {
       const std::uint32_t v = ++counter;
       const bool large = (op & 0x40U) != 0;
-      auto r = large ? reloco::any::try_allocate(heap.ref(), big(v)) : reloco::any::try_allocate(heap.ref(), tracked(v));
+      auto r =
+          large ? reloco::any::try_allocate(heap.ref(), big(v)) : reloco::any::try_allocate(heap.ref(), tracked(v));
       if (r) {
         s[a] = std::move(*r);
         m[a] = held{v, large};
@@ -533,7 +541,7 @@ void run_function(input &in) {
   }
 }
 
-// ---- cow -------------------------------------------------------------------------------------------------------------
+// ---- cow ------------------------------------------------------------------------------------------------------------
 
 using values = reloco::vector<tracked>;
 
@@ -628,13 +636,173 @@ void run_cow(input &in) {
   }
 }
 
+/** @brief `to = std::move(from)`, for self-moves (one object passed as both) the compiler would warn about. */
+template <typename T> void move_assign(T &to, T &from) { to = std::move(from); }
+
+// ---- inplace_function -----------------------------------------------------------------------------------------------
+
+void run_inplace_function(input &in) {
+  using fn = reloco::inplace_function<std::uint32_t(), 64>;
+  std::array<fn, slots> s{};
+  std::array<std::uint32_t, slots> m{};
+  std::uint32_t counter = 0;
+  while (in.size() >= 3) {
+    const std::uint8_t op = in.take_byte();
+    const std::size_t a = in.take_byte() % slots;
+    const std::size_t b = in.take_byte() % slots;
+    switch (op % 6U) {
+    case 0: {
+      const std::uint32_t v = ++counter;
+      if ((op & 0x40U) != 0) {
+        std::array<std::uint64_t, 4> pad{};
+        pad.fill(v);
+        s[a] = [pad, t = tracked(v)]() noexcept {
+          for (const std::uint64_t p : pad) {
+            RELOCO_FUZZ_CHECK(p == t.value); // the whole capture survived every relocation
+          }
+          return t.value;
+        };
+      } else {
+        s[a] = [t = tracked(v)]() noexcept { return t.value; };
+      }
+      m[a] = v;
+      break;
+    }
+    case 1: // move construction into a temporary, then move assignment back
+      if (a != b) {
+        fn tmp(std::move(s[a]));
+        RELOCO_FUZZ_CHECK(!s[a]);
+        s[b] = std::move(tmp);
+        m[b] = std::exchange(m[a], 0);
+      }
+      break;
+    case 2:
+      s[a].swap(s[b]);
+      std::swap(m[a], m[b]);
+      break;
+    case 3:
+      s[a].reset();
+      m[a] = 0;
+      break;
+    case 4:
+      s[a] = nullptr;
+      m[a] = 0;
+      break;
+    default:
+      move_assign(s[a], s[a]); // self-move leaves it as it was
+      break;
+    }
+    for (std::size_t i = 0; i < slots; ++i) {
+      RELOCO_FUZZ_CHECK(static_cast<bool>(s[i]) == (m[i] != 0));
+      if (s[i]) {
+        RELOCO_FUZZ_CHECK(s[i]() == m[i]);
+      }
+    }
+    RELOCO_FUZZ_CHECK(tracked::live == live_of(m));
+  }
+}
+
+// ---- optional -------------------------------------------------------------------------------------------------------
+
+std::uint32_t value_of(const reloco::optional<tracked> &o) {
+  const auto v = o.try_value();
+  RELOCO_FUZZ_CHECK(v.has_value());
+  return v->get().value;
+}
+
+void run_optional(input &in) {
+  using opt = reloco::optional<tracked>;
+  std::array<opt, slots> s{};
+  std::array<std::uint32_t, slots> m{}; // 0 = empty
+  std::uint32_t counter = 0;
+  while (in.size() >= 3) {
+    const std::uint8_t op = in.take_byte();
+    const std::size_t a = in.take_byte() % slots;
+    const std::size_t b = in.take_byte() % slots;
+    switch (op % 11U) {
+    case 0:
+      s[a].emplace(++counter);
+      m[a] = counter;
+      break;
+    case 1:
+      s[a].insert(tracked(++counter));
+      m[a] = counter;
+      break;
+    case 2: {
+      opt old = s[a].replace(tracked(++counter));
+      RELOCO_FUZZ_CHECK(old.has_value() == (m[a] != 0) && (!old || value_of(old) == m[a]));
+      m[a] = counter;
+      break;
+    }
+    case 3: {
+      opt taken = s[a].take();
+      RELOCO_FUZZ_CHECK(taken.has_value() == (m[a] != 0) && (!taken || value_of(taken) == m[a]));
+      m[a] = 0;
+      break;
+    }
+    case 4: {
+      const bool odd = (op & 0x40U) != 0;
+      opt taken = s[a].take_if([odd](tracked &t) noexcept { return (t.value % 2U != 0) == odd; });
+      const bool expect = m[a] != 0 && (m[a] % 2U != 0) == odd;
+      RELOCO_FUZZ_CHECK(taken.has_value() == expect);
+      if (expect) {
+        m[a] = 0;
+      }
+      break;
+    }
+    case 5: {
+      const std::uint32_t v = ++counter;
+      tracked &got = s[a].get_or_insert(tracked(v));
+      if (m[a] == 0) {
+        m[a] = v;
+      }
+      RELOCO_FUZZ_CHECK(got.value == m[a]);
+      break;
+    }
+    case 6:
+      s[a].swap(s[b]);
+      std::swap(m[a], m[b]);
+      break;
+    case 7: // copy assignment (self included)
+      s[b] = s[a];
+      m[b] = m[a];
+      break;
+    case 8: // move assignment empties the source (self-move changes nothing)
+      if (a != b) {
+        s[b] = std::move(s[a]);
+        m[b] = std::exchange(m[a], 0);
+      } else {
+        move_assign(s[a], s[a]);
+      }
+      break;
+    case 9: { // copy and move construction
+      opt copy(s[a]);
+      opt moved(std::move(copy));
+      RELOCO_FUZZ_CHECK(!copy.has_value() && moved.has_value() == (m[a] != 0));
+      break;
+    }
+    default:
+      s[a].reset();
+      m[a] = 0;
+      break;
+    }
+    for (std::size_t i = 0; i < slots; ++i) {
+      RELOCO_FUZZ_CHECK(s[i].has_value() == (m[i] != 0));
+      if (s[i]) {
+        RELOCO_FUZZ_CHECK(value_of(s[i]) == m[i]);
+      }
+    }
+    RELOCO_FUZZ_CHECK(tracked::live == live_of(m));
+  }
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
   input in(data, size);
   alloc_state = {};
   tracked::live = 0;
-  switch (in.take_byte() % 7U) {
+  switch (in.take_byte() % 9U) {
   case 0:
     run_unique(in);
     break;
@@ -653,8 +821,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   case 5:
     run_function(in);
     break;
-  default:
+  case 6:
     run_cow(in);
+    break;
+  case 7:
+    run_inplace_function(in);
+    break;
+  default:
+    run_optional(in);
     break;
   }
   RELOCO_FUZZ_CHECK(tracked::live == 0);

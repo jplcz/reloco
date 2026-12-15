@@ -218,7 +218,9 @@ Place placeOf(const Expr *e) {
     return isTrackedVar(v) ? Place{v, {}} : Place{};
   }
   if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
-    if (me->isArrow() && !llvm::isa<CXXThisExpr>(strip(me->getBase())))
+    // Through an overloaded `operator->` (`opt->field`, `view->field`) placeOf of the operator call has already
+    // stepped to the object the field belongs to; a raw pointer's pointee is not tracked.
+    if (me->isArrow() && !llvm::isa<CXXThisExpr>(strip(me->getBase())) && !isOverloadedArrow(me->getBase()))
       return {};
     Place p = placeOf(me->getBase());
     if (!p)

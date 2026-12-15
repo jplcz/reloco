@@ -22,7 +22,7 @@ struct failing_allocator_tag {};
 struct allocator_state {
   long outstanding = 0;
   bool fail_next = false;
-  long budget = -1; ///< Allocations left before every later one fails; -1 means no limit.
+  long budget = -1;          ///< Allocations left before every later one fails; -1 means no limit.
   bool expect_wiped = false; ///< Every block freed must be all zero bytes (for secure containers).
 };
 

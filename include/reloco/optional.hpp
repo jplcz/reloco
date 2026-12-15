@@ -677,6 +677,8 @@ public:
   // NOLINTNEXTLINE(reloco-must-use-result)
   optional replace(U &&value) & noexcept(std::is_nothrow_constructible_v<T, U &&> &&
                                          std::is_nothrow_move_constructible_v<T>) {
+    // `o.replace(*o)` would build the new value from the old one after take() moved it out.
+    RELOCO_DEBUG_ASSERT(!points_into_value(value), "optional::replace: the argument refers to the value it replaces");
     optional old = take();
     construct(std::forward<U>(value));
     return old;
@@ -740,8 +742,17 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_ptr() const && = delete;
 
+  /**
+   * @brief Replaces any value with one constructed in place from @p args.
+   *
+   * The old value is destroyed first, so no argument may refer to it. reloco-aliased-arguments flags
+   * `o.emplace(*o)` and `o.insert(o->member)` at compile time, and debug builds assert when an argument lies inside
+   * the value. An argument pointing into memory the value owns elsewhere (`o.emplace(o->items[0])`) is not caught.
+   */
   template <typename... Args>
   T &emplace(Args &&...args) & noexcept(std::is_nothrow_constructible_v<T, Args...>) RELOCO_LIFETIMEBOUND {
+    RELOCO_DEBUG_ASSERT((!points_into_value(args) && ...),
+                        "optional::emplace: an argument refers to the value it replaces");
     destroy();
     construct(std::forward<Args>(args)...);
     return value_;
@@ -767,6 +778,21 @@ public:
   }
 
 private:
+  /** @brief Whether the object @p arg lies inside the held value (false when empty, or for a function). */
+  template <typename A> [[nodiscard, maybe_unused]] bool points_into_value(const A &arg) const noexcept {
+    if constexpr (!std::is_object_v<A> || std::is_volatile_v<A>) {
+      return false;
+    } else {
+      if (!has_value_)
+        return false;
+      const std::less<const void *> lt{};
+      // One past the value is a valid address to compare against.
+      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+      return !lt(std::addressof(arg), std::addressof(value_)) && lt(std::addressof(arg), std::addressof(value_) + 1);
+      RELOCO_END_UNSAFE_BUFFER_USAGE
+    }
+  }
+
   using storage::construct;
   using storage::destroy;
   using storage::has_value_;

@@ -229,6 +229,22 @@ RELOCO_TIDY_CHECK(MutableGlobalCheck);
 RELOCO_TIDY_CHECK(VirtualCallInCtorCheck);
 // Copy/move-constructing a polymorphic base from a derived object slices it.
 RELOCO_TIDY_CHECK(SlicingCheck);
+// A lambda stored in an owning callable wrapper (reloco::function, reloco::inplace_function, std::function) may not
+// reset, reassign or move that same wrapper: that destroys the running callable and its captures mid-call.
+class SelfResetCallableCheck : public RelocoCheck {
+public:
+  SelfResetCallableCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *ctx);
+  void storeOptions(clang::tidy::ClangTidyOptions::OptionMap &opts) override;
+  void registerMatchers(MatchFinder *finder) override;
+  void check(const MatchFinder::MatchResult &result) override;
+  bool isLanguageVersionSupported(const LangOptions &lo) const override { return lo.CPlusPlus; }
+
+private:
+  // Semicolon-separated qualified names of the wrapper class templates.
+  std::string wrappersOpt_;
+  std::vector<std::string> wrappers_;
+  std::set<unsigned> reported_;
+};
 // Pointers, integers and floats used as conditions must be compared explicitly.
 RELOCO_TIDY_CHECK(ImplicitBoolCheck);
 // Lambdas must list their captures; `[=]` and `[&]` are banned.

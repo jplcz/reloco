@@ -35,7 +35,7 @@
   do {                                                                                                                 \
     const auto &reloco_fuzz_r_ = (expr);                                                                               \
     if (!reloco_fuzz_r_) {                                                                                             \
-      ::reloco_fuzz::failed_result(__FILE__, __LINE__, #expr, reloco_fuzz_r_.error());                                \
+      ::reloco_fuzz::failed_result(__FILE__, __LINE__, #expr, reloco_fuzz_r_.error());                                 \
     }                                                                                                                  \
   } while (false)
 
@@ -84,9 +84,7 @@ public:
   [[nodiscard]] reloco::span<const std::byte> bytes() const noexcept {
     return {reinterpret_cast<const std::byte *>(data_), size_};
   }
-  [[nodiscard]] reloco::string_view text() const noexcept {
-    return {reinterpret_cast<const char *>(data_), size_};
-  }
+  [[nodiscard]] reloco::string_view text() const noexcept { return {reinterpret_cast<const char *>(data_), size_}; }
   [[nodiscard]] const std::uint8_t *data() const noexcept { return data_; }
   [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
@@ -104,9 +102,7 @@ inline reloco::span<const std::byte> in_span(const std::vector<std::byte> &b, st
 }
 
 /** @brief Whether the first @p n bytes of @p a and @p b are equal. */
-inline bool same(const void *a, const void *b, std::size_t n) noexcept {
-  return n == 0 || std::memcmp(a, b, n) == 0;
-}
+inline bool same(const void *a, const void *b, std::size_t n) noexcept { return n == 0 || std::memcmp(a, b, n) == 0; }
 
 RELOCO_END_UNSAFE_BUFFER_USAGE
 

@@ -35,8 +35,7 @@ struct token {
   std::string text;
 
   friend bool operator==(const token &a, const token &b) {
-    return a.kind == b.kind && a.boolean == b.boolean && a.sized == b.sized && a.value == b.value &&
-           a.text == b.text;
+    return a.kind == b.kind && a.boolean == b.boolean && a.sized == b.sized && a.value == b.value && a.text == b.text;
   }
 };
 

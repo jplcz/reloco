@@ -34,6 +34,7 @@
 #include "default_allocator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "fault_injection.hpp"
 #include "span.hpp"
 #include <atomic>
 #include <cstring>
@@ -41,6 +42,22 @@
 #include <type_traits>
 
 namespace reloco {
+
+/**
+ * @brief Fault points of `spsc_ring_buffer` (see `docs/fault-injection.md`), for simulating the other thread in a
+ * single-threaded test: a hook runs where one side could be preempted, and may run operations of the *other* side
+ * (the producer's inside the consumer's and the other way round; never the same side, which the ring forbids).
+ */
+namespace fault {
+/** @brief The producer has read the consumer's index and sized the free space, before handing it out. */
+RELOCO_FAULT_TAG(spsc_producer_reserve);
+/** @brief The producer is about to publish written elements. */
+RELOCO_FAULT_TAG(spsc_producer_commit);
+/** @brief The consumer has read the producer's index and sized the readable data, before handing it out. */
+RELOCO_FAULT_TAG(spsc_consumer_acquire);
+/** @brief The consumer is about to release consumed elements. */
+RELOCO_FAULT_TAG(spsc_consumer_release);
+} // namespace fault
 
 RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
@@ -139,6 +156,7 @@ public:
     }
 
     const size_type available = cap_ - (w - r);
+    RELOCO_FAULT_POINT(fault::spsc_producer_reserve);
     if (available == 0)
       return {};
 
@@ -154,6 +172,7 @@ public:
   }
 
   void commit(const size_type count) & noexcept {
+    RELOCO_FAULT_POINT(fault::spsc_producer_commit);
     const size_type w = write_idx_.load(std::memory_order_relaxed);
     write_idx_.store(w + count, std::memory_order_release);
   }
@@ -161,6 +180,8 @@ public:
   // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
   RELOCO_BEGIN_UNSAFE_CODE
   [[nodiscard]] result<void> try_write(span<const T> data) & noexcept {
+    if (data.empty())
+      return {}; // nothing to copy: the slices (and the data) may be null, which memcpy must not be given
     auto [s1, s2] = write_slices(data.size()); // Request exact size!
     if (s1.size() + s2.size() < data.size()) {
       return reloco::unexpected(error::capacity_exceeded);
@@ -281,6 +302,7 @@ public:
     }
 
     const size_type available = w - r;
+    RELOCO_FAULT_POINT(fault::spsc_consumer_acquire);
     if (available == 0)
       return {};
 
@@ -296,6 +318,7 @@ public:
   }
 
   void consume(size_type count) & noexcept {
+    RELOCO_FAULT_POINT(fault::spsc_consumer_release);
     const size_type r = read_idx_.load(std::memory_order_relaxed);
     read_idx_.store(r + count, std::memory_order_release);
   }
@@ -303,6 +326,8 @@ public:
   // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
   RELOCO_BEGIN_UNSAFE_CODE
   size_type read(span<T> dest) & noexcept {
+    if (dest.empty())
+      return 0; // nothing to copy into: the destination may be null, which memcpy must not be given
     auto [s1, s2] = read_slices(dest.size()); // Request exact size!
     if (s1.empty())
       return 0;
@@ -374,10 +399,13 @@ public:
     static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
 
     const std::size_t req_elems = sizeof(U) / sizeof(T);
-    auto [s1, s2] = read_slices(offset + req_elems); // Ensure data is present!
+    // Saturated: a huge offset must not wrap around to a small request (and then pass the check below).
+    const std::size_t wanted =
+        offset > static_cast<std::size_t>(-1) - req_elems ? static_cast<std::size_t>(-1) : offset + req_elems;
+    auto [s1, s2] = read_slices(wanted); // Ensure data is present!
 
     const std::size_t total_avail = s1.size() + s2.size();
-    if (total_avail < offset + req_elems) {
+    if (req_elems > total_avail || offset > total_avail - req_elems) {
       return reloco::unexpected(error::out_of_bounds);
     }
 

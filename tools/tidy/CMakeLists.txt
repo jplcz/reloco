@@ -91,6 +91,7 @@ add_library(reloco-tidy MODULE
     src/BannedConstructCheck.cpp
     src/MemberOrderCheck.cpp
     src/VirtualCallCheck.cpp
+    src/SelfResetCallableCheck.cpp
     src/ImplicitBoolCheck.cpp
     src/BorrowCheck.cpp)
 set_target_properties(reloco-tidy PROPERTIES

@@ -106,16 +106,16 @@ void block_round_trip(reloco::span<const std::byte> plain) {
 #if defined(RELOCO_FUZZ_HAVE_LZ4)
   RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
   std::vector<std::byte> theirs(plain.size());
-  const int m = LZ4_decompress_safe(reinterpret_cast<const char *>(packed.data()),
-                                    reinterpret_cast<char *>(theirs.data()), static_cast<int>(*n),
-                                    static_cast<int>(theirs.size()));
+  const int m =
+      LZ4_decompress_safe(reinterpret_cast<const char *>(packed.data()), reinterpret_cast<char *>(theirs.data()),
+                          static_cast<int>(*n), static_cast<int>(theirs.size()));
   RELOCO_FUZZ_CHECK(m >= 0 && static_cast<std::size_t>(m) == plain.size());
   RELOCO_FUZZ_CHECK(reloco_fuzz::same(theirs.data(), plain.data(), plain.size()));
 
   std::vector<std::byte> their_packed(static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(plain.size()))));
-  const int k = LZ4_compress_default(reinterpret_cast<const char *>(plain.data()),
-                                     reinterpret_cast<char *>(their_packed.data()), static_cast<int>(plain.size()),
-                                     static_cast<int>(their_packed.size()));
+  const int k =
+      LZ4_compress_default(reinterpret_cast<const char *>(plain.data()), reinterpret_cast<char *>(their_packed.data()),
+                           static_cast<int>(plain.size()), static_cast<int>(their_packed.size()));
   RELOCO_FUZZ_CHECK(k > 0 || plain.size() == 0);
   RELOCO_END_UNSAFE_BUFFER_USAGE
   if (k > 0) {

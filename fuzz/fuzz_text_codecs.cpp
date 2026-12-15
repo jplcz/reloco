@@ -169,7 +169,8 @@ void fuzz_utf8(reloco::string_view text) {
 void fuzz_utf16(reloco::span<const std::byte> bytes) {
   std::vector<char16_t> units(bytes.size() / 2);
   for (std::size_t i = 0; i < units.size(); ++i) {
-    units[i] = static_cast<char16_t>(static_cast<unsigned>(bytes[2 * i]) | static_cast<unsigned>(bytes[2 * i + 1]) << 8U);
+    units[i] =
+        static_cast<char16_t>(static_cast<unsigned>(bytes[2 * i]) | static_cast<unsigned>(bytes[2 * i + 1]) << 8U);
   }
   const reloco::span<const char16_t> text(units.data(), units.size());
   const bool valid = reloco::is_valid_utf16(text);

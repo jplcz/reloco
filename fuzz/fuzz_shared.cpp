@@ -52,8 +52,8 @@ struct counts {
 };
 
 struct model {
-  std::array<std::uint32_t, 6> strong{}; ///< The object id in each strong slot; 0 when empty.
-  std::array<std::uint32_t, 4> weak{};   ///< The object id each weak slot observes; 0 when empty.
+  std::array<std::uint32_t, 6> strong{};   ///< The object id in each strong slot; 0 when empty.
+  std::array<std::uint32_t, 4> weak{};     ///< The object id each weak slot observes; 0 when empty.
   std::map<std::uint32_t, counts> objects; ///< Objects with an owner or an observer.
 
   void add_strong(std::uint32_t id) {
@@ -140,8 +140,9 @@ template <typename F> std::uint32_t id_of(const typename F::strong_type &p) {
   return g ? (*g)->id : 0;
 }
 
-template <typename F> void check(const std::array<typename F::strong_type, 6> &s,
-                                 const std::array<typename F::weak_type, 4> &w, const model &m) {
+template <typename F>
+void check(const std::array<typename F::strong_type, 6> &s, const std::array<typename F::weak_type, 4> &w,
+           const model &m) {
   for (std::size_t i = 0; i < s.size(); ++i) {
     const std::uint32_t id = m.strong[i];
     RELOCO_FUZZ_CHECK(id_of<F>(s[i]) == id);

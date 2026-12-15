@@ -71,6 +71,8 @@ public:
    */
   void consume(size_type count) & noexcept {
     count = std::min(count, this->len_);
+    if (count == 0)
+      return; // also a ring with no storage yet, where `% cap_` would divide by zero
     this->head_ = (this->head_ + count) % this->cap_;
     this->len_ -= count;
   }
@@ -1102,6 +1104,8 @@ public:
   RELOCO_BEGIN_UNSAFE_CODE
   void align_write_head(std::size_t alignment) & noexcept {
     static_assert(sizeof(T) == 1, "Alignment padding requires a byte-oriented buffer");
+    if (this->cap_ == 0)
+      return; // no storage, nothing to pad
 
     const std::size_t physical_tail = (this->head_ + this->len_) % this->cap_;
     const auto current_addr = reinterpret_cast<std::size_t>(static_cast<const T *>(this->data_) + physical_tail);
@@ -1110,9 +1114,15 @@ public:
     if (remainder == 0)
       return; // Already aligned
 
-    const std::size_t padding_needed = alignment - remainder;
+    std::size_t padding_needed = alignment - remainder;
+    if (physical_tail + padding_needed >= this->cap_) {
+      // The aligned spot is past the end of the storage: the write position wraps to its start, which need not be
+      // aligned. Pad through the wrap to the first aligned index there.
+      const auto start_addr = reinterpret_cast<std::size_t>(this->data_);
+      padding_needed = (this->cap_ - physical_tail) + (alignment - start_addr % alignment) % alignment;
+    }
 
-    // Just fake-write padding bytes by increasing len_
+    // Just fake-write padding bytes by increasing len_ (nothing, when there is no room to reach an aligned index)
     if (this->free_space() >= padding_needed) {
       this->commit(padding_needed);
     }
@@ -1444,6 +1454,9 @@ public:
    * Required to support standard library std::back_inserter.
    */
   void push_back(const_reference value) & noexcept {
+    if (this->cap_ == 0)
+      return; // no storage: dropped, like push_back_overwrite
+
     // Write to the current physical tail
     std::size_t physical_tail = (this->head_ + this->len_) % this->cap_;
     static_cast<T *>(this->data_)[physical_tail] = value;
