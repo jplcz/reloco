@@ -212,6 +212,20 @@
 #endif
 
 /**
+ * @def RELOCO_EXCLUSIVE
+ * @brief Marks a member function of a `RELOCO_INTERIOR_MUTABLE` class that needs exclusive access, like a Rust method
+ * taking `&mut self` on a type whose other methods take `&self`: `once_cell::take()`, `once_cell::get_mut()`.
+ * reloco-borrow-check counts a call to it as a change, so it is reported while anything borrows the object.
+ * `&&`-qualified members are exclusive without it. Place it first: `RELOCO_EXCLUSIVE [[nodiscard]] result<T> take();`.
+ * Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_EXCLUSIVE [[clang::annotate("reloco_exclusive")]]
+#else
+#define RELOCO_EXCLUSIVE
+#endif
+
+/**
  * @def RELOCO_COPYABLE
  * @brief Marks a class/struct as implicitly copyable, like Rust's `Copy` trait. reloco-tidy's
  * `reloco-implicit-copy` warns whenever a class without this marker is copied implicitly

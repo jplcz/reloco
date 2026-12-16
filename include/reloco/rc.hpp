@@ -468,7 +468,7 @@ template <typename T, typename U> [[nodiscard]] bool operator<(const rc<T> &lhs,
  * Does not keep the object alive; call `lock()` to obtain an `rc` (or
  * `error::pointer_expired` if the object is already gone).
  */
-template <typename T> class RELOCO_POINTER weak_rc : private detail::requires_explicit_send_sync {
+template <typename T> class RELOCO_OWNER weak_rc : private detail::requires_explicit_send_sync {
 public:
   constexpr weak_rc() noexcept = default;
 

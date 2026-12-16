@@ -996,7 +996,8 @@ private:
       if (uo->isIncrementDecrementOp())
         return Access::mutate;
       if (uo->getOpcode() == UO_AddrOf)
-        return top->getType().isConstQualified() ? Access::read : Access::borrow_mut;
+        return top->getType().isConstQualified() || isInteriorMutable(top->getType()) ? Access::read
+                                                                                       : Access::borrow_mut;
       return Access::read;
     }
     if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(parent)) {
@@ -1011,8 +1012,23 @@ private:
         return md->isConst() ? Access::read : Access::mutate;
       return argAccess(oc->getDirectCallee(), oc, top);
     }
-    if (const auto *call = llvm::dyn_cast<CallExpr>(parent))
+    if (const auto *call = llvm::dyn_cast<CallExpr>(parent)) {
+      // `std::move(x)` / `std::forward<T>(x)` only casts: what happens to x is what happens to the cast's result.
+      if (const FunctionDecl *fd = call->getDirectCallee();
+          fd && fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward") &&
+          call->getNumArgs() == 1 && strip(call->getArg(0)) == strip(top)) {
+        const Expr *cast = call;
+        for (const Stmt *p = parentOf(cast); p && (llvm::isa<ImplicitCastExpr>(p) || llvm::isa<ParenExpr>(p) ||
+                                                   llvm::isa<MaterializeTemporaryExpr>(p));
+             p = parentOf(p))
+          cast = llvm::cast<Expr>(p);
+        // Initialising a value from it moves out of x; binding a reference to it does not.
+        if (const VarDecl *into = initializedVar(cast); into && !into->getType()->isReferenceType())
+          return Access::mutate;
+        return classify(cast);
+      }
       return argAccess(call->getDirectCallee(), call, top);
+    }
     if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent))
       return argAccess(ce->getConstructor(), ce, top);
     return Access::read;
@@ -1040,8 +1056,16 @@ private:
   // A non-const method of a RELOCO_INTERIOR_MUTABLE object other than assignment: Rust's `&self` method.
   static bool sharedCall(const CXXMethodDecl *md, const Expr *obj) {
     if (llvm::isa<CXXConstructorDecl>(md) || llvm::isa<CXXDestructorDecl>(md) || md->isCopyAssignmentOperator() ||
-        md->isMoveAssignmentOperator() || md->getOverloadedOperator() == OO_Equal)
+        md->isMoveAssignmentOperator() || md->getOverloadedOperator() == OO_Equal ||
+        md->getRefQualifier() == RQ_RValue)
       return false;
+    // RELOCO_EXCLUSIVE: a `&mut self` member of an otherwise `&self` type (once_cell::take()).
+    const FunctionDecl *pattern = md->getInstantiatedFromMemberFunction() ? md->getInstantiatedFromMemberFunction() : md;
+    for (const FunctionDecl *m : {static_cast<const FunctionDecl *>(md), pattern})
+      for (const FunctionDecl *r : m->redecls())
+        for (const auto *a : r->specific_attrs<AnnotateAttr>())
+          if (a->getAnnotation() == "reloco_exclusive")
+            return false;
     return isInteriorMutable(obj->getType());
   }
 

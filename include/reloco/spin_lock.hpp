@@ -106,7 +106,7 @@ namespace reloco {
  * See this file's top-level docs for when to reach for this instead of
  * `reloco::mutex`.
  */
-class RELOCO_CAPABILITY("mutex") RELOCO_ATOMIC_LOCK spin_lock {
+class RELOCO_INTERIOR_MUTABLE RELOCO_CAPABILITY("mutex") RELOCO_ATOMIC_LOCK spin_lock {
 public:
   constexpr spin_lock() noexcept = default;
 

@@ -79,15 +79,83 @@ inline constexpr array<std::uint8_t, 30> inflate_dist_extra{0, 0, 0, 0, 1, 1, 2,
 inline constexpr array<std::uint8_t, 19> inflate_codelen_order{16, 17, 18, 0, 8,  7, 9,  6, 10, 5,
                                                                11, 4,  12, 3, 13, 2, 14, 1, 15};
 
+// The input side of an inflater: the bytes and the bit buffer read from them.
+struct inflate_bit_reader {
+  span<const std::byte> in_;
+  std::size_t pos_{0};
+  std::uint64_t buffer_{0};
+  unsigned count_{0};
+
+  void refill() noexcept {
+    while (count_ <= 56 && pos_ < in_.size()) {
+      buffer_ |= static_cast<std::uint64_t>(in_[pos_++]) << count_;
+      count_ += 8;
+    }
+  }
+
+  void drop(unsigned n) noexcept {
+    buffer_ >>= n;
+    count_ -= n;
+  }
+
+  result<unsigned> bits(unsigned n) noexcept {
+    if (count_ < n) {
+      refill();
+      if (count_ < n) {
+        return reloco::unexpected(error::bad_message);
+      }
+    }
+    const auto v = static_cast<unsigned>(buffer_ & ((std::uint64_t{1} << n) - 1U));
+    drop(n);
+    return v;
+  }
+
+  template <std::size_t Symbols, unsigned FastBits>
+  result<unsigned> decode(const inflate_huffman<Symbols, FastBits> &h) noexcept {
+    if (count_ < inflate_max_bits) {
+      refill();
+    }
+    const std::uint16_t entry = h.fast[static_cast<std::size_t>(buffer_ & (h.fast_size - 1U))];
+    if (entry != 0) {
+      const unsigned len = entry >> 12U;
+      if (len > count_) {
+        return reloco::unexpected(error::bad_message);
+      }
+      drop(len);
+      return entry & 0x0FFFU;
+    }
+    // Longer than the table: walk the canonical code a bit at a time.
+    int code = 0;
+    int first = 0;
+    int index = 0;
+    for (unsigned len = 1; len <= inflate_max_bits; ++len) {
+      if (len > count_) {
+        return reloco::unexpected(error::bad_message);
+      }
+      code |= static_cast<int>((buffer_ >> (len - 1U)) & 1U);
+      const int count = h.count[len];
+      if (code - count < first) {
+        drop(len);
+        return h.symbol[static_cast<std::size_t>(index + (code - first))];
+      }
+      index += count;
+      first += count;
+      first <<= 1;
+      code <<= 1;
+    }
+    return reloco::unexpected(error::bad_message); // an incomplete code's unused bit pattern
+  }
+};
+
 class inflater {
 public:
   inflater(span<const std::byte> in, span<std::byte> out, inflate_workspace &work) noexcept
-      : in_(in), out_(out), work_(work) {}
+      : rd_{in}, out_(out), work_(work) {}
 
   result<inflate_result> run() noexcept {
     bool last = false;
     while (!last) {
-      auto header = bits(3);
+      auto header = rd_.bits(3);
       if (!header) {
         return reloco::unexpected(header.error());
       }
@@ -110,108 +178,49 @@ public:
         return reloco::unexpected(block.error());
       }
     }
-    return inflate_result{pos_ - bit_count_ / 8U, produced_};
+    return inflate_result{rd_.pos_ - rd_.count_ / 8U, produced_};
   }
 
 private:
-  span<const std::byte> in_;
+  // The bit reader and the workspace are separate members, so reading bits does not touch the code tables a
+  // block is decoded with (disjoint borrows, as reloco-borrow-check requires).
+  inflate_bit_reader rd_;
   span<std::byte> out_;
-  std::size_t pos_{0};
   std::size_t produced_{0};
-  std::uint64_t bit_buffer_{0};
-  unsigned bit_count_{0};
   inflate_workspace &work_;
-
-  void refill() noexcept {
-    while (bit_count_ <= 56 && pos_ < in_.size()) {
-      bit_buffer_ |= static_cast<std::uint64_t>(in_[pos_++]) << bit_count_;
-      bit_count_ += 8;
-    }
-  }
-
-  void drop(unsigned n) noexcept {
-    bit_buffer_ >>= n;
-    bit_count_ -= n;
-  }
-
-  result<unsigned> bits(unsigned n) noexcept {
-    if (bit_count_ < n) {
-      refill();
-      if (bit_count_ < n) {
-        return reloco::unexpected(error::bad_message);
-      }
-    }
-    const auto v = static_cast<unsigned>(bit_buffer_ & ((std::uint64_t{1} << n) - 1U));
-    drop(n);
-    return v;
-  }
-
-  template <std::size_t Symbols, unsigned FastBits>
-  result<unsigned> decode(const inflate_huffman<Symbols, FastBits> &h) noexcept {
-    if (bit_count_ < inflate_max_bits) {
-      refill();
-    }
-    const std::uint16_t entry = h.fast[static_cast<std::size_t>(bit_buffer_ & (h.fast_size - 1U))];
-    if (entry != 0) {
-      const unsigned len = entry >> 12U;
-      if (len > bit_count_) {
-        return reloco::unexpected(error::bad_message);
-      }
-      drop(len);
-      return entry & 0x0FFFU;
-    }
-    // Longer than the table: walk the canonical code a bit at a time.
-    int code = 0;
-    int first = 0;
-    int index = 0;
-    for (unsigned len = 1; len <= inflate_max_bits; ++len) {
-      if (len > bit_count_) {
-        return reloco::unexpected(error::bad_message);
-      }
-      code |= static_cast<int>((bit_buffer_ >> (len - 1U)) & 1U);
-      const int count = h.count[len];
-      if (code - count < first) {
-        drop(len);
-        return h.symbol[static_cast<std::size_t>(index + (code - first))];
-      }
-      index += count;
-      first += count;
-      first <<= 1;
-      code <<= 1;
-    }
-    return reloco::unexpected(error::bad_message); // an incomplete code's unused bit pattern
-  }
 
   result<void> stored() noexcept {
     // Back to a byte boundary, then hand unread whole bytes back to the input.
-    drop(bit_count_ % 8U);
-    pos_ -= bit_count_ / 8U;
-    bit_buffer_ = 0;
-    bit_count_ = 0;
-    if (in_.size() - pos_ < 4) {
+    rd_.drop(rd_.count_ % 8U);
+    rd_.pos_ -= rd_.count_ / 8U;
+    rd_.buffer_ = 0;
+    rd_.count_ = 0;
+    if (rd_.in_.size() - rd_.pos_ < 4) {
       return reloco::unexpected(error::bad_message);
     }
-    const unsigned len = static_cast<unsigned>(in_[pos_]) | (static_cast<unsigned>(in_[pos_ + 1]) << 8U);
-    const unsigned nlen = static_cast<unsigned>(in_[pos_ + 2]) | (static_cast<unsigned>(in_[pos_ + 3]) << 8U);
-    pos_ += 4;
+    const unsigned len =
+        static_cast<unsigned>(rd_.in_[rd_.pos_]) | (static_cast<unsigned>(rd_.in_[rd_.pos_ + 1]) << 8U);
+    const unsigned nlen =
+        static_cast<unsigned>(rd_.in_[rd_.pos_ + 2]) | (static_cast<unsigned>(rd_.in_[rd_.pos_ + 3]) << 8U);
+    rd_.pos_ += 4;
     if (len != (~nlen & 0xFFFFU)) {
       return reloco::unexpected(error::bad_message);
     }
-    if (in_.size() - pos_ < len) {
+    if (rd_.in_.size() - rd_.pos_ < len) {
       return reloco::unexpected(error::bad_message);
     }
     if (out_.size() - produced_ < len) {
       return reloco::unexpected(error::capacity_exceeded);
     }
     for (unsigned i = 0; i < len; ++i) {
-      out_[produced_++] = in_[pos_++];
+      out_[produced_++] = rd_.in_[rd_.pos_++];
     }
     return {};
   }
 
   result<void> codes() noexcept {
     for (;;) {
-      auto sym = decode(work_.litlen);
+      auto sym = rd_.decode(work_.litlen);
       if (!sym) {
         return reloco::unexpected(sym.error());
       }
@@ -229,19 +238,19 @@ private:
       if (lsym >= inflate_length_base.size()) {
         return reloco::unexpected(error::bad_message);
       }
-      auto lextra = bits(inflate_length_extra[lsym]);
+      auto lextra = rd_.bits(inflate_length_extra[lsym]);
       if (!lextra) {
         return reloco::unexpected(lextra.error());
       }
       const std::size_t len = inflate_length_base[lsym] + *lextra;
-      auto dsym = decode(work_.dist);
+      auto dsym = rd_.decode(work_.dist);
       if (!dsym) {
         return reloco::unexpected(dsym.error());
       }
       if (*dsym >= inflate_dist_base.size()) {
         return reloco::unexpected(error::bad_message);
       }
-      auto dextra = bits(inflate_dist_extra[*dsym]);
+      auto dextra = rd_.bits(inflate_dist_extra[*dsym]);
       if (!dextra) {
         return reloco::unexpected(dextra.error());
       }
@@ -273,7 +282,7 @@ private:
   }
 
   result<void> dynamic() noexcept {
-    auto counts = bits(14);
+    auto counts = rd_.bits(14);
     if (!counts) {
       return reloco::unexpected(counts.error());
     }
@@ -286,7 +295,7 @@ private:
     auto &lengths = work_.lengths;
     lengths = {};
     for (unsigned i = 0; i < ncode; ++i) {
-      auto len = bits(3);
+      auto len = rd_.bits(3);
       if (!len) {
         return reloco::unexpected(len.error());
       }
@@ -299,7 +308,7 @@ private:
     lengths = {};
     unsigned index = 0;
     while (index < nlen + ndist) {
-      auto sym = decode(codelen);
+      auto sym = rd_.decode(codelen);
       if (!sym) {
         return reloco::unexpected(sym.error());
       }
@@ -314,19 +323,19 @@ private:
           return reloco::unexpected(error::bad_message);
         }
         value = lengths[index - 1];
-        auto r = bits(2);
+        auto r = rd_.bits(2);
         if (!r) {
           return reloco::unexpected(r.error());
         }
         repeat = 3 + *r;
       } else if (*sym == 17) {
-        auto r = bits(3);
+        auto r = rd_.bits(3);
         if (!r) {
           return reloco::unexpected(r.error());
         }
         repeat = 3 + *r;
       } else {
-        auto r = bits(7);
+        auto r = rd_.bits(7);
         if (!r) {
           return reloco::unexpected(r.error());
         }

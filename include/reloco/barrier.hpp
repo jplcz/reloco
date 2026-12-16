@@ -34,6 +34,7 @@
  */
 
 #include "futex.hpp"
+#include "lifetime.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -45,7 +46,7 @@ namespace reloco {
  * @brief A reusable rendezvous point for exactly `num_threads` threads,
  * matching Rust's `std::sync::Barrier`.
  */
-class barrier {
+class RELOCO_INTERIOR_MUTABLE barrier {
 public:
   /**
    * @brief Constructs a barrier that releases a wave of waiting threads

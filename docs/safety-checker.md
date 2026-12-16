@@ -473,8 +473,11 @@ io::async_read_some(rd, fd, buf, on_read);
 r.poll();                                 // fine: the reactor changes through any reference by design
 ```
 
-Assigning to it, moving from it and destroying it are still changes. reloco's `io::basic_reactor` and `io::io_strand`
-carry it.
+Assigning to it, moving from it and destroying it are still changes, and so is calling a member marked
+`RELOCO_EXCLUSIVE` (Rust's `&mut self` on such a type: `once_cell::take()`, `get_mut()`) or a `&&`-qualified one
+(`into_inner() &&`). reloco's reactor and strand, mutexes and lock types (`mutex`, `guarded_mutex`, `rw_lock`,
+`spin_lock`), `condvar`, `once_cell`/`once_lock`/`lazy_lock`, `barrier`, `latch`, `semaphore`, `event` and
+`cancellation_source` carry it: a lock guard or token may coexist with further `lock()`/`cancel()` calls.
 
 #### Exits, exemptions and limits
 
@@ -1308,7 +1311,7 @@ The macros expand to `_Pragma("region ...")`, which GCC, Clang and MSVC accept s
 
 ## Macro reference (`reloco/lifetime.hpp`)
 
-`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_INTERIOR_MUTABLE`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
+`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_INTERIOR_MUTABLE`, `RELOCO_EXCLUSIVE`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
 `RELOCO_BORROW_EXEMPT`, `RELOCO_CHECKED`, `RELOCO_SAFE_MATH`,
 `RELOCO_MUST_CONSUME`, `RELOCO_CONSUMES`, `RELOCO_UNGUARDED`, `RELOCO_SEND`, `RELOCO_NOT_SEND`, `RELOCO_SYNC`,
 `RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_SYNC`, `RELOCO_NS(tag)`, `RELOCO_NS_TRANSLATOR`, `RELOCO_EARLY_STATIC`, `RELOCO_UNSAFE_BUFFER_USAGE`, `RELOCO_BEGIN/END_SAFE_CODE`,

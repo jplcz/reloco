@@ -756,3 +756,52 @@ int plain_loop_polled_under_op() {
   l.poll();  // expect: reloco-borrow-check
   return a.ticks();
 }
+
+// RELOCO_EXCLUSIVE: a `&mut self` member of an interior-mutable type is still a change.
+template <typename T> class RELOCO_INTERIOR_MUTABLE lazy_slot {
+public:
+  T &get_or_init() & noexcept RELOCO_LIFETIMEBOUND { return v_; }
+  RELOCO_EXCLUSIVE T take() noexcept { return v_; }
+  T into_inner() && noexcept { return v_; }
+
+private:
+  T v_{};
+};
+int slot_reads_coexist() noexcept {
+  lazy_slot<int> s;
+  int &a = s.get_or_init();
+  int &b = s.get_or_init();  // fine: get_or_init takes `&self`
+  return a + b;
+}
+int slot_taken_under_borrow() noexcept {
+  lazy_slot<int> s;
+  int &a = s.get_or_init();
+  const int t = s.take();  // expect: reloco-borrow-check
+  return a + t;
+}
+int slot_consumed_under_borrow() noexcept {
+  lazy_slot<int> s;
+  int &a = s.get_or_init();
+  const int t = std::move(s).into_inner();  // expect: reloco-borrow-check
+  return a + t;
+}
+
+// Moving out of an object a pointer still points into.
+int moved_under_borrow() {
+  std::vector<int> v{1, 2, 3};
+  const int *p = v.data();
+  std::vector<int> moved(std::move(v));  // expect: reloco-borrow-check
+  return *p + static_cast<int>(moved.size());
+}
+int moved_by_assignment_under_borrow() {
+  std::vector<int> v{1, 2, 3};
+  const int *p = v.data();
+  std::vector<int> moved = std::move(v);  // expect: reloco-borrow-check
+  return *p + static_cast<int>(moved.size());
+}
+int rvalue_ref_is_a_mutable_borrow() {
+  std::vector<int> v{1, 2, 3};
+  const int *p = v.data();
+  std::vector<int> &&r = std::move(v);  // expect: reloco-borrow-check
+  return *p + static_cast<int>(r.size());
+}

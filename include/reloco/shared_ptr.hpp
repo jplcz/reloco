@@ -464,7 +464,7 @@ template <typename T, typename U>
  * Does not keep the object alive; call `lock()` to obtain a `shared_ptr`
  * (or `error::pointer_expired` if the object is already gone).
  */
-template <typename T> class RELOCO_POINTER weak_ptr : private detail::requires_explicit_send_sync {
+template <typename T> class RELOCO_OWNER weak_ptr : private detail::requires_explicit_send_sync {
 public:
   constexpr weak_ptr() noexcept = default;
 

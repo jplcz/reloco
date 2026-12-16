@@ -30,6 +30,7 @@
 #include "duration.hpp"
 #include "futex.hpp"
 #include "instant.hpp"
+#include "lifetime.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -74,7 +75,7 @@ private:
 } // namespace detail
 
 /** @brief Manual-reset event: once set, every wait returns until `reset()`. */
-class event {
+class RELOCO_INTERIOR_MUTABLE event {
 public:
   explicit event(bool initially_set = false) noexcept : word_(initially_set) {}
 
@@ -118,7 +119,7 @@ private:
 };
 
 /** @brief Auto-reset event: each `set()` lets one wait through. */
-class auto_reset_event {
+class RELOCO_INTERIOR_MUTABLE auto_reset_event {
 public:
   explicit auto_reset_event(bool initially_set = false) noexcept : word_(initially_set) {}
 

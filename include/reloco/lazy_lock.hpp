@@ -66,6 +66,7 @@
  * without ever touching `F` again, so `F` need not itself be `Sync`.
  */
 
+#include "lifetime.hpp"
 #include "once_lock.hpp"
 #include "send_sync.hpp"
 
@@ -79,7 +80,8 @@ namespace reloco {
  * captured at construction time, matching Rust's stable
  * `std::sync::LazyLock<T, F>`. See the file-level documentation above.
  */
-template <typename T, typename F> class lazy_lock : private detail::requires_explicit_send_sync {
+template <typename T, typename F>
+class RELOCO_INTERIOR_MUTABLE lazy_lock : private detail::requires_explicit_send_sync {
   static_assert(std::is_invocable_r_v<T, F &>, "lazy_lock<T, F>: F must be invocable as T()");
 
 public:

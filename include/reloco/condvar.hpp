@@ -54,6 +54,7 @@
 #include "detail/compat.hpp"
 #include "duration.hpp"
 #include "guarded_mutex.hpp"
+#include "lifetime.hpp"
 #include "mutex.hpp"
 #include "unique_lock.hpp"
 
@@ -68,7 +69,7 @@ template <typename Guard> struct wait_timeout_result {
   bool timed_out; ///< `true` if the wait ended because the timeout elapsed.
 };
 
-class condvar {
+class RELOCO_INTERIOR_MUTABLE condvar {
 public:
   condvar() noexcept = default;
   condvar(const condvar &) = delete;

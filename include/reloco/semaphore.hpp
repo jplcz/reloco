@@ -34,6 +34,7 @@
 #include "duration.hpp"
 #include "futex.hpp"
 #include "instant.hpp"
+#include "lifetime.hpp"
 
 #include <atomic>
 #include <cstdint>
@@ -41,7 +42,7 @@
 namespace reloco {
 
 /** @brief Counting semaphore. Not copyable or movable: threads wait on its address. */
-class semaphore {
+class RELOCO_INTERIOR_MUTABLE semaphore {
 public:
   /** @brief The largest count `release` may reach. */
   static constexpr std::uint32_t max_count = UINT32_MAX;
