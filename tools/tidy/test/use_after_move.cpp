@@ -202,3 +202,68 @@ template <typename T> std::size_t template_use_after_move(T s) {
   return s.size() + other.size(); // expect: reloco-use-after-move
 }
 std::size_t instantiate_move() { return template_use_after_move(std::string("x")); }
+
+// --- a move through a pointer alias or an identity helper moves the object itself -------------------------------------
+template <typename T> T &same_ref(T &v) { return v; }
+std::string &first_of(std::string &a, std::string &) { return a; }
+struct pair_of_strings {
+  std::string a;
+  std::string b;
+};
+
+void moved_through_pointer() {
+  auto p = std::make_unique<std::string>("x");
+  std::unique_ptr<std::string> *pp = &p;
+  auto other = std::move(*pp);
+  (void)(*pp)->size(); // expect: reloco-use-after-move
+  (void)other;
+}
+void moved_through_pointer_used_directly() {
+  std::string s = "x";
+  std::string *ps = &s;
+  std::string other = std::move(*ps);
+  (void)s.size(); // expect: reloco-use-after-move
+}
+void moved_field_through_arrow() {
+  pair_of_strings pr;
+  pair_of_strings *pp = &pr;
+  std::string other = std::move(pp->a);
+  (void)pr.b.size();
+  (void)pr.a.size(); // expect: reloco-use-after-move
+}
+void moved_through_helper() {
+  std::string s = "x";
+  std::string other = std::move(same_ref(s));
+  (void)same_ref(s).size(); // expect: reloco-use-after-move
+}
+void moved_through_two_arg_helper() {
+  std::string s = "x";
+  std::string t = "y";
+  std::string other = std::move(first_of(s, t));
+  (void)t.size();
+  (void)s.size(); // expect: reloco-use-after-move
+}
+void lambda_reads_through_pointer() {
+  auto p = std::make_unique<std::string>("x");
+  auto *pp = &p;
+  auto read = [pp]() { return (*pp)->size(); };
+  auto other = std::move(p);
+  (void)read(); // expect: reloco-use-after-move
+}
+void ok_pointer_retargeted(bool c) {
+  std::string s = "x";
+  std::string t = "y";
+  std::string *ps = &s;
+  if (c)
+    ps = &t;
+  std::string other = std::move(*ps);
+  (void)s.size();
+}
+void ok_pointer_used_after_new_owner() {
+  auto p = std::make_unique<std::string>("x");
+  std::unique_ptr<std::string> *pp = &p;
+  auto other = std::move(*pp);
+  (void)other->size();
+  *pp = std::make_unique<std::string>("y");
+  (void)(*pp)->size();
+}
