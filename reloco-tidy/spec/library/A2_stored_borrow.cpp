@@ -1,0 +1,213 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule A2: a constructor or member function that stores a borrow carried by a parameter into the object makes the
+// object borrow the argument: the argument must outlive the object (or the next store that replaces it).
+//
+// Rust:      struct Parser<'a> { input: &'a str } — storing a borrow gives the type a lifetime; fn set(&mut self,
+//            cb: impl FnMut() + 'a) ties the callback's captures to the object.
+// Prevents:  the object reaching through a pointer, view, allocator handle or callback whose target died.
+// Derived:   from the body: a member initialiser or assignment of the parameter (or of a view, closure or container
+//            built from it) into a member, or passing it to a member's constructor or method that stores it.
+//            Holds for every class, not only those already marked RELOCO_POINTER. Elements of a container template
+//            (`push_back(T)`) are not parameters here: the container carries what its elements borrow (rule B6).
+// Hint:      RELOCO_LIFETIME_CAPTURE_BY_THIS (or RELOCO_LIFETIMEBOUND on a constructor) must be written on such a
+//            parameter.
+
+#include "rules.hpp"
+
+#include <reloco/arena_allocator.hpp>
+#include <reloco/function.hpp>
+#include <reloco/inplace_function.hpp>
+#include <reloco/lifetime.hpp>
+#include <reloco/malloc_allocator.hpp>
+#include <reloco/vector.hpp>
+
+#include <memory>
+#include <optional>
+#include <string>
+
+using rules::sink;
+
+// case: bad pointer_member_without_hint run
+namespace a2_ptr {
+struct RELOCO_POINTER cursor {
+  const std::string *text_;
+  explicit cursor(const std::string &t) : text_(&t) {} // expect: reloco-lifetime-annotations
+  char first() const { return (*text_)[0]; }
+};
+} // namespace a2_ptr
+void bad_pointer_member_without_hint() {
+  const a2_ptr::cursor c(std::string(40, 'x'));
+  sink(c.first()); // expect: reloco-borrow-check
+}
+
+// case: good pointer_member_with_hint run
+namespace a2_ptr_ok {
+struct RELOCO_POINTER cursor {
+  const std::string *text_;
+  explicit cursor(const std::string &t RELOCO_LIFETIMEBOUND) : text_(&t) {}
+  char first() const { return (*text_)[0]; }
+};
+} // namespace a2_ptr_ok
+void good_pointer_member_with_hint() {
+  const std::string text(40, 'x');
+  const a2_ptr_ok::cursor c(text);
+  sink(c.first());
+}
+
+// case: bad setter_without_hint run
+namespace a2_setter {
+struct RELOCO_POINTER cursor {
+  const std::string *text_ = nullptr;
+  void attach(const std::string &t) { text_ = &t; } // expect: reloco-lifetime-annotations
+  char first() const { return (*text_)[0]; }
+};
+} // namespace a2_setter
+void bad_setter_without_hint() {
+  a2_setter::cursor c;
+  {
+    const std::string text(40, 'x');
+    c.attach(text);
+  }
+  sink(c.first()); // expect: reloco-borrow-check
+}
+
+// case: bad allocator_handle_in_owner run
+namespace a2_alloc {
+// Not a pointer class: it owns its numbers, but they live in memory `a` hands out.
+struct numbers {
+  reloco::vector<int> v_;
+  explicit numbers(reloco::allocator_ref a) noexcept : v_(a) {} // expect: reloco-lifetime-annotations
+  void fill() noexcept {
+    for (int i = 0; i < 8; ++i)
+      (void)v_.try_push_back(i);
+  }
+};
+} // namespace a2_alloc
+void bad_allocator_handle_in_owner() {
+  std::optional<a2_alloc::numbers> keep;
+  {
+    reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+    keep.emplace(arena.ref()); // expect: reloco-borrow-check @dies
+    keep->fill();
+  }
+  sink(keep->v_[0]); // expect: reloco-borrow-check @dies
+}
+
+// case: good allocator_handle_in_owner_hinted run
+namespace a2_alloc_ok {
+struct numbers {
+  reloco::vector<int> v_;
+  explicit numbers(reloco::allocator_ref a RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : v_(a) {}
+  void fill() noexcept {
+    for (int i = 0; i < 8; ++i)
+      (void)v_.try_push_back(i);
+  }
+};
+} // namespace a2_alloc_ok
+void good_allocator_handle_in_owner_hinted() {
+  reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+  a2_alloc_ok::numbers n(arena.ref());
+  n.fill();
+  sink(n.v_[0]);
+}
+
+// case: bad callback_registry_without_hint run
+namespace a2_cb {
+struct button {
+  reloco::inplace_function<long()> on_click_;
+  void set_on_click(reloco::inplace_function<long()> f) noexcept { // expect: reloco-lifetime-annotations
+    on_click_ = std::move(f);
+  }
+  long click() noexcept { return on_click_(); }
+};
+} // namespace a2_cb
+void bad_callback_registry_without_hint() {
+  a2_cb::button b;
+  {
+    const std::string label(40, 'x');
+    b.set_on_click([&label]() noexcept { return static_cast<long>(label[0]); });
+  }
+  sink(b.click()); // expect: reloco-borrow-check
+}
+
+// case: good callback_registry_hinted run
+namespace a2_cb_ok {
+struct button {
+  reloco::inplace_function<long()> on_click_;
+  void set_on_click(reloco::inplace_function<long()> f RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    on_click_ = std::move(f);
+  }
+  long click() noexcept { return on_click_(); }
+};
+} // namespace a2_cb_ok
+void good_callback_registry_hinted() {
+  const std::string label(40, 'x');
+  a2_cb_ok::button b;
+  b.set_on_click([&label]() noexcept { return static_cast<long>(label[0]); });
+  sink(b.click());
+}
+
+// case: good callback_without_captures
+namespace a2_cb_plain {
+struct button {
+  reloco::inplace_function<long()> on_click_;
+  void set_on_click(reloco::inplace_function<long()> f RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    on_click_ = std::move(f);
+  }
+};
+} // namespace a2_cb_plain
+void good_callback_without_captures() {
+  a2_cb_plain::button b;
+  {
+    const long n = 7;
+    b.set_on_click([n]() noexcept { return n; }); // a copy: nothing is borrowed
+  }
+}
+
+// case: good copies_the_argument run
+namespace a2_copy {
+struct label {
+  std::string text_;
+  explicit label(const std::string &t) : text_(t) {} // a copy borrows nothing: no hint needed
+};
+} // namespace a2_copy
+void good_copies_the_argument() {
+  const a2_copy::label l(std::string(40, 'x'));
+  sink(l.text_[0]);
+}
+
+// case: good uses_without_storing run
+namespace a2_use {
+struct counter {
+  long total_ = 0;
+  void add(const std::string &t) noexcept { total_ += static_cast<long>(t.size()); }
+};
+} // namespace a2_use
+void good_uses_without_storing() {
+  a2_use::counter c;
+  c.add(std::string(40, 'x'));
+  sink(c.total_);
+}
+
+// case: bad forwarded_to_member_store run
+namespace a2_fwd {
+struct RELOCO_POINTER cursor {
+  const std::string *text_ = nullptr;
+  void attach(const std::string &t RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { text_ = &t; }
+  char first() const { return (*text_)[0]; }
+};
+struct RELOCO_POINTER reader {
+  cursor c_;
+  // The member's own method stores the argument, so this method stores it too.
+  void open(const std::string &t) noexcept { c_.attach(t); } // expect: reloco-lifetime-annotations
+  char first() const { return c_.first(); }
+};
+} // namespace a2_fwd
+void bad_forwarded_to_member_store() {
+  a2_fwd::reader r;
+  r.open(std::string(40, 'x'));
+  sink(r.first()); // expect: reloco-borrow-check
+}

@@ -1,0 +1,146 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule B6: a value that carries borrows passes them on to whatever keeps it. A container of views borrows what its
+// elements view; a function wrapper borrows what its closure captures by reference; a container built from an
+// allocator handle borrows the allocator; a task borrows its coroutine's reference parameters. The keeper may not
+// outlive any of them, and the borrows are transitive (a vector allocating from an arena that allocates from a
+// stack buffer borrows the buffer).
+//
+// Rust:      Vec<&'a str>, Box<dyn Fn() + 'a>, Vec<T, &'a Arena>, impl Future + 'a.
+// Prevents:  a container, callback registry or executor reaching a dead object through a stored element.
+// Derived:   what a value carries from how it is built (B6 is how A1/A2 see through values); what a call keeps
+//            from the callee (A2) or, for a container template, from the element parameter.
+
+#include "rules.hpp"
+
+#include <reloco/arena_allocator.hpp>
+#include <reloco/coroutine.hpp>
+#include <reloco/executor.hpp>
+#include <reloco/function.hpp>
+#include <reloco/inplace_function.hpp>
+#include <reloco/vector.hpp>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using rules::sink;
+
+// case: bad vector_of_views_outlives_strings run
+void bad_vector_of_views_outlives_strings() {
+  std::vector<std::string_view> views;
+  {
+    const std::string s(40, 'x');
+    views.push_back(s);
+  }
+  sink(views[0][0]); // expect: reloco-borrow-check
+}
+
+// case: good vector_of_views_inside_scope run
+void good_vector_of_views_inside_scope() {
+  const std::string s(40, 'x');
+  std::vector<std::string_view> views;
+  views.push_back(s);
+  sink(views[0][0]);
+}
+
+// case: bad callbacks_outlive_captured_local run
+void bad_callbacks_outlive_captured_local() {
+  std::vector<std::function<long()>> callbacks;
+  {
+    const std::string s(40, 'x');
+    callbacks.emplace_back([&s]() { return static_cast<long>(s[0]); });
+  }
+  sink(callbacks[0]()); // expect: reloco-borrow-check
+}
+
+// case: bad inplace_functions_outlive_captured_local run
+void bad_inplace_functions_outlive_captured_local() {
+  reloco::vector<reloco::inplace_function<long()>> callbacks;
+  {
+    const std::string s(40, 'x');
+    (void)callbacks.try_push_back([&s]() noexcept { return static_cast<long>(s[0]); });
+  }
+  sink(callbacks[0]()); // expect: reloco-borrow-check
+}
+
+// case: good callbacks_capture_copies run
+void good_callbacks_capture_copies() {
+  std::vector<std::function<long()>> callbacks;
+  {
+    const std::string s(40, 'x');
+    callbacks.emplace_back([s]() { return static_cast<long>(s[0]); });
+  }
+  sink(callbacks[0]());
+}
+
+// case: bad optional_container_outlives_arena run
+void bad_optional_container_outlives_arena() {
+  std::optional<reloco::vector<int>> keep;
+  {
+    reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+    keep.emplace(arena.ref()); // expect: reloco-borrow-check @dies
+    for (int i = 0; i < 8; ++i)
+      (void)keep->try_push_back(i);
+  }
+  sink((*keep)[0]); // expect: reloco-borrow-check @dies
+}
+
+// case: bad allocator_handle_through_helper run
+namespace b6_pick {
+inline reloco::allocator_ref pick(reloco::arena_allocator &a RELOCO_LIFETIMEBOUND) noexcept { return a.ref(); }
+} // namespace b6_pick
+void bad_allocator_handle_through_helper() {
+  std::optional<reloco::vector<int>> keep;
+  {
+    reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+    keep.emplace(b6_pick::pick(arena)); // expect: reloco-borrow-check @dies
+    for (int i = 0; i < 8; ++i)
+      (void)keep->try_push_back(i);
+  }
+  sink((*keep)[0]); // expect: reloco-borrow-check @dies
+}
+
+// case: bad task_outlives_referenced_local run
+namespace b6_task {
+inline reloco::task<void> count(int &n) {
+  ++n;
+  co_return;
+}
+} // namespace b6_task
+void bad_task_outlives_referenced_local() {
+  reloco::static_executor<1> ex;
+  {
+    int local = 0;
+    (void)ex.try_spawn(b6_task::count(local)); // the task is lazy: it runs after `local` is gone
+  }
+  ex.run_until_idle(); // expect: reloco-borrow-check
+}
+
+// case: good task_runs_while_local_lives run
+void good_task_runs_while_local_lives() {
+  int local = 0;
+  reloco::static_executor<1> ex;
+  (void)ex.try_spawn(b6_task::count(local));
+  ex.run_until_idle();
+  sink(local);
+}
+
+// case: bad function_wrapper_member_outlives_capture run
+namespace b6_holder {
+struct holder { // a type-erased carrier: its borrows follow the object (A3)
+  reloco::inplace_function<long()> f;
+};
+} // namespace b6_holder
+void bad_function_wrapper_member_outlives_capture() {
+  b6_holder::holder h;
+  {
+    const std::string s(40, 'x');
+    h.f = [&s]() noexcept { return static_cast<long>(s[0]); };
+  }
+  sink(h.f()); // expect: reloco-borrow-check
+}

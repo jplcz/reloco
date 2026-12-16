@@ -1,0 +1,755 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#include "Mir.h"
+
+#include "clang/AST/ParentMap.h"
+#include "clang/Analysis/CFG.h"
+#include "clang/Basic/SourceManager.h"
+
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+
+#include <memory>
+#include <optional>
+
+using namespace clang;
+
+namespace reloco::tidy {
+
+std::string Local::name() const {
+  if (isThis)
+    return "*this";
+  if (!label.empty())
+    return label;
+  if (decl)
+    return decl->getNameAsString();
+  return "a temporary";
+}
+
+namespace {
+
+bool isStdCall(const CallExpr *c, llvm::StringRef name) {
+  const FunctionDecl *fd = c->getDirectCallee();
+  return fd && fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == name;
+}
+
+class Lowerer {
+public:
+  Lowerer(const FunctionDecl *fn, ASTContext &ctx, Facts &facts, Body &body)
+      : fn_(fn), ctx_(ctx), facts_(facts), body_(body), pm_(fn->getBody()) {}
+
+  bool run() {
+    CFG::BuildOptions opts;
+    opts.AddImplicitDtors = true;
+    opts.AddTemporaryDtors = true;
+    opts.AddLifetime = true;
+    opts.AddInitializers = true;
+    opts.setAllAlwaysAdd();
+    cfg_ = CFG::buildCFG(fn_, fn_->getBody(), &ctx_, opts);
+    if (!cfg_)
+      return false;
+    // Temporaries whose destructor the CFG runs: they end there; the others end with their full expression.
+    for (const CFGBlock *b : *cfg_)
+      for (const CFGElement &el : *b)
+        if (auto td = el.getAs<CFGTemporaryDtor>())
+          withDtor_.insert(td->getBindTemporaryExpr());
+    body_.blocks.resize(cfg_->getNumBlockIDs());
+    body_.entry = cfg_->getEntry().getBlockID();
+    thisLocal_ = addLocal(Local{nullptr, nullptr, true});
+    for (const ParmVarDecl *p : fn_->parameters())
+      varLocal_[p] = addLocal(Local{p, nullptr, false});
+    for (const CFGBlock *b : *cfg_) {
+      Block &blk = body_.blocks[b->getBlockID()];
+      for (const CFGBlock::AdjacentBlock &s : b->succs())
+        if (const CFGBlock *sb = s.getReachableBlock())
+          blk.succs.push_back(sb->getBlockID());
+      for (const CFGBlock::AdjacentBlock &p : b->preds())
+        if (const CFGBlock *pb = p.getReachableBlock())
+          blk.preds.push_back(pb->getBlockID());
+      ops_ = &blk.ops;
+      for (const CFGElement &el : *b)
+        element(el);
+    }
+    return true;
+  }
+
+private:
+  LocalId addLocal(Local l) {
+    body_.locals.push_back(l);
+    return static_cast<LocalId>(body_.locals.size() - 1);
+  }
+
+  std::optional<LocalId> varLocal(const ValueDecl *d) {
+    const auto *vd = llvm::dyn_cast_or_null<VarDecl>(d);
+    if (!vd || !vd->hasLocalStorage())
+      return std::nullopt;
+    if (auto it = varLocal_.find(vd); it != varLocal_.end())
+      return it->second;
+    if (vd->getDeclContext() != fn_)
+      return std::nullopt; // captured from an enclosing function
+    const LocalId id = addLocal(Local{vd, nullptr, false});
+    varLocal_[vd] = id;
+    return id;
+  }
+
+  // The temporary an expression materialises, keyed by its CXXBindTemporaryExpr when it has one.
+  std::optional<LocalId> tempLocal(const Expr *e) {
+    const Expr *key = nullptr;
+    const MaterializeTemporaryExpr *mte = nullptr;
+    if ((mte = llvm::dyn_cast<MaterializeTemporaryExpr>(e))) {
+      const Expr *sub = mte->getSubExpr()->IgnoreImpCasts();
+      key = llvm::isa<CXXBindTemporaryExpr>(sub) ? sub : mte;
+    } else if (llvm::isa<CXXBindTemporaryExpr>(e)) {
+      key = e;
+    }
+    if (!key)
+      return std::nullopt;
+    if (auto it = tempLocal_.find(key); it != tempLocal_.end())
+      return it->second;
+    const LocalId id = addLocal(Local{nullptr, key, false});
+    tempLocal_[key] = id;
+    if (mte && mte->getExtendingDecl()) {
+      extended_[mte->getExtendingDecl()].push_back(id);
+    } else if (!withDtor_.count(llvm::dyn_cast<CXXBindTemporaryExpr>(key))) {
+      // Ends with the full expression it belongs to.
+      const Stmt *top = key;
+      while (const Stmt *parent = pm_.getParent(top)) {
+        if (!llvm::isa<Expr>(parent))
+          break;
+        top = parent;
+      }
+      if (const Stmt *parent = pm_.getParent(top); parent && llvm::isa<DeclStmt>(parent))
+        top = parent;
+      fullExprEnd_[top].push_back(id);
+    }
+    return id;
+  }
+
+  // The place a glvalue designates, if it is rooted in a local, `this` or a temporary.
+  std::optional<Place> placeOf(const Expr *e) {
+    if (!e)
+      return std::nullopt;
+    e = e->IgnoreParens();
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+      switch (ic->getCastKind()) {
+      case CK_NoOp:
+      case CK_DerivedToBase:
+      case CK_UncheckedDerivedToBase:
+        return placeOf(ic->getSubExpr());
+      default:
+        return std::nullopt;
+      }
+    }
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+      auto id = varLocal(dre->getDecl());
+      if (!id)
+        return std::nullopt;
+      Place p;
+      p.root = *id;
+      p.deref = dre->getDecl()->getType()->isReferenceType();
+      return p;
+    }
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+      const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+      if (!fd)
+        return std::nullopt;
+      const Expr *base = me->getBase()->IgnoreParenImpCasts();
+      if (me->isArrow()) {
+        if (llvm::isa<CXXThisExpr>(base)) {
+          Place p;
+          p.root = thisLocal_;
+          p.path.push_back(fd);
+          return p;
+        }
+        auto inner = pointerRoot(me->getBase());
+        if (!inner)
+          return std::nullopt;
+        Place p;
+        p.root = *inner;
+        p.deref = true;
+        return p;
+      }
+      auto p = placeOf(me->getBase());
+      if (p && !p->deref)
+        p->path.push_back(fd);
+      return p;
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+      auto inner = pointerRoot(u->getSubExpr());
+      if (!inner)
+        return std::nullopt;
+      Place p;
+      p.root = *inner;
+      p.deref = true;
+      return p;
+    }
+    if (llvm::isa<MaterializeTemporaryExpr>(e) || llvm::isa<CXXBindTemporaryExpr>(e)) {
+      if (auto id = tempLocal(e)) {
+        Place p;
+        p.root = *id;
+        return p;
+      }
+    }
+    return std::nullopt;
+  }
+
+  // The local a pointer-valued expression is read from: `p`, `s.ptr`.
+  std::optional<LocalId> pointerRoot(const Expr *e) {
+    e = e->IgnoreParens();
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e); ic && ic->getCastKind() == CK_LValueToRValue)
+      if (auto p = placeOf(ic->getSubExpr()))
+        return p->root;
+    return std::nullopt;
+  }
+
+  LoanId newLoan(const Place &p, SourceLocation at, bool weak = false) {
+    Loan l;
+    l.place = p;
+    l.weak = weak;
+    l.origin = at;
+    body_.loans.push_back(l);
+    const LoanId id = static_cast<LoanId>(body_.loans.size() - 1);
+    if (weak) {
+      Loan strong = l;
+      strong.weak = false;
+      body_.loans.push_back(strong);
+      body_.loans[id].strongTwin = static_cast<LoanId>(body_.loans.size() - 1);
+    }
+    return id;
+  }
+
+  // Loans of a glvalue that is borrowed (bound to a reference, its address taken).
+  void bind(const Expr *e, Sources &out) {
+    if (!e)
+      return;
+    e = e->IgnoreParens();
+    if (const auto *co = llvm::dyn_cast<ConditionalOperator>(e)) {
+      bind(co->getTrueExpr(), out);
+      bind(co->getFalseExpr(), out);
+      return;
+    }
+    if (auto p = placeOf(e)) {
+      if (p->deref)
+        out.push_back({Source::copy, p->root}); // a reborrow: what the reference or pointer refers to
+      else
+        out.push_back({Source::loan, newLoan(*p, e->getBeginLoc())});
+      return;
+    }
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+      bind(ic->getSubExpr(), out);
+      return;
+    }
+    value(e, out); // a call returning a reference: what that reference borrows
+  }
+
+  // Loans a value carries.
+  void value(const Expr *e, Sources &out) {
+    if (!e)
+      return;
+    e = e->IgnoreParens();
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+      if (ic->getCastKind() == CK_LValueToRValue) {
+        if (facts_.carrier(ic->getType()))
+          copyOf(ic->getSubExpr(), out);
+        return;
+      }
+      if (ic->getCastKind() == CK_ArrayToPointerDecay) {
+        bind(ic->getSubExpr(), out);
+        return;
+      }
+      value(ic->getSubExpr(), out);
+      return;
+    }
+    if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {
+      value(ce->getSubExpr(), out);
+      return;
+    }
+    if (const auto *mte = llvm::dyn_cast<MaterializeTemporaryExpr>(e)) {
+      value(mte->getSubExpr(), out);
+      return;
+    }
+    if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e)) {
+      value(bt->getSubExpr(), out);
+      return;
+    }
+    if (const auto *ec = llvm::dyn_cast<ExprWithCleanups>(e)) {
+      value(ec->getSubExpr(), out);
+      return;
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e)) {
+      if (u->getOpcode() == UO_AddrOf)
+        bind(u->getSubExpr(), out);
+      return;
+    }
+    if (const auto *co = llvm::dyn_cast<ConditionalOperator>(e)) {
+      value(co->getTrueExpr(), out);
+      value(co->getFalseExpr(), out);
+      return;
+    }
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e)) {
+      if (bo->isAdditiveOp() && bo->getType()->isPointerType()) {
+        value(bo->getLHS(), out);
+        value(bo->getRHS(), out);
+      }
+      return;
+    }
+    if (const auto *le = llvm::dyn_cast<LambdaExpr>(e)) {
+      auto init = le->capture_init_begin();
+      for (const LambdaCapture &c : le->captures()) {
+        const Expr *ie = init != le->capture_init_end() ? *init : nullptr;
+        ++init;
+        if (!c.capturesVariable())
+          continue;
+        if (c.getCaptureKind() == LCK_ByRef) {
+          if (auto id = varLocal(c.getCapturedVar())) {
+            Place p;
+            p.root = *id;
+            if (c.getCapturedVar()->getType()->isReferenceType())
+              out.push_back({Source::copy, *id});
+            else
+              out.push_back({Source::loan, newLoan(p, c.getLocation(), /*weak=*/true)});
+          }
+        } else if (ie) {
+          value(ie, out);
+        }
+      }
+      return;
+    }
+    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
+      const CXXConstructorDecl *ctor = ce->getConstructor();
+      if (!facts_.carrier(ce->getType()))
+        return;
+      if (ctor->isCopyOrMoveConstructor() && ce->getNumArgs() >= 1) {
+        copyOf(ce->getArg(0), out);
+        return;
+      }
+      args(ctor, ce->arguments(), 0, out);
+      return;
+    }
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
+      member(mc->getMethodDecl(), mc->getImplicitObjectArgument(), mc->arguments(), 0, out);
+      return;
+    }
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e)) {
+      if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee()); md && oc->getNumArgs() > 0) {
+        member(md, oc->getArg(0), oc->arguments(), 1, out);
+        return;
+      }
+    }
+    if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
+      if ((isStdCall(c, "move") || isStdCall(c, "forward")) && c->getNumArgs() == 1) {
+        copyOf(c->getArg(0), out);
+        return;
+      }
+      if (const FunctionDecl *fd = c->getDirectCallee(); fd && facts_.carrier(c->getType()))
+        args(fd, c->arguments(), 0, out);
+      return;
+    }
+  }
+
+  // The loans of the value an expression designates when it is copied or moved: a local's loans, or a temporary's.
+  void copyOf(const Expr *e, Sources &out) {
+    if (auto p = placeOf(e)) {
+      if (body_.locals[p->root].temp && p->path.empty() && !p->deref)
+        value(e, out); // a temporary carries what the expression that built it borrows
+      else
+        out.push_back({Source::copy, p->root});
+    } else {
+      value(e, out);
+    }
+  }
+
+  template <typename R> void args(const FunctionDecl *fd, R range, unsigned skip, Sources &out) {
+    unsigned i = 0;
+    for (const Expr *a : range) {
+      const unsigned idx = i++;
+      if (idx < skip)
+        continue;
+      const unsigned p = idx - skip;
+      if (p >= fd->getNumParams() || !facts_.paramFlows(fd, p))
+        continue;
+      if (fd->getParamDecl(p)->getType()->isReferenceType() &&
+          !fd->getParamDecl(p)->getType()->isRValueReferenceType())
+        bind(a, out);
+      else
+        value(a, out);
+    }
+  }
+
+  template <typename R>
+  void member(const CXXMethodDecl *md, const Expr *obj, R range, unsigned skip, Sources &out) {
+    if (!md || !obj)
+      return;
+    const auto *closure = md->getParent();
+    if (closure->isLambda()) {
+      // What a closure's result refers to comes from its captures.
+      if (auto p = placeOf(obj); p && facts_.carrier(md->getReturnType()))
+        out.push_back({Source::copyStrong, p->root});
+      return;
+    }
+    switch (facts_.memberResult(md)) {
+    case Facts::ResultFrom::nothing:
+      break;
+    case Facts::ResultFrom::object:
+      bind(obj, out);
+      break;
+    case Facts::ResultFrom::objectsBorrows:
+      copyOf(obj, out);
+      break;
+    }
+    args(md, range, skip, out);
+  }
+
+  void emit(Op op) { ops_->push_back(std::move(op)); }
+
+  void access(const Expr *e, AccessKind kind, SourceLocation at) {
+    auto p = placeOf(e);
+    if (!p)
+      return;
+    Op op{Op::write};
+    op.place = *p;
+    op.access = kind;
+    op.loc = at;
+    emit(std::move(op));
+  }
+
+  // The local an xvalue `std::move(x)` / `static_cast<T &&>(x)` moves from.
+  const Expr *movedFrom(const Expr *a) {
+    a = a->IgnoreParenImpCasts();
+    if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(a))
+      a = mt->getSubExpr()->IgnoreParenImpCasts();
+    if (const auto *c = llvm::dyn_cast<CallExpr>(a); c && isStdCall(c, "move") && c->getNumArgs() == 1)
+      return c->getArg(0);
+    if (const auto *sc = llvm::dyn_cast<CXXStaticCastExpr>(a); sc && sc->getType()->isRValueReferenceType())
+      return sc->getSubExpr();
+    if (a->isXValue())
+      if (const auto *sc = llvm::dyn_cast<CastExpr>(a))
+        return sc->getSubExpr();
+    return nullptr;
+  }
+
+  // Effects of passing arguments: moves into rvalue-reference parameters, writes through non-const references.
+  // Effects of a call: moves into rvalue-reference parameters, writes through non-const references, and (`obj`)
+  // a write to the object a member function is called on. While the call runs, every other argument's borrows
+  // are held: a callee that writes through one argument cannot know another one borrows the same object.
+  template <typename R>
+  void call(const FunctionDecl *fd, R range, unsigned skip, SourceLocation at, const Expr *obj = nullptr,
+            AccessKind objAccess = AccessKind::write) {
+    if (!fd)
+      return;
+    if (fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward"))
+      return;
+    struct Effect {
+      const Expr *target;
+      AccessKind kind;
+    };
+    llvm::SmallVector<Effect, 2> effects;
+    llvm::SmallVector<std::pair<unsigned, const Expr *>, 4> others; // arguments that are not written
+    unsigned i = 0;
+    for (const Expr *a : range) {
+      const unsigned idx = i++;
+      if (idx < skip)
+        continue;
+      const unsigned p = idx - skip;
+      if (p >= fd->getNumParams())
+        continue;
+      const QualType pt = fd->getParamDecl(p)->getType();
+      if (pt->isRValueReferenceType()) {
+        if (const Expr *src = movedFrom(a)) {
+          effects.push_back({src, AccessKind::move});
+          continue;
+        }
+      } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() &&
+                 facts_.writesParam(fd, p)) {
+        effects.push_back({a, AccessKind::write});
+        continue;
+      }
+      others.push_back({p, a});
+    }
+    if (obj)
+      effects.push_back({obj, objAccess});
+    llvm::SmallVector<LocalId, 4> held;
+    if (!effects.empty())
+      for (auto [p, a] : others) {
+        const QualType pt = fd->getParamDecl(p)->getType();
+        Sources src;
+        if (pt->isLValueReferenceType())
+          bind(a, src);
+        else if (facts_.carrier(pt))
+          value(a, src);
+        if (src.empty())
+          continue;
+        Local l;
+        l.label = "argument " + std::to_string(p + 1) + " of " + fd->getNameAsString();
+        const LocalId id = addLocal(std::move(l));
+        Op op{Op::assign};
+        op.local = id;
+        op.sources = std::move(src);
+        op.loc = a->getBeginLoc();
+        emit(std::move(op));
+        held.push_back(id);
+      }
+    for (const Effect &e : effects)
+      access(e.target, e.kind, at);
+    for (LocalId id : held) {
+      Op use{Op::use};
+      use.local = id;
+      use.loc = at;
+      emit(use);
+      end(id, at);
+    }
+  }
+
+  // Whether the DeclRefExpr is the whole left-hand side of an assignment: a definition, not a use.
+  bool assignedWhole(const DeclRefExpr *dre) {
+    const Stmt *child = dre;
+    const Stmt *parent = pm_.getParent(child);
+    while (parent && (llvm::isa<ParenExpr>(parent) ||
+                      (llvm::isa<ImplicitCastExpr>(parent) &&
+                       llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))) {
+      child = parent;
+      parent = pm_.getParent(parent);
+    }
+    if (!parent)
+      return false;
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
+      return bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParenImpCasts() == dre;
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent))
+      return oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && oc->getArg(0)->IgnoreParenImpCasts() == dre;
+    return false;
+  }
+
+  void assignTo(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
+    auto p = placeOf(lhs);
+    if (!p)
+      return;
+    Op write{Op::write};
+    write.place = *p;
+    write.access = AccessKind::write;
+    write.loc = at;
+    emit(write);
+    if (p->deref)
+      return; // a write through a reference or pointer: the local itself keeps its loans
+    Sources src;
+    if (facts_.carrier(lhs->getType())) {
+      if (isValue)
+        value(rhs, src);
+      else
+        copyOf(rhs, src);
+    }
+    Op op{p->path.empty() ? Op::assign : Op::assignPartial};
+    op.local = p->root;
+    op.sources = std::move(src);
+    op.loc = at;
+    emit(std::move(op));
+  }
+
+  void element(const CFGElement &el) {
+    if (auto s = el.getAs<CFGStmt>()) {
+      statement(s->getStmt());
+      if (auto it = fullExprEnd_.find(s->getStmt()); it != fullExprEnd_.end()) {
+        for (LocalId t : it->second)
+          end(t, s->getStmt()->getEndLoc());
+        fullExprEnd_.erase(it);
+      }
+      return;
+    }
+    if (auto le = el.getAs<CFGLifetimeEnds>()) {
+      const VarDecl *vd = le->getVarDecl();
+      const SourceLocation at = le->getTriggerStmt()->getEndLoc();
+      if (auto it = varLocal_.find(vd); it != varLocal_.end())
+        end(it->second, at);
+      if (auto it = extended_.find(vd); it != extended_.end())
+        for (LocalId t : it->second)
+          end(t, at);
+      return;
+    }
+    if (auto td = el.getAs<CFGTemporaryDtor>()) {
+      if (auto it = tempLocal_.find(td->getBindTemporaryExpr()); it != tempLocal_.end())
+        end(it->second, td->getBindTemporaryExpr()->getEndLoc());
+      return;
+    }
+  }
+
+  void end(LocalId id, SourceLocation at) {
+    Op op{Op::storageDead};
+    op.local = id;
+    op.loc = at;
+    emit(std::move(op));
+  }
+
+  void statement(const Stmt *s) {
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(s)) {
+      if (auto id = varLocal(dre->getDecl()); id && !assignedWhole(dre)) {
+        Op op{Op::use};
+        op.local = *id;
+        op.loc = dre->getLocation();
+        emit(std::move(op));
+      }
+      return;
+    }
+    if (const auto *ds = llvm::dyn_cast<DeclStmt>(s)) {
+      for (const Decl *d : ds->decls()) {
+        const auto *vd = llvm::dyn_cast<VarDecl>(d);
+        auto id = vd ? varLocal(vd) : std::nullopt;
+        if (!id)
+          continue;
+        Sources src;
+        if (const Expr *init = vd->getInit()) {
+          if (vd->getType()->isReferenceType())
+            bind(init, src);
+          else if (facts_.carrier(vd->getType()))
+            value(init, src);
+          if (const auto *le = llvm::dyn_cast<LambdaExpr>(strip(init)))
+            closures_[*id] = le;
+        }
+        Op op{Op::assign};
+        op.local = *id;
+        op.sources = std::move(src);
+        op.loc = vd->getLocation();
+        emit(std::move(op));
+      }
+      return;
+    }
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(s)) {
+      if (bo->getOpcode() == BO_Assign)
+        assignTo(bo->getLHS(), bo->getRHS(), true, bo->getOperatorLoc());
+      else if (bo->isCompoundAssignmentOp())
+        access(bo->getLHS(), AccessKind::write, bo->getOperatorLoc());
+      return;
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(s)) {
+      if (u->isIncrementDecrementOp())
+        access(u->getSubExpr(), AccessKind::write, u->getOperatorLoc());
+      return;
+    }
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(s)) {
+      const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+      const SourceLocation at = oc->getOperatorLoc();
+      if (md && oc->getNumArgs() > 0) {
+        if (md->getParent()->isLambda()) {
+          closureCall(oc->getArg(0), at);
+          return;
+        }
+        if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
+          call(md, oc->arguments(), 1, at);
+          assignTo(oc->getArg(0), oc->getArg(1), false, at);
+          return;
+        }
+        call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
+        return;
+      }
+      call(oc->getDirectCallee(), oc->arguments(), 0, at);
+      return;
+    }
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(s)) {
+      const CXXMethodDecl *md = mc->getMethodDecl();
+      const SourceLocation at = mc->getExprLoc();
+      if (md && md->getParent()->isLambda()) {
+        call(md, mc->arguments(), 0, at);
+        closureCall(mc->getImplicitObjectArgument(), at);
+        return;
+      }
+      const bool writes = md && facts_.writesObject(md);
+      call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
+           llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write);
+      return;
+    }
+    if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {
+      call(c->getDirectCallee(), c->arguments(), 0, c->getExprLoc());
+      return;
+    }
+    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(s)) {
+      call(ce->getConstructor(), ce->arguments(), 0, ce->getExprLoc());
+      return;
+    }
+  }
+
+  // Calling a closure does to its by-reference captures what its body does.
+  void closureCall(const Expr *obj, SourceLocation at) {
+    auto p = placeOf(obj);
+    if (!p)
+      return;
+    auto it = closures_.find(p->root);
+    if (it == closures_.end())
+      return;
+    const LambdaExpr *le = it->second;
+    for (const LambdaCapture &c : le->captures()) {
+      if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef)
+        continue;
+      auto id = varLocal(c.getCapturedVar());
+      if (!id || !facts_.lambdaWritesCapture(le, c.getCapturedVar()))
+        continue;
+      Op op{Op::write};
+      op.place.root = *id;
+      op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
+      op.access = AccessKind::write;
+      op.loc = at;
+      emit(std::move(op));
+    }
+  }
+
+  const FunctionDecl *fn_;
+  ASTContext &ctx_;
+  Facts &facts_;
+  Body &body_;
+  ParentMap pm_;
+  std::unique_ptr<CFG> cfg_;
+  std::vector<Op> *ops_ = nullptr;
+  LocalId thisLocal_ = 0;
+  llvm::DenseMap<const ValueDecl *, LocalId> varLocal_;
+  llvm::DenseMap<const Expr *, LocalId> tempLocal_;
+  llvm::DenseMap<LocalId, const LambdaExpr *> closures_;
+  llvm::DenseMap<const Stmt *, llvm::SmallVector<LocalId, 2>> fullExprEnd_;
+  llvm::DenseMap<const ValueDecl *, llvm::SmallVector<LocalId, 2>> extended_;
+  llvm::DenseSet<const CXXBindTemporaryExpr *> withDtor_;
+};
+
+} // namespace
+
+void dump(const Body &body, const SourceManager &sm) {
+  auto &os = llvm::errs();
+  auto place = [&](const Place &p) {
+    os << (p.deref ? "*" : "") << body.locals[p.root].name();
+    for (const FieldDecl *f : p.path)
+      os << "." << f->getName();
+  };
+  auto line = [&](SourceLocation l) { return l.isValid() ? sm.getPresumedLineNumber(sm.getExpansionLoc(l)) : 0; };
+  for (size_t i = 0; i < body.loans.size(); ++i) {
+    os << "  loan " << i << (body.loans[i].weak ? " weak " : " ") << "of ";
+    place(body.loans[i].place);
+    os << " @" << line(body.loans[i].origin) << "\n";
+  }
+  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead"};
+  static const char *const access[] = {"write", "move", "drop"};
+  for (size_t b = 0; b < body.blocks.size(); ++b) {
+    os << "  bb" << b << " ->";
+    for (unsigned s : body.blocks[b].succs)
+      os << " bb" << s;
+    os << "\n";
+    for (const Op &op : body.blocks[b].ops) {
+      os << "    " << kinds[op.kind] << " ";
+      if (op.kind == Op::write) {
+        os << access[static_cast<int>(op.access)] << " ";
+        place(op.place);
+      } else {
+        os << body.locals[op.local].name();
+      }
+      for (const Source &s : op.sources)
+        os << (s.kind == Source::loan ? " loan" : s.kind == Source::copy ? " copy" : " copyStrong") << ":"
+           << (s.kind == Source::loan ? std::to_string(s.id) : body.locals[s.id].name());
+      os << " @" << line(op.loc) << "\n";
+    }
+  }
+}
+
+bool lower(const FunctionDecl *fn, ASTContext &ctx, Facts &facts, Body &out) {
+  if (!fn->hasBody())
+    return false;
+  Lowerer l(fn, ctx, facts, out);
+  return l.run();
+}
+
+} // namespace reloco::tidy

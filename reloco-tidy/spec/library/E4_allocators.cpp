@@ -1,0 +1,60 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule E4: memory is returned to the allocator that handed it out. Safe code never pairs allocate and deallocate
+// itself (they are unsafe-tier functions); containers carry their allocator with their storage, so moving or
+// swapping containers built from different allocators moves the allocator along.
+//
+// Rust:      Box<T, A> and Vec<T, A> keep their allocator; Allocator::deallocate is unsafe.
+// Prevents:  freeing into the wrong heap, which corrupts it or frees memory still in use.
+// Derived:   calls to unsafe-tier allocation functions outside unsafe code (X1); container operations are checked
+//            by running them (the good cases).
+
+#include "rules.hpp"
+
+#include <reloco/arena_allocator.hpp>
+#include <reloco/malloc_allocator.hpp>
+#include <reloco/vector.hpp>
+
+#include <utility>
+
+using rules::sink;
+
+// case: bad free_into_another_allocator run
+void bad_free_into_another_allocator() {
+  reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+  reloco::allocator_ref from = arena.ref();
+  reloco::allocator_ref to = reloco::default_allocator();
+  auto block = from.allocate(64, 8); // expect: reloco-unsafe-call-scope
+  to.deallocate(block->ptr, 64);     // expect: reloco-unsafe-call-scope
+}
+
+// case: good move_assign_across_allocators run
+void good_move_assign_across_allocators() {
+  reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+  reloco::vector<int> a(arena.ref());
+  for (int i = 0; i < 8; ++i)
+    (void)a.try_push_back(i);
+  reloco::vector<int> b;
+  (void)b.try_push_back(1);
+  b = std::move(a); // b frees its own block into the default allocator and takes the arena along
+  for (int i = 0; i < 64; ++i)
+    (void)b.try_push_back(i);
+  sink(b[0]);
+}
+
+// case: good swap_across_allocators run
+void good_swap_across_allocators() {
+  reloco::malloc_allocator<> heap{reloco::default_allocator(), 64 * 1024};
+  reloco::vector<int> a(heap.ref());
+  (void)a.try_push_back(1);
+  {
+    reloco::vector<int> b;
+    (void)b.try_push_back(2);
+    std::swap(a, b);
+  }
+  for (int i = 0; i < 64; ++i)
+    (void)a.try_push_back(i);
+  sink(a[0]);
+}
