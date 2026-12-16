@@ -241,6 +241,27 @@ RELOCO_TIDY_CHECK(VirtualCallInCtorCheck);
 RELOCO_TIDY_CHECK(SlicingCheck);
 // A lambda stored in an owning callable wrapper (reloco::function, reloco::inplace_function, std::function) may not
 // reset, reassign or move that same wrapper: that destroys the running callable and its captures mid-call.
+class DoubleOwnerCheck : public RelocoCheck {
+public:
+  DoubleOwnerCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *ctx);
+  void storeOptions(clang::tidy::ClangTidyOptions::OptionMap &opts) override;
+  void registerMatchers(MatchFinder *finder) override;
+  void check(const MatchFinder::MatchResult &result) override;
+  bool isLanguageVersionSupported(const LangOptions &lo) const override { return lo.CPlusPlus; }
+
+private:
+  [[nodiscard]] bool isOwner(QualType t) const;
+  [[nodiscard]] const Expr *stillOwnedBy(const Expr *e) const;
+  void report(const Expr *arg, const Expr *source, const Expr *newOwner, const SourceManager &sm);
+
+  // Semicolon-separated qualified names of owning pointer class templates, and of free functions that adopt a pointer.
+  std::string ownersOpt_;
+  std::string adoptersOpt_;
+  std::vector<std::string> owners_;
+  std::vector<std::string> adopters_;
+  std::set<unsigned> reported_;
+};
+
 class SelfResetCallableCheck : public RelocoCheck {
 public:
   SelfResetCallableCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *ctx);

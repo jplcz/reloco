@@ -123,3 +123,9 @@ std::function<int()> returns_copying_lambda() {
   return [n]() { return n; };
 }
 std::function<int()> returns_lambda_over_reference(int &n) { return [&n]() { return n; }; }
+
+template <typename T> std::function<T()> template_returns_capturing_lambda(T v) {
+  T local = v;
+  return [&local]() { return local; }; // expect: reloco-escaping-local
+}
+std::function<int()> instantiate_escape() { return template_returns_capturing_lambda(1); }

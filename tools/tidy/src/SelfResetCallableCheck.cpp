@@ -147,6 +147,8 @@ void SelfResetCallableCheck::storeOptions(clang::tidy::ClangTidyOptions::OptionM
   Options.store(opts, "Wrappers", wrappersOpt_);
 }
 
+// Templates are matched in their instantiations too, where the wrapper and lambda types are concrete; a report is made
+// once per source location.
 void SelfResetCallableCheck::registerMatchers(MatchFinder *finder) {
   std::vector<llvm::StringRef> names(wrappers_.begin(), wrappers_.end());
   const internal::Matcher<QualType> wrapperType =
@@ -154,15 +156,15 @@ void SelfResetCallableCheck::registerMatchers(MatchFinder *finder) {
   const auto lambda = lambdaExpr().bind("lambda");
   const auto holdsLambda = expr(anyOf(ignoringImplicit(lambda), hasDescendant(lambda)));
   // cb = [..] { .. };   cb_ = [..] { .. };
-  finder->addMatcher(cxxOperatorCallExpr(hasOverloadedOperatorName("="), unless(isInTemplateInstantiation()),
+  finder->addMatcher(cxxOperatorCallExpr(hasOverloadedOperatorName("="),
                                          hasArgument(0, expr(hasType(wrapperType)).bind("lhs")), hasArgument(1, holdsLambda))
                          .bind("store"),
                      this);
   // function<void()> cb = [&cb] { .. };
-  finder->addMatcher(varDecl(hasType(wrapperType), unless(isInstantiated()), hasInitializer(holdsLambda)).bind("var"),
+  finder->addMatcher(varDecl(hasType(wrapperType), hasInitializer(holdsLambda)).bind("var"),
                      this);
   // ctor() : cb_([this] { .. }) {}
-  finder->addMatcher(cxxConstructorDecl(unless(isInstantiated()),
+  finder->addMatcher(cxxConstructorDecl(
                                         forEachConstructorInitializer(cxxCtorInitializer(
                                             forField(fieldDecl(hasType(wrapperType)).bind("field")), withInitializer(holdsLambda)))),
                      this);

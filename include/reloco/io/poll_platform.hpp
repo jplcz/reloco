@@ -65,7 +65,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
     if (fd < 0) {
       return reloco::unexpected(error::bad_file_descriptor);
     }
-    return b.table.add(w, w.platform_data(), fd, what, how); // the next wait reports a ready source
+    return b.table.add(w, fd, what, how); // the next wait reports a ready source
   }
   template <typename Watch> static result<void> modify(backend_type &b, Watch &w, interest what, trigger how) noexcept {
     return b.table.modify(w.platform_data(), what, how);

@@ -336,7 +336,7 @@ public:
     if (!node) {
       return reloco::unexpected(node.error());
     }
-    queue_.insert_after(mutable_node(pos), **node);
+    queue_.insert_after(*mutable_node(pos), **node);
     ++size_;
     return std::ref((*node)->value());
   }
@@ -364,7 +364,7 @@ public:
       if (!node) {
         return reloco::unexpected(node.error());
       }
-      queue_.insert_before(mutable_node(pos), **node);
+      queue_.insert_before(*mutable_node(pos), **node);
       ++size_;
       return std::ref((*node)->value());
     }
@@ -410,7 +410,7 @@ public:
   template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
   iterator erase(const_iterator pos) & noexcept {
     RELOCO_ASSERT(pos != cend(), "reloco list container: erase of end()");
-    node_type &node = mutable_node(pos);
+    node_type &node = *mutable_node(pos);
     const_iterator next = pos;
     ++next;
     queue_.remove(node);
@@ -429,7 +429,7 @@ public:
     if (pos == cend()) {
       return reloco::unexpected(error::invalid_argument);
     }
-    node_type *removed = queue_.remove_after(mutable_node(pos));
+    node_type *removed = queue_.remove_after(*mutable_node(pos));
     if (removed == nullptr) {
       return reloco::unexpected(error::out_of_bounds);
     }
@@ -536,7 +536,7 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
-    move_before(pos, other, other.mutable_node(it));
+    move_before(pos, other, *other.mutable_node(it));
     return {};
   }
 
@@ -549,7 +549,7 @@ public:
     }
     adopt_allocator(other);
     while (first != last) {
-      node_type &node = other.mutable_node(first);
+      node_type &node = *other.mutable_node(first);
       ++first;
       move_before(pos, other, node);
     }
@@ -565,7 +565,7 @@ public:
       return ok;
     }
     adopt_allocator(other);
-    node_type *cursor = &mutable_node(pos);
+    node_type *cursor = mutable_node(pos);
     while (node_type *node = other.queue_.pop_front()) {
       --other.size_;
       queue_.insert_after(*cursor, *node);
@@ -584,13 +584,13 @@ public:
     if (prev == other.cend()) {
       return reloco::unexpected(error::invalid_argument);
     }
-    node_type *node = other.queue_.remove_after(other.mutable_node(prev));
+    node_type *node = other.queue_.remove_after(*other.mutable_node(prev));
     if (node == nullptr) {
       return reloco::unexpected(error::out_of_bounds);
     }
     adopt_allocator(other);
     --other.size_;
-    queue_.insert_after(mutable_node(pos), *node);
+    queue_.insert_after(*mutable_node(pos), *node);
     ++size_;
     return {};
   }
@@ -606,8 +606,8 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
-    node_type &anchor = other.mutable_node(before_first);
-    node_type *cursor = &mutable_node(pos);
+    node_type &anchor = *other.mutable_node(before_first);
+    node_type *cursor = mutable_node(pos);
     const_iterator it = before_first;
     ++it;
     while (it != last) {
@@ -682,7 +682,7 @@ private:
         queue_.push_back(node);
       }
     } else {
-      queue_.insert_before(mutable_node(pos), node);
+      queue_.insert_before(*mutable_node(pos), node);
     }
     ++size_;
   }
@@ -755,7 +755,9 @@ private:
     ++size_;
   }
 
-  [[nodiscard]] node_type *tail_node() & noexcept RELOCO_LIFETIMEBOUND {
+  // Nodes live in the allocator's memory and are only linked from queue_: the result is a link, not a borrow of *this.
+  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a linked node, not storage of the list itself.
+  [[nodiscard]] node_type *tail_node() & noexcept {
     if constexpr (Policy::has_back) {
       return queue_.back();
     } else {
@@ -767,17 +769,19 @@ private:
     }
   }
 
-  // The container is non-const here, so mutating its own nodes through a const_iterator position is sound.
-  [[nodiscard]] node_type &mutable_node(const_iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
+  // The container is non-const here, so mutating its own nodes through a const_iterator position is sound. Like
+  // tail_node(), the result is a link to a node the queue owns, not a borrow of *this.
+  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a linked node, not storage of the list itself.
+  [[nodiscard]] node_type *mutable_node(const_iterator pos) & noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return const_cast<node_type &>(*pos.inner());
+    return &const_cast<node_type &>(*pos.inner());
   }
 
   [[nodiscard]] iterator make_mutable(const_iterator pos) noexcept {
     if (pos == cend()) {
       return end();
     }
-    return iterator(Policy::make_iterator(mutable_node(pos)));
+    return iterator(Policy::make_iterator(*mutable_node(pos)));
   }
 
   queue_type queue_;

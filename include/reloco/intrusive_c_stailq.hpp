@@ -268,7 +268,7 @@ public:
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to just after @p pos. */
   void splice_after(T &pos, c_stailq &other, T &last) & noexcept {
-    T *first = other.detach_range(&other.first_, last);
+    T *first = other.detach_front(last);
     attach(&detail::c_stailq_hook_access<T, Hook>::next(&pos), *first, last);
   }
 
@@ -280,7 +280,7 @@ public:
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the front. */
   void splice_front(c_stailq &other, T &last) & noexcept {
-    T *first = other.detach_range(&other.first_, last);
+    T *first = other.detach_front(last);
     attach(&first_, *first, last);
   }
 
@@ -292,7 +292,7 @@ public:
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the back. */
   void splice_back(c_stailq &other, T &last) & noexcept {
-    T *first = other.detach_range(&other.first_, last);
+    T *first = other.detach_front(last);
     attach(last_ptr_, *first, last);
   }
 
@@ -333,6 +333,17 @@ public:
   }
 
 private:
+  // detach_range from the head: first_ is this list's own field, so it is not passed in as a slot.
+  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
+  T *detach_front(T &last) & noexcept {
+    T *first = first_;
+    first_ = detail::c_stailq_hook_access<T, Hook>::next(&last);
+    if (first_ == nullptr) {
+      last_ptr_ = &first_;
+    }
+    return first;
+  }
+
   // Unlinks the run starting at *slot and ending at @p last; returns its first node. Fixes the tail.
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
   T *detach_range(T **slot, T &last) & noexcept {

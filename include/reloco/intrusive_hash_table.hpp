@@ -597,13 +597,15 @@ private:
   }
 
   void link_at(size_type idx, T &node) noexcept {
-    auto &hook = hook_of(node);
     T *first = buckets_[idx];
-    hook.next = first;
-    if (first != nullptr)
-      hook_of(*first).pprev = &hook.next;
+    {
+      auto &hook = hook_of(node);
+      hook.next = first;
+      if (first != nullptr)
+        hook_of(*first).pprev = &hook.next;
+      hook.pprev = &buckets_[idx];
+    }
     buckets_[idx] = &node;
-    hook.pprev = &buckets_[idx];
   }
 
   void unlink(T &node) noexcept {

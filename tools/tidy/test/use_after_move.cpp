@@ -196,3 +196,9 @@ void lambda_copy_of_moved() {
   std::string other = std::move(s);
   (void)read();
 }
+
+template <typename T> std::size_t template_use_after_move(T s) {
+  T other = std::move(s);
+  return s.size() + other.size(); // expect: reloco-use-after-move
+}
+std::size_t instantiate_move() { return template_use_after_move(std::string("x")); }

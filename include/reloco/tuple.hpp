@@ -264,6 +264,8 @@ private:
   static constexpr auto map_impl(Self &&self, F &fn, std::index_sequence<I...>) noexcept {
     static_assert((!std::is_void_v<decltype(fn(std::get<I>(std::forward<Self>(self))))> && ...),
                   "map: the callable must not return void (use for_each)");
+    // Each expansion moves out a different element I of `self`.
+    // NOLINTNEXTLINE(reloco-use-after-move)
     return tuple<decltype(fn(std::get<I>(std::forward<Self>(self))))...>(fn(std::get<I>(std::forward<Self>(self)))...);
   }
 
@@ -280,8 +282,11 @@ private:
   static constexpr auto concat_impl(A &&a, B &&b, std::index_sequence<I...>, std::index_sequence<J...>) noexcept {
     using ta = std::remove_cv_t<std::remove_reference_t<A>>;
     using tb = std::remove_cv_t<std::remove_reference_t<B>>;
+    // Each expansion moves out a different element I of `a` and J of `b`.
+    // NOLINTBEGIN(reloco-use-after-move)
     return tuple<std::tuple_element_t<I, ta>..., std::tuple_element_t<J, tb>...>(std::get<I>(std::forward<A>(a))...,
                                                                                  std::get<J>(std::forward<B>(b))...);
+    // NOLINTEND(reloco-use-after-move)
   }
 
   template <typename R, std::size_t I, typename Self, typename F>

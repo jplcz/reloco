@@ -93,13 +93,45 @@ bool fieldCarries(const CXXRecordDecl *rd, const LifetimeSet &names) {
   return false;
 }
 
+// A class with a reference member holds a borrow, as a Rust struct with a reference field has a lifetime parameter.
+bool hasReferenceMember(const CXXRecordDecl *rd) {
+  if (!rd || !rd->hasDefinition() || rd->isLambda())
+    return false;
+  for (const FieldDecl *f : rd->fields())
+    if (f->getType()->isReferenceType())
+      return true;
+  return false;
+}
+
+// Whether constructor parameter `i` is bound to a reference member: annotated RELOCO_LIFETIMEBOUND, or (the
+// constructor's lifetime elision) the definition initialises a reference member straight from it (`s(x)`).
+bool ctorBindsReference(const CXXConstructorDecl *ctor, unsigned i) {
+  if (!ctor || i >= ctor->getNumParams() || !ctor->getParamDecl(i)->getType()->isReferenceType())
+    return false;
+  for (const FunctionDecl *r : ctor->redecls())
+    if (r->getParamDecl(i)->hasAttr<LifetimeBoundAttr>())
+      return true;
+  const auto *def = llvm::dyn_cast_or_null<CXXConstructorDecl>(ctor->getDefinition());
+  if (!def)
+    return false;
+  for (const CXXCtorInitializer *init : def->inits()) {
+    const FieldDecl *f = init->getMember();
+    if (!f || !f->getType()->isReferenceType() || !init->getInit())
+      continue;
+    const auto *dre = llvm::dyn_cast<DeclRefExpr>(init->getInit()->IgnoreParenImpCasts());
+    if (dre && dre->getDecl() == def->getParamDecl(i))
+      return true;
+  }
+  return false;
+}
+
 bool isAliasingType(QualType t) {
   if (t.isNull() || t->isDependentType())
     return false;
   if (t->isReferenceType() || t->isPointerType())
     return true;
   const CXXRecordDecl *rd = t.getCanonicalType()->getAsCXXRecordDecl();
-  return rd && rd->hasDefinition() && (rd->hasAttr<PointerAttr>() || isLabelledHandle(rd));
+  return rd && rd->hasDefinition() && (rd->hasAttr<PointerAttr>() || isLabelledHandle(rd) || hasReferenceMember(rd));
 }
 
 bool isTrackedVar(const VarDecl *v) {
@@ -122,6 +154,21 @@ bool rootIsConst(const ValueDecl *v) {
   if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(v))
     return md->isConst();
   return v && v->getType().getNonReferenceType().isConstQualified();
+}
+
+// An iterator (a class with a nested `iterator_category`, as the standard requires) designates an element it does not
+// own: `*it` is the element, not storage inside the iterator, even when the iterator type carries no gsl::Pointer.
+bool isIteratorType(QualType t) {
+  const CXXRecordDecl *rd = t.isNull() ? nullptr : t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  for (const Decl *d : rd->decls())
+    if (const auto *nd = llvm::dyn_cast<TypedefNameDecl>(d); nd && nd->getName() == "iterator_category")
+      return true;
+  for (const CXXBaseSpecifier &b : rd->bases())
+    if (isIteratorType(b.getType()))
+      return true;
+  return false;
 }
 
 // `p->` through an overloaded operator (a smart pointer or view): placeOf of that call already designates the pointee.
@@ -148,6 +195,15 @@ bool receiverBorrowed(const FunctionDecl *fd) {
   if (!fd || !isLinkPointer(fd->getReturnType()) || fd->hasAttr<LifetimeBoundAttr>())
     return true;
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  // A pointer returned by value that is the class's own element type is a copy of a stored value
+  // (`atomic<T *>::load()`, `optional<T *>::value_or()`), not a pointer into the object.
+  if (md && !fd->getReturnType()->isReferenceType())
+    if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()))
+      for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
+        if (a.getKind() == TemplateArgument::Type &&
+            a.getAsType().getCanonicalType().getUnqualifiedType() ==
+                fd->getReturnType().getCanonicalType().getUnqualifiedType())
+          return false;
   if (md) {
     for (QualType t = md->getType();;) {
       if (const auto *at = llvm::dyn_cast<AttributedType>(t.getTypePtr()); at && at->getAttrKind() == attr::LifetimeBound)
@@ -170,6 +226,7 @@ Place placeOf(const Expr *e);
 // Rust's lifetime elision for an unannotated free function: with exactly one reference, pointer or view parameter, a
 // returned reference/pointer/view borrows from that parameter (`T &same(T &v)`, `const char *find(string_view s)`).
 // Any lifetime annotation on the function replaces the rule; members follow the receiver instead (receiverBorrowed).
+// A raw pointer parameter is a link, as everywhere else: `T *leftmost(T *node)` walks to another linked object.
 bool elidedFlowsToReturn(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams() || !isAliasingType(fd->getReturnType()))
     return false;
@@ -183,7 +240,8 @@ bool elidedFlowsToReturn(const FunctionDecl *fd, unsigned i) {
       return false;
     aliasing += isAliasingType(fd->getParamDecl(p)->getType()) ? 1u : 0u;
   }
-  return aliasing == 1 && isAliasingType(fd->getParamDecl(i)->getType());
+  const QualType pt = fd->getParamDecl(i)->getType();
+  return aliasing == 1 && isAliasingType(pt) && !pt->isPointerType();
 }
 
 // A pointer value read out of a place (`string_view(argv[0])`, `span(p.data_)`) designates what that pointer
@@ -211,17 +269,19 @@ std::vector<Place> ctorLabelPlaces(const CXXConstructExpr *ce, std::vector<bool>
   if (!ctor || ctor->isCopyOrMoveConstructor())
     return out;
   for (unsigned i = 0; i < ce->getNumArgs() && i < ctor->getNumParams(); ++i) {
-    bool labelled = false;
+    bool labelled = ctorBindsReference(ctor, i);
     for (const std::string &n : declParamLifetimes(ctor, i))
       labelled = labelled || n != "static";
     if (!labelled)
       continue;
-    Place p = placeOfPointerRead(ce->getArg(i));
+    const bool byReference = ctorBindsReference(ctor, i);
+    Place p = byReference ? placeOf(ce->getArg(i)) : placeOfPointerRead(ce->getArg(i));
     if (!p)
       continue;
     out.push_back(std::move(p));
     if (mut)
-      mut->push_back(isMutableTarget(ce->getArg(i)->getType()));
+      mut->push_back(byReference ? !ctor->getParamDecl(i)->getType().getNonReferenceType().isConstQualified()
+                                 : isMutableTarget(ce->getArg(i)->getType()));
   }
   return out;
 }
@@ -297,14 +357,15 @@ Place placeOf(const Expr *e) {
       Place p = placeOf(oc->getArg(0));
       // `view->m` / `*view` reach the object the view points at, not the view's own storage.
       const bool deref = oc->getOperator() == OO_Arrow || (oc->getOperator() == OO_Star && oc->getNumArgs() == 1);
-      if (p && deref && isAliasingType(oc->getArg(0)->getType()))
+      if (p && deref && (isAliasingType(oc->getArg(0)->getType()) || isIteratorType(oc->getArg(0)->getType())))
         p.pointee = !p.pointee;
       return p;
     }
     return {};
   }
   if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
-    if (isLabelledHandle(ce->getType().getCanonicalType()->getAsCXXRecordDecl())) {
+    if (const CXXRecordDecl *rd = ce->getType().getCanonicalType()->getAsCXXRecordDecl();
+        isLabelledHandle(rd) || hasReferenceMember(rd)) {
       const std::vector<Place> labelled = ctorLabelPlaces(ce);
       return labelled.empty() ? Place{} : labelled.front();
     }
@@ -442,7 +503,9 @@ public:
     }
     std::vector<bool> argMut;
     std::vector<Place> places;
-    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(init); ce && isLabelledHandle(t.getCanonicalType()->getAsCXXRecordDecl())) {
+    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(init);
+        ce && (isLabelledHandle(t.getCanonicalType()->getAsCXXRecordDecl()) ||
+               hasReferenceMember(t.getCanonicalType()->getAsCXXRecordDecl()))) {
       places = ctorLabelPlaces(ce, &argMut);
     } else {
       Place p = placeOf(vd->getInit());
@@ -510,7 +573,8 @@ public:
   }
 
   bool VisitCXXThisExpr(CXXThisExpr *te) {
-    if (g_thisRoot)
+    // Capturing `this` copies a pointer; what the lambda body does through it is analysed where it happens.
+    if (g_thisRoot && !llvm::isa_and_nonnull<LambdaExpr>(parentOf(te)))
       refs_.push_back(te);
     return true;
   }
@@ -722,6 +786,20 @@ private:
           strip(uo->getSubExpr()) == strip(top) && top->getType()->isPointerType()) {
         out.pointee = true;
         top = uo;
+        continue;
+      }
+      // `owner->field` through an overloaded `operator->` reaches the field as placeOf builds it for a borrow
+      // (`lock(shared_->guard)` borrows `shared_->guard`), so `shared_->count` is a different place, not all of `shared_`.
+      if (const auto *oc = parent ? llvm::dyn_cast<CXXOperatorCallExpr>(parent) : nullptr;
+          oc && oc->getOperator() == OO_Arrow && oc->getNumArgs() == 1 && strip(oc->getArg(0)) == strip(top) &&
+          isAliasingType(calleeReturn(oc)) && receiverBorrowed(oc->getDirectCallee())) {
+        const auto *field = llvm::dyn_cast_or_null<MemberExpr>(parentOf(oc));
+        if (!field || strip(field->getBase()) != oc || !llvm::isa<FieldDecl>(field->getMemberDecl()))
+          break;
+        if (isAliasingType(top->getType()) || isIteratorType(top->getType()))
+          out.pointee = !out.pointee;
+        out.path.push_back(llvm::cast<FieldDecl>(field->getMemberDecl()));
+        top = field;
         continue;
       }
       const auto *me = parent ? llvm::dyn_cast<MemberExpr>(parent) : nullptr;
@@ -1091,7 +1169,17 @@ const Expr *borrowedTemporary(const Expr *e) {
     return borrowedTemporary(co->getFalseExpr());
   }
   if (const auto *ctor = llvm::dyn_cast<CXXConstructExpr>(e)) {
-    if (ctor->getNumArgs() > 0 && isAliasingType(ctor->getType()) && !ctor->getConstructor()->isCopyOrMoveConstructor())
+    if (ctor->getConstructor()->isCopyOrMoveConstructor() || !isAliasingType(ctor->getType()))
+      return nullptr;
+    // A class with reference members borrows the arguments its constructor binds to them.
+    if (hasReferenceMember(ctor->getType().getCanonicalType()->getAsCXXRecordDecl())) {
+      for (unsigned i = 0; i < ctor->getNumArgs(); ++i)
+        if (ctorBindsReference(ctor->getConstructor(), i))
+          if (const Expr *t = borrowedTemporary(ctor->getArg(i)))
+            return t;
+      return nullptr;
+    }
+    if (ctor->getNumArgs() > 0)
       return borrowedTemporary(ctor->getArg(0));
     return nullptr;
   }
@@ -1550,14 +1638,22 @@ bool hasExemptAnnotation(const Decl *d) {
 
 } // namespace
 
+// Templates are analysed per instantiation, where types are concrete (the pattern only has dependent types); clang-tidy
+// merges identical diagnostics from several instantiations. Exemptions are read from the pattern the user wrote.
+static const FunctionDecl *writtenDecl(const FunctionDecl *fn) {
+  if (const FunctionDecl *pattern = fn->getTemplateInstantiationPattern())
+    return pattern;
+  return fn;
+}
+
 void BorrowCheck::registerMatchers(MatchFinder *finder) {
-  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isTemplateInstantiation())).bind("fn"),
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"),
                      this);
 }
 
 void BorrowCheck::check(const MatchFinder::MatchResult &result) {
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
-  if (!fn || !fn->hasBody() || fn->isTemplateInstantiation() || hasExemptAnnotation(fn) || inUnsafeTier(fn) ||
+  if (!fn || !fn->hasBody() || hasExemptAnnotation(writtenDecl(fn)) || inUnsafeTier(writtenDecl(fn)) ||
       exempt(*result.SourceManager, fn->getLocation()))
     return;
   if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn); md && md->getParent()->isLambda())
@@ -1684,13 +1780,13 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
 }
 
 void AliasedArgumentsCheck::registerMatchers(MatchFinder *finder) {
-  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isTemplateInstantiation())).bind("fn"),
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"),
                      this);
 }
 
 void AliasedArgumentsCheck::check(const MatchFinder::MatchResult &result) {
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
-  if (!fn || !fn->hasBody() || fn->isTemplateInstantiation() || hasExemptAnnotation(fn) || inUnsafeTier(fn) ||
+  if (!fn || !fn->hasBody() || hasExemptAnnotation(writtenDecl(fn)) || inUnsafeTier(writtenDecl(fn)) ||
       exempt(*result.SourceManager, fn->getLocation()))
     return;
   if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn); md && md->getParent()->isLambda())
@@ -1872,13 +1968,13 @@ void LifetimeNamesCheck::check(const MatchFinder::MatchResult &result) {
 }
 
 void EscapingLocalCheck::registerMatchers(MatchFinder *finder) {
-  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isTemplateInstantiation())).bind("fn"),
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"),
                      this);
 }
 
 void EscapingLocalCheck::check(const MatchFinder::MatchResult &result) {
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
-  if (!fn || !fn->hasBody() || fn->isTemplateInstantiation() || hasExemptAnnotation(fn) || inUnsafeTier(fn) ||
+  if (!fn || !fn->hasBody() || hasExemptAnnotation(writtenDecl(fn)) || inUnsafeTier(writtenDecl(fn)) ||
       exempt(*result.SourceManager, fn->getLocation()))
     return;
   EscapeVisitor visitor(*result.Context, fn);

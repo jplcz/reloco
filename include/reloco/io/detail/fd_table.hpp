@@ -39,8 +39,7 @@ public:
     value_ptr<fd_slot> slot{};
   };
 
-  template <typename Watch>
-  [[nodiscard]] result<void> add(Watch &w, fd_slot &slot, int fd, interest what, trigger how) noexcept {
+  template <typename Watch> [[nodiscard]] result<void> add(Watch &w, int fd, interest what, trigger how) noexcept {
     if (how == trigger::edge) {
       return reloco::unexpected(error::unsupported_operation); // poll and select only know levels
     }
@@ -53,6 +52,7 @@ public:
     e.enabled = true;
     e.oneshot = how == trigger::oneshot;
     e.watch = std::addressof(static_cast<watch_base &>(w));
+    fd_slot &slot = w.platform_data();
     e.slot = std::addressof(slot);
     slot.index = count_++;
     return {};
@@ -76,7 +76,8 @@ public:
     const std::size_t i = slot.index;
     const std::size_t last = --count_;
     if (i != last) {
-      entries_[i] = entries_[last];
+      const entry moved = entries_[last]; // i != last, but the copy keeps the two element accesses apart
+      entries_[i] = moved;
       entries_[i].slot->index = i;
     }
     entries_[last] = entry{};

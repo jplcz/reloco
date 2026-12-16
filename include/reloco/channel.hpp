@@ -166,16 +166,16 @@ template <typename T> struct channel_shared {
 };
 
 /** @brief Appends `node` to the queue and increments `queue_len`. Caller
- * must already hold `shared.guard`. Shared between `sender<T>::try_send`
- * and `sync_sender<T>::send`/`try_send`. */
-template <typename T> void push_node(channel_shared<T> &shared, unique_ptr<channel_node<T>> node) noexcept {
-  auto *raw = node.get();
-  if (shared.tail)
-    shared.tail->next = std::move(node);
-  else
-    shared.head = std::move(node);
-  shared.tail = raw;
-  ++shared.queue_len;
+ * must already hold the channel's `guard`. Shared between `sender<T>::try_send`
+ * and `sync_sender<T>::send`/`try_send`. Takes the queue fields rather than
+ * the whole `channel_shared`, whose mutex the caller's lock is holding. */
+template <typename T>
+void push_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_t &queue_len,
+               unique_ptr<channel_node<T>> node) noexcept {
+  unique_ptr<channel_node<T>> &slot = tail ? tail->next : head;
+  slot = std::move(node);
+  tail = slot.get();
+  ++queue_len;
 }
 
 } // namespace detail
@@ -235,7 +235,7 @@ public:
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->receiver_alive)
         return reloco::unexpected(error::invalid_state);
-      detail::push_node(*shared_, std::move(node));
+      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
     }
     shared_->not_empty.notify_one();
     return {};
@@ -523,7 +523,7 @@ public:
     if (!shared_->receiver_alive)
       return reloco::unexpected(error::invalid_state);
 
-    detail::push_node(*shared_, std::move(node));
+    detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
     shared_->not_empty.notify_one();
 
     if (shared_->capacity != 0)
@@ -564,7 +564,7 @@ public:
       if (!has_room)
         return reloco::unexpected(error::capacity_exceeded);
 
-      detail::push_node(*shared_, std::move(node));
+      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
     }
     shared_->not_empty.notify_one();
     return {};

@@ -9,7 +9,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+#include <atomic>
 #include <functional>
+#include <memory>
 
 struct buf {
   int a = 0;
@@ -570,4 +572,73 @@ void stored_lambda_outlives_capture() {
     f = [&n]() { return n; };
   }
   use_int(f()); // expect: reloco-borrow-check
+}
+
+// --- templates are analysed per instantiation -------------------------------------------------------------------------
+template <typename T> int template_ref_then_push(T fill) {
+  std::vector<T> v(1, fill);
+  T &r = v[0];
+  v.push_back(fill); // expect: reloco-borrow-check
+  return static_cast<int>(r);
+}
+int instantiate_templates() { return template_ref_then_push(1) + template_ref_then_push(2L); }
+
+// A pointer read out of an atomic is the stored value, not a pointer into the atomic.
+int *atomic_pointer_value(std::atomic<int *> &a, int *v) {
+  int *cur = a.load();
+  while (cur < v)
+    if (a.compare_exchange_weak(cur, v))
+      break;
+  return cur;
+}
+
+// A raw pointer parameter is a link: the result of `leftmost` does not borrow `root_`.
+struct tnode {
+  tnode *left = nullptr;
+};
+tnode *leftmost(tnode *n) noexcept {
+  while (n && n->left)
+    n = n->left;
+  return n;
+}
+struct tree {
+  tnode *root_ = nullptr;
+  void unlink(tnode &) noexcept;
+  tnode *pop() noexcept {
+    tnode *node = leftmost(root_);
+    unlink(*node);
+    return node;
+  }
+};
+
+// Through an overloaded operator->, different fields are different places; resetting the owner is not.
+struct guarded {
+  int guard = 0;
+  int count = 0;
+};
+void use_ref(int &) noexcept;
+struct shared_owner {
+  std::unique_ptr<guarded> shared_;
+  void distinct_fields() {
+    int &g = shared_->guard;
+    ++shared_->count;
+    use_ref(g);
+  }
+  void reset_owner() {
+    int &g = shared_->guard;
+    shared_.reset(); // expect: reloco-borrow-check
+    use_ref(g);
+  }
+};
+
+// An iterator designates an element it does not own: moving the iterator on leaves the element alone.
+struct int_iter {
+  using iterator_category = std::forward_iterator_tag;
+  int *p;
+  int &operator*() const noexcept { return *p; }
+};
+int iterator_moves_on(int_iter it, int *other) {
+  int &x = *it;
+  it = int_iter{other};
+  return x;
 }

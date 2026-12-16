@@ -196,7 +196,7 @@ public:
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to just after @p pos. */
   void splice_after(T &pos, c_slist &other, T &last) & noexcept {
-    T *first = other.detach_range(&other.first_, last);
+    T *first = detach_range(&other.first_, last);
     attach(&detail::c_slist_hook_access<T, Hook>::next(&pos), *first, last);
   }
 
@@ -208,7 +208,7 @@ public:
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the front. */
   void splice_front(c_slist &other, T &last) & noexcept {
-    T *first = other.detach_range(&other.first_, last);
+    T *first = detach_range(&other.first_, last);
     attach(&first_, *first, last);
   }
 
@@ -261,7 +261,7 @@ private:
 
   // Unlinks the run starting at *slot and ending at @p last; returns its first node.
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
-  T *detach_range(T **slot, T &last) & noexcept {
+  static T *detach_range(T **slot, T &last) noexcept {
     T *first = *slot;
     *slot = detail::c_slist_hook_access<T, Hook>::next(&last);
     return first;

@@ -397,15 +397,17 @@ public:
 
 private:
   void list_unlink(size_type idx) noexcept {
+    const size_type prev = nodes_[idx].value().prev;
+    const size_type next = nodes_[idx].value().next;
+    if (prev != npos)
+      nodes_[prev].value().next = next;
+    else
+      head_ = next;
+    if (next != npos)
+      nodes_[next].value().prev = prev;
+    else
+      tail_ = prev;
     node &n = nodes_[idx].value();
-    if (n.prev != npos)
-      nodes_[n.prev].value().next = n.next;
-    else
-      head_ = n.next;
-    if (n.next != npos)
-      nodes_[n.next].value().prev = n.prev;
-    else
-      tail_ = n.prev;
     n.prev = npos;
     n.next = npos;
   }

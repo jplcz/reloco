@@ -65,6 +65,7 @@ CHECKS = [
     "reloco-implicit-bool",
     "reloco-virtual-call-in-ctor",
     "reloco-self-reset-callable",
+    "reloco-double-owner",
     "reloco-use-after-move",
     "reloco-early-static",
     "reloco-ns-pointer",

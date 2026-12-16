@@ -41,6 +41,7 @@ from kernels import KERNELS  # noqa: E402
 
 MEMORY_CHECKS = [
     "reloco-borrow-check",
+    "reloco-double-owner",
     "reloco-aliased-arguments",
     "reloco-escaping-local",
     "reloco-lifetime-annotations",

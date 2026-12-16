@@ -110,7 +110,7 @@ std::optional<MovedKey> movedPlace(const Expr *arg, ASTContext &ctx) {
 
 bool isReinitName(llvm::StringRef n) {
   return n == "clear" || n == "reset" || n == "assign" || n == "emplace" || n == "emplace_back" || n == "reinit" ||
-         n == "init";
+         n == "init" || n == "destroy";
 }
 
 // The lambda a variable holds when it is initialised with one (the closure, or a callable wrapper built from it).
@@ -274,7 +274,7 @@ private:
 } // namespace
 
 void UseAfterMoveCheck::registerMatchers(MatchFinder *finder) {
-  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isTemplateInstantiation()),
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()),
                                   forEachDescendant(expr(anyOf(callExpr(callee(functionDecl(hasAnyName("::std::move", "::std::forward")))),
                                                                cxxStaticCastExpr(hasDestinationType(rValueReferenceType()))))))
                          .bind("fn"),

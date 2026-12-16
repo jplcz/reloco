@@ -72,7 +72,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     if (fd >= FD_SETSIZE) {
       return reloco::unexpected(error::invalid_argument);
     }
-    return b.table.add(w, w.platform_data(), fd, what, how);
+    return b.table.add(w, fd, what, how);
   }
   template <typename Watch> static result<void> modify(backend_type &b, Watch &w, interest what, trigger how) noexcept {
     return b.table.modify(w.platform_data(), what, how);

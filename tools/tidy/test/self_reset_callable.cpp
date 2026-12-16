@@ -88,3 +88,10 @@ void ok_caller_clears() noexcept {
   cb();
   cb = nullptr;
 }
+
+template <typename T> void template_self_reset(T v) {
+  std::function<void()> cb;
+  cb = [&cb, v] { cb = nullptr; (void)v; }; // expect: reloco-self-reset-callable
+  cb();
+}
+void instantiate_self_reset() { template_self_reset(1); template_self_reset(2L); }

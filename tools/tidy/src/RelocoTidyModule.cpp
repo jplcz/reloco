@@ -33,6 +33,7 @@ public:
     f.registerCheck<MutableMemberCheck>("reloco-mutable-member");
     f.registerCheck<SlicingCheck>("reloco-slicing");
     f.registerCheck<SelfResetCallableCheck>("reloco-self-reset-callable");
+    f.registerCheck<DoubleOwnerCheck>("reloco-double-owner");
     f.registerCheck<VirtualDefaultArgumentCheck>("reloco-virtual-default-argument");
     f.registerCheck<MoveConstCheck>("reloco-move-const");
     f.registerCheck<LambdaDefaultCaptureCheck>("reloco-lambda-default-capture");
