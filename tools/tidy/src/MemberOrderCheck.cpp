@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Checks.h"
+#include "KeptHandle.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 
@@ -190,6 +191,50 @@ struct InitInfo {
   const Expr *init;
 };
 
+// A member that keeps an allocator handle (RELOCO_KEPT) of a sibling: `v_(arena_.ref())`, `v_.emplace(arena_.ref())`.
+struct KeptLink {
+  const FieldDecl *holder;
+  const FieldDecl *source;
+  const Expr *at;
+};
+
+class KeptLinkCollector : public RecursiveASTVisitor<KeptLinkCollector> {
+public:
+  explicit KeptLinkCollector(const CXXRecordDecl *rd) : rd_(rd) {}
+  bool shouldVisitTemplateInstantiations() const { return false; }
+
+  void add(const FieldDecl *holder, const Expr *value) {
+    if (!holder || !value || !kept::canKeep(holder->getType()) || !kept::canKeep(value->getType()))
+      return;
+    for (const Expr *o : kept::origins(value))
+      if (const FieldDecl *src = thisField(o, rd_); src && src != holder)
+        links.push_back({holder, src, value});
+  }
+
+  bool VisitCXXMemberCallExpr(CXXMemberCallExpr *mc) {
+    if (const CXXMethodDecl *md = mc->getMethodDecl(); md && !md->isStatic())
+      if (const FieldDecl *holder = thisField(mc->getImplicitObjectArgument(), rd_))
+        for (const Expr *arg : mc->arguments())
+          add(holder, arg);
+    return true;
+  }
+  bool VisitBinaryOperator(BinaryOperator *bo) {
+    if (bo->getOpcode() == BO_Assign)
+      add(thisField(bo->getLHS(), rd_), bo->getRHS());
+    return true;
+  }
+  bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
+    if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2)
+      add(thisField(oc->getArg(0), rd_), oc->getArg(1));
+    return true;
+  }
+
+  std::vector<KeptLink> links;
+
+private:
+  const CXXRecordDecl *rd_;
+};
+
 } // namespace
 
 void MemberOrderCheck::registerMatchers(MatchFinder *finder) {
@@ -264,6 +309,40 @@ void MemberOrderCheck::check(const MatchFinder::MatchResult &result) {
     howToFix(ii.init->getBeginLoc(), "delete the copy and move constructors and assignments ('T(const T&) = delete;'), "
                                      "store an offset or index instead of a pointer, or write copy/move constructors "
                                      "that re-point it; if relocation is handled elsewhere, suppress with a NOLINT reason");
+  }
+
+  // Members keeping an allocator handle of a sibling: from initialisers and from every member function body.
+  KeptLinkCollector kl(rd);
+  for (const InitInfo &ii : inits)
+    kl.add(ii.field, ii.init);
+  std::set<const FunctionDecl *> bodies;
+  for (const Decl *d : rd->decls()) {
+    const FunctionDecl *fn = llvm::dyn_cast<FunctionDecl>(d);
+    if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(d))
+      fn = ft->getTemplatedDecl();
+    const FunctionDecl *def = nullptr;
+    if (fn && llvm::isa<CXXMethodDecl>(fn) && fn->hasBody(def) && bodies.insert(def).second && !exempt(sm, def->getLocation()))
+      kl.TraverseStmt(def->getBody());
+  }
+  for (const KeptLink &l : kl.links) {
+    if (exempt(sm, l.at->getBeginLoc()))
+      continue;
+    if (fieldIndex(rd, l.source) > fieldIndex(rd, l.holder) && reportedOrder.insert({l.holder, l.source}).second) {
+      diag(l.at->getBeginLoc(), "member %0 allocates from %1 (through an allocator handle), which is declared after it "
+                                "and therefore destroyed before it; %0's destructor frees through a destroyed "
+                                "allocator")
+          << l.holder << l.source;
+      diag(l.source->getLocation(), "%0 is declared here", DiagnosticIDs::Note) << l.source;
+      howToFix(l.at->getBeginLoc(), "declare the allocator before the members that allocate from it");
+    }
+    if (copiesBlindly(rd) && reportedSelf.insert({l.holder, l.source}).second) {
+      diag(l.at->getBeginLoc(), "member %0 allocates from member %1 of the same object (through an allocator "
+                                "handle), so a copy or move leaves it allocating from the old object")
+          << l.holder << l.source;
+      diag(l.holder->getLocation(), "%0 is declared here", DiagnosticIDs::Note) << l.holder;
+      howToFix(l.at->getBeginLoc(), "delete the copy and move constructors and assignments ('T(T&&) = delete;'), "
+                                    "or keep the allocator outside the object and pass an allocator_ref in");
+    }
   }
 }
 

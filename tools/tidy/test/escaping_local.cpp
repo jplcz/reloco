@@ -5,6 +5,7 @@
 // checks: reloco-escaping-local
 #include <reloco/lifetime.hpp>
 #include <functional>
+#include <optional>
 
 // A tiny view over ints, standing in for reloco::span.
 struct RELOCO_POINTER view {
@@ -129,3 +130,39 @@ template <typename T> std::function<T()> template_returns_capturing_lambda(T v) 
   return [&local]() { return local; }; // expect: reloco-escaping-local
 }
 std::function<int()> instantiate_escape() { return template_returns_capturing_lambda(1); }
+
+// --- allocator handles (RELOCO_KEPT): whoever receives one keeps it -------------------------------------------------
+class RELOCO_POINTER RELOCO_KEPT heap_ref {
+public:
+  explicit heap_ref(int &h RELOCO_LIFETIMEBOUND) noexcept : h_(&h) {}
+  int *h_;
+};
+struct heap {
+  int state = 0;
+  heap_ref ref() & noexcept RELOCO_LIFETIMEBOUND { return heap_ref(state); }
+};
+struct heap_vec {
+  explicit heap_vec(heap_ref r) noexcept : alloc(r) {}
+  heap_ref alloc;
+};
+heap_vec returns_local_heap() {
+  heap h;
+  heap_vec v(h.ref());
+  return v; // expect: reloco-escaping-local
+}
+void fills_from_local_heap(std::optional<heap_vec> &out) {
+  heap h;
+  out.emplace(h.ref()); // expect: reloco-escaping-local
+}
+heap_vec from_unbound(heap &h) { return heap_vec(h.ref()); } // expect: reloco-escaping-local
+heap_vec from_bound(heap &h RELOCO_LIFETIMEBOUND) { return heap_vec(h.ref()); }
+heap_vec from_handle(heap_ref r) { return heap_vec(r); }
+heap_vec keeps_callers_heap(heap_ref r) {
+  heap_vec v(r);
+  return v;
+}
+struct heap_owner {
+  heap h_;
+  heap_vec make() { return heap_vec(h_.ref()); } // expect: reloco-escaping-local
+  heap_vec make_bound() & RELOCO_LIFETIMEBOUND { return heap_vec(h_.ref()); }
+};

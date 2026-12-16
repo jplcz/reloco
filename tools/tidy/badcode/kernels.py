@@ -74,6 +74,41 @@ MAKE_RC_TEXT = ("reloco::rc<reloco::string> make_rc_text() {\n"
                 "  auto made = reloco::try_create_rc<reloco::string>(std::move(*text));\n  return std::move(*made);\n}\n")
 ARENA = "reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};"
 
+HEAP_MEMBER = "reloco::malloc_allocator<> heap_{reloco::default_allocator(), 64 * 1024};"
+CACHE_PINNED = "  cache() = default;\n  cache(cache &&) = delete;\n  cache &operator=(cache &&) = delete;\n"
+CACHE_BODY = ("  void init() noexcept {\n    v_.emplace(heap_.ref());\n"
+              "    for (int i = 0; i < 8; ++i) (void)v_->try_push_back(i);\n  }\n"
+              "  int first() const noexcept { return (*v_)[0]; }\n};\n")
+CACHE_BAD = ("struct cache {\n" + CACHE_PINNED + "  std::optional<reloco::vector<int>> v_;\n  " + HEAP_MEMBER + "\n" +
+             CACHE_BODY)
+CACHE_GOOD = ("struct cache {\n" + CACHE_PINNED + "  " + HEAP_MEMBER + "\n  std::optional<reloco::vector<int>> v_;\n" +
+              CACHE_BODY)
+POOLED = ("struct pooled {{\n{pin}  reloco::arena_allocator arena_{{reloco::arena_allocator_context(1024)}};\n"
+          "  reloco::vector<int> v_{{arena_.ref()}};\n}};\n")
+NUMBERS_BAD = ("reloco::vector<int> make_numbers() noexcept {\n  " + ARENA + "\n"
+               "  reloco::vector<int> v(arena.ref());\n  for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);\n"
+               "  return v;\n}\n")
+NUMBERS_GOOD = ("reloco::vector<int> make_numbers(reloco::allocator_ref a) noexcept {\n"
+                "  reloco::vector<int> v(a);\n  for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);\n"
+                "  return v;\n}\n")
+FILL_BAD = ("void fill(std::optional<reloco::vector<int>> &out) noexcept {\n  " + ARENA + "\n"
+            "  out.emplace(arena.ref());\n  for (int i = 0; i < 8; ++i) (void)out->try_push_back(i);\n}\n")
+FILL_GOOD = ("void fill(std::optional<reloco::vector<int>> &out, reloco::allocator_ref a) noexcept {\n"
+             "  out.emplace(a);\n  for (int i = 0; i < 8; ++i) (void)out->try_push_back(i);\n}\n")
+MAKE_VEC = ("reloco::vector<int> make_vec(reloco::arena_allocator &a{bound}) noexcept {{\n"
+            "  return reloco::vector<int>(a.ref());\n}}\n")
+PICK = ("reloco::allocator_ref pick(reloco::arena_allocator &a RELOCO_LIFETIMEBOUND) noexcept {\n"
+        "  return a.ref();\n}\n")
+ARENA_KEEP_BAD = ["std::optional<reloco::vector<int>> keep;", "{", "  " + ARENA, "  keep.emplace({MAKE});",
+                  "  for (int i = 0; i < 8; ++i) (void)keep->try_push_back(i);", "}", "@@sink((*keep)[0]);"]
+ARENA_KEEP_GOOD = [ARENA, "std::optional<reloco::vector<int>> keep;", "keep.emplace({MAKE});",
+                   "for (int i = 0; i < 8; ++i) (void)keep->try_push_back(i);", "sink((*keep)[0]);"]
+
+
+def arena_keep(lines, make):
+    return [line.replace("{MAKE}", make) for line in lines]
+
+
 VEC = ("std::vector<int>", "1, 7")
 STR = ("std::string", "40, 'x'")
 
@@ -432,6 +467,57 @@ KERNELS = [
               "  for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);", "  sink(v[0]);", "}",
               "arena.context()->release();"],
         headers=["reloco/arena_allocator.hpp", "reloco/vector.hpp"]),
+    Kernel(
+        "reloco_allocator_member_declared_after",
+        "a member container allocates from an allocator member declared after it, which is destroyed first",
+        ["reloco-member-order"],
+        bad=["auto c = std::make_unique<cache>();", "c->init();", "@@sink(c->first());"],
+        good=["auto c = std::make_unique<cache>();", "c->init();", "sink(c->first());"],
+        headers=["memory", "optional", "reloco/malloc_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=CACHE_BAD, prelude_good=CACHE_GOOD),
+    Kernel(
+        "reloco_arena_moved_with_container",
+        "an object holding an arena and a container allocating from it is moved; the container keeps the old arena",
+        ["reloco-member-order"],
+        bad=["auto a = std::make_unique<pooled>();", "(void)a->v_.try_push_back(1);", "pooled b = std::move(*a);",
+             "a.reset();", "@@for (int i = 0; i < 64; ++i) (void)b.v_.try_push_back(i);", "sink(b.v_[0]);"],
+        good=["auto a = std::make_unique<pooled>();", "(void)a->v_.try_push_back(1);",
+              "for (int i = 0; i < 64; ++i) (void)a->v_.try_push_back(i);", "sink(a->v_[0]);"],
+        headers=["memory", "utility", "reloco/arena_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=POOLED.format(pin=""),
+        prelude_good=POOLED.format(pin="  pooled() = default;\n  pooled(pooled &&) = delete;\n"
+                                       "  pooled &operator=(pooled &&) = delete;\n")),
+    Kernel(
+        "reloco_arena_returned_container",
+        "a function returns a container allocated from its own local arena",
+        ["reloco-escaping-local"],
+        bad=["auto v = make_numbers();", "@@sink(v[0]);"],
+        good=[ARENA, "auto v = make_numbers(arena.ref());", "sink(v[0]);"],
+        headers=["reloco/arena_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=NUMBERS_BAD, prelude_good=NUMBERS_GOOD),
+    Kernel(
+        "reloco_arena_stored_through_param",
+        "a function fills the caller's container from its own local arena",
+        ["reloco-escaping-local"],
+        bad=["std::optional<reloco::vector<int>> keep;", "fill(keep);", "@@sink((*keep)[0]);"],
+        good=[ARENA, "std::optional<reloco::vector<int>> keep;", "fill(keep, arena.ref());", "sink((*keep)[0]);"],
+        headers=["optional", "reloco/arena_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=FILL_BAD, prelude_good=FILL_GOOD),
+    Kernel(
+        "reloco_arena_factory_unannotated",
+        "a factory returns a container allocating from its arena parameter without RELOCO_LIFETIMEBOUND, and the "
+        "caller lets the arena die first",
+        ["reloco-escaping-local"],
+        bad=arena_keep(ARENA_KEEP_BAD, "make_vec(arena)"), good=arena_keep(ARENA_KEEP_GOOD, "make_vec(arena)"),
+        headers=["optional", "reloco/arena_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=MAKE_VEC.format(bound=""), prelude_good=MAKE_VEC.format(bound=" RELOCO_LIFETIMEBOUND")),
+    Kernel(
+        "reloco_arena_handle_helper",
+        "a container keeps a handle a helper returned for an arena that dies first",
+        ["reloco-borrow-check"],
+        bad=arena_keep(ARENA_KEEP_BAD, "pick(arena)"), good=arena_keep(ARENA_KEEP_GOOD, "pick(arena)"),
+        headers=["optional", "reloco/arena_allocator.hpp", "reloco/vector.hpp"],
+        prelude_bad=PICK, prelude_good=PICK),
     Kernel(
         "reloco_rc_deref_then_reset",
         "a reference to a reloco::rc's value is used after the last owner reset it",

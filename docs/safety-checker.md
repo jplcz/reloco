@@ -173,7 +173,7 @@ Each check has one line here; a linked name has a section below with examples an
 |---|---|
 | [`reloco-borrow-check`](#reloco-borrow-check) | A place may not be changed while something borrows it, and a mutable borrow excludes every other use (Rust's aliasing XOR mutability, inside one function). |
 | [`reloco-aliased-arguments`](#reloco-aliased-arguments) | One call may not receive overlapping places when one of them is bound mutably: `f(x, x)`, `x.m(x.field)`. |
-| [`reloco-escaping-local`](#reloco-escaping-local) | A pointer, view or by-reference lambda into a local may not be stored through a parameter or returned. |
+| [`reloco-escaping-local`](#reloco-escaping-local) | A pointer, view, by-reference lambda or container allocating from a local may not be stored through a parameter or returned. |
 | [`reloco-lending-iterator`](#reloco-lending-iterator) | An item `next()` hands out may not borrow storage the iterator owns, because the next call overwrites or destroys it (Rust's `Iterator`). |
 | [`reloco-lifetime-annotations`](#reloco-lifetime-annotations) | Accessors and constructors that hand out or store a borrow say so with `RELOCO_LIFETIMEBOUND` or `RELOCO_LIFETIME_CAPTURE_BY_THIS`. |
 | [`reloco-lifetime-names`](#reloco-lifetime-names) | **Opt-in.** Rust-style named lifetimes (`RELOCO_LT`) say exactly which arguments a result borrows. |
@@ -481,6 +481,17 @@ reloco::vector<int> v(arena.ref());
 arena.context()->release();  // flagged: v still allocates through the arena (and frees through it when destroyed)
 ```
 
+What a handle was made from is followed through `std::move`, local handle variables, temporaries
+(`make(alloc).value()`) and `RELOCO_LIFETIMEBOUND` parameters: `keep.emplace(make_vec(arena))` borrows `arena` when
+`make_vec(arena_allocator &a RELOCO_LIFETIMEBOUND)` says its result does. Across functions and members:
+
+- [`reloco-escaping-local`](#reloco-escaping-local) reports a container that allocates from a local arena and is
+  returned or stored in the caller's or the object's storage, and a returned container allocating from a reference
+  parameter or a member that the signature does not mark `RELOCO_LIFETIMEBOUND` (callers could not see the borrow).
+- [`reloco-member-order`](#reloco-member-order) reports a member that allocates from an allocator member declared
+  after it (destroyed first), in an initialiser or in any member function (`v_.emplace(heap_.ref())`), and one that
+  allocates from a sibling while the class is still copyable or movable (the copy keeps the old allocator).
+
 The allocator wrappers (`allocator<Tag>`, `malloc_allocator`, `pool_allocator`, `bucket_allocator`,
 `deferred_allocator`) are interior-mutable, like an allocator behind Rust's `Allocator` trait: handing out more
 handles and allocating through them is fine. Reaching the context mutably (`context()`, to reset or release it) is
@@ -561,6 +572,20 @@ void ok(int **out, int *in) noexcept {
   static int shared = 0;
   *out = &shared;  // fine: static storage outlives the call
   *out = in;       // fine: 'in' already points at caller-owned memory
+}
+```
+
+A container allocating from a local arena must not leave the function either, nor may a factory return one that
+allocates from its parameter without saying so:
+
+```cpp
+reloco::vector<int> bad() noexcept {
+  reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+  reloco::vector<int> v(arena.ref());
+  return v;  // flagged: v frees through 'arena', which dies here
+}
+reloco::vector<int> make(reloco::arena_allocator &a) noexcept {
+  return reloco::vector<int>(a.ref());  // flagged: mark 'a' RELOCO_LIFETIMEBOUND (or take an allocator_ref)
 }
 ```
 
@@ -809,8 +834,10 @@ Flagged: a constructor initialiser or default member initialiser that uses a mem
 taking only its address is fine unless the member has a non-trivial destructor (it would run after
 the target is gone). Also flagged: a pointer, reference or `RELOCO_POINTER` member bound to another
 member of the same object (`&m`, array decay, direct reference, `RELOCO_LIFETIMEBOUND` call) when
-the class still has a generated or defaulted copy/move constructor. `RELOCO_BORROW_EXEMPT`, unsafe
-regions and `NOLINT` suppress it.
+the class still has a generated or defaulted copy/move constructor. The same two rules apply to a member that keeps an
+allocator handle of a sibling (`v_{heap_.ref()}`, or `v_.emplace(heap_.ref())` in any member function): declare the
+allocator first, and delete the copy and move operations. `RELOCO_BORROW_EXEMPT`, unsafe regions and `NOLINT`
+suppress it.
 
 ### `reloco-use-after-move`
 
