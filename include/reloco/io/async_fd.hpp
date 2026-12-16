@@ -49,6 +49,7 @@
 #if RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX
 
 #include "../error_errno.hpp"
+#include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../span.hpp"
 
@@ -75,7 +76,7 @@ namespace reloco::io {
  * bytes the attempt already moved are never thrown away. The watch's callbacks never overlap (the reactor
  * serializes them), so rearming from inside the callback cannot lose a readiness report.
  */
-template <typename Reactor, typename Op> class [[nodiscard]] fd_awaiter {
+template <typename Reactor, typename Op> class [[nodiscard]] RELOCO_POINTER fd_awaiter {
 public:
   using value_type = typename Op::value_type;
 

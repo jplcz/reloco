@@ -33,6 +33,7 @@
 #include "array.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "lifetime.hpp"
 #include "span.hpp"
 #include "string_view.hpp"
 
@@ -150,9 +151,9 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
 
 namespace detail {
 
-template <typename U> class utf16_range {
+template <typename U> class RELOCO_POINTER utf16_range {
 public:
-  class iterator {
+  class RELOCO_POINTER iterator {
   public:
     iterator(span<U> text, std::size_t pos) noexcept : text_(text), pos_(pos) {}
     // decode_utf16 indexes the span, which checks the position.

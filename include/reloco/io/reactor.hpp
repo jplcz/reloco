@@ -166,7 +166,7 @@ struct concurrent_control<P, std::void_t<decltype(P::concurrent_control)>> : std
 };
 
 /** @brief Holds a lock, with unlock/lock in between (around a callback, around a wait). */
-template <typename Mutex> class lock_holder {
+template <typename Mutex> class RELOCO_POINTER lock_holder {
 public:
   explicit lock_holder(Mutex &m RELOCO_LIFETIMEBOUND) noexcept : mutex_(std::addressof(m)) { mutex_->lock(); }
   ~lock_holder() {
@@ -927,7 +927,7 @@ public:
   [[nodiscard]] bool stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
 
   /** @brief Keeps `run` from returning for lack of work while it exists (work that will be posted later). */
-  class work_guard {
+  class RELOCO_POINTER work_guard {
   public:
     explicit work_guard(basic_reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)) {
       reactor_->core_.add_work();
@@ -1225,7 +1225,7 @@ private:
    * `wait` and keeps it out until the scope ends. While a scope is open no thread enters `wait` (they idle
    * instead): otherwise the waiting thread, woken, would go straight back in and the scope would never open.
    */
-  class control_scope {
+  class RELOCO_POINTER control_scope {
   public:
     control_scope(basic_reactor &r RELOCO_LIFETIMEBOUND, guard &) noexcept : r_(std::addressof(r)) {
       if constexpr (serialize_control) {

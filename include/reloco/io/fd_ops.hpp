@@ -56,6 +56,7 @@
 
 #include "../error_errno.hpp"
 #include "../inplace_function.hpp"
+#include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../span.hpp"
 #include "../value_ptr.hpp"
@@ -387,7 +388,7 @@ template <typename SockAddr> sockaddr_storage to_storage(const SockAddr &addr) n
  * leaves `cancel_requested_`, and the attempt completes with what it gave or, if it would block, with
  * `operation_canceled`.
  */
-template <typename Reactor, typename Op> class fd_operation {
+template <typename Reactor, typename Op> class RELOCO_POINTER fd_operation {
 public:
   using value_type = typename Op::value_type;
   using handler_type = inplace_function<void(result<value_type>), RELOCO_IO_HANDLER_CAPACITY>;

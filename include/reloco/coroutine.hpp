@@ -127,7 +127,7 @@ public:
       r_.~result<T>();
   }
 
-  [[nodiscard]] task<T> get_return_object() noexcept;
+  RELOCO_CORO_WRAPPER [[nodiscard]] task<T> get_return_object() noexcept;
 
   std::suspend_always initial_suspend() noexcept { return {}; }
 
@@ -218,14 +218,14 @@ public:
 
   // Declared on the promise itself (not the CRTP base): some front ends only
   // accept the hook when it is a member of the exact promise type.
-  static task<T> get_return_object_on_allocation_failure() noexcept;
+  RELOCO_CORO_WRAPPER static task<T> get_return_object_on_allocation_failure() noexcept;
 };
 
 template <> class task_promise<void> : public task_promise_core<void, task_promise<void>> {
 public:
   void return_void() noexcept { emplace_result(); }
 
-  static task<void> get_return_object_on_allocation_failure() noexcept;
+  RELOCO_CORO_WRAPPER static task<void> get_return_object_on_allocation_failure() noexcept;
 };
 
 } // namespace detail
@@ -254,7 +254,7 @@ public:
  * Drive a top-level task with `resume()` until `done()`, then `take()`.
  * Dropping a task destroys its frame (including a suspended one).
  */
-template <typename T> class [[nodiscard]] task {
+template <typename T> class [[nodiscard]] RELOCO_CORO_LIFETIMEBOUND task {
 public:
   using promise_type = detail::task_promise<T>;
   using value_type = T;
@@ -342,13 +342,13 @@ private:
 };
 
 namespace detail {
-template <typename T, typename D> task<T> task_promise_core<T, D>::get_return_object() noexcept {
+template <typename T, typename D> RELOCO_CORO_WRAPPER task<T> task_promise_core<T, D>::get_return_object() noexcept {
   return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this)));
 }
-template <typename T> task<T> task_promise<T>::get_return_object_on_allocation_failure() noexcept {
+template <typename T> RELOCO_CORO_WRAPPER task<T> task_promise<T>::get_return_object_on_allocation_failure() noexcept {
   return task<T>(error::allocation_failed);
 }
-inline task<void> task_promise<void>::get_return_object_on_allocation_failure() noexcept {
+RELOCO_CORO_WRAPPER inline task<void> task_promise<void>::get_return_object_on_allocation_failure() noexcept {
   return task<void>(error::allocation_failed);
 }
 } // namespace detail

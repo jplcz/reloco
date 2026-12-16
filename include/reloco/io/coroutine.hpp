@@ -41,6 +41,7 @@
 #if RELOCO_HAS_COROUTINES
 
 #include "../array.hpp"
+#include "../lifetime.hpp"
 #include "../tuple.hpp"
 #include "../value_ptr.hpp"
 #include "reactor.hpp"
@@ -91,7 +92,7 @@ private:
 // ---- readiness --------------------------------------------------------------------------------------------------
 
 /** @brief Awaitable of `wait_ready`: one oneshot watch, resumed with the events or with an error. */
-template <typename Reactor> class [[nodiscard]] ready_awaiter {
+template <typename Reactor> class [[nodiscard]] RELOCO_POINTER ready_awaiter {
 public:
   using source_type = typename Reactor::platform_type::source_type;
 
@@ -166,7 +167,7 @@ ready_awaiter<Reactor> wait_ready(Reactor &r RELOCO_LIFETIMEBOUND, typename Reac
 // ---- time -------------------------------------------------------------------------------------------------------
 
 /** @brief Awaitable of `sleep_until`/`sleep_for`: one timer. */
-template <typename Reactor> class [[nodiscard]] sleep_awaiter {
+template <typename Reactor> class [[nodiscard]] RELOCO_POINTER sleep_awaiter {
 public:
   sleep_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
                 value_ptr<typename Reactor::cancel_signal> cancel) noexcept
@@ -283,7 +284,7 @@ schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND,
  * @brief Awaitable of `with_timeout`/`with_deadline`: a private cancel signal, a timer that emits it at the
  * deadline, and the wrapped awaitable, built by the caller's function around that signal.
  */
-template <typename Reactor, typename Inner> class [[nodiscard]] timeout_awaiter {
+template <typename Reactor, typename Inner> class [[nodiscard]] RELOCO_POINTER timeout_awaiter {
 public:
   template <typename Make>
   timeout_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make &make,
@@ -512,7 +513,7 @@ template <typename T> struct when_any_result {
 
 namespace detail {
 
-template <typename Signal, typename T> struct when_any_state {
+template <typename Signal, typename T> struct RELOCO_POINTER when_any_state {
   static constexpr std::size_t none = ~std::size_t{0};
   value_ptr<Signal> signal{};
   std::atomic<std::size_t> winner{none};
@@ -533,7 +534,7 @@ template <typename State, typename T> detached when_any_child(State &st, reloco:
 } // namespace detail
 
 /** @brief Awaitable of `when_any`. */
-template <typename Signal, typename T, std::size_t N> class [[nodiscard]] when_any_awaiter {
+template <typename Signal, typename T, std::size_t N> class [[nodiscard]] RELOCO_POINTER when_any_awaiter {
 public:
   template <typename... Tasks>
   explicit when_any_awaiter(Signal &signal RELOCO_LIFETIMEBOUND, Tasks &&...tasks) noexcept

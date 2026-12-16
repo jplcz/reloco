@@ -102,7 +102,7 @@ template <bool AllowAlias, std::size_t N>
 }
 
 /** @brief Storage of one bound span. */
-template <std::size_t I, class T> class span_leaf {
+template <std::size_t I, class T> class RELOCO_POINTER span_leaf {
 public:
   constexpr explicit span_leaf(span<T> s) noexcept : storage_(s) {}
   [[nodiscard]] constexpr span<T> get() const noexcept { return storage_; }

@@ -20,7 +20,7 @@ using reloco::task;
 using reloco::unexpected;
 
 // Manually completed event: awaiting it suspends until `fire()`.
-struct manual_event {
+struct RELOCO_INTERIOR_MUTABLE manual_event {
   std::coroutine_handle<> waiter{};
   bool fired = false;
 

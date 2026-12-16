@@ -226,6 +226,25 @@
 #endif
 
 /**
+ * @def RELOCO_CORO_LIFETIMEBOUND
+ * @brief Marks a coroutine return type (`task`) whose coroutines borrow their reference parameters: a call such as
+ * `worker(local)` borrows `local` for as long as the returned object lives, like a Rust `async fn` whose future
+ * captures its borrows. Clang then rejects passing a temporary, and reloco-tidy follows the borrow into whatever keeps
+ * the task (an executor). Functions that return the type without being coroutines need RELOCO_CORO_WRAPPER.
+ */
+/**
+ * @def RELOCO_CORO_WRAPPER
+ * @brief Marks a function that returns a RELOCO_CORO_LIFETIMEBOUND type without being a coroutine.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::coro_lifetimebound) && RELOCO_HAS_CPP_ATTRIBUTE(clang::coro_return_type)
+#define RELOCO_CORO_LIFETIMEBOUND [[clang::coro_return_type]] [[clang::coro_lifetimebound]]
+#define RELOCO_CORO_WRAPPER [[clang::coro_wrapper]]
+#else
+#define RELOCO_CORO_LIFETIMEBOUND
+#define RELOCO_CORO_WRAPPER
+#endif
+
+/**
  * @def RELOCO_EXCLUSIVE
  * @brief Marks a member function of a `RELOCO_INTERIOR_MUTABLE` class that needs exclusive access, like a Rust method
  * taking `&mut self` on a type whose other methods take `&self`: `once_cell::take()`, `once_cell::get_mut()`.

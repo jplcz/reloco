@@ -164,7 +164,7 @@ namespace reloco {
  */
 template <typename T, typename OwnerKey, typename Tag = void, typename Lock = null_mutex,
           typename Hash = std::hash<OwnerKey>, typename KeyEqual = std::equal_to<OwnerKey>>
-class keyed_intrusive_registry {
+class RELOCO_POINTER keyed_intrusive_registry {
 public:
   /**
    * @brief The node type this registry's `intrusive_hash_table` links --
