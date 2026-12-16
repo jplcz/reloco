@@ -290,6 +290,12 @@ void run(std::vector<int> &v, item &x) noexcept {
 - A *shared* borrow (a const target) excludes changing the place: assignment, `++`/`--`, a non-const method call, a
   non-const reference argument, or a move (`&&` argument).
 - A *mutable* borrow excludes every use of an overlapping place.
+- A non-const accessor that has a const twin (`begin()`, `operator[]`, `data()`, `find()`, `operator*`) counts as
+  what is done with its result: `buf[0]` compared is a read, `std::move(*owner)` or `owner->push_back(x)` a change.
+  `std::move(x)` likewise counts as what is done with it: moving it into a value changes `x`.
+- Comparing with a position (`it != v.end()`, `it != tree.begin()`) is not a use of the container.
+- Handing the borrowing position itself to a call on its owner, as its last use, ends the borrow there:
+  `next = tree.erase(it);`, `a.splice(pos, b);`. Handing over an element (`v.push_back(*it)`) does not.
 - A view borrows mutably when it can write: `T *` and `span<T>` do, `const T *` and `span<const T>` borrow shared. A
   view whose `data()` returns only pointers to const (`string_view`, though it is templated on `char`) borrows shared.
 - A range-for borrows its range for the whole body, mutably if the loop variable is a non-const reference.

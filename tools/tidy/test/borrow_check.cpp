@@ -805,3 +805,59 @@ int rvalue_ref_is_a_mutable_borrow() {
   std::vector<int> &&r = std::move(v);  // expect: reloco-borrow-check
   return *p + static_cast<int>(r.size());
 }
+
+// Comparing with a position of the container touches nothing.
+int reverse_walk(std::vector<int> &v) {
+  int t = 0;
+  for (auto it = v.rbegin(); it != v.rend(); ++it)
+    *it += 1;
+  for (auto it = v.begin(); it != v.end(); ++it)
+    t += *it;
+  return t;
+}
+// Handing the borrowing position to the owner's call ends the borrow there.
+struct pos_list {
+  std::vector<int> items;
+  std::vector<int>::iterator begin() & RELOCO_LIFETIMEBOUND { return items.begin(); }
+  std::vector<int>::iterator end() & RELOCO_LIFETIMEBOUND { return items.end(); }
+  std::vector<int>::iterator erase(std::vector<int>::iterator it) & RELOCO_LIFETIMEBOUND { return items.erase(it); }
+  void push_back(int v) & { items.push_back(v); }
+};
+int erase_at_position(pos_list &l) {
+  auto it = l.begin();
+  auto next = l.erase(it);
+  return next == l.end() ? 0 : *next;
+}
+int push_element_under_iterator(pos_list &l) {
+  auto it = l.begin();
+  l.push_back(*it);  // expect: reloco-borrow-check
+  return *it;
+}
+int erase_then_use_old_position(pos_list &l) {
+  auto it = l.begin();
+  auto next = l.erase(it);  // expect: reloco-borrow-check
+  return *it + *next;
+}
+// A non-const accessor with a const twin reads; it is no change under a shared borrow.
+int read_through_non_const_accessor(std::vector<int> &v) {
+  const int *p = &v.front();
+  const int n = v[1];
+  return *p + n;
+}
+int grow_under_shared_borrow(std::vector<int> &v) {
+  const int *p = &v.front();
+  v.push_back(1);  // expect: reloco-borrow-check
+  return *p;
+}
+// Through an accessor with a const twin, what is done with the result counts: moving out of `*owner`, or growing
+// `owner->`, changes what the borrow points into.
+int move_out_through_deref(std::optional<std::string> &s) {
+  const char *p = s->data();
+  std::string moved(std::move(*s));  // expect: reloco-borrow-check
+  return p[0] + static_cast<int>(moved.size());
+}
+int grow_through_arrow(std::optional<std::vector<int>> &v) {
+  const int *p = v->data();
+  v->push_back(1);  // expect: reloco-borrow-check
+  return *p;
+}

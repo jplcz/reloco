@@ -742,6 +742,8 @@ public:
         const Expr *top = topOfPlace(root, q);
         if (!q || !q.overlaps(b.place))
           continue;
+        if (onlyComparesPosition(top) || handsOverBorrower(top, b))
+          continue;
         const Access a = classify(top);
         if (!b.mut && a == Access::read)
           continue;
@@ -890,6 +892,55 @@ private:
 
   bool later(SourceLocation a, SourceLocation b) const { return sm_.isBeforeInTranslationUnit(b, a); }
 
+  // The member call `top` is the receiver of, if any.
+  const CXXMemberCallExpr *receiverCall(const Expr *top) {
+    // Through an owner's `operator->` (`v->end()` on an optional or result), the call is on what it owns.
+    if (const auto *oc = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(parentOf(top));
+        oc && oc->getOperator() == OO_Arrow && oc->getNumArgs() == 1 && strip(oc->getArg(0)) == strip(top))
+      top = oc;
+    const auto *me = llvm::dyn_cast_or_null<MemberExpr>(parentOf(top));
+    if (!me || strip(me->getBase()) != strip(top))
+      return nullptr;
+    const auto *mc = llvm::dyn_cast_or_null<CXXMemberCallExpr>(parentOf(me));
+    return mc && mc->getCallee()->IgnoreParens() == me ? mc : nullptr;
+  }
+
+  // `it != v.end()`: a position of the container compared with another; no element or link of it is touched.
+  bool onlyComparesPosition(const Expr *top) {
+    const CXXMemberCallExpr *mc = receiverCall(top);
+    const CXXMethodDecl *md = mc ? mc->getMethodDecl() : nullptr;
+    if (!md || !md->getIdentifier() || mc->getNumArgs() != 0)
+      return false;
+    static const llvm::StringRef names[] = {"begin", "end", "rbegin", "rend", "cbegin", "cend", "crbegin", "crend",
+                                            "before_begin", "cbefore_begin"};
+    if (std::find(std::begin(names), std::end(names), md->getName()) == std::end(names))
+      return false;
+    const Stmt *use = parentOf(mc);
+    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(use); ce && ce->getNumArgs() == 1)
+      use = parentOf(ce); // iterator -> const_iterator conversion
+    if (const auto *bo = llvm::dyn_cast_or_null<BinaryOperator>(use))
+      return bo->getOpcode() == BO_EQ || bo->getOpcode() == BO_NE;
+    if (const auto *oc = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(use))
+      return oc->getOperator() == OO_EqualEqual || oc->getOperator() == OO_ExclaimEqual;
+    return llvm::isa_and_nonnull<CXXRewrittenBinaryOperator>(use);
+  }
+
+  // `tree.erase(it)`, `a.splice(pos, b)`: the borrowing position itself is handed to the call on its owner, as its
+  // last use; the container takes the position over. (`v.push_back(*it)` hands over an element, not the position.)
+  bool handsOverBorrower(const Expr *top, const Borrow &b) {
+    const CXXMemberCallExpr *mc = receiverCall(top);
+    if (!mc || !b.var || later(b.lastUse, mc->getEndLoc()))
+      return false;
+    for (const Expr *arg : mc->arguments()) {
+      const Expr *a = strip(arg);
+      if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(a); ce && ce->getNumArgs() == 1)
+        a = strip(ce->getArg(0)); // iterator -> const_iterator
+      if (const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(a); dre && dre->getDecl() == b.var)
+        return true;
+    }
+    return false;
+  }
+
   static const ValueDecl *rootDecl(const Expr *root) {
     if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(root))
       return dre->getDecl();
@@ -988,8 +1039,12 @@ private:
     if (!parent)
       return Access::read;
     if (const auto *me = llvm::dyn_cast<MemberExpr>(parent))
-      if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl()); md && strip(me->getBase()) == strip(top))
-        return md->isConst() || md->isStatic() || sharedCall(md, top) ? Access::read : Access::mutate;
+      if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl()); md && strip(me->getBase()) == strip(top)) {
+        if (md->isConst() || md->isStatic() || sharedCall(md, top))
+          return Access::read;
+        const auto *call = llvm::dyn_cast_or_null<CXXMemberCallExpr>(parentOf(me));
+        return call && hasConstTwin(md) ? classifyResult(call) : Access::mutate;
+      }
     if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
       return bo->isAssignmentOp() && strip(bo->getLHS()) == strip(top) ? Access::mutate : Access::read;
     if (const auto *uo = llvm::dyn_cast<UnaryOperator>(parent)) {
@@ -1002,14 +1057,17 @@ private:
     }
     if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(parent)) {
       if (strip(mc->getImplicitObjectArgument()) == strip(top))
-        if (const auto *md = mc->getMethodDecl())
-          return md->isConst() || md->isStatic() || sharedCall(md, top) ? Access::read : Access::mutate;
+        if (const auto *md = mc->getMethodDecl()) {
+          if (md->isConst() || md->isStatic() || sharedCall(md, top))
+            return Access::read;
+          return hasConstTwin(md) ? classifyResult(mc) : Access::mutate;
+        }
       return argAccess(mc->getDirectCallee(), mc, top);
     }
     if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent)) {
       if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
           md && oc->getNumArgs() > 0 && strip(oc->getArg(0)) == strip(top))
-        return md->isConst() ? Access::read : Access::mutate;
+        return md->isConst() ? Access::read : hasConstTwin(md) ? classifyResult(oc) : Access::mutate;
       return argAccess(oc->getDirectCallee(), oc, top);
     }
     if (const auto *call = llvm::dyn_cast<CallExpr>(parent)) {
@@ -1051,6 +1109,33 @@ private:
         return isInteriorMutable(top->getType()) ? Access::read : Access::borrow_mut;
     }
     return Access::read;
+  }
+
+  // What an accessor's caller does with the handle it returns is what it does to the object: `buf[0]` compared is a
+  // read, `*owner` moved from or `owner->grow()` a change. Binding the handle borrows (initializedVar, in classify).
+  Access classifyResult(const Expr *call) { return classify(call); }
+
+  // An accessor overloaded on const (`begin()`, `operator[]`, `data()`, `find()`): the non-const one hands out a mutable
+  // handle to what the const one reads, and changes nothing by itself. Writes through the handle are element writes.
+  static bool hasConstTwin(const CXXMethodDecl *md) {
+    if (md->isConst() || !md->getDeclName() || llvm::isa<CXXConstructorDecl>(md) || md->getOverloadedOperator() == OO_Equal)
+      return false;
+    if (const FunctionDecl *pattern = md->getInstantiatedFromMemberFunction())
+      md = llvm::cast<CXXMethodDecl>(pattern);
+    for (const NamedDecl *nd : md->getParent()->lookup(md->getDeclName())) {
+      const auto *other = llvm::dyn_cast<CXXMethodDecl>(nd);
+      if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(nd))
+        other = llvm::dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl());
+      if (!other || other == md || !other->isConst() || other->getNumParams() != md->getNumParams())
+        continue;
+      bool same = true;
+      for (unsigned i = 0; i < md->getNumParams() && same; ++i)
+        same = md->getParamDecl(i)->getType().getCanonicalType().getUnqualifiedType() ==
+               other->getParamDecl(i)->getType().getCanonicalType().getUnqualifiedType();
+      if (same)
+        return true;
+    }
+    return false;
   }
 
   // A non-const method of a RELOCO_INTERIOR_MUTABLE object other than assignment: Rust's `&self` method.
