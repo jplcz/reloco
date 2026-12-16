@@ -212,6 +212,20 @@
 #endif
 
 /**
+ * @def RELOCO_KEPT
+ * @brief Marks a handle that whoever receives it keeps, such as `allocator_ref`: a container built with one, or
+ * returned by a factory given one, allocates through it until it is destroyed, like Rust's `Vec<T, &Arena>`.
+ * reloco-borrow-check then treats that object as borrowing what the handle borrows, up to the end of its scope (its
+ * destructor still uses the handle), so releasing or destroying the arena under it is reported. Place it after the
+ * class key, next to `RELOCO_POINTER`. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_KEPT [[clang::annotate("reloco_kept")]]
+#else
+#define RELOCO_KEPT
+#endif
+
+/**
  * @def RELOCO_EXCLUSIVE
  * @brief Marks a member function of a `RELOCO_INTERIOR_MUTABLE` class that needs exclusive access, like a Rust method
  * taking `&mut self` on a type whose other methods take `&self`: `once_cell::take()`, `once_cell::get_mut()`.

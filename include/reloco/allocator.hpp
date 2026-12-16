@@ -206,7 +206,7 @@ struct has_stateless_allocator_advise<
  * base class, no RTTI, and no allocation of its own. The bound context (for
  * stateful tags) must outlive every `allocator_ref` built from it.
  */
-class RELOCO_EXPORT RELOCO_POINTER allocator_ref {
+class RELOCO_EXPORT RELOCO_POINTER RELOCO_KEPT allocator_ref {
 public:
   struct vtable {
     result<mem_block> (*allocate)(void *ctx, std::size_t bytes, std::size_t alignment) noexcept;
@@ -431,17 +431,22 @@ private:
  * @brief Owning wrapper that holds a stateful backend's `context_type` by
  * value, so the context and the handle derived from it share a single
  * object's lifetime.
+ *
+ * Interior-mutable, like an allocator behind Rust's `Allocator` trait (whose
+ * methods take `&self`): any number of `ref()` handles allocate through it at
+ * once. Reaching the context mutably (`context()` on a non-const object, to
+ * reset or release it) needs exclusive access.
  */
 template <typename Tag, bool Stateless = std::is_void_v<typename allocator_traits<Tag>::context_type>> class allocator;
 
-template <typename Tag> class RELOCO_OWNER allocator<Tag, false> {
+template <typename Tag> class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE allocator<Tag, false> {
 public:
   using traits_type = allocator_traits<Tag>;
   using context_type = typename traits_type::context_type;
 
   constexpr explicit allocator(context_type context) noexcept : context_(std::move(context)) {}
 
-  [[nodiscard]] constexpr value_ref<context_type> context() & noexcept RELOCO_LIFETIMEBOUND {
+  RELOCO_EXCLUSIVE [[nodiscard]] constexpr value_ref<context_type> context() & noexcept RELOCO_LIFETIMEBOUND {
     return value_ref<context_type>(context_);
   }
 

@@ -186,7 +186,7 @@ RELOCO_END_UNSAFE_CODE
  * matches `pool_allocator`/`bucket_allocator`/`malloc_allocator`'s own
  * choice, for the same reasons.
  */
-class RELOCO_OWNER deferred_allocator {
+class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE deferred_allocator {
 public:
   constexpr deferred_allocator() noexcept = default;
 

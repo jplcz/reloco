@@ -206,6 +206,84 @@ bool isThisRoot(const ValueDecl *v) { return llvm::isa_and_nonnull<FunctionDecl>
 
 bool isInteriorMutable(QualType t);
 
+// A RELOCO_KEPT handle (allocator_ref): whoever receives it keeps it.
+bool isKeptHandle(QualType t) {
+  const CXXRecordDecl *rd = t.isNull() ? nullptr : t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd)
+    return false;
+  for (const auto *a : rd->specific_attrs<AnnotateAttr>())
+    if (a->getAnnotation() == "reloco_kept")
+      return true;
+  return false;
+}
+
+// Whether an object of type `t` can keep a kept handle: it (or a base, a member, or a type it wraps such as the T of
+// result<T>) has a field of that type. A call returning anything else (a bool, a test assertion) only used it.
+bool canKeepHandle(QualType t, unsigned depth = 0) {
+  const CXXRecordDecl *rd = t.isNull() || depth > 4 ? nullptr : t.getNonReferenceType().getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  if (isKeptHandle(t))
+    return true;
+  for (const FieldDecl *f : rd->fields())
+    if (canKeepHandle(f->getType(), depth + 1))
+      return true;
+  for (const CXXBaseSpecifier &b : rd->bases())
+    if (canKeepHandle(b.getType(), depth + 1))
+      return true;
+  if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
+      if (a.getKind() == TemplateArgument::Type && canKeepHandle(a.getAsType(), depth + 1))
+        return true;
+  return false;
+}
+
+// The kept-handle arguments of a constructor or call: `vector<int> v(arena.ref())`, `make(alloc)`.
+std::vector<const Expr *> keptHandleArgs(const Expr *e) {
+  std::vector<const Expr *> out;
+  e = strip(e);
+  if (!e || !canKeepHandle(e->getType()))
+    return out;
+  auto scan = [&](auto args) {
+    for (const Expr *a : args)
+      if (a && isKeptHandle(a->getType()))
+        out.push_back(a);
+  };
+  if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(e)) {
+    if (!ce->getConstructor()->isCopyOrMoveConstructor())
+      scan(ce->arguments());
+    else if (ce->getNumArgs() == 1)
+      return keptHandleArgs(ce->getArg(0));
+  } else if (const auto *call = llvm::dyn_cast_or_null<CallExpr>(e)) {
+    scan(call->arguments());
+  }
+  return out;
+}
+
+// The object a kept handle expression hands out: `arena.ref()` (a RELOCO_LIFETIMEBOUND member) hands out its receiver.
+// A copy of a handle stored elsewhere (`v.get_allocator()`, a member `alloc_`) borrows what that handle borrows, which
+// is not this object: it yields null, as does anything else.
+const Expr *keptOrigin(const Expr *arg) {
+  const Expr *e = strip(arg);
+  if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(e);
+      ce && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+    e = strip(ce->getArg(0));
+  const auto *mc = llvm::dyn_cast_or_null<CXXMemberCallExpr>(e);
+  const CXXMethodDecl *md = mc ? mc->getMethodDecl() : nullptr;
+  if (!md)
+    return nullptr;
+  bool bound = md->hasAttr<LifetimeBoundAttr>();
+  for (QualType t = md->getType(); !bound;) {
+    if (const auto *at = llvm::dyn_cast<AttributedType>(t.getTypePtr()); at && at->getAttrKind() == attr::LifetimeBound)
+      bound = true;
+    const QualType next = t.getSingleStepDesugaredType(md->getASTContext());
+    if (next == t)
+      break;
+    t = next;
+  }
+  return bound ? mc->getImplicitObjectArgument() : nullptr;
+}
+
 // The borrowed object is RELOCO_INTERIOR_MUTABLE: whoever holds it only ever has shared access.
 bool placeIsInteriorMutable(const Place &p) {
   if (!p.var || p.pointee)
@@ -524,12 +602,15 @@ bool isMutableTarget(QualType t) {
       if (const QualType inner = borrowingTemplateArg(rd, 0); !inner.isNull())
         return isMutableTarget(inner);
     // gsl::Pointer views are templated on the element: span<T> mutable, span<const T> shared.
-    if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
-      const auto &args = spec->getTemplateArgs();
-      if (args.size() > 0 && args[0].getKind() == TemplateArgument::Type)
-        return !args[0].getAsType().isConstQualified();
+    if (rd->hasAttr<PointerAttr>() || isStdReferenceWrapper(rd)) {
+      if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+        const auto &args = spec->getTemplateArgs();
+        if (args.size() > 0 && args[0].getKind() == TemplateArgument::Type)
+          return !args[0].getAsType().isConstQualified();
+      }
+      return false;
     }
-    return false;
+    // An owner (string, vector<int>, a struct): `const T &` reads it, `T &` may change it.
   }
   return !t.isConstQualified();
 }
@@ -556,6 +637,7 @@ struct Borrow {
   SourceLocation start;             // end of the initialiser
   SourceLocation end;               // last use (loop-extended)
   SourceLocation lastUse;
+  SourceLocation scopeEnd;          // set: live to here regardless of uses (the holder's destructor uses it)
 };
 
 enum class Access { read, mutate, borrow_mut };
@@ -580,6 +662,17 @@ public:
     if (const LambdaExpr *le = storedLambda(vd->getInit()))
       lambdas_.push_back({vd, le});
     const QualType t = vd->getType();
+    if (!t.isNull() && !t->isDependentType() && !t->isReferenceType() && !isKeptHandle(t))
+      for (const Expr *arg : keptHandleArgs(vd->getInit()))
+        if (Place p = placeOfKept(arg); p && p.var != vd) {
+          Borrow b;
+          b.var = vd;
+          b.place = std::move(p);
+          b.declLoc = vd->getLocation();
+          b.start = vd->getInit()->getEndLoc();
+          b.scopeEnd = enclosingBlockEnd(vd);
+          addBorrow(std::move(b));
+        }
     if (t.isNull() || t->isDependentType() || !isAliasingType(t))
       return true;
     const Expr *init = strip(vd->getInit());
@@ -643,6 +736,31 @@ public:
         inheritBorrows(vd, pl.var);
     }
     return true;
+  }
+
+  // What a kept handle argument borrows: `arena.ref()` the arena; a handle variable what it was made from.
+  Place placeOfKept(const Expr *arg) {
+    const Expr *e = strip(arg);
+    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(e);
+        ce && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+      e = strip(ce->getArg(0));
+    if (const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(e))
+      if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
+          v && v->hasLocalStorage() && !llvm::isa<ParmVarDecl>(v) && v->getInit() && isKeptHandle(v->getType()))
+        e = v->getInit();
+    const Expr *origin = keptOrigin(e);
+    return origin ? placeOf(origin) : Place{};
+  }
+
+  SourceLocation enclosingBlockEnd(const VarDecl *vd) {
+    for (DynTypedNode cur = DynTypedNode::create(*vd);;) {
+      auto parents = ctx_.getParents(cur);
+      if (parents.empty())
+        return {};
+      cur = parents[0];
+      if (const auto *cs = cur.get<CompoundStmt>())
+        return cs->getEndLoc();
+    }
   }
 
   bool VisitCXXForRangeStmt(CXXForRangeStmt *fs) {
@@ -829,6 +947,8 @@ private:
   // A write that is directly followed by `return`/`co_return` (or by `break`/`continue` leaving the loop that
   // the borrow lives in) can never be observed through the borrow, so it is not a conflict.
   bool leavesAfter(const Expr *use, const Borrow &b) {
+    if (b.scopeEnd.isValid())
+      return false; // the holder's destructor still uses the borrow on the way out
     // Located by source position: an implicit `this` in a dependent member access has no parent node.
     const SourceLocation at = use->getBeginLoc();
     auto contains = [&](const Stmt *s) {
@@ -1113,7 +1233,25 @@ private:
 
   // What an accessor's caller does with the handle it returns is what it does to the object: `buf[0]` compared is a
   // read, `*owner` moved from or `owner->grow()` a change. Binding the handle borrows (initializedVar, in classify).
-  Access classifyResult(const Expr *call) { return classify(call); }
+  Access classifyResult(const Expr *call) {
+    // Through a returned pointer, view or iterator (`ctx()->release()`, `*it = x`): what is done to what it designates.
+    const Expr *cur = call;
+    for (;;) {
+      const Stmt *p = parentOf(cur);
+      if (const auto *oc = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(p);
+          oc && (oc->getOperator() == OO_Arrow || oc->getOperator() == OO_Star) && oc->getNumArgs() == 1 &&
+          strip(oc->getArg(0)) == strip(cur)) {
+        cur = oc;
+        continue;
+      }
+      if (const auto *uo = llvm::dyn_cast_or_null<UnaryOperator>(p); uo && uo->getOpcode() == UO_Deref) {
+        cur = uo;
+        continue;
+      }
+      break;
+    }
+    return classify(cur);
+  }
 
   // An accessor overloaded on const (`begin()`, `operator[]`, `data()`, `find()`): the non-const one hands out a mutable
   // handle to what the const one reads, and changes nothing by itself. Writes through the handle are element writes.
@@ -1237,6 +1375,10 @@ private:
           b.end = use;
           b.lastUse = dre->getBeginLoc();
         }
+      }
+      if (b.scopeEnd.isValid() && later(b.scopeEnd, b.end) && killedAt.isInvalid()) {
+        b.end = b.scopeEnd;
+        b.lastUse = b.scopeEnd;
       }
     }
   }
@@ -1584,6 +1726,7 @@ struct Capture {
   const FunctionDecl *callee = nullptr; // null: a lambda capturing `held` by reference was stored in `holder`
   const FieldDecl *field = nullptr;     // set: a pointer or view into `held` was stored in this field of `holder`
   const FieldDecl *outer = nullptr;     // the member of `holder` that contains `field` (`field` itself when direct)
+  bool owned = false;                   // the captured object is `*held`, which `held` (an owner) may free early
 };
 
 
@@ -1618,6 +1761,33 @@ const VarDecl *holderRoot(const Expr *e) {
   return v->getType()->isDependentType() ? nullptr : v;
 }
 
+// `p.reset()`, `p = ...`, `std::move(p)`: the owner `p` gives up the object it held.
+bool releasesOwner(const DeclRefExpr *r, ASTContext &ctx) {
+  const Stmt *cur = r;
+  for (;;) {
+    auto parents = ctx.getParents(*cur);
+    if (parents.empty() || !parents[0].get<Stmt>())
+      return false;
+    const Stmt *p = parents[0].get<Stmt>();
+    if (llvm::isa<ImplicitCastExpr>(p) || llvm::isa<ParenExpr>(p)) {
+      cur = p;
+      continue;
+    }
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(p)) {
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl());
+      return md && md->getIdentifier() && (md->getName() == "reset" || md->getName() == "release" ||
+                                           md->getName() == "take" || md->getName() == "swap");
+    }
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(p))
+      return oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && strip(oc->getArg(0)) == r;
+    if (const auto *call = llvm::dyn_cast<CallExpr>(p)) {
+      const FunctionDecl *fd = call->getDirectCallee();
+      return fd && fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == "move";
+    }
+    return false;
+  }
+}
+
 class CaptureVisitor : public RecursiveASTVisitor<CaptureVisitor> {
 public:
   bool shouldVisitTemplateInstantiations() const { return false; }
@@ -1631,17 +1801,74 @@ public:
       return true;
     for (unsigned i = 0; i < mc->getNumArgs() && i < md->getNumParams(); ++i) {
       const ParmVarDecl *p = md->getParamDecl(i);
+      const Expr *arg = mc->getArg(i);
+      // `keep.emplace(arena.ref())`: a kept handle (allocator_ref) is held by whatever receives it.
+      if (isKeptHandle(arg->getType()) && canKeepHandle(holder->getType()))
+        if (const VarDecl *src = keptSource(arg); src && src != holder) {
+          captures.push_back({holder, src, arg, md});
+          continue;
+        }
       if (!capturedByThis(p))
         continue;
-      const Expr *arg = mc->getArg(i);
       const VarDecl *held = p->getType()->isReferenceType() ? localObjectRoot(arg) : nullptr;
       if (!held)
         if (const auto *uo = llvm::dyn_cast_or_null<UnaryOperator>(strip(arg)); uo && uo->getOpcode() == UO_AddrOf)
           held = localObjectRoot(uo->getSubExpr());
-      if (held && held != holder)
+      if (held && held != holder) {
         captures.push_back({holder, held, arg, md});
+        continue;
+      }
+      // `list.push_front(*node)`: the object a local owner (unique_ptr, rc, optional) holds.
+      if (const VarDecl *owner = p->getType()->isReferenceType() ? ownerOfPointee(arg) : nullptr; owner && owner != holder) {
+        Capture c{holder, owner, arg, md};
+        c.owned = true;
+        captures.push_back(c);
+      }
     }
     return true;
+  }
+
+  // `vector<int> v(arena.ref());`: the local keeps the handle, and its destructor uses it.
+  bool VisitVarDecl(VarDecl *vd) {
+    if (!vd->hasLocalStorage() || llvm::isa<ParmVarDecl>(vd) || !vd->getInit() || vd->getType()->isReferenceType() ||
+        isKeptHandle(vd->getType()))
+      return true;
+    for (const Expr *arg : keptHandleArgs(vd->getInit()))
+      if (const VarDecl *src = keptSource(arg); src && src != vd) {
+        const auto *ce = llvm::dyn_cast<CXXConstructExpr>(strip(vd->getInit()));
+        const FunctionDecl *callee = ce ? ce->getConstructor() : nullptr;
+        if (const auto *call = llvm::dyn_cast<CallExpr>(strip(vd->getInit())))
+          callee = call->getDirectCallee();
+        if (callee)
+          captures.push_back({vd, src, arg, callee});
+      }
+    return true;
+  }
+
+  // The local a kept handle borrows: `arena.ref()` -> arena; a handle variable -> what it was made from.
+  static const VarDecl *keptSource(const Expr *arg) {
+    const Expr *e = strip(arg);
+    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(e);
+        ce && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
+      e = strip(ce->getArg(0));
+    if (const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(e))
+      if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
+          v && v->hasLocalStorage() && !llvm::isa<ParmVarDecl>(v) && v->getInit() && isKeptHandle(v->getType()))
+        e = strip(v->getInit());
+    const Expr *origin = keptOrigin(e);
+    return origin ? localObjectRoot(origin) : nullptr;
+  }
+
+  // The local owner whose held object `e` is: `*p` through an overloaded operator* of a non-view class.
+  static const VarDecl *ownerOfPointee(const Expr *e) {
+    const auto *oc = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(strip(e));
+    if (!oc || oc->getOperator() != OO_Star || oc->getNumArgs() != 1)
+      return nullptr;
+    const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(strip(oc->getArg(0)));
+    const auto *v = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+    if (!v || !v->hasLocalStorage() || v->getType()->isReferenceType() || isAliasingType(v->getType()))
+      return nullptr;
+    return v;
   }
 
   // `b.p = &x;`: a pointer into a local stored in a field of another local (a Rust struct with a reference field).
@@ -2085,13 +2312,22 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
     const Stmt *holderScope = scopeOf(c.holder, ctx);
     if (!heldScope || !holderScope || exempt(sm, c.arg->getBeginLoc()))
       continue;
-    const SourceLocation heldEnd = heldScope->getEndLoc();
+    SourceLocation heldEnd = heldScope->getEndLoc();
+    // An owner frees the captured object early when it is reset, reassigned or moved from.
+    const Expr *release = nullptr;
+    if (c.owned)
+      for (const DeclRefExpr *r : cv.refs)
+        if (r->getDecl() == c.held && before(c.arg->getEndLoc(), r->getBeginLoc()) &&
+            (!release || before(r->getBeginLoc(), release->getBeginLoc())) && releasesOwner(r, ctx))
+          release = r;
+    if (release)
+      heldEnd = release->getEndLoc();
     // The holder's destructor runs after the held object's when the held object is declared later in the same scope,
     // or lives in a scope nested inside the holder's.
     const bool destroyedFirst = heldScope == holderScope ? before(c.holder->getLocation(), c.held->getLocation())
                                                          : before(heldEnd, holderScope->getEndLoc());
     // A stored lambda is not run by its holder's destructor: only a later use (a call) dangles.
-    if (destroyedFirst && c.callee && hasNonTrivialDestructor(c.holder)) {
+    if (!release && destroyedFirst && c.callee && hasNonTrivialDestructor(c.holder)) {
       diag(c.arg->getBeginLoc(), "'%0' is destroyed before '%1', which keeps a borrow of it (captured by %2) and "
                                  "whose destructor may still use it")
           << c.held->getName() << c.holder->getName() << c.callee;
@@ -2131,7 +2367,11 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
         if (me && llvm::isa<FieldDecl>(me->getMemberDecl()) && me->getMemberDecl() != c.outer)
           continue;
       }
-      if (c.callee)
+      if (c.owned)
+        diag(r->getBeginLoc(), "use of '%0' after the object '%1' owns, which it borrows (captured by %2), was "
+                               "freed")
+            << c.holder->getName() << c.held->getName() << c.callee;
+      else if (c.callee)
         diag(r->getBeginLoc(), "use of '%0' after '%1', which it borrows (captured by %2), was destroyed")
             << c.holder->getName() << c.held->getName() << c.callee;
       else if (c.field)
@@ -2142,7 +2382,7 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
                                "destroyed")
             << c.holder->getName() << c.held->getName();
       diag(c.arg->getBeginLoc(), "borrow captured here", DiagnosticIDs::Note);
-      diag(heldEnd, "'%0' is destroyed here", DiagnosticIDs::Note) << c.held->getName();
+      diag(heldEnd, release ? "'%0' frees it here" : "'%0' is destroyed here", DiagnosticIDs::Note) << c.held->getName();
       howToFix(r->getBeginLoc(), "keep the borrowed object alive as long as its holder, or link the holder to "
                                  "something else first");
       break;

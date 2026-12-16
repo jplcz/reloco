@@ -606,7 +606,7 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
  * `allocator_ref` (via `.ref()`) plus its own direct
  * `malloc`/`memalign`/`free`/`realloc` surface.
  */
-template <typename Lock = null_mutex> class RELOCO_OWNER malloc_allocator {
+template <typename Lock = null_mutex> class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE malloc_allocator {
 public:
   constexpr malloc_allocator(allocator_ref upstream, std::size_t default_arena_bytes) noexcept
       : context_(upstream, default_arena_bytes) {}

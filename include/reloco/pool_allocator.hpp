@@ -281,7 +281,7 @@ template <typename Lock> struct allocator_traits<pool_allocator_tag<Lock>> {
  * `allocator_ref` (via `.ref()`), so nothing needs (or is able) to move
  * the pool itself once other code may already hold that handle.
  */
-template <typename Lock = null_mutex> class RELOCO_OWNER pool_allocator {
+template <typename Lock = null_mutex> class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE pool_allocator {
 public:
   constexpr pool_allocator(std::size_t block_size, std::size_t block_alignment, allocator_ref upstream,
                            std::size_t slab_bytes) noexcept

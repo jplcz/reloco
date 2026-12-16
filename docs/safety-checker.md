@@ -294,6 +294,7 @@ void run(std::vector<int> &v, item &x) noexcept {
   what is done with its result: `buf[0]` compared is a read, `std::move(*owner)` or `owner->push_back(x)` a change.
   `std::move(x)` likewise counts as what is done with it: moving it into a value changes `x`.
 - Comparing with a position (`it != v.end()`, `it != tree.begin()`) is not a use of the container.
+- Through a returned pointer or view (`arena.context()->release()`, `*it = x`), what is done to what it designates counts.
 - Handing the borrowing position itself to a call on its owner, as its last use, ends the borrow there:
   `next = tree.erase(it);`, `a.splice(pos, b);`. Handing over an element (`v.push_back(*it)`) does not.
 - A view borrows mutably when it can write: `T *` and `span<T>` do, `const T *` and `span<const T>` borrow shared. A
@@ -466,6 +467,24 @@ since a lambda does not run on destruction.
 Templates are analysed per instantiation, where types are concrete; a template used with several types reports once.
 `RELOCO_BORROW_EXEMPT` on the template covers its instantiations. The same holds for `reloco-escaping-local`,
 `reloco-aliased-arguments` and `reloco-use-after-move`.
+
+#### Allocator handles
+
+`allocator_ref` is `RELOCO_KEPT`: whoever receives one keeps it. A local built with one (`vector<int> v(arena.ref())`,
+`auto l = list::try_allocate(heap.ref())`) borrows the allocator up to the end of its scope, since its destructor
+frees through the handle; so does a holder given one (`keep.emplace(arena.ref())`). A call whose result cannot hold a
+handle (a `bool`, a test assertion) only uses it.
+
+```cpp
+reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
+reloco::vector<int> v(arena.ref());
+arena.context()->release();  // flagged: v still allocates through the arena (and frees through it when destroyed)
+```
+
+The allocator wrappers (`allocator<Tag>`, `malloc_allocator`, `pool_allocator`, `bucket_allocator`,
+`deferred_allocator`) are interior-mutable, like an allocator behind Rust's `Allocator` trait: handing out more
+handles and allocating through them is fine. Reaching the context mutably (`context()`, to reset or release it) is
+`RELOCO_EXCLUSIVE`.
 
 #### Interior mutability
 
@@ -1317,7 +1336,7 @@ The macros expand to `_Pragma("region ...")`, which GCC, Clang and MSVC accept s
 
 ## Macro reference (`reloco/lifetime.hpp`)
 
-`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_INTERIOR_MUTABLE`, `RELOCO_EXCLUSIVE`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
+`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_INTERIOR_MUTABLE`, `RELOCO_EXCLUSIVE`, `RELOCO_KEPT`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
 `RELOCO_BORROW_EXEMPT`, `RELOCO_CHECKED`, `RELOCO_SAFE_MATH`,
 `RELOCO_MUST_CONSUME`, `RELOCO_CONSUMES`, `RELOCO_UNGUARDED`, `RELOCO_SEND`, `RELOCO_NOT_SEND`, `RELOCO_SYNC`,
 `RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_SYNC`, `RELOCO_NS(tag)`, `RELOCO_NS_TRANSLATOR`, `RELOCO_EARLY_STATIC`, `RELOCO_UNSAFE_BUFFER_USAGE`, `RELOCO_BEGIN/END_SAFE_CODE`,

@@ -861,3 +861,72 @@ int grow_through_arrow(std::optional<std::vector<int>> &v) {
   v->push_back(1);  // expect: reloco-borrow-check
   return *p;
 }
+// A const reference to an owner (a string, a vector) is a shared borrow: reading the owner elsewhere is fine.
+int const_ref_to_owner_is_shared(std::vector<int> &v) {
+  const std::vector<int> &r = v;
+  const int n = static_cast<int>(v.size());
+  return n + r[0];
+}
+
+// RELOCO_KEPT: a container keeps the allocator handle it was built with, so it borrows the allocator to its scope's end.
+class RELOCO_POINTER RELOCO_KEPT pool_ref {
+public:
+  pool_ref() noexcept = default;
+  explicit pool_ref(int &pool RELOCO_LIFETIMEBOUND) noexcept : pool_(&pool) {}
+  int *pool_ = nullptr;
+};
+struct RELOCO_INTERIOR_MUTABLE pool {
+  int state = 0;
+  pool_ref ref() & noexcept RELOCO_LIFETIMEBOUND { return pool_ref(state); }
+  RELOCO_EXCLUSIVE void release() noexcept { state = 0; }
+};
+struct pooled_vec {
+  explicit pooled_vec(pool_ref r) noexcept : alloc(r) {}
+  ~pooled_vec() { *alloc.pool_ += 1; }
+  pool_ref alloc;
+};
+bool same_pool(pool_ref, pool_ref) noexcept;
+int pool_released_under_container() {
+  pool p;
+  pooled_vec v(p.ref());
+  p.release();  // expect: reloco-borrow-check
+  return 0;
+}
+int pool_shared_by_handles() {
+  pool p;
+  pooled_vec v(p.ref());
+  pooled_vec w(p.ref());                     // fine: handing out handles is `&self`
+  const bool same = same_pool(v.alloc, p.ref());  // fine: a bool keeps no handle
+  return same ? 1 : 0;
+}
+int pool_outlived_by_container() {
+  std::optional<pooled_vec> keep;
+  {
+    pool p;
+    keep.emplace(p.ref());  // expect: reloco-borrow-check
+  }
+  return keep ? 1 : 0;
+}
+
+// A node owned by a local smart pointer, linked into a list that outlives the owner's release.
+struct linked_node {
+  int v = 0;
+};
+struct node_chain {
+  void push(linked_node &n RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { head = &n; }
+  int first() const noexcept { return head->v; }
+  linked_node *head = nullptr;
+};
+int owned_node_freed_while_linked() {
+  node_chain chain;
+  auto n = std::make_unique<linked_node>();
+  chain.push(*n);
+  n.reset();
+  return chain.first();  // expect: reloco-borrow-check
+}
+int owned_node_kept_while_linked() {
+  node_chain chain;
+  auto n = std::make_unique<linked_node>();
+  chain.push(*n);
+  return chain.first();
+}

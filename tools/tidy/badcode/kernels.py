@@ -65,6 +65,15 @@ CHUNK_WALK_BAD = (CHUNK_WALK.format(item="std::reference_wrapper<T>", take="std:
 CHUNK_WALK_GOOD = (CHUNK_WALK.format(item="T", take="std::move(*it_++)") +
                    "long len(const std::optional<std::string> &o) { return static_cast<long>(o->size()); }\n")
 
+MAKE_RC = ("reloco::rc<std::string> make_rc() {\n"
+           "  auto made = reloco::try_create_rc<std::string>(40, 'x');\n  return std::move(*made);\n}\n")
+MAKE_NODE = ("reloco::unique_ptr<list_node> make_node() {\n"
+             "  auto made = reloco::unique_ptr<list_node>::try_create(1);\n  return std::move(*made);\n}\n")
+MAKE_RC_TEXT = ("reloco::rc<reloco::string> make_rc_text() {\n"
+                "  auto text = reloco::string::try_create(\"abcdefghijklmnopqrstuvwxyz0123456789\");\n"
+                "  auto made = reloco::try_create_rc<reloco::string>(std::move(*text));\n  return std::move(*made);\n}\n")
+ARENA = "reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};"
+
 VEC = ("std::vector<int>", "1, 7")
 STR = ("std::string", "40, 'x'")
 
@@ -404,4 +413,70 @@ KERNELS = [
               "sink(len(first) + len(second) + len(third));"],
         subject=("chunk_walk<std::string>", None), headers=["functional", "optional", "string", "vector"],
         prelude_bad=CHUNK_WALK_BAD, prelude_good=CHUNK_WALK_GOOD),
+    Kernel(
+        "reloco_arena_outlives_container",
+        "a reloco::vector allocated from an arena is read after the arena went out of scope",
+        ["reloco-borrow-check"],
+        bad=["std::optional<reloco::vector<int>> keep;", "{", "  " + ARENA, "  keep.emplace(arena.ref());",
+             "  for (int i = 0; i < 8; ++i) (void)keep->try_push_back(i);", "}", "@@sink((*keep)[0]);"],
+        good=[ARENA, "std::optional<reloco::vector<int>> keep;", "keep.emplace(arena.ref());",
+              "for (int i = 0; i < 8; ++i) (void)keep->try_push_back(i);", "sink((*keep)[0]);"],
+        headers=["optional", "reloco/arena_allocator.hpp", "reloco/vector.hpp"]),
+    Kernel(
+        "reloco_arena_release_under_container",
+        "an arena releases its blocks while a reloco::vector allocated from it is still used",
+        ["reloco-borrow-check"],
+        bad=[ARENA, "reloco::vector<int> v(arena.ref());", "for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);",
+             "@@arena.context()->release();", "sink(v[0]);"],
+        good=[ARENA, "{", "  reloco::vector<int> v(arena.ref());",
+              "  for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);", "  sink(v[0]);", "}",
+              "arena.context()->release();"],
+        headers=["reloco/arena_allocator.hpp", "reloco/vector.hpp"]),
+    Kernel(
+        "reloco_rc_deref_then_reset",
+        "a reference to a reloco::rc's value is used after the last owner reset it",
+        ["reloco-borrow-check"],
+        bad=["{X} = make_rc();", "const std::string &r = *{X};", "@@{X}.reset();", "sink(static_cast<long>(r[0]));"],
+        good=["{X} = make_rc();", "const std::string &r = *{X};", "sink(static_cast<long>(r[0]));", "{X}.reset();"],
+        subject=("reloco::rc<std::string>", None), headers=["string", "utility", "reloco/rc.hpp"],
+        prelude_bad=MAKE_RC, prelude_good=MAKE_RC),
+    Kernel(
+        "reloco_flat_map_lookup_then_insert",
+        "a reference from reloco::flat_map::try_at is used after inserts reallocated the map",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_insert(0, std::string(40, 'x'));", "auto got = {X}.try_at(0);",
+             "std::string &r = got->get();",
+             "@@for (int i = 1; i < 64; ++i) (void){X}.try_insert(i, std::string(40, 'y'));",
+             "sink(static_cast<long>(r[0]));"],
+        good=["(void){X}.try_insert(0, std::string(40, 'x'));",
+              "for (int i = 1; i < 64; ++i) (void){X}.try_insert(i, std::string(40, 'y'));",
+              "auto got = {X}.try_at(0);", "std::string &r = got->get();", "sink(static_cast<long>(r[0]));"],
+        subject=("reloco::flat_map<int, std::string>", None), headers=["string", "reloco/flat_map.hpp"]),
+    Kernel(
+        "reloco_inplace_function_capture_out_of_scope",
+        "a reloco::inplace_function capturing a local by reference is called after the local's scope ended",
+        ["reloco-borrow-check", "reloco-escaping-local"],
+        bad=["reloco::inplace_function<long()> f;", "{", "  std::string s(40, 'x');",
+             "  f = [&s]() noexcept { return static_cast<long>(s.size()); };", "}", "@@sink(f());"],
+        good=["reloco::inplace_function<long()> f;", "{", "  std::string s(40, 'x');",
+              "  f = [n = s.size()]() noexcept { return static_cast<long>(n); };", "}", "sink(f());"],
+        headers=["string", "reloco/inplace_function.hpp"]),
+    Kernel(
+        "intrusive_node_freed_linked",
+        "an intrusive list is walked after a heap node linked into it was freed",
+        ["reloco-borrow-check"],
+        bad=["auto p = make_node();", "{X}.push_front(*p);", "@@p.reset();", "sink({X}.front()->value);"],
+        good=["auto p = make_node();", "{X}.push_front(*p);", "sink({X}.front()->value);", "{X}.pop_front();",
+              "p.reset();"],
+        subject=("node_list", None), headers=["utility", "reloco/intrusive_c_list.hpp", "reloco/unique_ptr.hpp"],
+        prelude_bad=NODE_LIST + MAKE_NODE, prelude_good=NODE_LIST + MAKE_NODE),
+    Kernel(
+        "reloco_rc_string_view_then_reset",
+        "a reloco::string_view of a reloco::rc<reloco::string> is read after the last owner reset it",
+        ["reloco-borrow-check"],
+        bad=["{X} = make_rc_text();", "reloco::string_view v = *{X};", "@@{X}.reset();", "sink(v[0]);"],
+        good=["{X} = make_rc_text();", "reloco::string_view v = *{X};", "sink(v[0]);", "{X}.reset();"],
+        subject=("reloco::rc<reloco::string>", None),
+        headers=["utility", "reloco/rc.hpp", "reloco/string.hpp", "reloco/string_view.hpp"],
+        prelude_bad=MAKE_RC_TEXT, prelude_good=MAKE_RC_TEXT),
 ]
