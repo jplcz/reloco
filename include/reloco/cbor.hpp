@@ -245,10 +245,10 @@ private:
 /** @brief Pulls `data_event`s from one CBOR item. See the file comment. */
 class RELOCO_POINTER cbor_reader {
 public:
-  explicit cbor_reader(span<const std::byte> in RELOCO_LIFETIMEBOUND) noexcept : in_(in) {}
+  explicit cbor_reader(span<const std::byte> in RELOCO_LIFETIMEBOUND RELOCO_LT(input)) noexcept : in_(in) {}
 
   /** @brief The next event; `data_kind::end` once the top-level item is complete. */
-  [[nodiscard]] RELOCO_API result<data_event> next() noexcept;
+  [[nodiscard]] RELOCO_LT_RETURN(input) RELOCO_API result<data_event> next() noexcept;
   /** @brief Reads through the end of the innermost open array or object (nothing when none is open). */
   [[nodiscard]] RELOCO_API result<void> skip() noexcept;
   /** @brief Input bytes read so far: after `end`, the size of the item. */
@@ -264,11 +264,11 @@ public:
 
 private:
   /** @brief `next` without the sticky error. */
-  RELOCO_API result<data_event> read() noexcept;
-  RELOCO_API data_event close() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API result<data_event> read() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API data_event close() noexcept;
   RELOCO_API void count_item() noexcept;
 
-  span<const std::byte> in_;
+  span<const std::byte> in_ RELOCO_LT(input);
   std::size_t pos_ = 0;
   std::size_t depth_ = 0;
   bool done_ = false;

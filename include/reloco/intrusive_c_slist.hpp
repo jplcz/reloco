@@ -2,6 +2,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "lifetime.hpp"
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
@@ -131,7 +132,7 @@ public:
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
   [[nodiscard]] T *front() const && = delete;
 
-  void push_front(T &node) & noexcept {
+  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_slist_hook_access<T, Hook>::next(&node) = first_;
     first_ = &node;
   }
@@ -146,7 +147,7 @@ public:
     return node;
   }
 
-  void insert_after(T &pos, T &node) & noexcept {
+  void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_slist_hook_access<T, Hook>::next(&node) = detail::c_slist_hook_access<T, Hook>::next(&pos);
     detail::c_slist_hook_access<T, Hook>::next(&pos) = &node;
   }

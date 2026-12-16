@@ -6,6 +6,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "lifetime.hpp"
 #include <cstddef>
 #include <iterator>
 #include <type_traits>
@@ -162,7 +163,7 @@ public:
   [[nodiscard]] T *front() const && = delete;
 
   /** @brief LIST_INSERT_HEAD: O(1) insertion at the front. */
-  void push_front(T &node) & noexcept {
+  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *n = first_;
     detail::c_list_hook_access<T, Hook>::next(&node) = n;
     if (n != nullptr) {
@@ -183,7 +184,7 @@ public:
   }
 
   /** @brief LIST_INSERT_AFTER: O(1) insertion after a known node. */
-  void insert_after(T &pos, T &node) & noexcept {
+  void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *next_node = detail::c_list_hook_access<T, Hook>::next(&pos);
     detail::c_list_hook_access<T, Hook>::next(&node) = next_node;
     if (next_node != nullptr) {
@@ -194,7 +195,7 @@ public:
   }
 
   /** @brief LIST_INSERT_BEFORE: O(1) insertion before a known node. */
-  void insert_before(T &pos, T &node) & noexcept {
+  void insert_before(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_list_hook_access<T, Hook>::prev(&node) = detail::c_list_hook_access<T, Hook>::prev(&pos);
     detail::c_list_hook_access<T, Hook>::next(&node) = &pos;
     *detail::c_list_hook_access<T, Hook>::prev(&pos) = &node;

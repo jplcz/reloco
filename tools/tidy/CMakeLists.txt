@@ -124,6 +124,20 @@ if(_reloco_tidy_bin AND Python3_FOUND)
                    --clang-tidy "${_reloco_tidy_bin}" --plugin "$<TARGET_FILE:reloco-tidy>"
                    --include "${CMAKE_CURRENT_SOURCE_DIR}/../../include")
 endif()
+# Bad-code regression: every generated memory error must be reported and its fixed twin must stay clean. Each case
+# is built with ASan/UBSan and run, so this needs clang++ (any version with the sanitizers) and g++; it takes minutes.
+find_program(_reloco_badcode_clang NAMES clang++-${RELOCO_TIDY_LLVM_VERSION} clang++
+             PATHS "${_reloco_tidy_root}/bin")
+find_program(_reloco_badcode_gcc NAMES g++)
+if(_reloco_tidy_bin AND Python3_FOUND AND _reloco_badcode_clang AND _reloco_badcode_gcc)
+  add_test(NAME reloco_tidy_badcode
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/badcode/badcode.py" --check
+                   --clang-tidy "${_reloco_tidy_bin}" --plugin "$<TARGET_FILE:reloco-tidy>"
+                   --clang "${_reloco_badcode_clang}" --gcc "${_reloco_badcode_gcc}"
+                   --include "${CMAKE_CURRENT_SOURCE_DIR}/../../include"
+                   --out "${CMAKE_CURRENT_BINARY_DIR}/badcode")
+  set_tests_properties(reloco_tidy_badcode PROPERTIES LABELS "slow" TIMEOUT 3600)
+endif()
 if(_reloco_tidy_bin AND NOT PROJECT_IS_TOP_LEVEL)
   set(RELOCO_TIDY_DEFAULT_EXECUTABLE "${_reloco_tidy_bin}" PARENT_SCOPE)
 endif()

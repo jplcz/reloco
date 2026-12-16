@@ -310,6 +310,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--list", action="store_true", help="print the case ids and exit")
+    ap.add_argument("--check", action="store_true",
+                    help="exit 1 when a case is a gap or invalid, or a fixed twin is flagged (for CTest)")
     args = ap.parse_args()
 
     cases = case_list(args)
@@ -332,6 +334,12 @@ def main():
     counts, fps = report(rows, args.out)
     print(", ".join(f"{n} {v}" for v, n in sorted(counts.items())) + f"; {fps} twins flagged")
     print(f"report: {Path(args.out) / 'report.md'}")
+    if args.check:
+        bad = [r for r in rows if r["verdict"] == "gap" or r["verdict"].startswith("invalid") or r["false_positive"]]
+        for r in bad:
+            what = "twin flagged: " + r["good"]["tidy"][0] if r["false_positive"] else r["verdict"]
+            print(f"FAIL {r['id']}: {what}")
+        return 1 if bad else 0
     return 0
 
 

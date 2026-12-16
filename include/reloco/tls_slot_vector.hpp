@@ -333,7 +333,8 @@ public:
 
   /** @brief Fails with `error::not_found` if this context has no value
    * for `(T, Tag)` yet. */
-  template <typename T, typename Tag> [[nodiscard]] result<std::reference_wrapper<T>> try_find() & noexcept {
+  template <typename T, typename Tag>
+  [[nodiscard]] result<std::reference_wrapper<T>> try_find() & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     lock_.lock();
     if (index >= capacity_ || slots_[index] == nullptr) {
@@ -352,7 +353,7 @@ public:
    * grow the slot array or allocate the new value.
    */
   template <typename T, typename Tag>
-  [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(T initial = T{}) & noexcept {
+  [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());

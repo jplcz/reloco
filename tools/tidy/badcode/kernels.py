@@ -32,6 +32,17 @@ class Kernel:
     runtime: bool = True
 
 
+MAKE_OWNED = ("reloco::unique_ptr<std::string> make_owned() {\n"
+              "  auto made = reloco::unique_ptr<std::string>::try_create(40, 'x');\n  return std::move(*made);\n}\n")
+MAKE_TEXT = ("reloco::string make_text() {\n"
+             "  auto made = reloco::string::try_create(\"abcdefghijklmnopqrstuvwxyz0123456789\");\n"
+             "  return std::move(*made);\n}\n")
+MAKE_CACHE = ("reloco::lru_cache<int, std::string> make_cache() {\n"
+              "  auto made = reloco::lru_cache<int, std::string>::try_create(1);\n  return std::move(*made);\n}\n")
+NODE_LIST = ("struct list_node {\n  int value;\n  struct {\n    list_node *next = nullptr;\n"
+             "    list_node **prev = nullptr;\n  } link;\n  explicit list_node(int v) : value(v) {}\n};\n"
+             "using node_list = reloco::c_list<list_node, &list_node::link>;\n")
+
 VEC = ("std::vector<int>", "1, 7")
 STR = ("std::string", "40, 'x'")
 
@@ -251,4 +262,106 @@ KERNELS = [
         good=["std::string copy = *{X};", "{X}.emplace(copy);", "sink(static_cast<long>({X}->size()));"],
         subject=("reloco::optional<std::string>", "std::string(40, 'x')"),
         headers=["string", "reloco/optional.hpp"]),
+    Kernel(
+        "reloco_inline_vector_ref_then_clear",
+        "a reference into a reloco::inline_vector is used after clear() destroyed the element",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_push_back(std::string(40, 'x'));", "std::string &r = {X}[0];", "@@{X}.clear();",
+             "sink(static_cast<long>(r[0]));"],
+        good=["(void){X}.try_push_back(std::string(40, 'x'));", "std::string &r = {X}[0];",
+              "sink(static_cast<long>(r[0]));", "{X}.clear();"],
+        subject=("reloco::inline_vector<std::string, 4>", None), headers=["string", "reloco/inline_vector.hpp"]),
+    Kernel(
+        "reloco_optional_ref_then_reset",
+        "a reference to a reloco::optional's value is used after reset()",
+        ["reloco-borrow-check"],
+        bad=["std::string &r = *{X};", "@@{X}.reset();", "sink(static_cast<long>(r[0]));"],
+        good=["std::string &r = *{X};", "sink(static_cast<long>(r[0]));", "{X}.reset();"],
+        subject=("reloco::optional<std::string>", "std::string(40, 'x')"),
+        headers=["string", "reloco/optional.hpp"]),
+    Kernel(
+        "reloco_variant_ref_then_assign",
+        "a reference to a reloco::variant alternative is used after another alternative was assigned",
+        ["reloco-borrow-check"],
+        bad=["std::string &r = std::get<std::string>({X});", "@@{X} = 5;", "sink(static_cast<long>(r[0]));"],
+        good=["std::string &r = std::get<std::string>({X});", "sink(static_cast<long>(r[0]));", "{X} = 5;"],
+        subject=("reloco::variant<std::string, int>", "std::string(40, 'x')"),
+        headers=["string", "reloco/variant.hpp"],
+        runtime=False),  # the int overwrites the string in place: undefined, but invisible to ASan
+    Kernel(
+        "reloco_unique_get_then_reset",
+        "a pointer from reloco::unique_ptr::get() is used after reset()",
+        ["reloco-borrow-check"],
+        bad=["std::string *raw = {X}.get();", "@@{X}.reset();", "sink(static_cast<long>(raw->size()));"],
+        good=["std::string *raw = {X}.get();", "sink(static_cast<long>(raw->size()));", "{X}.reset();"],
+        subject=("reloco::unique_ptr<std::string>", "make_owned()"),
+        headers=["string", "utility", "reloco/unique_ptr.hpp"],
+        prelude_bad=MAKE_OWNED, prelude_good=MAKE_OWNED),
+    Kernel(
+        "reloco_string_view_then_append",
+        "a reloco::string_view is read after the reloco::string it views grew",
+        ["reloco-borrow-check"],
+        bad=["reloco::string_view sv = {X}.view();",
+             "@@for (int i = 0; i < 8; ++i) (void){X}.try_append(\"abcdefghijklmnopqrstuvwxyz0123456789\");",
+             "sink(sv[0]);"],
+        good=["for (int i = 0; i < 8; ++i) (void){X}.try_append(\"abcdefghijklmnopqrstuvwxyz0123456789\");",
+              "reloco::string_view sv = {X}.view();", "sink(sv[0]);"],
+        subject=("reloco::string", "make_text()"), headers=["utility", "reloco/string.hpp"],
+        prelude_bad=MAKE_TEXT, prelude_good=MAKE_TEXT),
+    Kernel(
+        "reloco_slot_map_lookup_then_insert",
+        "a reference from reloco::slot_map::try_get is used after inserts reallocated the slots",
+        ["reloco-borrow-check"],
+        bad=["auto ins = {X}.try_insert(std::string(40, 'x'));", "auto got = {X}.try_get(*ins);",
+             "std::string &r = got->get();",
+             "@@for (int i = 0; i < 64; ++i) (void){X}.try_insert(std::string(40, 'y'));",
+             "sink(static_cast<long>(r[0]));"],
+        good=["auto ins = {X}.try_insert(std::string(40, 'x'));",
+              "for (int i = 0; i < 64; ++i) (void){X}.try_insert(std::string(40, 'y'));",
+              "auto got = {X}.try_get(*ins);", "std::string &r = got->get();", "sink(static_cast<long>(r[0]));"],
+        subject=("reloco::slot_map<std::string>", None), headers=["string", "reloco/slot_map.hpp"]),
+    Kernel(
+        "reloco_lru_lookup_then_evict",
+        "a reference from reloco::lru_cache::try_get is used after an insert evicted the entry",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_put(1, std::string(40, 'x'));", "auto got = {X}.try_get(1);",
+             "std::string &r = got->get();", "@@(void){X}.try_put(2, std::string(40, 'y'));",
+             "sink(static_cast<long>(r[0]));"],
+        good=["(void){X}.try_put(1, std::string(40, 'x'));", "auto got = {X}.try_get(1);",
+              "std::string &r = got->get();", "sink(static_cast<long>(r[0]));",
+              "(void){X}.try_put(2, std::string(40, 'y'));"],
+        subject=("reloco::lru_cache<int, std::string>", "make_cache()"),
+        headers=["string", "utility", "reloco/lru_cache.hpp"],
+        prelude_bad=MAKE_CACHE, prelude_good=MAKE_CACHE,
+        runtime=False),  # the evicted node's storage is reused for the new entry: invisible to ASan
+    Kernel(
+        "reloco_vec_deque_ref_then_push",
+        "a reference into a reloco::vec_deque is used after pushes reallocated it",
+        ["reloco-borrow-check"],
+        bad=["(void){X}.try_push_back(std::string(40, 'x'));", "std::string &r = {X}[0];",
+             "@@for (int i = 0; i < 64; ++i) (void){X}.try_push_back(std::string(40, 'y'));",
+             "sink(static_cast<long>(r[0]));"],
+        good=["(void){X}.try_push_back(std::string(40, 'x'));",
+              "for (int i = 0; i < 64; ++i) (void){X}.try_push_back(std::string(40, 'y'));",
+              "std::string &r = {X}[0];", "sink(static_cast<long>(r[0]));"],
+        subject=("reloco::vec_deque<std::string>", None), headers=["string", "reloco/vec_deque.hpp"]),
+    Kernel(
+        "intrusive_node_dies_linked",
+        "an intrusive list is walked after a node linked into it went out of scope",
+        ["reloco-borrow-check"],
+        bad=["{", "  list_node linked(1);", "  {X}.push_front(linked);", "}", "@@sink({X}.front()->value);"],
+        good=["list_node linked(1);", "{X}.push_front(linked);", "sink({X}.front()->value);"],
+        subject=("node_list", None), headers=["reloco/intrusive_c_list.hpp"],
+        prelude_bad=NODE_LIST, prelude_good=NODE_LIST),
+    Kernel(
+        "view_field_outlives_storage",
+        "a struct's span field is read after the vector it views went out of scope",
+        ["reloco-borrow-check"],
+        bad=["view_box b;", "{", "  reloco::vector<int> v;", "  for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);",
+             "  b.s = reloco::span<int>(v);", "}", "@@sink(b.s[0]);"],
+        good=["reloco::vector<int> v;", "for (int i = 0; i < 8; ++i) (void)v.try_push_back(i);", "view_box b;",
+              "b.s = reloco::span<int>(v);", "sink(b.s[0]);"],
+        headers=["reloco/span.hpp", "reloco/vector.hpp"],
+        prelude_bad="struct view_box {\n  reloco::span<int> s;\n};\n",
+        prelude_good="struct view_box {\n  reloco::span<int> s;\n};\n"),
 ]

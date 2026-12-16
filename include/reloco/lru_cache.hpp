@@ -309,11 +309,13 @@ public:
     if (!insert_res) {
       // Unreachable in practice (the key was just confirmed absent above),
       // but stay fallible and unwind the node rather than leave a
-      // list-linked entry with no index pointing at it.
+      // list-linked entry with no index pointing at it. The error is taken
+      // out first: insert_res borrows index_, which the unwinding changes.
+      const error failure = insert_res.error();
       list_unlink(idx);
       nodes_[idx].reset();
       std::ignore = free_.try_push_back(idx);
-      return reloco::unexpected(insert_res.error());
+      return reloco::unexpected(failure);
     }
     return {};
   }
@@ -323,7 +325,8 @@ public:
    * returning a mutable reference to its value. Fails with
    * `error::not_found` if absent.
    */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<Mapped>> try_get(const K &key) & noexcept {
+  template <typename K>
+  [[nodiscard]] result<std::reference_wrapper<Mapped>> try_get(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());
@@ -337,7 +340,8 @@ public:
    * reference to its value. Fails with `error::not_found` if absent.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<const Mapped>> try_peek(const K &key) const & noexcept {
+  [[nodiscard]] result<std::reference_wrapper<const Mapped>>
+  try_peek(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());
@@ -348,7 +352,8 @@ public:
    * @brief Like `try_peek`, but returns a mutable reference without
    * promoting @p key.
    */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<Mapped>> try_peek_mut(const K &key) & noexcept {
+  template <typename K>
+  [[nodiscard]] result<std::reference_wrapper<Mapped>> try_peek_mut(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());

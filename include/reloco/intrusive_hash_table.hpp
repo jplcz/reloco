@@ -438,7 +438,7 @@ public:
    * `RELOCO_ASSERT`s @p node is not already linked (into *this* or any
    * other `intrusive_hash_table`) -- see the file-level doc comment.
    */
-  [[nodiscard]] result<void> try_insert(T &node) & noexcept {
+  [[nodiscard]] result<void> try_insert(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     RELOCO_ASSERT(!hook_of(node).is_linked(),
                   "reloco::intrusive_hash_table::try_insert: node is already linked into a table");
     const KeyOf keyOf{};

@@ -6,6 +6,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "lifetime.hpp"
 #include "owner_from_member.hpp"
 #include <cstddef>
 #include <iterator>
@@ -169,7 +170,7 @@ public:
   [[nodiscard]] T *back() const && = delete;
 
   /** @brief STAILQ_INSERT_HEAD: O(1) insertion at the front. */
-  void push_front(T &node) & noexcept {
+  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *&next = detail::c_stailq_hook_access<T, Hook>::next(&node);
     next = first_;
     if (first_ == nullptr) {
@@ -179,7 +180,7 @@ public:
   }
 
   /** @brief STAILQ_INSERT_TAIL: O(1) insertion at the back. */
-  void push_back(T &node) & noexcept {
+  void push_back(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_stailq_hook_access<T, Hook>::next(&node) = nullptr;
     *last_ptr_ = &node;
     last_ptr_ = &detail::c_stailq_hook_access<T, Hook>::next(&node);
@@ -200,7 +201,7 @@ public:
   }
 
   /** @brief STAILQ_INSERT_AFTER: O(1) insertion after a known node. */
-  void insert_after(T &pos, T &node) & noexcept {
+  void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *&node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
     T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
 

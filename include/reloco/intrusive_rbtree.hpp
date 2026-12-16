@@ -148,7 +148,7 @@ public:
    * `RELOCO_ASSERT`s @p node is not already linked (into *this* or any
    * other `intrusive_rbtree`) -- see the file-level doc comment.
    */
-  [[nodiscard]] result<void> try_insert(T &node) & noexcept {
+  [[nodiscard]] result<void> try_insert(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     RELOCO_ASSERT(!hook_of(node).is_linked(),
                   "reloco::intrusive_rbtree::try_insert: node is already linked into a tree");
     const KeyOf keyOf{};

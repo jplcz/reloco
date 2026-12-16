@@ -251,10 +251,10 @@ private:
 /** @brief Pulls `data_event`s from one JSON text. See the file comment. */
 class RELOCO_POINTER json_reader {
 public:
-  explicit json_reader(string_view text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
+  explicit json_reader(string_view text RELOCO_LIFETIMEBOUND RELOCO_LT(input)) noexcept : text_(text) {}
 
   /** @brief The next event; `data_kind::end` once the value and any trailing whitespace are read. */
-  [[nodiscard]] RELOCO_API result<data_event> next() noexcept;
+  [[nodiscard]] RELOCO_LT_RETURN(input) RELOCO_API result<data_event> next() noexcept;
   /** @brief Reads through the end of the innermost open array or object (nothing when none is open). */
   [[nodiscard]] RELOCO_API result<void> skip() noexcept;
   /** @brief Characters read so far. */
@@ -269,14 +269,14 @@ private:
   enum class state : std::uint8_t { value, value_or_end, key, key_or_end, after_value, done };
 
   /** @brief `next` without the sticky error. */
-  RELOCO_API result<data_event> read() noexcept;
-  RELOCO_API result<data_event> scan_value() noexcept;
-  RELOCO_API result<data_event> scan_string() noexcept;
-  RELOCO_API result<data_event> scan_number() noexcept;
-  RELOCO_API data_event close() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API result<data_event> read() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API result<data_event> scan_value() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API result<data_event> scan_string() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API result<data_event> scan_number() noexcept;
+  RELOCO_LT_RETURN(input) RELOCO_API data_event close() noexcept;
   RELOCO_API void skip_whitespace() noexcept;
 
-  string_view text_;
+  string_view text_ RELOCO_LT(input);
   std::size_t pos_ = 0;
   std::size_t depth_ = 0;
   detail::data_bit_stack objects_;

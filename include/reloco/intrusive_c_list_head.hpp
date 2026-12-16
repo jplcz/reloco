@@ -206,23 +206,23 @@ public:
   [[nodiscard]] T *back() const && = delete;
 
   /** @brief list_add: O(1) insertion at the front. */
-  void push_front(T &node) & noexcept {
+  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), &root_, root_.next);
   }
 
   /** @brief list_add_tail: O(1) insertion at the back. */
-  void push_back(T &node) & noexcept {
+  void push_back(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), root_.prev, &root_);
   }
 
   /** @brief list_add (after a known node): O(1) insertion after @p pos. */
-  void insert_after(T &pos, T &node) & noexcept {
+  void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), p, p->next);
   }
 
   /** @brief list_add_tail (before a known node): O(1) insertion before @p pos. */
-  void insert_before(T &pos, T &node) & noexcept {
+  void insert_before(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), p->prev, p);
   }

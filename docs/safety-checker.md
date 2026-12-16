@@ -284,7 +284,8 @@ void run(std::vector<int> &v, item &x) noexcept {
   plus a field path: `auto &r = x.first;`, `span s = buf;`, `r = x.cfirst();`. A `RELOCO_LIFETIMEBOUND` call result
   borrows from the bound argument.
 - A borrow is live from its initialiser to its last use. Inside a loop, a borrow declared outside the loop lives to
-  the loop's end.
+  the loop's end. Assigning a whole new value to a non-reference variable (`it = list.erase(it);`, `lk = std::move(other);`)
+  in the block that declares it ends the old value's borrows; for a reference, `r = x` writes through it instead.
 - A *shared* borrow (a const target) excludes changing the place: assignment, `++`/`--`, a non-const method call, a
   non-const reference argument, or a move (`&&` argument).
 - A *mutable* borrow excludes every use of an overlapping place.
@@ -367,7 +368,7 @@ use(r);
 
 Only one step is followed: `p->next->v` is a linked object.
 
-A bare `T *` or `reloco::value_ptr<T>` returned by a method that is not `RELOCO_LIFETIMEBOUND` (and not from the
+A bare `T *`, `reloco::value_ptr<T>` or wrapper of a borrow returned by a method that is not `RELOCO_LIFETIMEBOUND` (and not from the
 standard library) does not borrow its receiver: intrusive-list `pop_front()`, a tree node's `parent()`, lookup tables
 handing out linked nodes. `link->f()` through a `value_ptr` names the pointee, as through a raw pointer.
 `RELOCO_LIFETIMEBOUND` and standard-library calls (`vector::data()`) keep borrowing. Views, references and iterators
@@ -381,6 +382,13 @@ always borrow.
   (`it = list.erase(it)`) leaves a reference to the element alone.
 - Through an overloaded `operator->`, fields are separate places: `lock(shared_->guard)` and `++shared_->count` do
   not conflict, while `shared_.reset()` does.
+- **Wrappers of borrows** borrow like what they wrap, as Rust's `Option<&T>` does: `std::reference_wrapper`, and a class
+  template over a reference, `reference_wrapper` or view (`result<reference_wrapper<T>>`, `optional<T &>`,
+  `vector<string_view>`). A raw pointer argument (`vector<node *>`) is a link, not a borrow. So
+  `auto got = map.try_get(k); T &r = got->get(); map.try_insert(...); use(r);` is reported. A wrapper built from an
+  existing view copies it, and borrows what that view borrows; anything else its constructor takes is not what it holds.
+  A method returning a wrapper follows the link convention below: it borrows the object only when it is
+  `RELOCO_LIFETIMEBOUND` (or from the standard library), so intrusive lookups hand out linked nodes.
 
 #### Handles and reference members
 
@@ -407,7 +415,23 @@ holder g(text); text = "y"; use(g.s);   // flagged: text changes while g borrows
 #### Captured borrows
 
 `holder.f(held)`, where `f`'s parameter is `RELOCO_LIFETIME_CAPTURE_BY_THIS` and both are locals, makes `holder`
-borrow `held` from then on. It is reported when `held` is destroyed first and `holder` has a non-trivial destructor
+borrow `held` from then on. The holder may be reached through a member (`h.list`), a local reference or pointer to it,
+or a helper returning its argument. reloco's intrusive containers mark the node they link this way (`push_front`,
+`push_back`, `insert_after`, `insert_before`, `try_insert`), so a node that goes out of scope while still linked is
+reported at the next use of the container:
+
+```cpp
+reloco::c_list<node, &node::link> l;
+{
+  node n(1);
+  l.push_front(n);
+}
+use(l.front());             // flagged: n is gone
+```
+
+Storing a pointer or view into a field of a local is a capture too, as a Rust struct with a reference field borrows:
+`b.p = &x;` or `b.s = span(v);` makes `b` borrow `x` or `v`, and a later use of `b` or `b.p` (not `b.other`) after
+they are gone is reported. It is reported when `held` is destroyed first and `holder` has a non-trivial destructor
 (declared later in the same scope, or in a nested scope), or when `holder` is used after `held`'s scope ends. A loop
 that declares `held` inside and `holder` outside reaches every use of `holder` in it again after `held` is gone.
 

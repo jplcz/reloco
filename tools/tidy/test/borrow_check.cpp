@@ -12,6 +12,7 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <optional>
 
 struct buf {
   int a = 0;
@@ -641,4 +642,61 @@ int iterator_moves_on(int_iter it, int *other) {
   int &x = *it;
   it = int_iter{other};
   return x;
+}
+
+// --- wrappers of borrows: optional<reference_wrapper<T>>, a struct field holding a view ---------------------------------
+struct owning_table {
+  std::vector<int> items{1, 2, 3};
+  std::optional<std::reference_wrapper<int>> find(int i) & RELOCO_LIFETIMEBOUND {
+    return std::ref(items[static_cast<std::size_t>(i)]);
+  }
+  void grow() { items.push_back(4); }
+};
+int wrapper_lookup_then_grow(owning_table &t) {
+  auto got = t.find(1);
+  int &r = got->get();
+  t.grow();  // expect: reloco-borrow-check
+  return r;
+}
+int wrapper_rebound(owning_table &t) {
+  auto got = t.find(1);
+  int a = got->get();
+  t.grow();  // fine: the old value of 'got' is replaced below, never read again
+  got = t.find(2);
+  return a + got->get();
+}
+struct link_node {
+  int v = 0;
+};
+struct link_index {
+  link_node *nodes[4] = {};
+  // Not RELOCO_LIFETIMEBOUND: hands out a node the index links to, not the index's own storage.
+  std::optional<std::reference_wrapper<link_node>> find(int i) { return std::ref(*nodes[i & 3]); }
+  void clear() { nodes[0] = nullptr; }
+};
+int wrapper_link_lookup(link_index &ix) {
+  auto got = ix.find(1);
+  ix.clear();  // fine: the node is not storage of the index
+  return got->get().v;
+}
+struct view_holder {
+  std::string_view v_;
+  std::optional<std::string_view> take() {
+    std::optional<std::string_view> r(v_);  // copies the view: borrows what v_ views, not v_
+    v_ = {};
+    return r;
+  }
+};
+struct span_box {
+  int *p = nullptr;
+  int n = 0;
+};
+int field_outlives_local() {
+  span_box b;
+  {
+    int x = 1;
+    b.p = &x;
+  }
+  b.n = 2;      // fine: does not reach the stored field
+  return *b.p;  // expect: reloco-borrow-check
 }

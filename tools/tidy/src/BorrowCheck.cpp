@@ -125,13 +125,39 @@ bool ctorBindsReference(const CXXConstructorDecl *ctor, unsigned i) {
   return false;
 }
 
-bool isAliasingType(QualType t) {
+bool isAliasingType(QualType t, unsigned depth = 0);
+
+bool isStdReferenceWrapper(const CXXRecordDecl *rd) {
+  if (!rd || !rd->getIdentifier() || rd->getName() != "reference_wrapper")
+    return false;
+  const auto *ns = llvm::dyn_cast<NamespaceDecl>(rd->getDeclContext()->getRedeclContext());
+  while (ns && ns->isInline())
+    ns = llvm::dyn_cast<NamespaceDecl>(ns->getDeclContext()->getRedeclContext());
+  return ns && ns->getIdentifier() && ns->getName() == "std";
+}
+
+// The type argument that makes a wrapper borrow, as Rust's Option<&T> or Result<&T, E> borrows like &T: a reference,
+// a reference_wrapper or a view. A raw pointer argument is a link (vector<node *>), not a borrow.
+QualType borrowingTemplateArg(const CXXRecordDecl *rd, unsigned depth) {
+  const auto *spec = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (!spec || depth > 3)
+    return {};
+  for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
+    if (a.getKind() == TemplateArgument::Type && !a.getAsType()->isPointerType() &&
+        isAliasingType(a.getAsType(), depth + 1))
+      return a.getAsType();
+  return {};
+}
+
+bool isAliasingType(QualType t, unsigned depth) {
   if (t.isNull() || t->isDependentType())
     return false;
   if (t->isReferenceType() || t->isPointerType())
     return true;
   const CXXRecordDecl *rd = t.getCanonicalType()->getAsCXXRecordDecl();
-  return rd && rd->hasDefinition() && (rd->hasAttr<PointerAttr>() || isLabelledHandle(rd) || hasReferenceMember(rd));
+  return rd && rd->hasDefinition() &&
+         (rd->hasAttr<PointerAttr>() || isLabelledHandle(rd) || hasReferenceMember(rd) || isStdReferenceWrapper(rd) ||
+          (!rd->isLambda() && !borrowingTemplateArg(rd, depth).isNull()));
 }
 
 bool isTrackedVar(const VarDecl *v) {
@@ -178,18 +204,29 @@ bool isOverloadedArrow(const Expr *e) {
 }
 
 // A non-owning link to another object: a raw pointer, or reloco::value_ptr, which stands in for one.
+// A class that borrows only through its contents: a reference_wrapper, or a class template over a borrow
+// (optional<T &>, result<reference_wrapper<T>>, an adaptor over a view). Not a view, labelled handle or reference holder.
+bool isBorrowWrapper(QualType t) {
+  const CXXRecordDecl *rd = t.isNull() ? nullptr : t.getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition() || rd->isLambda() || rd->hasAttr<PointerAttr>() || isLabelledHandle(rd) ||
+      hasReferenceMember(rd))
+    return false;
+  return isStdReferenceWrapper(rd) || !borrowingTemplateArg(rd, 0).isNull();
+}
+
 bool isLinkPointer(QualType t) {
   if (t.isNull())
     return false;
-  if (t->isPointerType())
+  if (t->isPointerType() || isBorrowWrapper(t))
     return true;
   const auto *spec = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t.getCanonicalType()->getAsCXXRecordDecl());
   return spec && spec->getQualifiedNameAsString() == "reloco::value_ptr";
 }
 
 // Whether a pointer/view returned by `fd` keeps borrowing the receiver. A library method that returns a bare
-// `T *` (or `reloco::value_ptr<T>`) without RELOCO_LIFETIMEBOUND hands out a handle to an object the receiver merely
-// links to (intrusive-list `pop_front()`, a tree node's parent, lookup tables), not to the receiver's own storage.
+// `T *` (or `reloco::value_ptr<T>`, or a wrapper such as `result<reference_wrapper<T>>`) without RELOCO_LIFETIMEBOUND
+// hands out a handle to an object the receiver merely links to (intrusive-list `pop_front()`, a tree node's parent,
+// an intrusive lookup), not to the receiver's own storage.
 // Standard-library and other results keep the conservative answer.
 bool receiverBorrowed(const FunctionDecl *fd) {
   if (!fd || !isLinkPointer(fd->getReturnType()) || fd->hasAttr<LifetimeBoundAttr>())
@@ -369,6 +406,17 @@ Place placeOf(const Expr *e) {
       const std::vector<Place> labelled = ctorLabelPlaces(ce);
       return labelled.empty() ? Place{} : labelled.front();
     }
+    // A wrapper of a borrow (optional<string_view>, result<reference_wrapper<T>>) built from an existing view copies
+    // that view: it borrows what the view borrows (a derived borrow), not the view variable. A view made on the spot
+    // (std::ref(x)) is followed to what it borrows.
+    if (const CXXRecordDecl *wrd = ce->getType().getCanonicalType()->getAsCXXRecordDecl();
+        ce->getNumArgs() > 0 && !ce->getConstructor()->isCopyOrMoveConstructor() && wrd &&
+        !wrd->hasAttr<PointerAttr>() && !isStdReferenceWrapper(wrd) && !borrowingTemplateArg(wrd, 0).isNull()) {
+      const Expr *arg = strip(ce->getArg(0));
+      if (arg && arg->getType()->isRecordType() && isAliasingType(arg->getType()))
+        return arg->isGLValue() ? Place{} : placeOf(arg);
+      return {}; // what else a wrapper's constructor takes (a reactor, an allocator) is not what it holds
+    }
     // Views are built from the storage they borrow: span(buf), string_view(s), value_ref(x).
     if (ce->getNumArgs() > 0 && isAliasingType(ce->getType()) && !ce->getConstructor()->isCopyOrMoveConstructor())
       return placeOfPointerRead(ce->getArg(0));
@@ -422,6 +470,10 @@ bool isMutableTarget(QualType t) {
     }
     if (hasData && !mutableData)
       return false;
+    // A wrapper of a borrow (result<reference_wrapper<T>>, optional<T &>) has the access of what it wraps.
+    if (!rd->hasAttr<PointerAttr>() && !isStdReferenceWrapper(rd))
+      if (const QualType inner = borrowingTemplateArg(rd, 0); !inner.isNull())
+        return isMutableTarget(inner);
     // gsl::Pointer views are templated on the element: span<T> mutable, span<const T> shared.
     if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
       const auto &args = spec->getTemplateArgs();
@@ -910,14 +962,55 @@ private:
     return Access::read;
   }
 
+  // `x = ...;` as a statement of the block that declares `x`: from there on `x` holds a new value, so the borrows of
+  // the old one end. (An assignment inside a branch or loop may not run, and keeps them.)
+  bool isUnconditionalReassignment(const Expr *dre, const VarDecl *v) {
+    if (v->getType()->isReferenceType())
+      return false; // `r = ...` writes through a reference, it does not rebind it
+    const Stmt *assign = nullptr;
+    auto parents = ctx_.getParents(*dre);
+    while (!parents.empty() && (parents[0].get<ImplicitCastExpr>() || parents[0].get<ParenExpr>()))
+      parents = ctx_.getParents(parents[0]);
+    if (parents.empty())
+      return false;
+    if (const auto *bo = parents[0].get<BinaryOperator>(); bo && bo->getOpcode() == BO_Assign && strip(bo->getLHS()) == dre)
+      assign = bo;
+    else if (const auto *oc = parents[0].get<CXXOperatorCallExpr>();
+             oc && oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && strip(oc->getArg(0)) == dre)
+      assign = oc;
+    if (!assign)
+      return false;
+    auto up = ctx_.getParents(*assign);
+    while (!up.empty() && up[0].get<ExprWithCleanups>())
+      up = ctx_.getParents(up[0]);
+    const auto *block = up.empty() ? nullptr : up[0].get<CompoundStmt>();
+    if (!block)
+      return false;
+    auto declParents = ctx_.getParents(*v);
+    const auto *ds = declParents.empty() ? nullptr : declParents[0].get<DeclStmt>();
+    if (!ds)
+      return false;
+    auto dsParents = ctx_.getParents(*ds);
+    return !dsParents.empty() && dsParents[0].get<CompoundStmt>() == block;
+  }
+
   void computeLiveRanges() {
     for (Borrow &b : borrows_) {
       if (!b.var)
         continue; // range-for: whole loop body
       b.end = b.start;
       b.lastUse = b.start;
+      // The first unconditional reassignment after the borrow starts ends it.
+      SourceLocation killedAt;
+      if (const auto *v = llvm::dyn_cast<VarDecl>(b.var))
+        for (const Expr *dre : refs_)
+          if (rootDecl(dre) == b.var && later(dre->getBeginLoc(), b.start) &&
+              (killedAt.isInvalid() || later(killedAt, dre->getBeginLoc())) && isUnconditionalReassignment(dre, v))
+            killedAt = dre->getBeginLoc();
       for (const Expr *dre : refs_) {
         if (rootDecl(dre) != b.var)
+          continue;
+        if (killedAt.isValid() && !later(killedAt, dre->getBeginLoc()))
           continue;
         // A borrow used inside a named lambda's body stays live up to the lambda's last call.
         bool viaLambda = false;
@@ -1281,17 +1374,40 @@ struct Capture {
   const VarDecl *held = nullptr;
   const Expr *arg = nullptr;
   const FunctionDecl *callee = nullptr; // null: a lambda capturing `held` by reference was stored in `holder`
+  const FieldDecl *field = nullptr;     // set: a pointer or view into `held` was stored in this field of `holder`
+  const FieldDecl *outer = nullptr;     // the member of `holder` that contains `field` (`field` itself when direct)
 };
 
 
 // The automatic object `e` names, handles included (unlike localObjectRoot): a capture is stored in the object itself.
 const VarDecl *holderRoot(const Expr *e) {
-  const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(strip(e));
+  // A member of a local (`h.list`) is stored in that local.
+  while (const auto *me = llvm::dyn_cast_or_null<MemberExpr>(strip(e))) {
+    if (!llvm::isa<FieldDecl>(me->getMemberDecl()))
+      return nullptr;
+    if (me->isArrow()) // `p->list`: the object `p` points at, named by the local pointer
+      return holderRoot(me->getBase());
+    e = me->getBase();
+  }
+  e = strip(e);
+  // `*p` names what the local pointer points at; `same(x)` (a helper returning its reference argument) names `x`.
+  if (const auto *uo = llvm::dyn_cast_or_null<UnaryOperator>(e); uo && uo->getOpcode() == UO_Deref)
+    return holderRoot(uo->getSubExpr());
+  if (const auto *call = llvm::dyn_cast_or_null<CallExpr>(e); call && !llvm::isa<CXXMemberCallExpr>(call)) {
+    const FunctionDecl *fd = call->getDirectCallee();
+    if (!fd || !fd->getReturnType()->isLValueReferenceType())
+      return nullptr;
+    for (unsigned i = 0; i < call->getNumArgs() && i < fd->getNumParams(); ++i)
+      if (paramFlowsToReturn(fd, i) || elidedFlowsToReturn(fd, i))
+        return holderRoot(call->getArg(i));
+    return nullptr;
+  }
+  const auto *dre = llvm::dyn_cast_or_null<DeclRefExpr>(e);
   const auto *v = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
   if (!v || !v->hasLocalStorage() || v->isStaticLocal() || v->isImplicit() || llvm::isa<ParmVarDecl>(v))
     return nullptr;
-  const QualType t = v->getType();
-  return t->isDependentType() || t->isReferenceType() || t->isPointerType() ? nullptr : v;
+  // A local reference or pointer to the holder stands for it: its uses are the holder's uses.
+  return v->getType()->isDependentType() ? nullptr : v;
 }
 
 class CaptureVisitor : public RecursiveASTVisitor<CaptureVisitor> {
@@ -1320,10 +1436,18 @@ public:
     return true;
   }
 
-  // `f = [&s] { ... };`: the callable in `f` keeps referring to `s`.
+  // `b.p = &x;`: a pointer into a local stored in a field of another local (a Rust struct with a reference field).
+  bool VisitBinaryOperator(BinaryOperator *bo) {
+    if (bo->getOpcode() == BO_Assign)
+      fieldStore(bo->getLHS(), bo->getRHS());
+    return true;
+  }
+
+  // `f = [&s] { ... };`: the callable in `f` keeps referring to `s`. `b.s = span(v);`: the field keeps viewing `v`.
   bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
     if (oc->getOperator() != OO_Equal || oc->getNumArgs() != 2)
       return true;
+    fieldStore(oc->getArg(0), oc->getArg(1));
     const VarDecl *holder = holderRoot(oc->getArg(0));
     const LambdaExpr *le = storedLambda(oc->getArg(1));
     if (!holder || !le)
@@ -1345,6 +1469,33 @@ public:
 
   std::vector<Capture> captures;
   std::vector<const DeclRefExpr *> refs;
+
+private:
+  void fieldStore(const Expr *lhs, const Expr *rhs) {
+    const auto *me = llvm::dyn_cast_or_null<MemberExpr>(strip(lhs));
+    const auto *field = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+    if (!field || !isAliasingType(field->getType()) || field->getType()->isReferenceType())
+      return;
+    const Expr *base = me;
+    const FieldDecl *outer = field;
+    while (const auto *m = llvm::dyn_cast_or_null<MemberExpr>(strip(base))) {
+      if (m->isArrow())
+        return; // a field reached through a pointer belongs to another object
+      outer = llvm::dyn_cast<FieldDecl>(m->getMemberDecl());
+      base = m->getBase();
+    }
+    const VarDecl *holder = holderRoot(base);
+    if (!holder || !outer)
+      return;
+    const VarDecl *held = borrowedLocal(rhs, holder->getASTContext());
+    // A view built over a container or object (`span(v)`, `string_view(s)`) borrows that object.
+    if (const auto *ce = llvm::dyn_cast_or_null<CXXConstructExpr>(strip(rhs));
+        !held && ce && ce->getNumArgs() > 0 && !ce->getConstructor()->isCopyOrMoveConstructor() &&
+        isAliasingType(ce->getType()) && strip(ce->getArg(0))->isGLValue())
+      held = localObjectRoot(ce->getArg(0));
+    if (held && held != holder)
+      captures.push_back({holder, held, rhs, nullptr, field, outer});
+  }
 };
 
 // The statement at whose end `v` is destroyed: its block, or the if/for/while/switch that declares it.
@@ -1763,9 +1914,21 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
       }
       if (!nextIteration && !(before(c.arg->getEndLoc(), r->getBeginLoc()) && before(heldEnd, r->getBeginLoc())))
         continue;
+      // Only a use that can reach the stored field counts: `b` or `b.field`, not `b.other`.
+      if (c.outer) {
+        auto parents = ctx.getParents(*r);
+        while (!parents.empty() && parents[0].get<ImplicitCastExpr>())
+          parents = ctx.getParents(parents[0]);
+        const auto *me = parents.empty() ? nullptr : parents[0].get<MemberExpr>();
+        if (me && llvm::isa<FieldDecl>(me->getMemberDecl()) && me->getMemberDecl() != c.outer)
+          continue;
+      }
       if (c.callee)
         diag(r->getBeginLoc(), "use of '%0' after '%1', which it borrows (captured by %2), was destroyed")
             << c.holder->getName() << c.held->getName() << c.callee;
+      else if (c.field)
+        diag(r->getBeginLoc(), "use of '%0' after '%1', which its field '%2' borrows, was destroyed")
+            << c.holder->getName() << c.held->getName() << c.field->getName();
       else
         diag(r->getBeginLoc(), "use of '%0' after '%1', which the lambda stored in it captures by reference, was "
                                "destroyed")
