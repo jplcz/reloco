@@ -164,173 +164,289 @@ CLion runs clang-tidy itself, so use its external-tool path for the plugin:
 
 ## Rules
 
-| Check | Rule | Why |
-|---|---|---|
-| `reloco-ref-qualified-member` | Non-static members that return an alias of the object must be `&`/`const &` qualified, or have an explicit `&&` overload. Option `StrictNonConst: true` also requires `&` on non-const members that return no alias. Exempt: by-value handles/proxies (`RELOCO_POINTER`), `operator()`, unary `*` and `->`, and members with any `&&` overload. | Calling them on temporaries is blocked, so views and references to a dying object cannot be created. |
-| `reloco-no-raw-pointer` | Raw pointers only inside `RELOCO_POINTER`/`RELOCO_OWNER` types, the unsafe tier, vtables, function pointers and `extern "C"`. Use `value_ptr`, `value_ref` or `span` elsewhere. | Raw pointers carry no size, lifetime or ownership. |
-| `reloco-no-c-array` | No raw C array variables or members; use `reloco::array`, `inline_vector` or a span. | Arrays decay to pointers and lose their bounds. |
-| `reloco-noexcept` | Every function and lambda is `noexcept` (a conditional `noexcept(expr)` counts as explicit). | Failure is a `result<T>`, never an exception. |
-| `reloco-lifetime-annotations` | Accessors returning aliases need `RELOCO_LIFETIMEBOUND`; handle constructors need `RELOCO_LIFETIMEBOUND` / `RELOCO_LIFETIME_CAPTURE_BY_THIS` on every pointer or reference parameter that reaches a pointer, reference or view member (initialiser or assignment in the body; a scalar read from the pointee, a copy/move construction, or a by-value member is a copy and borrows nothing). A delegating constructor borrows only through the target's annotated parameters. Declarations without a body are always reported. Member functions of a `RELOCO_POINTER` class follow the same rule when they store a parameter into a member of `*this` (`void attach(widget &w RELOCO_LIFETIME_CAPTURE_BY_THIS)`), so `reloco-borrow-check` can hold callers to it. A pointer parameter's value counts as a borrow. A reference to a `RELOCO_POINTER` type is copied as the view it is, unless its address is taken (`&p`). A link that both sides clear on destruction keeps a `NOLINT` with that reason instead. `RELOCO_COPIES` after a parameter name (`view(const config &cfg RELOCO_COPIES)`) states that it is only read and copied, so the argument may be a temporary. A function whose result borrows a parameter that lifetime elision would not pick needs `RELOCO_LIFETIMEBOUND` (or `RELOCO_LT`) on it: one of several reference, pointer or view parameters (`const item &pick(const item &a, const item &b)`), or any parameter of a member function, whose result elision gives to the object. A single such parameter of a free function needs nothing, since `reloco-borrow-check` applies elision to callers. A raw pointer parameter returned as is, or a pointer read out of its pointee (`node->next`), is a link to another object, not a borrow. | Lets Clang diagnose dangling views at the call site; tells `reloco-borrow-check` what a result borrows where elision cannot. |
-| `reloco-pointer-annotation` | Classes holding borrowed storage must be `RELOCO_POINTER`; owners `RELOCO_OWNER`. | Without them Clang's lifetime analysis does not track the type. |
-| `reloco-banned-std-type` | `std::` facilities with a reloco/microfmt/structo equivalent (containers, `string`, `span`, `optional`, `variant`, `function`, smart pointers, `source_location`, exception types, iostreams) are banned. The message names the replacement. | Decided on the AST, so aliases are caught too. Complements `scripts/check-no-std-types.py`. Deliberate interop is accepted with the same comment markers as the script: `// std-interop-ok[: reason]` (line), `// std-interop-begin` / `// std-interop-end` (block), `// std-interop-file` (whole file). |
-| `reloco-banned-construct` | `throw`/`try`/`catch`, `new`/`delete`, `const_cast`, `reinterpret_cast`, `dynamic_cast`, C-style casts, and C string/memory/stdlib functions (`memcpy`, `strlen`, `malloc`, ...). | Each defeats a static guarantee. |
-| `reloco-implicit-copy` | Classes are move-only unless marked `RELOCO_COPYABLE` (Rust's `Copy`). Implicit copies (`T y = x`, by-value arguments, by-value range-for, copy assignment) are flagged. Explicit copies (`T(x)`, `T y(x)`, `T y{x}`, `static_cast<T>(x)`, member initialisers) are the equivalent of `.clone()` and always allowed. `RELOCO_POINTER` views are always copyable. | Makes every duplicate of a resource visible in the source. |
-| `reloco-uninit-local` | Locals are always initialised at declaration. Classes with a non-trivial default constructor, and static locals, are fine. | No indeterminate values. Branch-dependent initialisation of the remaining cases (`int x; if (c) x = 1; use(x);`, or passing a maybe-uninitialised object by reference) is caught by Clang's `-Wsometimes-uninitialized` (in `-Wall`) and `-Wconditional-uninitialized`, which the CMake warning set enables. |
-| `reloco-out-param` | A `RELOCO_OUT` parameter must be written on every returning path and not read before its first write. See below. | Callers can rely on the output being set. |
-| `reloco-implicit-conversion` | Implicit narrowing, sign-changing and lossy float conversions are errors; use `static_cast` or a checked helper. Constants that fit are fine. | Rust has no implicit `as`. |
-| `reloco-explicit-conversion` | Single-argument constructors and conversion operators must be `explicit` (`initializer_list` constructors excepted). | No silent conversions. |
-| `reloco-must-use-result` | Functions returning `expected`/`result`/`error`/`status`/`optional` types must be `[[nodiscard]]` (or the type must be). | Rust's `#[must_use]`. |
-| `reloco-unused-result` | A discarded call result of those types is an error; cast to `void` with a reason. | Dropped errors. |
-| `reloco-const-local` | A local that is never mutated must be `const` (pointers, references and arrays excluded). | Immutable by default, like `let`. |
-| `reloco-no-shadow` | A local may not shadow another local or parameter of an enclosing scope. | |
-| `reloco-enum-switch` | A `switch` over an enum lists every enumerator, **even when it has a `default`**: a `default` that stands in for enumerators (usually written to silence GCC/Clang or static analyzers) is reported. `default` stays allowed as an extra arm for out-of-range values once all enumerators are listed; suppress with `NOLINT` where a catch-all is intended. | A new enumerator breaks the build. Pair with `-Wimplicit-fallthrough` for fallthrough. A `switch` over a non-enum integer or char must have a `default`. |
-| `reloco-banned-low-level` | `goto`, `setjmp`/`longjmp`, `union` and `volatile` (suppress MMIO with `NOLINT` and a reason). | Each bypasses a static guarantee. |
-| `reloco-mutable-global` | Mutable namespace-scope, static-member and function-static variables are banned, except atomic/mutex/lock types. | Rust's `static mut`. |
-| `reloco-unsafe-call-scope` | Calls to `unsafe_*` / `[[unsafe_buffer_usage]]` functions are only allowed from the unsafe tier or inside unsafe regions (also Clang's `unsafe_buffer_usage` blocks). | Rust's `unsafe` blocks. |
-| `reloco-checked-operator` | `operator[]`, unary `operator*` and `operator->` must be `RELOCO_CHECKED` (they bounds/null check), on the operator or its class; using such an operator on a type that is not `RELOCO_CHECKED` is a violation. Callers inside the unsafe tier are exempt. | These are where out-of-bounds and null dereferences hide. |
-| `reloco-safe-math` | **Opt-in.** Inside a function or class marked `RELOCO_SAFE_MATH`, raw integer `+ - * / % << >>`, `++`, `--`, unary `-` on non-constant operands are rejected; use `checked.hpp`, `saturating.hpp` or `wrapping.hpp`. Unmarked code is never checked. | Overflow is explicit where it matters. |
-| `reloco-member-init` | Every field has a default member initializer (self-initialising class types excepted). | No indeterminate members. |
-| `reloco-rule-of-five` | Declaring any of destructor, copy/move constructor, copy/move assignment means declaring all five (`= default`/`= delete`). A lone defaulted destructor is allowed. | Explicit ownership semantics. |
-| `reloco-atomic-context` | Sleeping (`RELOCO_MIGHT_SLEEP`, or inferred transitively) while inside an atomic scope (irq/preemption/spinlock guards, `RELOCO_ENTER_ATOMIC`), and calls to `RELOCO_ATOMIC_ONLY` functions outside one. Full rules, macros and limits: [atomic-context.md](atomic-context.md). | Linux's `might_sleep()` / sparse context checking. |
-| `reloco-lock-balance` | Every `lock`/`lock_shared`/`write_lock`/`read_lock` is released on all paths; double lock/unlock reported. `RELOCO_LOCK_IMPL` opts out. Full rules: [lock-discipline.md](lock-discipline.md); applying annotations to derived, wrapped and legacy locks: [lock-annotations.md](lock-annotations.md). | Linux sparse `__must_hold`, clang `-Wthread-safety`. |
-| `reloco-lock-alias` | No pointers to locks or `&lock` (references are fine) so lock tracking stays sound. See [lock-discipline.md](lock-discipline.md). | Rust's exclusive borrow of a lock. |
-| `reloco-use-after-move` | A local or parameter passed to `std::move` may not be read again on any path (loops included) until it is reassigned or reinitialised (`x = ...`, `x.clear()`, `reset`, `assign`, `emplace`, `destroy`). A move is `std::move(x)`, `static_cast<T &&>(x)` or `std::forward<T>(x)` with a non-reference `T` (`std::forward<T &>` is not a move). Trivially copyable types are exempt (a move is a copy). Calling a lambda stored in a local, or passing it on, uses what it captures by reference: `auto read = [&] { return p->size(); }; auto q = std::move(p); read();` is reported at `read()`. Moves are tracked per field: after `std::move(p.first)` the field, its sub-fields and the whole `p` are moved-from, while `p.second` stays valid; `p.first = ...` or `p.first.clear()` revives it, and assigning `p` revives everything. The same applies to members of `this` (`std::move(name_)` then `name_.size()`); a bare `this`/`*this` is not treated as a use. A move or use through a pointer local that was initialised with `&x` and never changed (`auto *p = &x; auto y = std::move(*p); (*p)->size();`), or through a helper whose whole body is `return arg;` for a reference parameter (`std::move(same(x))`), counts as a move or use of `x`; a lambda that captures such a pointer, by value or by reference, reaches `x` too. Emits a note at the move. | Rust's "borrow of moved value". |
-| `reloco-iterator-invalidation` | Inside a range-for, the iterated container may not be modified (non-const member other than `at`/`front`/`back`/`begin`/`end`/`find`/`size`..., assignment, or passing it to a mutable-reference parameter), unless the change is immediately followed by `break`/`return`. Iterators bound to variables are covered by `reloco-borrow-check`. | Hidden iterators dangle after reallocation. |
-| `reloco-leak` | **Opt-in by type.** A local or by-value parameter of a `RELOCO_MUST_CONSUME` class must be consumed on every path that leaves the function: `std::move(x)`, `return x`, `&x` (escape) or a `RELOCO_CONSUMES` member. Reported at the exit, with a note at the declaration. | Linear resources (transactions, tokens) cannot be dropped silently. |
-| `reloco-lock-guard` | In a class that owns a mutex (a `RELOCO_CAPABILITY` member), every other mutable member must be `RELOCO_GUARDED_BY(mutex)`, `RELOCO_UNGUARDED`, const, a reference, atomic or a synchronisation primitive. Fix-it appends `RELOCO_GUARDED_BY(mu)` when there is exactly one mutex. Enable `-Wthread-safety` so access to guarded members is then enforced by Clang. | Every shared field names its lock. |
-| `reloco-narrowing-flow` | Explicit integer casts (`static_cast`, functional, C-style) must be provably lossless. A value-range analysis understands constants, `&` masks, `|` and `^` of non-negative values, `%`, `>>`, `<<` by a known amount, `/`, `+ - *` on known ranges, `?:` and small types; casts that may truncate or change sign are reported with the computed range. Same-width `char` to byte reinterpretation is allowed, and so is the way back: a value proven to be in `[0, 255]` stored into `char` (UTF-8 units). Complements `reloco-implicit-conversion`, which stops at explicit casts. | Explicit casts are where truncation hides. |
-| `reloco-send-sync` | Arguments passed to a `RELOCO_REQUIRE_SEND` parameter (thread/task spawn) must be Send; arguments to a `RELOCO_REQUIRE_SYNC` parameter must be Sync. Send is structural: scalars and aggregates of Send members; owners (`RELOCO_OWNER`) iff their template arguments are; raw pointers, references, views (`RELOCO_POINTER`), `RELOCO_NOT_SEND` types and lambdas capturing by reference or `this` are not. `RELOCO_SEND` overrides after an audit. Sync: `RELOCO_SYNC`, atomics, mutexes, all-const types, or a mutex owner. | Rust's `Send`/`Sync`. |
-| `reloco-signed-index` | `[]`, `at()` and `try_at()` indices of signed integer type are rejected unless the value-range analysis (shared with `reloco-narrowing-flow`) proves them non-negative (constants, masks, `unsigned` casts). A negative index becomes a huge unsigned value or an out-of-bounds read. Fix: use `std::size_t`, a range-for, or check `i >= 0` first. | Signed indexing is a classic source of out-of-bounds bugs. |
-| `reloco-ns-pointer` | **Opt-in by type.** Pointers tagged `RELOCO_NS(tag)` (system-call arguments, VM guest memory) are numbers in a foreign address space: they may not be dereferenced (`*p`, `p[i]`, `p->m`), assigned, initialised, passed, returned or cast to a normal pointer or a pointer with another tag. Integers may be cast *to* them (that is how they are created) and pointer arithmetic keeps the tag. Only a `RELOCO_NS_TRANSLATOR` function (or the unsafe tier) may convert. | Confused-deputy and guest/user pointer bugs. |
-| `reloco-static-string` | **Opt-in by type.** `const char *RELOCO_STATIC_STR` declares that a string pointer only ever refers to string literals or static storage. Values returned, passed, initialised or assigned to such a pointer must be a literal, `nullptr`, a static array, or another `RELOCO_STATIC_STR` value. Unannotated `const char *` is reported by `reloco-no-raw-pointer` (use `reloco::string_view`). | Dangling C-string pointers. |
-| `reloco-early-static` | **Opt-in by type.** A `RELOCO_EARLY_STATIC` class (or variable) must be usable before the C++ runtime starts: every user constructor is `constexpr`, the destructor is trivial (no `atexit` registration), the type is literal, and each static/global object of it is constant-initialised (`constexpr`, `constinit` or a provably constant initialiser). Fix-it inserts `constinit ` (C++20). | Bare-metal startup, no static-init-order fiasco. |
-| `reloco-borrow-check` | Best-effort Rust-style borrow checking inside one function. See below. | Aliasing XOR mutability. |
-| `reloco-aliased-arguments` | A call may not receive overlapping places when one of them is bound as a mutable reference, mutable pointer (`&x`) or non-const `this`: `f(x, x)`, `x.m(x)`, `x.m(x.field)`. See below. | Rust's "cannot borrow as mutable more than once" across call arguments. |
-| `reloco-escaping-local` | A pointer, array decay, view or `RELOCO_LIFETIMEBOUND` result derived from a local may not be stored through a pointer or non-const reference parameter (`*out = &x;`, `out->p = buf;`). See below. | The caller is left with a dangling pointer; Clang's `-Wlifetime-safety` does not see stores through parameters. |
-| `reloco-lifetime-names` | **Opt-in by annotation.** Rust-style named lifetimes: `RELOCO_LT(a)` on parameters, `RELOCO_LT_RETURN(a)` on the function, `RELOCO_LT_THIS(a)` on the receiver, and `static` for a lifetime that never ends. Validates declarations, `return` statements and `static` arguments. See below. | Says exactly which arguments a result borrows, which Clang's all-or-nothing `lifetimebound` cannot. |
-| `reloco-member-order` | A member may not be initialised from a member declared after it, and a pointer/view member into a sibling member makes a copyable class unsafe. See below. | Members are constructed in declaration order and destroyed in reverse; self-pointers dangle after copy or relocation. |
-| `reloco-mutable-member` | A `mutable` member must be an atomic, lock, `once_flag` or reloco cell, or be `RELOCO_GUARDED_BY` a lock. See below. | `mutable` hides mutation behind a const interface (Rust's interior mutability needs `Cell`/`Mutex`); `const_cast` is already banned. |
-| `reloco-virtual-call-in-ctor` | No unqualified virtual call on `this` from a constructor or destructor (unless the class or method is `final`). See below. | The call dispatches to the class under construction/destruction, never to a derived override. |
-| `reloco-virtual-default-argument` | A virtual function may not have default arguments. See below. | Defaults are bound to the static type, so a call through a base reference ignores the override's default. |
-| `reloco-self-reset-callable` | A lambda stored in an owning callable wrapper (`reloco::function`, `reloco::inplace_function`, `std::function`) may not reset, reassign, swap or move that same wrapper. See below. | The wrapper runs the callable in its own storage: changing it mid-call destroys the running callable and its captures (use after free). |
-| `reloco-double-owner` | An owning pointer (`std::unique_ptr`, `std::shared_ptr`, `reloco::unique_ptr`, `reloco::unique_polymorphic_ptr`, `reloco::shared_ptr`, or `reloco::try_adopt_shared`) may not take a pointer another owner still owns: `unique_ptr b(a.get())`, `b.reset(&*a)`, `shared_ptr t(s.get())`. Options `Owners` and `AdoptFunctions` (semicolon-separated qualified names) extend the lists. | Both owners free the object: a double free, or a dangling survivor. Ownership moves with `release()` or by moving the owner; sharing copies a `shared_ptr`. |
-| `reloco-slicing` | A polymorphic class may not be copy/move-constructed from an object of a derived class (by-value parameters, `T t = derived;`). See below. | The derived part is silently cut off (object slicing). |
-| `reloco-implicit-bool` | Pointers, integers, floats and member pointers may not be used as conditions (`if (p)`, `while (n)`, `!n`, `a && p`); compare explicitly. Types with `explicit operator bool` are fine. See below. | Hides what is being tested (null vs zero vs valid) and mixes up `if (n)` for counts and flags. |
-| `reloco-lambda-default-capture` | Lambdas must list their captures: `[=]` and `[&]` (also with extras like `[&, a]`) are flagged, with the implicitly captured names in the message. See below. | A default capture silently grabs new variables and `this`, and `[&]` makes escaping lambdas dangle. |
-| `reloco-move-const` | `std::move` of a const, non-trivially-copyable object is flagged: it yields `const T&&` and silently selects the copy constructor. See below. | A move that is really a copy hides an expensive operation. |
+Each check has one line here; a linked name has a section below with examples and the exact rule.
+**Opt-in** checks only act on code that carries their annotation.
 
-### `RELOCO_OUT`
+### Lifetimes and borrows
 
-```cpp
-// x is an out-parameter: the function must assign it on every path that returns.
-bool parse(int *x RELOCO_OUT, bool ok) noexcept {
-  if (!ok)
-    return false;   // error: 'x' is not written on every path that returns
-  *x = 42;          // for `int &x RELOCO_OUT` write `x = 42;`
-  return true;
-}
-```
+| Check | Rule |
+|---|---|
+| [`reloco-borrow-check`](#reloco-borrow-check) | A place may not be changed while something borrows it, and a mutable borrow excludes every other use (Rust's aliasing XOR mutability, inside one function). |
+| [`reloco-aliased-arguments`](#reloco-aliased-arguments) | One call may not receive overlapping places when one of them is bound mutably: `f(x, x)`, `x.m(x.field)`. |
+| [`reloco-escaping-local`](#reloco-escaping-local) | A pointer, view or by-reference lambda into a local may not be stored through a parameter or returned. |
+| [`reloco-lifetime-annotations`](#reloco-lifetime-annotations) | Accessors and constructors that hand out or store a borrow say so with `RELOCO_LIFETIMEBOUND` or `RELOCO_LIFETIME_CAPTURE_BY_THIS`. |
+| [`reloco-lifetime-names`](#reloco-lifetime-names) | **Opt-in.** Rust-style named lifetimes (`RELOCO_LT`) say exactly which arguments a result borrows. |
+| [`reloco-ref-qualified-member`](#reloco-ref-qualified-member) | Members returning an alias of the object are `&`-qualified, so they cannot be called on a temporary. |
+| `reloco-pointer-annotation` | Classes holding borrowed storage are `RELOCO_POINTER` and owners are `RELOCO_OWNER`, so Clang's lifetime analysis tracks them. |
+| [`reloco-iterator-invalidation`](#reloco-iterator-invalidation) | The container of a range-for is not modified inside the loop. |
+| [`reloco-member-order`](#reloco-member-order) | No member is initialised from a later member; no copyable class points into itself. |
+| [`reloco-static-string`](#reloco_static_str) | **Opt-in.** A `RELOCO_STATIC_STR` pointer only ever holds literals or static storage. |
 
-A write is an assignment to `*x`, `x[i]`, `x->m` (or the reference and its members), a non-const
-member call on it, or passing it to a callee taking a non-const pointer/reference. One member
-write counts as writing the whole object, and handing it to a callee counts as a write. Reading
-before the first write, and `RELOCO_OUT` on a const or non-pointer parameter, are errors.
-Paths ending in a `noreturn` call are ignored.
+### Ownership and moves
+
+| Check | Rule |
+|---|---|
+| [`reloco-use-after-move`](#reloco-use-after-move) | A moved-from object is not used again until it is reassigned or reinitialised. |
+| [`reloco-double-owner`](#reloco-double-owner) | An owning pointer may not adopt a pointer another owner still owns (double free). |
+| [`reloco-self-reset-callable`](#reloco-self-reset-callable) | A lambda stored in a callable wrapper may not reset or reassign that wrapper while it runs (use after free). |
+| [`reloco-implicit-copy`](#reloco-implicit-copy) | Classes are move-only unless `RELOCO_COPYABLE`; every copy is spelled out. |
+| [`reloco-move-const`](#reloco-move-const) | No `std::move` of a const object: it silently copies. |
+| [`reloco-leak`](#reloco-leak) | **Opt-in.** A `RELOCO_MUST_CONSUME` object is consumed on every path. |
+| `reloco-rule-of-five` | Declaring one of destructor, copy/move constructor, copy/move assignment means declaring all five (`= default`/`= delete`). A lone defaulted destructor is allowed. |
+| [`reloco-slicing`](#reloco-slicing) | A polymorphic class is not copied from a derived object. |
+
+### Pointers, bounds and unsafe code
+
+| Check | Rule |
+|---|---|
+| `reloco-no-raw-pointer` | Raw pointers only inside `RELOCO_POINTER`/`RELOCO_OWNER` types, the unsafe tier, vtables, function pointers and `extern "C"`; elsewhere use `value_ptr`, `value_ref` or `span`. |
+| `reloco-no-c-array` | No C array variables or members; use `reloco::array`, `inline_vector` or a span. Arrays decay and lose their bounds. |
+| [`reloco-checked-operator`](#reloco-checked-operator) | `operator[]`, unary `*` and `->` bounds- or null-check (`RELOCO_CHECKED`). |
+| [`reloco-signed-index`](#reloco-signed-index) | An index of signed type must be provably non-negative. |
+| [`reloco-ns-pointer`](#reloco_ns-poison-pointers) | **Opt-in.** Pointers into a foreign address space (`RELOCO_NS(tag)`) are never dereferenced. |
+| `reloco-unsafe-call-scope` | `unsafe_*` and `[[unsafe_buffer_usage]]` functions are only called from the unsafe tier or an unsafe region (Rust's `unsafe` blocks). |
+| [`reloco-banned-construct`](#reloco-banned-construct) | No exceptions, `new`/`delete`, `const_cast`/`reinterpret_cast`/`dynamic_cast`, C casts or C string/memory functions. |
+| `reloco-banned-low-level` | No `goto`, `setjmp`/`longjmp`, `union` or `volatile` (suppress MMIO with `NOLINT` and a reason). |
+
+### Initialisation
+
+| Check | Rule |
+|---|---|
+| [`reloco-uninit-local`](#reloco-uninit-local) | Every local is initialised where it is declared. |
+| `reloco-member-init` | Every field has a default member initialiser (self-initialising class types excepted). |
+| [`reloco-out-param`](#reloco_out) | A `RELOCO_OUT` parameter is written on every returning path, and not read before. |
+| [`reloco-early-static`](#reloco_early_static) | **Opt-in.** A `RELOCO_EARLY_STATIC` object is usable before the C++ runtime starts. |
+| [`reloco-virtual-call-in-ctor`](#reloco-virtual-call-in-ctor) | No virtual call on `this` from a constructor or destructor. |
+
+### Types and conversions
+
+| Check | Rule |
+|---|---|
+| `reloco-implicit-conversion` | No implicit narrowing, sign-changing or lossy float conversion; constants that fit are fine (Rust has no implicit `as`). |
+| `reloco-explicit-conversion` | Single-argument constructors and conversion operators are `explicit` (`initializer_list` constructors excepted). |
+| [`reloco-narrowing-flow`](#reloco-narrowing-flow) | An explicit integer cast must be provably lossless. |
+| [`reloco-implicit-bool`](#reloco-implicit-bool) | Pointers, integers and floats are compared explicitly, not used as conditions. |
+| [`reloco-safe-math`](#reloco-safe-math) | **Opt-in.** Raw integer arithmetic is rejected inside `RELOCO_SAFE_MATH` code. |
+| [`reloco-banned-std-type`](#reloco-banned-std-type) | `std::` facilities that reloco replaces are not used. |
+
+### Errors and results
+
+| Check | Rule |
+|---|---|
+| `reloco-noexcept` | Every function and lambda is `noexcept` (a conditional `noexcept(expr)` counts). Failure is a `result<T>`, never an exception. |
+| `reloco-must-use-result` | Functions returning `expected`/`result`/`error`/`status`/`optional` are `[[nodiscard]]` (or the type is): Rust's `#[must_use]`. |
+| `reloco-unused-result` | A discarded result of those types is an error; cast to `void` with a reason. |
+| [`reloco-enum-switch`](#reloco-enum-switch) | A `switch` over an enum lists every enumerator, even when it has a `default`. |
+
+### Concurrency
+
+| Check | Rule |
+|---|---|
+| `reloco-atomic-context` | No sleeping inside an atomic scope, and no `RELOCO_ATOMIC_ONLY` call outside one. See [atomic-context.md](atomic-context.md). |
+| `reloco-lock-balance` | Every lock is released on all paths, with no double lock or unlock. See [lock-discipline.md](lock-discipline.md) and [lock-annotations.md](lock-annotations.md). |
+| `reloco-lock-alias` | No pointers to locks and no `&lock` (references are fine), so lock tracking stays sound. See [lock-discipline.md](lock-discipline.md). |
+| [`reloco-lock-guard`](#reloco-lock-guard) | In a class that owns a mutex, every other mutable member names its lock. |
+| [`reloco-send-sync`](#reloco-send-sync) | What crosses a thread boundary is Send or Sync (Rust's traits). |
+| `reloco-mutable-global` | No mutable namespace-scope, static-member or function-static variables, except atomics, mutexes and locks (Rust's `static mut`). |
+| [`reloco-mutable-member`](#reloco-mutable-member) | A `mutable` member is an atomic, a lock, a cell, or guarded by a lock. |
+
+### Clarity
+
+| Check | Rule |
+|---|---|
+| `reloco-const-local` | A local that is never changed is `const` (pointers, references and arrays excluded), like `let`. |
+| `reloco-no-shadow` | A local does not shadow a local or parameter of an enclosing scope. |
+| [`reloco-lambda-default-capture`](#reloco-lambda-default-capture) | Lambdas list their captures; no `[=]` or `[&]`. |
+| [`reloco-virtual-default-argument`](#reloco-virtual-default-argument) | A virtual function has no default arguments. |
+
+## Checks in detail
+
+In the same order as the index above.
 
 ### `reloco-borrow-check`
 
-Intra-procedural and flow-sensitive (NLL-style):
+Rust's borrow rules inside one function, flow-sensitive like Rust's non-lexical lifetimes.
 
-- A *borrow* is a local reference, pointer or `RELOCO_POINTER` view initialised from a place
-  (a variable plus a field path): `auto &r = x.first;`, `span s = buf;`, `r = x.cfirst();`.
-  A `RELOCO_LIFETIMEBOUND` call result borrows from the bound argument.
-- **Lifetime elision** (Rust's rule): an unannotated free function with exactly one reference, pointer or view
-  parameter that returns a reference, pointer or view is taken to return a borrow of that parameter:
-  `int &r = same(b).a; reset(b); use(r);` is flagged for `template <typename T> T &same(T &v)`. Any `RELOCO_LT`,
-  `RELOCO_LT_RETURN` or `RELOCO_LIFETIMEBOUND` on the function replaces the rule; with two or more such parameters
-  nothing is assumed (annotate the one the result comes from). A result that borrows nothing (a global, a static)
-  needs `RELOCO_LT_RETURN(static)`. A raw pointer parameter is a link, as elsewhere, so elision does not pick it:
-  `T *leftmost(T *node)` walks to another linked object.
-- **Templates** are analysed per instantiation, where types are concrete; a template used with several types reports
-  once. `RELOCO_BORROW_EXEMPT` on the template covers its instantiations. The same holds for `reloco-escaping-local`,
-  `reloco-aliased-arguments` and `reloco-use-after-move`.
-- **Values, iterators and owners**: a pointer returned by value whose type is the class's own element type is a copy
-  of a stored value (`atomic<T *>::load()`), not a pointer into the object. `*it` on an iterator (a class with a nested
-  `iterator_category`) is the element, so moving the iterator on (`it = list.erase(it)`) leaves a reference to the
-  element alone. Through an overloaded `operator->`, fields are separate places: `lock(shared_->guard)` and
-  `++shared_->count` do not conflict, while `shared_.reset()` does.
-- **Reference members**: a class with a reference member borrows, like a Rust struct with a reference field. A
-  constructor argument is borrowed when the constructor binds it to a reference member: directly in its member
-  initialisers (`holder(const std::string &x) : s(x) {}`), or through a `RELOCO_LIFETIMEBOUND` parameter. So
-  `holder h(std::string("x")); use(h.s);` uses a destroyed temporary, and `holder h(text); text = "y"; use(h.s);` changes
-  `text` while `h` borrows it.
-- **Temporaries**: a local reference, pointer or view that borrows a temporary which is not lifetime-extended dangles
-  once its declaration ends, and any later use is reported: `const int *p = first_of(item{}); use(*p);`,
-  `const char *s = std::string(n, 'x').c_str();`, `string_view sv = std::string(...);`, `const int &r =
-  item{}.get();`. The borrow is followed like any other (annotated or elided arguments, the receiver of a member
-  call, a view built from a container). A temporary bound directly to a reference (`const T &r = T{};`, or one of its
-  members) is extended and fine. Before C++23, a range-for over part of a temporary (`for (int v : make().items())`)
-  is reported too.
-- Inside a method, `this` is a root like any local: `const int &r = a_; a_ = 5; use(r);` and
-  `int &f = first(); push(3); use(f);` are flagged (`this->a_` and implicit members alike). A call
-  to a non-const method of the same object counts as a mutation of every member. A bare
-  `auto *self = this;` is a view of the whole object and is not tracked as a borrow.
-- It is live from its initialiser to its last use; inside a loop it lives to the loop end when
-  declared outside the loop.
-- A *shared* borrow (const target) excludes mutation of the place: assignment, `++`/`--`, a
-  non-const method call, a non-const reference argument, or a move (`&&` argument).
+```cpp
+void run(std::vector<int> &v, item &x) noexcept {
+  int &r = v[0];            // r borrows v
+  v.push_back(1);           // flagged: v changes while r borrows it (the push may reallocate)
+  use(r);
+  const int &a = x.first;
+  x.second = 2;             // fine: a different field
+  use(a);
+}
+```
+
+#### Borrows
+
+- A *borrow* is a local reference, pointer or `RELOCO_POINTER` view initialised from a *place*, which is a variable
+  plus a field path: `auto &r = x.first;`, `span s = buf;`, `r = x.cfirst();`. A `RELOCO_LIFETIMEBOUND` call result
+  borrows from the bound argument.
+- A borrow is live from its initialiser to its last use. Inside a loop, a borrow declared outside the loop lives to
+  the loop's end.
+- A *shared* borrow (a const target) excludes changing the place: assignment, `++`/`--`, a non-const method call, a
+  non-const reference argument, or a move (`&&` argument).
 - A *mutable* borrow excludes every use of an overlapping place.
-- Whether a view borrows mutably follows what it can write: `T *` and `span<T>` borrow mutably, `const T *` and
-  `span<const T>` shared. A view whose `data()` returns only pointers to const (`string_view`, though it is
-  templated on `char`) borrows shared.
+- A view borrows mutably when it can write: `T *` and `span<T>` do, `const T *` and `span<const T>` borrow shared. A
+  view whose `data()` returns only pointers to const (`string_view`, though it is templated on `char`) borrows shared.
 - A range-for borrows its range for the whole body, mutably if the loop variable is a non-const reference.
 - Disjoint fields do not overlap.
-- **Derived borrows**: a variable initialised from another borrowing variable keeps everything that variable borrows
-  alive for as long as it is used itself. `int *q = p;` (copy), `auto it = view.begin();` and `int &r = *view;` borrow
-  the storage `p`/`view` borrows, not only `p`/`view`. Taking the address of a handle (`&h`) is not derived. The derived
-  borrow is mutable only when both the original borrow and the new variable's type are mutable.
-- **Labelled handles**: a class with a `RELOCO_LT(name)` field is treated as a view. Constructing one borrows every
-  argument bound to a `RELOCO_LT(name)` constructor parameter (`holder h(&x);` keeps `x` borrowed while `h` is used), and
-  the handle holds exactly the access it was built with (`&x` of a non-const `x` is a mutable borrow). A copy
-  (`holder h2 = h;`) inherits the borrows. A method declared `RELOCO_LT_RETURN(a)` where `a` is carried by a field
-  (and not by `RELOCO_LT_THIS`) hands out what the handle borrows, not the handle itself: `int *p = h.get();` keeps `x`
-  borrowed, but `h.reset(&y);` is still allowed while `p` is live.
-- A *pointee* is a different object from the pointer that stores it: `*p`, `p->m()`, `view->m()`, `*view`, and a view
-  built from a pointer value (`string_view(argv_[0])`) borrow what the pointer points at. A pointee only conflicts
-  with a pointee of the same pointer, so rewriting `argv_` does not invalidate a view of its strings.
-  Through a pointer local this works both ways: `int &r = p->a;` or `int &r = (*p)[0];` borrows the pointee, and
-  `p->a = 2;` or `(*p).push_back(1);` accesses it, so they conflict like the same code on the object itself. Only one
-  step is followed: `p->next->v` is a linked object.
-- A bare `T *` or `reloco::value_ptr<T>` returned by a non-standard-library method that is **not**
-  `RELOCO_LIFETIMEBOUND` does not borrow its receiver (intrusive-list `pop_front()`, a tree node's `parent()`, lookup
-  tables handing out linked nodes). `link->f()` through a `value_ptr` designates the pointee, as through a raw pointer. `RELOCO_LIFETIMEBOUND` and
-  standard-library calls (`vector::data()`) keep borrowing. Views, references and iterators always borrow.
-- A conflicting access is not reported when it is followed, in the same block, by `return`/`co_return` (whose value does
-  not read through the borrow), or by `break`/`continue` leaving the loop the borrow lives in. Statements between the
-  access and the exit must not mention the borrow. Example: `queue_.insert_before(existing, e); ++size_; return;`.
-- A lambda's `[this]` capture is not a use of the whole object; what its body does through `this` is.
-- Reading an element through a non-const `operator[]`/`->` counts as a mutation; read through a `const` handle or the
+
+#### Lifetime elision
+
+As in Rust, an unannotated free function with exactly one reference, pointer or view parameter that returns a
+reference, pointer or view is taken to return a borrow of that parameter:
+
+```cpp
+template <typename T> T &same(T &v) { return v; }
+int &r = same(b).a;
+reset(b);                   // flagged
+use(r);
+```
+
+- Any `RELOCO_LT`, `RELOCO_LT_RETURN` or `RELOCO_LIFETIMEBOUND` on the function replaces the rule.
+- With two or more such parameters nothing is assumed; annotate the one the result comes from.
+- A result that borrows nothing (a global, a static) needs `RELOCO_LT_RETURN(static)`.
+- A raw pointer parameter is a link, as elsewhere, so elision does not pick it: `T *leftmost(T *node)` walks to
+  another linked object.
+
+#### `this`
+
+Inside a method, `this` is a root like any local, through `this->a_` and implicit members alike:
+
+```cpp
+const int &r = a_;
+a_ = 5;                     // flagged
+use(r);
+int &f = first();
+push(3);                    // flagged: a non-const method changes every member
+use(f);
+```
+
+A bare `auto *self = this;` is a view of the whole object and is not tracked as a borrow. A lambda's `[this]` capture
+is not a use of the whole object; what its body does through `this` is.
+
+#### Temporaries
+
+A local reference, pointer or view that borrows a temporary which is not lifetime-extended dangles once its
+declaration ends, and any later use is reported:
+
+```cpp
+const int *p = first_of(item{});                  use(*p);   // flagged
+const char *s = std::string(n, 'x').c_str();      use(s);    // flagged
+string_view sv = std::string("x");                use(sv);   // flagged
+const int &r = item{}.get();                      use(r);    // flagged
+const item &ok = item{};                          use(ok);   // fine: extended
+```
+
+The borrow is followed like any other: annotated or elided arguments, the receiver of a member call, a view built from
+a container. A temporary bound directly to a reference (`const T &r = T{};`, or one of its members) is extended and
+fine. Before C++23, a range-for over part of a temporary (`for (int v : make().items())`) is reported too.
+
+#### Derived borrows
+
+A variable initialised from another borrowing variable keeps everything that variable borrows alive for as long as it
+is used itself. `int *q = p;` (a copy), `auto it = view.begin();` and `int &r = *view;` borrow the storage that
+`p` or `view` borrows, not only `p` or `view`. Taking the address of a handle (`&h`) is not derived. The derived borrow
+is mutable only when both the original borrow and the new variable's type are mutable.
+
+#### Pointers and pointees
+
+A *pointee* is a different object from the pointer that stores it. `*p`, `p->m()`, `view->m()`, `*view`, and a view
+built from a pointer value (`string_view(argv_[0])`) borrow what the pointer points at. A pointee only conflicts with a
+pointee of the same pointer, so rewriting `argv_` does not invalidate a view of its strings.
+
+Through a pointer local this works both ways, so the same code conflicts as it would on the object itself:
+
+```cpp
+int &r = p->a;              // borrows *p
+p->a = 2;                   // flagged
+use(r);
+```
+
+Only one step is followed: `p->next->v` is a linked object.
+
+A bare `T *` or `reloco::value_ptr<T>` returned by a method that is not `RELOCO_LIFETIMEBOUND` (and not from the
+standard library) does not borrow its receiver: intrusive-list `pop_front()`, a tree node's `parent()`, lookup tables
+handing out linked nodes. `link->f()` through a `value_ptr` names the pointee, as through a raw pointer.
+`RELOCO_LIFETIMEBOUND` and standard-library calls (`vector::data()`) keep borrowing. Views, references and iterators
+always borrow.
+
+#### Values, iterators and owners
+
+- A pointer returned by value whose type is the class's own element type is a copy of a stored value
+  (`atomic<T *>::load()`), not a pointer into the object.
+- `*it` on an iterator (a class with a nested `iterator_category`) is the element, so moving the iterator on
+  (`it = list.erase(it)`) leaves a reference to the element alone.
+- Through an overloaded `operator->`, fields are separate places: `lock(shared_->guard)` and `++shared_->count` do
+  not conflict, while `shared_.reset()` does.
+
+#### Handles and reference members
+
+**Labelled handles.** A class with a `RELOCO_LT(name)` field is treated as a view. Constructing one borrows every
+argument bound to a `RELOCO_LT(name)` constructor parameter, and the handle holds exactly the access it was built
+with:
+
+```cpp
+holder h(&x);               // h borrows x mutably (x is not const)
+holder h2 = h;              // a copy inherits the borrows
+int *p = h.get();           // get() is RELOCO_LT_RETURN(a), a carried by a field: p borrows x, not h
+h.reset(&y);                // fine while p is live
+```
+
+**Reference members.** A class with a reference member borrows, like a Rust struct with a reference field. A
+constructor argument is borrowed when the constructor binds it to a reference member, either in its member initialisers
+(`holder(const std::string &x) : s(x) {}`) or through a `RELOCO_LIFETIMEBOUND` parameter:
+
+```cpp
+holder h(std::string("x")); use(h.s);   // flagged: the temporary is gone
+holder g(text); text = "y"; use(g.s);   // flagged: text changes while g borrows it
+```
+
+#### Captured borrows
+
+`holder.f(held)`, where `f`'s parameter is `RELOCO_LIFETIME_CAPTURE_BY_THIS` and both are locals, makes `holder`
+borrow `held` from then on. It is reported when `held` is destroyed first and `holder` has a non-trivial destructor
+(declared later in the same scope, or in a nested scope), or when `holder` is used after `held`'s scope ends. A loop
+that declares `held` inside and `holder` outside reaches every use of `holder` in it again after `held` is gone.
+
+#### Lambdas
+
+A lambda (or a `std::function`/`reloco::function` built from one) stored in a local runs where it is used, not where
+it is written. Each later use of the variable, a call or handing it to a function that may call it, does what the
+body does to the objects it captures by reference, and a borrow the body uses stays live up to that use:
+
+```cpp
+auto grow = [&] { v.push_back(1); };
+int &r = v[0];
+grow();                     // flagged
+use(r);
+```
+
+Unlike Rust, the lambda does not hold its captures borrowed between calls: reading `v` between two calls of `grow` is
+fine, because no call is running then. Captures by copy are the lambda's own objects. `f = [&s] { ... };` makes the
+local `f` borrow `s` like a captured borrow: calling `f` after `s`'s scope ends is reported. Destroying `f` is not,
+since a lambda does not run on destruction.
+
+#### Templates
+
+Templates are analysed per instantiation, where types are concrete; a template used with several types reports once.
+`RELOCO_BORROW_EXEMPT` on the template covers its instantiations. The same holds for `reloco-escaping-local`,
+`reloco-aliased-arguments` and `reloco-use-after-move`.
+
+#### Exits, exemptions and limits
+
+- A conflicting access is not reported when it is followed, in the same block, by `return`/`co_return` (whose value
+  does not read through the borrow), or by `break`/`continue` leaving the loop the borrow lives in. Statements between
+  the access and the exit must not mention the borrow: `queue_.insert_before(existing, e); ++size_; return;`.
+- Reading an element through a non-const `operator[]` or `->` counts as a change. Read through a `const` handle or the
   borrowing span instead (`b[13]`, not `(*sec)[13]`), or make the local `const`.
-- **Captured borrows**: `holder.f(held)`, where `f`'s parameter is `RELOCO_LIFETIME_CAPTURE_BY_THIS` and both are
-  locals, makes `holder` borrow `held` from then on. It is reported when `held` is destroyed first and `holder` has a
-  non-trivial destructor (declared later in the same scope, or in a nested scope), or when `holder` is used after
-  `held`'s scope ends. A loop that declares `held` inside and `holder` outside reaches every use of `holder` in it
-  again after `held` is gone.
-- **Lambdas**: a lambda (or a `std::function`/`reloco::function` built from one) stored in a local runs where it is
-  used, not where it is written. Each later use of the variable (a call, or handing it to a function that may call it)
-  performs what the body does to the objects it captures by reference, and a borrow that the body uses stays live up
-  to that use. `auto grow = [&] { v.push_back(1); }; int &r = v[0]; grow(); use(r);` is reported at `grow()`. Unlike
-  Rust, the lambda does not hold its captures borrowed between calls: reading `v` between two calls of `grow` is fine,
-  because no call is running then. Captures by copy are the lambda's own objects.
-  `f = [&s] { ... };` makes the local `f` borrow `s` like a captured borrow above: calling `f` after `s`'s scope ends is
-  reported (destroying `f` is not, since a lambda does not run on destruction).
-- Exemptions: `RELOCO_BORROW_EXEMPT` on the function (put the reason in a comment above it) or a `NOLINT` on the line.
-  Method calls are field-insensitive (a non-const call mutates every member), which is the usual reason for exemption.
+- Exempt a function with `RELOCO_BORROW_EXEMPT` (put the reason in a comment above it), or a line with `NOLINT`. The
+  usual reason is that method calls are field-insensitive: a non-const call changes every member.
 
-Limits: no inter-procedural reasoning, no aliasing through containers or heap (use-after-move is a separate
-check, `reloco-use-after-move`). Use Clang's `-Wlifetime-safety` for use-after-return/scope. It is a bug finder, not a proof.
-
-Slicing is deliberately not a separate rule: polymorphic bases are already a red flag.
+Limits: no inter-procedural reasoning, and no aliasing through containers or the heap. Use Clang's `-Wlifetime-safety`
+for use-after-return and use-after-scope. It is a bug finder, not a proof.
 
 ### `reloco-aliased-arguments`
 
@@ -360,6 +476,81 @@ method. A member reached through an overloaded `operator->` belongs to the objec
 `emplace(*opt)`, `insert(opt.value())` and `replace(*opt)` are flagged the same way). By-value and
 rvalue-reference parameters are copies or moves and never conflict, so `v.set(v.get())` is fine. Array subscripts and arbitrary pointers are skipped because overlap cannot be
 decided. `RELOCO_BORROW_EXEMPT`, unsafe regions and `NOLINT` suppress it.
+
+### `reloco-escaping-local`
+
+```cpp
+struct sink { int *p = nullptr; };
+
+void bad(int **out, sink &s) noexcept {
+  int x = 0;
+  int buf[4] = {};
+  *out = &x;     // flagged: 'out' is caller storage, and x dies when this function returns
+  s.p = buf;     // flagged: an array decays to a pointer into the local
+}
+void ok(int **out, int *in) noexcept {
+  static int shared = 0;
+  *out = &shared;  // fine: static storage outlives the call
+  *out = in;       // fine: 'in' already points at caller-owned memory
+}
+```
+
+A lambda capturing a local by reference must not outlive the function either: returning it (directly, or as a
+`std::function`) or storing it through a pointer or non-const reference parameter, or into a member of `this`
+(`on_done_ = [&n] { ... };`), is reported at the capture. Capturing by copy, capturing a reference parameter (whose
+referent belongs to the caller) or `this` is fine.
+
+Flagged: a store whose target is reached through a pointer parameter (`*p`, `p->f`, `p[i]`) or a
+non-const reference parameter, whose type is a pointer or `RELOCO_POINTER` view, and whose value is
+`&local`, a local array, a view built from a local, or a `RELOCO_LIFETIMEBOUND` call on a local.
+Locals that are themselves pointers, references or views are skipped because they may point at
+caller memory. Stores into globals, members of `this` and return values are left to Clang's
+`-Wlifetime-safety`, which the CMake warning set enables when the compiler supports it
+(`-Wlifetime-safety`). For code that destroys an object and then frees its storage, wrap the
+function in `RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY` / `RELOCO_END_ALLOW_USE_AFTER_DESTROY`
+(see `lifetime.hpp`) to silence its `-Wlifetime-safety-invalidation` false positive.
+
+### `reloco-lifetime-annotations`
+
+Tells Clang, and `reloco-borrow-check`, what a function's result or a stored member borrows.
+
+```cpp
+struct buffer {
+  const char *data() const & RELOCO_LIFETIMEBOUND;                         // accessor returning an alias
+};
+struct reader {
+  explicit reader(const buffer &b RELOCO_LIFETIMEBOUND) noexcept : buf_(&b) {}  // stores a borrow
+  const buffer *buf_ = nullptr;
+};
+const item &pick(const item &a RELOCO_LIFETIMEBOUND, const item &b) noexcept;  // elision cannot choose
+```
+
+- **Accessors** that return an alias of the object need `RELOCO_LIFETIMEBOUND`. A fix-it is offered for this shape.
+- **Handle constructors** need `RELOCO_LIFETIMEBOUND` or `RELOCO_LIFETIME_CAPTURE_BY_THIS` on every pointer or
+  reference parameter that reaches a pointer, reference or view member, by initialiser or by assignment in the body.
+  A delegating constructor borrows only through the target's annotated parameters.
+- **Members of a `RELOCO_POINTER` class** that store a parameter into `*this` follow the same rule
+  (`void attach(widget &w RELOCO_LIFETIME_CAPTURE_BY_THIS)`), so `reloco-borrow-check` can hold callers to it.
+- **Results elision does not cover:** when a result borrows one of several reference, pointer or view parameters, or
+  any parameter of a member function (elision gives a method's result to the object), that parameter needs
+  `RELOCO_LIFETIMEBOUND` or `RELOCO_LT`. A single such parameter of a free function needs nothing, because
+  `reloco-borrow-check` applies elision at the call.
+
+What is a borrow:
+
+- A pointer parameter's value is.
+- A scalar read from the pointee, a copy or move construction, and a by-value member are copies, not borrows.
+- A reference to a `RELOCO_POINTER` type is copied as the view it is, unless its address is taken (`&p`).
+- A raw pointer parameter returned as is, or a pointer read out of its pointee (`node->next`), is a link to another
+  object.
+
+Opting out:
+
+- `RELOCO_COPIES` after a parameter name (`view(const config &cfg RELOCO_COPIES)`) says it is only read and copied,
+  so callers may pass a temporary. `RELOCO_LIFETIMEBOUND` on such a parameter would be wrong: callers passing
+  temporaries would fail with `-Wdangling`.
+- A link that both sides clear on destruction keeps a `NOLINT` with that reason.
+- A declaration without a body is always reported, since the check cannot see what it does.
 
 ### `reloco-lifetime-names`
 
@@ -452,38 +643,35 @@ Rules:
   `fault_injector` (`hook`) and the fault-injection hooks (`hook`, and `predicate` plus `hook` for `conditional_hook`).
   Single-pointer handles such as `value_ptr` and `value_ref` are left to Clang's `lifetimebound`, which already describes them fully.
 
-### `reloco-escaping-local`
+### `reloco-ref-qualified-member`
 
 ```cpp
-struct sink { int *p = nullptr; };
-
-void bad(int **out, sink &s) noexcept {
-  int x = 0;
-  int buf[4] = {};
-  *out = &x;     // flagged: 'out' is caller storage, and x dies when this function returns
-  s.p = buf;     // flagged: an array decays to a pointer into the local
-}
-void ok(int **out, int *in) noexcept {
-  static int shared = 0;
-  *out = &shared;  // fine: static storage outlives the call
-  *out = in;       // fine: 'in' already points at caller-owned memory
-}
+struct name {
+  const char *c_str() const & RELOCO_LIFETIMEBOUND;  // fine: cannot be called on a temporary
+  const char *bad() const RELOCO_LIFETIMEBOUND;      // flagged: make_name().bad() dangles
+};
 ```
 
-A lambda capturing a local by reference must not outlive the function either: returning it (directly, or as a
-`std::function`) or storing it through a pointer or non-const reference parameter, or into a member of `this`
-(`on_done_ = [&n] { ... };`), is reported at the capture. Capturing by copy, capturing a reference parameter (whose
-referent belongs to the caller) or `this` is fine.
+Non-static members that return an alias of the object must be `&` or `const &` qualified, or have an explicit `&&`
+overload. Exempt: by-value handles and proxies (`RELOCO_POINTER`), `operator()`, unary `*` and `->`, and members with
+any `&&` overload. The option `StrictNonConst: true` also requires `&` on non-const members that return no alias.
 
-Flagged: a store whose target is reached through a pointer parameter (`*p`, `p->f`, `p[i]`) or a
-non-const reference parameter, whose type is a pointer or `RELOCO_POINTER` view, and whose value is
-`&local`, a local array, a view built from a local, or a `RELOCO_LIFETIMEBOUND` call on a local.
-Locals that are themselves pointers, references or views are skipped because they may point at
-caller memory. Stores into globals, members of `this` and return values are left to Clang's
-`-Wlifetime-safety`, which the CMake warning set enables when the compiler supports it
-(`-Wlifetime-safety`). For code that destroys an object and then frees its storage, wrap the
-function in `RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY` / `RELOCO_END_ALLOW_USE_AFTER_DESTROY`
-(see `lifetime.hpp`) to silence its `-Wlifetime-safety-invalidation` false positive.
+### `reloco-iterator-invalidation`
+
+```cpp
+for (const item &it : items)
+  if (it.stale())
+    items.erase(it);        // flagged: the loop's hidden iterator may dangle
+for (const item &it : items)
+  if (it.done()) {
+    items.erase(it);
+    break;                  // fine: the loop ends right after the change
+  }
+```
+
+A change is a non-const member call (other than `at`, `front`, `back`, `begin`, `end`, `find`, `size` and similar),
+an assignment, or passing the container to a mutable-reference parameter. Iterators bound to variables are covered by
+`reloco-borrow-check`.
 
 ### `reloco-member-order`
 
@@ -518,39 +706,61 @@ member of the same object (`&m`, array decay, direct reference, `RELOCO_LIFETIME
 the class still has a generated or defaulted copy/move constructor. `RELOCO_BORROW_EXEMPT`, unsafe
 regions and `NOLINT` suppress it.
 
-### `reloco-mutable-member`
+### `reloco-use-after-move`
 
 ```cpp
-struct cache {
-  mutable int hits_ = 0;               // flagged: a const method can silently change state
-  mutable std::atomic<int> ok_{0};     // fine: atomics, locks, once_flags and cells are sanctioned
-  mutable mutex mu_;                   // fine
-  mutable int memo_ RELOCO_GUARDED_BY(mu_) = 0;  // fine: guarded by a lock
-};
+void run(std::unique_ptr<item> p, std::string s) noexcept {
+  auto q = std::move(p);
+  p->use();                 // flagged: p is moved from
+  sink(std::move(s));
+  s = "again";              // reassigned: valid again
+  s.size();                 // fine
+}
 ```
 
-Flagged: any `mutable` field whose type is not an atomic, lock/mutex, `once_flag`, condition variable or
-`cell`, and that has no `RELOCO_GUARDED_BY`. Type names are matched by substring, also for dependent
-types. Use unsafe regions or `NOLINT` with a reason for the rare
-logically-const caches (lazy init, `enable_shared_from_this` back-pointers).
+A local or parameter passed to `std::move` may not be read again on any path, loops included, until it is reassigned
+(`x = ...`) or reinitialised by `clear`, `reset`, `assign`, `emplace`, `destroy`, `init` or `reinit`. A note points
+at the move.
 
-### `reloco-virtual-call-in-ctor`
+- **What is a move:** `std::move(x)`, `static_cast<T &&>(x)`, and `std::forward<T>(x)` with a non-reference `T`
+  (`std::forward<T &>` is not a move). Trivially copyable types are exempt, since moving them copies.
+- **Fields:** after `std::move(p.first)`, that field, its sub-fields and the whole `p` are moved-from, but
+  `p.second` stays valid. `p.first = ...` or `p.first.clear()` revives the field; assigning `p` revives everything.
+  Members of `this` work the same way (`std::move(name_)` then `name_.size()`); a bare `this` or `*this` is not a use.
+- **Lambdas:** calling a lambda stored in a local, or passing it on, uses what it refers to:
+  ```cpp
+  auto read = [&] { return p->size(); };
+  auto q = std::move(p);
+  read();                   // flagged
+  ```
+- **Pointers and helpers:** a pointer local initialised with `&x` and never changed afterwards is `x`, and so is a
+  helper whose whole body is `return arg;` for a reference parameter. A lambda capturing such a pointer, by value or by
+  reference, reaches `x` too.
+  ```cpp
+  auto *pp = &p;
+  auto q = std::move(*pp);  // moves p
+  (*pp)->size();            // flagged
+  auto r = std::move(same(s));
+  s.size();                 // flagged
+  ```
+
+Rust rejects all of these at compile time ("borrow of moved value").
+
+### `reloco-double-owner`
 
 ```cpp
-struct base {
-  base() noexcept { setup(); }             // flagged: never reaches derived::setup
-  virtual ~base() noexcept { teardown(); } // flagged: derived is already destroyed here
-  virtual void setup() noexcept {}
-  virtual void teardown() noexcept {}
-};
-struct explicit_binding {
-  explicit_binding() noexcept { explicit_binding::setup(); }  // fine: qualified, statically bound
-  virtual void setup() noexcept {}
-};
+void run(std::unique_ptr<item> a, std::shared_ptr<item> s) noexcept {
+  std::unique_ptr<item> b(a.get());       // flagged: a and b both free the item
+  b.reset(&*a);                           // flagged
+  std::shared_ptr<item> t(s.get());       // flagged: a second, unrelated reference count
+  std::unique_ptr<item> c(a.release());   // fine: ownership moves
+  std::shared_ptr<item> u = s;            // fine: shares the count
+}
 ```
 
-Fix by calling a non-virtual helper, qualifying the call, marking the class or method `final`, or moving
-the work to an `init()` step run after construction. Unsafe regions and `NOLINT` suppress it.
+Covers `std::unique_ptr`, `std::shared_ptr`, `reloco::unique_ptr`, `reloco::unique_polymorphic_ptr`,
+`reloco::shared_ptr` and `reloco::try_adopt_shared`. The options `Owners` and `AdoptFunctions` (semicolon-separated
+qualified names) extend the lists. Both owners would free the object: a double free, or a survivor left dangling.
 
 ### `reloco-self-reset-callable`
 
@@ -574,6 +784,43 @@ The `Wrappers` option (semicolon-separated qualified names) sets the wrapper tem
 caller clear the wrapper after the call returns, or by moving the callable out before calling it
 (`auto run = std::move(cb); run();`). Unsafe regions and `NOLINT` suppress it.
 
+### `reloco-implicit-copy`
+
+```cpp
+void run(big b) noexcept {
+  big y = b;               // flagged: implicit copy
+  take(b);                 // flagged when take() takes big by value
+  big z(b);                // fine: an explicit copy, like Rust's .clone()
+}
+```
+
+Classes are move-only unless marked `RELOCO_COPYABLE` (Rust's `Copy`). Implicit copies are reported: `T y = x`,
+by-value arguments, by-value range-for and copy assignment. Explicit copies (`T(x)`, `T y(x)`, `T y{x}`,
+`static_cast<T>(x)`, member initialisers) are always allowed, and so are `RELOCO_POINTER` views.
+
+### `reloco-move-const`
+
+```cpp
+void run() noexcept {
+  const heavy c;
+  heavy m;
+  heavy a = std::move(c);  // flagged: const heavy&& binds to heavy(const heavy&), a copy
+  heavy b = std::move(m);  // fine: a real move
+  const int n = 3;
+  int i = std::move(n);    // fine: trivially copyable, copying is what happens either way
+}
+```
+
+Remove `const` from the source object, or drop the `std::move` and spell the copy. Unsafe regions and
+`NOLINT` suppress it.
+
+### `reloco-leak`
+
+A local or by-value parameter of a `RELOCO_MUST_CONSUME` class must be consumed on every path that leaves the
+function: by `std::move(x)`, `return x`, `&x` (it escapes) or a `RELOCO_CONSUMES` member. The report is at the exit,
+with a note at the declaration. Linear resources such as transactions and tokens cannot be dropped silently. See the
+example under [Annotations used by the flow checks](#annotations-used-by-the-flow-checks).
+
 ### `reloco-slicing`
 
 ```cpp
@@ -594,62 +841,24 @@ Only classes with virtual functions are checked, so plain inheritance of data (`
 `plain_base`) is left alone. Implicit special members of derived classes are ignored. Pass by reference
 or smart pointer, or give the base a virtual `clone()`. Unsafe regions and `NOLINT` suppress it.
 
-### `reloco-implicit-bool`
+### `reloco-checked-operator`
+
+`operator[]`, unary `operator*` and `operator->` must be `RELOCO_CHECKED` (they check bounds or null), on the operator
+or on its class. Using such an operator on a type that is not `RELOCO_CHECKED` is reported, except from the unsafe
+tier. These operators are where out-of-bounds reads and null dereferences hide.
+
+### `reloco-signed-index`
 
 ```cpp
-void run(int n, const int *p, bool b, flag_holder h) noexcept {
-  if (n) {}          // flagged: fix-it appends '!= 0'
-  if (p) {}          // flagged: fix-it appends '!= nullptr'
-  bool none = !p;    // flagged: write 'p == nullptr' (no automatic fix for negations)
-  if (n != 0) {}     // fine
-  if (b) {}          // fine: already bool
-  if (h) {}          // fine: explicit operator bool states the intent
+void read(span<const int> v, int i, std::size_t u) noexcept {
+  use(v[i]);               // flagged: a negative i becomes a huge unsigned index
+  use(v[i & 0x7]);         // fine: proven non-negative
+  use(v[u]);               // fine
 }
 ```
 
-Integer literals and macro expansions are skipped. Unsafe regions and `NOLINT` suppress it.
-
-### `reloco-lambda-default-capture`
-
-```cpp
-void run() noexcept {
-  int a = 1, b = 2;
-  auto bad = [&]() noexcept { return a + b; };       // flagged: names are implicit
-  auto good = [a, &b]() noexcept { return a + b; };  // fine: each capture is visible
-  auto moved = [v = std::move(a)]() noexcept { return v; };  // init-capture moves explicitly
-}
-```
-
-There is no automatic fix because choosing copy or reference per variable is a design decision.
-Unsafe regions and `NOLINT` suppress it.
-
-### `reloco-move-const`
-
-```cpp
-void run() noexcept {
-  const heavy c;
-  heavy m;
-  heavy a = std::move(c);  // flagged: const heavy&& binds to heavy(const heavy&), a copy
-  heavy b = std::move(m);  // fine: a real move
-  const int n = 3;
-  int i = std::move(n);    // fine: trivially copyable, copying is what happens either way
-}
-```
-
-Remove `const` from the source object, or drop the `std::move` and spell the copy. Unsafe regions and
-`NOLINT` suppress it.
-
-### `reloco-virtual-default-argument`
-
-```cpp
-struct widget {
-  virtual ~widget() = default;
-  virtual int size(int scale = 1) const noexcept;  // flagged: an override's own default is ignored via widget&
-  int size_default() const noexcept { return size(1); }  // fix: a non-virtual overload supplies the default
-};
-```
-
-Unsafe regions and `NOLINT` suppress it.
+Applies to `[]`, `at()` and `try_at()`. The value-range analysis shared with `reloco-narrowing-flow` accepts
+constants, masks and `unsigned` casts. Fix by using `std::size_t`, a range-for, or checking `i >= 0` first.
 
 ### `RELOCO_NS` poison pointers
 
@@ -672,6 +881,37 @@ long sys_write(int fd, user_ptr buf, unsigned long n) noexcept {
 }
 ```
 
+### `reloco-banned-construct`
+
+`throw`/`try`/`catch`, `new`/`delete`, `const_cast`, `reinterpret_cast`, `dynamic_cast`, C-style casts, and the C
+string, memory and stdlib functions (`memcpy`, `strlen`, `malloc`, ...). Each defeats a static guarantee; reloco has a
+checked replacement for each.
+
+### `reloco-uninit-local`
+
+Locals are initialised at declaration. Classes with a non-trivial default constructor, static locals and range-for
+loop variables are fine. Branch-dependent initialisation (`int x; if (c) x = 1; use(x);`, or passing a
+maybe-uninitialised object by reference) is left to Clang's `-Wsometimes-uninitialized` (in `-Wall`) and
+`-Wconditional-uninitialized`, which the CMake warning set enables.
+
+### `RELOCO_OUT`
+
+```cpp
+// x is an out-parameter: the function must assign it on every path that returns.
+bool parse(int *x RELOCO_OUT, bool ok) noexcept {
+  if (!ok)
+    return false;   // error: 'x' is not written on every path that returns
+  *x = 42;          // for `int &x RELOCO_OUT` write `x = 42;`
+  return true;
+}
+```
+
+A write is an assignment to `*x`, `x[i]`, `x->m` (or the reference and its members), a non-const
+member call on it, or passing it to a callee taking a non-const pointer/reference. One member
+write counts as writing the whole object, and handing it to a callee counts as a write. Reading
+before the first write, and `RELOCO_OUT` on a const or non-pointer parameter, are errors.
+Paths ending in a `noreturn` call are ignored.
+
 ### `RELOCO_EARLY_STATIC`
 
 ```cpp
@@ -689,6 +929,120 @@ struct RELOCO_EARLY_STATIC boot_state {
 // object lands in .data and needs no dynamic initialiser (or atexit registration).
 constinit boot_state g_boot;
 ```
+
+### `reloco-virtual-call-in-ctor`
+
+```cpp
+struct base {
+  base() noexcept { setup(); }             // flagged: never reaches derived::setup
+  virtual ~base() noexcept { teardown(); } // flagged: derived is already destroyed here
+  virtual void setup() noexcept {}
+  virtual void teardown() noexcept {}
+};
+struct explicit_binding {
+  explicit_binding() noexcept { explicit_binding::setup(); }  // fine: qualified, statically bound
+  virtual void setup() noexcept {}
+};
+```
+
+Fix by calling a non-virtual helper, qualifying the call, marking the class or method `final`, or moving
+the work to an `init()` step run after construction. Unsafe regions and `NOLINT` suppress it.
+
+### `reloco-narrowing-flow`
+
+```cpp
+void split(uint32_t v) noexcept {
+  const auto lo = static_cast<uint8_t>(v);          // flagged: v is in [0, 4294967295]
+  const auto ok = static_cast<uint8_t>(v & 0xFF);   // fine: proven in [0, 255]
+}
+```
+
+Explicit integer casts (`static_cast`, functional, C-style) must be provably lossless. The value-range analysis knows
+constants, `&` masks, `|` and `^` of non-negative values, `%`, `>>`, `<<` by a known amount, `/`, `+ - *` on known
+ranges, `?:` and small types, and reports the range it computed. A same-width `char`-to-byte reinterpretation is
+allowed, and so is storing a value proven to be in `[0, 255]` into `char` (UTF-8 units). It picks up where
+`reloco-implicit-conversion` stops, at explicit casts.
+
+### `reloco-implicit-bool`
+
+```cpp
+void run(int n, const int *p, bool b, flag_holder h) noexcept {
+  if (n) {}          // flagged: fix-it appends '!= 0'
+  if (p) {}          // flagged: fix-it appends '!= nullptr'
+  bool none = !p;    // flagged: write 'p == nullptr' (no automatic fix for negations)
+  if (n != 0) {}     // fine
+  if (b) {}          // fine: already bool
+  if (h) {}          // fine: explicit operator bool states the intent
+}
+```
+
+Integer literals and macro expansions are skipped. Unsafe regions and `NOLINT` suppress it.
+
+### `reloco-safe-math`
+
+**Opt-in.** Inside a function or class marked `RELOCO_SAFE_MATH`, raw integer `+ - * / % << >>`, `++`, `--` and unary
+`-` on non-constant operands are rejected; use `checked.hpp`, `saturating.hpp` or `wrapping.hpp`. Unmarked code is
+never checked.
+
+### `reloco-banned-std-type`
+
+`std::` facilities with a reloco, microfmt or structo equivalent are banned: containers, `string`, `span`, `optional`,
+`variant`, `function`, smart pointers, `source_location`, exception types and iostreams. The message names the
+replacement. The decision is made on the AST, so aliases are caught too; it complements
+`scripts/check-no-std-types.py`.
+
+Deliberate interop uses the same markers as the script: `// std-interop-ok[: reason]` for a line,
+`// std-interop-begin` / `// std-interop-end` for a block, `// std-interop-file` for a whole file.
+
+### `reloco-enum-switch`
+
+```cpp
+switch (c) {
+case color::red: return 1;
+default: return 0;         // flagged: stands in for green and blue
+}
+```
+
+A `switch` over an enum lists every enumerator, even when it has a `default`. A `default` that stands in for
+enumerators, usually written to silence a compiler or static analyser, is reported, so a new enumerator breaks the
+build. Once every enumerator is listed, `default` may stay as an extra arm for out-of-range values; use `NOLINT` where a
+catch-all is intended. A `switch` over a non-enum integer or char must have a `default`. Pair it with
+`-Wimplicit-fallthrough`.
+
+### `reloco-lock-guard`
+
+In a class that owns a mutex (a `RELOCO_CAPABILITY` member), every other mutable member is `RELOCO_GUARDED_BY(mutex)`,
+`RELOCO_UNGUARDED`, const, a reference, atomic or a synchronisation primitive. When there is exactly one mutex, a fix-it
+appends `RELOCO_GUARDED_BY(mu)`. With `-Wthread-safety` on, Clang then enforces access to guarded members. Example under
+[Annotations used by the flow checks](#annotations-used-by-the-flow-checks).
+
+### `reloco-send-sync`
+
+Arguments to a `RELOCO_REQUIRE_SEND` parameter (thread and task spawn) must be Send; arguments to a
+`RELOCO_REQUIRE_SYNC` parameter must be Sync.
+
+- **Send** is structural: scalars and aggregates of Send members are Send, and owners (`RELOCO_OWNER`) are Send when
+  their template arguments are. Raw pointers, references, views (`RELOCO_POINTER`), `RELOCO_NOT_SEND` types and lambdas
+  that capture by reference or `this` are not. `RELOCO_SEND` overrides this after an audit.
+- **Sync:** `RELOCO_SYNC` types, atomics, mutexes, all-const types, and owners of a mutex.
+
+Example under [Annotations used by the flow checks](#annotations-used-by-the-flow-checks).
+
+### `reloco-mutable-member`
+
+```cpp
+struct cache {
+  mutable int hits_ = 0;               // flagged: a const method can silently change state
+  mutable std::atomic<int> ok_{0};     // fine: atomics, locks, once_flags and cells are sanctioned
+  mutable mutex mu_;                   // fine
+  mutable int memo_ RELOCO_GUARDED_BY(mu_) = 0;  // fine: guarded by a lock
+};
+```
+
+Flagged: any `mutable` field whose type is not an atomic, lock/mutex, `once_flag`, condition variable or
+`cell`, and that has no `RELOCO_GUARDED_BY`. Type names are matched by substring, also for dependent
+types. Use unsafe regions or `NOLINT` with a reason for the rare
+logically-const caches (lazy init, `enable_shared_from_this` back-pointers).
 
 ### Annotations used by the flow checks
 
@@ -718,6 +1072,32 @@ Reloco's own `reloco::spawn` and `thread_builder::spawn` carry `RELOCO_REQUIRE_S
 `reloco::spawn([&x] { ... })` and lambdas capturing raw pointers are reported with a fix note. `thread_scope::spawn`
 is deliberately not annotated: scoped threads are joined before the borrowed data dies, so by-reference captures
 are allowed there (Rust's `Scope::spawn` bound is `Send`, not `'static`).
+
+### `reloco-lambda-default-capture`
+
+```cpp
+void run() noexcept {
+  int a = 1, b = 2;
+  auto bad = [&]() noexcept { return a + b; };       // flagged: names are implicit
+  auto good = [a, &b]() noexcept { return a + b; };  // fine: each capture is visible
+  auto moved = [v = std::move(a)]() noexcept { return v; };  // init-capture moves explicitly
+}
+```
+
+There is no automatic fix because choosing copy or reference per variable is a design decision.
+Unsafe regions and `NOLINT` suppress it.
+
+### `reloco-virtual-default-argument`
+
+```cpp
+struct widget {
+  virtual ~widget() = default;
+  virtual int size(int scale = 1) const noexcept;  // flagged: an override's own default is ignored via widget&
+  int size_default() const noexcept { return size(1); }  // fix: a non-virtual overload supplies the default
+};
+```
+
+Unsafe regions and `NOLINT` suppress it.
 
 ## CMake integration and profiles
 
