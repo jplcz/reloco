@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "reloco/iterator.hpp"
+#include "reloco/span.hpp"
 #include "reloco/vector.hpp"
 #include <gtest/gtest.h>
 
@@ -301,6 +302,49 @@ TEST(IteratorTest, FlatMapMapsThenFlattens) {
     out.push_back(x);
   });
   EXPECT_EQ(out, (std::vector<int>{1, 10, 2, 20, 3, 30}));
+}
+
+// The containers a flat_map function returns are held by the adaptor and destroyed as it moves on, so their elements
+// are handed out by value: an earlier item stays valid after later next() calls (it used to dangle).
+TEST(IteratorTest, FlatMapOverOwnedRangesYieldsValues) {
+  std::vector<int> v{1, 2, 3};
+  auto it = reloco::iter(v).flat_map(
+      [](int x) { return std::vector<std::string>{std::string(40, static_cast<char>('a' + x))}; });
+  static_assert(std::is_same_v<decltype(it)::item_type, std::string>);
+  auto first = it.next();
+  auto second = it.next();
+  auto third = it.next();
+  ASSERT_TRUE(first.has_value() && second.has_value() && third.has_value());
+  EXPECT_EQ(*first, std::string(40, 'b'));
+  EXPECT_EQ(*second, std::string(40, 'c'));
+  EXPECT_EQ(*third, std::string(40, 'd'));
+  EXPECT_FALSE(it.next().has_value());
+}
+
+// Ranges that live elsewhere are flattened into references to their elements.
+TEST(IteratorTest, FlattenOverReferencedRangesYieldsReferences) {
+  std::vector<std::vector<int>> vv{{1, 2}, {3}};
+  auto it = reloco::iter(vv).flatten();
+  auto first = it.next();
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(&first->get(), &vv[0][0]);
+}
+
+// A span the function returns views someone else's elements: they are referred to, never moved from.
+TEST(IteratorTest, FlatMapOverSpansReferencesElements) {
+  std::vector<std::string> words{std::string(40, 'x'), std::string(40, 'y')};
+  std::vector<int> picks{0, 1};
+  std::vector<std::string> out;
+  reloco::iter(picks)
+      .flat_map([&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); })
+      .for_each([&](const std::string &w) { out.push_back(w); });
+  EXPECT_EQ(out, words);
+  auto it = reloco::iter(picks).flat_map(
+      [&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); });
+  auto first = it.next();
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(&first->get(), &words[0]);
+  EXPECT_EQ(words[0], std::string(40, 'x')); // still there: not moved from
 }
 
 TEST(IteratorTest, StepBySkipsElements) {

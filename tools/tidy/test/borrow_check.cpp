@@ -13,6 +13,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 
 struct buf {
   int a = 0;
@@ -506,6 +507,27 @@ int temp_extended() noexcept {
   return r.v + m;
 }
 int temp_same_statement() noexcept { return consume(value_of(cell{})); }
+// A static member called through the object (`small.size()` on an array) does not touch the object.
+struct fixed_buf {
+  int data[4] = {};
+  static constexpr int size() noexcept { return 4; }
+};
+int static_call_under_borrow() {
+  fixed_buf b;
+  int *p = b.data;
+  const int n = b.size();
+  return *p + n;
+}
+
+// A view converted from a temporary view copies it: it borrows what that view borrows.
+int temp_view_converted(std::vector<int> &v) {
+  const std::span<const int> w = std::span<int>(v).first(1);  // views v, not the temporary span
+  return w[0];
+}
+int temp_view_converted_from_temporary_data() {
+  const std::span<const int> w = std::span<int>(make_vec().data(), 1);
+  return w[0]; // expect: reloco-borrow-check
+}
 int temp_range_over_value() {
   int t = 0;
   for (int v : make_vec()) // the range itself is extended
@@ -699,4 +721,38 @@ int field_outlives_local() {
   }
   b.n = 2;      // fine: does not reach the stored field
   return *b.p;  // expect: reloco-borrow-check
+}
+
+// --- RELOCO_INTERIOR_MUTABLE: calls through any reference are uses, not changes ------------------------------------------
+struct RELOCO_INTERIOR_MUTABLE event_loop {
+  int ticks = 0;
+  void poll() noexcept { ++ticks; }
+};
+struct plain_loop {
+  int ticks = 0;
+  void poll() noexcept { ++ticks; }
+};
+template <typename Loop> struct RELOCO_POINTER loop_op {
+  explicit loop_op(Loop &l RELOCO_LIFETIMEBOUND) noexcept : loop_(&l) {}
+  int ticks() const noexcept { return loop_->ticks; }
+  Loop *loop_;
+};
+int ops_coexist_with_poll() {
+  event_loop l;
+  loop_op<event_loop> a(l);
+  loop_op<event_loop> b(l);
+  l.poll();  // fine: the loop changes through any reference by design
+  return a.ticks() + b.ticks();
+}
+int loop_replaced_under_op() {
+  event_loop l;
+  loop_op<event_loop> a(l);
+  l = event_loop{};  // expect: reloco-borrow-check
+  return a.ticks();
+}
+int plain_loop_polled_under_op() {
+  plain_loop l;
+  loop_op<plain_loop> a(l);
+  l.poll();  // expect: reloco-borrow-check
+  return a.ticks();
 }

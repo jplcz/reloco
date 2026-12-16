@@ -127,6 +127,34 @@ bool ctorBindsReference(const CXXConstructorDecl *ctor, unsigned i) {
 
 bool isAliasingType(QualType t, unsigned depth = 0);
 
+// RELOCO_INTERIOR_MUTABLE: its non-const methods change it through any reference (Rust's `&self` with interior
+// mutability), so calling them, or passing it by non-const reference, is a use and not a change.
+bool isInteriorMutable(QualType t) {
+  if (t.isNull())
+    return false;
+  t = t.getNonReferenceType();
+  const CXXRecordDecl *rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  auto marked = [](const CXXRecordDecl *r) {
+    for (const auto *a : r->specific_attrs<AnnotateAttr>())
+      if (a->getAnnotation() == "reloco_interior_mutable")
+        return true;
+    if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(r))
+      if (const ClassTemplateDecl *tmpl = spec->getSpecializedTemplate())
+        for (const auto *a : tmpl->getTemplatedDecl()->specific_attrs<AnnotateAttr>())
+          if (a->getAnnotation() == "reloco_interior_mutable")
+            return true;
+    return false;
+  };
+  if (marked(rd))
+    return true;
+  for (const CXXBaseSpecifier &b : rd->getDefinition()->bases())
+    if (const CXXRecordDecl *base = b.getType()->getAsCXXRecordDecl(); base && marked(base))
+      return true;
+  return false;
+}
+
 bool isStdReferenceWrapper(const CXXRecordDecl *rd) {
   if (!rd || !rd->getIdentifier() || rd->getName() != "reference_wrapper")
     return false;
@@ -175,6 +203,17 @@ QualType calleeReturn(const CallExpr *c) {
 const ValueDecl *g_thisRoot = nullptr;
 
 bool isThisRoot(const ValueDecl *v) { return llvm::isa_and_nonnull<FunctionDecl>(v); }
+
+bool isInteriorMutable(QualType t);
+
+// The borrowed object is RELOCO_INTERIOR_MUTABLE: whoever holds it only ever has shared access.
+bool placeIsInteriorMutable(const Place &p) {
+  if (!p.var || p.pointee)
+    return false;
+  if (!p.path.empty())
+    return isInteriorMutable(p.path.back()->getType());
+  return !llvm::isa<FunctionDecl>(p.var) && isInteriorMutable(p.var->getType());
+}
 
 bool rootIsConst(const ValueDecl *v) {
   if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(v))
@@ -415,7 +454,15 @@ Place placeOf(const Expr *e) {
       const Expr *arg = strip(ce->getArg(0));
       if (arg && arg->getType()->isRecordType() && isAliasingType(arg->getType()))
         return arg->isGLValue() ? Place{} : placeOf(arg);
-      return {}; // what else a wrapper's constructor takes (a reactor, an allocator) is not what it holds
+      // Otherwise only what a RELOCO_LIFETIMEBOUND parameter takes is held (an operation's reactor); the rest (an
+      // allocator, a policy) is not.
+      const CXXConstructorDecl *ctor = ce->getConstructor();
+      for (unsigned i = 0; i < ce->getNumArgs() && i < ctor->getNumParams(); ++i)
+        for (const FunctionDecl *r : ctor->redecls())
+          if (r->getParamDecl(i)->hasAttr<LifetimeBoundAttr>())
+            return ctor->getParamDecl(i)->getType()->isPointerType() ? placeOfPointerRead(ce->getArg(i))
+                                                                     : placeOf(ce->getArg(i));
+      return {};
     }
     // Views are built from the storage they borrow: span(buf), string_view(s), value_ref(x).
     if (ce->getNumArgs() > 0 && isAliasingType(ce->getType()) && !ce->getConstructor()->isCopyOrMoveConstructor())
@@ -454,7 +501,9 @@ std::vector<Place> extraBorrowPlaces(const Expr *e) {
 bool isMutableTarget(QualType t) {
   t = t.getNonReferenceType();
   if (t->isPointerType())
-    return !t->getPointeeType().isConstQualified();
+    return !t->getPointeeType().isConstQualified() && !isInteriorMutable(t->getPointeeType());
+  if (isInteriorMutable(t))
+    return false; // a reference to it is shared, as `&T` to a type with interior mutability
   if (const auto *rd = t->getAsCXXRecordDecl()) {
     // A view whose data() gives only pointers to const (string_view over char) reads its target, whatever the
     // element type it is templated on.
@@ -513,6 +562,11 @@ enum class Access { read, mutate, borrow_mut };
 
 class Analyzer : public RecursiveASTVisitor<Analyzer> {
 public:
+  // A class declared inside the function has its own `this` and methods, which are analysed on their own.
+  bool TraverseCXXRecordDecl(CXXRecordDecl *rd) {
+    return rd->isLambda() ? RecursiveASTVisitor::TraverseCXXRecordDecl(rd) : true;
+  }
+
   // The last argument is the access inside a named lambda's body when the reported use is a call of that lambda.
   using Reporter = std::function<void(const Expr *, llvm::StringRef, const Borrow &, Access, const Expr *)>;
 
@@ -579,7 +633,8 @@ public:
       Borrow b;
       b.var = vd;
       b.place = pl;
-      b.mut = (argMut.empty() ? isMutableTarget(t) : argMut[i]) && !rootIsConst(b.place.var);
+      b.mut = (argMut.empty() ? isMutableTarget(t) : argMut[i]) && !rootIsConst(b.place.var) &&
+              !placeIsInteriorMutable(b.place);
       b.declLoc = vd->getLocation();
       b.start = vd->getInit()->getEndLoc();
       addBorrow(std::move(b));
@@ -608,9 +663,27 @@ public:
   }
 
   bool VisitDeclRefExpr(DeclRefExpr *dre) {
-    if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl()); isTrackedVar(v))
+    if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl()); isTrackedVar(v) && !namesStaticMember(dre))
       refs_.push_back(dre);
     return true;
+  }
+
+  // `obj.size()` where size() is static (or `obj.kMax`): the object is only named, never accessed.
+  bool namesStaticMember(const DeclRefExpr *dre) {
+    const Stmt *cur = dre;
+    for (const Stmt *p = parentOf(cur); p; cur = p, p = parentOf(p)) {
+      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(p); ic && ic->getCastKind() == CK_NoOp)
+        continue;
+      if (llvm::isa<ParenExpr>(p))
+        continue;
+      const auto *me = llvm::dyn_cast<MemberExpr>(p);
+      if (!me || me->getBase()->IgnoreParenImpCasts() != dre)
+        return false;
+      const ValueDecl *m = me->getMemberDecl();
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(m);
+      return (md && md->isStatic()) || llvm::isa<VarDecl>(m);
+    }
+    return false;
   }
 
   bool VisitCompoundStmt(CompoundStmt *cs) {
@@ -908,13 +981,15 @@ private:
   // How the place expression is used by its parent.
   Access classify(const Expr *top) {
     if (const VarDecl *init = initializedVar(top))
-      return isMutableTarget(init->getType()) && isAliasingType(init->getType()) ? Access::borrow_mut : Access::read;
+      return isMutableTarget(init->getType()) && isAliasingType(init->getType()) && !isInteriorMutable(top->getType())
+                 ? Access::borrow_mut
+                 : Access::read;
     const Stmt *parent = parentOf(top);
     if (!parent)
       return Access::read;
     if (const auto *me = llvm::dyn_cast<MemberExpr>(parent))
       if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl()); md && strip(me->getBase()) == strip(top))
-        return md->isConst() ? Access::read : Access::mutate;
+        return md->isConst() || md->isStatic() || sharedCall(md, top) ? Access::read : Access::mutate;
     if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
       return bo->isAssignmentOp() && strip(bo->getLHS()) == strip(top) ? Access::mutate : Access::read;
     if (const auto *uo = llvm::dyn_cast<UnaryOperator>(parent)) {
@@ -927,7 +1002,7 @@ private:
     if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(parent)) {
       if (strip(mc->getImplicitObjectArgument()) == strip(top))
         if (const auto *md = mc->getMethodDecl())
-          return md->isConst() ? Access::read : Access::mutate;
+          return md->isConst() || md->isStatic() || sharedCall(md, top) ? Access::read : Access::mutate;
       return argAccess(mc->getDirectCallee(), mc, top);
     }
     if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent)) {
@@ -957,9 +1032,17 @@ private:
       if (pt->isRValueReferenceType())
         return Access::mutate; // moved from
       if (pt->isLValueReferenceType() && !pt.getNonReferenceType().isConstQualified())
-        return Access::borrow_mut;
+        return isInteriorMutable(top->getType()) ? Access::read : Access::borrow_mut;
     }
     return Access::read;
+  }
+
+  // A non-const method of a RELOCO_INTERIOR_MUTABLE object other than assignment: Rust's `&self` method.
+  static bool sharedCall(const CXXMethodDecl *md, const Expr *obj) {
+    if (llvm::isa<CXXConstructorDecl>(md) || llvm::isa<CXXDestructorDecl>(md) || md->isCopyAssignmentOperator() ||
+        md->isMoveAssignmentOperator() || md->getOverloadedOperator() == OO_Equal)
+      return false;
+    return isInteriorMutable(obj->getType());
   }
 
   // `x = ...;` as a statement of the block that declares `x`: from there on `x` holds a new value, so the borrows of
@@ -1272,9 +1355,14 @@ const Expr *borrowedTemporary(const Expr *e) {
             return t;
       return nullptr;
     }
-    if (ctor->getNumArgs() > 0)
-      return borrowedTemporary(ctor->getArg(0));
-    return nullptr;
+    if (ctor->getNumArgs() == 0)
+      return nullptr;
+    // A view converted from a temporary view (`span<const T> w = out.first(n);`) copies it: it borrows what that view
+    // borrows, not the temporary view object.
+    if (const Expr *arg = strip(ctor->getArg(0));
+        arg && arg->isPRValue() && arg->getType()->isRecordType() && isAliasingType(arg->getType()))
+      return borrowedTemporary(arg);
+    return borrowedTemporary(ctor->getArg(0));
   }
   const auto *call = llvm::dyn_cast<CallExpr>(e);
   if (!call || !isAliasingType(calleeReturn(call)))
@@ -1295,6 +1383,17 @@ const Expr *borrowedTemporary(const Expr *e) {
     // `*view` / `view->` reach what a temporary view points at, not the view itself.
     receiverIsPointee = (oc->getOperator() == OO_Star || oc->getOperator() == OO_Arrow) && receiver &&
                         isAliasingType(receiver->getType());
+  }
+  // A call on a temporary view (`span<int>(v).first(1)`, `std::ref(x).get()`) reaches what the view borrows, not the
+  // view object: follow the view's own construction instead.
+  if (receiver && !receiverIsPointee) {
+    const CXXRecordDecl *rrd = receiver->getType()->getAsCXXRecordDecl();
+    if (rrd && (rrd->hasAttr<PointerAttr>() || isStdReferenceWrapper(rrd))) {
+      if (const Expr *view = strip(receiver); view && view->isPRValue())
+        if (const Expr *t = borrowedTemporary(view))
+          return t;
+      receiverIsPointee = true;
+    }
   }
   if (receiver && !receiverIsPointee && receiverBorrowed(fd)) {
     const LifetimeSet ret = declReturnLifetimes(fd);
@@ -2168,6 +2267,220 @@ void EscapingLocalCheck::check(const MatchFinder::MatchResult &result) {
                                    "parameter), or allocate it with an allocator the caller owns; if the pointee "
                                    "really outlives the call, mark the function RELOCO_BORROW_EXEMPT with a comment");
   }
+}
+
+namespace {
+
+// --- reloco-lending-iterator -------------------------------------------------------------------------------------
+
+bool isIteratorStep(const CXXMethodDecl *md) {
+  if (!md->getIdentifier() || md->isStatic())
+    return false;
+  const llvm::StringRef n = md->getName();
+  if (n != "next" && n != "next_impl" && n != "next_back" && n != "next_back_impl")
+    return false;
+  // An Iterator hands out optional<Item>; a cursor returning `T &` is an accessor, held to the accessor rules.
+  const auto *spec =
+      llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(md->getReturnType().getCanonicalType()->getAsCXXRecordDecl());
+  return spec && spec->getName() == "optional" && isAliasingType(md->getReturnType());
+}
+
+// The place `e` borrows, following a local the value went through (`item_type ref(*it_); return ref;`) and the copy of
+// a view into a wrapper (`optional<reference_wrapper<T>>(ref)`), which borrows what the view borrows.
+Place lentPlace(const Expr *e, unsigned depth = 0) {
+  e = strip(e);
+  if (!e || depth > 4)
+    return {};
+  if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    if (!isAliasingType(ce->getType()) || ce->getNumArgs() == 0)
+      return {};
+    const Expr *arg = strip(ce->getArg(0));
+    if (arg && isAliasingType(arg->getType()) && !arg->getType()->isPointerType() &&
+        (ce->getConstructor()->isCopyOrMoveConstructor() || arg->isGLValue() ||
+         !borrowingTemplateArg(ce->getType().getCanonicalType()->getAsCXXRecordDecl(), 0).isNull()))
+      return lentPlace(arg, depth + 1);
+  }
+  // A lambda's result borrows the lambda only through what it captures by copy (a captured string it returns a view
+  // of); by-reference and pointer/view captures refer elsewhere, and its arguments are followed as for any call.
+  if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e); oc && oc->getOperator() == OO_Call) {
+    const CXXRecordDecl *closure = oc->getArg(0)->getType()->getAsCXXRecordDecl();
+    if (closure && closure->isLambda()) {
+      bool ownsCaptures = false;
+      for (const LambdaCapture &c : closure->captures())
+        ownsCaptures = ownsCaptures || (c.getCaptureKind() == LCK_ByCopy && c.capturesVariable() &&
+                                        !isAliasingType(c.getCapturedVar()->getType()));
+      if (!ownsCaptures) {
+        const auto *op = llvm::dyn_cast_or_null<FunctionDecl>(oc->getCalleeDecl());
+        for (unsigned i = 1; op && i < oc->getNumArgs() && i - 1 < op->getNumParams(); ++i)
+          if (isAliasingType(op->getParamDecl(i - 1)->getType()))
+            if (Place p = placeOf(oc->getArg(i)))
+              return p;
+        return {};
+      }
+    }
+  }
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
+    if (const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
+        v && !llvm::isa<ParmVarDecl>(v) && v->hasLocalStorage() && v->getInit() &&
+        (v->getType()->isReferenceType() || isAliasingType(v->getType())))
+      return lentPlace(v->getInit(), depth + 1);
+  return placeOf(e);
+}
+
+class LendingAnalysis {
+public:
+  explicit LendingAnalysis(const CXXRecordDecl *rd) : rd_(rd) {}
+
+  // Whether `p` (rooted at method `md`'s `this`) is storage the iterator owns, and so changes under the item.
+  bool owned(const Place &p, const CXXMethodDecl *md, unsigned depth = 0) {
+    if (!p || p.var != md || depth > 3)
+      return false;
+    for (const FieldDecl *f : p.path)
+      if (f->getType()->isReferenceType())
+        return false; // a reference member refers to an object somewhere else
+    if (!p.pointee) {
+      owner_ = p.path.empty() ? nullptr : p.path.front();
+      return true;
+    }
+    // The object a member pointer/iterator designates: owned when the member is set to point into owned storage.
+    if (p.path.empty() || !pointsIntoSelf(p.path.back(), depth + 1))
+      return false;
+    via_ = p.path.back();
+    return true;
+  }
+
+  void resetWitness() {
+    owner_ = nullptr;
+    via_ = nullptr;
+  }
+
+  // The owned member the item borrows (null: the iterator itself), and the member pointer it is reached through.
+  const FieldDecl *owner() const { return owner_; }
+  const FieldDecl *via() const { return via_; }
+
+private:
+  struct Store {
+    const FieldDecl *field;
+    const Expr *value;
+    const CXXMethodDecl *in;
+  };
+
+  bool pointsIntoSelf(const FieldDecl *f, unsigned depth) {
+    collect();
+    for (const Store &st : stores_) {
+      if (st.field != f)
+        continue;
+      const ValueDecl *saved = g_thisRoot;
+      g_thisRoot = st.in;
+      const Place src = lentPlace(st.value);
+      g_thisRoot = saved;
+      if (owned(src, st.in, depth))
+        return true;
+    }
+    return false;
+  }
+
+  void collect() {
+    if (collected_)
+      return;
+    collected_ = true;
+    struct V : RecursiveASTVisitor<V> {
+      std::vector<Store> *out;
+      const CXXMethodDecl *in;
+      bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+      void store(const Expr *lhs, const Expr *rhs) {
+        const auto *me = llvm::dyn_cast_or_null<MemberExpr>(strip(lhs));
+        if (!me || !llvm::isa<CXXThisExpr>(strip(me->getBase())))
+          return;
+        if (const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
+          out->push_back({f, rhs, in});
+      }
+      bool VisitBinaryOperator(BinaryOperator *bo) {
+        if (bo->getOpcode() == BO_Assign)
+          store(bo->getLHS(), bo->getRHS());
+        return true;
+      }
+      bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
+        if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2)
+          store(oc->getArg(0), oc->getArg(1));
+        return true;
+      }
+    };
+    for (const CXXMethodDecl *m : rd_->methods()) {
+      const FunctionDecl *def = nullptr;
+      if (!m->hasBody(def) || !def)
+        continue;
+      const auto *dm = llvm::cast<CXXMethodDecl>(def);
+      if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(dm))
+        for (const CXXCtorInitializer *init : ctor->inits())
+          if (init->getMember() && init->getInit())
+            stores_.push_back({init->getMember(), init->getInit(), dm});
+      V v;
+      v.out = &stores_;
+      v.in = dm;
+      v.TraverseStmt(def->getBody());
+    }
+  }
+
+  const CXXRecordDecl *rd_;
+  std::vector<Store> stores_;
+  bool collected_ = false;
+  const FieldDecl *owner_ = nullptr;
+  const FieldDecl *via_ = nullptr;
+};
+
+std::vector<const ReturnStmt *> returnsOf(const Stmt *body) {
+  struct V : RecursiveASTVisitor<V> {
+    std::vector<const ReturnStmt *> out;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *rs) {
+      out.push_back(rs);
+      return true;
+    }
+  } v;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  return v.out;
+}
+
+} // namespace
+
+void LendingIteratorCheck::registerMatchers(MatchFinder *finder) {
+  finder->addMatcher(cxxMethodDecl(isDefinition(), unless(isImplicit()), unless(isStaticStorageClass()),
+                                   hasAnyName("next", "next_impl", "next_back", "next_back_impl"))
+                         .bind("next"),
+                     this);
+}
+
+void LendingIteratorCheck::check(const MatchFinder::MatchResult &result) {
+  const auto *md = result.Nodes.getNodeAs<CXXMethodDecl>("next");
+  if (!md || !md->hasBody() || md->isDependentContext() || md->getParent()->isLambda() || !isIteratorStep(md) ||
+      hasExemptAnnotation(writtenDecl(md)) || inUnsafeTier(writtenDecl(md)))
+    return;
+  const SourceManager &sm = *result.SourceManager;
+  LendingAnalysis an(md->getParent());
+  const ValueDecl *saved = g_thisRoot;
+  g_thisRoot = md;
+  for (const ReturnStmt *rs : returnsOf(md->getBody())) {
+    if (!rs->getRetValue())
+      continue;
+    const Place p = lentPlace(rs->getRetValue());
+    an.resetWitness();
+    if (!an.owned(p, md))
+      continue;
+    const SourceLocation at = sm.getExpansionLoc(rs->getRetValue()->getBeginLoc());
+    if (exempt(sm, at) || !reported_.insert(at.getRawEncoding()).second)
+      continue;
+    const FieldDecl *owner = an.owner();
+    const FieldDecl *via = an.via();
+    diag(at, "%0 hands out an item that borrows %select{the iterator itself|storage the iterator owns ('%2')}1%select{|"
+             " through '%4'}3; the next call overwrites or destroys it")
+        << md << (owner ? 1 : 0) << (owner ? owner->getName() : llvm::StringRef()) << (via ? 1 : 0)
+        << (via ? via->getName() : llvm::StringRef());
+    howToFix(at, "yield the element by value (move it out of the buffer or range the iterator holds), or refer to a "
+                 "range that outlives the iterator; a cursor whose item is valid only until the next step needs "
+                 "another name than next(), like Rust's lending iterators");
+  }
+  g_thisRoot = saved;
 }
 
 } // namespace reloco::tidy

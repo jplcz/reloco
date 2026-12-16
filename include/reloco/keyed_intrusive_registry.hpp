@@ -269,7 +269,7 @@ public:
   }
 
   /** @brief Fails with `error::not_found` if @p owner has no node yet. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_find(const OwnerKey &owner) & noexcept {
+  [[nodiscard]] result<std::reference_wrapper<T>> try_find(const OwnerKey &owner) & noexcept RELOCO_LIFETIMEBOUND {
     lock_.lock();
     auto found = table_.try_find(owner);
     if (!found) {
@@ -288,8 +288,9 @@ public:
    * for the unlock/allocate/relock discipline this follows. Fails only
    * if @p alloc's allocation fails.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>>
-  get_or_create(const OwnerKey &owner, allocator_ref alloc = default_allocator(), T initial = T{}) & noexcept {
+  [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(const OwnerKey &owner,
+                                                                allocator_ref alloc = default_allocator(),
+                                                                T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
     lock_.lock();
     auto found = table_.try_find(owner);
     if (found) {

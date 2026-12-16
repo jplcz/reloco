@@ -44,6 +44,7 @@ MEMORY_CHECKS = [
     "reloco-double-owner",
     "reloco-aliased-arguments",
     "reloco-escaping-local",
+    "reloco-lending-iterator",
     "reloco-lifetime-annotations",
     "reloco-lifetime-names",
     "reloco-use-after-move",

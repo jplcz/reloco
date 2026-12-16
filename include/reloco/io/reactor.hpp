@@ -95,6 +95,7 @@
 #include "../inplace_function.hpp"
 #include "../instant.hpp"
 #include "../intrusive_rbtree.hpp"
+#include "../lifetime.hpp"
 #include "../optional.hpp"
 #include "../value_ptr.hpp"
 #include "events.hpp"
@@ -365,7 +366,7 @@ protected:
  *
  * Destroy a strand only after the objects on it (or after taking them off it).
  */
-template <typename Reactor> class io_strand final : public detail::strand_base {
+template <typename Reactor> class RELOCO_INTERIOR_MUTABLE io_strand final : public detail::strand_base {
 public:
   explicit io_strand(Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(reactor)) {}
   ~io_strand() { reactor_->destroy_strand(*this); }
@@ -840,7 +841,7 @@ private:
 // ---- reactor ----------------------------------------------------------------------------------------------------
 
 /** @brief The event loop (see the file comment). Not copyable or movable: objects refer to it. */
-template <typename Platform, typename Threading> class basic_reactor {
+template <typename Platform, typename Threading> class RELOCO_INTERIOR_MUTABLE basic_reactor {
   static_assert(std::is_same_v<Threading, single_threaded> || std::is_same_v<Threading, multi_threaded>,
                 "io: the threading policy is single_threaded or multi_threaded");
 

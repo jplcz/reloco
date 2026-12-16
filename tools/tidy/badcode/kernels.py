@@ -43,6 +43,28 @@ NODE_LIST = ("struct list_node {\n  int value;\n  struct {\n    list_node *next 
              "    list_node **prev = nullptr;\n  } link;\n  explicit list_node(int v) : value(v) {}\n};\n"
              "using node_list = reloco::c_list<list_node, &list_node::link>;\n")
 
+LINE_READER_BAD = ("struct line_reader {\n  std::string buf_;\n  int n_ = 0;\n"
+                   "  std::optional<std::string_view> next() noexcept {\n    ++n_;\n"
+                   "    buf_.assign(static_cast<std::size_t>(40 * n_), 'x');\n    return std::string_view(buf_);\n  }\n};\n"
+                   "long first_char(const std::optional<std::string_view> &o) { return o->front(); }\n")
+LINE_READER_GOOD = ("struct line_reader {\n  std::string buf_;\n  int n_ = 0;\n"
+                    "  std::optional<std::string> next() noexcept {\n    ++n_;\n"
+                    "    buf_.assign(static_cast<std::size_t>(40 * n_), 'x');\n    return buf_;\n  }\n};\n"
+                    "long first_char(const std::optional<std::string> &o) { return o->front(); }\n")
+CHUNK_WALK = ("template <typename T> struct chunk_walk {{\n  int left_ = 3;\n  std::optional<std::vector<T>> current_;\n"
+              "  typename std::vector<T>::iterator it_{{}}, end_{{}};\n"
+              "  std::optional<{item}> next() noexcept {{\n    for (;;) {{\n"
+              "      if (current_ && it_ != end_)\n        return {take};\n"
+              "      if (left_-- == 0)\n        return std::nullopt;\n"
+              "      current_.emplace();\n      current_->emplace_back(40, static_cast<char>('a' + left_));\n"
+              "      current_->emplace_back(40, static_cast<char>('A' + left_));\n"
+              "      it_ = current_->begin();\n      end_ = current_->end();\n    }}\n  }}\n}};\n")
+CHUNK_WALK_BAD = (CHUNK_WALK.format(item="std::reference_wrapper<T>", take="std::ref(*it_++)") +
+                  "long len(const std::optional<std::reference_wrapper<std::string>> &o) {\n"
+                  "  return static_cast<long>(o->get().size());\n}\n")
+CHUNK_WALK_GOOD = (CHUNK_WALK.format(item="T", take="std::move(*it_++)") +
+                   "long len(const std::optional<std::string> &o) { return static_cast<long>(o->size()); }\n")
+
 VEC = ("std::vector<int>", "1, 7")
 STR = ("std::string", "40, 'x'")
 
@@ -364,4 +386,22 @@ KERNELS = [
         headers=["reloco/span.hpp", "reloco/vector.hpp"],
         prelude_bad="struct view_box {\n  reloco::span<int> s;\n};\n",
         prelude_good="struct view_box {\n  reloco::span<int> s;\n};\n"),
+    Kernel(
+        "lending_iterator_buffer",
+        "an item next() returned is read after a later next() reallocated the iterator's buffer it views",
+        ["reloco-lending-iterator"],
+        bad=["auto first = {X}.next();", "auto second = {X}.next();", "@@sink(first_char(first) + first_char(second));"],
+        good=["auto first = {X}.next();", "auto second = {X}.next();", "sink(first_char(first) + first_char(second));"],
+        subject=("line_reader", None), headers=["optional", "string", "string_view"],
+        prelude_bad=LINE_READER_BAD, prelude_good=LINE_READER_GOOD),
+    Kernel(
+        "lending_iterator_inner_range",
+        "an item referring into the inner range an adaptor holds is read after the adaptor replaced that range",
+        ["reloco-lending-iterator"],
+        bad=["auto first = {X}.next();", "auto second = {X}.next();", "auto third = {X}.next();",
+             "@@sink(len(first) + len(second) + len(third));"],
+        good=["auto first = {X}.next();", "auto second = {X}.next();", "auto third = {X}.next();",
+              "sink(len(first) + len(second) + len(third));"],
+        subject=("chunk_walk<std::string>", None), headers=["functional", "optional", "string", "vector"],
+        prelude_bad=CHUNK_WALK_BAD, prelude_good=CHUNK_WALK_GOOD),
 ]

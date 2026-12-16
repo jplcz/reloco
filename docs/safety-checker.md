@@ -174,6 +174,7 @@ Each check has one line here; a linked name has a section below with examples an
 | [`reloco-borrow-check`](#reloco-borrow-check) | A place may not be changed while something borrows it, and a mutable borrow excludes every other use (Rust's aliasing XOR mutability, inside one function). |
 | [`reloco-aliased-arguments`](#reloco-aliased-arguments) | One call may not receive overlapping places when one of them is bound mutably: `f(x, x)`, `x.m(x.field)`. |
 | [`reloco-escaping-local`](#reloco-escaping-local) | A pointer, view or by-reference lambda into a local may not be stored through a parameter or returned. |
+| [`reloco-lending-iterator`](#reloco-lending-iterator) | An item `next()` hands out may not borrow storage the iterator owns, because the next call overwrites or destroys it (Rust's `Iterator`). |
 | [`reloco-lifetime-annotations`](#reloco-lifetime-annotations) | Accessors and constructors that hand out or store a borrow say so with `RELOCO_LIFETIMEBOUND` or `RELOCO_LIFETIME_CAPTURE_BY_THIS`. |
 | [`reloco-lifetime-names`](#reloco-lifetime-names) | **Opt-in.** Rust-style named lifetimes (`RELOCO_LT`) say exactly which arguments a result borrows. |
 | [`reloco-ref-qualified-member`](#reloco-ref-qualified-member) | Members returning an alias of the object are `&`-qualified, so they cannot be called on a temporary. |
@@ -386,7 +387,8 @@ always borrow.
   template over a reference, `reference_wrapper` or view (`result<reference_wrapper<T>>`, `optional<T &>`,
   `vector<string_view>`). A raw pointer argument (`vector<node *>`) is a link, not a borrow. So
   `auto got = map.try_get(k); T &r = got->get(); map.try_insert(...); use(r);` is reported. A wrapper built from an
-  existing view copies it, and borrows what that view borrows; anything else its constructor takes is not what it holds.
+  existing view copies it, and borrows what that view borrows; of the other constructor arguments it borrows only those
+  passed to a `RELOCO_LIFETIMEBOUND` parameter (an I/O operation's reactor), not an allocator or a policy.
   A method returning a wrapper follows the link convention below: it borrows the object only when it is
   `RELOCO_LIFETIMEBOUND` (or from the standard library), so intrusive lookups hand out linked nodes.
 
@@ -458,6 +460,21 @@ since a lambda does not run on destruction.
 Templates are analysed per instantiation, where types are concrete; a template used with several types reports once.
 `RELOCO_BORROW_EXEMPT` on the template covers its instantiations. The same holds for `reloco-escaping-local`,
 `reloco-aliased-arguments` and `reloco-use-after-move`.
+
+#### Interior mutability
+
+A class marked `RELOCO_INTERIOR_MUTABLE` changes through any reference to it, like a Rust type whose methods take
+`&self` (a reactor, an event loop). Calling its non-const methods, or passing it by non-const reference, is a use and
+not a change, and a borrow of it is always shared. So I/O operations can hold the reactor while it runs:
+
+```cpp
+io::read_some_operation<reactor> rd(r);   // rd borrows r
+io::async_read_some(rd, fd, buf, on_read);
+r.poll();                                 // fine: the reactor changes through any reference by design
+```
+
+Assigning to it, moving from it and destroying it are still changes. reloco's `io::basic_reactor` and `io::io_strand`
+carry it.
 
 #### Exits, exemptions and limits
 
@@ -534,6 +551,40 @@ caller memory. Stores into globals, members of `this` and return values are left
 function in `RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY` / `RELOCO_END_ALLOW_USE_AFTER_DESTROY`
 (see `lifetime.hpp`) to silence its `-Wlifetime-safety-invalidation` false positive.
 
+
+### `reloco-lending-iterator`
+
+Rust's `Iterator::next(&mut self) -> Option<Item>` cannot return an item that borrows the iterator, because the
+item outlives the call and the next call may change what it borrows. The check holds `next()`, `next_impl()`,
+`next_back()` and `next_back_impl()` returning an `optional` of a borrow to the same rule:
+
+```cpp
+struct line_reader {
+  std::string buf_;
+  optional<string_view> next() noexcept {
+    buf_ = read_line();
+    return string_view(buf_);  // flagged: the next call reallocates buf_
+  }
+};
+
+template <typename Outer> struct owning_flatten {
+  optional<typename Outer::value_type> current_;  // the inner range, held by value
+  typename Outer::value_type::iterator it_;       // set to current_->begin()
+  optional<std::reference_wrapper<T>> next_impl() noexcept {
+    ...
+    return std::ref(*it_++);  // flagged: 'current_' through 'it_'; the next refill destroys it
+  }
+};
+```
+
+Owned storage is a member held by value, or what a member pointer or iterator points to when the class sets it to
+point into one (`it_ = current_->begin();`, `cur_(slots_)`). Items that refer to what the iterator only refers to are
+fine: a container it holds by pointer, a range behind a `reference_wrapper`, or a view a function returns.
+A lambda's result borrows the lambda only through what it captures by copy.
+
+Templates are checked as instantiated, so an adaptor is checked for the item types it is used with. To fix a report,
+hand out the element by value (move it out of the buffer or range the iterator holds), or refer to storage that
+outlives the iterator. An iterator whose items are only valid until the next step should not be named `next()`.
 ### `reloco-lifetime-annotations`
 
 Tells Clang, and `reloco-borrow-check`, what a function's result or a stored member borrows.
@@ -550,6 +601,9 @@ const item &pick(const item &a RELOCO_LIFETIMEBOUND, const item &b) noexcept;  /
 ```
 
 - **Accessors** that return an alias of the object need `RELOCO_LIFETIMEBOUND`. A fix-it is offered for this shape.
+  A wrapper of a borrow counts as an alias: `result<std::reference_wrapper<T>>`, `optional<T &>`, or a class template
+  over a view. A lookup that hands out a node the object only links to (an intrusive container) says so with `NOLINT`
+  and that reason, or lives in a `RELOCO_POINTER` class.
 - **Handle constructors** need `RELOCO_LIFETIMEBOUND` or `RELOCO_LIFETIME_CAPTURE_BY_THIS` on every pointer or
   reference parameter that reaches a pointer, reference or view member, by initialiser or by assignment in the body.
   A delegating constructor borrows only through the target's annotated parameters.
@@ -1254,7 +1308,7 @@ The macros expand to `_Pragma("region ...")`, which GCC, Clang and MSVC accept s
 
 ## Macro reference (`reloco/lifetime.hpp`)
 
-`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
+`RELOCO_POINTER`, `RELOCO_OWNER`, `RELOCO_INTERIOR_MUTABLE`, `RELOCO_LIFETIMEBOUND`, `RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`, `RELOCO_COPIES`, `RELOCO_COPYABLE`, `RELOCO_OUT`,
 `RELOCO_BORROW_EXEMPT`, `RELOCO_CHECKED`, `RELOCO_SAFE_MATH`,
 `RELOCO_MUST_CONSUME`, `RELOCO_CONSUMES`, `RELOCO_UNGUARDED`, `RELOCO_SEND`, `RELOCO_NOT_SEND`, `RELOCO_SYNC`,
 `RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_SYNC`, `RELOCO_NS(tag)`, `RELOCO_NS_TRANSLATOR`, `RELOCO_EARLY_STATIC`, `RELOCO_UNSAFE_BUFFER_USAGE`, `RELOCO_BEGIN/END_SAFE_CODE`,

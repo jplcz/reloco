@@ -425,7 +425,7 @@ public:
    * element.
    */
   template <typename P = Policy, std::enable_if_t<!P::doubly_linked, int> = 0>
-  [[nodiscard]] result<iterator> try_erase_after(const_iterator pos) & noexcept {
+  [[nodiscard]] result<iterator> try_erase_after(const_iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
       return reloco::unexpected(error::invalid_argument);
     }

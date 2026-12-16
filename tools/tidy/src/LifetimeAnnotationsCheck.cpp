@@ -224,6 +224,59 @@ bool storesIntoAliasingMember(const CXXConstructorDecl *ctor, const ParmVarDecl 
   return v.found;
 }
 
+// A wrapper of a borrow, as Rust's Option<&T>: std::reference_wrapper, or a class template over a reference,
+// reference_wrapper or view (`result<reference_wrapper<T>>`, `optional<T &>`). A raw pointer argument is a link.
+bool isStdName(const NamedDecl *d, llvm::StringRef name) {
+  return d && d->getIdentifier() && d->getName() == name && d->isInStdNamespace();
+}
+
+bool wrapsBorrow(QualType t, unsigned depth = 0) {
+  if (t.isNull() || depth > 3)
+    return false;
+  // As written, which also covers a template's own declarations (`result<std::reference_wrapper<T>>`).
+  if (const auto *tst = t->getAs<TemplateSpecializationType>()) {
+    const TemplateDecl *td = tst->getTemplateName().getAsTemplateDecl();
+    if (isStdName(td, "reference_wrapper"))
+      return true;
+    // std::enable_if_t<C, T &> and friends spell a type out, they do not wrap one.
+    if (td && llvm::isa<TypeAliasTemplateDecl>(td) && td->isInStdNamespace())
+      return false;
+    if (td && td->getTemplatedDecl() && td->getTemplatedDecl()->hasAttr<PointerAttr>())
+      return false; // a view: the plain alias rule covers it
+    for (const TemplateArgument &a : tst->template_arguments()) {
+      if (a.getKind() != TemplateArgument::Type || a.getAsType()->isPointerType())
+        continue;
+      const QualType at = a.getAsType();
+      if (at->isReferenceType() || wrapsBorrow(at, depth + 1))
+        return true;
+      if (const auto *inner = at->getAs<TemplateSpecializationType>())
+        if (const TemplateDecl *itd = inner->getTemplateName().getAsTemplateDecl();
+            itd && itd->getTemplatedDecl() && itd->getTemplatedDecl()->hasAttr<PointerAttr>())
+          return true;
+    }
+    if (t->isDependentType())
+      return false;
+  }
+  if (t->isDependentType())
+    return false;
+  const CXXRecordDecl *rd = t.getCanonicalType()->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition() || rd->isLambda() || rd->hasAttr<PointerAttr>())
+    return false;
+  if (isStdName(rd, "reference_wrapper"))
+    return true;
+  const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  if (!spec)
+    return false;
+  for (const TemplateArgument &a : spec->getTemplateArgs().asArray()) {
+    if (a.getKind() != TemplateArgument::Type || a.getAsType()->isPointerType())
+      continue;
+    const QualType at = a.getAsType();
+    if (at->isReferenceType() || aliasesStorage(at) || wrapsBorrow(at, depth + 1))
+      return true;
+  }
+  return false;
+}
+
 // A reference, pointer or gsl::Pointer type, dependent ones included (`T &` in a template).
 bool aliasingShape(QualType t) {
   if (t.isNull())
@@ -441,7 +494,7 @@ void LifetimeAnnotationsCheck::check(const MatchFinder::MatchResult &result) {
     if (recordIsPointer(rd) || md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || inUnsafeTier(md))
       return;
     const QualType ret = md->getReturnType();
-    if (!isAliasing(ret) || isStaticStrType(ret, *result.Context) || refersToOwnClass(ret, rd) ||
+    if (!(isAliasing(ret) || wrapsBorrow(ret)) || isStaticStrType(ret, *result.Context) || refersToOwnClass(ret, rd) ||
         thisIsLifetimeBound(md, *result.Context) || returnsOnlyParameters(md))
       return;
     // Scoped: LLVM 19 allows only one live DiagnosticBuilder, so the note is emitted after it is destroyed.

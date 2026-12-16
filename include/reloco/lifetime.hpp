@@ -197,6 +197,21 @@
 #endif
 
 /**
+ * @def RELOCO_INTERIOR_MUTABLE
+ * @brief Marks a class whose state may change through any reference to it, like a Rust type whose methods take
+ * `&self` and mutate through interior mutability (a reactor, an event loop, a runtime-checked cell). reloco-tidy's
+ * `reloco-borrow-check` then treats calling its non-const methods, or passing it by non-const reference, as a use
+ * rather than a change, so objects that borrow it (operations holding the reactor) may coexist with calls such as
+ * `poll()`. Assigning to it, moving from it and destroying it still count as changes. Place it after the class key:
+ * `class RELOCO_INTERIOR_MUTABLE basic_reactor { ... };`. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_INTERIOR_MUTABLE [[clang::annotate("reloco_interior_mutable")]]
+#else
+#define RELOCO_INTERIOR_MUTABLE
+#endif
+
+/**
  * @def RELOCO_COPYABLE
  * @brief Marks a class/struct as implicitly copyable, like Rust's `Copy` trait. reloco-tidy's
  * `reloco-implicit-copy` warns whenever a class without this marker is copied implicitly

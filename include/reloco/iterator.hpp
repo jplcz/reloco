@@ -323,7 +323,14 @@ public:
   /** @brief Rust `Iterator::flatten()`: flattens an iterator whose items
    * are themselves iterable (anything with `begin()`/`end()`, including a
    * plain container or another adaptor chain) into one flat stream.
-   * `value_type` must have `begin()`/`end()`. */
+   * `value_type` must have `begin()`/`end()`. When the items refer to ranges
+   * that live elsewhere (`iter(vv).flatten()`), the flat items are references
+   * to their elements. When the items are ranges held by value (the
+   * containers a `flat_map` function returns), the adaptor destroys each one
+   * as it moves on, so the flat items are the elements themselves (Rust's
+   * `IntoIter`): moved out, or copied from a trivially copyable range such as
+   * an array of scalars. A view held by value (`span<std::string>`) still
+   * yields references, as its elements live elsewhere. */
   [[nodiscard]] flatten_iterator<Derived> flatten() noexcept;
 
   /** @brief Rust `Iterator::flat_map()`: `.map(f).flatten()` fused into
@@ -1079,17 +1086,36 @@ namespace detail {
 template <typename Upstream>
 using flatten_inner_t = std::remove_reference_t<decltype(unwrap_item(std::declval<typename Upstream::item_type &>()))>;
 
+// Whether `flatten_iterator<Upstream>` holds each inner range by value (the outer items are values, such as the
+// containers a `flat_map` function returns) rather than referring to one that lives elsewhere.
+template <typename Upstream>
+inline constexpr bool flatten_owns_inner_v = !is_reference_wrapper_v<typename Upstream::item_type>;
+
+template <typename Upstream>
+using flatten_element_t = std::remove_reference_t<decltype(*std::declval<flatten_inner_t<Upstream> &>().begin())>;
+
+// Whether the elements live outside the adaptor: the inner range is referred to, or is held by value but is a view (a
+// trivially copyable range of elements that are not trivially copyable, such as `span<std::string>`, cannot own them).
+template <typename Upstream>
+inline constexpr bool flatten_yields_references_v =
+    !flatten_owns_inner_v<Upstream> || (std::is_trivially_copyable_v<flatten_inner_t<Upstream>> &&
+                                        !std::is_trivially_copyable_v<std::remove_cv_t<flatten_element_t<Upstream>>>);
+
+// An inner range the adaptor owns is destroyed when it moves on to the next one, so its elements are handed out by
+// value (Rust's `IntoIter`); elements that live elsewhere are handed out by reference.
+template <typename Upstream>
+using flatten_item_t =
+    std::conditional_t<flatten_yields_references_v<Upstream>, std::reference_wrapper<flatten_element_t<Upstream>>,
+                       std::remove_cv_t<flatten_element_t<Upstream>>>;
+
 } // namespace detail
 
 /** @brief Rust `Iterator::flatten()`. See `iterator_adaptor::flatten()`. */
 template <typename Upstream>
-class flatten_iterator
-    : public iterator_adaptor<flatten_iterator<Upstream>,
-                              std::reference_wrapper<std::remove_reference_t<
-                                  decltype(*std::declval<detail::flatten_inner_t<Upstream> &>().begin())>>> {
+class flatten_iterator : public iterator_adaptor<flatten_iterator<Upstream>, detail::flatten_item_t<Upstream>> {
 public:
   using inner_type = detail::flatten_inner_t<Upstream>;
-  using item_type = std::reference_wrapper<std::remove_reference_t<decltype(*std::declval<inner_type &>().begin())>>;
+  using item_type = detail::flatten_item_t<Upstream>;
 
   explicit flatten_iterator(Upstream upstream) noexcept : upstream_(std::move(upstream)) {}
 
@@ -1097,9 +1123,9 @@ public:
     for (;;) {
       if (current_.has_value()) {
         if (inner_it_ != inner_end_) {
-          item_type ref(*inner_it_);
+          optional<item_type> item = take_current();
           ++inner_it_;
-          return ref;
+          return item;
         }
         current_.reset();
       }
@@ -1113,6 +1139,18 @@ public:
   }
 
 private:
+  // The element under `inner_it_`. One of an owned inner range is moved out (that range is destroyed when the adaptor
+  // moves on); a trivially copyable owned range (an array of scalars) is copied from.
+  optional<item_type> take_current() noexcept {
+    if constexpr (detail::flatten_yields_references_v<Upstream> || std::is_trivially_copyable_v<inner_type>) {
+      return item_type(*inner_it_);
+    } else {
+      static_assert(std::is_nothrow_move_constructible_v<item_type>,
+                    "flatten: elements of a range held by value are moved out and must be nothrow-movable");
+      return item_type(std::move(*inner_it_));
+    }
+  }
+
   Upstream upstream_;
   optional<typename Upstream::item_type> current_{};
   decltype(std::declval<inner_type &>().begin()) inner_it_{};

@@ -118,3 +118,19 @@ struct chooser {
   int own = 0;
   int &pick_param(int &x) noexcept { return x; }  // expect: reloco-lifetime-annotations
 };
+
+// A wrapper of a borrow is an alias too, written in a template or not.
+#include <functional>
+#include <optional>
+#include <type_traits>
+struct wrapped_lookup {
+  int v = 0;
+  std::optional<std::reference_wrapper<int>> find() & noexcept { return std::ref(v); }  // expect: reloco-lifetime-annotations
+  std::optional<std::reference_wrapper<int>> find_ok() & noexcept RELOCO_LIFETIMEBOUND { return std::ref(v); }
+  std::optional<int> copy() const noexcept { return v; }
+};
+template <typename T> struct wrapped_table {
+  T v{};
+  std::optional<std::reference_wrapper<T>> find() & noexcept { return std::ref(v); }  // expect: reloco-lifetime-annotations
+  template <typename U = T> std::enable_if_t<std::is_same_v<U, T>, wrapped_table &> self() & noexcept { return *this; }
+};

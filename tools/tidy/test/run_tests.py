@@ -52,6 +52,7 @@ CHECKS = [
     "reloco-borrow-check",
     "reloco-aliased-arguments",
     "reloco-escaping-local",
+    "reloco-lending-iterator",
     "reloco-lifetime-names",
     "reloco-atomic-context",
     "reloco-lock-alias",

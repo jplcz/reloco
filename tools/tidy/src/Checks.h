@@ -125,6 +125,19 @@ public:
   bool honorsUnsafeBufferUsage() const override { return true; }
 };
 
+// Rust's Iterator rule: an item next() hands out may not borrow storage the iterator owns (a buffer, a held inner
+// range), directly or through a member iterator/pointer set to point into it: the next call overwrites or destroys it.
+class LendingIteratorCheck : public RelocoCheck {
+public:
+  using RelocoCheck::RelocoCheck;
+  void registerMatchers(MatchFinder *finder) override;
+  void check(const MatchFinder::MatchResult &result) override;
+  bool isLanguageVersionSupported(const LangOptions &lo) const override { return lo.CPlusPlus; }
+
+private:
+  std::set<unsigned> reported_;
+};
+
 // Member initialisation/destruction order and self-referential objects: a member may not use a member declared
 // after it (not yet constructed, destroyed first), and a pointer/view into a sibling member makes the class
 // unsafe to copy or move.

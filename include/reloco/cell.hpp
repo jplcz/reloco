@@ -194,8 +194,8 @@ public:
 
   private:
     friend class ref_cell;
-    explicit mut_guard(ref_cell *cell) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(cell) {}
-    ref_cell *cell_;
+    explicit mut_guard(const ref_cell *cell) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(cell) {}
+    const ref_cell *cell_;
   };
 
   constexpr ref_cell() noexcept(std::is_nothrow_default_constructible_v<T>) : value_(), borrow_state_(0) {}
@@ -216,9 +216,10 @@ public:
   /**
    * @brief Attempts to acquire an exclusive borrow. Fails with
    * `error::busy` if the value is currently borrowed at all (shared or
-   * exclusive).
+   * exclusive). `const`, like Rust's `RefCell::try_borrow_mut(&self)`: the cell refuses an overlapping borrow at run
+   * time, so asking for one is not a change to the cell.
    */
-  [[nodiscard]] result<mut_guard> try_borrow_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<mut_guard> try_borrow_mut() const & noexcept RELOCO_LIFETIMEBOUND {
     if (borrow_state_ != 0)
       return reloco::unexpected(error::busy);
     borrow_state_ = -1;
@@ -241,7 +242,7 @@ public:
    * of returning `error::busy` on conflict; matches Rust's panicking
    * `RefCell::borrow_mut()`.
    */
-  [[nodiscard]] mut_guard borrow_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] mut_guard borrow_mut() const & noexcept RELOCO_LIFETIMEBOUND {
     auto borrowed = try_borrow_mut();
     RELOCO_ASSERT(borrowed.has_value(), "ref_cell: already borrowed");
     return std::move(borrowed).value();

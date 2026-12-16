@@ -54,6 +54,7 @@ public:
     f.registerCheck<BorrowCheck>("reloco-borrow-check");
     f.registerCheck<AliasedArgumentsCheck>("reloco-aliased-arguments");
     f.registerCheck<EscapingLocalCheck>("reloco-escaping-local");
+    f.registerCheck<LendingIteratorCheck>("reloco-lending-iterator");
     f.registerCheck<LifetimeNamesCheck>("reloco-lifetime-names");
     f.registerCheck<MemberOrderCheck>("reloco-member-order");
     f.registerCheck<LeakCheck>("reloco-leak");
