@@ -53,7 +53,7 @@ public:
   [[nodiscard]] constexpr T &operator()(proven_index<Brand> i) const noexcept {
     RELOCO_KERNEL_CHECK(i.value() < storage_.size(), "bound_span: proven index outside the view");
 
-    return storage_.unchecked_at(i.value());
+    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(i.value()); }
   }
 
   /** @brief Loads the `W` elements of a block as one lane (`lane_traits<T, W>::type`). */
@@ -84,7 +84,7 @@ private:
     RELOCO_KERNEL_CHECK(first <= storage_.size() && count <= storage_.size() - first,
                         "bound_span: proven range outside the view");
 
-    return storage_.unchecked_subspan(first, count);
+    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_subspan(first, count); }
   }
 
   span<T> storage_;
@@ -113,7 +113,7 @@ public:
   [[nodiscard]] constexpr T &operator()(const block<B, Brand> &blk) const noexcept {
     RELOCO_KERNEL_CHECK(blk.base() / B < storage_.size(), "block_span: block outside the table");
 
-    return storage_.unchecked_at(blk.base() / B);
+    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(blk.base() / B); }
   }
 
 private:

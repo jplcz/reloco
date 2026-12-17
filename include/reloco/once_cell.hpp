@@ -45,8 +45,10 @@ public:
   once_cell &operator=(once_cell &&) = delete;
 
   ~once_cell() noexcept {
-    if (state_ == ready)
-      ptr()->~T();
+    RELOCO_UNSAFE("state_ says storage_ holds a live T, destroyed once here") {
+      if (state_ == ready)
+        ptr()->~T();
+    }
   }
 
   /** @brief The value, or `nullptr` if the cell is still empty. */
@@ -97,7 +99,7 @@ public:
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_cell::get_or_init: unreachable -- wrapped closure never fails");
-    return **init_result;
+    RELOCO_UNSAFE("init_result holds a value, checked above") { return **init_result; }
   }
 
   /** @brief Moves the value out and leaves the cell empty;
@@ -105,22 +107,28 @@ public:
   [[nodiscard]] result<T> take() noexcept {
     if (state_ != ready)
       return reloco::unexpected(error::not_initialized);
-    result<T> taken(std::move(*ptr()));
-    ptr()->~T();
-    state_ = empty;
-    return taken;
+    RELOCO_UNSAFE("state_ says storage_ holds a live T, checked above: moved out and destroyed once") {
+      result<T> taken(std::move(*ptr()));
+      ptr()->~T();
+      state_ = empty;
+      return taken;
+    }
   }
 
 private:
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
-    return std::addressof(storage_.value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the cell is ready") {
+      return std::addressof(storage_.value_);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
-    return std::addressof(storage_.value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the cell is ready") {
+      return std::addressof(storage_.value_);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *ptr() const && = delete;
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
   // NOLINTNEXTLINE(reloco-banned-low-level)
   union storage_type {

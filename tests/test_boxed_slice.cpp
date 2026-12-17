@@ -144,27 +144,27 @@ TEST(BoxedSliceTest, FrontAndBack) {
 }
 
 TEST(BoxedSliceTest, MoveConstructionTransfersOwnership) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    auto res = boxed_slice<int>::try_create(2, 5);
-    boxed_slice<int> bs = std::move(res.value());
-    boxed_slice<int> bs2 = std::move(bs);
-    EXPECT_TRUE(bs.empty());
-    EXPECT_EQ(bs2.size(), 2u);
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  auto res = boxed_slice<int>::try_create(2, 5);
+  boxed_slice<int> bs = std::move(res.value());
+  boxed_slice<int> bs2 = std::move(bs);
+  EXPECT_TRUE(bs.empty());
+  EXPECT_EQ(bs2.size(), 2u);
 }
 
 TEST(BoxedSliceTest, MoveAssignmentReleasesPreviousStorage) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    auto res1 = boxed_slice<int>::try_create(2, 1);
-    auto res2 = boxed_slice<int>::try_create(3, 2);
-    boxed_slice<int> bs1 = std::move(res1.value());
-    boxed_slice<int> bs2 = std::move(res2.value());
-    bs1 = std::move(bs2);
-    EXPECT_EQ(bs1.size(), 3u);
-    EXPECT_TRUE(bs2.empty());
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  auto res1 = boxed_slice<int>::try_create(2, 1);
+  auto res2 = boxed_slice<int>::try_create(3, 2);
+  boxed_slice<int> bs1 = std::move(res1.value());
+  boxed_slice<int> bs2 = std::move(res2.value());
+  bs1 = std::move(bs2);
+  EXPECT_EQ(bs1.size(), 3u);
+  EXPECT_TRUE(bs2.empty());
 }
 
 TEST(BoxedSliceTest, IsTriviallyRelocatable) {

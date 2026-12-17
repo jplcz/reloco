@@ -32,14 +32,16 @@ inline void default_assert_handler(const char *expr, const char *file, int line,
   (void)msg;
 #else
 
-  std::fprintf(stderr, "[RELOCO ASSERT] Failure: %s\nAt: %s:%d\nMessage: %s\n", expr, file, line, msg);
+  RELOCO_UNSAFE("@@REASON@@") {
+    std::fprintf(stderr, "[RELOCO ASSERT] Failure: %s\nAt: %s:%d\nMessage: %s\n", expr, file, line, msg);
+  }
 
 #endif
 }
 
 inline assert_handler_t &get_handler_ptr() {
   static assert_handler_t handler = default_assert_handler;
-  return handler;
+  RELOCO_UNSAFE("@@REASON@@") { return handler; }
 }
 
 } // namespace detail
@@ -73,16 +75,15 @@ inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handl
   ::reloco::detail::get_handler_ptr()(#cond, (file), (line), (msg_expr))
 #endif
 
+// RELOCO_ASSERT always checks, as Rust's assert!: unsafe code cites it as the reason it is sound. Defining
+// RELOCO_DISABLE_ASSERT only drops the message and the handler: a failed check traps. (It never turns into an
+// optimizer promise: a false one would be undefined behaviour.) RELOCO_DEBUG_ASSERT is the one that compiles out.
 #if defined(RELOCO_DISABLE_ASSERT)
-#if RELOCO_HAS_UNREACHABLE
 #define RELOCO_ASSERT(cond, ...)                                                                                       \
   do {                                                                                                                 \
     if (!(cond))                                                                                                       \
-      RELOCO_UNREACHABLE();                                                                                            \
+      RELOCO_UNLIKELY { RELOCO_TRAP(); }                                                                               \
   } while (0)
-#else
-#define RELOCO_ASSERT(cond, ...) (void)0
-#endif
 #else
 #define RELOCO_ASSERT(cond, ...)                                                                                       \
   do {                                                                                                                 \
@@ -100,16 +101,12 @@ inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handl
 // `""`-concatenation -- use this instead of `RELOCO_ASSERT(cond, msg)`
 // whenever the message isn't known until runtime.
 #if defined(RELOCO_DISABLE_ASSERT)
-#if RELOCO_HAS_UNREACHABLE
 #define RELOCO_ASSERT_MSG(cond, msg_expr)                                                                              \
   do {                                                                                                                 \
     (void)(msg_expr);                                                                                                  \
     if (!(cond))                                                                                                       \
-      RELOCO_UNREACHABLE();                                                                                            \
+      RELOCO_UNLIKELY { RELOCO_TRAP(); }                                                                               \
   } while (0)
-#else
-#define RELOCO_ASSERT_MSG(cond, msg_expr) ((void)(msg_expr))
-#endif
 #else
 #define RELOCO_ASSERT_MSG(cond, msg_expr)                                                                              \
   do {                                                                                                                 \
@@ -133,17 +130,13 @@ inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handl
 // handler (`default_assert_handler`, `RELOCO_KERNEL_PANIC`) already
 // treats a null `file` as "no location".
 #if defined(RELOCO_DISABLE_ASSERT)
-#if RELOCO_HAS_UNREACHABLE
 #define RELOCO_ASSERT_LOC(cond, file, line, ...)                                                                       \
   do {                                                                                                                 \
     (void)(file);                                                                                                      \
     (void)(line);                                                                                                      \
     if (!(cond))                                                                                                       \
-      RELOCO_UNREACHABLE();                                                                                            \
+      RELOCO_UNLIKELY { RELOCO_TRAP(); }                                                                               \
   } while (0)
-#else
-#define RELOCO_ASSERT_LOC(cond, file, line, ...) ((void)(file), (void)(line), (void)0)
-#endif
 #else
 #define RELOCO_ASSERT_LOC(cond, file, line, ...)                                                                       \
   do {                                                                                                                 \
@@ -159,18 +152,14 @@ inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handl
 // see `RELOCO_ASSERT_LOC` above for why/when to use this instead of
 // `RELOCO_ASSERT_MSG`.
 #if defined(RELOCO_DISABLE_ASSERT)
-#if RELOCO_HAS_UNREACHABLE
 #define RELOCO_ASSERT_MSG_LOC(cond, file, line, msg_expr)                                                              \
   do {                                                                                                                 \
     (void)(file);                                                                                                      \
     (void)(line);                                                                                                      \
     (void)(msg_expr);                                                                                                  \
     if (!(cond))                                                                                                       \
-      RELOCO_UNREACHABLE();                                                                                            \
+      RELOCO_UNLIKELY { RELOCO_TRAP(); }                                                                               \
   } while (0)
-#else
-#define RELOCO_ASSERT_MSG_LOC(cond, file, line, msg_expr) ((void)(file), (void)(line), (void)(msg_expr))
-#endif
 #else
 #define RELOCO_ASSERT_MSG_LOC(cond, file, line, msg_expr)                                                              \
   do {                                                                                                                 \
@@ -182,16 +171,10 @@ inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handl
   } while (0)
 #endif
 
+// RELOCO_DEBUG_ASSERT compiles out in release builds (Rust's debug_assert!): it checks nothing there, so no unsafe
+// code may cite it as the reason it is sound. It never becomes an optimizer promise.
 #if defined(NDEBUG) && !defined(RELOCO_DEBUG)
-#if RELOCO_HAS_UNREACHABLE
-#define RELOCO_DEBUG_ASSERT(cond, ...)                                                                                 \
-  do {                                                                                                                 \
-    if (!(cond))                                                                                                       \
-      RELOCO_UNREACHABLE();                                                                                            \
-  } while (0)
-#else
 #define RELOCO_DEBUG_ASSERT(cond, ...) (void)0
-#endif
 #else
 #define RELOCO_DEBUG_ASSERT(cond, ...)                                                                                 \
   do {                                                                                                                 \

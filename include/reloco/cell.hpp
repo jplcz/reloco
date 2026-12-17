@@ -138,20 +138,24 @@ public:
     ref_guard &operator=(const ref_guard &) = delete;
 
     ~ref_guard() noexcept {
-      if (cell_ != nullptr)
-        --cell_->borrow_state_;
+      RELOCO_UNSAFE("cell_ is null (moved from) or the cell this guard borrows, which outlives it") {
+        if (cell_ != nullptr)
+          --cell_->borrow_state_;
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
+        return cell_->value_;
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
-      return &cell_->value_;
+      RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
+        return &cell_->value_;
+      }
     }
 
   private:
@@ -176,20 +180,24 @@ public:
     mut_guard &operator=(const mut_guard &) = delete;
 
     ~mut_guard() noexcept {
-      if (cell_ != nullptr)
-        cell_->borrow_state_ = 0;
+      RELOCO_UNSAFE("cell_ is null (moved from) or the cell this guard borrows, which outlives it") {
+        if (cell_ != nullptr)
+          cell_->borrow_state_ = 0;
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
+        return cell_->value_;
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
-      return &cell_->value_;
+      RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
+        return &cell_->value_;
+      }
     }
 
   private:

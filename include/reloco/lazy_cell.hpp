@@ -34,9 +34,11 @@ public:
   lazy_cell(lazy_cell &&) = delete;
   lazy_cell &operator=(lazy_cell &&) = delete;
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return *get(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("get() returns the address of the cell's initialized value, never null") { return *get(); }
+  }
 
-  RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
 
   /** @brief The value, initializing it on first use. */
   [[nodiscard]] const T *get() const & noexcept RELOCO_LIFETIMEBOUND {

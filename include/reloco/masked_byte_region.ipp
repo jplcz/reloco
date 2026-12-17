@@ -9,5 +9,5 @@
  * included directly. */
 
 RELOCO_API uint64_t os_byte_region_cookie::byte_region_cookie() noexcept {
-  return cookie.get_or_init(detail::generate_weak_region_cookie);
+  RELOCO_UNSAFE("@@REASON@@") { return cookie.get_or_init(detail::generate_weak_region_cookie); }
 }

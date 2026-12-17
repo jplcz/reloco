@@ -149,6 +149,7 @@ private:
  * relocatability.
  */
 template <typename T, typename Compare>
-struct is_trivially_relocatable<binary_heap<T, Compare>> : is_trivially_relocatable<vector<T>> {};
+struct RELOCO_UNSAFE("it is a vector and a comparator: it relocates when the vector does")
+    is_trivially_relocatable<binary_heap<T, Compare>> : is_trivially_relocatable<vector<T>> {};
 
 } // namespace reloco

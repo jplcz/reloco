@@ -35,8 +35,8 @@
  * reloco::vector<vec4f> positions;
  * ```
  *
- * `data()`/`unsafe_data()`/`begin()` on these containers are additionally
- * annotated with `RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>)` (see
+ * `data()`/`unsafe_data()` on these containers are additionally annotated
+ * with `RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, reason)` (see
  * `lifetime.hpp`), so GCC/Clang can auto-vectorize caller loops over the
  * returned pointer without an alignment-check prologue.
  */

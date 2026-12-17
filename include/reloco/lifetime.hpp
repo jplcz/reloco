@@ -35,14 +35,6 @@
 #define RELOCO_POINTER
 #endif
 
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::unsafe_buffer_usage)
-#define RELOCO_UNSAFE_BUFFER_USAGE [[clang::unsafe_buffer_usage]]
-#elif RELOCO_HAS_ATTRIBUTE(unsafe_buffer_usage)
-#define RELOCO_UNSAFE_BUFFER_USAGE __attribute__((unsafe_buffer_usage))
-#else
-#define RELOCO_UNSAFE_BUFFER_USAGE
-#endif
-
 /** Declares that another parameter or the return value captures a borrow. */
 #if RELOCO_HAS_CPP_ATTRIBUTE(clang::lifetime_capture_by)
 #define RELOCO_LIFETIME_CAPTURE_BY(...) [[clang::lifetime_capture_by(__VA_ARGS__)]]
@@ -73,30 +65,7 @@
 #define RELOCO_REINITIALIZES
 #endif
 
-// ============================================================================
-// Clang Safe Buffers Pragma Control Blocks
-// ============================================================================
-
-/**
- * @def RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
- * @brief Suppresses or opts a block of code out of Clang's -Wunsafe-buffer-usage checks.
- *
- * Essential for implementing custom underlying containers, span bounds checkers,
- * or performance-critical low-level routines.
- */
-/**
- * @def RELOCO_END_UNSAFE_BUFFER_USAGE
- * @brief Closes a block opened by RELOCO_BEGIN_UNSAFE_BUFFER_USAGE.
- */
 #define RELOCO_PRAGMA(x) _Pragma(#x)
-
-#if defined(__clang__)
-#define RELOCO_BEGIN_UNSAFE_BUFFER_USAGE RELOCO_PRAGMA(clang unsafe_buffer_usage begin)
-#define RELOCO_END_UNSAFE_BUFFER_USAGE RELOCO_PRAGMA(clang unsafe_buffer_usage end)
-#else
-#define RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-#define RELOCO_END_UNSAFE_BUFFER_USAGE
-#endif
 
 /**
  * @def RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
@@ -338,81 +307,25 @@
 #define RELOCO_EARLY_STATIC
 #endif
 
-/**
- * @def RELOCO_CHECKED
- * @brief Declares that a class's `operator[]`, unary `operator*` and `operator->` perform bounds
- * or null checking (e.g. return a `result`, assert, or clamp). reloco-tidy's `reloco-checked-operator`
- * treats every *use* of those operators on a type that is not RELOCO_CHECKED as a violation, and
- * flags definitions that lack the marker. Put it before the operator declaration, or before the
- * class to cover all three: `RELOCO_CHECKED T &operator[](size_t i) & noexcept;`.
- * Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_CHECKED [[clang::annotate("reloco_checked")]]
-#else
-#define RELOCO_CHECKED
-#endif
-
 // ============================================================================
-// reloco-tidy Safety Check Regions
+// reloco-tidy unsafe code
 // ============================================================================
 
-/**
- * @def RELOCO_BEGIN_SAFE_CODE
- * @brief Opts a block of code in to the reloco-tidy safety checks.
- *
- * Projects that merely use reloco can run reloco-tidy with `SafeCodeMode: opt-in`
- * (see docs/safety-checker.md): only code between RELOCO_BEGIN_SAFE_CODE and
- * RELOCO_END_SAFE_CODE is checked, so third-party sources are never reported.
- * In the default `all` mode (reloco, microfmt, structo) the block is checked like
- * everything else.
- *
- * The macros expand to `#pragma region` / `#pragma endregion`, which every
- * supported compiler (GCC, Clang, MSVC) accepts silently, including under
- * -Wall -Wextra -Wpedantic -Wunknown-pragmas; they have no effect on compilation.
- * Regions do not nest: the innermost most-recent marker wins.
- */
-/**
- * @def RELOCO_END_SAFE_CODE
- * @brief Closes a block opened by RELOCO_BEGIN_SAFE_CODE.
- */
 /**
  * @def RELOCO_UNSAFE
  * @brief Marks unsafe code, as Rust's `unsafe`: `RELOCO_UNSAFE("why this is sound") { ... }` on a block, or
  * `RELOCO_UNSAFE("what callers must ensure") void f();` on a function (whose calls are then unsafe code too).
  *
  * Inside, reloco-tidy allows what no check can prove sound: raw allocation and release, calls to unsafe
- * functions, pointer arithmetic, subscripts through a pointer, the C library's raw memory functions. The reason is
- * required (reloco-tidy reports an empty one). Keep the block as small as the operation it vouches for.
+ * functions, dereferencing a raw pointer, pointer arithmetic, subscripts through a pointer, the C library's raw
+ * memory functions and C functions taking raw pointers. It switches no check off: unsafe code is borrow-checked
+ * like any other, as in Rust. The reason is required (reloco-tidy reports an empty one). Keep the block as small as
+ * the operation it vouches for, and keep raw pointers behind safe wrappers (unique_ptr, rc, intrusive_ptr, span).
  */
 #if defined(__clang__)
 #define RELOCO_UNSAFE(reason) [[clang::annotate("reloco_unsafe", reason)]]
 #else
 #define RELOCO_UNSAFE(reason)
-#endif
-
-/**
- * @def RELOCO_BEGIN_UNSAFE_CODE
- * @brief Opts a block out of the reloco-tidy safety checks (for deliberate low-level code
- * or vendored code inside an otherwise checked file). Prefer the unsafe_* tier and
- * RELOCO_UNSAFE_BUFFER_USAGE where possible; every use should carry a reason comment.
- */
-/**
- * @def RELOCO_END_UNSAFE_CODE
- * @brief Closes a block opened by RELOCO_BEGIN_UNSAFE_CODE.
- */
-// These are pure markers for reloco-tidy. GCC rejects `#pragma` (even via _Pragma) inside expressions and template
-// bodies, where the markers are routinely placed, so they expand to nothing there.
-#if defined(__GNUC__) && !defined(__clang__)
-#define RELOCO_BEGIN_SAFE_CODE
-#define RELOCO_END_SAFE_CODE
-#define RELOCO_BEGIN_UNSAFE_CODE
-#define RELOCO_END_UNSAFE_CODE
-#else
-#define RELOCO_BEGIN_SAFE_CODE RELOCO_PRAGMA(region reloco_safe_begin)
-#define RELOCO_END_SAFE_CODE RELOCO_PRAGMA(endregion reloco_safe_end)
-#define RELOCO_BEGIN_UNSAFE_CODE RELOCO_PRAGMA(region reloco_unsafe_begin)
-#define RELOCO_END_UNSAFE_CODE RELOCO_PRAGMA(endregion reloco_unsafe_end)
 #endif
 
 // ============================================================================
@@ -567,13 +480,26 @@
 #endif
 
 /**
- * Informs the compiler that a returned pointer (e.g., from the scratch_allocator)
- * is guaranteed to have a specific byte alignment, allowing aggressive SIMD/vectorization optimizations.
+ * @def RELOCO_UNSAFE_ATTR
+ * @brief The reason a promise attribute holds, as Rust 2024's unsafe attributes (`#[unsafe(no_mangle)]`). A
+ * promise attribute tells the optimizer something about a function (its result is aligned, not null, the size of
+ * an allocation) that it does not check: if it is false the behaviour is undefined. Each reloco macro for one takes
+ * the reason, and reloco-tidy reports such an attribute without one. Compiles to nothing outside Clang.
+ */
+#if defined(__clang__)
+#define RELOCO_UNSAFE_ATTR(reason) __attribute__((annotate("reloco_unsafe_attr", reason)))
+#else
+#define RELOCO_UNSAFE_ATTR(reason)
+#endif
+
+/**
+ * Promises that the pointer a function returns has the given alignment, so the optimizer can vectorize loops over
+ * it without an alignment check. Unsafe: give the reason it holds (see RELOCO_UNSAFE_ATTR).
  */
 #if RELOCO_HAS_ATTRIBUTE(assume_aligned)
-#define RELOCO_ASSUME_ALIGNED(alignment) __attribute__((assume_aligned(alignment)))
+#define RELOCO_ASSUME_ALIGNED(alignment, reason) __attribute__((assume_aligned(alignment))) RELOCO_UNSAFE_ATTR(reason)
 #else
-#define RELOCO_ASSUME_ALIGNED(alignment)
+#define RELOCO_ASSUME_ALIGNED(alignment, reason) RELOCO_UNSAFE_ATTR(reason)
 #endif
 
 // ============================================================================
@@ -689,7 +615,7 @@ template <typename To, typename From> [[nodiscard]] constexpr const To *ptr_cast
 }
 
 template <typename T> [[nodiscard]] constexpr T *unchecked_address(T &obj) noexcept {
-  return const_cast<T *>(std::addressof(obj));
+  RELOCO_UNSAFE("@@REASON@@") { return const_cast<T *>(std::addressof(obj)); }
 }
 
 } // namespace reloco::unsafe

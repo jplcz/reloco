@@ -134,11 +134,13 @@ public:
         return;
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      auto &mutable_entry = const_cast<value_type &>(entry);
-      auto ins_res = map.try_insert(std::move(mutable_entry.first), std::move(mutable_entry.second));
-      if (!ins_res) {
-        failed = true;
-        first_error = ins_res.error();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto &mutable_entry = const_cast<value_type &>(entry);
+        auto ins_res = map.try_insert(std::move(mutable_entry.first), std::move(mutable_entry.second));
+        if (!ins_res) {
+          failed = true;
+          first_error = ins_res.error();
+        }
       }
     });
     base::clear();
@@ -180,8 +182,10 @@ public:
       return reloco::unexpected(found.error());
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    auto &mutable_pair = const_cast<value_type &>(found->get());
-    return std::ref(mutable_pair.second);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &mutable_pair = const_cast<value_type &>(found->get());
+      return std::ref(mutable_pair.second);
+    }
   }
 
   /**
@@ -254,7 +258,7 @@ public:
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
     });
   }
 
@@ -305,7 +309,7 @@ struct container_ref_traits<inline_flat_map<Key, Mapped, Capacity, Compare>> {
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
     });
   }
 };
@@ -351,7 +355,8 @@ struct collection_view_traits<inline_flat_map<Key, Mapped, Capacity, Compare>> {
  * `inline_vector.hpp`).
  */
 template <typename Key, typename Mapped, std::size_t Capacity, typename Compare>
-struct is_trivially_relocatable<inline_flat_map<Key, Mapped, Capacity, Compare>>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<inline_flat_map<Key, Mapped, Capacity, Compare>>
     : std::bool_constant<is_trivially_relocatable_v<Key> && is_trivially_relocatable_v<Mapped> &&
                          is_trivially_relocatable_v<Compare>> {};
 

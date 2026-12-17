@@ -80,7 +80,7 @@ public:
 
       const entry moved = entries_[last]; // i != last, but the copy keeps the two element accesses apart
       entries_[i] = moved;
-      entries_[i].slot->index = i;
+      RELOCO_UNSAFE("@@REASON@@") { entries_[i].slot->index = i; }
     }
     entries_[last] = entry{};
     slot.index = fd_slot::none;
@@ -96,7 +96,7 @@ public:
     if (e.oneshot) {
       e.enabled = false;
     }
-    e.watch->deliver(events);
+    RELOCO_UNSAFE("@@REASON@@") { e.watch->deliver(events); }
   }
 
   [[nodiscard]] std::size_t size() const noexcept { return count_; }

@@ -546,8 +546,9 @@ template <typename F, typename R>
     if (!slot)
       return reloco::unexpected(slot.error());
     auto *raw_slot = slot->get();
-    auto entry = function<void()>::try_allocate(
-        alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept { raw_slot->value.emplace(captured_f()); });
+    auto entry = function<void()>::try_allocate(alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { raw_slot->value.emplace(captured_f()); }
+    });
     if (!entry)
       return reloco::unexpected(entry.error());
     auto spawned = thread::try_spawn(std::move(*entry), alloc);
@@ -660,8 +661,9 @@ public:
       if (!slot)
         return reloco::unexpected(slot.error());
       auto *raw_slot = slot->get();
-      auto entry = function<void()>::try_allocate(
-          alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept { raw_slot->value.emplace(captured_f()); });
+      auto entry = function<void()>::try_allocate(alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept {
+        RELOCO_UNSAFE("@@REASON@@") { raw_slot->value.emplace(captured_f()); }
+      });
       if (!entry)
         return reloco::unexpected(entry.error());
       auto spawned = thread::try_spawn_named(std::move(*entry), alloc, stack_size_, name_);

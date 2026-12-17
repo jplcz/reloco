@@ -87,23 +87,23 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     int max_fd = b.wakeup.fd();
     // the FD_* macros index into the sets
 
-    FD_ZERO(&b.read_set);
-    FD_ZERO(&b.write_set);
-    FD_ZERO(&b.except_set);
-    FD_SET(b.wakeup.fd(), &b.read_set);
+    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.read_set); }
+    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.write_set); }
+    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.except_set); }
+    RELOCO_UNSAFE("@@REASON@@") { FD_SET(b.wakeup.fd(), &b.read_set); }
     for (std::size_t i = 0; i < n; ++i) {
       const auto &e = b.table.entry_at(i);
       if (!e.enabled) {
         continue;
       }
       if (e.wanted.any_of(io_events::readable())) {
-        FD_SET(e.fd, &b.read_set);
+        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.read_set); }
       }
       if (e.wanted.any_of(io_events::writable())) {
-        FD_SET(e.fd, &b.write_set);
+        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.write_set); }
       }
       if (e.wanted.any_of(io_events::priority())) {
-        FD_SET(e.fd, &b.except_set);
+        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.except_set); }
       }
       max_fd = e.fd > max_fd ? e.fd : max_fd;
     }
@@ -118,40 +118,42 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     }
     // the fd sets hold only descriptors below FD_SETSIZE, and max_fd is the largest of them
 
-    const int rc = ::select(max_fd + 1, &b.read_set, &b.write_set, &b.except_set, left.has_value() ? &tv : nullptr);
+    RELOCO_UNSAFE("@@REASON@@") {
+      const int rc = ::select(max_fd + 1, &b.read_set, &b.write_set, &b.except_set, left.has_value() ? &tv : nullptr);
 
-    if (rc < 0) {
-      if (errno == EINTR) {
+      if (rc < 0) {
+        if (errno == EINTR) {
+          return {};
+        }
+        return reloco::unexpected(detail::posix::last_error());
+      }
+      if (rc == 0) {
         return {};
       }
-      return reloco::unexpected(detail::posix::last_error());
-    }
-    if (rc == 0) {
+
+      if (FD_ISSET(b.wakeup.fd(), &b.read_set)) {
+        b.wakeup.drain();
+      }
+      for (std::size_t i = 0; i < n; ++i) {
+        const auto &e = b.table.entry_at(i);
+        if (!e.enabled) {
+          continue;
+        }
+        io_events r;
+        if (FD_ISSET(e.fd, &b.read_set) && e.wanted.any_of(io_events::readable())) {
+          r |= io_events::readable();
+        }
+        if (FD_ISSET(e.fd, &b.write_set) && e.wanted.any_of(io_events::writable())) {
+          r |= io_events::writable();
+        }
+        if (FD_ISSET(e.fd, &b.except_set) && e.wanted.any_of(io_events::priority())) {
+          r |= io_events::priority();
+        }
+        b.table.deliver(i, r);
+      }
+
       return {};
     }
-
-    if (FD_ISSET(b.wakeup.fd(), &b.read_set)) {
-      b.wakeup.drain();
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-      const auto &e = b.table.entry_at(i);
-      if (!e.enabled) {
-        continue;
-      }
-      io_events r;
-      if (FD_ISSET(e.fd, &b.read_set) && e.wanted.any_of(io_events::readable())) {
-        r |= io_events::readable();
-      }
-      if (FD_ISSET(e.fd, &b.write_set) && e.wanted.any_of(io_events::writable())) {
-        r |= io_events::writable();
-      }
-      if (FD_ISSET(e.fd, &b.except_set) && e.wanted.any_of(io_events::priority())) {
-        r |= io_events::priority();
-      }
-      b.table.deliver(i, r);
-    }
-
-    return {};
   }
 
   static void interrupt(backend_type &b) noexcept { b.wakeup.signal(); }

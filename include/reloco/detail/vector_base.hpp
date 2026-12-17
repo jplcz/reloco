@@ -102,16 +102,25 @@ namespace detail {
  */
 struct RELOCO_EXPORT vector_operations {
   /// @brief Destroy element range
+  RELOCO_UNSAFE("callers pass data holding live elements of the type described by type at [from, to)")
   void (*destroy_range)(const type_metadata &type, void *data, std::size_t from, std::size_t to) noexcept;
   /// @brief Clone element range using fallible clone
+  RELOCO_UNSAFE("callers pass src holding size live elements and dest with room for size uninitialized ones, of the "
+                "type described by type")
   result<void> (*clone_range)(const type_metadata &type, const void *src, void *dest, std::size_t size,
                               allocator_ref alloc) noexcept;
   /// @brief Copy (if value is not nullptr) or default-construct range
+  RELOCO_UNSAFE("callers pass data with uninitialized room at [from, to) and value_ptr null or pointing at a live "
+                "element, of the type described by type")
   result<void> (*copy_construct_range)(const type_metadata &type, allocator_ref alloc, void *data, std::size_t from,
                                        std::size_t to, const void *value_ptr) noexcept;
   /// @brief Move elements where to < from
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   void (*move_range)(const type_metadata &type, void *to, const void *from, std::size_t count);
   /// @brief Move elements where to > from
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   void (*move_range_up)(const type_metadata &type, void *to, const void *from, std::size_t count);
 };
 
@@ -121,11 +130,19 @@ struct RELOCO_EXPORT vector_operations {
  * per-element loop entirely.
  */
 struct RELOCO_EXPORT trivial_operator_set {
+  RELOCO_UNSAFE("callers pass src holding size live elements and dest with room for size uninitialized ones, of the "
+                "type described by type")
   RELOCO_API static result<void> clone_range(const type_metadata &type, const void *src, void *dest, std::size_t size,
                                              allocator_ref alloc) noexcept;
+  RELOCO_UNSAFE("callers pass data with uninitialized room at [from, to) and value_ptr null or pointing at a live "
+                "element, of the type described by type")
   RELOCO_API static result<void> copy_construct_range(const type_metadata &type, allocator_ref alloc, void *data,
                                                       std::size_t from, std::size_t to, const void *value_ptr) noexcept;
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   RELOCO_API static void move_range(const type_metadata &type, void *to, const void *from, std::size_t count);
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   RELOCO_API static void move_range_up(const type_metadata &type, void *to, const void *from, std::size_t count);
 };
 
@@ -138,17 +155,25 @@ struct RELOCO_EXPORT trivial_operator_set {
  * forwarder is constant; the body still runs in the DLL.
  */
 struct trivial_operator_ref {
+  RELOCO_UNSAFE("callers pass src holding size live elements and dest with room for size uninitialized ones, of the "
+                "type described by type")
   static result<void> clone_range(const type_metadata &type, const void *src, void *dest, std::size_t size,
                                   allocator_ref alloc) noexcept {
     return trivial_operator_set::clone_range(type, src, dest, size, alloc);
   }
+  RELOCO_UNSAFE("callers pass data with uninitialized room at [from, to) and value_ptr null or pointing at a live "
+                "element, of the type described by type")
   static result<void> copy_construct_range(const type_metadata &type, allocator_ref alloc, void *data, std::size_t from,
                                            std::size_t to, const void *value_ptr) noexcept {
     return trivial_operator_set::copy_construct_range(type, alloc, data, from, to, value_ptr);
   }
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   static void move_range(const type_metadata &type, void *to, const void *from, std::size_t count) {
     trivial_operator_set::move_range(type, to, from, count);
   }
+  RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by "
+                "type; the ranges may overlap only as the move direction allows")
   static void move_range_up(const type_metadata &type, void *to, const void *from, std::size_t count) {
     trivial_operator_set::move_range_up(type, to, from, count);
   }
@@ -172,6 +197,7 @@ inline constexpr vector_operations operations_for_trivial = {
  * `move_range`/`move_range_up` are null; growth, insertion and erase-shifts
  * on them report `error::unsupported_operation`.
  */
+RELOCO_UNSAFE("callers pass null or the operations table of an element type described by type")
 [[nodiscard]] inline bool can_relocate(const vector_operations *operations, const type_metadata &type) noexcept {
   return type.is_trivially_relocatable() || (operations->move_range && operations->move_range_up);
 }
@@ -192,9 +218,12 @@ template <typename T, typename = void> struct destroy_range_resolver {
     if constexpr (!std::is_trivially_destructible_v<T>) {
       return [](const type_metadata &type, void *data, std::size_t from, std::size_t to) noexcept {
         constexpr const type_operations *ops = get_type_operations_for<T>();
-        T *ptr = static_cast<T *>(data);
-        for (std::size_t i = from; i < to; ++i) {
-          ops->destroy_one(type, ptr + i);
+        RELOCO_UNSAFE("this fills an unsafe vector_operations entry, whose callers pass storage of T with live "
+                      "elements in the range they name") {
+          T *ptr = static_cast<T *>(data);
+          for (std::size_t i = from; i < to; ++i) {
+            ops->destroy_one(type, ptr + i);
+          }
         }
       };
     } else {
@@ -211,27 +240,33 @@ template <typename T, typename = void> struct clone_range_resolver {
       return [](const type_metadata &type, const void *src, void *dest, std::size_t size,
                 allocator_ref alloc) noexcept -> result<void> {
         constexpr const type_operations *ops = get_type_operations_for<T>();
-        const T *s = static_cast<const T *>(src);
-        T *d = static_cast<T *>(dest);
-        std::size_t cloned = 0;
-        for (std::size_t i = 0; i < size; ++i) {
-          auto elem_res = ops->clone_one(type, alloc, d + i, s + i);
-          if (!elem_res) {
-            // destroy_one is nullptr for trivially destructible T, so this
-            // check is needed; GCC 11/12 only sees the non-null instantiation
-            // and wrongly warns (-Waddress).
-            RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            if (ops->destroy_one) {
-              for (std::size_t j = 0; j < cloned; ++j) {
-                ops->destroy_one(type, d + j);
+        RELOCO_UNSAFE("this fills an unsafe vector_operations entry, whose callers pass storage of T with live "
+                      "elements in the range they name") {
+          const T *s = static_cast<const T *>(src);
+          T *d = static_cast<T *>(dest);
+          std::size_t cloned = 0;
+          for (std::size_t i = 0; i < size; ++i) {
+
+            auto elem_res = ops->clone_one(type, alloc, d + i, s + i);
+            if (!elem_res) {
+              // destroy_one is nullptr for trivially destructible T, so this
+              // check is needed; GCC 11/12 only sees the non-null instantiation
+              // and wrongly warns (-Waddress).
+              RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
+
+              if (ops->destroy_one) {
+                for (std::size_t j = 0; j < cloned; ++j) {
+                  ops->destroy_one(type, d + j);
+                }
               }
+
+              RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
+              return reloco::unexpected(elem_res.error());
             }
-            RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            return reloco::unexpected(elem_res.error());
+            ++cloned;
           }
-          ++cloned;
+          return {};
         }
-        return {};
       };
     } else {
       return static_cast<decltype(&trivial_operator_ref::clone_range)>(nullptr);
@@ -247,31 +282,37 @@ template <typename T> struct copy_construct_range_resolver {
       return [](const type_metadata &type, allocator_ref alloc, void *data, std::size_t from, std::size_t to,
                 const void *value_ptr) noexcept -> result<void> {
         constexpr const type_operations *ops = get_type_operations_for<T>();
-        T *ptr = static_cast<T *>(data);
-        std::size_t constructed = from;
-        for (std::size_t i = from; i < to; ++i) {
-          auto ctor_res = ops->copy_construct_one(type, alloc, ptr + i, value_ptr);
-          if (!ctor_res) {
-            // Same -Waddress false positive as in clone_range above: the null
-            // check is required for trivially destructible T.
-            RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            if (ops->destroy_one) {
-              // GCC (13/14/15) can misanalyze this rollback loop's trip count
-              // as huge under -O3, treating an unreachable overflow of
-              // `constructed` as possible -- see lifetime.hpp for the full
-              // rationale behind this suppression.
-              RELOCO_BEGIN_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
-              for (std::size_t j = from; j < constructed; ++j) {
-                ops->destroy_one(type, ptr + j);
+        RELOCO_UNSAFE("this fills an unsafe vector_operations entry, whose callers pass storage of T with live "
+                      "elements in the range they name") {
+          T *ptr = static_cast<T *>(data);
+          std::size_t constructed = from;
+          for (std::size_t i = from; i < to; ++i) {
+
+            auto ctor_res = ops->copy_construct_one(type, alloc, ptr + i, value_ptr);
+            if (!ctor_res) {
+              // Same -Waddress false positive as in clone_range above: the null
+              // check is required for trivially destructible T.
+              RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
+
+              if (ops->destroy_one) {
+                // GCC (13/14/15) can misanalyze this rollback loop's trip count
+                // as huge under -O3, treating an unreachable overflow of
+                // `constructed` as possible -- see lifetime.hpp for the full
+                // rationale behind this suppression.
+                RELOCO_BEGIN_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
+                for (std::size_t j = from; j < constructed; ++j) {
+                  ops->destroy_one(type, ptr + j);
+                }
+                RELOCO_END_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
               }
-              RELOCO_END_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
+
+              RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
+              return reloco::unexpected(ctor_res.error());
             }
-            RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-            return reloco::unexpected(ctor_res.error());
+            ++constructed;
           }
-          ++constructed;
+          return {};
         }
-        return {};
       };
     }
   }
@@ -288,10 +329,13 @@ template <typename T> struct move_range_resolver {
     } else {
       return [](const type_metadata &type, void *to, const void *from, std::size_t count) noexcept {
         constexpr const type_operations *ops = get_type_operations_for<T>();
-        T *d = static_cast<T *>(to);
-        const T *s = static_cast<const T *>(from);
-        for (std::size_t i = 0; i < count; ++i) {
-          ops->relocate_one(type, d + i, s + i);
+        RELOCO_UNSAFE("this fills an unsafe vector_operations entry, whose callers pass storage of T with live "
+                      "elements in the range they name") {
+          T *d = static_cast<T *>(to);
+          const T *s = static_cast<const T *>(from);
+          for (std::size_t i = 0; i < count; ++i) {
+            ops->relocate_one(type, d + i, s + i);
+          }
         }
       };
     }
@@ -309,10 +353,13 @@ template <typename T> struct move_range_up_resolver {
     } else {
       return [](const type_metadata &type, void *to, const void *from, std::size_t count) noexcept {
         constexpr const type_operations *ops = get_type_operations_for<T>();
-        T *d = static_cast<T *>(to);
-        const T *s = static_cast<const T *>(from);
-        for (std::size_t i = count; i-- > 0;) {
-          ops->relocate_one(type, d + i, s + i);
+        RELOCO_UNSAFE("this fills an unsafe vector_operations entry, whose callers pass storage of T with live "
+                      "elements in the range they name") {
+          T *d = static_cast<T *>(to);
+          const T *s = static_cast<const T *>(from);
+          for (std::size_t i = count; i-- > 0;) {
+            ops->relocate_one(type, d + i, s + i);
+          }
         }
       };
     }
@@ -401,6 +448,7 @@ public:
 protected:
   // --- Base Engine Operations (Requiring explicit allocator_ref) ---
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void destroy_elements_base(const vector_operations *operations, const type_metadata &type) const noexcept {
     if (data_ && operations) {
       if (operations->destroy_range) {
@@ -409,31 +457,39 @@ protected:
     }
   }
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_reserve_base(const vector_operations *operations, allocator_ref alloc,
                                                          const type_metadata &type, std::size_t new_cap,
                                                          void *inline_storage, std::size_t max_inline,
                                                          std::size_t max_cap) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_resize_base(const vector_operations *operations, allocator_ref alloc,
                                                         const type_metadata &type, std::size_t count,
                                                         const void *value_ptr, void *inline_storage,
                                                         std::size_t max_inline, std::size_t max_cap) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> shrink_to_fit_base(const vector_operations *operations, allocator_ref alloc,
                                                            const type_metadata &type, void *inline_storage,
                                                            std::size_t max_inline) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API result<void> try_pop_back_base(const vector_operations *operations, const type_metadata &type) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_erase_at_base(const vector_operations *operations,
                                                           const type_metadata &type, std::size_t index) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void retain_base(const vector_operations *operations, const type_metadata &type,
                               function_ref<bool(const void *)> pred) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void dedup_by_base(const vector_operations *operations, const type_metadata &type,
                                 function_ref<bool(const void *, const void *)> same) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void *> try_insert_at_base(const vector_operations *operations, allocator_ref alloc,
                                                              const type_metadata &type, std::size_t index,
                                                              function_ref<result<void>(void *dest)> construct_fn,
@@ -456,8 +512,10 @@ protected:
 
   ~heap_vector_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void destroy_elements(const vector_operations *operations, const type_metadata &type) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   constexpr void move_construct_from_base(const vector_operations *, const type_metadata &,
                                           heap_vector_base &&other) noexcept {
     data_ = other.data_;
@@ -470,6 +528,7 @@ protected:
     other.cap_ = 0;
   }
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_assign_from_base(const vector_operations *operations, const type_metadata &type,
                                         heap_vector_base &&other) noexcept;
 
@@ -502,12 +561,15 @@ protected:
 
   ~inline_vector_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void destroy_elements(const vector_operations *operations, const type_metadata &type) noexcept;
 
   // Uses `data_` directly as the destination since unowned_vector_base already points it to local storage!
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_construct_from_base(const vector_operations *operations, const type_metadata &type,
                                            inline_vector_base &&other) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_assign_from_base(const vector_operations *operations, const type_metadata &type,
                                         inline_vector_base &&other) noexcept;
 
@@ -542,6 +604,7 @@ protected:
 
   ~outline_vector_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void destroy_elements(const vector_operations *operations, const type_metadata &type) noexcept;
 
   [[nodiscard]] constexpr void *get_inline_storage() noexcept { return data_; }
@@ -580,11 +643,14 @@ protected:
 
   ~mixed_vector_base() noexcept = default; // Deallocation handled by typed/derived layer or custom cleanup helper
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void destroy_elements(const vector_operations *operations, const type_metadata &type) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_construct_from_base(const vector_operations *operations, const type_metadata &type,
                                            mixed_vector_base &&other) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_assign_from_base(const vector_operations *operations, const type_metadata &type,
                                         mixed_vector_base &&other) noexcept;
 
@@ -653,17 +719,21 @@ public:
    * backing allocation if needed.
    */
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
-    return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
-                                  Base::get_inline_storage(), Base::inline_capacity(),
-                                  Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
+                                    Base::get_inline_storage(), Base::inline_capacity(),
+                                    Base::max_capacity(detail::metadata_for<T>));
+    }
   }
 
   /**
    * @brief Releases unused capacity back to the allocator, if supported.
    */
   [[nodiscard]] result<void> shrink_to_fit() & noexcept {
-    return Base::shrink_to_fit_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
-                                    Base::get_inline_storage(), Base::inline_capacity());
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::shrink_to_fit_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
+                                      Base::get_inline_storage(), Base::inline_capacity());
+    }
   }
 
   // ---- mutation ----
@@ -679,13 +749,15 @@ public:
     // INLINED FAST PATH: Zero function calls, zero vtable jumps when capacity exists
     if (this->size_ < this->capacity())
       RELOCO_LIKELY {
-        T *ptr = static_cast<T *>(this->data_) + this->size_;
-        auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
-        if (!res)
-          RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+        RELOCO_UNSAFE("size_ is below capacity, checked above: the slot at size_ is allocated and holds no element") {
+          T *ptr = static_cast<T *>(this->data_) + this->size_;
+          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+          if (!res)
+            RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
-        ++this->size_;
-        return std::ref(*ptr);
+          ++this->size_;
+          return std::ref(*ptr);
+        }
       }
 
     // OUT-OF-LINE SLOW PATH: Capacity exhausted, fall back to base engine growth
@@ -713,7 +785,9 @@ public:
    * `boxed_slice<T>`) via its `try_create_from`. `T` must be copy-constructible.
    */
   template <typename Other> [[nodiscard]] result<Other> try_convert_to() const noexcept {
-    return Other::try_create_from(span<const T>(static_cast<const T *>(this->data_), this->size()));
+    RELOCO_UNSAFE("data_ holds size() live elements of T") {
+      return Other::try_create_from(span<const T>(static_cast<const T *>(this->data_), this->size()));
+    }
   }
 
   /// `try_convert_to` using an explicit allocator (`Other::try_allocate_from`).
@@ -739,9 +813,8 @@ public:
     const T *source = offset == not_aliased ? items.data() : this->data() + offset;
     for (std::size_t i = 0; i < items.size(); ++i) {
       // Reserved above, so this cannot fail to allocate; `source` stays valid because the storage no longer moves.
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
-                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
-                    "memory-safety rules; everything here is reached only through the checked public API.") {
+      RELOCO_UNSAFE("source points at items.size() elements, in items or in this vector's own storage, which the "
+                    "reserve above keeps in place; i is below items.size()") {
         if (auto res = try_push_back(source[i]); !res) {
           return res;
         }
@@ -813,8 +886,11 @@ public:
       return res;
     }
     // The copies landed at the back; rotate them down to `index`.
-    T *first = static_cast<T *>(this->data_) + index;
-    std::rotate(first, static_cast<T *>(this->data_) + old_size, static_cast<T *>(this->data_) + this->size());
+    RELOCO_UNSAFE("index is at most old_size, checked above, and old_size is at most size(): every pointer stays "
+                  "within the live elements") {
+      T *first = static_cast<T *>(this->data_) + index;
+      std::rotate(first, static_cast<T *>(this->data_) + old_size, static_cast<T *>(this->data_) + this->size());
+    }
     return {};
   }
 
@@ -871,18 +947,17 @@ public:
     if (auto reserved = out.try_reserve(count); !reserved) {
       return reloco::unexpected(reserved.error());
     }
-    T *items = static_cast<T *>(this->data_);
-    for (size_type i = 0; i < count; ++i) {
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
-                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
-                    "memory-safety rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("resolve_range checked first + count against size(): every index read is a live element") {
+      T *items = static_cast<T *>(this->data_);
+      for (size_type i = 0; i < count; ++i) {
+
         if (auto pushed = out.try_push_back(std::move(items[first + i])); !pushed) {
           return reloco::unexpected(pushed.error());
         }
       }
+      std::ignore = try_erase_range(first, count);
+      return out;
     }
-    std::ignore = try_erase_range(first, count);
-    return out;
   }
 
   /**
@@ -912,16 +987,14 @@ public:
     if (index >= this->size()) {
       return reloco::unexpected(error::out_of_bounds);
     }
-    T *items = static_cast<T *>(this->data_);
-    if (index + 1 != this->size()) {
-      using std::swap;
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
-                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
-                    "memory-safety rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("index is below size(), checked above") {
+      T *items = static_cast<T *>(this->data_);
+      if (index + 1 != this->size()) {
+        using std::swap;
         swap(items[index], items[this->size() - 1]);
       }
+      return try_pop_back();
     }
-    return try_pop_back();
   }
 
   /** @brief Shortens the vector to @p new_length elements; no-op if it is already that short. */
@@ -936,7 +1009,9 @@ public:
    * the vector is empty.
    */
   [[nodiscard]] result<void> try_pop_back() & noexcept {
-    return Base::try_pop_back_base(detail::get_operations_for<T>(), metadata_for<T>);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::try_pop_back_base(detail::get_operations_for<T>(), metadata_for<T>);
+    }
   }
 
   void pop_back() noexcept {
@@ -962,9 +1037,11 @@ public:
   [[nodiscard]] result<void> try_resize(size_type count) & noexcept {
     static_assert(std::is_default_constructible_v<T>,
                   "try_resize(count) requires T to be default-constructible; use try_resize(count, value) instead.");
-    return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
-                                 nullptr, Base::get_inline_storage(), Base::inline_capacity(),
-                                 Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
+                                   nullptr, Base::get_inline_storage(), Base::inline_capacity(),
+                                   Base::max_capacity(detail::metadata_for<T>));
+    }
   }
 
   /**
@@ -978,7 +1055,8 @@ public:
    * new elements with the byte 0xA5 so a read-before-write shows up in tests; release builds leave them untouched.
    * @return `error::allocation_failed` / `error::capacity_exceeded` if storage cannot grow; nothing changes then.
    */
-  [[nodiscard]] result<void> try_resize_for_overwrite(size_type count) & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized")
+      result<void> try_resize_for_overwrite(size_type count) & noexcept {
     static_assert(std::is_trivially_default_constructible_v<T> && std::is_trivially_destructible_v<T>,
                   "uninitialized resizing needs a trivially default-constructible, trivially destructible T");
     const size_type old_size = this->size();
@@ -990,9 +1068,8 @@ public:
     this->size_ = count;
 #if !defined(NDEBUG) || defined(RELOCO_DEBUG)
     if (count > old_size) {
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
-                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
-                    "memory-safety rules; everything here is reached only through the checked public API.") {
+      RELOCO_UNSAFE("the slots from old_size to count were reserved above and hold no element yet: poisoning them "
+                    "writes only owned bytes") {
         std::memset(static_cast<T *>(this->data_) + old_size, 0xA5, (count - old_size) * sizeof(T));
       }
     }
@@ -1005,7 +1082,8 @@ public:
    * `try_resize_for_overwrite` for the contract and restrictions). The span is valid until the vector grows,
    * shrinks or is destroyed.
    */
-  [[nodiscard]] result<span<T>> try_append_for_overwrite(size_type count) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized")
+      result<span<T>> try_append_for_overwrite(size_type count) & noexcept RELOCO_LIFETIMEBOUND {
     const size_type old_size = this->size();
     if (count > static_cast<size_type>(-1) - old_size) {
       return reloco::unexpected(error::capacity_exceeded);
@@ -1013,7 +1091,9 @@ public:
     if (auto res = try_resize_for_overwrite(old_size + count); !res) {
       return reloco::unexpected(res.error());
     }
-    return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
+    RELOCO_UNSAFE("the resize above made old_size + count live slots in data_") {
+      return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
+    }
   }
 
   /**
@@ -1028,9 +1108,11 @@ public:
   [[nodiscard]] result<void> try_resize(size_type count, const T &value) & noexcept {
     static_assert(std::is_nothrow_copy_constructible_v<T>,
                   "try_resize(count) requires T to be default-constructible; use try_resize(count, value) instead.");
-    return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count, &value,
-                                 Base::get_inline_storage(), Base::inline_capacity(),
-                                 Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
+                                   &value, Base::get_inline_storage(), Base::inline_capacity(),
+                                   Base::max_capacity(detail::metadata_for<T>));
+    }
   }
 
   /**
@@ -1042,7 +1124,9 @@ public:
    */
   void clear() noexcept {
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      this->destroy_elements_base(detail::get_operations_for<T>(), detail::metadata_for<T>);
+      RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+        this->destroy_elements_base(detail::get_operations_for<T>(), detail::metadata_for<T>);
+      }
     }
     this->size_ = 0;
   }
@@ -1054,7 +1138,9 @@ public:
   void advise(usage_hint hint) noexcept {
     if constexpr (!std::is_base_of_v<inline_vector_base, Base>) {
       if (this->cap_ > 0 && this->data_) {
-        this->get_allocator().advise(this->data_, this->cap_ * sizeof(T), hint);
+        RELOCO_UNSAFE("data_ is a live allocation of cap_ elements, checked not null above") {
+          this->get_allocator().advise(this->data_, this->cap_ * sizeof(T), hint);
+        }
       }
     }
   }
@@ -1069,7 +1155,9 @@ public:
       if (unused_elements > 0 && this->data_) {
         // Use strongly-typed data() accessor to safely perform pointer arithmetic
         pointer unused_ptr = this->data() + this->size_;
-        this->get_allocator().advise(unused_ptr, unused_elements * sizeof(T), hint);
+        RELOCO_UNSAFE("unused_ptr points past the live elements, at unused_elements slots of the same allocation") {
+          this->get_allocator().advise(unused_ptr, unused_elements * sizeof(T), hint);
+        }
       }
     }
   }
@@ -1081,7 +1169,9 @@ public:
    * and safe shifting/relocation to the base engine via `try_erase_at_base`.
    */
   [[nodiscard]] result<void> try_erase_at(size_type index) & noexcept {
-    return this->try_erase_at_base(detail::get_operations_for<T>(), detail::metadata_for<T>, index);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return this->try_erase_at_base(detail::get_operations_for<T>(), detail::metadata_for<T>, index);
+    }
   }
 
   /**
@@ -1105,10 +1195,16 @@ public:
     static_assert(std::is_move_constructible_v<T> || is_trivially_relocatable_v<T>,
                   "retain compacts elements and needs a relocatable (movable) T");
     // Type-erase the predicate into a function_ref taking `const void*` (the lambda must outlive the ref, so name it)
-    auto thunk = [&pred](const void *elem_ptr) noexcept { return pred(*static_cast<const T *>(elem_ptr)); };
+    auto thunk = [&pred](const void *elem_ptr) noexcept {
+      RELOCO_UNSAFE("retain_base passes pointers to live elements of this vector, which hold T") {
+        return pred(*static_cast<const T *>(elem_ptr));
+      }
+    };
     function_ref<bool(const void *)> erased_pred(thunk);
 
-    this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
+    }
   }
 
   /**
@@ -1121,11 +1217,16 @@ public:
     // The erased callback is typed `const void *`, but the elements are not const objects, so removing it is sound.
     auto thunk = [&pred](const void *elem_ptr) noexcept {
       // NOLINTNEXTLINE(reloco-banned-construct): element storage is mutable; see above.
-      return pred(*const_cast<T *>(static_cast<const T *>(elem_ptr)));
+      RELOCO_UNSAFE("retain_base passes pointers to live elements of this vector, which hold T; *this is borrowed "
+                    "mutably, so they may be changed") {
+        return pred(*const_cast<T *>(static_cast<const T *>(elem_ptr)));
+      }
     };
     function_ref<bool(const void *)> erased_pred(thunk);
 
-    this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
+    }
   }
 
   /**
@@ -1141,11 +1242,15 @@ public:
 
     // Type-erase the binary predicate into a function_ref taking two `const void*` pointers
     auto thunk = [&same](const void *a_ptr, const void *b_ptr) noexcept {
-      return same(*static_cast<const T *>(a_ptr), *static_cast<const T *>(b_ptr));
+      RELOCO_UNSAFE("dedup_by_base passes pointers to live elements of this vector, which hold T") {
+        return same(*static_cast<const T *>(a_ptr), *static_cast<const T *>(b_ptr));
+      }
     };
     function_ref<bool(const void *, const void *)> erased_same(thunk);
 
-    this->dedup_by_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_same);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      this->dedup_by_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_same);
+    }
   }
 
   /**
@@ -1184,24 +1289,25 @@ public:
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&built](void *dest) noexcept -> result<void> {
       static_assert(std::is_nothrow_move_constructible_v<T>, "reloco requires noexcept move-construction.");
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
-                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
-                    "memory-safety rules; everything here is reached only through the checked public API.") {
+      RELOCO_UNSAFE("try_insert_at_base passes dest, a slot of this vector's storage that holds no element yet") {
         new (dest) T(std::move(*built));
       }
       return {};
     };
 
     // Delegate capacity reservation, shifting, and final placement to the base engine
-    auto res = this->try_insert_at_base(detail::get_operations_for<T>(), this->get_allocator(), detail::metadata_for<T>,
-                                        index, construct_fn, Base::get_inline_storage(), Base::inline_capacity(),
-                                        Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
+                  "is the slot construct_fn filled") {
+      auto res = this->try_insert_at_base(detail::get_operations_for<T>(), this->get_allocator(),
+                                          detail::metadata_for<T>, index, construct_fn, Base::get_inline_storage(),
+                                          Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
-    if (!res)
-      RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+      if (!res)
+        RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
-    T *ptr = static_cast<T *>(*res);
-    return std::ref(*ptr);
+      T *ptr = static_cast<T *>(*res);
+      return std::ref(*ptr);
+    }
   }
 
   // ---- element access ----
@@ -1209,39 +1315,25 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
-      return std::ref(static_cast<T *>(this->data_)[index]);
-    }
+    RELOCO_UNSAFE("index is below the size, checked above") { return std::ref(static_cast<T *>(this->data_)[index]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("index is below the size, checked above") {
       return std::cref(static_cast<const T *>(this->data_)[index]);
     }
   }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->size_, "inline_vector index out of bounds");
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
-      return static_cast<T *>(this->data_)[index];
-    }
+    RELOCO_UNSAFE("index is below size_, asserted above") { return static_cast<T *>(this->data_)[index]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->size_, "inline_vector index out of bounds");
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
-      return static_cast<const T *>(this->data_)[index];
-    }
+    RELOCO_UNSAFE("index is below size_, asserted above") { return static_cast<const T *>(this->data_)[index]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
@@ -1258,18 +1350,14 @@ public:
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the vector is not empty, asserted above: element 0 is live") {
       return static_cast<T *>(this->data_)[0];
     }
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the vector is not empty, asserted above: element 0 is live") {
       return static_cast<const T *>(this->data_)[0];
     }
   }
@@ -1277,7 +1365,9 @@ public:
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
 
-    return static_cast<T *>(this->data_)[this->size_ - 1];
+    RELOCO_UNSAFE("the vector is not empty, asserted above: element size_ - 1 is live") {
+      return static_cast<T *>(this->data_)[this->size_ - 1];
+    }
   }
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1289,9 +1379,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the vector is not empty, checked above: element 0 is live") {
       return std::ref(static_cast<T *>(this->data_)[0]);
     }
   }
@@ -1299,9 +1387,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the vector is not empty, checked above: element 0 is live") {
       return std::cref(static_cast<const T *>(this->data_)[0]);
     }
   }
@@ -1310,7 +1396,9 @@ public:
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
 
-    return std::ref(static_cast<T *>(this->data_)[this->size_ - 1]);
+    RELOCO_UNSAFE("the vector is not empty, checked above: element size_ - 1 is live") {
+      return std::ref(static_cast<T *>(this->data_)[this->size_ - 1]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1320,20 +1408,26 @@ public:
     return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") T *data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    return static_cast<T *>(this->data_);
+    RELOCO_UNSAFE("the vector is not empty, asserted above: data_ points at its live elements") {
+      return static_cast<T *>(this->data_);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") const T *data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    return static_cast<const T *>(this->data_);
+    RELOCO_UNSAFE("the vector is not empty, asserted above: data_ points at its live elements") {
+      return static_cast<const T *>(this->data_);
+    }
   }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    return static_cast<T *>(this->data_);
+    RELOCO_UNSAFE("the vector is not empty, checked above: data_ points at its live elements") {
+      return static_cast<T *>(this->data_);
+    }
   }
 
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1343,13 +1437,13 @@ public:
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
-      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<T *>(this->data_);
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
-      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<const T *>(this->data_);
   }
@@ -1360,19 +1454,24 @@ private:
   try_emplace_back_slow(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&args...](void *dest) noexcept -> result<void> {
-      return construction_helpers::try_construct<T>(default_allocator(), static_cast<T *>(dest),
-                                                    std::forward<Args>(args)...);
+      RELOCO_UNSAFE("try_insert_at_base passes dest, a slot of this vector's storage that holds no element yet") {
+        return construction_helpers::try_construct<T>(default_allocator(), static_cast<T *>(dest),
+                                                      std::forward<Args>(args)...);
+      }
     };
-    auto res = this->try_insert_at_base(detail::get_operations_for<T>(), this->get_allocator(), detail::metadata_for<T>,
-                                        this->size_, construct_fn, Base::get_inline_storage(), Base::inline_capacity(),
-                                        Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
+                  "is the slot construct_fn filled") {
+      auto res = this->try_insert_at_base(
+          detail::get_operations_for<T>(), this->get_allocator(), detail::metadata_for<T>, this->size_, construct_fn,
+          Base::get_inline_storage(), Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
-    if (!res)
-      return reloco::unexpected(res.error());
+      if (!res)
+        return reloco::unexpected(res.error());
 
-    // *res returns the raw void* pointer to the newly constructed element
-    T *ptr = static_cast<T *>(*res);
-    return std::ref(*ptr);
+      // *res returns the raw void* pointer to the newly constructed element
+      T *ptr = static_cast<T *>(*res);
+      return std::ref(*ptr);
+    }
   }
 };
 
@@ -1393,6 +1492,7 @@ protected:
   std::size_t cap_ = 0;
 
   // Destroys all elements, handling the wrap-around
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void destroy_elements(const vector_operations *ops, const type_metadata &type) const noexcept {
     if (len_ == 0 || !ops->destroy_range)
       return;
@@ -1408,17 +1508,21 @@ protected:
   }
 
   // Grows the capacity and "unwraps" the ring buffer into a flat contiguous layout
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_reserve_base(const vector_operations *ops, allocator_ref alloc,
                                                          const type_metadata &type, std::size_t new_cap,
                                                          void *inline_storage, std::size_t max_inline,
                                                          std::size_t max_cap) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_make_contiguous_base(const vector_operations *ops, allocator_ref alloc,
                                                                  const type_metadata &type, void *inline_storage,
                                                                  std::size_t max_inline, std::size_t max_cap) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void rotate_left_base(const vector_operations *ops, const type_metadata &type, std::size_t mid) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   [[nodiscard]] RELOCO_API result<void> try_erase_at_base(const vector_operations *ops, const type_metadata &type,
                                                           std::size_t index) noexcept;
 };
@@ -1435,6 +1539,7 @@ protected:
 
   ~heap_deque_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept;
 
   constexpr void move_construct_from_base(heap_deque_base &&other) noexcept {
@@ -1450,6 +1555,7 @@ protected:
     other.cap_ = 0;
   }
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              heap_deque_base &&other) noexcept {
     if (this == &other)
@@ -1493,6 +1599,7 @@ protected:
 
   ~inline_deque_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
     if (data_ && len_ > 0) {
       destroy_elements(ops, type);
@@ -1501,9 +1608,11 @@ protected:
     }
   }
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_construct_from_base(const vector_operations *ops, const type_metadata &type,
                                            inline_deque_base &&other) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              inline_deque_base &&other) noexcept {
     if (this == &other)
@@ -1534,6 +1643,7 @@ protected:
 
   ~outline_deque_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
     if (data_ && len_ > 0) {
       destroy_elements(ops, type);
@@ -1570,10 +1680,13 @@ protected:
 
   ~mixed_deque_base() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept;
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void move_construct_from_base(const vector_operations *ops, const type_metadata &type,
                                            mixed_deque_base &&other) noexcept;
 
+  RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              mixed_deque_base &&other) noexcept {
     if (this == &other)
@@ -1618,15 +1731,20 @@ protected:
       return false;
     }
     const std::less<const T *> before;
-    const T *first = static_cast<const T *>(this->data_);
-    return !(before(items.data() + items.size() - 1, first) || !before(items.data(), first + this->cap_));
+    RELOCO_UNSAFE("items is not empty and data_ is a live allocation of cap_ elements, checked above; std::less orders "
+                  "unrelated pointers") {
+      const T *first = static_cast<const T *>(this->data_);
+      return !(before(items.data() + items.size() - 1, first) || !before(items.data(), first + this->cap_));
+    }
   }
 
 public:
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
-    return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
-                                  Base::get_inline_storage(), Base::inline_capacity(),
-                                  Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
+                                    Base::get_inline_storage(), Base::inline_capacity(),
+                                    Base::max_capacity(detail::metadata_for<T>));
+    }
   }
 
   template <typename... Args>
@@ -1635,17 +1753,20 @@ public:
     if (this->len_ < this->cap_)
       RELOCO_LIKELY {
         this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
-        T *ptr = static_cast<T *>(this->data_) + this->head_;
+        RELOCO_UNSAFE(
+            "len_ is below cap_, checked above: the slot before head_ (wrapping) is allocated and holds no element") {
+          T *ptr = static_cast<T *>(this->data_) + this->head_;
 
-        auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
-        if (!res)
-          RELOCO_UNLIKELY {
-            // Rollback head on failure
-            this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
-            return reloco::unexpected(res.error());
-          }
-        ++this->len_;
-        return std::ref(*ptr);
+          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+          if (!res)
+            RELOCO_UNLIKELY {
+              // Rollback head on failure
+              this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
+              return reloco::unexpected(res.error());
+            }
+          ++this->len_;
+          return std::ref(*ptr);
+        }
       }
     return try_emplace_front_slow(std::forward<Args>(args)...);
   }
@@ -1665,7 +1786,9 @@ public:
       return reloco::unexpected(error::container_empty);
 
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      (static_cast<T *>(this->data_) + this->head_)->~T();
+      RELOCO_UNSAFE("the deque is not empty, checked above: the element at head_ is live") {
+        (static_cast<T *>(this->data_) + this->head_)->~T();
+      }
     }
 
     this->head_ = (this->head_ + 1 == this->cap_) ? 0 : this->head_ + 1;
@@ -1682,14 +1805,16 @@ public:
         if (tail >= this->cap_)
           tail -= this->cap_; // Fast modulo
 
-        T *ptr = static_cast<T *>(this->data_) + tail;
-        auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+        RELOCO_UNSAFE("len_ is below cap_, checked above: the slot at tail is allocated and holds no element") {
+          T *ptr = static_cast<T *>(this->data_) + tail;
+          auto res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
 
-        if (!res)
-          RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+          if (!res)
+            RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
-        ++this->len_;
-        return std::ref(*ptr);
+          ++this->len_;
+          return std::ref(*ptr);
+        }
       }
     return try_emplace_back_slow(std::forward<Args>(args)...);
   }
@@ -1729,26 +1854,22 @@ public:
     this->head_ = 0;
   }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator[](size_type logical_index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator[](size_type logical_index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(logical_index < this->len_, "deque index out of bounds");
     std::size_t physical_index = this->head_ + logical_index;
     if (physical_index >= this->cap_)
       physical_index -= this->cap_;
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("logical_index is below len_, asserted above, so physical_index is a live slot below cap_") {
       return static_cast<T *>(this->data_)[physical_index];
     }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type logical_index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &operator[](size_type logical_index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(logical_index < this->len_, "deque index out of bounds");
     std::size_t physical_index = this->head_ + logical_index;
     if (physical_index >= this->cap_)
       physical_index -= this->cap_;
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("logical_index is below len_, asserted above, so physical_index is a live slot below cap_") {
       return static_cast<const T *>(this->data_)[physical_index];
     }
   }
@@ -1770,7 +1891,9 @@ public:
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "deque is empty");
 
-    return static_cast<T *>(this->data_)[this->head_];
+    RELOCO_UNSAFE("the deque is not empty, asserted above: the element at head_ is live") {
+      return static_cast<T *>(this->data_)[this->head_];
+    }
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1784,9 +1907,7 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the deque is not empty, asserted above: tail is the slot of the last live element") {
       return static_cast<T *>(this->data_)[tail];
     }
   }
@@ -1796,9 +1917,7 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
-                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
-                  "rules; everything here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("the deque is not empty, asserted above: tail is the slot of the last live element") {
       return static_cast<const T *>(this->data_)[tail];
     }
   }
@@ -1811,13 +1930,15 @@ public:
     if (this->len_ == 0)
       return {span<T>(), span<T>()};
 
-    T *typed_data = static_cast<T *>(this->data_);
-    std::size_t tail = this->head_ + this->len_;
+    RELOCO_UNSAFE("len_ > 0, checked above: the live elements run from head_, wrapping at cap_") {
+      T *typed_data = static_cast<T *>(this->data_);
+      std::size_t tail = this->head_ + this->len_;
 
-    if (tail <= this->cap_) {
-      return {span<T>(typed_data + this->head_, this->len_), span<T>()};
-    } else {
-      return {span<T>(typed_data + this->head_, this->cap_ - this->head_), span<T>(typed_data, tail - this->cap_)};
+      if (tail <= this->cap_) {
+        return {span<T>(typed_data + this->head_, this->len_), span<T>()};
+      } else {
+        return {span<T>(typed_data + this->head_, this->cap_ - this->head_), span<T>(typed_data, tail - this->cap_)};
+      }
     }
   }
 
@@ -1825,14 +1946,16 @@ public:
     if (this->len_ == 0)
       return {span<const T>(), span<const T>()};
 
-    const T *typed_data = static_cast<const T *>(this->data_);
-    std::size_t tail = this->head_ + this->len_;
+    RELOCO_UNSAFE("len_ > 0, checked above: the live elements run from head_, wrapping at cap_") {
+      const T *typed_data = static_cast<const T *>(this->data_);
+      std::size_t tail = this->head_ + this->len_;
 
-    if (tail <= this->cap_) {
-      return {span<const T>(typed_data + this->head_, this->len_), span<const T>()};
-    } else {
-      return {span<const T>(typed_data + this->head_, this->cap_ - this->head_),
-              span<const T>(typed_data, tail - this->cap_)};
+      if (tail <= this->cap_) {
+        return {span<const T>(typed_data + this->head_, this->len_), span<const T>()};
+      } else {
+        return {span<const T>(typed_data + this->head_, this->cap_ - this->head_),
+                span<const T>(typed_data, tail - this->cap_)};
+      }
     }
   }
 
@@ -1848,17 +1971,22 @@ public:
 
     // Fast path: already contiguous
     if (tail <= this->cap_) {
-      return span<T>(static_cast<T *>(this->data_) + this->head_, this->len_);
+      RELOCO_UNSAFE("tail <= cap_, checked above: len_ live elements run contiguously from head_") {
+        return span<T>(static_cast<T *>(this->data_) + this->head_, this->len_);
+      }
     }
 
-    auto res = this->try_make_contiguous_base(detail::get_operations_for<T>(), this->get_allocator(),
-                                              detail::metadata_for<T>, Base::get_inline_storage(),
-                                              Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; after it the live "
+                  "elements run contiguously from head_") {
+      auto res = this->try_make_contiguous_base(detail::get_operations_for<T>(), this->get_allocator(),
+                                                detail::metadata_for<T>, Base::get_inline_storage(),
+                                                Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
-    if (!res)
-      return reloco::unexpected(res.error());
+      if (!res)
+        return reloco::unexpected(res.error());
 
-    return span<T>(static_cast<T *>(this->data_) + this->head_, this->len_);
+      return span<T>(static_cast<T *>(this->data_) + this->head_, this->len_);
+    }
   }
 
   /**
@@ -1874,7 +2002,10 @@ public:
     mid %= this->len_;
     if (mid == 0)
       return;
-    this->rotate_left_base(detail::get_operations_for<T>(), detail::metadata_for<T>, mid);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; mid is below len_, "
+                  "checked above") {
+      this->rotate_left_base(detail::get_operations_for<T>(), detail::metadata_for<T>, mid);
+    }
   }
 
   /**
@@ -1890,7 +2021,10 @@ public:
     k %= this->len_;
     if (k == 0)
       return;
-    this->rotate_left_base(detail::get_operations_for<T>(), detail::metadata_for<T>, this->len_ - k);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; len_ - k is below "
+                  "len_, checked above") {
+      this->rotate_left_base(detail::get_operations_for<T>(), detail::metadata_for<T>, this->len_ - k);
+    }
   }
 
   void truncate(size_type new_len) & noexcept {
@@ -1964,7 +2098,9 @@ public:
    * Uses a shortest-shift optimization to run in O(min(index, len - index)) time.
    */
   [[nodiscard]] result<void> try_erase_at(size_type index) & noexcept {
-    return this->try_erase_at_base(detail::get_operations_for<T>(), detail::metadata_for<T>, index);
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      return this->try_erase_at_base(detail::get_operations_for<T>(), detail::metadata_for<T>, index);
+    }
   }
 
   /**
@@ -2065,17 +2201,22 @@ private:
     auto res = try_reserve(new_cap);
     if (!res)
       RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+    if (this->len_ >= this->cap_)
+      RELOCO_UNLIKELY { return reloco::unexpected(error::capacity_exceeded); }
 
     // Now retry the fast path which is guaranteed to succeed
     this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
-    T *ptr = static_cast<T *>(this->data_) + this->head_;
-    auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
-    if (!ctor_res) {
-      this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
-      return reloco::unexpected(ctor_res.error());
+    RELOCO_UNSAFE(
+        "the reserve above left len_ below cap_, checked: the slot before head_ (wrapping) holds no element") {
+      T *ptr = static_cast<T *>(this->data_) + this->head_;
+      auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+      if (!ctor_res) {
+        this->head_ = (this->head_ == this->cap_ - 1) ? 0 : this->head_ + 1;
+        return reloco::unexpected(ctor_res.error());
+      }
+      ++this->len_;
+      return std::ref(*ptr);
     }
-    ++this->len_;
-    return std::ref(*ptr);
   }
 
   template <typename... Args> result<std::reference_wrapper<T>> try_emplace_back_slow(Args &&...args) noexcept {
@@ -2083,18 +2224,22 @@ private:
     auto res = try_reserve(new_cap);
     if (!res)
       RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+    if (this->len_ >= this->cap_)
+      RELOCO_UNLIKELY { return reloco::unexpected(error::capacity_exceeded); }
 
     std::size_t tail = this->head_ + this->len_;
     if (tail >= this->cap_)
       tail -= this->cap_;
 
-    T *ptr = static_cast<T *>(this->data_) + tail;
-    auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
-    if (!ctor_res)
-      return reloco::unexpected(ctor_res.error());
+    RELOCO_UNSAFE("the reserve above left len_ below cap_, checked: the slot at tail holds no element") {
+      T *ptr = static_cast<T *>(this->data_) + tail;
+      auto ctor_res = construction_helpers::try_construct<T>(default_allocator(), ptr, std::forward<Args>(args)...);
+      if (!ctor_res)
+        return reloco::unexpected(ctor_res.error());
 
-    ++this->len_;
-    return std::ref(*ptr);
+      ++this->len_;
+      return std::ref(*ptr);
+    }
   }
 };
 

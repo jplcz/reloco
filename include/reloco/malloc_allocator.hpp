@@ -204,12 +204,11 @@ public:
   ~malloc_allocator_context() noexcept {
     auto *arena = arena_list_;
     while (arena != nullptr) {
-      auto *next = arena->next;
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto *next = arena->next;
         upstream_.deallocate(arena, arena->total_size);
+        arena = next;
       }
-      arena = next;
     }
     arena_list_ = nullptr;
     free_list_ = nullptr;
@@ -230,7 +229,7 @@ public:
       lock_.lock();
       auto *blk = find_free_block(needed);
       if (blk != nullptr) {
-        carve(blk, needed);
+        RELOCO_UNSAFE("@@REASON@@") { carve(blk, needed); }
         lock_.unlock();
         return finalize_block(blk, alignment, bytes);
       }
@@ -254,14 +253,14 @@ public:
     auto *hdr = header_from_user_ptr(ptr);
 
     lock_.lock();
-    std::size_t size = hdr->size();
-    auto *block_start = reinterpret_cast<std::byte *>(hdr);
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::size_t size = hdr->size();
+      auto *block_start = reinterpret_cast<std::byte *>(hdr);
 
-    // Coalesce forward: at most one neighbor can ever be free here (any
-    // free block is already maximally merged with its own next neighbor
-    // the moment it was freed), so a single step suffices.
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      // Coalesce forward: at most one neighbor can ever be free here (any
+      // free block is already maximally merged with its own next neighbor
+      // the moment it was freed), so a single step suffices.
+
       auto *next = reinterpret_cast<detail::malloc_block_header *>(block_start + size);
       if (!next->in_use()) {
         remove_free(next);
@@ -312,26 +311,24 @@ public:
   [[nodiscard]] result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/,
                                                         std::size_t new_size) noexcept {
     auto *hdr = header_from_user_ptr(ptr);
-    auto *user_ptr = static_cast<std::byte *>(ptr);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto *user_ptr = static_cast<std::byte *>(ptr);
 
-    lock_.lock();
-    auto capacity_of = [&]() noexcept -> std::size_t {
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      lock_.lock();
+      auto capacity_of = [&]() noexcept -> std::size_t {
         return static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() - detail::malloc_footer_size -
                                         user_ptr);
-      }
-    };
+      };
 
-    // First see whether the free neighbors give enough room, changing
-    // nothing: a block grown over a neighbor and then left as it was
-    // would keep the neighbor's footer inside it, and freeing the block
-    // after it would coalesce backward into memory this one still owns.
-    const std::size_t have = capacity_of();
-    std::size_t grown = hdr->size();
-    while (have + (grown - hdr->size()) < new_size) {
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      // First see whether the free neighbors give enough room, changing
+      // nothing: a block grown over a neighbor and then left as it was
+      // would keep the neighbor's footer inside it, and freeing the block
+      // after it would coalesce backward into memory this one still owns.
+      const std::size_t have = capacity_of();
+
+      std::size_t grown = hdr->size();
+      while (have + (grown - hdr->size()) < new_size) {
+
         auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
         if (next->in_use()) {
           lock_.unlock();
@@ -339,21 +336,20 @@ public:
         }
         grown += next->size();
       }
-    }
-    // Absorb those neighbors entirely: extend hdr over them and drop them
-    // from the free list -- exactly the forward half of free()'s own coalescing.
-    while (hdr->size() < grown) {
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      // Absorb those neighbors entirely: extend hdr over them and drop them
+      // from the free list -- exactly the forward half of free()'s own coalescing.
+      while (hdr->size() < grown) {
+
         auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
         remove_free(next);
         hdr->set(hdr->size() + next->size(), true);
       }
+
+      write_footer(hdr);
+      const std::size_t capacity = capacity_of();
+      lock_.unlock();
+      return capacity;
     }
-    write_footer(hdr);
-    const std::size_t capacity = capacity_of();
-    lock_.unlock();
-    return capacity;
   }
 
   /**
@@ -373,18 +369,17 @@ public:
     // In-place growth never moves the pointer, so it only helps if the
     // existing pointer already satisfies the requested alignment.
     if (reinterpret_cast<std::uintptr_t>(ptr) % alignment == 0) {
-      if (auto grown = try_expand_in_place(ptr, 0, new_size); grown)
-        return mem_block{ptr, *grown};
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (auto grown = try_expand_in_place(ptr, 0, new_size); grown)
+          return mem_block{ptr, *grown};
+      }
     }
 
     const std::size_t old_capacity = capacity_of_locked(ptr);
     auto new_block = try_memalign(alignment, new_size);
     if (!new_block)
       return new_block;
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-      std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size); }
     free(ptr);
     return new_block;
   }
@@ -401,9 +396,9 @@ private:
   }
 
   [[nodiscard]] static detail::malloc_block_header *header_from_user_ptr(void *ptr) noexcept {
-    auto *p = static_cast<std::byte *>(ptr);
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto *p = static_cast<std::byte *>(ptr);
+
       const std::size_t offset = *(reinterpret_cast<std::size_t *>(p) - 1);
       return reinterpret_cast<detail::malloc_block_header *>(p - offset);
     }
@@ -412,8 +407,7 @@ private:
   [[nodiscard]] std::size_t capacity_of_locked(void *ptr) noexcept {
     lock_.lock();
     auto *hdr = header_from_user_ptr(ptr);
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       const std::size_t capacity = static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
                                                             detail::malloc_footer_size - static_cast<std::byte *>(ptr));
       lock_.unlock();
@@ -422,14 +416,14 @@ private:
   }
 
   static void write_footer(detail::malloc_block_header *hdr) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       auto *footer = reinterpret_cast<detail::malloc_block_footer *>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
                                                                      detail::malloc_footer_size);
       footer->size_and_flag = hdr->size_and_flag;
     }
   }
 
+  RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   void push_free(detail::malloc_block_header *blk) noexcept {
     blk->next_free = free_list_;
     blk->prev_free = nullptr;
@@ -438,6 +432,7 @@ private:
     free_list_ = blk;
   }
 
+  RELOCO_UNSAFE("callers pass a block in this context's free list")
   void remove_free(detail::malloc_block_header *blk) noexcept {
     if (blk->prev_free != nullptr)
       blk->prev_free->next_free = blk->next_free;
@@ -452,9 +447,12 @@ private:
   // preference for predictable, easy-to-audit search behavior over
   // micro-optimized (segregated-free-list/binning) alternatives.
   [[nodiscard]] detail::malloc_block_header *find_free_block(std::size_t required_block_size) noexcept {
-    for (auto *b = free_list_; b != nullptr; b = b->next_free) {
-      if (b->size() >= required_block_size)
-        return b;
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (auto *b = free_list_; b != nullptr; b = b->next_free) {
+
+        if (b->size() >= required_block_size)
+          return b;
+      }
     }
     return nullptr;
   }
@@ -464,6 +462,7 @@ private:
   // over to make that worthwhile (>= malloc_min_block_size); otherwise
   // the whole block (including any small leftover slack) is handed to
   // the caller as-is.
+  RELOCO_UNSAFE("callers pass a free block of this context of at least required_block_size bytes")
   void carve(detail::malloc_block_header *blk, std::size_t required_block_size) noexcept {
     remove_free(blk);
     const std::size_t total = blk->size();
@@ -471,14 +470,13 @@ private:
     if (remainder >= detail::malloc_min_block_size) {
       blk->set(required_block_size, true);
       write_footer(blk);
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-        auto *rem =
-            reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(blk) + required_block_size);
-        rem->set(remainder, false);
-        write_footer(rem);
-        push_free(rem);
-      }
+
+      auto *rem =
+          reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(blk) + required_block_size);
+      rem->set(remainder, false);
+      write_footer(rem);
+      push_free(rem);
+
     } else {
       blk->set(total, true);
       write_footer(blk);
@@ -491,9 +489,9 @@ private:
   // *actual* remaining capacity, which may exceed `bytes`).
   [[nodiscard]] static mem_block finalize_block(detail::malloc_block_header *blk, std::size_t alignment,
                                                 std::size_t bytes) noexcept {
-    auto *block_start = reinterpret_cast<std::byte *>(blk);
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto *block_start = reinterpret_cast<std::byte *>(blk);
+
       auto *payload_start = block_start + detail::malloc_header_size;
       auto *payload_end = block_start + blk->size() - detail::malloc_footer_size;
       auto *user_ptr = reinterpret_cast<std::byte *>(detail::malloc_allocator_align_up(
@@ -512,25 +510,24 @@ private:
   // arena's own sentinels -- unlinks and returns that arena so the caller
   // can release it to upstream_; otherwise returns nullptr and leaves
   // arena_list_ untouched.
+  RELOCO_UNSAFE("callers pass a free block header of this context")
   [[nodiscard]] detail::malloc_arena_header *find_and_unlink_whole_arena(detail::malloc_block_header *hdr) noexcept {
     auto *block_addr = reinterpret_cast<std::byte *>(hdr);
     detail::malloc_arena_header *prev = nullptr;
     for (auto *arena = arena_list_; arena != nullptr; arena = arena->next) {
       auto *arena_base = reinterpret_cast<std::byte *>(arena);
-      RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-        const bool spans_whole_arena =
-            block_addr == arena_base + sizeof(detail::malloc_arena_header) + detail::malloc_min_block_size &&
-            hdr->size() == arena->total_size - sizeof(detail::malloc_arena_header) - 2 * detail::malloc_min_block_size;
-        if (spans_whole_arena) {
-          if (prev != nullptr)
-            prev->next = arena->next;
-          else
-            arena_list_ = arena->next;
-          return arena;
-        }
-        prev = arena;
+
+      const bool spans_whole_arena =
+          block_addr == arena_base + sizeof(detail::malloc_arena_header) + detail::malloc_min_block_size &&
+          hdr->size() == arena->total_size - sizeof(detail::malloc_arena_header) - 2 * detail::malloc_min_block_size;
+      if (spans_whole_arena) {
+        if (prev != nullptr)
+          prev->next = arena->next;
+        else
+          arena_list_ = arena->next;
+        return arena;
       }
+      prev = arena;
     }
     return nullptr;
   }
@@ -545,8 +542,7 @@ private:
     const std::size_t arena_bytes =
         sizeof(detail::malloc_arena_header) + 2 * detail::malloc_min_block_size + wanted_payload;
 
-    RELOCO_UNSAFE("Unsafe by design: wraps libc malloc/free and size queries, which are raw-pointer APIs. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       auto arena_res = upstream_.allocate(arena_bytes, alignof(std::max_align_t));
       if (!arena_res)
         return reloco::unexpected(arena_res.error());
@@ -601,19 +597,21 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    return ctx->try_memalign(alignment, bytes);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_memalign(alignment, bytes); }
   }
 
-  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t) noexcept { ctx->free(ptr); }
+  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { ctx->free(ptr); }
+  }
 
   [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                            std::size_t new_size) noexcept {
-    return ctx->try_expand_in_place(ptr, old_size, new_size);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_expand_in_place(ptr, old_size, new_size); }
   }
 
   [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                     std::size_t new_size, std::size_t alignment) noexcept {
-    return ctx->try_reallocate(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_reallocate(ptr, old_size, new_size, alignment); }
   }
 
   // NOTE: `advise` is intentionally omitted (no partial-range usage advice

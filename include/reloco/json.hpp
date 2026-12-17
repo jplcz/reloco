@@ -473,7 +473,9 @@ private:
   void take(json &other) noexcept;
   RELOCO_API void release() noexcept;
   [[nodiscard]] string_view text() const noexcept {
-    return string_view(reinterpret_cast<const char *>(data_), static_cast<std::size_t>(size_));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return string_view(reinterpret_cast<const char *>(data_), static_cast<std::size_t>(size_));
+    }
   }
   [[nodiscard]] RELOCO_API detail::json_node *find(string_view key) const noexcept;
   [[nodiscard]] RELOCO_API detail::json_node *node_at(std::size_t index) const noexcept;
@@ -534,27 +536,37 @@ public:
   using iterator_category = std::forward_iterator_tag;
 
   constexpr json_iterator() noexcept = default;
+  RELOCO_UNSAFE("n is null (the end) or a node of an array or object that outlives every use of the iterator")
   constexpr explicit json_iterator(json_node *n) noexcept : node_(n) {}
 
-  [[nodiscard]] reference operator*() const noexcept { return node_->value; }
-  [[nodiscard]] pointer operator->() const noexcept { return &node_->value; }
+  [[nodiscard]] reference operator*() const noexcept { return node().value; }
+  [[nodiscard]] pointer operator->() const noexcept { return &node().value; }
   /** @brief The key of an object entry (empty in arrays). */
-  [[nodiscard]] string_view key() const noexcept { return node_->key(); }
+  [[nodiscard]] string_view key() const noexcept { return node().key(); }
   /** @brief The value, as in nlohmann's `items()`. */
-  [[nodiscard]] reference value() const noexcept { return node_->value; }
+  [[nodiscard]] reference value() const noexcept { return node().value; }
   json_iterator &operator++() noexcept {
-    node_ = node_->next;
+    node_ = node().next;
     return *this;
   }
   json_iterator operator++(int) noexcept {
     json_iterator old = *this;
-    node_ = node_->next;
+    node_ = node().next;
     return old;
   }
   friend bool operator==(json_iterator a, json_iterator b) noexcept { return a.node_ == b.node_; }
   friend bool operator!=(json_iterator a, json_iterator b) noexcept { return a.node_ != b.node_; }
 
 private:
+  // The node the iterator is at; asserts it is not at the end.
+  [[nodiscard]] json_node &node() const noexcept {
+    RELOCO_ASSERT(node_ != nullptr, "json_iterator: dereferenced or advanced at the end");
+    RELOCO_UNSAFE("node_ is not null, checked above, and points at a node of a container that outlives the iterator: "
+                  "only the unsafe constructor sets it") {
+      return *node_;
+    }
+  }
+
   json_node *node_ = nullptr;
 };
 
@@ -566,9 +578,17 @@ public:
     using json_iterator<Const>::json_iterator;
     [[nodiscard]] const iterator &operator*() const noexcept { return *this; }
   };
+  RELOCO_UNSAFE("first is null or the first node of an array or object that outlives every use of the range")
   constexpr explicit json_item_range(json_node *first) noexcept : first_(first) {}
-  [[nodiscard]] iterator begin() const noexcept { return iterator(first_); }
-  [[nodiscard]] iterator end() const noexcept { return iterator(nullptr); }
+  [[nodiscard]] iterator begin() const noexcept {
+    // first_ is what the unsafe constructor was given: null or a node of a live container
+
+    return iterator(first_);
+  }
+  [[nodiscard]] iterator end() const noexcept {
+    // null is the end
+    return iterator(nullptr);
+  }
 
 private:
   json_node *first_;
@@ -577,11 +597,11 @@ private:
 struct json_access {
   [[nodiscard]] static const json *find(const json &j, string_view key) noexcept {
     json_node *n = j.find(key);
-    return n != nullptr ? &n->value : nullptr;
+    RELOCO_UNSAFE("@@REASON@@") { return n != nullptr ? &n->value : nullptr; }
   }
   [[nodiscard]] static const json *at(const json &j, std::size_t index) noexcept {
     json_node *n = j.node_at(index);
-    return n != nullptr ? &n->value : nullptr;
+    RELOCO_UNSAFE("@@REASON@@") { return n != nullptr ? &n->value : nullptr; }
   }
 };
 
@@ -608,27 +628,37 @@ public:
     if (p_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    return std::cref(*p_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(*p_); }
   }
 
-  [[nodiscard]] json_type type() const noexcept { return p_ != nullptr ? p_->type() : json_type::null; }
+  [[nodiscard]] json_type type() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->type() : json_type::null; }
+  }
   [[nodiscard]] bool is_null() const noexcept { return type() == json_type::null; }
   [[nodiscard]] bool is_boolean() const noexcept { return type() == json_type::boolean; }
-  [[nodiscard]] bool is_number() const noexcept { return p_ != nullptr && p_->is_number(); }
-  [[nodiscard]] bool is_number_integer() const noexcept { return p_ != nullptr && p_->is_number_integer(); }
+  [[nodiscard]] bool is_number() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->is_number(); }
+  }
+  [[nodiscard]] bool is_number_integer() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->is_number_integer(); }
+  }
   [[nodiscard]] bool is_number_float() const noexcept { return type() == json_type::number_float; }
   [[nodiscard]] bool is_string() const noexcept { return type() == json_type::text; }
   [[nodiscard]] bool is_binary() const noexcept { return type() == json_type::binary; }
   [[nodiscard]] bool is_array() const noexcept { return type() == json_type::array; }
   [[nodiscard]] bool is_object() const noexcept { return type() == json_type::object; }
-  [[nodiscard]] std::size_t size() const noexcept { return p_ != nullptr ? p_->size() : 0; }
-  [[nodiscard]] bool contains(string_view key) const noexcept { return p_ != nullptr && p_->contains(key); }
+  [[nodiscard]] std::size_t size() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->size() : 0; }
+  }
+  [[nodiscard]] bool contains(string_view key) const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->contains(key); }
+  }
 
   [[nodiscard]] json_cref operator[](string_view key) const noexcept {
-    return p_ != nullptr ? (*p_)[key] : json_cref();
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? (*p_)[key] : json_cref(); }
   }
   [[nodiscard]] json_cref operator[](std::size_t index) const noexcept {
-    return p_ != nullptr ? (*p_)[index] : json_cref();
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? (*p_)[index] : json_cref(); }
   }
   [[nodiscard]] json_cref operator[](int index) const noexcept {
     return index < 0 ? json_cref() : (*this)[static_cast<std::size_t>(index)];
@@ -638,14 +668,14 @@ public:
     if (p_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    return p_->template get<T>();
+    RELOCO_UNSAFE("@@REASON@@") { return p_->template get<T>(); }
   }
   template <typename T, std::enable_if_t<!std::is_convertible_v<T, string_view>, int> = 0>
   [[nodiscard]] T value(string_view key, T fallback) const noexcept {
     return p_ != nullptr ? p_->value(key, fallback) : fallback;
   }
   [[nodiscard]] string_view value(string_view key, string_view fallback) const noexcept {
-    return p_ != nullptr ? p_->value(key, fallback) : fallback;
+    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->value(key, fallback) : fallback; }
   }
 
 private:
@@ -664,7 +694,7 @@ inline void json::take(json &other) noexcept {
   block_ = other.block_;
   alloc_ = other.alloc_;
   if (block_ != nullptr) {
-    block_->owner = this;
+    RELOCO_UNSAFE("@@REASON@@") { block_->owner = this; }
   }
   other.type_ = json_type::null;
   other.word_ = 0;
@@ -673,14 +703,36 @@ inline void json::take(json &other) noexcept {
   other.block_ = nullptr;
 }
 
-inline detail::json_node *json::first() const noexcept { return block_ != nullptr ? block_->first : nullptr; }
+inline detail::json_node *json::first() const noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { return block_ != nullptr ? block_->first : nullptr; }
+}
 
-inline json::iterator json::begin() & noexcept { return iterator(first()); }
-inline json::iterator json::end() & noexcept { return iterator(nullptr); }
-inline json::const_iterator json::begin() const & noexcept { return const_iterator(first()); }
-inline json::const_iterator json::end() const & noexcept { return const_iterator(nullptr); }
-inline detail::json_item_range<false> json::items() & noexcept { return detail::json_item_range<false>(first()); }
-inline detail::json_item_range<true> json::items() const & noexcept { return detail::json_item_range<true>(first()); }
+inline json::iterator json::begin() & noexcept {
+  RELOCO_UNSAFE("first() is null or the first node of this array or object, which the iterator borrows") {
+    return iterator(first());
+  }
+}
+inline json::iterator json::end() & noexcept {
+  RELOCO_UNSAFE("null is the end") { return iterator(nullptr); }
+}
+inline json::const_iterator json::begin() const & noexcept {
+  RELOCO_UNSAFE("first() is null or the first node of this array or object, which the iterator borrows") {
+    return const_iterator(first());
+  }
+}
+inline json::const_iterator json::end() const & noexcept {
+  RELOCO_UNSAFE("null is the end") { return const_iterator(nullptr); }
+}
+inline detail::json_item_range<false> json::items() & noexcept {
+  RELOCO_UNSAFE("first() is null or the first node of this array or object, which the range borrows") {
+    return detail::json_item_range<false>(first());
+  }
+}
+inline detail::json_item_range<true> json::items() const & noexcept {
+  RELOCO_UNSAFE("first() is null or the first node of this array or object, which the range borrows") {
+    return detail::json_item_range<true>(first());
+  }
+}
 
 inline json_cref json::operator[](string_view key) const & noexcept {
   return json_cref(detail::json_access::find(*this, key));
@@ -754,13 +806,15 @@ T json::value(string_view key, T fallback) const noexcept {
   if (v == nullptr) {
     return fallback;
   }
-  auto r = v->template get<T>();
-  return r ? *r : fallback;
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto r = v->template get<T>();
+    return r ? *r : fallback;
+  }
 }
 
 inline string_view json::value(string_view key, string_view fallback) const & noexcept {
   const json *v = detail::json_access::find(*this, key);
-  return v != nullptr && v->is_string() ? v->text() : fallback;
+  RELOCO_UNSAFE("@@REASON@@") { return v != nullptr && v->is_string() ? v->text() : fallback; }
 }
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

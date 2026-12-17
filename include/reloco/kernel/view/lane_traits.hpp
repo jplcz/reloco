@@ -39,8 +39,10 @@ template <class T, std::size_t W> struct lane_traits {
     RELOCO_KERNEL_CHECK(from.size() == W, "lane_traits::load: span must hold exactly W elements");
     type lane{};
 
-    for (std::size_t k = 0; k < W; ++k)
-      lane.unchecked_at(k) = from.unchecked_at(k);
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (std::size_t k = 0; k < W; ++k)
+        lane.unchecked_at(k) = from.unchecked_at(k);
+    }
 
     return lane;
   }
@@ -48,8 +50,10 @@ template <class T, std::size_t W> struct lane_traits {
   static constexpr void store(span<std::remove_const_t<T>> to, const type &lane) noexcept {
     RELOCO_KERNEL_CHECK(to.size() == W, "lane_traits::store: span must hold exactly W elements");
 
-    for (std::size_t k = 0; k < W; ++k)
-      to.unchecked_at(k) = lane.unchecked_at(k);
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (std::size_t k = 0; k < W; ++k)
+        to.unchecked_at(k) = lane.unchecked_at(k);
+    }
   }
 };
 

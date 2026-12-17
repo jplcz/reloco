@@ -288,10 +288,8 @@ public:
   // Element access: checked tier (RELOCO_ASSERT, active under NDEBUG)
   // -------------------------------------------------------------------------
 
-  RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND { return data_[index]; }
-  RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
-    return data_[index];
-  }
+  [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND { return data_[index]; }
+  [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND { return data_[index]; }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND { return data_.front(); }
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND { return data_.front(); }
@@ -396,8 +394,10 @@ private:
 
   [[nodiscard]] result<void> append_all(const storage_t &source) noexcept {
     for (size_type i = 0; i < source.size(); ++i) {
-      if (auto res = data_.try_push_back(source.unsafe_at(i)); !res) {
-        return res;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (auto res = data_.try_push_back(source.unsafe_at(i)); !res) {
+          return res;
+        }
       }
     }
     return {};
@@ -444,7 +444,10 @@ private:
 };
 
 /** @brief `secure_vector<T>` is trivially relocatable: its handle is a `vector<T>` handle. */
-template <typename T> struct is_trivially_relocatable<secure_vector<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<secure_vector<T>> : std::true_type {};
 
 template <typename T> struct collection_view_traits<reloco::secure_vector<T>> {
   using element_type = T;

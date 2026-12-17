@@ -120,7 +120,7 @@ template <typename T, typename Hash, typename KeyEqual> struct container_ref_tra
     }
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return const_cast<element_type *>(&found_res->get());
+    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
   }
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
@@ -128,7 +128,9 @@ template <typename T, typename Hash, typename KeyEqual> struct container_ref_tra
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    c.for_each([visitor_ctx, visit](const T &val) noexcept { visit(visitor_ctx, val, const_cast<T &>(val)); });
+    c.for_each([visitor_ctx, visit](const T &val) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+    });
   }
 };
 
@@ -140,7 +142,8 @@ template <typename T, typename Hash, typename KeyEqual> struct container_ref_tra
  * unconditionally trivially relocatable for any `U`, see `vector.hpp`.
  */
 template <typename T, typename Hash, typename KeyEqual>
-struct is_trivially_relocatable<flat_hash_set<T, Hash, KeyEqual>>
+struct RELOCO_UNSAFE("its slots live in memory it points to and refer to no address of its own: it relocates when its "
+                     "inline hasher and comparator do") is_trivially_relocatable<flat_hash_set<T, Hash, KeyEqual>>
     : std::conjunction<is_trivially_relocatable<Hash>, is_trivially_relocatable<KeyEqual>> {};
 
 } // namespace reloco

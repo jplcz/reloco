@@ -68,22 +68,27 @@ public:
   // Intentionally empty: the whole point of this type.
   ~manually_drop() noexcept = default;
 
-  [[nodiscard]] T &get() & noexcept RELOCO_LIFETIMEBOUND { return slot_.value; }
-  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND { return slot_.value; }
+  [[nodiscard]] T &get() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("every constructor constructs the value, and only the unsafe drop() ends it") { return slot_.value; }
+  }
+  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("every constructor constructs the value, and only the unsafe drop() ends it") { return slot_.value; }
+  }
   T &get() && = delete;
   const T &get() const && = delete;
 
-  [[nodiscard]] RELOCO_CHECKED T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return get(); }
-  [[nodiscard]] RELOCO_CHECKED const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
   T &operator*() && = delete;
   const T &operator*() const && = delete;
 
-  [[nodiscard]] RELOCO_CHECKED T *operator->() & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
-  [[nodiscard]] RELOCO_CHECKED const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
+  [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
   T *operator->() && = delete;
   const T *operator->() const && = delete;
 
   /** @brief Runs `T`'s destructor now. Must be called at most once; the value must not be used afterwards. */
+  RELOCO_UNSAFE("callers ensure the value is alive, and is neither used nor dropped again afterwards")
   void drop() & noexcept { get().~T(); }
 
   /** @brief Moves the value out and returns it as an ordinary owned value (which will be destroyed normally). */

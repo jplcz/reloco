@@ -122,15 +122,15 @@ TEST(RcTest, LastOwnerReleasingDestroysTheObject) {
 }
 
 TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    auto r = reloco::try_create_rc<widget>(9);
-    reloco::rc<widget> a = std::move(r.value());
-    reloco::rc<widget> b = std::move(a);
-    EXPECT_FALSE(a);
-    EXPECT_TRUE(b);
-    EXPECT_EQ(b->value, 9);
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  auto r = reloco::try_create_rc<widget>(9);
+  reloco::rc<widget> a = std::move(r.value());
+  reloco::rc<widget> b = std::move(a);
+  EXPECT_FALSE(a);
+  EXPECT_TRUE(b);
+  EXPECT_EQ(b->value, 9);
 }
 
 TEST(RcTest, WeakRcLockSucceedsWhileObjectAlive) {
@@ -274,18 +274,18 @@ TEST(RcExtrasTest, MakeMutClonesWhenSharedAndKeepsOthersIntact) {
 }
 
 TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
-  RELOCO_UNSAFE("`before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that "
-                "borrows nothing); it is never dereferenced once the value may have moved.") {
-    auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
-    auto *before = a.get();
-    EXPECT_EQ(a.try_make_mut().value(), before);
+  // `before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that borrows
+  // nothing); it is never dereferenced once the value may have moved.
 
-    auto w = reloco::downgrade(a);
-    ASSERT_TRUE(a.try_make_mut());
-    EXPECT_NE(a.get(), before);
-    EXPECT_TRUE(w.expired());
-    EXPECT_EQ(a->value, 1);
-  }
+  auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
+  auto *before = a.get();
+  EXPECT_EQ(a.try_make_mut().value(), before);
+
+  auto w = reloco::downgrade(a);
+  ASSERT_TRUE(a.try_make_mut());
+  EXPECT_NE(a.get(), before);
+  EXPECT_TRUE(w.expired());
+  EXPECT_EQ(a->value, 1);
 }
 
 TEST(RcExtrasTest, MakeMutAllocationFailureLeavesRcUnchanged) {

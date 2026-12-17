@@ -61,14 +61,16 @@ namespace reloco {
  * `T2` are.
  */
 template <typename T1, typename T2>
-struct is_trivially_relocatable<std::pair<T1, T2>>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<std::pair<T1, T2>>
     : std::bool_constant<is_trivially_relocatable_v<T1> && is_trivially_relocatable_v<T2>> {};
 
 /**
  * @brief `std::tuple<Ts...>` is trivially relocatable iff every `Ts` is.
  */
 template <typename... Ts>
-struct is_trivially_relocatable<std::tuple<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<std::tuple<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
 
 /**
  * @brief `std::optional<T>` is trivially relocatable iff `T` is -- it
@@ -76,7 +78,9 @@ struct is_trivially_relocatable<std::tuple<Ts...>> : std::bool_constant<(is_triv
  * itself. Mirrors `reloco::optional<T>`'s own specialization (see
  * `optional.hpp`).
  */
-template <typename T> struct is_trivially_relocatable<std::optional<T>> : is_trivially_relocatable<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<std::optional<T>> : is_trivially_relocatable<T> {};
 
 /**
  * @brief `std::variant<Ts...>` is trivially relocatable iff every `Ts` is --
@@ -84,6 +88,7 @@ template <typename T> struct is_trivially_relocatable<std::optional<T>> : is_tri
  * pointer back into itself.
  */
 template <typename... Ts>
-struct is_trivially_relocatable<std::variant<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<std::variant<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
 
 } // namespace reloco

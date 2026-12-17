@@ -154,7 +154,7 @@ struct RELOCO_EXPORT sw_cookie_traits {
 
   template <typename T> [[nodiscard]] static T *auth(internal_type val) noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
-    return reinterpret_cast<T *>(val ^ cookie());
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<T *>(val ^ cookie()); }
   }
 
 private:
@@ -211,7 +211,7 @@ struct RELOCO_EXPORT sw_signed_cookie_traits {
         RELOCO_TRAP();
       }
     // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
-    return reinterpret_cast<T *>(val.x[0] ^ obfuscation_cookie());
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<T *>(val.x[0] ^ obfuscation_cookie()); }
   }
 
 private:
@@ -324,7 +324,7 @@ public:
 
   // Enable ONLY if U (which is T) is not void
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  RELOCO_CHECKED [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     U *result = static_cast<U *>(get());
     RELOCO_ASSERT(result != nullptr, "Dereferencing null pointer");
     return result; // Optimized: don't call get() twice
@@ -332,10 +332,10 @@ public:
 
   // Enable ONLY if U (which is T) is not void
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  RELOCO_CHECKED [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     U *result = static_cast<U *>(get());
     RELOCO_ASSERT(result != nullptr, "Dereferencing null pointer");
-    return *result; // Optimized: don't call get() twice
+    RELOCO_UNSAFE("@@REASON@@") { return *result; } // Optimized: don't call get() twice
   }
 
   // ---- Modifiers ----

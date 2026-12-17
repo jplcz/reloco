@@ -181,10 +181,15 @@ public:
    * `has_data = true`.
    */
   struct vtable {
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     size_type (*size)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     bool (*empty)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     void (*for_each)(const void *ctx, void *visitor_ctx, detail::collection_visit_fn<T> visit) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
     const T &(*at)(const void *ctx, size_type index) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     const T *(*data)(const void *ctx) noexcept;
     bool is_random_access;
   };
@@ -219,24 +224,44 @@ public:
    * @brief Returns the number of elements in the bound container, or `0` if
    * unbound.
    */
-  [[nodiscard]] size_type size() const noexcept { return vtbl_ ? vtbl_->size(ctx_) : 0; }
+  [[nodiscard]] size_type size() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return vtbl_ ? vtbl_->size(ctx_) : 0;
+    }
+  }
 
   /**
    * @brief Checks whether the bound container (or the view itself) is empty.
    */
-  [[nodiscard]] bool empty() const noexcept { return !vtbl_ || vtbl_->empty(ctx_); }
+  [[nodiscard]] bool empty() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return !vtbl_ || vtbl_->empty(ctx_);
+    }
+  }
 
   /**
    * @brief Reports whether the bound container's `collection_view_traits`
    * declares indexed access as O(1).
    */
-  [[nodiscard]] constexpr bool is_random_access() const noexcept { return vtbl_ && vtbl_->is_random_access; }
+  [[nodiscard]] constexpr bool is_random_access() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return vtbl_ && vtbl_->is_random_access;
+    }
+  }
 
   /**
    * @brief Reports whether `try_data()`/`data()`/`unsafe_data()` are usable,
    * i.e. whether the bound container's adapter declared `has_data = true`.
    */
-  [[nodiscard]] constexpr bool supports_direct_access() const noexcept { return vtbl_ && vtbl_->data != nullptr; }
+  [[nodiscard]] constexpr bool supports_direct_access() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return vtbl_ && vtbl_->data != nullptr;
+    }
+  }
 
   /**
    * @brief Visits every element of the bound container in order.
@@ -246,8 +271,12 @@ public:
     if (!vtbl_)
       return;
     using decayed_fn = std::remove_reference_t<Fn>;
-    vtbl_->for_each(ctx_, std::addressof(fn),
-                    [](void *visitor_ctx, const T &elem) noexcept { (*static_cast<decayed_fn *>(visitor_ctx))(elem); });
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this view's use") {
+      vtbl_->for_each(ctx_, std::addressof(fn), [](void *visitor_ctx, const T &elem) noexcept {
+        (*static_cast<decayed_fn *>(visitor_ctx))(elem);
+      });
+    }
   }
 
   /**
@@ -257,7 +286,9 @@ public:
   [[nodiscard]] result<const T *> try_data() const noexcept RELOCO_LIFETIMEBOUND {
     if (!supports_direct_access())
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->data(ctx_);
+    RELOCO_UNSAFE("supports_direct_access() is checked above: vtbl_ is set and has a data entry") {
+      return vtbl_->data(ctx_);
+    }
   }
 
   /**
@@ -266,7 +297,9 @@ public:
    */
   [[nodiscard]] const T *data() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(supports_direct_access(), "collection_view does not support contiguous data access");
-    return vtbl_->data(ctx_);
+    RELOCO_UNSAFE("supports_direct_access() is asserted above: vtbl_ is set and has a data entry") {
+      return vtbl_->data(ctx_);
+    }
   }
 
   /**
@@ -284,9 +317,11 @@ public:
    * @param index Zero-based index of the element to access.
    */
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
-    if (!vtbl_ || index >= vtbl_->size(ctx_))
-      return reloco::unexpected(error::out_of_bounds);
-    return std::cref(vtbl_->at(ctx_, index));
+    RELOCO_UNSAFE("vtbl_ is checked first, and index against its size, before the element is read") {
+      if (!vtbl_ || index >= vtbl_->size(ctx_))
+        return reloco::unexpected(error::out_of_bounds);
+      return std::cref(vtbl_->at(ctx_, index));
+    }
   }
 
   /**
@@ -294,8 +329,12 @@ public:
    * @param index Zero-based index of the element to access.
    */
   [[nodiscard]] const T &at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(vtbl_ && index < vtbl_->size(ctx_), "collection_view index out of bounds");
-    return vtbl_->at(ctx_, index);
+    RELOCO_UNSAFE("the assert checks vtbl_ first: a null table never reaches its size entry") {
+      RELOCO_ASSERT(vtbl_ && index < vtbl_->size(ctx_), "collection_view index out of bounds");
+    }
+    RELOCO_UNSAFE("asserted above: vtbl_ is set and index is below the container's size") {
+      return vtbl_->at(ctx_, index);
+    }
   }
 
   /**
@@ -315,17 +354,22 @@ protected:
   [[nodiscard]] void *context() const noexcept { return ctx_; }
 
 private:
-  template <typename Container> static size_type size_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static size_type size_entry(const void *ctx) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
 
-  template <typename Container> static bool empty_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static bool empty_entry(const void *ctx) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
 
   template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
   static void for_each_entry(const void *ctx, void *visitor_ctx, detail::collection_visit_fn<T> visit) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     const auto &container = *static_cast<const Container *>(ctx);
@@ -334,7 +378,9 @@ private:
       visit(visitor_ctx, traits::at(container, i));
   }
 
-  template <typename Container> static const T &at_entry(const void *ctx, size_type index) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
+  static const T &at_entry(const void *ctx, size_type index) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::at(*static_cast<const Container *>(ctx), index);
   }
@@ -342,7 +388,12 @@ private:
   template <typename Container> static constexpr auto data_entry() noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     if constexpr (traits::has_data) {
-      return +[](const void *ctx) noexcept -> const T * { return traits::data(*static_cast<const Container *>(ctx)); };
+      return +[](const void *ctx) noexcept -> const T * {
+        RELOCO_UNSAFE("this entry is installed only in tables made for Container, which are called with the context of "
+                      "such a container") {
+          return traits::data(*static_cast<const Container *>(ctx));
+        }
+      };
     } else {
       return static_cast<const T *(*)(const void *) noexcept>(nullptr);
     }
@@ -384,8 +435,11 @@ public:
    * operations.
    */
   struct mutable_vtable {
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     void (*for_each)(const void *ctx, void *visitor_ctx, detail::collection_mutable_visit_fn<T> visit) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
     T &(*at)(const void *ctx, size_type index) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     T *(*data)(const void *ctx) noexcept;
   };
 
@@ -425,8 +479,10 @@ public:
     if (!mvtbl_)
       return;
     using decayed_fn = std::remove_reference_t<Fn>;
-    mvtbl_->for_each(this->context(), std::addressof(fn),
-                     [](void *visitor_ctx, T &elem) noexcept { (*static_cast<decayed_fn *>(visitor_ctx))(elem); });
+    RELOCO_UNSAFE("mvtbl_ is not null, checked above: the table made for the container context() points at") {
+      mvtbl_->for_each(this->context(), std::addressof(fn),
+                       [](void *visitor_ctx, T &elem) noexcept { (*static_cast<decayed_fn *>(visitor_ctx))(elem); });
+    }
   }
 
   using base::data;
@@ -438,9 +494,11 @@ public:
    * adapter supports it.
    */
   [[nodiscard]] result<T *> try_data() noexcept RELOCO_LIFETIMEBOUND {
-    if (!mvtbl_ || !mvtbl_->data)
-      return reloco::unexpected(error::unsupported_operation);
-    return mvtbl_->data(this->context());
+    RELOCO_UNSAFE("mvtbl_ and its data entry are checked before data is called") {
+      if (!mvtbl_ || !mvtbl_->data)
+        return reloco::unexpected(error::unsupported_operation);
+      return mvtbl_->data(this->context());
+    }
   }
 
   /**
@@ -448,8 +506,10 @@ public:
    * precondition check.
    */
   [[nodiscard]] T *data() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(mvtbl_ && mvtbl_->data, "mutable_collection_view does not support contiguous data access");
-    return mvtbl_->data(this->context());
+    RELOCO_UNSAFE("the assert checks mvtbl_ first: a null table is never dereferenced") {
+      RELOCO_ASSERT(mvtbl_ && mvtbl_->data, "mutable_collection_view does not support contiguous data access");
+    }
+    RELOCO_UNSAFE("asserted above: mvtbl_ and its data entry are set") { return mvtbl_->data(this->context()); }
   }
 
   /**
@@ -482,7 +542,9 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept RELOCO_LIFETIMEBOUND {
     if (!mvtbl_ || index >= this->size())
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(mvtbl_->at(this->context(), index));
+    RELOCO_UNSAFE("checked above: mvtbl_ is set and index is below the container's size") {
+      return std::ref(mvtbl_->at(this->context(), index));
+    }
   }
 
   /**
@@ -491,7 +553,9 @@ public:
    */
   [[nodiscard]] T &at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(mvtbl_ && index < this->size(), "mutable_collection_view index out of bounds");
-    return mvtbl_->at(this->context(), index);
+    RELOCO_UNSAFE("asserted above: mvtbl_ is set and index is below the container's size") {
+      return mvtbl_->at(this->context(), index);
+    }
   }
 
   /**
@@ -505,6 +569,7 @@ public:
 
 private:
   template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
   static void mutable_for_each_entry(const void *ctx, void *visitor_ctx,
                                      detail::collection_mutable_visit_fn<T> visit) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
@@ -515,11 +580,16 @@ private:
       visit(visitor_ctx, traits::at(container, i));
   }
 
-  template <typename Container> static T &mutable_at_entry(const void *ctx, size_type index) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
+  static T &mutable_at_entry(const void *ctx, size_type index) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     // NOLINTNEXTLINE(reloco-banned-construct): type-erased context carries const-ness separately; restored before use.
-    auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
-    return traits::at(container, index);
+    RELOCO_UNSAFE("callers pass the context of a mutable Container, made from a mutable container: only its constness "
+                  "is restored") {
+      auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
+      return traits::at(container, index);
+    }
   }
 
   template <typename Container> static constexpr auto mutable_data_entry() noexcept {
@@ -528,8 +598,11 @@ private:
       return +[](const void *ctx) noexcept -> T * {
         // type-erased context carries const-ness separately; restored before use.
         // NOLINTNEXTLINE(reloco-banned-construct)
-        auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
-        return traits::data(container);
+        RELOCO_UNSAFE("this entry is installed only in tables made for a mutable Container, which are called with the "
+                      "context of such a container: only its constness is restored") {
+          auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
+          return traits::data(container);
+        }
       };
     } else {
       return static_cast<T *(*)(const void *) noexcept>(nullptr);
@@ -602,8 +675,14 @@ template <typename T, std::size_t N> struct collection_view_traits<std::array<T,
 
   static std::size_t size(const std::array<T, N> &) noexcept { return N; }
   static bool empty(const std::array<T, N> &c) noexcept { return c.empty(); }
-  static T &at(std::array<T, N> &c, std::size_t index) noexcept { return c[index]; }
-  static const T &at(const std::array<T, N> &c, std::size_t index) noexcept { return c[index]; }
+  static T &at(std::array<T, N> &c, std::size_t index) noexcept {
+    RELOCO_ASSERT(index < N, "collection_view: index out of bounds");
+    RELOCO_UNSAFE("index is below N, asserted above") { return c[index]; }
+  }
+  static const T &at(const std::array<T, N> &c, std::size_t index) noexcept {
+    RELOCO_ASSERT(index < N, "collection_view: index out of bounds");
+    RELOCO_UNSAFE("index is below N, asserted above") { return c[index]; }
+  }
   static T *data(std::array<T, N> &c) noexcept { return c.data(); }
   static const T *data(const std::array<T, N> &c) noexcept { return c.data(); }
 };
@@ -630,8 +709,8 @@ template <typename T> struct collection_view_traits<std::span<T>> {
   static std::size_t size(const std::span<T> &c) noexcept { return c.size(); }
   static bool empty(const std::span<T> &c) noexcept { return c.empty(); }
   static T &at(const std::span<T> &c, std::size_t index) noexcept {
-    // collection_view checks index < size() before it calls at
-    return c[index];
+    RELOCO_ASSERT(index < c.size(), "collection_view: index out of bounds");
+    RELOCO_UNSAFE("index is below the span's size, asserted above") { return c[index]; }
   }
   static T *data(const std::span<T> &c) noexcept { return c.data(); }
 };

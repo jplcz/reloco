@@ -113,18 +113,18 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
 }
 
 TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    task t1(9), t2(10);
-    task_list source;
-    source.push_back(t1);
-    source.push_back(t2);
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    task_list moved(static_cast<task_list &&>(source));
-    EXPECT_TRUE(source.empty());
-    EXPECT_EQ(moved.size(), 2u);
+  task t1(9), t2(10);
+  task_list source;
+  source.push_back(t1);
+  source.push_back(t2);
 
-    moved.erase(moved.iterator_to(t1));
-    moved.erase(moved.iterator_to(t2));
-  }
+  task_list moved(static_cast<task_list &&>(source));
+  EXPECT_TRUE(source.empty());
+  EXPECT_EQ(moved.size(), 2u);
+
+  moved.erase(moved.iterator_to(t1));
+  moved.erase(moved.iterator_to(t2));
 }

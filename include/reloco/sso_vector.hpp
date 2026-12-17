@@ -121,18 +121,24 @@ public:
   sso_vector &operator=(const sso_vector &) = delete;
 
   sso_vector(sso_vector &&other) noexcept : base_t(this->storage_bytes_, InlineCapacity, other.get_allocator()) {
-    base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    RELOCO_UNSAFE("@@REASON@@") {
+      base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    }
   }
 
   sso_vector &operator=(sso_vector &&other) noexcept {
     if (this != &other) {
       this->clear();
-      base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("@@REASON@@") {
+        base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
 
-  ~sso_vector() noexcept { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~sso_vector() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // ---- fallible construction / cloning (see concepts.hpp) ----
 
@@ -176,7 +182,9 @@ public:
    * @brief Allocates an sso_vector of @p count **uninitialized** elements (inline when they fit); see
    * `try_resize_for_overwrite` for the contract and the restrictions on `T`.
    */
-  [[nodiscard]] static result<sso_vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are "
+                              "uninitialized") static result<sso_vector> try_allocate_for_overwrite(
+      allocator_ref alloc, size_type count) noexcept {
     auto vec = try_allocate(alloc, count);
     if (!vec) {
       return vec;
@@ -188,7 +196,9 @@ public:
   }
 
   /** @brief `try_allocate_for_overwrite` using the default allocator. */
-  [[nodiscard]] static result<sso_vector> try_create_for_overwrite(size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are "
+                              "uninitialized") static result<sso_vector> try_create_for_overwrite(
+      size_type count) noexcept {
     return try_allocate_for_overwrite(default_allocator(), count);
   }
 
@@ -218,11 +228,14 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    if (detail::get_operations_for<T>()->clone_range) {
-      if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
-                                                                        clone.data_, this->size_, alloc);
-          !clone_res) {
-        return reloco::unexpected(clone_res.error());
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (detail::get_operations_for<T>()->clone_range) {
+
+        if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
+                                                                          clone.data_, this->size_, alloc);
+            !clone_res) {
+          return reloco::unexpected(clone_res.error());
+        }
       }
     }
     RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;

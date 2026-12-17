@@ -40,8 +40,10 @@ RELOCO_KERNEL_BEGIN
 template <class T> constexpr void fill(span<T> out, const std::remove_const_t<T> &value) noexcept {
   static_assert(!std::is_const_v<T>, "fill needs a mutable span");
 
-  for (std::size_t i = 0; i < out.size(); ++i) // i < size by the loop bound
-    out.unchecked_at(i) = value;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (std::size_t i = 0; i < out.size(); ++i) // i < size by the loop bound
+      out.unchecked_at(i) = value;
+  }
 }
 
 /** @brief Copies `in` to the start of `out`; `out_of_bounds` if `out` is shorter, `invalid_argument` if they overlap.

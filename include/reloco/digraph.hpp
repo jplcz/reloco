@@ -272,6 +272,9 @@ private:
 /// `digraph`'s handle is just a `vector<vector<size_type>>`, itself always
 /// trivially relocatable regardless of the (fixed, non-template) element
 /// type -- see `relocatable.hpp`.
-template <> struct is_trivially_relocatable<digraph> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<digraph> : std::true_type {};
 
 } // namespace reloco

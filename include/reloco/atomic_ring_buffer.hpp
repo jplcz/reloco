@@ -219,7 +219,9 @@ public:
 
     static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
     static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
-    return try_write(span<const T>(reinterpret_cast<const T *>(&obj), sizeof(U) / sizeof(T)));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return try_write(span<const T>(reinterpret_cast<const T *>(&obj), sizeof(U) / sizeof(T)));
+    }
   }
 
   // ---- RAII Zero-Copy Write Transaction (Typestate Protected) ----
@@ -229,6 +231,7 @@ public:
     std::pair<span<T>, span<T>> spans_;
 
     friend class spsc_ring_buffer;
+    RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
     write_tx(spsc_ring_buffer *buf, size_type min_space) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
         : buf_(buf), spans_(buf->write_slices(min_space)) {}
 
@@ -256,7 +259,7 @@ public:
 
     void commit(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        buf_->commit(count);
+        RELOCO_UNSAFE("@@REASON@@") { buf_->commit(count); }
         buf_ = nullptr;
       }
     }
@@ -266,7 +269,7 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather write transaction.
    */
   [[nodiscard]] write_tx begin_write(size_type min_space = 1) & noexcept RELOCO_LIFETIMEBOUND {
-    return write_tx(this, min_space);
+    RELOCO_UNSAFE("@@REASON@@") { return write_tx(this, min_space); }
   }
 
   /**
@@ -482,6 +485,7 @@ public:
     std::pair<span<const T>, span<const T>> spans_;
 
     friend class spsc_ring_buffer;
+    RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
     explicit read_tx(spsc_ring_buffer *buf, size_type min_elements) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
         : buf_(buf), spans_(buf->read_slices(min_elements)) {}
 
@@ -511,7 +515,7 @@ public:
 
     void consume(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        buf_->consume(count);
+        RELOCO_UNSAFE("@@REASON@@") { buf_->consume(count); }
         buf_ = nullptr;
       }
     }
@@ -521,7 +525,7 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather read transaction.
    */
   [[nodiscard]] read_tx begin_read(size_type min_elements = 1) & noexcept RELOCO_LIFETIMEBOUND {
-    return read_tx(this, min_elements);
+    RELOCO_UNSAFE("@@REASON@@") { return read_tx(this, min_elements); }
   }
 
   /**
@@ -573,6 +577,7 @@ public:
 template <typename T, std::size_t Capacity> class inline_spsc_ring_buffer : public spsc_ring_buffer<T> {
   static_assert((Capacity >= 2) && ((Capacity & (Capacity - 1)) == 0), "Inline SPSC capacity must be a power of 2");
 
+  RELOCO_UNSAFE("raw storage: a slot holds an object only between the producer's publish and the consumer's take")
   alignas(T) std::byte storage_[Capacity * sizeof(T)];
 
 public:

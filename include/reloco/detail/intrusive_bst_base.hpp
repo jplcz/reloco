@@ -105,6 +105,7 @@ public:
 
   constexpr intrusive_bst_iterator() noexcept = default;
 
+  RELOCO_UNSAFE("callers pass null or a node of the tree rooted at root, which outlives the iterator")
   constexpr intrusive_bst_iterator(T *node, T *root) noexcept : m_node(node), m_root(root) {}
 
   // Mutable -> const conversion only, same direction every other reloco
@@ -113,18 +114,18 @@ public:
   explicit constexpr intrusive_bst_iterator(const intrusive_bst_iterator<T, Hook, WasConst> &other) noexcept
       : m_node(other.node()), m_root(other.root()) {}
 
-  RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept {
+  [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(m_node != nullptr, "dereferenced end() iterator");
-    return *m_node;
+    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
   }
-  RELOCO_CHECKED [[nodiscard]] pointer operator->() const noexcept {
+  [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(m_node != nullptr, "dereferenced end() iterator");
     return m_node;
   }
 
   intrusive_bst_iterator &operator++() & noexcept {
     RELOCO_ASSERT(m_node != nullptr, "reloco::detail::intrusive_bst_iterator: incrementing an end() iterator");
-    m_node = successor(m_node);
+    RELOCO_UNSAFE("@@REASON@@") { m_node = successor(m_node); }
     return *this;
   }
   intrusive_bst_iterator operator++(int) noexcept {
@@ -133,7 +134,7 @@ public:
     return tmp;
   }
   intrusive_bst_iterator &operator--() & noexcept {
-    m_node = m_node != nullptr ? predecessor(m_node) : rightmost(m_root);
+    RELOCO_UNSAFE("@@REASON@@") { m_node = m_node != nullptr ? predecessor(m_node) : rightmost(m_root); }
     return *this;
   }
   intrusive_bst_iterator operator--(int) noexcept {
@@ -156,6 +157,7 @@ public:
   [[nodiscard]] constexpr T *root() const & noexcept { return m_root; }
 
 private:
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *leftmost(T *node) noexcept {
     if (node == nullptr)
       return nullptr;
@@ -163,6 +165,7 @@ private:
       node = (node->*Hook).left;
     return node;
   }
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *rightmost(T *node) noexcept {
     if (node == nullptr)
       return nullptr;
@@ -170,7 +173,7 @@ private:
       node = (node->*Hook).right;
     return node;
   }
-  [[nodiscard]] static T *successor(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *successor(T *node) noexcept {
     if ((node->*Hook).right != nullptr)
       return leftmost((node->*Hook).right);
     T *parent = (node->*Hook).parent;
@@ -180,7 +183,7 @@ private:
     }
     return parent;
   }
-  [[nodiscard]] static T *predecessor(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *predecessor(T *node) noexcept {
     if ((node->*Hook).left != nullptr)
       return rightmost((node->*Hook).left);
     T *parent = (node->*Hook).parent;
@@ -227,10 +230,14 @@ public:
   size_type size() const && = delete;
   bool empty() const && = delete;
 
-  [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND { return iterator(leftmost(root_), root_); }
-  [[nodiscard]] iterator end() & noexcept RELOCO_LIFETIMEBOUND { return iterator(nullptr, root_); }
+  [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(leftmost(root_), root_); }
+  }
+  [[nodiscard]] iterator end() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(nullptr, root_); }
+  }
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
-    return const_iterator(leftmost(root_), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(leftmost(root_), root_); }
   }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(nullptr, root_); }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
@@ -254,18 +261,19 @@ public:
   RELOCO_GENERATE_ITER()
 
   /** @brief Builds an iterator pointing at @p node, currently linked into *this* tree. */
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
   [[nodiscard]] iterator iterator_to(T &node) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
     return iterator(&node, root_);
   }
 
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
   [[nodiscard]] const_iterator iterator_to(const T &node) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE(
-        "Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.") {
-      RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
-                    "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
-      return const_iterator(const_cast<T *>(&node), root_);
-    }
+    // Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.
+
+    RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
+                  "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
+    return const_iterator(const_cast<T *>(&node), root_);
   }
 
   iterator iterator_to(T &node) && = delete;
@@ -278,7 +286,7 @@ public:
    * cursor directly off of this return value instead of needing a separate
    * lookahead step.
    */
-  iterator erase(iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
+  RELOCO_UNSAFE("callers pass an iterator of this tree") iterator erase(iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -299,6 +307,7 @@ public:
    * unlike single-element `erase`, which can safely cache `++pos` first
    * because only the single erased node's links change.
    */
+  RELOCO_UNSAFE("callers pass a range of this tree")
   iterator erase(iterator first, iterator last) & noexcept RELOCO_LIFETIMEBOUND {
     while (first != last) {
       T &node = *first;
@@ -324,7 +333,7 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    return std::ref(*found);
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*found); }
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) const && = delete;
 
@@ -338,7 +347,7 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    derived().unlink(*found);
+    RELOCO_UNSAFE("@@REASON@@") { derived().unlink(*found); }
     return {};
   }
 
@@ -347,7 +356,7 @@ public:
    * (no re-walk needed to locate it). `RELOCO_ASSERT`s @p node is
    * currently linked.
    */
-  void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::remove: node is not linked");
     derived().unlink(node);
   }
@@ -355,38 +364,46 @@ public:
 
   /** @brief Reference to the smallest element, without removing it. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() const & noexcept {
-    T *node = leftmost(root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = leftmost(root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+      return std::ref(*node);
+    }
   }
   result<std::reference_wrapper<T>> try_first() const && = delete;
 
   /** @brief Reference to the greatest element, without removing it. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() const & noexcept {
-    T *node = rightmost(root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = rightmost(root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+      return std::ref(*node);
+    }
   }
   result<std::reference_wrapper<T>> try_last() const && = delete;
 
   /** @brief Unlinks and returns the smallest element. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_first() & noexcept {
-    T *node = leftmost(root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    derived().unlink(*node);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = leftmost(root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+      derived().unlink(*node);
+      return std::ref(*node);
+    }
   }
 
   /** @brief Unlinks and returns the greatest element. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_last() & noexcept {
-    T *node = rightmost(root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    derived().unlink(*node);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = rightmost(root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+      derived().unlink(*node);
+      return std::ref(*node);
+    }
   }
 
   /**
@@ -396,10 +413,10 @@ public:
    * Plain walk, never restructures.
    */
   template <typename K> [[nodiscard]] iterator lower_bound(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
-    return iterator(lower_bound_ptr(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(lower_bound_ptr(key), root_); }
   }
   template <typename K> [[nodiscard]] const_iterator lower_bound(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    return const_iterator(lower_bound_ptr(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(lower_bound_ptr(key), root_); }
   }
   template <typename K> iterator lower_bound(const K &key) && = delete;
   template <typename K> const_iterator lower_bound(const K &key) const && = delete;
@@ -411,10 +428,10 @@ public:
    * Plain walk, never restructures.
    */
   template <typename K> [[nodiscard]] iterator upper_bound(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
-    return iterator(upper_bound_ptr(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(upper_bound_ptr(key), root_); }
   }
   template <typename K> [[nodiscard]] const_iterator upper_bound(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    return const_iterator(upper_bound_ptr(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(upper_bound_ptr(key), root_); }
   }
   template <typename K> iterator upper_bound(const K &key) && = delete;
   template <typename K> const_iterator upper_bound(const K &key) const && = delete;
@@ -438,7 +455,7 @@ public:
       return {end(), end()};
     T *first = left_closed ? lower_bound_ptr(lo) : upper_bound_ptr(lo);
     T *last = right_closed ? upper_bound_ptr(hi) : lower_bound_ptr(hi);
-    return {iterator(first, root_), iterator(last, root_)};
+    RELOCO_UNSAFE("@@REASON@@") { return {iterator(first, root_), iterator(last, root_)}; }
   }
   template <typename K>
   [[nodiscard]] std::pair<const_iterator, const_iterator>
@@ -463,7 +480,9 @@ public:
    * any `void(T &)`-callable -- typically something that returns the
    * node's storage to whatever pool/slab it came from.
    */
-  template <typename Disposer> iterator erase_and_dispose(iterator pos, Disposer disposer) & noexcept {
+  template <typename Disposer>
+  RELOCO_UNSAFE("callers pass an iterator of this tree")
+  iterator erase_and_dispose(iterator pos, Disposer disposer) & noexcept {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase_and_dispose: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -482,7 +501,9 @@ public:
    * comment for why re-walking one node at a time (rather than capturing
    * the whole range up front) is required here.
    */
-  template <typename Disposer> iterator erase_and_dispose(iterator first, iterator last, Disposer disposer) & noexcept {
+  template <typename Disposer>
+  RELOCO_UNSAFE("callers pass a range of this tree")
+  iterator erase_and_dispose(iterator first, iterator last, Disposer disposer) & noexcept {
     while (first != last) {
       T &node = *first;
       ++first;
@@ -500,7 +521,9 @@ public:
    * rather than iterator -- see `remove`). `RELOCO_ASSERT`s @p node is
    * currently linked.
    */
-  template <typename Disposer> void remove_and_dispose(T &node, Disposer disposer) & noexcept {
+  template <typename Disposer>
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
+  void remove_and_dispose(T &node, Disposer disposer) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(),
                   "reloco::detail::intrusive_bst_base::remove_and_dispose: node is not linked");
     derived().unlink(node);
@@ -517,8 +540,10 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    derived().unlink(*found);
-    disposer(*found);
+    RELOCO_UNSAFE("@@REASON@@") {
+      derived().unlink(*found);
+      disposer(*found);
+    }
     return {};
   }
 
@@ -535,24 +560,28 @@ public:
   template <typename Disposer> void clear_and_dispose(Disposer disposer) noexcept {
     T *node = root_;
     while (node != nullptr) {
-      auto &hook = hook_of(*node);
-      if (hook.left != nullptr) {
-        T *left = hook.left;
-        hook.left = hook_of(*left).right;
-        if (hook.left != nullptr)
-          hook_of(*hook.left).parent = node;
-        hook_of(*left).right = node;
-        hook_of(*left).parent = nullptr;
-        node = left;
-        continue;
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto &hook = hook_of(*node);
+        if (hook.left != nullptr) {
+          T *left = hook.left;
+
+          hook.left = hook_of(*left).right;
+          if (hook.left != nullptr)
+            hook_of(*hook.left).parent = node;
+          hook_of(*left).right = node;
+          hook_of(*left).parent = nullptr;
+
+          node = left;
+          continue;
+        }
+        T *next = hook.right;
+        hook.parent = nullptr;
+        hook.right = nullptr;
+        hook.linked = false;
+        derived().reset_hook(*node);
+        disposer(*node);
+        node = next;
       }
-      T *next = hook.right;
-      hook.parent = nullptr;
-      hook.right = nullptr;
-      hook.linked = false;
-      derived().reset_hook(*node);
-      disposer(*node);
-      node = next;
     }
     root_ = nullptr;
     size_ = 0;
@@ -583,6 +612,7 @@ public:
    * caller from passing *this*'s own iterators by mistake; nothing here
    * can detect that misuse, so get it right.
    */
+  RELOCO_UNSAFE("callers pass a range of source")
   size_type splice(Derived &source, iterator first, iterator last) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice: source is the same tree as the splice target");
@@ -605,7 +635,9 @@ public:
   size_type splice(Derived &source, iterator first, iterator last) && = delete;
 
   /** @brief `splice(source, source.begin(), source.end())` -- moves every node of @p source into *this*. */
-  size_type splice(Derived &source) & noexcept { return splice(source, source.begin(), source.end()); }
+  size_type splice(Derived &source) & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return splice(source, source.begin(), source.end()); }
+  }
   size_type splice(Derived &source) && = delete;
 
   /**
@@ -617,6 +649,7 @@ public:
    * unlike plain `splice`. `RELOCO_ASSERT`s @p source is not *this*.
    */
   template <typename Disposer>
+  RELOCO_UNSAFE("callers pass a range of source")
   size_type splice_replace(Derived &source, iterator first, iterator last, Disposer disposer) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
@@ -657,6 +690,7 @@ public:
    * `RELOCO_ASSERT`s @p source is not *this*.
    */
   template <typename Disposer>
+  RELOCO_UNSAFE("callers pass a range of source")
   size_type splice_discard(Derived &source, iterator first, iterator last, Disposer disposer) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice_discard: source is the same tree as the splice target");
@@ -708,7 +742,7 @@ public:
    */
   template <typename K, typename EndOf>
   [[nodiscard]] iterator find_containing(const K &addr, EndOf end_of) & noexcept RELOCO_LIFETIMEBOUND {
-    return iterator(find_containing_ptr(addr, end_of), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(find_containing_ptr(addr, end_of), root_); }
   }
   template <typename K, typename EndOf>
   [[nodiscard]] const_iterator find_containing(const K &addr, EndOf end_of) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -729,7 +763,7 @@ public:
    */
   template <typename K, typename EndOf>
   [[nodiscard]] iterator find_overlap(const K &lo, const K &hi, EndOf end_of) & noexcept RELOCO_LIFETIMEBOUND {
-    return iterator(find_overlap_ptr(lo, hi, end_of), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(find_overlap_ptr(lo, hi, end_of), root_); }
   }
   template <typename K, typename EndOf>
   [[nodiscard]] const_iterator find_overlap(const K &lo, const K &hi,
@@ -773,19 +807,22 @@ public:
     key_type cursor = lo;
 
     T *at_or_after_lo = lower_bound_ptr(lo);
-    T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
-    if (before != nullptr && less(cursor, end_of(*before)))
-      cursor = end_of(*before); // a range starting before lo still extends into it
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
+      if (before != nullptr && less(cursor, end_of(*before)))
+        cursor = end_of(*before); // a range starting before lo still extends into it
 
-    for (T *node = at_or_after_lo; node != nullptr && less(keyOf(*node), hi); node = successor(node)) {
-      const key_type &node_start = keyOf(*node);
-      if (less(cursor, node_start) && !less(node_start - cursor, min_size))
-        return cursor;
-      key_type node_end = end_of(*node);
-      if (less(cursor, node_end))
-        cursor = node_end;
-      if (!less(cursor, hi))
-        return reloco::unexpected(error::not_found);
+      for (T *node = at_or_after_lo; node != nullptr && less(keyOf(*node), hi); node = successor(node)) {
+
+        const key_type &node_start = keyOf(*node);
+        if (less(cursor, node_start) && !less(node_start - cursor, min_size))
+          return cursor;
+        key_type node_end = end_of(*node);
+        if (less(cursor, node_end))
+          cursor = node_end;
+        if (!less(cursor, hi))
+          return reloco::unexpected(error::not_found);
+      }
     }
     if (less(cursor, hi) && !less(hi - cursor, min_size))
       return cursor;
@@ -813,6 +850,7 @@ protected:
 
   static auto &hook_of(T &node) noexcept { return node.*Hook; }
 
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *leftmost(T *node) noexcept {
     if (node == nullptr)
       return nullptr;
@@ -820,6 +858,7 @@ protected:
       node = hook_of(*node).left;
     return node;
   }
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *rightmost(T *node) noexcept {
     if (node == nullptr)
       return nullptr;
@@ -833,7 +872,7 @@ protected:
   // class can't reach this base's `hook_of`/`rightmost`/`leftmost`, so it
   // keeps its own), needed here by the interval/gap helpers below to walk
   // outward from a `lower_bound`/`upper_bound` anchor one node at a time.
-  [[nodiscard]] static T *predecessor(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *predecessor(T *node) noexcept {
     if (hook_of(*node).left != nullptr)
       return rightmost(hook_of(*node).left);
     T *parent = hook_of(*node).parent;
@@ -843,7 +882,7 @@ protected:
     }
     return parent;
   }
-  [[nodiscard]] static T *successor(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *successor(T *node) noexcept {
     if (hook_of(*node).right != nullptr)
       return leftmost(hook_of(*node).right);
     T *parent = hook_of(*node).parent;
@@ -854,7 +893,7 @@ protected:
     return parent;
   }
 
-  void rotate_left(T *x) noexcept {
+  RELOCO_UNSAFE("callers pass a node of this tree that has a right child") void rotate_left(T *x) noexcept {
     auto &hx = hook_of(*x);
     T *y = hx.right;
     auto &hy = hook_of(*y);
@@ -872,7 +911,7 @@ protected:
     hx.parent = y;
   }
 
-  void rotate_right(T *x) noexcept {
+  RELOCO_UNSAFE("callers pass a node of this tree that has a left child") void rotate_right(T *x) noexcept {
     auto &hx = hook_of(*x);
     T *y = hx.left;
     auto &hy = hook_of(*y);
@@ -895,12 +934,14 @@ protected:
     const KeyOf keyOf{};
     T *cur = root_;
     while (cur != nullptr) {
-      if (less(key, keyOf(*cur)))
-        cur = hook_of(*cur).left;
-      else if (less(keyOf(*cur), key))
-        cur = hook_of(*cur).right;
-      else
-        return cur;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (less(key, keyOf(*cur)))
+          cur = hook_of(*cur).left;
+        else if (less(keyOf(*cur), key))
+          cur = hook_of(*cur).right;
+        else
+          return cur;
+      }
     }
     return nullptr;
   }
@@ -911,11 +952,13 @@ protected:
     T *cur = root_;
     T *result_node = nullptr;
     while (cur != nullptr) {
-      if (!less(keyOf(*cur), key)) { // keyOf(*cur) >= key
-        result_node = cur;
-        cur = hook_of(*cur).left;
-      } else {
-        cur = hook_of(*cur).right;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (!less(keyOf(*cur), key)) { // keyOf(*cur) >= key
+          result_node = cur;
+          cur = hook_of(*cur).left;
+        } else {
+          cur = hook_of(*cur).right;
+        }
       }
     }
     return result_node;
@@ -927,11 +970,13 @@ protected:
     T *cur = root_;
     T *result_node = nullptr;
     while (cur != nullptr) {
-      if (less(key, keyOf(*cur))) { // key < keyOf(*cur)
-        result_node = cur;
-        cur = hook_of(*cur).left;
-      } else {
-        cur = hook_of(*cur).right;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (less(key, keyOf(*cur))) { // key < keyOf(*cur)
+          result_node = cur;
+          cur = hook_of(*cur).left;
+        } else {
+          cur = hook_of(*cur).right;
+        }
       }
     }
     return result_node;
@@ -949,9 +994,11 @@ protected:
   [[nodiscard]] T *find_containing_ptr(const K &addr, EndOf end_of) const & noexcept {
     const Compare less{};
     T *at_or_after = upper_bound_ptr(addr); // first node with key > addr
-    T *candidate = at_or_after != nullptr ? predecessor(at_or_after) : rightmost(root_);
-    if (candidate != nullptr && less(addr, end_of(*candidate)))
-      return candidate;
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *candidate = at_or_after != nullptr ? predecessor(at_or_after) : rightmost(root_);
+      if (candidate != nullptr && less(addr, end_of(*candidate)))
+        return candidate;
+    }
     return nullptr;
   }
 
@@ -970,11 +1017,13 @@ protected:
       return nullptr;
     const KeyOf keyOf{};
     T *at_or_after_lo = lower_bound_ptr(lo); // first node with key >= lo
-    T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
-    if (before != nullptr && less(lo, end_of(*before)))
-      return before; // starts before lo, but still extends past it
-    if (at_or_after_lo != nullptr && less(keyOf(*at_or_after_lo), hi))
-      return at_or_after_lo; // starts within [lo, hi)
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
+      if (before != nullptr && less(lo, end_of(*before)))
+        return before; // starts before lo, but still extends past it
+      if (at_or_after_lo != nullptr && less(keyOf(*at_or_after_lo), hi))
+        return at_or_after_lo;
+    } // starts within [lo, hi)
     return nullptr;
   }
 
@@ -982,7 +1031,9 @@ protected:
   size_type size_ = 0;
 
 private:
-  [[nodiscard]] Derived &derived() & noexcept { return static_cast<Derived &>(*this); }
+  [[nodiscard]] Derived &derived() & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+  }
   [[nodiscard]] const Derived &derived() const & noexcept { return static_cast<const Derived &>(*this); }
 };
 

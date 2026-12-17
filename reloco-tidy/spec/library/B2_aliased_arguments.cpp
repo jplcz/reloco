@@ -29,7 +29,7 @@ inline void push_all(std::vector<int> &dst, const std::vector<int> &src) {
 // case: bad push_all_to_itself run
 void bad_push_all_to_itself() {
   std::vector<int> v(4, 7);
-  b2::push_all(v, v); // expect: reloco-aliased-arguments
+  b2::push_all(v, v); // expect: reloco-borrow
 }
 
 // case: good push_all_from_copy run
@@ -37,30 +37,32 @@ void good_push_all_from_copy() {
   std::vector<int> v(4, 7);
   const std::vector<int> copy = v;
   b2::push_all(v, copy);
-  sink(v[7]);
+  sink(v.at(7));
 }
 
 // case: bad optional_emplace_own_value run
 void bad_optional_emplace_own_value() {
   std::optional<std::string> o(std::string(40, 'x'));
-  o.emplace(*o); // expect: reloco-aliased-arguments
-  sink(static_cast<long>(o->size()));
+  RULES_UNSAFE("o holds a value: it was just built with one") {
+    o.emplace(*o); // expect: reloco-borrow
+  }
+  sink(static_cast<long>(o.value().size()));
 }
 
 // case: bad reloco_optional_emplace_own_value
 // reloco::optional checks this in debug builds, so it is not run; the rule holds all the same.
 void bad_reloco_optional_emplace_own_value() {
   reloco::optional<std::string> o(std::string(40, 'x'));
-  o.emplace(*o); // expect: reloco-aliased-arguments
+  o.emplace(*o); // expect: reloco-borrow
   sink(static_cast<long>(o->size()));
 }
 
 // case: good optional_emplace_copy run
 void good_optional_emplace_copy() {
   std::optional<std::string> o(std::string(40, 'x'));
-  const std::string copy = *o;
+  const std::string copy = o.value();
   o.emplace(copy);
-  sink(static_cast<long>(o->size()));
+  sink(static_cast<long>(o.value().size()));
 }
 
 // case: good both_read_only run

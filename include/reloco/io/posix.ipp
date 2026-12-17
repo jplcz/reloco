@@ -56,36 +56,48 @@ RELOCO_API result<void> make_nonblocking_cloexec(int fd) noexcept {
 // ---- posix_sync ----
 
 RELOCO_API posix_sync::mutex::mutex() noexcept {
-  const int rc = ::pthread_mutex_init(&m_, nullptr);
-  RELOCO_ASSERT(rc == 0, "io: pthread_mutex_init failed");
-  (void)rc;
+  RELOCO_UNSAFE("@@REASON@@") {
+    const int rc = ::pthread_mutex_init(&m_, nullptr);
+    RELOCO_ASSERT(rc == 0, "io: pthread_mutex_init failed");
+    (void)rc;
+  }
 }
-RELOCO_API posix_sync::mutex::~mutex() { (void)::pthread_mutex_destroy(&m_); }
+RELOCO_API posix_sync::mutex::~mutex() {
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_mutex_destroy(&m_); }
+}
 RELOCO_API void posix_sync::mutex::lock() noexcept {
-  const int rc = ::pthread_mutex_lock(&m_);
-  RELOCO_ASSERT(rc == 0, "io: pthread_mutex_lock failed");
-  (void)rc;
+  RELOCO_UNSAFE("@@REASON@@") {
+    const int rc = ::pthread_mutex_lock(&m_);
+    RELOCO_ASSERT(rc == 0, "io: pthread_mutex_lock failed");
+    (void)rc;
+  }
 }
-RELOCO_API void posix_sync::mutex::unlock() noexcept { (void)::pthread_mutex_unlock(&m_); }
+RELOCO_API void posix_sync::mutex::unlock() noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_mutex_unlock(&m_); }
+}
 
 RELOCO_API posix_sync::condition::condition() noexcept {
 #if defined(__APPLE__)
   const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
 #else
   pthread_condattr_t attr{};
-  (void)::pthread_condattr_init(&attr);
-  (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
-  const int rc = ::pthread_cond_init(&c_, &attr);
-  (void)::pthread_condattr_destroy(&attr);
+  RELOCO_UNSAFE("@@REASON@@") {
+    (void)::pthread_condattr_init(&attr);
+    (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
+    const int rc = ::pthread_cond_init(&c_, &attr);
+    (void)::pthread_condattr_destroy(&attr);
 #endif
   RELOCO_ASSERT(rc == 0, "io: pthread_cond_init failed");
   (void)rc;
 }
-RELOCO_API posix_sync::condition::~condition() { (void)::pthread_cond_destroy(&c_); }
+}
+RELOCO_API posix_sync::condition::~condition() {
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_destroy(&c_); }
+}
 
 RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::instant> &deadline) noexcept {
   if (!deadline.has_value()) {
-    (void)::pthread_cond_wait(&c_, &m.m_);
+    RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_wait(&c_, &m.m_); }
     return;
   }
   const optional<duration> left = detail::posix::remaining(reloco::instant::now(), deadline);
@@ -100,7 +112,7 @@ RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::ins
   (void)::pthread_cond_timedwait_relative_np(&c_, &m.m_, &rel);
 #else
   timespec at{};
-  (void)::clock_gettime(CLOCK_MONOTONIC, &at);
+  RELOCO_UNSAFE("@@REASON@@") { (void)::clock_gettime(CLOCK_MONOTONIC, &at); }
   // The monotonic clock is never negative and tv_nsec is below a second, so these conversions keep their values;
   // a deadline centuries ahead could wrap tv_sec, which only shortens the wait (callers loop on spurious wakeups).
   // NOLINTBEGIN(reloco-narrowing-flow)
@@ -109,11 +121,15 @@ RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::ins
                                                total / 1'000'000'000U);
   at.tv_nsec = static_cast<decltype(at.tv_nsec)>(total % 1'000'000'000U);
   // NOLINTEND(reloco-narrowing-flow)
-  (void)::pthread_cond_timedwait(&c_, &m.m_, &at);
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_timedwait(&c_, &m.m_, &at); }
 #endif
 }
-RELOCO_API void posix_sync::condition::notify_one() noexcept { (void)::pthread_cond_signal(&c_); }
-RELOCO_API void posix_sync::condition::notify_all() noexcept { (void)::pthread_cond_broadcast(&c_); }
+RELOCO_API void posix_sync::condition::notify_one() noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_signal(&c_); }
+}
+RELOCO_API void posix_sync::condition::notify_all() noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_broadcast(&c_); }
+}
 
 RELOCO_API result<void> posix_wakeup::open() noexcept {
   if (read_fd_ >= 0) {
@@ -170,7 +186,7 @@ RELOCO_API void posix_wakeup::signal() noexcept {
 
   do {
     // 8 bytes for an eventfd; a pipe takes them too.
-    n = ::write(write_fd_, &one, sizeof(one));
+    RELOCO_UNSAFE("@@REASON@@") { n = ::write(write_fd_, &one, sizeof(one)); }
   } while (n < 0 && errno == EINTR);
 
   errno = saved; // EAGAIN means it is readable already, which is all we want
@@ -181,14 +197,16 @@ RELOCO_API void posix_wakeup::drain() noexcept {
   // read writes at most sizeof(buf) bytes into buf
 
   for (;;) {
-    const ssize_t n = ::read(read_fd_, buf.data(), sizeof(buf));
-    if (n > 0 && read_fd_ != write_fd_ && static_cast<std::size_t>(n) == sizeof(buf)) {
-      continue; // a pipe may hold more
+    RELOCO_UNSAFE("@@REASON@@") {
+      const ssize_t n = ::read(read_fd_, buf.data(), sizeof(buf));
+      if (n > 0 && read_fd_ != write_fd_ && static_cast<std::size_t>(n) == sizeof(buf)) {
+        continue; // a pipe may hold more
+      }
+      if (n < 0 && errno == EINTR) {
+        continue;
+      }
+      break;
     }
-    if (n < 0 && errno == EINTR) {
-      continue;
-    }
-    break;
   }
 
   // Clear the flag only now that the descriptor is empty. A signal before this line saw the flag set and did not

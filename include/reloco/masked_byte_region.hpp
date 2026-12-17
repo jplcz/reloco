@@ -192,7 +192,7 @@ protected:
 template <size_t Size, typename NoncePolicy = security::inline_nonce_storage> class masked_byte_region : NoncePolicy {
   static_assert(Size > 0, "Region size must be > 0");
 
-  uint8_t obfuscated_data_[Size];
+  RELOCO_UNSAFE("indexed only below Size") uint8_t obfuscated_data_[Size];
 
   /**
    * @brief Iterator over bytes in a masked byte region.
@@ -253,23 +253,21 @@ public:
 
   [[nodiscard]] uint8_t read_byte(size_t offset) const noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       return obfuscated_data_[offset] ^ security::get_byte_mask(this->get_nonce(), offset);
     }
   }
 
   void write_byte(size_t offset, uint8_t val) noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
-      obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset); }
   }
 
   // ---- Operator Overloads ----
 
-  RELOCO_CHECKED [[nodiscard]] reference operator[](size_t offset) noexcept { return reference(*this, offset); }
+  [[nodiscard]] reference operator[](size_t offset) noexcept { return reference(*this, offset); }
 
-  RELOCO_CHECKED [[nodiscard]] uint8_t operator[](size_t offset) const noexcept { return read_byte(offset); }
+  [[nodiscard]] uint8_t operator[](size_t offset) const noexcept { return read_byte(offset); }
 
   // ---- Utility ----
 
@@ -297,7 +295,7 @@ public:
   void wipe() noexcept {
     volatile uint8_t *raw = obfuscated_data_;
     for (size_t i = 0; i < Size; ++i) {
-      RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(this->get_nonce(), i));
       }
     }
@@ -347,14 +345,14 @@ private:
   public:
     byte_iterator() = default;
 
-    RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept {
+    [[nodiscard]] reference operator*() const noexcept {
       RELOCO_ASSERT(region_ != nullptr, "Dereferencing an uninitialized masked_byte_region iterator");
       RELOCO_ASSERT(idx_ < Size, "Out-of-bounds masked_byte_region iterator dereference (likely dereferenced end())");
 
-      return (*region_)[idx_];
+      RELOCO_UNSAFE("@@REASON@@") { return (*region_)[idx_]; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] reference operator[](difference_type n) const noexcept { return *(*this + n); }
+    [[nodiscard]] reference operator[](difference_type n) const noexcept { return *(*this + n); }
 
     byte_iterator &operator++() & noexcept {
       ++idx_;

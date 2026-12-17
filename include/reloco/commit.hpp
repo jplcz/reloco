@@ -169,7 +169,7 @@ public:
    * @brief Overwrites the live data with the shadow copy and disarms the transaction.
    */
   constexpr void commit() noexcept {
-    *m_target = m_shadow;
+    RELOCO_UNSAFE("@@REASON@@") { *m_target = m_shadow; }
     m_target = nullptr; // Disarm
   }
 
@@ -224,7 +224,7 @@ public:
    */
   RELOCO_CONSTEXPR20 ~checkpoint_guard() noexcept {
     if (m_active && m_target) {
-      *m_target = m_backup; // ROLLBACK: Restore the snapshot
+      RELOCO_UNSAFE("@@REASON@@") { *m_target = m_backup; } // ROLLBACK: Restore the snapshot
     }
   }
 

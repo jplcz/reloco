@@ -487,8 +487,9 @@ TEST_F(IoReactorTest, SlotMayDestroyItselfFromItsCallback) {
 TEST_F(IoReactorTest, TimeoutSignalEmitsWhenTimeRunsOut) {
   manual_source rx;
   reactor::timeout_signal timeout(r);
-  reactor::cancel_slot slot;
+  // Declared before the object whose callback captures it: the callback must not outlive it.
   bool cancelled = false;
+  reactor::cancel_slot slot;
   slot.on_cancel([&cancelled]() noexcept { cancelled = true; });
   slot.connect(timeout.signal());
   timeout.start_after(duration::from_secs(3));

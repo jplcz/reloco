@@ -280,7 +280,9 @@ public:
   /**
    * @brief Reports whether the bound backend supports in-place growth.
    */
-  [[nodiscard]] constexpr bool can_expand_in_place() const noexcept { return vtbl_ && vtbl_->expand_in_place; }
+  [[nodiscard]] constexpr bool can_expand_in_place() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->expand_in_place; }
+  }
 
   /**
    * @brief Attempts to grow a block in place, without moving it.
@@ -296,7 +298,9 @@ public:
   /**
    * @brief Reports whether the bound backend supports reallocation.
    */
-  [[nodiscard]] constexpr bool can_reallocate() const noexcept { return vtbl_ && vtbl_->reallocate; }
+  [[nodiscard]] constexpr bool can_reallocate() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->reallocate; }
+  }
 
   /**
    * @brief Resizes a block, possibly moving it.
@@ -315,7 +319,9 @@ public:
   /**
    * @brief Reports whether the bound backend accepts usage advice.
    */
-  [[nodiscard]] constexpr bool can_advise() const noexcept { return vtbl_ && vtbl_->advise; }
+  [[nodiscard]] constexpr bool can_advise() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->advise; }
+  }
 
   /**
    * @brief Hints at the intended access pattern for a block.
@@ -331,6 +337,7 @@ public:
 
 private:
   template <typename Tag>
+  RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
   static result<mem_block> allocate_entry(void *ctx, std::size_t bytes, std::size_t alignment) noexcept {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
@@ -342,7 +349,9 @@ private:
     }
   }
 
-  template <typename Tag> static void deallocate_entry(void *ctx, void *ptr, std::size_t bytes) noexcept {
+  template <typename Tag>
+  RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
+  static void deallocate_entry(void *ctx, void *ptr, std::size_t bytes) noexcept {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       (void)ctx;
@@ -365,8 +374,10 @@ private:
       }
     } else if constexpr (detail::has_allocator_expand_in_place<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
-        auto &typed = *static_cast<context_type *>(ctx);
-        return allocator_traits<Tag>::expand_in_place(value_ref<context_type>(typed), ptr, old_size, new_size);
+        RELOCO_UNSAFE("@@REASON@@") {
+          auto &typed = *static_cast<context_type *>(ctx);
+          return allocator_traits<Tag>::expand_in_place(value_ref<context_type>(typed), ptr, old_size, new_size);
+        }
       };
     } else {
       return static_cast<result<std::size_t> (*)(void *, void *, std::size_t, std::size_t) noexcept>(nullptr);
@@ -386,8 +397,10 @@ private:
       }
     } else if constexpr (detail::has_allocator_reallocate<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept {
-        auto &typed = *static_cast<context_type *>(ctx);
-        return allocator_traits<Tag>::reallocate(value_ref<context_type>(typed), ptr, old_size, new_size, alignment);
+        RELOCO_UNSAFE("@@REASON@@") {
+          auto &typed = *static_cast<context_type *>(ctx);
+          return allocator_traits<Tag>::reallocate(value_ref<context_type>(typed), ptr, old_size, new_size, alignment);
+        }
       };
     } else {
       return static_cast<result<mem_block> (*)(void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
@@ -407,8 +420,10 @@ private:
       }
     } else if constexpr (detail::has_allocator_advise<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
-        auto &typed = *static_cast<context_type *>(ctx);
-        allocator_traits<Tag>::advise(value_ref<context_type>(typed), ptr, bytes, hint);
+        RELOCO_UNSAFE("@@REASON@@") {
+          auto &typed = *static_cast<context_type *>(ctx);
+          allocator_traits<Tag>::advise(value_ref<context_type>(typed), ptr, bytes, hint);
+        }
       };
     } else {
       return static_cast<void (*)(void *, void *, std::size_t, usage_hint) noexcept>(nullptr);
@@ -480,15 +495,9 @@ namespace detail {
 [[nodiscard]] inline result<mem_block> reallocate_bytes(allocator_ref alloc, void *ptr, std::size_t old_size,
                                                         std::size_t new_size, std::size_t alignment) noexcept {
   if (alloc.can_reallocate()) {
-    RELOCO_UNSAFE(
-        "Unsafe by design: the allocator vtable ABI passes raw addresses (void* context/pointer) across a C-style "
-        "function table. Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-      return alloc.reallocate(ptr, old_size, new_size, alignment);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return alloc.reallocate(ptr, old_size, new_size, alignment); }
   }
-  RELOCO_UNSAFE(
-      "Unsafe by design: the allocator vtable ABI passes raw addresses (void* context/pointer) across a C-style "
-      "function table. Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+  RELOCO_UNSAFE("@@REASON@@") {
     auto block = alloc.allocate(new_size, alignment);
     if (!block) {
       return block;

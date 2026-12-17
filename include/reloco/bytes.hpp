@@ -92,8 +92,7 @@ struct RELOCO_EXPORT bytes_storage {
   bytes_storage &operator=(const bytes_storage &) = delete;
 
   ~bytes_storage() noexcept {
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       if (data)
         alloc.deallocate(data, capacity);
     }
@@ -151,21 +150,15 @@ public:
     return span<const std::byte>(ptr_, len_);
   }
 
-  RELOCO_CHECKED [[nodiscard]] std::byte operator[](std::size_t index) const noexcept {
+  [[nodiscard]] std::byte operator[](std::size_t index) const noexcept {
     RELOCO_ASSERT(index < len_, "bytes: index out of range");
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      return ptr_[index];
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return ptr_[index]; }
   }
 
   [[nodiscard]] result<std::byte> try_at(std::size_t index) const noexcept {
     if (index >= len_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      return ptr_[index];
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return ptr_[index]; }
   }
 
   /**
@@ -177,10 +170,7 @@ public:
     RELOCO_ASSERT(offset <= len_ && len <= len_ - offset, "bytes: slice out of range");
     bytes result;
     result.storage_ = storage_;
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      result.ptr_ = ptr_ + offset;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { result.ptr_ = ptr_ + offset; }
     result.len_ = len;
     return result;
   }
@@ -198,10 +188,7 @@ public:
   [[nodiscard]] bytes split_to(std::size_t at) & noexcept {
     RELOCO_ASSERT(at <= len_, "bytes: split_to out of range");
     bytes front = slice(0, at);
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      ptr_ += at;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { ptr_ += at; }
     len_ -= at;
     return front;
   }
@@ -244,8 +231,7 @@ private:
 };
 
 [[nodiscard]] inline bool operator==(const bytes &lhs, const bytes &rhs) noexcept {
-  RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                "bytes/bytes_mut views.") {
+  RELOCO_UNSAFE("@@REASON@@") {
     return lhs.size() == rhs.size() && (lhs.size() == 0 || std::memcmp(lhs.data(), rhs.data(), lhs.size()) == 0);
   }
 }
@@ -262,8 +248,7 @@ public:
   constexpr explicit bytes_mut(allocator_ref alloc = default_allocator()) noexcept : alloc_(alloc) {}
 
   ~bytes_mut() noexcept {
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       if (data_)
         alloc_.deallocate(data_, capacity_);
     }
@@ -278,8 +263,7 @@ public:
 
   bytes_mut &operator=(bytes_mut &&other) noexcept {
     if (this != &other) {
-      RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                    "bytes/bytes_mut views.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (data_)
           alloc_.deallocate(data_, capacity_);
       }
@@ -320,10 +304,7 @@ public:
   [[nodiscard]] result<void> try_push(std::byte value) noexcept {
     if (auto res = try_reserve(1); !res)
       return reloco::unexpected(res.error());
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      data_[len_++] = value;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { data_[len_++] = value; }
     return {};
   }
 
@@ -335,53 +316,61 @@ public:
   [[nodiscard]] result<void> try_put_u8(std::uint8_t value) noexcept { return try_push(static_cast<std::byte>(value)); }
 
   [[nodiscard]] result<void> try_put_u16_le(std::uint16_t value) noexcept {
-    std::byte buf[2] = {static_cast<std::byte>(value & 0xff), static_cast<std::byte>((value >> 8) & 0xff)};
-    return try_put_slice(span<const std::byte>(buf, 2));
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[2] = {static_cast<std::byte>(value & 0xff), static_cast<std::byte>((value >> 8) & 0xff)};
+      return try_put_slice(span<const std::byte>(buf, 2));
+    }
   }
 
   [[nodiscard]] result<void> try_put_u16_be(std::uint16_t value) noexcept {
-    std::byte buf[2] = {static_cast<std::byte>((value >> 8) & 0xff), static_cast<std::byte>(value & 0xff)};
-    return try_put_slice(span<const std::byte>(buf, 2));
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[2] = {static_cast<std::byte>((value >> 8) & 0xff), static_cast<std::byte>(value & 0xff)};
+      return try_put_slice(span<const std::byte>(buf, 2));
+    }
   }
 
   [[nodiscard]] result<void> try_put_u32_le(std::uint32_t value) noexcept {
-    std::byte buf[4];
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[4];
+
       for (std::size_t i = 0; i < 4; ++i)
         buf[i] = static_cast<std::byte>((value >> (8 * i)) & 0xff);
+
+      return try_put_slice(span<const std::byte>(buf, 4));
     }
-    return try_put_slice(span<const std::byte>(buf, 4));
   }
 
   [[nodiscard]] result<void> try_put_u32_be(std::uint32_t value) noexcept {
-    std::byte buf[4];
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[4];
+
       for (std::size_t i = 0; i < 4; ++i)
         buf[i] = static_cast<std::byte>((value >> (8 * (3 - i))) & 0xff);
+
+      return try_put_slice(span<const std::byte>(buf, 4));
     }
-    return try_put_slice(span<const std::byte>(buf, 4));
   }
 
   [[nodiscard]] result<void> try_put_u64_le(std::uint64_t value) noexcept {
-    std::byte buf[8];
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[8];
+
       for (std::size_t i = 0; i < 8; ++i)
         buf[i] = static_cast<std::byte>((value >> (8 * i)) & 0xff);
+
+      return try_put_slice(span<const std::byte>(buf, 8));
     }
-    return try_put_slice(span<const std::byte>(buf, 8));
   }
 
   [[nodiscard]] result<void> try_put_u64_be(std::uint64_t value) noexcept {
-    std::byte buf[8];
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::byte buf[8];
+
       for (std::size_t i = 0; i < 8; ++i)
         buf[i] = static_cast<std::byte>((value >> (8 * (7 - i))) & 0xff);
+
+      return try_put_slice(span<const std::byte>(buf, 8));
     }
-    return try_put_slice(span<const std::byte>(buf, 8));
   }
 
   [[nodiscard]] constexpr std::size_t len() const noexcept { return len_; }
@@ -394,23 +383,17 @@ public:
 
   void clear() noexcept { len_ = 0; }
 
-  RELOCO_CHECKED [[nodiscard]] std::byte &operator[](std::size_t index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] std::byte &operator[](std::size_t index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < len_, "bytes_mut: index out of range");
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      return data_[index];
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const std::byte &operator[](std::size_t index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const std::byte &operator[](std::size_t index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < len_, "bytes_mut: index out of range");
-    RELOCO_UNSAFE("Unsafe by design: reference-counted raw byte storage; the public API is the bounds-checked "
-                  "bytes/bytes_mut views.") {
-      return data_[index];
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const std::byte &operator[](std::size_t index) const && = delete;
+  [[nodiscard]] const std::byte &operator[](std::size_t index) const && = delete;
 
   [[nodiscard]] constexpr std::byte *data() & noexcept RELOCO_LIFETIMEBOUND { return data_; }
   [[nodiscard]] constexpr const std::byte *data() const & noexcept RELOCO_LIFETIMEBOUND { return data_; }
@@ -448,13 +431,19 @@ private:
  * @brief `bytes` only holds an `rc<detail::bytes_storage>` plus a pointer
  * and a size, with no self-reference into its own storage.
  */
-template <> struct is_trivially_relocatable<bytes> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<bytes> : std::true_type {};
 
 /**
  * @brief `bytes_mut` only holds an `allocator_ref` plus a pointer and two
  * sizes, with no self-reference into its own storage.
  */
-template <> struct is_trivially_relocatable<bytes_mut> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<bytes_mut> : std::true_type {};
 
 /**
  * @brief `bytes` embeds an `rc<detail::bytes_storage>` for its shared,

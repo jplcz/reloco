@@ -168,20 +168,22 @@ struct concurrent_control<P, std::void_t<decltype(P::concurrent_control)>> : std
 /** @brief Holds a lock, with unlock/lock in between (around a callback, around a wait). */
 template <typename Mutex> class RELOCO_POINTER lock_holder {
 public:
-  explicit lock_holder(Mutex &m RELOCO_LIFETIMEBOUND) noexcept : mutex_(std::addressof(m)) { mutex_->lock(); }
+  explicit lock_holder(Mutex &m RELOCO_LIFETIMEBOUND) noexcept : mutex_(std::addressof(m)) {
+    RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
+  }
   ~lock_holder() {
     if (held_) {
-      mutex_->unlock();
+      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
     }
   }
   lock_holder(const lock_holder &) = delete;
   lock_holder &operator=(const lock_holder &) = delete;
   void unlock() noexcept {
     held_ = false;
-    mutex_->unlock();
+    RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
   }
   void lock() noexcept {
-    mutex_->lock();
+    RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
     held_ = true;
   }
 
@@ -245,7 +247,7 @@ protected:
   // reactor's lock (or the atomic state word) serializes those writes.
 
   template <typename T> [[nodiscard]] T &mut_as() const noexcept {
-    return static_cast<T &>(const_cast<ready_node &>(*this));
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<T &>(const_cast<ready_node &>(*this)); }
   }
 
   mutable std::atomic<std::uint32_t> state_{0};
@@ -309,10 +311,12 @@ public:
     ready_node *stack = incoming_.exchange(nullptr, std::memory_order_acquire);
     ready_node *chain = nullptr; // the stack is newest first: reverse it
     while (stack != nullptr) {
-      ready_node *next = stack->incoming_next_;
-      stack->incoming_next_ = chain;
-      chain = stack;
-      stack = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        ready_node *next = stack->incoming_next_;
+        stack->incoming_next_ = chain;
+        chain = stack;
+        stack = next;
+      }
     }
     return chain;
   }
@@ -339,8 +343,10 @@ public:
   void notify(io_events events) const noexcept {
     // Read the core first: once mark_ready() publishes this watch, another thread may run it and destroy it.
     const value_ptr<detail::reactor_core> core = core_;
-    if (core && core->mark_ready(mut_as<watch_base>(), events.bits())) {
-      core->interrupt();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (core && core->mark_ready(mut_as<watch_base>(), events.bits())) {
+        core->interrupt();
+      }
     }
   }
 
@@ -348,7 +354,7 @@ public:
   void deliver(io_events events) const noexcept {
     const value_ptr<detail::reactor_core> core = core_;
     if (core) {
-      (void)core->mark_ready(mut_as<watch_base>(), events.bits());
+      RELOCO_UNSAFE("@@REASON@@") { (void)core->mark_ready(mut_as<watch_base>(), events.bits()); }
     }
   }
 
@@ -372,7 +378,9 @@ protected:
 template <typename Reactor> class io_strand final : public detail::strand_base {
 public:
   explicit io_strand(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(reactor)) {}
-  ~io_strand() { reactor_->destroy_strand(*this); }
+  ~io_strand() {
+    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_strand(*this); }
+  }
   io_strand(const io_strand &) = delete;
   io_strand &operator=(const io_strand &) = delete;
 
@@ -398,7 +406,7 @@ public:
   io_watch() noexcept : watch_base(ops) {}
   ~io_watch() {
     if (reactor_) {
-      reactor_->destroy_watch(*this);
+      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_watch(*this); }
     }
   }
   io_watch(const io_watch &) = delete;
@@ -430,25 +438,31 @@ public:
     if (!reactor_) {
       return reloco::unexpected(error::invalid_state);
     }
-    return reactor_->rearm_watch(mut_as<io_watch>(), what, nullopt);
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_->rearm_watch(mut_as<io_watch>(), what, nullopt); }
   }
   [[nodiscard]] result<void> rearm(interest what, trigger how) const noexcept {
     if (!reactor_) {
       return reloco::unexpected(error::invalid_state);
     }
-    return reactor_->rearm_watch(mut_as<io_watch>(), what, optional<trigger>(how));
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_->rearm_watch(mut_as<io_watch>(), what, optional<trigger>(how)); }
   }
 
   /**
    * @brief Stops watching: unhooks the source and drops readiness not yet dispatched. Does not wait for a
    * callback running on another thread. @return Whether the watch was armed.
    */
-  bool cancel() const noexcept { return reactor_ ? reactor_->cancel_watch(mut_as<io_watch>()) : false; }
+  bool cancel() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->cancel_watch(mut_as<io_watch>()) : false; }
+  }
 
   /** @brief Attached to a reactor (between `arm` and `cancel`), even if a oneshot fired. */
-  [[nodiscard]] bool attached() const noexcept { return reactor_ ? reactor_->read_locked(attached_) : false; }
+  [[nodiscard]] bool attached() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(attached_) : false; }
+  }
   /** @brief Will run its callback on readiness. */
-  [[nodiscard]] bool armed() const noexcept { return reactor_ ? reactor_->read_locked(armed_) : false; }
+  [[nodiscard]] bool armed() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(armed_) : false; }
+  }
 
   /** @brief The platform's per-watch state (a kernel wait-queue entry, a knote...). For platform glue. */
   [[nodiscard]] typename platform_type::watch_data &platform_data() & noexcept RELOCO_LIFETIMEBOUND { return data_; }
@@ -457,29 +471,35 @@ private:
   friend Reactor;
 
   static bool prepare(detail::ready_node &node, std::uint32_t pending) noexcept {
-    auto &self = static_cast<io_watch &>(node);
-    if (!self.attached_ || !self.armed_) {
-      return false; // cancelled, or a oneshot that fired: readiness waits for rearm
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_watch &>(node);
+      if (!self.attached_ || !self.armed_) {
+        return false; // cancelled, or a oneshot that fired: readiness waits for rearm
+      }
+      const io_events events = io_events::filter(io_events(pending & events_mask), self.interest_);
+      if (events.empty()) {
+        return false;
+      }
+      if (self.trigger_ == trigger::oneshot) {
+        self.armed_ = false;
+        self.core_->remove_work();
+      }
+      self.events_ = events;
+      return true;
     }
-    const io_events events = io_events::filter(io_events(pending & events_mask), self.interest_);
-    if (events.empty()) {
-      return false;
-    }
-    if (self.trigger_ == trigger::oneshot) {
-      self.armed_ = false;
-      self.core_->remove_work();
-    }
-    self.events_ = events;
-    return true;
   }
   static void invoke(detail::ready_node &node) noexcept {
-    auto &self = static_cast<io_watch &>(node);
-    self.handler_(self.events_);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_watch &>(node);
+      self.handler_(self.events_);
+    }
   }
   static void finish(detail::ready_node &node) noexcept {
-    auto &self = static_cast<io_watch &>(node);
-    if (self.attached_ && self.armed_ && self.trigger_ == trigger::level) {
-      platform_type::repoll(self.reactor_->backend_, self);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_watch &>(node);
+      if (self.attached_ && self.armed_ && self.trigger_ == trigger::level) {
+        platform_type::repoll(self.reactor_->backend_, self);
+      }
     }
   }
   static constexpr node_ops ops{&io_watch::prepare, &io_watch::invoke, &io_watch::finish};
@@ -513,7 +533,9 @@ public:
     RELOCO_ASSERT(s.reactor_.get() == reactor_.get(), "io: strand of another reactor");
     strand_ = &s;
   }
-  ~io_completion() { reactor_->destroy_completion(*this); }
+  ~io_completion() {
+    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_completion(*this); }
+  }
   io_completion(const io_completion &) = delete;
   io_completion &operator=(const io_completion &) = delete;
   io_completion(io_completion &&) = delete;
@@ -527,28 +549,34 @@ public:
   bool post() const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(handler_), "io: completion posted without a callback");
     // Nothing of *this is touched once mark_ready() publishes it: another thread may run it and destroy it.
-    detail::reactor_core &core = reactor_->core_;
-    // Count the work before it becomes visible, so the reactor never sees it queued but uncounted.
-    core.add_work();
-    if (!core.mark_ready(mut_as<io_completion>(), 0)) {
-      core.remove_work();
-      return false;
+    RELOCO_UNSAFE("@@REASON@@") {
+      detail::reactor_core &core = reactor_->core_;
+      // Count the work before it becomes visible, so the reactor never sees it queued but uncounted.
+      core.add_work();
+      if (!core.mark_ready(mut_as<io_completion>(), 0)) {
+        core.remove_work();
+        return false;
+      }
+      core.interrupt();
+      return true;
     }
-    core.interrupt();
-    return true;
   }
 
   /** @brief Takes back a post that has not run yet. @return Whether a post was taken back. */
-  bool cancel() const noexcept { return reactor_->cancel_completion(mut_as<io_completion>()); }
+  bool cancel() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_->cancel_completion(mut_as<io_completion>()); }
+  }
 
 private:
   friend Reactor;
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    static_cast<io_completion &>(node).reactor_->core_.remove_work();
+    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_completion &>(node).reactor_->core_.remove_work(); }
     return true;
   }
-  static void invoke(detail::ready_node &node) noexcept { static_cast<io_completion &>(node).handler_(); }
+  static void invoke(detail::ready_node &node) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_completion &>(node).handler_(); }
+  }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_completion::prepare, &io_completion::invoke, &io_completion::finish};
 
@@ -566,7 +594,7 @@ public:
   io_timer() noexcept : ready_node(ops) {}
   ~io_timer() {
     if (reactor_) {
-      reactor_->destroy_timer(*this);
+      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_timer(*this); }
     }
   }
   io_timer(const io_timer &) = delete;
@@ -597,13 +625,17 @@ public:
 
   /** @brief Stops the timer, including an expiry not yet dispatched. Does not wait for a callback running on
    * another thread. @return Whether a callback was still to come. */
-  bool cancel() const noexcept { return reactor_ ? reactor_->cancel_timer(mut_as<io_timer>()) : false; }
+  bool cancel() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->cancel_timer(mut_as<io_timer>()) : false; }
+  }
 
   /** @brief Started and not yet expired (a periodic timer stays pending until cancelled). */
-  [[nodiscard]] bool pending() const noexcept { return reactor_ ? reactor_->read_locked(pending_) : false; }
+  [[nodiscard]] bool pending() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(pending_) : false; }
+  }
   /** @brief The next deadline. */
   [[nodiscard]] reloco::instant deadline() const noexcept {
-    return reactor_ ? reactor_->read_locked(deadline_) : deadline_;
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(deadline_) : deadline_; }
   }
   /** @brief For a periodic timer, inside its callback: deadlines that passed without a run (0 when on time). */
   [[nodiscard]] std::uint64_t overruns() const noexcept { return overruns_; }
@@ -625,12 +657,16 @@ private:
   };
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    auto &self = static_cast<io_timer &>(node);
-    self.overruns_ = self.queued_overruns_;
-    self.queued_overruns_ = 0;
-    return true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_timer &>(node);
+      self.overruns_ = self.queued_overruns_;
+      self.queued_overruns_ = 0;
+      return true;
+    }
   }
-  static void invoke(detail::ready_node &node) noexcept { static_cast<io_timer &>(node).handler_(); }
+  static void invoke(detail::ready_node &node) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_timer &>(node).handler_(); }
+  }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_timer::prepare, &io_timer::invoke, &io_timer::finish};
 
@@ -662,7 +698,9 @@ template <typename Reactor> class io_cancel_signal final : public detail::ready_
 public:
   explicit io_cancel_signal(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
       : ready_node(ops), reactor_(std::addressof(reactor)) {}
-  ~io_cancel_signal() { reactor_->destroy_signal(*this); }
+  ~io_cancel_signal() {
+    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_signal(*this); }
+  }
   io_cancel_signal(const io_cancel_signal &) = delete;
   io_cancel_signal &operator=(const io_cancel_signal &) = delete;
 
@@ -673,18 +711,22 @@ public:
       return false;
     }
     // As in post(): nothing of *this is touched once it is published.
-    detail::reactor_core &core = reactor_->core_;
-    if (core.mark_ready(mut_as<io_cancel_signal>(), 0)) {
-      core.interrupt();
+    RELOCO_UNSAFE("@@REASON@@") {
+      detail::reactor_core &core = reactor_->core_;
+      if (core.mark_ready(mut_as<io_cancel_signal>(), 0)) {
+        core.interrupt();
+      }
+      return true;
     }
-    return true;
   }
 
   [[nodiscard]] bool emitted() const noexcept { return emitted_.load(std::memory_order_acquire); }
 
   /** @brief Makes the signal usable again. Slots already queued by the last emit still run. Not concurrently
    * with `emit`. */
-  void reset() const noexcept { reactor_->reset_signal(mut_as<io_cancel_signal>()); }
+  void reset() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { reactor_->reset_signal(mut_as<io_cancel_signal>()); }
+  }
 
 private:
   friend Reactor;
@@ -692,8 +734,10 @@ private:
 
   // Dispatching the signal itself runs no callback: it queues its slots (under the reactor's lock).
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    auto &self = static_cast<io_cancel_signal &>(node);
-    self.reactor_->fan_out(self);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_cancel_signal &>(node);
+      self.reactor_->fan_out(self);
+    }
     return false;
   }
   static void invoke(detail::ready_node &) noexcept {}
@@ -721,7 +765,7 @@ public:
   io_cancel_slot() noexcept : ready_node(ops) {}
   ~io_cancel_slot() {
     if (reactor_) {
-      reactor_->destroy_slot(*this);
+      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_slot(*this); }
     }
   }
   io_cancel_slot(const io_cancel_slot &) = delete;
@@ -736,22 +780,30 @@ public:
   /** @brief Connects to @p signal (moving from another signal if connected). If @p signal was already emitted, the
    * callback runs soon. */
   void connect(const io_cancel_signal<Reactor> &signal RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
-    signal.reactor_->connect_slot(mut_as<io_cancel_slot>(), signal.template mut_as<io_cancel_signal<Reactor>>());
+    RELOCO_UNSAFE("@@REASON@@") {
+      signal.reactor_->connect_slot(mut_as<io_cancel_slot>(), signal.template mut_as<io_cancel_signal<Reactor>>());
+    }
   }
   /** @brief Disconnects, dropping a callback queued but not yet run. Does not wait for a callback running on
    * another thread. @return Whether a callback was still to come. */
-  bool disconnect() const noexcept { return reactor_ ? reactor_->disconnect_slot(mut_as<io_cancel_slot>()) : false; }
+  bool disconnect() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->disconnect_slot(mut_as<io_cancel_slot>()) : false; }
+  }
 
-  [[nodiscard]] bool connected() const noexcept { return reactor_ ? reactor_->read_locked(connected_) : false; }
+  [[nodiscard]] bool connected() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(connected_) : false; }
+  }
 
 private:
   friend Reactor;
   template <typename> friend class io_cancel_signal;
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    return static_cast<io_cancel_slot &>(node).connected_;
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<io_cancel_slot &>(node).connected_; }
   }
-  static void invoke(detail::ready_node &node) noexcept { static_cast<io_cancel_slot &>(node).handler_(); }
+  static void invoke(detail::ready_node &node) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_cancel_slot &>(node).handler_(); }
+  }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish};
 
@@ -808,7 +860,7 @@ public:
   /** @brief Emits the signal after @p d. */
   void start_after(duration d) const noexcept {
     reset();
-    timer_.start_after(*reactor_, d);
+    RELOCO_UNSAFE("@@REASON@@") { timer_.start_after(*reactor_, d); }
   }
   /** @brief Stops the timer. The signal stays as it is (emitted if time already ran out). */
   void stop() const noexcept { (void)timer_.cancel(); }
@@ -936,15 +988,17 @@ public:
   class RELOCO_POINTER work_guard {
   public:
     explicit work_guard(const basic_reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)) {
-      reactor_->core_.add_work();
+      RELOCO_UNSAFE("@@REASON@@") { reactor_->core_.add_work(); }
     }
     ~work_guard() { reset(); }
     work_guard(const work_guard &) = delete;
     work_guard &operator=(const work_guard &) = delete;
     void reset() noexcept {
       if (reactor_) {
-        reactor_->core_.remove_work();
-        reactor_->core_.interrupt(); // a run() waiting only because of this guard re-checks
+        RELOCO_UNSAFE("@@REASON@@") {
+          reactor_->core_.remove_work();
+          reactor_->core_.interrupt();
+        } // a run() waiting only because of this guard re-checks
         reactor_ = nullptr;
       }
     }
@@ -992,9 +1046,12 @@ private:
   static void interrupt_thunk(void *ctx) noexcept {
     // reactor_core calls the hook with the context it was given: this reactor, alive while the hook is set
 
-    auto *self = static_cast<basic_reactor *>(ctx);
-    if (self->open_) {
-      Platform::interrupt(self->backend_);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto *self = static_cast<basic_reactor *>(ctx);
+
+      if (self->open_) {
+        Platform::interrupt(self->backend_);
+      }
     }
   }
 
@@ -1005,7 +1062,7 @@ private:
 
   // ---- queues (lock held) ----
 
-  void append_local(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node not linked into any queue") void append_local(node &n) const noexcept {
     n.prev_ = tail_;
     n.next_ = nullptr;
     n.place_ = node::place::local;
@@ -1017,6 +1074,7 @@ private:
     tail_ = &n;
     ++local_size_;
   }
+  RELOCO_UNSAFE("callers pass a node linked into this reactor's local queue")
   void unlink_local(node &n) const noexcept {
     if (n.prev_ != nullptr) {
       n.prev_->next_ = n.next_;
@@ -1035,7 +1093,7 @@ private:
   }
   // Readiness that remove_node() took off the incoming stack while looking for its node: held back until the next
   // drain_incoming(), so that what became ready during a poll() pass still waits for the next pass.
-  void append_held(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node not linked into any queue") void append_held(node &n) const noexcept {
     n.prev_ = held_tail_;
     n.next_ = nullptr;
     n.place_ = node::place::held;
@@ -1046,7 +1104,7 @@ private:
     }
     held_tail_ = &n;
   }
-  void unlink_held(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this reactor's held queue") void unlink_held(node &n) const noexcept {
     if (n.prev_ != nullptr) {
       n.prev_->next_ = n.next_;
     } else {
@@ -1061,6 +1119,7 @@ private:
     n.next_ = nullptr;
     n.place_ = node::place::none;
   }
+  RELOCO_UNSAFE("callers pass a node not linked into any queue")
   static void append_strand(const detail::strand_base &s, node &n) noexcept {
     n.prev_ = s.tail_;
     n.next_ = nullptr;
@@ -1072,6 +1131,7 @@ private:
     }
     s.tail_ = &n;
   }
+  RELOCO_UNSAFE("callers pass a node linked into s's queue")
   static void unlink_strand(const detail::strand_base &s, node &n) noexcept {
     if (n.prev_ != nullptr) {
       n.prev_->next_ = n.next_;
@@ -1092,10 +1152,12 @@ private:
   void hold_incoming() const noexcept {
     node *chain = core_.take_incoming();
     while (chain != nullptr) {
-      node *next = chain->incoming_next_;
-      chain->incoming_next_ = nullptr;
-      append_held(*chain);
-      chain = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        node *next = chain->incoming_next_;
+        chain->incoming_next_ = nullptr;
+        append_held(*chain);
+        chain = next;
+      }
     }
   }
 
@@ -1103,9 +1165,11 @@ private:
   void drain_incoming() const noexcept {
     hold_incoming();
     while (held_head_ != nullptr) {
-      node &n = *held_head_;
-      unlink_held(n);
-      append_local(n);
+      RELOCO_UNSAFE("@@REASON@@") {
+        node &n = *held_head_;
+        unlink_held(n);
+        append_local(n);
+      }
     }
   }
 
@@ -1114,7 +1178,7 @@ private:
    * while its callback runs. The caller guarantees that its source no longer reports it. Returns whether it was
    * queued or held.
    */
-  bool remove_node(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node of this reactor") bool remove_node(node &n) const noexcept {
     hold_incoming(); // not drain_incoming(): during a poll() pass, the pass's queue must not grow
     bool removed = n.deferred_;
     n.deferred_ = false;
@@ -1138,62 +1202,68 @@ private:
   /** @brief Runs the oldest dispatchable node. Returns whether a callback ran. Lock held on entry and exit. */
   bool dispatch_one(guard &g) const noexcept {
     while (head_ != nullptr) {
-      node &n = *head_;
-      unlink_local(n);
-      if (n.running_) {
-        n.deferred_ = true; // its callback runs on another thread: once it returns
-        continue;
-      }
-      const detail::strand_base *s = n.strand_;
-      if (s != nullptr && s->busy_) {
-        append_strand(*s, n); // its strand is busy: once the strand's callback returns
-        continue;
-      }
-      // Clears the queued bit with the pending events: readiness noticed from here on queues it again.
-      const std::uint32_t pending = n.state_.exchange(0, std::memory_order_acq_rel);
-      if (!n.ops_->prepare(n, pending)) {
-        continue;
-      }
-      n.running_ = true;
-      ++running_;
-      if (s != nullptr) {
-        s->busy_ = true;
-      }
-      frame f;
-      f.thread = sync::current_thread();
-      n.frame_ = &f;
-      if constexpr (multi) {
-        if (head_ != nullptr && idle_ != 0) {
-          idle_cv_.notify_one(); // more to do: let another thread take it
+      RELOCO_UNSAFE("@@REASON@@") {
+        node &n = *head_;
+        unlink_local(n);
+        if (n.running_) {
+          n.deferred_ = true; // its callback runs on another thread: once it returns
+          continue;
         }
-      }
-      g.unlock();
-      n.ops_->invoke(n); // may destroy n
-      g.lock();
-      --running_;
-      if (!f.destroyed) {
-        n.frame_ = nullptr;
-        n.running_ = false;
-        n.ops_->finish(n);
-        if (n.deferred_) {
-          n.deferred_ = false;
-          append_local(n);
+        const detail::strand_base *s = n.strand_;
+        if (s != nullptr && s->busy_) {
+
+          append_strand(*s, n);
+          // its strand is busy: once the strand's callback returns
+          continue;
         }
-      }
-      if (s != nullptr) {
-        s->busy_ = false;
-        if (s->head_ != nullptr) {
-          node &next = *s->head_;
-          unlink_strand(*s, next);
-          append_local(next);
+        // Clears the queued bit with the pending events: readiness noticed from here on queues it again.
+        const std::uint32_t pending = n.state_.exchange(0, std::memory_order_acq_rel);
+        if (!n.ops_->prepare(n, pending)) {
+          continue;
         }
-      }
-      if constexpr (multi) {
-        if (waiters_ != 0) {
-          done_cv_.notify_all();
+        n.running_ = true;
+        ++running_;
+        if (s != nullptr) {
+          s->busy_ = true;
         }
+        frame f;
+        f.thread = sync::current_thread();
+        n.frame_ = &f;
+        if constexpr (multi) {
+          if (head_ != nullptr && idle_ != 0) {
+            idle_cv_.notify_one(); // more to do: let another thread take it
+          }
+        }
+        g.unlock();
+        n.ops_->invoke(n); // may destroy n
+        g.lock();
+        --running_;
+        if (!f.destroyed) {
+          n.frame_ = nullptr;
+          n.running_ = false;
+          n.ops_->finish(n);
+          if (n.deferred_) {
+            n.deferred_ = false;
+            append_local(n);
+          }
+        }
+        if (s != nullptr) {
+
+          s->busy_ = false;
+          if (s->head_ != nullptr) {
+
+            node &next = *s->head_;
+            unlink_strand(*s, next);
+            append_local(next);
+          }
+        }
+        if constexpr (multi) {
+          if (waiters_ != 0) {
+            done_cv_.notify_all();
+          }
+        }
+        return true;
       }
-      return true;
     }
     return false;
   }
@@ -1202,7 +1272,7 @@ private:
 
   /** @brief If @p n's callback is running: from the destructor inside that very callback, mark the frame so
    * the dispatcher leaves @p n alone; from another thread, wait for the callback to return. */
-  void settle(guard &, node &n, bool destroying) const noexcept {
+  RELOCO_UNSAFE("callers pass a node of this reactor") void settle(guard &, node &n, bool destroying) const noexcept {
     if (!n.running_) {
       return;
     }
@@ -1234,21 +1304,27 @@ private:
   public:
     control_scope(const basic_reactor &r RELOCO_LIFETIMEBOUND, guard &) noexcept : r_(std::addressof(r)) {
       if constexpr (serialize_control) {
-        ++r_->control_pending_;
-        if (r_->polling_) {
-          ++r_->waiters_;
-          while (r_->polling_) {
-            Platform::interrupt(r_->backend_);
-            r_->done_cv_.wait(r_->lock_, nullopt);
+        RELOCO_UNSAFE("@@REASON@@") {
+          ++r_->control_pending_;
+          if (r_->polling_) {
+
+            ++r_->waiters_;
+            while (r_->polling_) {
+
+              Platform::interrupt(r_->backend_);
+              r_->done_cv_.wait(r_->lock_, nullopt);
+            }
+            --r_->waiters_;
           }
-          --r_->waiters_;
         }
       }
     }
     ~control_scope() {
       if constexpr (serialize_control) {
-        if (--r_->control_pending_ == 0 && r_->idle_ != 0) {
-          r_->idle_cv_.notify_one(); // someone waits in the platform again
+        RELOCO_UNSAFE("@@REASON@@") {
+          if (--r_->control_pending_ == 0 && r_->idle_ != 0) {
+            r_->idle_cv_.notify_one(); // someone waits in the platform again
+          }
         }
       }
     }
@@ -1283,8 +1359,10 @@ private:
     if (!w.handler_) {
       return reloco::unexpected(error::invalid_argument);
     }
-    RELOCO_ASSERT(w.strand_ == nullptr || static_cast<const strand &>(*w.strand_).reactor_.get() == this,
-                  "io: strand of another reactor");
+    RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_ASSERT(w.strand_ == nullptr || static_cast<const strand &>(*w.strand_).reactor_.get() == this,
+                    "io: strand of another reactor");
+    }
     RELOCO_ASSERT(!w.reactor_ || w.reactor_.get() == this, "io: watch armed on another reactor");
     control_scope scope(*this, g);
     w.reactor_ = this;
@@ -1295,7 +1373,7 @@ private:
     w.armed_ = true;
     core_.add_work();
     if (auto r = Platform::attach(backend_, w, source, what, how); !r) {
-      (void)remove_node(w);
+      RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(w); }
       w.attached_ = false;
       w.armed_ = false;
       core_.remove_work();
@@ -1328,7 +1406,7 @@ private:
     control_scope scope(*this, g);
     Platform::detach(backend_, w); // synchronous: no notify() after this
     await_wait_cycle(g);           // nor a deliver() from a wait already in progress
-    (void)remove_node(w);
+    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(w); }
     const bool was_armed = w.armed_;
     if (w.armed_) {
       core_.remove_work();
@@ -1344,23 +1422,27 @@ private:
   void destroy_watch(watch &w) const noexcept {
     guard g(lock_);
     (void)cancel_watch_locked(g, w);
-    settle(g, w, true);
+    RELOCO_UNSAFE("@@REASON@@") { settle(g, w, true); }
   }
 
   bool cancel_completion(completion &c) const noexcept {
     guard g(lock_);
-    if (remove_node(c)) {
-      core_.remove_work();
-      return true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (remove_node(c)) {
+        core_.remove_work();
+        return true;
+      }
     }
     return false;
   }
   void destroy_completion(completion &c) const noexcept {
     guard g(lock_);
-    if (remove_node(c)) {
-      core_.remove_work();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (remove_node(c)) {
+        core_.remove_work();
+      }
+      settle(g, c, true);
     }
-    settle(g, c, true);
   }
 
   void insert_timer(timer &t) const noexcept {
@@ -1373,14 +1455,16 @@ private:
   bool cancel_timer_locked(timer &t) const noexcept {
     bool was = false;
     if (t.pending_) {
-      timers_.erase(timers_.iterator_to(t));
+      RELOCO_UNSAFE("@@REASON@@") { timers_.erase(timers_.iterator_to(t)); }
       t.pending_ = false;
       core_.remove_work();
       was = true;
     }
-    if (remove_node(t)) { // an expiry queued, not yet run
-      t.queued_overruns_ = 0;
-      was = true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (remove_node(t)) { // an expiry queued, not yet run
+        t.queued_overruns_ = 0;
+        was = true;
+      }
     }
     return was;
   }
@@ -1406,47 +1490,52 @@ private:
   void destroy_timer(timer &t) const noexcept {
     guard g(lock_);
     (void)cancel_timer_locked(t);
-    settle(g, t, true);
+    RELOCO_UNSAFE("@@REASON@@") { settle(g, t, true); }
   }
 
   // ---- cancellation (lock held where noted) ----
 
   /** @brief Lock held: queues every slot connected to @p sig that is not queued already. */
   void fan_out(cancel_signal &sig) const noexcept {
-    for (cancel_slot *s = sig.first_; s != nullptr; s = s->slot_next_) {
-      if (queue_slot(*s)) {
-        ++fanned_out_; // part of the emit being dispatched: poll() runs them in the same pass
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (cancel_slot *s = sig.first_; s != nullptr; s = s->slot_next_) {
+
+        if (queue_slot(*s)) {
+          ++fanned_out_; // part of the emit being dispatched: poll() runs them in the same pass
+        }
       }
     }
   }
   bool queue_slot(cancel_slot &s) const noexcept {
     const std::uint32_t old = s.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
     if ((old & node::queued_bit) == 0) {
-      append_local(s);
+      RELOCO_UNSAFE("@@REASON@@") { append_local(s); }
       return true;
     }
     return false;
   }
   void unlink_slot(cancel_slot &s) const noexcept {
-    cancel_signal &sig = *s.signal_;
-    if (s.slot_prev_ != nullptr) {
-      s.slot_prev_->slot_next_ = s.slot_next_;
-    } else {
-      sig.first_ = s.slot_next_;
+    RELOCO_UNSAFE("@@REASON@@") {
+      cancel_signal &sig = *s.signal_;
+      if (s.slot_prev_ != nullptr) {
+        s.slot_prev_->slot_next_ = s.slot_next_;
+      } else {
+        sig.first_ = s.slot_next_;
+      }
+      if (s.slot_next_ != nullptr) {
+        s.slot_next_->slot_prev_ = s.slot_prev_;
+      }
+      s.slot_prev_ = nullptr;
+      s.slot_next_ = nullptr;
+      s.connected_ = false;
     }
-    if (s.slot_next_ != nullptr) {
-      s.slot_next_->slot_prev_ = s.slot_prev_;
-    }
-    s.slot_prev_ = nullptr;
-    s.slot_next_ = nullptr;
-    s.connected_ = false;
   }
   bool disconnect_slot_locked(cancel_slot &s) const noexcept {
     if (!s.connected_) {
       return false;
     }
     unlink_slot(s);
-    return remove_node(s);
+    RELOCO_UNSAFE("@@REASON@@") { return remove_node(s); }
   }
   void connect_slot(cancel_slot &s, cancel_signal &sig) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
@@ -1458,7 +1547,7 @@ private:
     s.slot_prev_ = nullptr;
     s.slot_next_ = sig.first_;
     if (sig.first_ != nullptr) {
-      sig.first_->slot_prev_ = &s;
+      RELOCO_UNSAFE("@@REASON@@") { sig.first_->slot_prev_ = &s; }
     }
     sig.first_ = &s;
     s.connected_ = true;
@@ -1482,17 +1571,17 @@ private:
   void destroy_slot(cancel_slot &s) const noexcept {
     guard g(lock_);
     (void)disconnect_slot_locked(s);
-    settle(g, s, true);
+    RELOCO_UNSAFE("@@REASON@@") { settle(g, s, true); }
   }
   void reset_signal(cancel_signal &sig) const noexcept {
     guard g(lock_);
-    (void)remove_node(sig);
+    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(sig); }
     sig.emitted_.store(false, std::memory_order_release);
   }
   void destroy_signal(cancel_signal &sig) const noexcept {
     guard g(lock_);
     RELOCO_ASSERT(sig.first_ == nullptr, "io: cancel_signal destroyed with slots connected");
-    (void)remove_node(sig);
+    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(sig); }
   }
 
   void destroy_strand(strand &s) const noexcept {
@@ -1508,7 +1597,7 @@ private:
       if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
         return;
       }
-      timers_.erase(timers_.iterator_to(t));
+      RELOCO_UNSAFE("@@REASON@@") { timers_.erase(timers_.iterator_to(t)); }
       std::uint64_t late = 0;
       if (!t.period_.is_zero()) {
         // Periodic: the next deadline after `at`, counted from the last one; the passed ones are overruns.
@@ -1524,7 +1613,7 @@ private:
         t.queued_overruns_ += late + 1U; // the previous expiry has not run yet: this one joins it
       } else {
         t.queued_overruns_ = late;
-        append_local(t);
+        RELOCO_UNSAFE("@@REASON@@") { append_local(t); }
       }
     }
   }

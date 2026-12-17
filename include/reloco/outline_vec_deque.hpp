@@ -105,7 +105,9 @@ public:
    * @brief Destructor. Destroys any live elements; never touches the
    * caller-owned backing storage itself (it is not this object's to free).
    */
-  ~outline_vec_deque() noexcept { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~outline_vec_deque() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   /**
    * @brief `true` once `size() == capacity()` -- the bound span has no

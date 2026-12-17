@@ -203,7 +203,7 @@ public:
       auto next = it;
       ++next;
 
-      table_.remove(n);
+      RELOCO_UNSAFE("@@REASON@@") { table_.remove(n); }
       destroy_node(n);
 
       it = next;
@@ -306,14 +306,16 @@ public:
     if (raced) {
       T &value = raced->get().value;
       lock_.unlock();
-      destroy_node(*n);
+      RELOCO_UNSAFE("@@REASON@@") { destroy_node(*n); }
       return std::ref(value);
     }
-    auto inserted = table_.try_insert(*n);
-    RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::get_or_create: unexpected duplicate key");
-    T &value = n->value;
-    lock_.unlock();
-    return std::ref(value);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto inserted = table_.try_insert(*n);
+      RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::get_or_create: unexpected duplicate key");
+      T &value = n->value;
+      lock_.unlock();
+      return std::ref(value);
+    }
   }
 
   /**
@@ -338,15 +340,17 @@ public:
     lock_.lock();
     auto raced = table_.try_find(owner);
     if (raced) {
-      raced->get().value = std::move(n->value);
+      RELOCO_UNSAFE("@@REASON@@") { raced->get().value = std::move(n->value); }
       lock_.unlock();
-      destroy_node(*n);
+      RELOCO_UNSAFE("@@REASON@@") { destroy_node(*n); }
       return {};
     }
-    auto inserted = table_.try_insert(*n);
-    RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::set: unexpected duplicate key");
-    lock_.unlock();
-    return {};
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto inserted = table_.try_insert(*n);
+      RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::set: unexpected duplicate key");
+      lock_.unlock();
+      return {};
+    }
   }
 
   /**
@@ -363,7 +367,7 @@ public:
       return reloco::unexpected(found.error());
     }
     node &n = found->get();
-    table_.remove(n);
+    RELOCO_UNSAFE("@@REASON@@") { table_.remove(n); }
     lock_.unlock();
     destroy_node(n);
     return {};

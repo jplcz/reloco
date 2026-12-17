@@ -113,7 +113,7 @@ public:
     static_assert(is_wire_integer_v<T>, "byte_reader reads integers and enums only");
     if (remaining() < sizeof(T))
       return reloco::unexpected(error::out_of_bounds);
-    return unsafe_load<T, Order>(tail(0, sizeof(T)));
+    RELOCO_UNSAFE("@@REASON@@") { return unsafe_load<T, Order>(tail(0, sizeof(T))); }
   }
 
   /** @brief Reads and consumes an integer/enum in `Order`. */

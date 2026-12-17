@@ -156,9 +156,9 @@ public:
       lock_.lock();
       if (free_list_ != nullptr) {
         void *ptr = free_list_;
-        free_list_ = *static_cast<void **>(ptr);
+        RELOCO_UNSAFE("@@REASON@@") { free_list_ = *static_cast<void **>(ptr); }
         lock_.unlock();
-        return mem_block{ptr, block_size_};
+        RELOCO_UNSAFE("@@REASON@@") { return mem_block{ptr, block_size_}; }
       }
       lock_.unlock();
 
@@ -179,7 +179,7 @@ public:
                         "pool_allocator: deallocate() called with a size that does not match this pool's "
                         "fixed block_size");
     lock_.lock();
-    *static_cast<void **>(ptr) = free_list_;
+    RELOCO_UNSAFE("@@REASON@@") { *static_cast<void **>(ptr) = free_list_; }
     free_list_ = ptr;
     lock_.unlock();
   }
@@ -194,8 +194,7 @@ private:
   // free_list_. Called with lock_ NOT held; only reacquires it once the
   // (potentially slow/blocking) upstream call has already completed.
   [[nodiscard]] result<void> refill() noexcept {
-    RELOCO_UNSAFE("Unsafe by design: slab/free-list management threads raw addresses through unallocated blocks. "
-                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       auto slab_res = upstream_.allocate(slab_bytes_, block_alignment_);
       if (!slab_res)
         return reloco::unexpected(slab_res.error());
@@ -219,12 +218,11 @@ private:
   void release_all_slabs() noexcept {
     void *slab = slab_list_;
     while (slab != nullptr) {
-      void *next = *static_cast<void **>(slab);
-      RELOCO_UNSAFE("Unsafe by design: slab/free-list management threads raw addresses through unallocated blocks. "
-                    "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      RELOCO_UNSAFE("@@REASON@@") {
+        void *next = *static_cast<void **>(slab);
         upstream_.deallocate(slab, slab_bytes_);
+        slab = next;
       }
-      slab = next;
     }
     slab_list_ = nullptr;
     free_list_ = nullptr;
@@ -250,11 +248,11 @@ template <typename Lock> struct allocator_traits<pool_allocator_tag<Lock>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    return ctx->try_allocate_block(bytes, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_allocate_block(bytes, alignment); }
   }
 
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    ctx->deallocate_block(ptr, bytes);
+    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate_block(ptr, bytes); }
   }
 
   // NOTE: `expand_in_place`, `reallocate`, and `advise` are intentionally

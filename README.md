@@ -63,6 +63,7 @@ Start with the guide that matches what you are building:
 | [Futex backend](docs/futex.md) | `futex_word`/`futex_wait`/`futex_wake_one`/`futex_wake_all`: the low-level word-wait/wake primitive behind `barrier.hpp`, its Linux/FreeBSD/custom/portable backends, and the `RELOCO_FUTEX_BACKEND_CUSTOM` FreeBSD-kernel example |
 | [Fault injection](docs/fault-injection.md) | `RELOCO_FAULT_POINT`/`RELOCO_FAULT_POINT_ARGS`/`fault_injector<Tag, Args...>`: deterministically reproducing concurrency races and other "impossible timing" bugs in single-threaded tests, opt-in via `RELOCO_ENABLE_FAULT_INJECTION` |
 | [Over-alignment](docs/alignment.md) | `alignment_of<T>`: requesting SIMD-friendly over-aligned container storage without redeclaring `T` |
+| [reloco-tidy rules](docs/reloco-tidy-rules.md) | Every rule reloco-tidy enforces, with the Rust rule it follows and a reported and an accepted example, generated from the rule spec |
 | [Lifetime safety](docs/lifetime-safety.md) | Borrowed values and pointers, lifetime annotations, consumed-value tracking, and compiler diagnostics |
 | [Safety coding standards](CODING_STANDARDS.md) | The single checklist of safety rules for projects built on reloco, microfmt and structo, including the toolchain rules (build `reloco-tidy` with Clang; unsupported safety flags only warn) |
 | [Secure wipe](docs/secure-wipe.md) | `secure_wipe` (non-elidable erase, `RELOCO_SECURE_WIPE_IMPL` port hook) and `secure_vector<T>`: a trivial-element buffer that wipes everything it releases |

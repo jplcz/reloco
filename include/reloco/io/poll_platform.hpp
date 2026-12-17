@@ -79,7 +79,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
     const std::size_t n = b.table.size();
     // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below polled
 
-    b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0};
+    RELOCO_UNSAFE("@@REASON@@") { b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0}; }
 
     std::size_t polled = 1;
     for (std::size_t i = 0; i < n; ++i) {
@@ -88,7 +88,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
         // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
         // polled
 
-        b.fd_index[i] = 0;
+        RELOCO_UNSAFE("@@REASON@@") { b.fd_index[i] = 0; }
 
         continue;
       }
@@ -96,15 +96,17 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
       // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
       // polled
 
-      while (j < polled && b.fds[j].fd != e.fd) {
-        ++j;
+      RELOCO_UNSAFE("@@REASON@@") {
+        while (j < polled && b.fds[j].fd != e.fd) {
+          ++j;
+        }
       }
 
       if (j == polled) {
         // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
         // polled
 
-        b.fds[j] = pollfd{e.fd, 0, 0};
+        RELOCO_UNSAFE("@@REASON@@") { b.fds[j] = pollfd{e.fd, 0, 0}; }
 
         ++polled;
       }
@@ -112,33 +114,37 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
       // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
       // polled
 
-      b.fds[j].events = static_cast<short>(b.fds[j].events | to_poll(e.wanted));
-      b.fd_index[i] = j;
+      RELOCO_UNSAFE("@@REASON@@") {
+        b.fds[j].events = static_cast<short>(b.fds[j].events | to_poll(e.wanted));
+        b.fd_index[i] = j;
+      }
     }
     const int timeout = detail::posix::timeout_ms(reloco::instant::now(), deadline);
     // fds holds at least polled entries, the count poll is given
 
-    const int rc = ::poll(b.fds.data(), static_cast<nfds_t>(polled), timeout);
+    RELOCO_UNSAFE("@@REASON@@") {
+      const int rc = ::poll(b.fds.data(), static_cast<nfds_t>(polled), timeout);
 
-    if (rc < 0) {
-      if (errno == EINTR) {
+      if (rc < 0) {
+        if (errno == EINTR) {
+          return {};
+        }
+        return reloco::unexpected(detail::posix::last_error());
+      }
+      if (rc == 0) {
         return {};
       }
-      return reloco::unexpected(detail::posix::last_error());
-    }
-    if (rc == 0) {
+      if (b.fds[0].revents != 0) {
+        b.wakeup.drain();
+      }
+      for (std::size_t i = 0; i < n; ++i) {
+        const std::size_t j = b.fd_index[i];
+        if (j != 0) {
+          b.table.deliver(i, io_events::filter(from_poll(b.fds[j].revents), b.table.entry_at(i).wanted));
+        }
+      }
       return {};
     }
-    if (b.fds[0].revents != 0) {
-      b.wakeup.drain();
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-      const std::size_t j = b.fd_index[i];
-      if (j != 0) {
-        b.table.deliver(i, io_events::filter(from_poll(b.fds[j].revents), b.table.entry_at(i).wanted));
-      }
-    }
-    return {};
   }
 
   static void interrupt(backend_type &b) noexcept { b.wakeup.signal(); }

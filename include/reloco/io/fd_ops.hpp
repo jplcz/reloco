@@ -109,7 +109,7 @@ public:
     for (;;) {
       ssize_t n = 0;
       // read writes at most buf_.size() bytes into buf_
-      n = ::read(fd_, buf_.data(), buf_.size());
+      RELOCO_UNSAFE("@@REASON@@") { n = ::read(fd_, buf_.data(), buf_.size()); }
       if (n >= 0) {
         return result<std::size_t>(to_count(n));
       }
@@ -143,7 +143,7 @@ public:
       const span<std::byte> rest = buf_.subspan(done_);
       ssize_t n = 0;
       // read writes at most rest.size() bytes into rest
-      n = ::read(fd_, rest.data(), rest.size());
+      RELOCO_UNSAFE("@@REASON@@") { n = ::read(fd_, rest.data(), rest.size()); }
       if (n == 0) {
         break; // end of file: a short count
       }
@@ -323,7 +323,7 @@ public:
       int rc = 0;
       // addr_ holds a socket address of len_ bytes, one of the families async_connect accepts
 
-      rc = ::connect(fd_, reinterpret_cast<const sockaddr *>(&addr_), len_);
+      RELOCO_UNSAFE("@@REASON@@") { rc = ::connect(fd_, reinterpret_cast<const sockaddr *>(&addr_), len_); }
 
       if (rc == 0) {
         return result<void>();
@@ -339,7 +339,7 @@ public:
     int rc = 0;
     // err and len are live locals of the sizes getsockopt is told
 
-    rc = ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len);
+    RELOCO_UNSAFE("@@REASON@@") { rc = ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len); }
 
     if (rc != 0) {
       return result<void>(reloco::unexpected(detail::posix::last_error()));
@@ -426,9 +426,11 @@ public:
     op_.emplace(std::move(op));
     cancel_requested_.store(false, std::memory_order_relaxed);
     state_.store(attempting, std::memory_order_release); // the caller tries first
-    if (cancel && cancel->emitted()) {
-      settle(reloco::unexpected(error::operation_canceled));
-      return;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (cancel && cancel->emitted()) {
+        settle(reloco::unexpected(error::operation_canceled));
+        return;
+      }
     }
     if (auto r = op_->attempt(); r.has_value()) {
       settle(std::move(*r));
@@ -436,7 +438,7 @@ public:
     }
     state_.store(idle, std::memory_order_release);
     if (cancel) {
-      slot_.connect(*cancel); // runs soon if emitted meanwhile
+      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel); } // runs soon if emitted meanwhile
     }
     const int fd = op_->fd();
     const result<void> armed =
@@ -478,7 +480,7 @@ private:
       (void)watch_.cancel();
     }
     armed_fd_ = fd;
-    return watch_.arm(*reactor_, fd, Op::wanted, trigger::oneshot);
+    RELOCO_UNSAFE("@@REASON@@") { return watch_.arm(*reactor_, fd, Op::wanted, trigger::oneshot); }
   }
 
   [[nodiscard]] bool decide() noexcept {

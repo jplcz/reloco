@@ -25,8 +25,10 @@ namespace reloco::detail {
 
 template <typename It, typename Compare> void insertion_sort_range(It first, It last, Compare &comp) noexcept {
   for (It i = first; i != last; ++i) {
-    for (It j = i; j != first && comp(*j, *std::prev(j)); --j)
-      std::iter_swap(j, std::prev(j));
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (It j = i; j != first && comp(*j, *std::prev(j)); --j)
+        std::iter_swap(j, std::prev(j));
+    }
   }
 }
 
@@ -40,10 +42,12 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
     It hi = b;
     while (lo < hi) {
       It h = lo + (hi - lo) / 2;
-      if (comp(*h, *a))
-        lo = h + 1;
-      else
-        hi = h;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (comp(*h, *a))
+          lo = h + 1;
+        else
+          hi = h;
+      }
     }
     std::rotate(a, a + 1, lo);
     return;
@@ -54,10 +58,12 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
     It hi = m;
     while (lo < hi) {
       It h = lo + (hi - lo) / 2;
-      if (!comp(*m, *h))
-        lo = h + 1;
-      else
-        hi = h;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (!comp(*m, *h))
+          lo = h + 1;
+        else
+          hi = h;
+      }
     }
     std::rotate(lo, m, m + 1);
     return;
@@ -77,10 +83,12 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
   const std::ptrdiff_t p = n - 1;
   while (start < r) {
     const std::ptrdiff_t c = start + (r - start) / 2;
-    if (!comp(*(a + (p - c)), *(a + c)))
-      start = c + 1;
-    else
-      r = c;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!comp(*(a + (p - c)), *(a + c)))
+        start = c + 1;
+      else
+        r = c;
+    }
   }
   const std::ptrdiff_t end = n - start;
   if (start < mpos && mpos < end)

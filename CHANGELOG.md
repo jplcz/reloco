@@ -42,9 +42,27 @@
 - `lru_cache::try_put` takes the error out of a failed index insert before unwinding the node.
 - Library fixes: `shuffle` no longer swaps an element with itself, which self-move-assigned it. `lru_cache`, `intrusive_hash_table`, `channel`, `c_slist`, `c_stailq` and the poll/select `fd_table` were restructured so their borrows no longer overlap. The owning lists' internal node lookups now return links (`node_type *`) rather than borrows of the list.
 - `mpmc_queue` and `spsc_ring_buffer` have fault points (`reloco::fault::mpmc_*`, `reloco::fault::spsc_*`) where a thread could be preempted, so a single-threaded test can run other threads' operations there. Without `RELOCO_ENABLE_FAULT_INJECTION` they compile to nothing.
+- `docs/reloco-tidy-rules.md`: every reloco-tidy rule with the Rust rule it follows, what it prevents and a reported and an accepted example, generated from the rule spec by `reloco-tidy/spec/gen_rules.py`.
 
 ### Changed
 
+- **Breaking:** unsafe code is marked one way, `RELOCO_UNSAFE("reason")`, on a block or on a function (Rust's `unsafe { }` and `unsafe fn`); the reason is required. Dereferencing a raw pointer (`*p`, `p->x`), and calling a C function that takes one, are unsafe operations, as in Rust: raw pointers belong behind owner and view types (`unique_ptr`, `rc`, `intrusive_ptr`, `span`). Unsafe code is borrow-checked like any other.
+- **Breaking:** `value_ptr` and `value_ref` assert but cannot prove their target is alive, so their `operator*` and `operator->` are unsafe functions.
+- **Breaking:** `RELOCO_ASSERT` always checks, as Rust's `assert!` does, because unsafe code cites it as the reason it is sound. `RELOCO_DISABLE_ASSERT` now drops only the message and the handler, and a failed check traps. With `RELOCO_DISABLE_ASSERT`, the asserts used to become `__builtin_unreachable()` promises, and so did `RELOCO_DEBUG_ASSERT` under `NDEBUG`. A false promise was undefined behaviour. `RELOCO_DEBUG_ASSERT` now compiles to nothing in release builds.
+- **Breaking:** signed overflow, out-of-range shifts, division by zero and out-of-range float-to-int conversions trap, as Rust panics on them. `jplcz_reloco` passes UBSan in trap mode for these checks to every target linking it. This works on GCC and Clang and needs no runtime library. The new `JPLCZ_RELOCO_TRAP_UB` option, on by default, turns it off.
+- **Breaking:** the promise-attribute macros take the reason the promise holds, as Rust 2024's unsafe attributes do: `RELOCO_ASSUME_ALIGNED(alignment, reason)`, `RELOCO_RETURNS_NONNULL(reason)`, `RELOCO_ATTR_ALLOC_SIZE(pos, reason)`, `RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2, reason)` and `RELOCO_ATTR_ALLOC_ALIGN(pos, reason)`. `RELOCO_UNSAFE_ATTR(reason)` gives the reason for a promise attribute written directly.
+- **Breaking:** `reloco::is_trivially_relocatable` is an unsafe trait: a specialization that can be true promises that copying the object's bytes moves it. Mark it `template <> struct RELOCO_UNSAFE("why it holds") reloco::is_trivially_relocatable<T> : std::true_type {};`. A class declared Sync (`RELOCO_SYNC`) needs `RELOCO_UNSAFE("why every change is synchronized")` the same way.
+- **Breaking:** `try_resize_for_overwrite`, `try_append_for_overwrite` and the `try_allocate_for_overwrite`/`try_create_for_overwrite` factories are unsafe functions: their new elements are uninitialized until the caller writes them.
+- **Breaking:** reloco-tidy reports more unsafe operations outside unsafe code, each following Rust:
+  - converting a value to an enum without a fixed underlying type, unless it is a constant the enum holds;
+  - `std::bit_cast` to a type some bit patterns of which are not values (`bool`, such an enum, a pointer, or a class holding one);
+  - optimizer promises: `[[assume]]`, `__builtin_assume`, `__builtin_unreachable`, `std::unreachable`, `std::assume_aligned`, and promise attributes without a reason;
+  - inline assembly, `setjmp`/`longjmp` and `va_arg`.
+
+  Its borrow checker also follows Rust more closely:
+  - a borrow that escapes the function (through the result, an out-parameter or a global) must outlive the call;
+  - a destructor uses the borrows its type holds (the drop check);
+  - a constructor must initialize every member and base that would otherwise be indeterminate.
 - `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
 - `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
 - **Breaking:** `io` objects share their reactor as Rust's `&self` does. Watches, timers, completions, signals and cancel signals take a `const` reactor (and strand, and cancel signal), and their operations are `const`. So are the reactor's own operations, except `open`, `close` and assignment.
@@ -52,6 +70,8 @@
 
 ### Removed
 
+- **Breaking:** `RELOCO_BEGIN_UNSAFE_CODE`/`RELOCO_END_UNSAFE_CODE`, `RELOCO_BEGIN_SAFE_CODE`/`RELOCO_END_SAFE_CODE`, `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` and `RELOCO_UNSAFE_BUFFER_USAGE` (`lifetime.hpp`), replaced by `RELOCO_UNSAFE("reason")`; the `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE` option. A function is no longer unsafe by being named `unsafe_*` or living in a namespace `unsafe`.
+- **Breaking:** `RELOCO_CHECKED` (`lifetime.hpp`). It claimed that an operator checks its bounds or null state, a claim reloco-tidy would have had to trust. Now the code shows the check: an operator that reads through a pointer does so in a `RELOCO_UNSAFE` block whose reason cites the `RELOCO_ASSERT` or the branch before it.
 - The reloco-tidy v1 tags `RELOCO_COPYABLE`, `RELOCO_BORROW_EXEMPT`, `RELOCO_COPIES`, `RELOCO_CONSUMES`, `RELOCO_OUT`, `RELOCO_MUST_CONSUME`, `RELOCO_UNGUARDED` and `RELOCO_SAFE_MATH` (`lifetime.hpp`). reloco-tidy derives what they stated from the code, so code that still uses them must drop them. Named lifetimes (`RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`) remain, for a function whose result borrows what the object borrows, which clang's hints cannot express.
 
 ### Fixed

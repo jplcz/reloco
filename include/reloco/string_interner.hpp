@@ -139,6 +139,7 @@ public:
 
 private:
   // Copies @p text into @p block, which has room for it, and views the copy.
+  RELOCO_UNSAFE("callers pass a block of at least text.size() bytes")
   [[nodiscard]] static string_view unsafe_store(mem_block block, string_view text) noexcept {
 
     std::memcpy(block.ptr, text.data(), text.size());

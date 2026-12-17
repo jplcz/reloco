@@ -60,8 +60,12 @@ public:
     body_.blocks.resize(cfg_->getNumBlockIDs());
     body_.entry = cfg_->getEntry().getBlockID();
     thisLocal_ = addLocal(Local{nullptr, nullptr, true});
+    body_.locals[thisLocal_].escapes = true; // the object outlives its member function
     for (const ParmVarDecl *p : fn_->parameters())
       varLocal_[p] = addLocal(Local{p, nullptr, false});
+    resultLocal_ = addLocal(exitLocal("the result"));
+    outLocal_ = addLocal(exitLocal("what a parameter refers to"));
+    globalLocal_ = addLocal(exitLocal("a global"));
     struct RangeFors : RecursiveASTVisitor<RangeFors> {
       Lowerer *l;
       bool VisitCXXForRangeStmt(CXXForRangeStmt *f) {
@@ -76,7 +80,10 @@ public:
     } rf;
     rf.l = this;
     rf.TraverseStmt(fn_->getBody());
-    for (const CFGBlock *b : *cfg_) {
+    // In reverse ID order: clang builds a CFG bottom-up, so this goes from the entry and lowers declarations
+    // before the ends of their scopes.
+    for (auto bi = cfg_->rbegin(); bi != cfg_->rend(); ++bi) {
+      const CFGBlock *b = *bi;
       Block &blk = body_.blocks[b->getBlockID()];
       for (const CFGBlock::AdjacentBlock &s : b->succs())
         if (const CFGBlock *sb = s.getReachableBlock())
@@ -88,7 +95,52 @@ public:
       for (const CFGElement &el : *b)
         element(el);
     }
+    exit();
     return true;
+  }
+
+  static Local exitLocal(const char *label) {
+    Local l;
+    l.label = label;
+    l.escapes = true;
+    return l;
+  }
+
+  // At the exit, by-value parameters die, then what outlives the function is used: the result, what the parameters
+  // refer to, the object (a member function's or constructor's), globals. A loan of a local or by-value parameter
+  // any of them still holds has escaped the function (rule B4).
+  void exit() {
+    ops_ = &body_.blocks[cfg_->getExit().getBlockID()].ops;
+    const SourceLocation at = fn_->getBody()->getEndLoc();
+    for (const ParmVarDecl *p : fn_->parameters())
+      if (!p->getType()->isReferenceType())
+        end(varLocal_[p], at);
+    for (LocalId id : {resultLocal_, outLocal_, globalLocal_, thisLocal_}) {
+      Op use{Op::use};
+      use.local = id;
+      use.loc = at;
+      emit(use);
+    }
+  }
+
+  // What escapes into: the object a write through a parameter reaches, or a global the expression is rooted in.
+  std::optional<LocalId> escapeTarget(const Expr *e, const std::optional<Place> &p) {
+    if (p) {
+      if (p->deref && body_.locals[p->root].decl && llvm::isa<ParmVarDecl>(body_.locals[p->root].decl))
+        return outLocal_;
+      return std::nullopt;
+    }
+    for (e = e->IgnoreParenImpCasts();;) {
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow()) {
+        e = me->getBase()->IgnoreParenImpCasts();
+        continue;
+      }
+      break;
+    }
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
+      if (const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl()); vd && vd->hasGlobalStorage())
+        return globalLocal_;
+    return std::nullopt;
   }
 
 private:
@@ -607,6 +659,20 @@ private:
 
   void assignTo(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
     auto p = placeOf(lhs);
+    Sources src;
+    if (facts_.carrier(lhs->getType())) {
+      if (isValue)
+        value(rhs, src);
+      else
+        copyOf(rhs, src);
+    }
+    if (auto target = escapeTarget(lhs, p); target && !src.empty()) {
+      Op op{Op::assignPartial};
+      op.local = *target;
+      op.sources = src;
+      op.loc = at;
+      emit(std::move(op));
+    }
     if (!p)
       return;
     Op write{Op::write};
@@ -616,13 +682,6 @@ private:
     emit(write);
     if (p->deref)
       return; // a write through a reference or pointer: the local itself keeps its loans
-    Sources src;
-    if (facts_.carrier(lhs->getType())) {
-      if (isValue)
-        value(rhs, src);
-      else
-        copyOf(rhs, src);
-    }
     Op op{p->path.empty() ? Op::assign : Op::assignPartial};
     op.local = p->root;
     op.sources = std::move(src);
@@ -643,15 +702,15 @@ private:
     if (auto le = el.getAs<CFGLifetimeEnds>()) {
       const VarDecl *vd = le->getVarDecl();
       const SourceLocation at = le->getTriggerStmt()->getEndLoc();
-      if (auto it = varLocal_.find(vd); it != varLocal_.end()) {
-        const CXXRecordDecl *rd = vd->getType()->getAsCXXRecordDecl();
-        if (rd && rd->hasDefinition() && !rd->hasTrivialDestructor() && facts_.carrier(vd->getType())) {
+      // Blocks are lowered in ID order, so a scope may end in a block lowered before the one declaring the variable.
+      if (auto id = varLocal(vd)) {
+        if (facts_.dropUses(vd->getType())) {
           Op use{Op::dropUse};
-          use.local = it->second;
+          use.local = *id;
           use.loc = at;
           emit(use);
         }
-        end(it->second, at);
+        end(*id, at);
       }
       if (auto it = extended_.find(vd); it != extended_.end())
         for (LocalId t : it->second)
@@ -773,6 +832,38 @@ private:
       call(c->getDirectCallee(), c->arguments(), 0, c->getExprLoc());
       return;
     }
+    // `return e`: the result carries what e borrows (a reference result borrows e itself).
+    if (const auto *rs = llvm::dyn_cast<ReturnStmt>(s)) {
+      const Expr *rv = rs->getRetValue();
+      const QualType rt = fn_->getReturnType();
+      if (!rv)
+        return;
+      Sources src;
+      if (rt->isReferenceType())
+        bind(rv, src);
+      else if (facts_.carrier(rt))
+        value(rv, src);
+      if (src.empty())
+        return;
+      Op op{Op::assignPartial};
+      op.local = resultLocal_;
+      op.sources = std::move(src);
+      op.loc = rv->getBeginLoc();
+      emit(std::move(op));
+      return;
+    }
+    // `delete p` ends the object p points to: borrows of `*p` may not outlive it.
+    if (const auto *de = llvm::dyn_cast<CXXDeleteExpr>(s)) {
+      if (auto root = pointerRoot(de->getArgument())) {
+        Op op{Op::write};
+        op.place.root = *root;
+        op.place.deref = true;
+        op.access = AccessKind::drop;
+        op.loc = de->getBeginLoc();
+        emit(std::move(op));
+      }
+      return;
+    }
     if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(s)) {
       call(ce->getConstructor(), ce->arguments(), 0, ce->getExprLoc());
       return;
@@ -784,7 +875,8 @@ private:
     if (!md || !obj)
       return;
     auto p = placeOf(obj);
-    if (!p || p->deref)
+    auto target = escapeTarget(obj, p);
+    if (!target && (!p || p->deref))
       return;
     Sources src;
     for (unsigned i = 0; i < args.size() && i < md->getNumParams(); ++i)
@@ -793,7 +885,7 @@ private:
     if (src.empty())
       return;
     Op op{Op::assignPartial};
-    op.local = p->root;
+    op.local = target ? *target : p->root;
     op.sources = std::move(src);
     op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
     emit(std::move(op));
@@ -831,6 +923,7 @@ private:
   std::unique_ptr<CFG> cfg_;
   std::vector<Op> *ops_ = nullptr;
   LocalId thisLocal_ = 0;
+  LocalId resultLocal_ = 0, outLocal_ = 0, globalLocal_ = 0;
   llvm::DenseMap<const ValueDecl *, LocalId> varLocal_;
   llvm::DenseMap<const Expr *, LocalId> tempLocal_;
   llvm::DenseMap<LocalId, const LambdaExpr *> closures_;

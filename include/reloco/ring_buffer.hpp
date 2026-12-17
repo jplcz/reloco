@@ -203,18 +203,20 @@ public:
       return {};
     }
 
-    const T *typed_data = static_cast<const T *>(this->data_);
-    std::size_t logical_tail = this->head_ + to_read;
+    RELOCO_UNSAFE("@@REASON@@") {
+      const T *typed_data = static_cast<const T *>(this->data_);
+      std::size_t logical_tail = this->head_ + to_read;
 
-    if (logical_tail <= this->cap_) {
-      // The requested length fits entirely within the first physical chunk
-      return {span<const T>(typed_data + this->head_, to_read), {}};
-    } else {
-      // The requested length crosses the wrap-around boundary
-      std::size_t first_chunk = this->cap_ - this->head_;
-      std::size_t second_chunk = logical_tail - this->cap_;
+      if (logical_tail <= this->cap_) {
+        // The requested length fits entirely within the first physical chunk
+        return {span<const T>(typed_data + this->head_, to_read), {}};
+      } else {
+        // The requested length crosses the wrap-around boundary
+        std::size_t first_chunk = this->cap_ - this->head_;
+        std::size_t second_chunk = logical_tail - this->cap_;
 
-      return {span<const T>(typed_data + this->head_, first_chunk), span<const T>(typed_data, second_chunk)};
+        return {span<const T>(typed_data + this->head_, first_chunk), span<const T>(typed_data, second_chunk)};
+      }
     }
   }
 
@@ -227,15 +229,17 @@ public:
     if (free == 0)
       return {span<T>(), span<T>()};
 
-    T *typed_data = static_cast<T *>(this->data_);
-    std::size_t tail = this->head_ + this->len_;
-    if (tail >= this->cap_)
-      tail -= this->cap_;
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *typed_data = static_cast<T *>(this->data_);
+      std::size_t tail = this->head_ + this->len_;
+      if (tail >= this->cap_)
+        tail -= this->cap_;
 
-    if (tail + free <= this->cap_) {
-      return {span<T>(typed_data + tail, free), span<T>()};
-    } else {
-      return {span<T>(typed_data + tail, this->cap_ - tail), span<T>(typed_data, free - (this->cap_ - tail))};
+      if (tail + free <= this->cap_) {
+        return {span<T>(typed_data + tail, free), span<T>()};
+      } else {
+        return {span<T>(typed_data + tail, this->cap_ - tail), span<T>(typed_data, free - (this->cap_ - tail))};
+      }
     }
   }
 
@@ -319,7 +323,7 @@ public:
 
   // ---- Element Access ----
 
-  RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->len_, "ring_buffer index out of bounds");
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
@@ -329,7 +333,7 @@ public:
     }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->len_, "ring_buffer index out of bounds");
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
@@ -383,7 +387,7 @@ public:
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
-    return static_cast<T *>(this->data_) + physical;
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<T *>(this->data_) + physical; }
   }
 
   [[nodiscard]] result<const T *> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -493,7 +497,7 @@ public:
       return reloco::unexpected(error::out_of_bounds);
 
     U obj;
-    this->read_base(&obj, required_elements, sizeof(T));
+    RELOCO_UNSAFE("@@REASON@@") { this->read_base(&obj, required_elements, sizeof(T)); }
     return obj;
   }
 
@@ -586,12 +590,14 @@ public:
 
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
-      const T *typed_data = static_cast<const T *>(this->data_);
-      std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
+      RELOCO_UNSAFE("@@REASON@@") {
+        const T *typed_data = static_cast<const T *>(this->data_);
+        std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
 
-      chunk1 = span<const T>(typed_data + payload_head, first_chunk);
-      if (first_chunk < payload_elems) {
-        chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+        chunk1 = span<const T>(typed_data + payload_head, first_chunk);
+        if (first_chunk < payload_elems) {
+          chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+        }
       }
     }
 
@@ -648,12 +654,14 @@ public:
 
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
-      const T *typed_data = static_cast<const T *>(this->data_);
-      std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
+      RELOCO_UNSAFE("@@REASON@@") {
+        const T *typed_data = static_cast<const T *>(this->data_);
+        std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
 
-      chunk1 = span<const T>(typed_data + payload_head, first_chunk);
-      if (first_chunk < payload_elems) {
-        chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+        chunk1 = span<const T>(typed_data + payload_head, first_chunk);
+        if (first_chunk < payload_elems) {
+          chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+        }
       }
     }
 
@@ -776,24 +784,26 @@ public:
     static_assert(sizeof(T) == 1, "packed frames require a byte-oriented buffer (char, uint8_t, std::byte)");
     static_assert(Codec::max_header_size > 0, "a packed header codec must declare max_header_size");
 
-    T scratch[Codec::max_header_size];
-    const size_type got = this->peek(span<T>(scratch, Codec::max_header_size));
-    if (got == 0)
-      return packed_probe::incomplete;
+    RELOCO_UNSAFE("@@REASON@@") {
+      T scratch[Codec::max_header_size];
+      const size_type got = this->peek(span<T>(scratch, Codec::max_header_size));
+      if (got == 0)
+        return packed_probe::incomplete;
 
-    packed_reader reader(span<const char>(reinterpret_cast<const char *>(scratch), got));
-    const bool good = Codec::decode(reader, header) && reader.ok();
-    if (!good) {
-      // Running out of input with a short buffer means "wait for more"; anything else is garbage.
-      return (reader.underflow() && !reader.invalid() && got < Codec::max_header_size) ? packed_probe::incomplete
-                                                                                       : packed_probe::corrupt;
+      packed_reader reader(span<const char>(reinterpret_cast<const char *>(scratch), got));
+      const bool good = Codec::decode(reader, header) && reader.ok();
+      if (!good) {
+        // Running out of input with a short buffer means "wait for more"; anything else is garbage.
+        return (reader.underflow() && !reader.invalid() && got < Codec::max_header_size) ? packed_probe::incomplete
+                                                                                         : packed_probe::corrupt;
+      }
+
+      header_bytes = reader.size();
+      frame_size = Codec::frame_size(header, header_bytes);
+      if (frame_size < header_bytes || frame_size > this->cap_)
+        return packed_probe::corrupt;
+      return packed_probe::ok;
     }
-
-    header_bytes = reader.size();
-    frame_size = Codec::frame_size(header, header_bytes);
-    if (frame_size < header_bytes || frame_size > this->cap_)
-      return packed_probe::corrupt;
-    return packed_probe::ok;
   }
 
   /**
@@ -825,11 +835,13 @@ public:
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
       const std::size_t payload_head = (this->head_ + header_bytes) % this->cap_;
-      const T *typed_data = static_cast<const T *>(this->data_);
-      const std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
-      chunk1 = span<const T>(typed_data + payload_head, first_chunk);
-      if (first_chunk < payload_elems)
-        chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+      RELOCO_UNSAFE("@@REASON@@") {
+        const T *typed_data = static_cast<const T *>(this->data_);
+        const std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
+        chunk1 = span<const T>(typed_data + payload_head, first_chunk);
+        if (first_chunk < payload_elems)
+          chunk2 = span<const T>(typed_data, payload_elems - first_chunk);
+      }
     }
     processor(header, chunk1, chunk2);
     return true;
@@ -877,47 +889,49 @@ public:
                                                              const PayloadRange &payloads) & noexcept {
     static_assert(sizeof(T) == 1, "packed frames require a byte-oriented buffer (char, uint8_t, std::byte)");
 
-    char encoded[Codec::max_header_size];
-    packed_writer writer(span<char>(encoded, Codec::max_header_size));
-    Codec::encode(header, writer);
-    if (!writer.ok())
-      return reloco::unexpected(error::invalid_argument);
-    const std::size_t header_bytes = writer.size();
+    RELOCO_UNSAFE("@@REASON@@") {
+      char encoded[Codec::max_header_size];
+      packed_writer writer(span<char>(encoded, Codec::max_header_size));
+      Codec::encode(header, writer);
+      if (!writer.ok())
+        return reloco::unexpected(error::invalid_argument);
+      const std::size_t header_bytes = writer.size();
 
-    const std::size_t payload_elems = reloco::iter(payloads)
-                                          .map([](const auto &chunk) -> std::size_t {
-                                            using element_t = std::remove_reference_t<decltype(*chunk.data())>;
-                                            return (chunk.size() * sizeof(element_t)) / sizeof(T);
-                                          })
-                                          .sum();
-    const std::size_t total_elems = header_bytes + payload_elems;
+      const std::size_t payload_elems = reloco::iter(payloads)
+                                            .map([](const auto &chunk) -> std::size_t {
+                                              using element_t = std::remove_reference_t<decltype(*chunk.data())>;
+                                              return (chunk.size() * sizeof(element_t)) / sizeof(T);
+                                            })
+                                            .sum();
+      const std::size_t total_elems = header_bytes + payload_elems;
 
-    if (Codec::frame_size(header, header_bytes) != total_elems)
-      return reloco::unexpected(error::invalid_argument);
-    if (total_elems > this->cap_)
-      return reloco::unexpected(error::capacity_exceeded);
+      if (Codec::frame_size(header, header_bytes) != total_elems)
+        return reloco::unexpected(error::invalid_argument);
+      if (total_elems > this->cap_)
+        return reloco::unexpected(error::capacity_exceeded);
 
-    while (this->free_space() < total_elems) {
-      typename Codec::header_type oldest{};
-      size_type oldest_header_bytes = 0;
-      size_type oldest_size = 0;
-      if (this->template peek_packed_header<Codec>(oldest, oldest_header_bytes, oldest_size) != packed_probe::ok) {
-        // Garbage at the front: wipe so the new frame starts on a clean slate.
-        this->clear();
-        break;
+      while (this->free_space() < total_elems) {
+        typename Codec::header_type oldest{};
+        size_type oldest_header_bytes = 0;
+        size_type oldest_size = 0;
+        if (this->template peek_packed_header<Codec>(oldest, oldest_header_bytes, oldest_size) != packed_probe::ok) {
+          // Garbage at the front: wipe so the new frame starts on a clean slate.
+          this->clear();
+          break;
+        }
+        this->consume(std::min<std::size_t>(this->len_, oldest_size));
       }
-      this->consume(std::min<std::size_t>(this->len_, oldest_size));
+
+      std::ignore = this->try_write_base(encoded, header_bytes, sizeof(T));
+      reloco::iter(payloads).for_each([this](const auto &chunk) {
+        if (!chunk.empty()) {
+          using chunk_element_t = std::remove_reference_t<decltype(*chunk.data())>;
+          std::ignore =
+              this->try_write_base(chunk.data(), (chunk.size() * sizeof(chunk_element_t)) / sizeof(T), sizeof(T));
+        }
+      });
+      return {};
     }
-
-    std::ignore = this->try_write_base(encoded, header_bytes, sizeof(T));
-    reloco::iter(payloads).for_each([this](const auto &chunk) {
-      if (!chunk.empty()) {
-        using chunk_element_t = std::remove_reference_t<decltype(*chunk.data())>;
-        std::ignore =
-            this->try_write_base(chunk.data(), (chunk.size() * sizeof(chunk_element_t)) / sizeof(T), sizeof(T));
-      }
-    });
-    return {};
   }
 
   // ---- Delimiter Searching ----
@@ -932,25 +946,27 @@ public:
     if (offset >= this->len_)
       return reloco::nullopt;
 
-    const T *typed_data = static_cast<const T *>(this->data_);
-    std::size_t physical_start = (this->head_ + offset) % this->cap_;
-    std::size_t remaining = this->len_ - offset;
+    RELOCO_UNSAFE("@@REASON@@") {
+      const T *typed_data = static_cast<const T *>(this->data_);
+      std::size_t physical_start = (this->head_ + offset) % this->cap_;
+      std::size_t remaining = this->len_ - offset;
 
-    std::size_t first_chunk = std::min(remaining, this->cap_ - physical_start);
-    const T *match1 = std::find(typed_data + physical_start, typed_data + physical_start + first_chunk, value);
-    if (match1 != typed_data + physical_start + first_chunk) {
-      return offset + static_cast<size_type>(std::distance(typed_data + physical_start, match1));
-    }
-
-    if (first_chunk < remaining) {
-      std::size_t second_chunk = remaining - first_chunk;
-      const T *match2 = std::find(typed_data, typed_data + second_chunk, value);
-      if (match2 != typed_data + second_chunk) {
-        return offset + first_chunk + static_cast<size_type>(std::distance(typed_data, match2));
+      std::size_t first_chunk = std::min(remaining, this->cap_ - physical_start);
+      const T *match1 = std::find(typed_data + physical_start, typed_data + physical_start + first_chunk, value);
+      if (match1 != typed_data + physical_start + first_chunk) {
+        return offset + static_cast<size_type>(std::distance(typed_data + physical_start, match1));
       }
-    }
 
-    return reloco::nullopt;
+      if (first_chunk < remaining) {
+        std::size_t second_chunk = remaining - first_chunk;
+        const T *match2 = std::find(typed_data, typed_data + second_chunk, value);
+        if (match2 != typed_data + second_chunk) {
+          return offset + first_chunk + static_cast<size_type>(std::distance(typed_data, match2));
+        }
+      }
+
+      return reloco::nullopt;
+    }
   }
 
   // ---- Bulk Peeking ----
@@ -1086,7 +1102,9 @@ public:
     U result;
     // offset + sizeof(U) <= len_ was checked above, and len_ <= cap_ fits ptrdiff_t.
     // NOLINTNEXTLINE(reloco-narrowing-flow)
-    std::copy_n(this->begin() + static_cast<std::ptrdiff_t>(offset), sizeof(U), reinterpret_cast<T *>(&result));
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::copy_n(this->begin() + static_cast<std::ptrdiff_t>(offset), sizeof(U), reinterpret_cast<T *>(&result));
+    }
 
     return result;
   }
@@ -1118,7 +1136,7 @@ public:
     this->make_contiguous();
 
     // Return the span. (The user should call consume() after parsing it).
-    return span<const T>(static_cast<const T *>(this->data_) + this->head_, total_size);
+    RELOCO_UNSAFE("@@REASON@@") { return span<const T>(static_cast<const T *>(this->data_) + this->head_, total_size); }
   }
 
   /**
@@ -1136,23 +1154,26 @@ public:
       return; // no storage, nothing to pad
 
     const std::size_t physical_tail = (this->head_ + this->len_) % this->cap_;
-    const auto current_addr = reinterpret_cast<std::size_t>(static_cast<const T *>(this->data_) + physical_tail);
+    RELOCO_UNSAFE("@@REASON@@") {
+      const auto current_addr = reinterpret_cast<std::size_t>(static_cast<const T *>(this->data_) + physical_tail);
 
-    const std::size_t remainder = current_addr % alignment;
-    if (remainder == 0)
-      return; // Already aligned
+      const std::size_t remainder = current_addr % alignment;
+      if (remainder == 0)
+        return; // Already aligned
 
-    std::size_t padding_needed = alignment - remainder;
-    if (physical_tail + padding_needed >= this->cap_) {
-      // The aligned spot is past the end of the storage: the write position wraps to its start, which need not be
-      // aligned. Pad through the wrap to the first aligned index there.
-      const auto start_addr = reinterpret_cast<std::size_t>(this->data_);
-      padding_needed = (this->cap_ - physical_tail) + (alignment - start_addr % alignment) % alignment;
-    }
+      std::size_t padding_needed = alignment - remainder;
+      if (physical_tail + padding_needed >= this->cap_) {
+        // The aligned spot is past the end of the storage: the write position wraps to its start, which need not be
+        // aligned. Pad through the wrap to the first aligned index there.
 
-    // Just fake-write padding bytes by increasing len_ (nothing, when there is no room to reach an aligned index)
-    if (this->free_space() >= padding_needed) {
-      this->commit(padding_needed);
+        const auto start_addr = reinterpret_cast<std::size_t>(this->data_);
+        padding_needed = (this->cap_ - physical_tail) + (alignment - start_addr % alignment) % alignment;
+      }
+
+      // Just fake-write padding bytes by increasing len_ (nothing, when there is no room to reach an aligned index)
+      if (this->free_space() >= padding_needed) {
+        this->commit(padding_needed);
+      }
     }
   }
 
@@ -1184,7 +1205,7 @@ public:
     }
 
     std::size_t to_allocate = std::min(limit, available);
-    return span<T>(static_cast<T *>(this->data_) + tail, to_allocate);
+    RELOCO_UNSAFE("@@REASON@@") { return span<T>(static_cast<T *>(this->data_) + tail, to_allocate); }
   }
 
   /**
@@ -1205,7 +1226,7 @@ public:
       return reloco::unexpected(error::capacity_exceeded);
     }
 
-    return reinterpret_cast<U *>(chunk.data());
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<U *>(chunk.data()); }
   }
 
   /**
@@ -1242,14 +1263,16 @@ public:
 
     std::size_t first_chunk = std::min(to_allocate, this->cap_ - tail);
 
-    span<T> s1(static_cast<T *>(this->data_) + tail, first_chunk);
-    span<T> s2;
+    RELOCO_UNSAFE("@@REASON@@") {
+      span<T> s1(static_cast<T *>(this->data_) + tail, first_chunk);
+      span<T> s2;
 
-    if (first_chunk < to_allocate) {
-      s2 = span<T>(static_cast<T *>(this->data_), to_allocate - first_chunk);
+      if (first_chunk < to_allocate) {
+        s2 = span<T>(static_cast<T *>(this->data_), to_allocate - first_chunk);
+      }
+
+      return {s1, s2};
     }
-
-    return {s1, s2};
   }
 
   /**
@@ -1319,20 +1342,24 @@ public:
   public:
     ring_iterator() = default;
 
-    RELOCO_CHECKED reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
+    reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(buf_ != nullptr, "Dereferencing an uninitialized ring_iterator");
-      RELOCO_ASSERT(logical_idx_ < buf_->len_, "Out-of-bounds ring_iterator dereference (likely dereferenced end())");
+      RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_ASSERT(logical_idx_ < buf_->len_, "Out-of-bounds ring_iterator dereference (likely dereferenced end())");
+      }
 
-      std::size_t physical_idx = (buf_->head_ + logical_idx_) % buf_->cap_;
-      return static_cast<pointer>(buf_->data_)[physical_idx];
+      RELOCO_UNSAFE("@@REASON@@") {
+        std::size_t physical_idx = (buf_->head_ + logical_idx_) % buf_->cap_;
+        return static_cast<pointer>(buf_->data_)[physical_idx];
+      }
     }
 
-    RELOCO_CHECKED pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return &(**this); }
+    pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return &(**this); }
 
     ring_iterator &operator++() noexcept {
       ++logical_idx_;
       RELOCO_ASSERT(buf_ != nullptr, "Incrementing uninitialized ring_iterator");
-      RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator incremented past end()");
+      RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator incremented past end()"); }
       return *this;
     }
 
@@ -1369,7 +1396,9 @@ public:
 
       RELOCO_ASSERT(buf_ != nullptr, "Arithmetic on uninitialized ring_iterator");
       // Catches both going past end() AND underflowing below begin() (due to unsigned wrap)
-      RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator arithmetic out of bounds");
+      RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator arithmetic out of bounds");
+      }
 
       return *this;
     }
@@ -1390,7 +1419,7 @@ public:
       return static_cast<difference_type>(a.logical_idx_) - static_cast<difference_type>(b.logical_idx_);
     }
 
-    RELOCO_CHECKED reference operator[](difference_type n) const noexcept { return *(*this + n); }
+    reference operator[](difference_type n) const noexcept { return *(*this + n); }
 
     bool operator==(const ring_iterator &other) const noexcept {
       return logical_idx_ == other.logical_idx_ && buf_ == other.buf_;
@@ -1420,6 +1449,7 @@ public:
     std::pair<span<T>, span<T>> spans_;
 
     friend class unowned_ring_base;
+    RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
     write_tx(unowned_ring_base *buf RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, size_type limit) noexcept
         RELOCO_RETURN_TYPESTATE(unconsumed)
         : buf_(buf), spans_(buf->allocate_slices(limit)) {}
@@ -1455,7 +1485,7 @@ public:
      */
     void commit(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        buf_->commit(count);
+        RELOCO_UNSAFE("@@REASON@@") { buf_->commit(count); }
         buf_ = nullptr; // Prevent double commits
       }
     }
@@ -1470,7 +1500,7 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather write transaction.
    */
   [[nodiscard]] write_tx begin_write(size_type limit = static_cast<size_type>(-1)) & noexcept RELOCO_LIFETIMEBOUND {
-    return write_tx(this, limit);
+    RELOCO_UNSAFE("@@REASON@@") { return write_tx(this, limit); }
   }
 
   // ---- STL Back Inserter Support ----
@@ -1937,6 +1967,7 @@ public:
 
 template <typename T, std::size_t Capacity>
 class RELOCO_OWNER inline_ring_buffer : public detail::typed_ring_buffer<T, detail::inline_trivial_ring_base<T>> {
+  RELOCO_UNSAFE("raw storage: the slots between head and tail hold live elements")
   alignas(T) std::byte storage_[Capacity * sizeof(T)];
 
 public:
@@ -1986,6 +2017,7 @@ public:
 
 template <typename T, std::size_t InlineCapacity>
 class RELOCO_OWNER sso_ring_buffer : public detail::typed_ring_buffer<T, detail::mixed_trivial_ring_base<T>> {
+  RELOCO_UNSAFE("raw storage: the slots between head and tail hold live elements while the buffer is inline")
   alignas(T) std::byte storage_[InlineCapacity * sizeof(T)];
 
 public:

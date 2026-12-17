@@ -102,18 +102,24 @@ public:
   inline_vec_deque &operator=(const inline_vec_deque &) = delete;
 
   inline_vec_deque(inline_vec_deque &&other) noexcept : base_t(this->storage_bytes_, Capacity) {
-    base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    RELOCO_UNSAFE("@@REASON@@") {
+      base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    }
   }
 
   inline_vec_deque &operator=(inline_vec_deque &&other) noexcept {
     if (this != &other) {
       this->clear();
-      base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("@@REASON@@") {
+        base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
 
-  ~inline_vec_deque() noexcept { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~inline_vec_deque() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // ---- fallible cloning (see concepts.hpp) ----
 
@@ -130,23 +136,29 @@ public:
 
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
-    if (!ops->clone_range)
-      return reloco::unexpected(error::unsupported_operation);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!ops->clone_range)
+        return reloco::unexpected(error::unsupported_operation);
+    }
 
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
-      if (!cr1)
-        return reloco::unexpected(cr1.error());
-      clone.len_ += s1.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
+        if (!cr1)
+          return reloco::unexpected(cr1.error());
+        clone.len_ += s1.size();
+      }
     }
 
     if (!s2.empty()) {
-      auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
-      if (!cr2)
-        return reloco::unexpected(cr2.error());
-      clone.len_ += s2.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
+        if (!cr2)
+          return reloco::unexpected(cr2.error());
+        clone.len_ += s2.size();
+      }
     }
 
     return clone;
@@ -248,7 +260,8 @@ public:
  * has no internal/external self-reference.
  */
 template <typename T, std::size_t Capacity>
-struct is_trivially_relocatable<inline_vec_deque<T, Capacity>> : is_trivially_relocatable<T> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<inline_vec_deque<T, Capacity>> : is_trivially_relocatable<T> {};
 
 /**
  * @brief Adapts `inline_vec_deque<T, Capacity>` for collection views.

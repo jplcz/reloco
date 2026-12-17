@@ -84,20 +84,26 @@ private:
   payload data_{nullptr};
   R (*callback_)(payload, Args...) = nullptr;
 
-  template <typename Callable> static R object_trampoline(payload p, Args... args) {
+  template <typename Callable>
+  RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
+  static R object_trampoline(payload p, Args... args) {
     // Cast the erased void* back to the exact reference type it was constructed with
     using T = std::remove_reference_t<Callable>;
     return std::invoke(*static_cast<T *>(p.obj), std::forward<Args>(args)...);
   }
 
-  template <typename FuncPtr> static R func_ptr_trampoline(payload p, Args... args) {
+  template <typename FuncPtr>
+  RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
+  static R func_ptr_trampoline(payload p, Args... args) {
     // Cast the erased function pointer back to the exact signature
     return std::invoke(reinterpret_cast<FuncPtr>(p.func), std::forward<Args>(args)...);
   }
 
   // `MemPtr` is baked into the trampoline's own type rather than stored in `payload`,
   // so only the bound object's address needs to be erased at runtime.
-  template <auto MemPtr, typename T> static R bound_member_trampoline(payload p, Args... args) {
+  template <auto MemPtr, typename T>
+  RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
+  static R bound_member_trampoline(payload p, Args... args) {
     return std::invoke(MemPtr, *static_cast<T *>(p.obj), std::forward<Args>(args)...);
   }
 
@@ -122,7 +128,9 @@ public:
   template <typename Fn,
             typename = std::enable_if_t<is_plain_function_pointer_v<Fn> && std::is_invocable_r_v<R, Fn, Args...>>>
   constexpr function_ref(Fn f) noexcept {
-    data_.func = reinterpret_cast<void (*)()>(f);
+    RELOCO_UNSAFE("a function pointer round-trips through void (*)(): the trampoline casts it back to its own type") {
+      data_.func = reinterpret_cast<void (*)()>(f);
+    }
     callback_ = &func_ptr_trampoline<Fn>;
   }
 
@@ -147,7 +155,10 @@ public:
   constexpr function_ref(F &f RELOCO_LIFETIMEBOUND) noexcept {
     // Cast away constness for opaque storage. The trampoline safely casts it back to `const T*`
     // if `F` was originally `const`-qualified.
-    data_.obj = const_cast<void *>(static_cast<const void *>(std::addressof(f)));
+    RELOCO_UNSAFE("only the address is stored; the borrow check keeps the object alive while this function_ref is "
+                  "used, and the trampoline restores its constness") {
+      data_.obj = const_cast<void *>(static_cast<const void *>(std::addressof(f)));
+    }
     callback_ = &object_trampoline<F>;
   }
 
@@ -173,7 +184,10 @@ public:
   template <auto MemPtr, typename T,
             typename = std::enable_if_t<std::is_invocable_r_v<R, decltype(MemPtr), T &, Args...>>>
   constexpr function_ref(nontype_t<MemPtr>, T &obj RELOCO_LIFETIMEBOUND) noexcept {
-    data_.obj = const_cast<void *>(static_cast<const void *>(std::addressof(obj)));
+    RELOCO_UNSAFE("only the address is stored; the borrow check keeps the object alive while this function_ref is "
+                  "used, and the trampoline restores its constness") {
+      data_.obj = const_cast<void *>(static_cast<const void *>(std::addressof(obj)));
+    }
     callback_ = &bound_member_trampoline<MemPtr, T>;
   }
 
@@ -191,7 +205,9 @@ public:
    */
   template <auto Fn, typename = std::enable_if_t<std::is_invocable_r_v<R, decltype(Fn), Args...>>>
   constexpr function_ref(nontype_t<Fn>) noexcept {
-    data_.func = reinterpret_cast<void (*)()>(Fn);
+    RELOCO_UNSAFE("a function pointer round-trips through void (*)(): the trampoline casts it back to its own type") {
+      data_.func = reinterpret_cast<void (*)()>(Fn);
+    }
     callback_ = &func_ptr_trampoline<decltype(Fn)>;
   }
 

@@ -125,10 +125,7 @@ namespace detail {
 [[nodiscard]] constexpr uint64_t obfuscation_fnv1a(const char *str, size_t len, uint64_t seed) noexcept {
   uint64_t hash = seed ^ UINT64_C(0xcbf29ce484222325);
   for (size_t i = 0; i < len; ++i) {
-    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
-                  "exposes only checked accessors.") {
-      hash ^= static_cast<unsigned char>(str[i]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { hash ^= static_cast<unsigned char>(str[i]); }
     hash *= UINT64_C(0x100000001b3);
   }
   return hash;
@@ -166,7 +163,7 @@ class obfuscated_string_ref;
  * remains a member-typedef alias of this type for source compatibility.
  */
 template <size_t N> class obfuscated_decrypted_view {
-  char plain_[N]{};
+  RELOCO_UNSAFE("indexed only below N") char plain_[N] {};
 
   friend class obfuscated_string<N>;
 
@@ -180,8 +177,7 @@ public:
 
   ~obfuscated_decrypted_view() noexcept {
     volatile char *raw = plain_;
-    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
-                  "exposes only checked accessors.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_t i = 0; i < N; ++i)
         raw[i] = '\0';
     }
@@ -248,8 +244,7 @@ public:
     // or elide, forcing a genuine runtime load-XOR-visit every time.
     const volatile uint8_t *ciphertext = data_;
     const size_t n = size();
-    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
-                  "exposes only checked accessors.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_t i = 0; i < n; ++i)
         visit(static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(seed_, i)));
     }
@@ -265,7 +260,7 @@ public:
 template <size_t N> class obfuscated_string {
   static_assert(N > 0, "obfuscated_string requires a NUL-terminated literal (char[N], N > 0)");
 
-  uint8_t data_[N]{};
+  RELOCO_UNSAFE("indexed only below N") uint8_t data_[N] {};
   uint64_t seed_;
 
   friend class obfuscated_decrypted_view<N>;
@@ -280,8 +275,7 @@ public:
    * `RELOCO_OBFUSCATED_STR`.
    */
   constexpr obfuscated_string(const char (&str)[N], uint64_t seed) noexcept : seed_(seed) {
-    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
-                  "exposes only checked accessors.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_t i = 0; i < N; ++i)
         data_[i] =
             static_cast<uint8_t>(static_cast<unsigned char>(str[i]) ^ security::detail::obfuscation_key_byte(seed, i));
@@ -343,8 +337,7 @@ inline obfuscated_decrypted_view<N>::obfuscated_decrypted_view(const obfuscated_
   // genuine runtime load-XOR-store sequence every time, regardless of
   // optimization level.
   const volatile uint8_t *ciphertext = src.data_;
-  RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
-                "exposes only checked accessors.") {
+  RELOCO_UNSAFE("@@REASON@@") {
     for (size_t i = 0; i < N; ++i)
       plain_[i] = static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(src.seed_, i));
   }

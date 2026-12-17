@@ -731,14 +731,24 @@ TEST(VectorTest, PinnedElementsCompileAndReportUnsupportedRelocation) {
 }
 
 TEST(VectorTest, UninitializedResizeKeepsOldElementsAndAllowsFilling) {
-  auto v = vector<std::uint32_t>::try_create_for_overwrite(4);
+  auto make = []() noexcept {
+    RELOCO_UNSAFE("every element is written below before it is read") {
+      auto created = vector<std::uint32_t>::try_create_for_overwrite(4);
+      if (created) {
+        for (std::size_t i = 0; i < created->size(); ++i) {
+          (*created)[i] = static_cast<std::uint32_t>(i + 1);
+        }
+      }
+      return created;
+    }
+  };
+  auto v = make();
   ASSERT_TRUE(v);
   ASSERT_EQ(v->size(), 4u);
-  for (std::size_t i = 0; i < v->size(); ++i) {
-    (*v)[i] = static_cast<std::uint32_t>(i + 1);
-  }
 
-  ASSERT_TRUE(v->try_resize_for_overwrite(6));
+  RELOCO_UNSAFE("only the old elements are read, and element 5 in debug builds, where the tail is poisoned") {
+    ASSERT_TRUE(v->try_resize_for_overwrite(6));
+  }
   ASSERT_EQ(v->size(), 6u);
   EXPECT_EQ((*v)[0], 1u);
   EXPECT_EQ((*v)[3], 4u);
@@ -746,7 +756,7 @@ TEST(VectorTest, UninitializedResizeKeepsOldElementsAndAllowsFilling) {
   EXPECT_EQ((*v)[5], 0xA5A5A5A5u); // debug builds poison the new tail
 #endif
 
-  ASSERT_TRUE(v->try_resize_for_overwrite(2));
+  RELOCO_UNSAFE("shrinking adds no uninitialized elements") { ASSERT_TRUE(v->try_resize_for_overwrite(2)); }
   EXPECT_EQ(v->size(), 2u);
   EXPECT_EQ((*v)[1], 2u);
 }
@@ -754,7 +764,8 @@ TEST(VectorTest, UninitializedResizeKeepsOldElementsAndAllowsFilling) {
 TEST(VectorTest, AppendForOverwriteReturnsTheNewTail) {
   vector<std::uint8_t> v;
   ASSERT_TRUE(v.try_push_back(1));
-  auto tail = v.try_append_for_overwrite(3);
+  reloco::result<reloco::span<std::uint8_t>> tail = reloco::unexpected(error::allocation_failed);
+  RELOCO_UNSAFE("every new element is written below before it is read") { tail = v.try_append_for_overwrite(3); }
   ASSERT_TRUE(tail);
   ASSERT_EQ(tail->size(), 3u);
   for (std::size_t i = 0; i < tail->size(); ++i) {
@@ -766,23 +777,27 @@ TEST(VectorTest, AppendForOverwriteReturnsTheNewTail) {
 }
 
 TEST(InlineVectorTest, UninitializedResizeRespectsCapacity) {
-  auto v = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(3);
-  ASSERT_TRUE(v);
-  EXPECT_EQ(v->size(), 3u);
-  auto too_big = v->try_append_for_overwrite(2);
-  ASSERT_FALSE(too_big);
-  EXPECT_EQ(too_big.error(), error::capacity_exceeded);
-  EXPECT_EQ(v->size(), 3u);
-  auto oversized = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(5);
-  ASSERT_FALSE(oversized);
-  EXPECT_EQ(oversized.error(), error::capacity_exceeded);
+  RELOCO_UNSAFE("only sizes and errors are checked: no element is read") {
+    auto v = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(3);
+    ASSERT_TRUE(v);
+    EXPECT_EQ(v->size(), 3u);
+    auto too_big = v->try_append_for_overwrite(2);
+    ASSERT_FALSE(too_big);
+    EXPECT_EQ(too_big.error(), error::capacity_exceeded);
+    EXPECT_EQ(v->size(), 3u);
+    auto oversized = reloco::inline_vector<std::uint8_t, 4>::try_create_for_overwrite(5);
+    ASSERT_FALSE(oversized);
+    EXPECT_EQ(oversized.error(), error::capacity_exceeded);
+  }
 }
 
 TEST(SsoVectorTest, UninitializedCreationStaysInlineWhenSmall) {
-  auto v = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(6);
-  ASSERT_TRUE(v);
-  EXPECT_EQ(v->size(), 6u);
-  auto big = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(100);
-  ASSERT_TRUE(big);
-  EXPECT_EQ(big->size(), 100u);
+  RELOCO_UNSAFE("only sizes are checked: no element is read") {
+    auto v = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(6);
+    ASSERT_TRUE(v);
+    EXPECT_EQ(v->size(), 6u);
+    auto big = reloco::sso_vector<std::uint8_t, 8>::try_create_for_overwrite(100);
+    ASSERT_TRUE(big);
+    EXPECT_EQ(big->size(), 100u);
+  }
 }

@@ -92,11 +92,13 @@ public:
 
   wait_op(posix_wakeup &wake RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t slot) noexcept : wake_(&wake), slot_(slot) {}
 
-  [[nodiscard]] int fd() const noexcept { return wake_->fd(); }
+  [[nodiscard]] int fd() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return wake_->fd(); }
+  }
 
   [[nodiscard]] optional<result<int>> attempt() noexcept {
     // Drain first, then look: a signal counted after the look also wakes the descriptor after the drain.
-    wake_->drain();
+    RELOCO_UNSAFE("@@REASON@@") { wake_->drain(); }
     if (auto signo = take(slot_); signo.has_value()) {
       return result<int>(*signo);
     }
@@ -178,7 +180,9 @@ public:
   /** @brief Whether a wait is pending. */
   [[nodiscard]] bool busy() const noexcept { return op_.busy(); }
 
-  [[nodiscard]] const Reactor &reactor() const & noexcept RELOCO_LIFETIMEBOUND { return *reactor_; }
+  [[nodiscard]] const Reactor &reactor() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return *reactor_; }
+  }
   const Reactor &reactor() const && = delete;
 
 private:

@@ -95,6 +95,7 @@ namespace reloco {
 namespace detail {
 
 template <typename T, std::size_t Capacity> struct inline_vector_storage {
+  RELOCO_UNSAFE("raw storage: the first size() slots hold live elements")
   alignas(effective_alignment_v<T>) std::byte storage_bytes_[sizeof(T) * Capacity];
 };
 
@@ -137,7 +138,9 @@ public:
    * @brief Creates an inline_vector of @p count **uninitialized** elements; `error::capacity_exceeded` if more than
    * `Capacity`. See `try_resize_for_overwrite` for the contract and the restrictions on `T`.
    */
-  [[nodiscard]] static result<inline_vector> try_create_for_overwrite(size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers write every new element before reading it: the new elements are "
+      "uninitialized") static result<inline_vector> try_create_for_overwrite(size_type count) noexcept {
     inline_vector vec;
     if (auto res = vec.try_resize_for_overwrite(count); !res) {
       return reloco::unexpected(res.error());
@@ -149,18 +152,24 @@ public:
   inline_vector &operator=(const inline_vector &) = delete;
 
   inline_vector(inline_vector &&other) noexcept : base_t(this->storage_bytes_, Capacity) {
-    base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    RELOCO_UNSAFE("@@REASON@@") {
+      base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    }
   }
 
   inline_vector &operator=(inline_vector &&other) noexcept {
     if (this != &other) {
       this->clear();
-      base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("@@REASON@@") {
+        base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
 
-  ~inline_vector() noexcept { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~inline_vector() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // ---- fallible cloning (see concepts.hpp) ----
 
@@ -188,11 +197,14 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    if (detail::get_operations_for<T>()->clone_range) {
-      if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
-                                                                        clone.data_, this->size_, alloc);
-          !clone_res) {
-        return reloco::unexpected(clone_res.error());
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (detail::get_operations_for<T>()->clone_range) {
+
+        if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
+                                                                          clone.data_, this->size_, alloc);
+            !clone_res) {
+          return reloco::unexpected(clone_res.error());
+        }
       }
     }
     RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
@@ -296,7 +308,8 @@ public:
  * has no internal/external self-reference.
  */
 template <typename T, std::size_t Capacity>
-struct is_trivially_relocatable<inline_vector<T, Capacity>> : is_trivially_relocatable<T> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<inline_vector<T, Capacity>> : is_trivially_relocatable<T> {};
 
 /**
  * @brief Adapts `inline_vector<T, Capacity>` for the collection views.

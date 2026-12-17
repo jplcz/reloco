@@ -33,7 +33,7 @@ namespace detail {
 inline std::uint32_t *raw_addr(const futex_word &word) noexcept {
   // Reinterprets the futex word as the 32-bit address the syscall takes; the word is properly aligned.
 
-  return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word));
+  RELOCO_UNSAFE("@@REASON@@") { return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word)); }
 }
 
 inline long futex_syscall(std::uint32_t *addr, int futex_op, std::uint32_t val,

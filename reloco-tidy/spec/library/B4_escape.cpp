@@ -10,6 +10,8 @@
 // Prevents:  use after return.
 // Derived:   from the body: what the returned or stored value borrows (A1, B6), and which parameters the signature
 //            lends (A1, A2).
+//
+// The report is where the escaping borrow is taken.
 
 #include "rules.hpp"
 
@@ -27,10 +29,10 @@ using rules::sink;
 namespace b4_ref {
 inline const std::string &name() {
   std::string s(40, 'x');
-  return s; // expect: reloco-escaping-local
+  return s; // expect: reloco-borrow
 }
 } // namespace b4_ref
-void bad_return_ref_to_local() { sink(b4_ref::name()[0]); }
+void bad_return_ref_to_local() { sink(b4_ref::name().at(0)); }
 
 // case: good return_ref_to_static run
 namespace b4_ref_ok {
@@ -39,26 +41,26 @@ inline const std::string &name() {
   return s;
 }
 } // namespace b4_ref_ok
-void good_return_ref_to_static() { sink(b4_ref_ok::name()[0]); }
+void good_return_ref_to_static() { sink(b4_ref_ok::name().at(0)); }
 
 // case: bad out_param_escapes_local run
 namespace b4_out {
-inline void get_ptr(int **out) {
+RULES_UNSAFE("callers pass a pointer to a live int *") inline void get_ptr(int **out) {
   int x = 1;
-  *out = &x; // expect: reloco-escaping-local
+  *out = &x; // expect: reloco-borrow
 }
 } // namespace b4_out
 void bad_out_param_escapes_local() {
   int *p = nullptr;
-  b4_out::get_ptr(&p);
-  sink(*p);
+  RULES_UNSAFE("p is a live int *") { b4_out::get_ptr(&p); }
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: bad returned_lambda_captures_local run
 namespace b4_lambda {
 inline std::function<long()> make_reader() {
   std::string s(40, 'x');
-  return [&s]() { return static_cast<long>(s[0]); }; // expect: reloco-escaping-local
+  return [&s]() { return static_cast<long>(s.at(0)); }; // expect: reloco-borrow
 }
 } // namespace b4_lambda
 void bad_returned_lambda_captures_local() { sink(b4_lambda::make_reader()()); }
@@ -67,7 +69,7 @@ void bad_returned_lambda_captures_local() { sink(b4_lambda::make_reader()()); }
 namespace b4_lambda_ok {
 inline std::function<long()> make_reader() {
   std::string s(40, 'x');
-  return [s]() { return static_cast<long>(s[0]); };
+  return [s]() { return static_cast<long>(s.at(0)); };
 }
 } // namespace b4_lambda_ok
 void good_returned_lambda_owns_copy() { sink(b4_lambda_ok::make_reader()()); }
@@ -76,10 +78,10 @@ void good_returned_lambda_owns_copy() { sink(b4_lambda_ok::make_reader()()); }
 namespace b4_arena {
 inline reloco::vector<int> make_numbers() noexcept {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  reloco::vector<int> v(arena.ref());
+  reloco::vector<int> v(arena.ref()); // expect: reloco-borrow
   for (int i = 0; i < 8; ++i)
     (void)v.try_push_back(i);
-  return v; // expect: reloco-escaping-local
+  return v;
 }
 } // namespace b4_arena
 void bad_container_from_local_arena() {
@@ -106,15 +108,15 @@ void good_container_from_callers_allocator() {
 namespace b4_fill {
 inline void fill(std::optional<reloco::vector<int>> &out) noexcept {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  out.emplace(arena.ref()); // expect: reloco-escaping-local
+  out.emplace(arena.ref()); // expect: reloco-borrow
   for (int i = 0; i < 8; ++i)
-    (void)out->try_push_back(i);
+    (void)out.value().try_push_back(i);
 }
 } // namespace b4_fill
 void bad_container_stored_through_param() {
   std::optional<reloco::vector<int>> keep;
   b4_fill::fill(keep);
-  sink((*keep)[0]);
+  sink(keep.value()[0]);
 }
 
 // case: bad stored_in_member run
@@ -123,12 +125,12 @@ struct RELOCO_POINTER registry {
   const std::string *last = nullptr;
   void note() {
     const std::string local(40, 'x');
-    last = &local; // expect: reloco-escaping-local
+    last = &local; // expect: reloco-borrow
   }
 };
 } // namespace b4_member
 void bad_stored_in_member() {
   b4_member::registry r;
   r.note();
-  sink((*r.last)[0]);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(r.last->at(0)); }
 }

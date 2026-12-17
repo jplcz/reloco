@@ -91,7 +91,7 @@ struct RELOCO_POINTER data_event {
   [[nodiscard]] string_view text() const noexcept {
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes of UTF-8 text viewed as characters
-    return string_view(reinterpret_cast<const char *>(raw.data()), raw.size());
+    RELOCO_UNSAFE("@@REASON@@") { return string_view(reinterpret_cast<const char *>(raw.data()), raw.size()); }
   }
   /** @brief The bytes of a `bytes` event that is not `encoded`. */
   [[nodiscard]] constexpr span<const std::byte> bytes() const noexcept { return raw; }

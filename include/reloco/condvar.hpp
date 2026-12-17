@@ -99,11 +99,13 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait(Guard g) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    unique_lock<mutex> lk(*held.lock, adopt_lock);
-    auto r = cv_.wait(lk);
-    RELOCO_ASSERT(r.has_value(), "condvar::wait: condition_variable::wait failed");
-    (void)lk.release();
-    return held.make();
+    RELOCO_UNSAFE("@@REASON@@") {
+      unique_lock<mutex> lk(*held.lock, adopt_lock);
+      auto r = cv_.wait(lk);
+      RELOCO_ASSERT(r.has_value(), "condvar::wait: condition_variable::wait failed");
+      (void)lk.release();
+      return held.make();
+    }
   }
 
   /**
@@ -114,11 +116,13 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait_while(Guard g, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    unique_lock<mutex> lk(*held.lock, adopt_lock);
-    auto r = cv_.wait(lk, [&pred, &held] { return !pred(*held.value); });
-    RELOCO_ASSERT(r.has_value(), "condvar::wait_while: condition_variable::wait failed");
-    (void)lk.release();
-    return held.make();
+    RELOCO_UNSAFE("@@REASON@@") {
+      unique_lock<mutex> lk(*held.lock, adopt_lock);
+      auto r = cv_.wait(lk, [&pred, &held] { return !pred(*held.value); });
+      RELOCO_ASSERT(r.has_value(), "condvar::wait_while: condition_variable::wait failed");
+      (void)lk.release();
+      return held.make();
+    }
   }
 
   /**
@@ -130,11 +134,13 @@ public:
   wait_timeout(Guard g, duration timeout) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    unique_lock<mutex> lk(*held.lock, adopt_lock);
-    auto r = cv_.wait_for(lk, timeout);
-    RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout: condition_variable::wait_for failed");
-    (void)lk.release();
-    return wait_timeout_result<Guard>{held.make(), !*r};
+    RELOCO_UNSAFE("@@REASON@@") {
+      unique_lock<mutex> lk(*held.lock, adopt_lock);
+      auto r = cv_.wait_for(lk, timeout);
+      RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout: condition_variable::wait_for failed");
+      (void)lk.release();
+      return wait_timeout_result<Guard>{held.make(), !*r};
+    }
   }
 
   /**
@@ -146,11 +152,13 @@ public:
   wait_timeout_while(Guard g, duration timeout, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    unique_lock<mutex> lk(*held.lock, adopt_lock);
-    auto r = cv_.wait_for(lk, timeout, [&pred, &held] { return !pred(*held.value); });
-    RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout_while: condition_variable::wait_for failed");
-    (void)lk.release();
-    return wait_timeout_result<Guard>{held.make(), !*r};
+    RELOCO_UNSAFE("@@REASON@@") {
+      unique_lock<mutex> lk(*held.lock, adopt_lock);
+      auto r = cv_.wait_for(lk, timeout, [&pred, &held] { return !pred(*held.value); });
+      RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout_while: condition_variable::wait_for failed");
+      (void)lk.release();
+      return wait_timeout_result<Guard>{held.make(), !*r};
+    }
   }
 
 private:
@@ -189,15 +197,17 @@ private:
   template <typename Guard> static taken<Guard> take(Guard &g) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     RELOCO_ASSERT(is_live(g), "condvar: guard used after being moved from");
     if constexpr (Guard::is_mapped) {
-      taken<Guard> out{g.mutex_, g.value_, nullptr};
-      g.mutex_ = nullptr;
-      g.value_ = nullptr;
-      return out;
+      RELOCO_UNSAFE("@@REASON@@") {
+        taken<Guard> out{g.mutex_, g.value_, nullptr};
+        g.mutex_ = nullptr;
+        g.value_ = nullptr;
+        return out;
+      }
     } else {
       // NOLINTBEGIN(reloco-lock-alias): the guard's lock is handed to the wait and rebuilt afterwards.
       auto *cell = g.cell_;
       g.cell_ = nullptr;
-      return taken<Guard>{&cell->mutex_, &cell->value_, cell};
+      RELOCO_UNSAFE("@@REASON@@") { return taken<Guard>{&cell->mutex_, &cell->value_, cell}; }
       // NOLINTEND(reloco-lock-alias)
     }
   }

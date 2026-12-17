@@ -131,24 +131,24 @@ template <> struct allocator_traits<deferred_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    const allocator_ref *real = ctx->bound();
-    if (real == nullptr)
-      return reloco::unexpected(error::not_initialized);
-    RELOCO_UNSAFE("The allocator interface is raw memory by definition (void* blocks in and out); sizes are the "
-                  "caller's contract.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      const allocator_ref *real = ctx->bound();
+      if (real == nullptr)
+        return reloco::unexpected(error::not_initialized);
+
       return real->allocate(bytes, alignment);
     }
   }
 
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    const allocator_ref *real = ctx->bound();
-    // A deallocate() call can only ever name a pointer obtained from a
-    // prior successful allocate() above, which already requires `real` to
-    // have been bound -- `real` being null here would mean the caller
-    // somehow holds a pointer this context never actually handed out.
-    RELOCO_DEBUG_ASSERT(real != nullptr, "deferred_allocator: deallocate() called while still unbound");
-    RELOCO_UNSAFE("The allocator interface is raw memory by definition (void* blocks in and out); sizes are the "
-                  "caller's contract.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      const allocator_ref *real = ctx->bound();
+      // A deallocate() call can only ever name a pointer obtained from a
+      // prior successful allocate() above, which already requires `real` to
+      // have been bound -- `real` being null here would mean the caller
+      // somehow holds a pointer this context never actually handed out.
+      RELOCO_DEBUG_ASSERT(real != nullptr, "deferred_allocator: deallocate() called while still unbound");
+
       if (real != nullptr)
         real->deallocate(ptr, bytes);
     }
@@ -156,30 +156,30 @@ template <> struct allocator_traits<deferred_allocator_tag> {
 
   [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                            std::size_t new_size) noexcept {
-    const allocator_ref *real = ctx->bound();
-    if (real == nullptr)
-      return reloco::unexpected(error::unsupported_operation);
-    RELOCO_UNSAFE("The allocator interface is raw memory by definition (void* blocks in and out); sizes are the "
-                  "caller's contract.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      const allocator_ref *real = ctx->bound();
+      if (real == nullptr)
+        return reloco::unexpected(error::unsupported_operation);
+
       return real->expand_in_place(ptr, old_size, new_size);
     }
   }
 
   [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                     std::size_t new_size, std::size_t alignment) noexcept {
-    const allocator_ref *real = ctx->bound();
-    if (real == nullptr)
-      return reloco::unexpected(error::unsupported_operation);
-    RELOCO_UNSAFE("The allocator interface is raw memory by definition (void* blocks in and out); sizes are the "
-                  "caller's contract.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      const allocator_ref *real = ctx->bound();
+      if (real == nullptr)
+        return reloco::unexpected(error::unsupported_operation);
+
       return real->reallocate(ptr, old_size, new_size, alignment);
     }
   }
 
   static void advise(value_ref<context_type> ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
-    const allocator_ref *real = ctx->bound();
-    RELOCO_UNSAFE("The allocator interface is raw memory by definition (void* blocks in and out); sizes are the "
-                  "caller's contract.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      const allocator_ref *real = ctx->bound();
+
       if (real != nullptr)
         real->advise(ptr, bytes, hint);
     }

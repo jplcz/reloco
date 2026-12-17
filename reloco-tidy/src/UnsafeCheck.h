@@ -12,19 +12,27 @@
 
 #include "clang-tidy/ClangTidyCheck.h"
 
+#include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/DenseSet.h"
+
 namespace reloco::tidy {
 
 class UnsafeCheck : public clang::tidy::ClangTidyCheck {
 public:
   using ClangTidyCheck::ClangTidyCheck;
-  void registerPPCallbacks(const clang::SourceManager &sm, clang::Preprocessor *pp,
-                           clang::Preprocessor *moduleExpanderPP) override;
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
   bool isLanguageVersionSupported(const clang::LangOptions &lo) const override { return lo.CPlusPlus; }
 
 private:
   std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
+  // Dereferences are also checked in template instantiations (where a dependent operand turns out to be a raw
+  // pointer); each written location is reported once.
+  llvm::DenseSet<std::pair<unsigned, unsigned>> reported_;
+  // A type whose value outside code may not set freely (Rust's unsafe fields): a raw object pointer, an array of
+  // them, or a class with a public field of such a type. Memoized per class.
+  bool unsafeFieldType(clang::QualType t);
+  llvm::DenseMap<const clang::RecordDecl *, bool> unsafeRecords_;
 };
 
 } // namespace reloco::tidy

@@ -23,14 +23,16 @@ void bad_pointer_to_inner_scope() {
     const toy::str s(40);
     p = &s; // expect: reloco-borrow @dies
   }
-  sink((*p)[0]); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink((*p)[0]);
+  } // expect: reloco-borrow @dies
 }
 
 // case: good pointer_within_scope run
 void good_pointer_within_scope() {
   const toy::str s(40);
   const toy::str *p = &s;
-  sink((*p)[0]);
+  RULES_UNSAFE("p points to s, which is alive") { sink((*p)[0]); }
 }
 
 // case: bad reference_to_temporary_member run
@@ -43,17 +45,21 @@ struct box {
 } // namespace b3_temp
 void bad_reference_to_temporary_member() {
   const toy::vec<int> &v = b3_temp::box().get(); // expect: reloco-borrow @dies
-  sink(v[0]); // expect: reloco-borrow @dies
+  sink(v[0]);                                    // expect: reloco-borrow @dies
 }
 
 // case: bad c_str_of_temporary run
 void bad_c_str_of_temporary() {
   const char *p = toy::str(40).c_str(); // expect: reloco-borrow @dies
-  sink(p[0]); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(p[0]);
+  } // expect: reloco-borrow @dies
 }
 
 // case: good temporary_used_in_full_expression run
-void good_temporary_used_in_full_expression() { sink(*toy::str(40).c_str()); }
+void good_temporary_used_in_full_expression() {
+  RULES_UNSAFE("the temporary lives to the end of the full expression") { sink(*toy::str(40).c_str()); }
+}
 
 // case: bad view_of_vector_in_inner_scope run
 void bad_view_of_vector_in_inner_scope() {
@@ -76,9 +82,13 @@ void bad_struct_field_outlives_target() {
   b3_field::cursor c;
   {
     const toy::str s(40);
-    c.at = &s; // expect: reloco-borrow @dies
+    RULES_UNSAFE("assumes the pointer stays valid: the borrow check shows it does not") {
+      c.at = &s; // expect: reloco-borrow @dies
+    }
   }
-  sink((*c.at)[0]); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink((*c.at)[0]);
+  } // expect: reloco-borrow @dies
 }
 
 // case: bad reference_member_to_temporary run
@@ -90,7 +100,7 @@ struct holder {
 } // namespace b3_refmember
 void bad_reference_member_to_temporary() {
   const b3_refmember::holder h(toy::str(40)); // expect: reloco-borrow @dies
-  sink(h.s[0]); // expect: reloco-borrow @dies
+  sink(h.s[0]);                               // expect: reloco-borrow @dies
 }
 
 // case: good reference_member_to_local run
@@ -105,7 +115,9 @@ void bad_loop_keeps_pointer_to_iteration_local() {
   const toy::str *last = nullptr;
   for (int i = 0; i < 2; ++i) {
     if (last)
-      sink((*last)[0]); // expect: reloco-borrow @dies
+      RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+        sink((*last)[0]);
+      } // expect: reloco-borrow @dies
     const toy::str s(40);
     last = &s; // expect: reloco-borrow @dies
   }

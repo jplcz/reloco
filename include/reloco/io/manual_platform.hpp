@@ -126,8 +126,10 @@ public:
     std::size_t n = 0;
     // the watch list links only registered watches, each unlinked before it is destroyed
 
-    for (const manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
-      ++n;
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (const manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
+        ++n;
+      }
     }
 
     return n;
@@ -139,23 +141,29 @@ private:
   void wake(io_events events) noexcept {
     // the watch list links only registered watches, each unlinked before it is destroyed
 
-    for (manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
-      if (io_events::filter(events, e->wanted).any_of(events)) {
-        e->watch->notify(events);
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
+
+        if (io_events::filter(events, e->wanted).any_of(events)) {
+          e->watch->notify(events);
+        }
       }
     }
   }
 
   void hook(manual_platform::watch_data &entry) noexcept {
-    entry.next = first_;
+    RELOCO_UNSAFE("@@REASON@@") { entry.next = first_; }
     first_ = &entry;
   }
   void unhook(manual_platform::watch_data &entry) noexcept {
-    for (manual_platform::watch_data **link = &first_; *link != nullptr; link = &(*link)->next) {
-      if (*link == &entry) {
-        *link = entry.next;
-        entry.next = nullptr;
-        return;
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (manual_platform::watch_data **link = &first_; *link != nullptr; link = &(*link)->next) {
+
+        if (*link == &entry) {
+          *link = entry.next;
+          entry.next = nullptr;
+          return;
+        }
       }
     }
   }
@@ -174,39 +182,45 @@ result<void> manual_platform::attach(backend_type &, Watch &w, source_type sourc
   d.watch = std::addressof(static_cast<watch_base &>(w));
   d.source = source;
   d.wanted = what;
-  source->hook(d);
-  const io_events ready = io_events::filter(source->state_, what);
-  if (!ready.empty()) {
-    w.notify(ready); // already ready: level semantics
+  RELOCO_UNSAFE("@@REASON@@") {
+    source->hook(d);
+    const io_events ready = io_events::filter(source->state_, what);
+    if (!ready.empty()) {
+      w.notify(ready); // already ready: level semantics
+    }
+    return {};
   }
-  return {};
 }
 
 template <typename Watch>
 result<void> manual_platform::modify(backend_type &, Watch &w, interest what, trigger) noexcept {
   watch_data &d = w.platform_data();
   d.wanted = what;
-  const io_events ready = io_events::filter(d.source->state_, what);
-  if (!ready.empty()) {
-    w.notify(ready);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const io_events ready = io_events::filter(d.source->state_, what);
+    if (!ready.empty()) {
+      w.notify(ready);
+    }
+    return {};
   }
-  return {};
 }
 
 template <typename Watch> void manual_platform::detach(backend_type &, Watch &w) noexcept {
   watch_data &d = w.platform_data();
   const value_ptr<manual_source> source = std::exchange(d.source, nullptr);
   if (source) {
-    source->unhook(d);
+    RELOCO_UNSAFE("@@REASON@@") { source->unhook(d); }
   }
   d.watch = nullptr;
 }
 
 template <typename Watch> void manual_platform::repoll(backend_type &, Watch &w) noexcept {
   watch_data &d = w.platform_data();
-  const io_events ready = io_events::filter(d.source->state_, d.wanted);
-  if (!ready.empty()) {
-    w.deliver(ready);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const io_events ready = io_events::filter(d.source->state_, d.wanted);
+    if (!ready.empty()) {
+      w.deliver(ready);
+    }
   }
 }
 

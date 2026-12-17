@@ -203,7 +203,7 @@ struct posix_clock_tag {};
 template <> struct instant_clock_traits<posix_clock_tag> {
   [[nodiscard]] static duration now() noexcept {
     struct timespec ts{};
-    clock_gettime(RELOCO_DETAIL_INSTANT_CLOCKID, &ts);
+    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_INSTANT_CLOCKID, &ts); }
     // time conversion: the value range is bounded by the surrounding normalisation (nanoseconds < 1e9, saturating
     // seconds). NOLINTNEXTLINE(reloco-narrowing-flow)
     return duration::from_secs(static_cast<std::uint64_t>(ts.tv_sec)) +

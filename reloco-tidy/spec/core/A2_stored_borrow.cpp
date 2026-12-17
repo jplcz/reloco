@@ -21,7 +21,9 @@ namespace a2 {
 struct cursor {
   const toy::str *at;
   explicit cursor(const toy::str &s) : at(&s) {}
-  char peek() const { return (*at)[0]; }
+  char peek() const {
+    RULES_UNSAFE("at is the str this object borrows, kept alive by the borrow check") { return (*at)[0]; }
+  }
 };
 struct copied {
   toy::str own;
@@ -32,14 +34,16 @@ struct watcher {
   long seen = 0;
   void watch(const toy::str &s) { at = &s; }
   void count(const toy::str &s) { seen += static_cast<long>(s.size()); }
-  char peek() const { return (*at)[0]; }
+  char peek() const {
+    RULES_UNSAFE("at is the str this object borrows, kept alive by the borrow check") { return (*at)[0]; }
+  }
 };
 } // namespace a2
 
 // case: bad constructor_stores_temporary run
 void bad_constructor_stores_temporary() {
   const a2::cursor c = a2::cursor(toy::str(40)); // expect: reloco-borrow @dies
-  sink(c.peek()); // expect: reloco-borrow @dies
+  sink(c.peek());                                // expect: reloco-borrow @dies
 }
 
 // case: good constructor_copies_argument run
@@ -105,7 +109,7 @@ void good_splice_stores_what_argument_carries() {
     src.put(a);
     dst.take_all(src);
   } // `src` dies; `dst` holds borrows of `a`, not of `src`
-  sink((*dst.items[0])[0]);
+  RULES_UNSAFE("the shelf holds a pointer to a, which is alive") { sink((*dst.items[0])[0]); }
 }
 
 // case: bad splice_carries_short_borrow run
@@ -117,7 +121,9 @@ void bad_splice_carries_short_borrow() {
     src.put(a); // expect: reloco-borrow @dies
     dst.take_all(src);
   }
-  sink((*dst.items[0])[0]); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink((*dst.items[0])[0]);
+  } // expect: reloco-borrow @dies
 }
 
 namespace a2 {
@@ -126,18 +132,20 @@ struct pin {
 };
 struct ref {
   const int *at;
-  const int &get() const { return *at; }
+  const int &get() const {
+    RULES_UNSAFE("a ref is built from the address of a live int it borrows") { return *at; }
+  }
 };
-#pragma region reloco_unsafe_begin
 // An optional built in place, as expected and optional are.
 template <typename T> struct maybe {
   union {
     T value;
   };
-  explicit maybe(const T &v) { new (&value) T(v); }
+  explicit maybe(const T &v) {
+    RULES_UNSAFE("value is the union's storage, not yet alive: placement new starts it") { new (&value) T(v); }
+  }
   T *operator->() { return &value; }
 };
-#pragma endregion reloco_unsafe_end
 } // namespace a2
 
 // case: bad aggregate_outlives_target run
@@ -145,9 +153,13 @@ void bad_aggregate_outlives_target() {
   a2::pin p{nullptr};
   {
     const int y = 4;
-    p = a2::pin{&y}; // expect: reloco-borrow @dies
+    RULES_UNSAFE("assumes the pointer stays valid: the borrow check shows it does not") {
+      p = a2::pin{&y}; // expect: reloco-borrow @dies
+    }
   }
-  sink(*p.at); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*p.at);
+  } // expect: reloco-borrow @dies
 }
 
 // case: bad value_built_in_place_outlives_target run
@@ -155,10 +167,14 @@ void bad_value_built_in_place_outlives_target() {
   const int *p = nullptr;
   {
     const int y = 5;
-    a2::maybe<a2::ref> m(a2::ref{&y}); // expect: reloco-borrow @dies
-    p = &m->get();
+    RULES_UNSAFE("assumes the pointer stays valid: the borrow check shows it does not") {
+      a2::maybe<a2::ref> m(a2::ref{&y}); // expect: reloco-borrow @dies
+      p = &m->get();
+    }
   }
-  sink(*p); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*p);
+  } // expect: reloco-borrow @dies
 }
 
 // case: good reference_through_arrow_outlives_holder run
@@ -166,10 +182,12 @@ void good_reference_through_arrow_outlives_holder() {
   const int y = 6;
   const int *p = nullptr;
   {
-    a2::maybe<a2::ref> m(a2::ref{&y});
-    p = &m->get(); // refers to `y`, not into `m`
+    RULES_UNSAFE("&y is a live int") {
+      a2::maybe<a2::ref> m(a2::ref{&y});
+      p = &m->get(); // refers to `y`, not into `m`
+    }
   }
-  sink(*p);
+  RULES_UNSAFE("p points to y, which is alive") { sink(*p); }
 }
 
 namespace a2 {
@@ -207,21 +225,23 @@ void bad_copy_assigned_view_outlives_target() {
 }
 
 namespace a2 {
-#pragma region reloco_unsafe_begin
 // An owner whose member takes another owner's buffer, as a container's move helper does (Rust's mem::take).
 struct buffer {
-  int *p = new int(3);
-  buffer() = default;
+  int *p = nullptr;
+  buffer() {
+    RULES_UNSAFE("the buffer owns the int and frees it once") { p = new int(3); }
+  }
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
-  ~buffer() { delete p; }
+  ~buffer() {
+    RULES_UNSAFE("p is null or the int this buffer owns") { delete p; }
+  }
   void take_from(buffer &other) {
-    delete p;
+    RULES_UNSAFE("p is null or the int this buffer owns") { delete p; }
     p = other.p;
     other.p = nullptr;
   }
 };
-#pragma endregion reloco_unsafe_end
 // Looks into an owner's buffer without taking it.
 struct peek {
   const int *at = nullptr;
@@ -236,7 +256,7 @@ void good_taken_buffer_outlives_its_old_owner() {
     a2::buffer src;
     dst.take_from(src);
   } // `src` dies empty; the buffer is `dst`'s now
-  sink(*dst.p);
+  RULES_UNSAFE("dst owns a live buffer") { sink(*dst.p); }
 }
 
 // case: bad peeked_buffer_outlives_its_owner run
@@ -246,7 +266,9 @@ void bad_peeked_buffer_outlives_its_owner() {
     a2::buffer src;
     view.look_into(src); // expect: reloco-borrow @dies
   }
-  sink(*view.at); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*view.at);
+  } // expect: reloco-borrow @dies
 }
 
 // case: bad borrow_pushed_into_owning_vector run
@@ -257,5 +279,5 @@ void bad_borrow_pushed_into_owning_vector() {
     const int x = 1;
     v.push(&x); // expect: reloco-borrow
   }
-  sink(*v[0]);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*v[0]); }
 }

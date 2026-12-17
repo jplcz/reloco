@@ -4,10 +4,16 @@
 
 #include "UnsafeCheck.h"
 
+#include "Facts.h"
+
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
 
 #include "llvm/ADT/StringSwitch.h"
+
+#include <cstdint>
+#include <optional>
+#include <utility>
 
 using namespace clang;
 using namespace clang::ast_matchers;
@@ -16,7 +22,8 @@ namespace reloco::tidy {
 
 namespace {
 
-const internal::VariadicDynCastAllOfMatcher<Stmt, AttributedStmt> attributedStmt; // NOLINT(readability-identifier-naming)
+const internal::VariadicDynCastAllOfMatcher<Stmt, AttributedStmt>
+    attributedStmt; // NOLINT(readability-identifier-naming)
 
 // The C allocator, by its C names.
 bool cAllocator(const FunctionDecl *fd) {
@@ -38,6 +45,80 @@ bool rawMemoryFunction(const FunctionDecl *fd) {
       .Default(false);
 }
 
+// A compile-time constant, if the expression is one.
+std::optional<std::int64_t> constant(const Expr *e, const ASTContext &ctx) {
+  Expr::EvalResult r;
+  if (e->isValueDependent() || !e->EvaluateAsInt(r, ctx))
+    return std::nullopt;
+  return r.Val.getInt().getExtValue();
+}
+
+// An array the code names directly, so it is alive where it is used: a variable, a reference to an array (which the
+// borrow check keeps alive), or a member reached through `.`, `this` or other such arrays. Its constant size, or
+// nothing when either its size or its life is not known.
+std::optional<std::int64_t> livingArray(const Expr *e, const ASTContext &ctx) {
+  e = e->IgnoreParens();
+  if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e); ic && ic->getCastKind() == CK_ArrayToPointerDecay)
+    e = ic->getSubExpr()->IgnoreParens();
+  else if (!e->getType()->isArrayType())
+    return std::nullopt;
+  const ConstantArrayType *at = ctx.getAsConstantArrayType(e->getType());
+  if (!at)
+    return std::nullopt;
+  for (const Expr *b = e;;) {
+    b = b->IgnoreParenNoopCasts(ctx);
+    if (llvm::isa<DeclRefExpr, CXXThisExpr>(b))
+      break;
+    if (const auto *m = llvm::dyn_cast<MemberExpr>(b)) {
+      if (m->isArrow() && !llvm::isa<CXXThisExpr>(m->getBase()->IgnoreParenImpCasts()))
+        return std::nullopt; // through a raw pointer: nothing shows what it points to is alive
+      b = m->getBase();
+      continue;
+    }
+    if (const auto *s = llvm::dyn_cast<ArraySubscriptExpr>(b)) { // a row of a nested array: checked on its own
+      const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(s->getBase()->IgnoreParens());
+      if (!ic || ic->getCastKind() != CK_ArrayToPointerDecay)
+        return std::nullopt;
+      b = ic->getSubExpr();
+      continue;
+    }
+    return std::nullopt;
+  }
+  return static_cast<std::int64_t>(at->getZExtSize());
+}
+
+// A pointer into a living array at a constant offset (`a`, `a + 2`, `2 + a`, `a + 3 - 1`): the array's size and the
+// offset, both known at compile time.
+std::optional<std::pair<std::int64_t, std::int64_t>> provenOffset(const Expr *e, const ASTContext &ctx) {
+  e = e->IgnoreParens();
+  if (std::optional<std::int64_t> n = livingArray(e, ctx))
+    return std::make_pair(*n, std::int64_t{0});
+  const auto *bo = llvm::dyn_cast<BinaryOperator>(e);
+  if (!bo || !bo->getType()->isPointerType() || (bo->getOpcode() != BO_Add && bo->getOpcode() != BO_Sub))
+    return std::nullopt;
+  const Expr *ptr = bo->getLHS();
+  const Expr *num = bo->getRHS();
+  if (!ptr->getType()->isPointerType()) {
+    if (bo->getOpcode() == BO_Sub)
+      return std::nullopt;
+    std::swap(ptr, num);
+  }
+  std::optional<std::pair<std::int64_t, std::int64_t>> base = provenOffset(ptr, ctx);
+  std::optional<std::int64_t> k = constant(num, ctx);
+  if (!base || !k)
+    return std::nullopt;
+  const std::int64_t off = bo->getOpcode() == BO_Add ? base->second + *k : base->second - *k;
+  if (off < 0 || off > base->first) // beyond one past the end, even forming the pointer is undefined
+    return std::nullopt;
+  return std::make_pair(base->first, off);
+}
+
+// A pointer the compiler proves points at an element of a living array.
+bool provenElement(const Expr *ptr, const ASTContext &ctx) {
+  std::optional<std::pair<std::int64_t, std::int64_t>> p = provenOffset(ptr, ctx);
+  return p && p->second < p->first;
+}
+
 // A subscript the language does not bound: through a pointer, or into an array with an index not known to fit.
 bool uncheckedSubscript(const ArraySubscriptExpr *as, const ASTContext &ctx) {
   // In a template, `c[i]` on a dependent class type is an operator[] call in every instantiation.
@@ -47,10 +128,14 @@ bool uncheckedSubscript(const ArraySubscriptExpr *as, const ASTContext &ctx) {
   // An array, decayed to a pointer, or still an array where a template does not spell the decay.
   const Expr *base = as->getBase()->IgnoreParens();
   const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(base);
-  if (decay && decay->getCastKind() == CK_ArrayToPointerDecay)
+  if (decay && decay->getCastKind() == CK_ArrayToPointerDecay) {
     base = decay->getSubExpr();
-  else if (!base->getType()->isArrayType())
-    return true;
+  } else if (!base->getType()->isArrayType()) {
+    // `(a + 1)[1]`: a pointer into a living array at a constant offset, and a constant index.
+    std::optional<std::pair<std::int64_t, std::int64_t>> p = provenOffset(base, ctx);
+    std::optional<std::int64_t> i = constant(as->getIdx(), ctx);
+    return !(p && i && p->second + *i >= 0 && p->second + *i < p->first);
+  }
   const auto *at = ctx.getAsConstantArrayType(base->getType());
   if (!at)
     return true;
@@ -131,6 +216,376 @@ bool rawObjectPointer(const Expr *e) {
   return true;
 }
 
+// The expression, a place, is written: assigned, incremented, changed by a non-const member call, or handed out as a
+// mutable reference or pointer.
+bool writtenPlace(const Expr *e, ASTContext &ctx) {
+  const Stmt *child = e;
+  DynTypedNodeList parents = ctx.getParents(*e);
+  while (!parents.empty()) {
+    const Stmt *p = parents[0].get<Stmt>();
+    if (!p) {
+      if (const auto *vd = parents[0].get<VarDecl>()) // `T *&r = s.p;`
+        return vd->getType()->isLValueReferenceType() && !vd->getType().getNonReferenceType().isConstQualified();
+      return false;
+    }
+    if (llvm::isa<ParenExpr>(p) ||
+        (llvm::isa<ImplicitCastExpr>(p) && llvm::cast<ImplicitCastExpr>(p)->getCastKind() == CK_NoOp)) {
+      child = p;
+      parents = ctx.getParents(*p);
+      continue;
+    }
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(p); as && as->getBase()->IgnoreParenImpCasts() == child) {
+      child = p; // an element of a public array is the field too
+      parents = ctx.getParents(*p);
+      continue;
+    }
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(p))
+      return bo->isAssignmentOp() && bo->getLHS()->IgnoreParens() == child;
+    if (const auto *uo = llvm::dyn_cast<UnaryOperator>(p)) {
+      if (uo->isIncrementDecrementOp())
+        return true;
+      return uo->getOpcode() == UO_AddrOf && !uo->getType()->getPointeeType().isConstQualified();
+    }
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(p)) {
+      const CXXMethodDecl *md = mc->getMethodDecl();
+      return mc->getImplicitObjectArgument()->IgnoreParenImpCasts() == child && md && !md->isConst() &&
+             !llvm::isa<CXXDestructorDecl>(md);
+    }
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(p)) {
+      if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee()))
+        if (oc->getNumArgs() > 0 && oc->getArg(0)->IgnoreParenImpCasts() == child)
+          return !md->isConst();
+    }
+    // An argument bound to a non-const lvalue reference parameter, or a returned non-const reference.
+    auto mutableRef = [](QualType t) {
+      return t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified();
+    };
+    if (const auto *c = llvm::dyn_cast<CallExpr>(p)) {
+      if (const FunctionDecl *fd = c->getDirectCallee())
+        for (unsigned i = 0; i < c->getNumArgs() && i < fd->getNumParams(); ++i)
+          if (c->getArg(i)->IgnoreParens() == child)
+            return mutableRef(fd->getParamDecl(i)->getType());
+      return false;
+    }
+    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(p)) {
+      const CXXConstructorDecl *cd = ce->getConstructor();
+      for (unsigned i = 0; i < ce->getNumArgs() && i < cd->getNumParams(); ++i)
+        if (ce->getArg(i)->IgnoreParens() == child)
+          return mutableRef(cd->getParamDecl(i)->getType());
+      return false;
+    }
+    if (llvm::isa<ReturnStmt>(p)) {
+      for (DynTypedNodeList up = ctx.getParents(*p); !up.empty();) {
+        if (const auto *fd = up[0].get<FunctionDecl>())
+          return mutableRef(fd->getReturnType());
+        if (const auto *st = up[0].get<Stmt>())
+          up = ctx.getParents(*st);
+        else
+          break;
+      }
+      return false;
+    }
+    return false;
+  }
+  return false;
+}
+
+// `d` is written in the class `rd` (or a class nested in it): its own members may keep its invariants.
+bool insideClass(const Decl *d, const RecordDecl *rd) {
+  if (!d)
+    return false;
+  // A member of an anonymous union or struct belongs to the class that holds it.
+  while (rd->isAnonymousStructOrUnion())
+    if (const auto *outer = llvm::dyn_cast<RecordDecl>(rd->getParent()))
+      rd = outer;
+    else
+      break;
+  const auto *target = llvm::dyn_cast<CXXRecordDecl>(rd);
+  auto same = [&](const DeclContext *dc) {
+    const auto *r = llvm::dyn_cast<CXXRecordDecl>(dc);
+    if (!r || !target)
+      return dc == rd;
+    if (r->getCanonicalDecl() == target->getCanonicalDecl())
+      return true;
+    const CXXRecordDecl *a = r->getTemplateInstantiationPattern();
+    const CXXRecordDecl *b = target->getTemplateInstantiationPattern();
+    return (a ? a : r)->getCanonicalDecl() == (b ? b : target)->getCanonicalDecl();
+  };
+  for (const DeclContext *dc = llvm::isa<DeclContext>(d) ? llvm::cast<DeclContext>(d) : d->getLexicalDeclContext(); dc;
+       dc = dc->getLexicalParent())
+    if (same(dc))
+      return true;
+  if (const auto *fd = llvm::dyn_cast<FunctionDecl>(d))
+    if (const FunctionDecl *pattern = fd->getTemplateInstantiationPattern())
+      return insideClass(pattern, rd);
+  return false;
+}
+
+// A cast that makes memory visible as another type than the one it holds, or writable through a const view: Rust's
+// transmute and pointer-to-reference casts. dynamic_cast checks and std::bit_cast copies; both stay safe, as does
+// turning a pointer into an integer or into `void *`.
+bool aliasingCast(const ExplicitCastExpr *c) {
+  if (llvm::isa<CXXDynamicCastExpr>(c))
+    return false;
+  if (llvm::isa<CXXConstCastExpr>(c))
+    return true;
+  const QualType to = c->getType();
+  const QualType from = c->getSubExpr()->getType();
+  if (to->isDependentType() || from->isDependentType())
+    return false;
+  if (llvm::isa<CXXReinterpretCastExpr>(c))
+    return c->getCastKind() != CK_PointerToIntegral && c->getCastKind() != CK_NoOp;
+  for (const Expr *e = c; e;) {
+    const auto *ce = llvm::dyn_cast<CastExpr>(e);
+    if (!ce)
+      break;
+    switch (ce->getCastKind()) {
+    case CK_BaseToDerived:
+    case CK_BaseToDerivedMemberPointer:
+    case CK_LValueBitCast:
+    case CK_LValueToRValueBitCast:
+    case CK_ReinterpretMemberPointer:
+    case CK_IntegralToPointer:
+      return true;
+    case CK_BitCast: {
+      const QualType t = ce->getType();
+      if (t->isPointerType() && !t->getPointeeType()->isVoidType())
+        return true;
+      break;
+    }
+    default:
+      break;
+    }
+    if (e != c && !llvm::isa<ImplicitCastExpr>(e))
+      break;
+    e = ce->getSubExpr();
+    if (!llvm::isa<ImplicitCastExpr>(e))
+      break;
+  }
+  return false;
+}
+
+// A C-style or functional cast that writes through what was const: what const_cast does, unsaid.
+bool castsAwayConst(const ExplicitCastExpr *c, const ASTContext &ctx) {
+  if (!llvm::isa<CStyleCastExpr, CXXFunctionalCastExpr>(c))
+    return false;
+  QualType a = c->getSubExpr()->IgnoreImpCasts()->getType();
+  QualType b = c->getType();
+  if (a->isDependentType() || b->isDependentType())
+    return false;
+  if (b->isReferenceType()) {
+    b = b.getNonReferenceType();
+  } else if (a->isPointerType() && b->isPointerType()) {
+    a = a->getPointeeType();
+    b = b->getPointeeType();
+  } else {
+    return false;
+  }
+  return !b.isAtLeastAsQualifiedAs(a, ctx);
+}
+
+// A variable every thread and caller shares, open to writes: Rust's `static mut`. Constants, thread_local
+// variables, atomics, the standard synchronization types and classes declared RELOCO_SYNC are safe to share.
+bool syncType(QualType t, const ASTContext &ctx) {
+  t = t.getNonReferenceType();
+  if (!t->isDependentType() && t.isConstant(ctx))
+    return true; // an array of const elements too: its canonical type carries their const
+  const auto *rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+  if (!rd)
+    return false;
+  for (const Attr *a : rd->attrs())
+    if (const auto *an = llvm::dyn_cast<AnnotateAttr>(a); an && an->getAnnotation() == "reloco_sync")
+      return true;
+  if (const auto *pattern = rd->getTemplateInstantiationPattern())
+    for (const Attr *a : pattern->attrs())
+      if (const auto *an = llvm::dyn_cast<AnnotateAttr>(a); an && an->getAnnotation() == "reloco_sync")
+        return true;
+  if (!rd->getIdentifier())
+    return false;
+  bool std = false;
+  for (const DeclContext *dc = rd->getDeclContext(); dc; dc = dc->getParent())
+    std = std || dc->isStdNamespace();
+  if (!std)
+    return false;
+  return llvm::StringSwitch<bool>(rd->getName())
+      .Cases({"atomic", "atomic_flag", "atomic_ref", "__atomic_base", "__atomic_float", "once_flag"}, true)
+      .Cases({"mutex", "recursive_mutex", "timed_mutex", "recursive_timed_mutex", "shared_mutex"}, true)
+      .Cases({"shared_timed_mutex", "condition_variable", "condition_variable_any", "latch", "barrier"}, true)
+      .Cases({"counting_semaphore", "binary_semaphore", "stop_source", "stop_token"}, true)
+      .Default(false);
+}
+
+bool mutableGlobal(const VarDecl *vd) {
+  if (!vd->hasGlobalStorage() || vd->getTLSKind() != VarDecl::TLS_None || vd->isConstexpr())
+    return false;
+  const QualType t = vd->getType();
+  if (t->isReferenceType())
+    return !syncType(t, vd->getASTContext());
+  return !syncType(t, vd->getASTContext());
+}
+
+// A read of a union member: nothing records which member is alive. Assigning a member (with the built-in `=`) and
+// taking its address are safe, as in Rust.
+bool unionRead(const MemberExpr *m, ASTContext &ctx) {
+  const auto *fd = llvm::dyn_cast<FieldDecl>(m->getMemberDecl());
+  // A member of an anonymous union is reached through an unnamed field for the union: only the member's own access
+  // counts.
+  if (!fd || !fd->getParent()->isUnion() || fd->isAnonymousStructOrUnion())
+    return false;
+  DynTypedNodeList parents = ctx.getParents(*m);
+  const Stmt *child = m;
+  while (!parents.empty()) {
+    const Stmt *p = parents[0].get<Stmt>();
+    if (!p)
+      return true;
+    if (llvm::isa<ParenExpr>(p)) {
+      child = p;
+      parents = ctx.getParents(*p);
+      continue;
+    }
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(p))
+      return !(bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParens() == child && !fd->getType()->isRecordType());
+    if (const auto *uo = llvm::dyn_cast<UnaryOperator>(p))
+      return uo->getOpcode() != UO_AddrOf;
+    return true;
+  }
+  return true;
+}
+
+// The standard library's unchecked operations (Rust's get_unchecked, unwrap_unchecked, from_raw_parts,
+// Box::from_raw), stated by name: their headers carry no marks.
+bool inStdLib(const Decl *d) {
+  for (const DeclContext *dc = d->getDeclContext(); dc; dc = dc->getParent())
+    if (dc->isStdNamespace())
+      return true;
+  return false;
+}
+
+// A standard iterator: a class from a system header with an iterator_category.
+bool stdIterator(QualType t, const SourceManager &sm) {
+  t = t.getNonReferenceType().getCanonicalType();
+  const auto *rd = t->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition() || !sm.isInSystemHeader(sm.getExpansionLoc(rd->getLocation())))
+    return false;
+  const IdentifierInfo &id = rd->getASTContext().Idents.get("iterator_category");
+  for (const CXXRecordDecl *r = rd->getDefinition(); r;) {
+    if (!r->lookup(DeclarationName(&id)).empty())
+      return true;
+    const CXXRecordDecl *next = nullptr;
+    for (const CXXBaseSpecifier &b : r->bases())
+      if (const auto *br = b.getType()->getAsCXXRecordDecl(); br && br->hasDefinition()) {
+        next = br->getDefinition();
+        break;
+      }
+    r = next;
+  }
+  return false;
+}
+
+llvm::StringRef stdClassName(const CXXRecordDecl *rd) {
+  return rd && rd->getIdentifier() && inStdLib(rd) ? rd->getName() : llvm::StringRef();
+}
+
+bool stdElementClass(llvm::StringRef n) {
+  return llvm::StringSwitch<bool>(n)
+      .Cases({"vector", "deque", "list", "forward_list", "array", "inplace_vector", "basic_string"}, true)
+      .Cases({"basic_string_view", "span", "valarray", "queue", "stack", "priority_queue", "mdspan", "bitset"}, true)
+      .Default(false);
+}
+
+bool stdContainerClass(llvm::StringRef n) {
+  return stdElementClass(n) ||
+         llvm::StringSwitch<bool>(n)
+             .Cases({"map", "multimap", "set", "multiset", "unordered_map", "unordered_multimap", "unordered_set"},
+                    true)
+             .Cases({"unordered_multiset", "flat_map", "flat_multimap", "flat_set", "flat_multiset", "hive"}, true)
+             .Default(false);
+}
+
+bool stdNullableClass(llvm::StringRef n) {
+  return llvm::StringSwitch<bool>(n)
+      .Cases({"unique_ptr", "shared_ptr", "__shared_ptr", "__shared_ptr_access", "optional", "expected"}, true)
+      .Default(false);
+}
+
+bool stdPointerTrustingClass(llvm::StringRef n) {
+  return stdContainerClass(n) || n == "unique_ptr" || n == "shared_ptr" || n == "__shared_ptr";
+}
+
+// An argument a raw-pointer parameter may take safely: a string literal (static and terminated), null, or the
+// parameter's default.
+bool safePointerArgument(const Expr *e, const ASTContext &ctx) {
+  if (llvm::isa<CXXDefaultArgExpr>(e))
+    return true;
+  e = e->IgnoreParenImpCasts();
+  return llvm::isa<StringLiteral>(e) ||
+         e->isNullPointerConstant(const_cast<ASTContext &>(ctx), Expr::NPC_ValueDependentIsNotNull);
+}
+
+// What an unchecked standard operation is, or empty.
+llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx,
+                             const SourceManager &sm) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  // Iterators: dereferencing, stepping and subtracting (member or free operators).
+  if (const OverloadedOperatorKind op = fd->getOverloadedOperator(); op != OO_None) {
+    switch (op) {
+    case OO_Star:
+    case OO_Arrow:
+    case OO_PlusPlus:
+    case OO_MinusMinus:
+    case OO_Plus:
+    case OO_Minus:
+    case OO_PlusEqual:
+    case OO_MinusEqual:
+    case OO_Subscript: {
+      if (md && stdIterator(ctx.getCanonicalTagType(md->getParent()), sm))
+        return "an unchecked iterator step or dereference";
+      if (!md)
+        for (const Expr *a : args)
+          if (stdIterator(a->getType(), sm))
+            return "an unchecked iterator step or dereference";
+      break;
+    }
+    default:
+      break;
+    }
+  }
+  if (!md)
+    return {};
+  const llvm::StringRef cls = stdClassName(md->getParent());
+  if (cls.empty())
+    return {};
+  const llvm::StringRef name = md->getIdentifier() ? md->getName() : llvm::StringRef();
+  const OverloadedOperatorKind op = md->getOverloadedOperator();
+  if (stdElementClass(cls) && (op == OO_Subscript || name == "front" || name == "back" || name == "top" ||
+                               name == "pop_front" || name == "pop_back" || name == "pop"))
+    return "an unchecked element access";
+  if (stdNullableClass(cls) && (op == OO_Star || op == OO_Arrow || op == OO_Subscript || name == "error"))
+    return "an unchecked dereference of what may be null or empty";
+  if (stdPointerTrustingClass(cls) || cls == "basic_string_view" || cls == "span" || cls == "mdspan") {
+    if (llvm::isa<CXXConstructorDecl>(md) && cls == "span" && md->getNumParams() == 2)
+      return "a standard member that trusts a raw pointer or iterator";
+    for (unsigned i = 0; i < md->getNumParams() && i < args.size(); ++i) {
+      const QualType pt = md->getParamDecl(i)->getType();
+      if (pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx))
+        return "a standard member that trusts a raw pointer or iterator";
+    }
+  }
+  if (stdContainerClass(cls) && !llvm::isa<CXXConstructorDecl>(md))
+    for (unsigned i = 0; i < md->getNumParams(); ++i)
+      if (stdIterator(md->getParamDecl(i)->getType(), sm))
+        return "a standard member that trusts a raw pointer or iterator";
+  return {};
+}
+
+// The arguments that bind the callee's parameters: a member operator call passes its object first.
+llvm::ArrayRef<const Expr *> parameterArgs(const CallExpr *c) {
+  llvm::ArrayRef<const Expr *> args(c->getArgs(), c->getNumArgs());
+  if (llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(c->getDirectCallee()) && !args.empty())
+    return args.drop_front();
+  return args;
+}
+
 // A C function (extern "C", Rust's FFI) that takes a raw pointer.
 bool foreignPointerFunction(const FunctionDecl *fd) {
   if (!fd->isExternC())
@@ -172,19 +627,127 @@ const Decl *enclosing(const MatchFinder::MatchResult &result, const Stmt *s) {
 
 } // namespace
 
-void UnsafeCheck::registerPPCallbacks(const SourceManager &sm, Preprocessor *pp, Preprocessor *) {
-  pp->addPPCallbacks(UnsafeRegions::callbacks(sm, regions_));
+bool UnsafeCheck::unsafeFieldType(QualType t) {
+  t = t.getCanonicalType().getNonReferenceType();
+  if (t->isArrayType())
+    return true; // a C array carries no bounds
+  if (t->isPointerType())
+    return !t->isFunctionPointerType();
+  const auto *rd = t->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  rd = rd->getDefinition();
+  if (auto it = unsafeRecords_.find(rd); it != unsafeRecords_.end())
+    return it->second;
+  unsafeRecords_[rd] = false; // a class that contains itself through a pointer is decided by its pointer
+  bool unsafe = false;
+  for (const FieldDecl *f : rd->fields())
+    if (f->getAccess() == AS_public && unsafeFieldType(f->getType())) {
+      unsafe = true;
+      break;
+    }
+  for (const CXXBaseSpecifier &b : rd->bases())
+    if (!unsafe && b.getAccessSpecifier() == AS_public)
+      unsafe = unsafeFieldType(b.getType());
+  unsafeRecords_[rd] = unsafe;
+  return unsafe;
 }
+
+namespace {
+
+const internal::VariadicDynCastAllOfMatcher<Stmt, VAArgExpr> vaArgExpr;
+
+// An enum whose underlying type is not fixed holds only the values its enumerators' bits can: any other value is
+// undefined behaviour (an enum class, or one declared `: int`, holds every value of its underlying type).
+bool unfixedEnum(QualType t) {
+  const auto *et = t.getCanonicalType()->getAs<EnumType>();
+  return et && et->getDecl()->getDefinition() && !et->getDecl()->getDefinition()->isFixed();
+}
+
+// The enum `t` holds the value `v`: it fits the bits its enumerators need.
+bool enumHolds(QualType t, const llvm::APSInt &v) {
+  const EnumDecl *ed = t.getCanonicalType()->getAs<EnumType>()->getDecl()->getDefinition();
+  const unsigned pos = ed->getNumPositiveBits();
+  const unsigned neg = ed->getNumNegativeBits();
+  if (neg == 0)
+    return !v.isSigned() || !v.isNegative() ? v.getActiveBits() <= pos : false;
+  const unsigned bits = std::max(pos + 1, neg);
+  return v.getSignificantBits() <= bits;
+}
+
+// A type some bit patterns of which are not values (Rust: what transmute may make invalid): bool, an enum without a
+// fixed underlying type, a pointer or member pointer (from bits, it points nowhere it may), or a class or array
+// holding one.
+bool invalidBits(QualType t, int depth = 0) {
+  t = t.getCanonicalType();
+  if (depth > 8)
+    return true;
+  if (t->isBooleanType() || unfixedEnum(t) || t->isPointerType() || t->isMemberPointerType() ||
+      t->isReferenceType())
+    return true;
+  if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
+    return invalidBits(at->getElementType(), depth + 1);
+  if (const CXXRecordDecl *rd = t->getAsCXXRecordDecl(); rd && rd->hasDefinition()) {
+    for (const FieldDecl *f : rd->getDefinition()->fields())
+      if (invalidBits(f->getType(), depth + 1))
+        return true;
+    for (const CXXBaseSpecifier &b : rd->getDefinition()->bases())
+      if (invalidBits(b.getType(), depth + 1))
+        return true;
+  }
+  return false;
+}
+
+// A promise to the optimizer, or a way out of the language's rules: what Rust allows only in unsafe code.
+llvm::StringRef promiseOrEscape(const FunctionDecl *fd) {
+  switch (fd->getBuiltinID()) {
+  case Builtin::BI__builtin_assume:
+  case Builtin::BI__assume:
+  case Builtin::BI__builtin_assume_aligned:
+  case Builtin::BI__builtin_unreachable:
+    return "a promise to the optimizer (assume, unreachable, assume_aligned)";
+  case Builtin::BI__builtin_setjmp:
+  case Builtin::BI__builtin_longjmp:
+  case Builtin::BIsetjmp:
+  case Builtin::BI_setjmp:
+  case Builtin::BIlongjmp:
+    return "setjmp or longjmp, which skip destructors";
+  default:
+    break;
+  }
+  if (isStd(fd, "unreachable") || isStd(fd, "assume_aligned"))
+    return "a promise to the optimizer (assume, unreachable, assume_aligned)";
+  if (fd->getDeclContext()->getRedeclContext()->isTranslationUnit() && fd->getIdentifier()) {
+    const llvm::StringRef n = fd->getName();
+    if (n == "sigsetjmp" || n == "__sigsetjmp" || n == "siglongjmp" || n == "_longjmp" || n == "__longjmp_chk" ||
+        n == "_setjmp")
+      return "setjmp or longjmp, which skip destructors";
+  }
+  return {};
+}
+
+} // namespace
 
 void UnsafeCheck::registerMatchers(MatchFinder *finder) {
   // Templates are checked where they are written, once.
   finder->addMatcher(cxxNewExpr(unless(isInTemplateInstantiation())).bind("op"), this);
   finder->addMatcher(cxxDeleteExpr(unless(isInTemplateInstantiation())).bind("op"), this);
-  finder->addMatcher(callExpr(unless(isInTemplateInstantiation()), callee(functionDecl())).bind("call"), this);
-  finder->addMatcher(cxxConstructExpr(unless(isInTemplateInstantiation())).bind("ctor"), this);
+  // Calls in instantiations too: a dependent call there turns out to be an unsafe or unchecked one.
+  finder->addMatcher(callExpr(callee(functionDecl())).bind("call"), this);
+  // A call through a function pointer held by a field or variable marked RELOCO_UNSAFE: Rust's `unsafe fn` pointer.
+  finder->addMatcher(callExpr(unless(callee(functionDecl())), unless(cxxMemberCallExpr())).bind("indirect"), this);
+  finder->addMatcher(cxxConstructExpr().bind("ctor"), this);
+  // Aliasing: casts that change what memory is seen as, union member reads, shared mutable variables.
+  finder->addMatcher(explicitCastExpr().bind("cast"), this);
+  finder->addMatcher(declRefExpr(to(varDecl(hasGlobalStorage()))).bind("global"), this);
   // Buffer use the language does not bound (what clang's -Wunsafe-buffer-usage reports).
   finder->addMatcher(binaryOperator(unless(isInTemplateInstantiation()), hasAnyOperatorName("+", "-", "+=", "-="),
                                     hasType(pointerType()))
+                         .bind("arith"),
+                     this);
+  // The distance between two pointers (Rust's offset_from): undefined unless both point into one object.
+  finder->addMatcher(binaryOperator(unless(isInTemplateInstantiation()), hasOperatorName("-"),
+                                    hasLHS(expr(hasType(pointerType()))), hasRHS(expr(hasType(pointerType()))))
                          .bind("arith"),
                      this);
   finder->addMatcher(
@@ -192,9 +755,32 @@ void UnsafeCheck::registerMatchers(MatchFinder *finder) {
           .bind("arith"),
       this);
   finder->addMatcher(arraySubscriptExpr(unless(isInTemplateInstantiation())).bind("subscript"), this);
-  // Reading or writing through a raw pointer (Rust: dereferencing *const T / *mut T).
-  finder->addMatcher(unaryOperator(unless(isInTemplateInstantiation()), hasOperatorName("*")).bind("deref"), this);
-  finder->addMatcher(memberExpr(unless(isInTemplateInstantiation()), isArrow()).bind("arrow"), this);
+  // Reading or writing through a raw pointer (Rust: dereferencing *const T / *mut T). Instantiations too: where the
+  // template has a dependent operand (`*std::launder(p)`), only they show it is a raw pointer. An overloaded `*` or
+  // `->` is an operator call there, so a built-in one is always through a pointer.
+  finder->addMatcher(unaryOperator(hasOperatorName("*")).bind("deref"), this);
+  finder->addMatcher(memberExpr(isArrow()).bind("arrow"), this);
+  // Setting a public field of an unsafe field type (Rust's unsafe fields): outside its class, no invariant protects
+  // it. Instantiations too, where a dependent member turns out to be such a field.
+  finder->addMatcher(memberExpr(member(fieldDecl())).bind("field"), this);
+  finder->addMatcher(initListExpr(hasType(recordDecl())).bind("init"), this);
+  // C arrays carry no bounds: declaring one is unsafe code (reloco::array and span carry theirs).
+  // Rust's unsafe impl: a specialization of a trait whose primary template is marked RELOCO_UNSAFE (an unsafe
+  // trait), and a class declared Sync (RELOCO_SYNC).
+  finder->addMatcher(classTemplateSpecializationDecl(isExplicitTemplateSpecialization()).bind("impl"), this);
+  // Escapes from the language: inline assembly and va_arg (Rust: asm!, VaList::arg).
+  finder->addMatcher(stmt(unless(isInTemplateInstantiation()), asmStmt()).bind("escape"), this);
+  finder->addMatcher(stmt(unless(isInTemplateInstantiation()), vaArgExpr()).bind("escape"), this);
+  finder->addMatcher(cxxRecordDecl(isDefinition(), unless(isImplicit())).bind("synctag"), this);
+  // Promise attributes on a function (Rust 2024's unsafe attributes): the optimizer trusts them unchecked.
+  finder->addMatcher(functionDecl(unless(isImplicit()), unless(isInstantiated()),
+                                  anyOf(hasAttr(attr::AssumeAligned), hasAttr(attr::ReturnsNonNull),
+                                        hasAttr(attr::AllocSize), hasAttr(attr::AllocAlign), hasAttr(attr::NonNull),
+                                        hasAnyParameter(hasAttr(attr::NonNull))))
+                         .bind("promiseattr"),
+                     this);
+  finder->addMatcher(varDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
+  finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   // Every RELOCO_UNSAFE mark gives its reason.
   finder->addMatcher(decl(unless(isInstantiated())).bind("marked"), this);
   finder->addMatcher(stmt(unless(isInTemplateInstantiation()), attributedStmt()).bind("block"), this);
@@ -215,13 +801,106 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
   }
   if (const auto *b = result.Nodes.getNodeAs<AttributedStmt>("block")) {
     reasonless(unsafeMark(b->getAttrs()));
+    bool assume = false;
+    for (const Attr *a : b->getAttrs())
+      assume = assume || llvm::isa<CXXAssumeAttr>(a);
+    const SourceLocation at = b->getBeginLoc();
+    if (!assume || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at))
+      return;
+    if (const Decl *d = enclosing(result, b); d && inUnsafeTier(d))
+      return;
+    if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 5U}).second)
+      return;
+    diag(at, "a promise to the optimizer ([[assume]]) outside unsafe code: if it is false the behaviour is "
+             "undefined; check it with RELOCO_ASSERT, or mark the code RELOCO_UNSAFE(\"why it holds\")");
+    return;
+  }
+  if (const auto *spec = result.Nodes.getNodeAs<ClassTemplateSpecializationDecl>("impl")) {
+    const SourceLocation at = spec->getLocation();
+    if (!spec->isThisDeclarationADefinition() || at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
+        unsafeMark(spec))
+      return;
+    const ClassTemplateDecl *trait = spec->getSpecializedTemplate();
+    bool unsafeTrait = false;
+    for (const TagDecl *r : trait->getTemplatedDecl()->redecls())
+      unsafeTrait = unsafeTrait || unsafeMark(r);
+    if (!unsafeTrait)
+      return;
+    // A specialization that only says no (std::false_type) promises nothing: Rust's negative impl.
+    bool negative = spec->getNumBases() > 0;
+    for (const CXXBaseSpecifier &b : spec->bases()) {
+      const auto *ic = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
+          b.getType()->getAsCXXRecordDecl());
+      const bool no = ic && ic->getIdentifier() && ic->getName() == "integral_constant" &&
+                      ic->getTemplateArgs().size() == 2 &&
+                      ic->getTemplateArgs()[1].getKind() == TemplateArgument::Integral &&
+                      ic->getTemplateArgs()[1].getAsIntegral() == 0;
+      negative = negative && no;
+    }
+    if (negative || !reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 3U}).second)
+      return;
+    diag(at, "a specialization of the unsafe trait '%0' outside unsafe code: it promises what the trait states, "
+             "which no check can prove; mark it RELOCO_UNSAFE(\"why it holds\")")
+        << trait->getName();
+    return;
+  }
+  if (const auto *fd = result.Nodes.getNodeAs<FunctionDecl>("promiseattr")) {
+    const AnnotateAttr *why = nullptr;
+    for (const auto *an : fd->specific_attrs<AnnotateAttr>())
+      if (an->getAnnotation() == "reloco_unsafe_attr")
+        why = an;
+    const SourceLocation at = fd->getLocation();
+    if ((why && !unsafeReason(why).empty()) || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
+        !reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 6U}).second)
+      return;
+    diag(at, "a promise attribute (assume_aligned, returns_nonnull, nonnull, alloc_size, alloc_align) without a "
+             "reason: the optimizer trusts it unchecked; give it RELOCO_UNSAFE_ATTR(\"why it holds\"), or use the "
+             "reloco macro, which takes one");
+    return;
+  }
+  if (const auto *rd = result.Nodes.getNodeAs<CXXRecordDecl>("synctag")) {
+    bool sync = false;
+    for (const auto *an : rd->specific_attrs<AnnotateAttr>())
+      sync = sync || an->getAnnotation() == "reloco_sync";
+    const SourceLocation at = rd->getLocation();
+    if (!sync || unsafeMark(rd) || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
+        !reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 4U}).second)
+      return;
+    diag(at, "a class declared Sync (RELOCO_SYNC) outside unsafe code: sharing it between threads is a promise no "
+             "check can prove; mark it RELOCO_UNSAFE(\"why every change is synchronized\")");
+    return;
+  }
+  if (const auto *dd = result.Nodes.getNodeAs<DeclaratorDecl>("arraydecl")) {
+    QualType t = dd->getType();
+    if (const auto *pv = llvm::dyn_cast<ParmVarDecl>(dd))
+      t = pv->getOriginalType(); // `int a[4]` is adjusted to a pointer: what was written is an array
+    // A reference to an array carries its bound in its type (Rust's &[T; N]): a bounded view, not an array.
+    if (!t->isArrayType())
+      return;
+    const SourceLocation at = dd->getLocation();
+    if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at) || unsafeMark(dd) ||
+        inUnsafeTier(dd))
+      return;
+    if (const auto *vd = llvm::dyn_cast<VarDecl>(dd); vd && vd->isLocalVarDecl() == false && !vd->isFileVarDecl() &&
+                                                      !llvm::isa<ParmVarDecl>(vd) && !vd->isStaticDataMember())
+      return;
+    if (const DeclContext *dc = dd->getDeclContext();
+        dc && llvm::isa<FunctionDecl>(dc) && inUnsafeTier(llvm::cast<FunctionDecl>(dc)))
+      return;
+    if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 0U}).second)
+      return;
+    diag(at, "a C array outside unsafe code: use reloco::array or a span, which carry their bounds, or mark the "
+             "declaration RELOCO_UNSAFE(\"why it is sound\")");
     return;
   }
   const Stmt *s = result.Nodes.getNodeAs<Stmt>("op");
   llvm::StringRef what;
+  bool atUse = false; // a system macro builds it (setjmp, va_arg): reported where the macro is used
   if (const auto *a = result.Nodes.getNodeAs<Stmt>("arith")) {
     if (notRunAsWritten(a, *result.Context) || rangeForStep(a, *result.Context))
       return;
+    if (const auto *e = llvm::dyn_cast<Expr>(a); e && e->getType()->isPointerType() && provenOffset(e, *result.Context))
+      return; // a constant step within a living array: the compiler proves it stays in bounds
     s = a;
     what = "pointer arithmetic";
   } else if (const auto *as = result.Nodes.getNodeAs<ArraySubscriptExpr>("subscript")) {
@@ -230,16 +909,79 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     s = as;
     what = "an unchecked subscript";
   } else if (const auto *u = result.Nodes.getNodeAs<UnaryOperator>("deref")) {
-    if (!rawObjectPointer(u->getSubExpr()) || notRunAsWritten(u, *result.Context) ||
-        rangeForStep(u, *result.Context))
+    if (!rawObjectPointer(u->getSubExpr()) || notRunAsWritten(u, *result.Context) || rangeForStep(u, *result.Context) ||
+        provenElement(u->getSubExpr(), *result.Context))
       return;
     s = u;
     what = "a raw pointer dereference";
   } else if (const auto *m = result.Nodes.getNodeAs<MemberExpr>("arrow")) {
-    if (!rawObjectPointer(m->getBase()) || notRunAsWritten(m, *result.Context))
+    if (!rawObjectPointer(m->getBase()) || notRunAsWritten(m, *result.Context) ||
+        provenElement(m->getBase(), *result.Context))
       return;
     s = m;
     what = "a raw pointer dereference";
+  } else if (const auto *fm = result.Nodes.getNodeAs<MemberExpr>("field")) {
+    const auto *fd = llvm::cast<FieldDecl>(fm->getMemberDecl());
+    if (unionRead(fm, *result.Context) && !notRunAsWritten(fm, *result.Context)) {
+      s = fm;
+      what = "a read of a union member";
+    } else if (fd->getAccess() != AS_public || !unsafeFieldType(fd->getType()) ||
+               notRunAsWritten(fm, *result.Context) || !writtenPlace(fm, *result.Context) ||
+               insideClass(enclosing(result, fm), fd->getParent())) {
+      return;
+    } else {
+      s = fm;
+      what = "a write to a public field of an unsafe field type (a raw pointer, or a class with a public one)";
+    }
+  } else if (const auto *il = result.Nodes.getNodeAs<InitListExpr>("init")) {
+    const InitListExpr *sem = il->isSemanticForm() ? il : il->getSemanticForm();
+    const RecordDecl *rd = sem ? sem->getType()->getAsRecordDecl() : nullptr;
+    if (!rd || rd->isUnion() || !il->isSemanticForm() || notRunAsWritten(il, *result.Context) ||
+        insideClass(enclosing(result, il), rd))
+      return;
+    unsigned i = 0;
+    if (const auto *cxx = llvm::dyn_cast<CXXRecordDecl>(rd))
+      i = cxx->getNumBases(); // aggregate bases come first
+    for (const FieldDecl *fd : rd->fields()) {
+      if (i >= sem->getNumInits())
+        break;
+      const Expr *init = sem->getInit(i++)->IgnoreParenImpCasts();
+      if (fd->getAccess() != AS_public || !unsafeFieldType(fd->getType()) || llvm::isa<ImplicitValueInitExpr>(init) ||
+          llvm::isa<InitListExpr>(init) || init->isNullPointerConstant(*result.Context, Expr::NPC_ValueDependentIsNull))
+        continue;
+      s = init;
+      what =
+          "an initialization of a public field of an unsafe field type (a raw pointer, or a class with a public one)";
+      break;
+    }
+  } else if (const auto *ce = result.Nodes.getNodeAs<ExplicitCastExpr>("cast")) {
+    if (notRunAsWritten(ce, *result.Context))
+      return;
+    if (aliasingCast(ce) || castsAwayConst(ce, *result.Context)) {
+      s = ce;
+      what = "a cast that aliases memory (reinterpret_cast, const_cast, a downcast, a cast from void *)";
+    } else if (unfixedEnum(ce->getType()) && !unfixedEnum(ce->getSubExpr()->IgnoreParenImpCasts()->getType()) &&
+               (ce->getCastKind() == CK_IntegralCast || ce->getCastKind() == CK_FloatingToIntegral)) {
+      // A constant the enum holds is proven at compile time.
+      if (Expr::EvalResult r; !ce->getSubExpr()->isValueDependent() &&
+                              ce->getSubExpr()->EvaluateAsInt(r, *result.Context) &&
+                              enumHolds(ce->getType(), r.Val.getInt()))
+        return;
+      s = ce;
+      what = "a conversion to an enum without a fixed underlying type, of a value it may not hold";
+    } else {
+      return;
+    }
+  } else if (const auto *g = result.Nodes.getNodeAs<DeclRefExpr>("global")) {
+    const auto *vd = llvm::cast<VarDecl>(g->getDecl());
+    if (!mutableGlobal(vd) || notRunAsWritten(g, *result.Context))
+      return;
+    // Taking its address makes a raw pointer, which is safe until it is used.
+    if (DynTypedNodeList ps = result.Context->getParents(*g); !ps.empty())
+      if (const auto *uo = ps[0].get<UnaryOperator>(); uo && uo->getOpcode() == UO_AddrOf)
+        return;
+    s = g;
+    what = "a use of a mutable global or static variable";
   } else if (s) {
     what = llvm::isa<CXXNewExpr>(s) ? "'new'" : "'delete'";
   } else if (const auto *c = result.Nodes.getNodeAs<CallExpr>("call")) {
@@ -252,24 +994,64 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       what = "a raw memory function";
     else if (inUnsafeTier(fd))
       what = "a call into the unsafe tier";
+    else if (llvm::StringRef pe = promiseOrEscape(fd); !pe.empty()) {
+      what = pe;
+      atUse = true;
+    } else if (fd->getBuiltinID() == Builtin::BI__builtin_va_start ||
+               fd->getBuiltinID() == Builtin::BI__builtin_va_end ||
+               fd->getBuiltinID() == Builtin::BI__builtin_va_copy)
+      return; // given a va_list (itself unsafe to declare), these only start, copy and end it
     else if (foreignPointerFunction(fd))
       what = "a C function taking a raw pointer";
+    else if (isStd(fd, "bit_cast") && invalidBits(c->getType()))
+      what = "a bit_cast to a type some bit patterns of which are not values (bool, an enum, a pointer)";
+    else if (llvm::StringRef u = stdUnchecked(fd, parameterArgs(c), *result.Context, sm);
+             !u.empty() && !rangeForStep(c, *result.Context) && !notRunAsWritten(c, *result.Context))
+      what = u;
     else
       return;
     s = c;
   }
-  if (const auto *ce = result.Nodes.getNodeAs<CXXConstructExpr>("ctor")) {
-    if (!inUnsafeTier(ce->getConstructor()))
+  if (const auto *ic = result.Nodes.getNodeAs<CallExpr>("indirect")) {
+    const Expr *callee = ic->getCallee()->IgnoreParenImpCasts();
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(callee); u && u->getOpcode() == UO_Deref)
+      callee = u->getSubExpr()->IgnoreParenImpCasts(); // `(*fp)(...)`
+    const ValueDecl *held = nullptr;
+    if (const auto *m = llvm::dyn_cast<MemberExpr>(callee))
+      held = m->getMemberDecl();
+    else if (const auto *d = llvm::dyn_cast<DeclRefExpr>(callee))
+      held = d->getDecl();
+    if (!held || !unsafeMark(held) || notRunAsWritten(ic, *result.Context))
       return;
+    s = ic;
+    what = "a call through an unsafe function pointer";
+  }
+  if (const auto *ce = result.Nodes.getNodeAs<CXXConstructExpr>("ctor")) {
+    if (inUnsafeTier(ce->getConstructor())) {
+      what = "a call into the unsafe tier";
+    } else {
+      what = stdUnchecked(ce->getConstructor(), llvm::ArrayRef(ce->getArgs(), ce->getNumArgs()), *result.Context, sm);
+      if (what.empty() || notRunAsWritten(ce, *result.Context))
+        return;
+    }
     s = ce;
-    what = "a call into the unsafe tier";
+  }
+  if (const auto *e = result.Nodes.getNodeAs<Stmt>("escape")) {
+    s = e;
+    what = llvm::isa<AsmStmt>(e) ? "inline assembly" : "va_arg, which reads an argument as whatever type it names";
+    atUse = true;
   }
   if (!s)
     return;
-  const SourceLocation loc = s->getBeginLoc();
+  SourceLocation loc = s->getBeginLoc();
+  if (atUse && sm.isInSystemMacro(loc))
+    loc = sm.getExpansionLoc(loc); // `setjmp(env)`, `va_arg(ap, int)`: report where the macro is used
+
   if (sm.isInSystemHeader(sm.getExpansionLoc(loc)) || regions_->contains(sm, loc))
     return;
   if (const Decl *d = enclosing(result, s); d && inUnsafeTier(d))
+    return;
+  if (!reported_.insert({sm.getExpansionLoc(loc).getRawEncoding(), static_cast<unsigned>(what.size())}).second)
     return;
   diag(loc, "%0 outside unsafe code: go through an owner type, a span or a container, or mark the code "
             "RELOCO_UNSAFE(\"why it is sound\")")

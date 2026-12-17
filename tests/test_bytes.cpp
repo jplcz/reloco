@@ -169,16 +169,16 @@ TEST(BytesMutTest, ClearResetsLengthNotCapacity) {
 }
 
 TEST(BytesMutTest, MoveConstructTransfersOwnership) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    auto res = bytes_mut::try_create();
-    bytes_mut buf = std::move(*res);
-    ASSERT_TRUE(buf.try_put_slice(str_span("hello")));
-    bytes_mut moved(std::move(buf));
-    EXPECT_EQ(moved.len(), 5u);
-    EXPECT_EQ(buf.len(), 0u); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
-    EXPECT_EQ(buf.data(), nullptr);
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  auto res = bytes_mut::try_create();
+  bytes_mut buf = std::move(*res);
+  ASSERT_TRUE(buf.try_put_slice(str_span("hello")));
+  bytes_mut moved(std::move(buf));
+  EXPECT_EQ(moved.len(), 5u);
+  EXPECT_EQ(buf.len(), 0u); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+  EXPECT_EQ(buf.data(), nullptr);
 }
 
 TEST(BytesMutTest, MoveAssignReleasesPreviousBuffer) {
@@ -277,26 +277,26 @@ TEST(BytesTest, DefaultConstructedIsEmpty) {
 }
 
 TEST(BytesTest, MovedFromIsEmpty) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
-    // it was a use after free.
-    auto made = bytes::try_copy_from(str_span("hello"));
-    ASSERT_TRUE(made.has_value());
-    bytes source = std::move(*made);
-    bytes moved(std::move(source));
-    EXPECT_TRUE(source.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
-    EXPECT_EQ(source.data(), nullptr);
-    EXPECT_FALSE(source.try_at(0).has_value());
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    bytes assigned;
-    assigned = std::move(moved);
-    EXPECT_TRUE(moved.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
-    EXPECT_FALSE(moved.try_at(0).has_value());
-    ASSERT_EQ(assigned.size(), 5U);
-    assigned.clear();
-    EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
-  }
+  // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
+  // it was a use after free.
+  auto made = bytes::try_copy_from(str_span("hello"));
+  ASSERT_TRUE(made.has_value());
+  bytes source = std::move(*made);
+  bytes moved(std::move(source));
+  EXPECT_TRUE(source.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+  EXPECT_EQ(source.data(), nullptr);
+  EXPECT_FALSE(source.try_at(0).has_value());
+
+  bytes assigned;
+  assigned = std::move(moved);
+  EXPECT_TRUE(moved.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+  EXPECT_FALSE(moved.try_at(0).has_value());
+  ASSERT_EQ(assigned.size(), 5U);
+  assigned.clear();
+  EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
 }
 
 TEST(BytesTest, TryCopyFromEmptySpanProducesEmptyBytes) {

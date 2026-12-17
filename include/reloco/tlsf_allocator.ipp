@@ -79,8 +79,10 @@ inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) c
   }
   const unsigned sl = trailing_zeros(sl_map);
   detail::tlsf_block *b = heads_[fl][sl];
-  RELOCO_ASSERT(b != nullptr && size_of(b) >= size, "tlsf: bitmap and free lists disagree");
-  remove_free(b);
+  RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_ASSERT(b != nullptr && size_of(b) >= size, "tlsf: bitmap and free lists disagree");
+  }
+  RELOCO_UNSAFE("@@REASON@@") { remove_free(b); }
   return b;
 }
 
@@ -104,10 +106,11 @@ inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block
 
 // Shrinks used block @p b to @p size payload bytes when the rest can form a block of its own, freeing the rest.
 inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) const noexcept {
-  const std::size_t have = size_of(b);
-  if (have < size + header_size + min_block)
-    return;
-  RELOCO_UNSAFE("b holds at least size + header_size + a minimum block more than size, so the rest lies inside b") {
+  RELOCO_UNSAFE("@@REASON@@") {
+    const std::size_t have = size_of(b);
+    if (have < size + header_size + min_block)
+      return;
+
     auto *rest = block_at(payload(b) + size);
     rest->prev_phys = b;
     rest->size = have - size - header_size;
@@ -123,7 +126,7 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
     if (b == nullptr)
       return reloco::unexpected(error::allocation_failed);
     split_tail(b, size);
-    return mem_block{payload(b), size_of(b)};
+    RELOCO_UNSAFE("@@REASON@@") { return mem_block{payload(b), size_of(b)}; }
   }
 
   // Over-aligned: take enough for the worst padding, then split the padding off the front as a free block.
@@ -150,7 +153,7 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
     }
   }
   split_tail(b, size);
-  return mem_block{payload(b), size_of(b)};
+  RELOCO_UNSAFE("@@REASON@@") { return mem_block{payload(b), size_of(b)}; }
 }
 
 inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t alignment) const noexcept {
@@ -192,19 +195,18 @@ inline void tlsf_allocator_context::add_region(std::byte *start, std::size_t byt
   pools_ = pool;
 
   constexpr std::size_t pool_header = (sizeof(detail::tlsf_pool) + unit - 1) / unit * unit;
-  RELOCO_UNSAFE(
-      "the region holds bytes bytes; the pool header and the first and end blocks fit in it, as add_pool checked") {
-    auto *first = block_at(start + pool_header);
-    std::size_t usable = (bytes - pool_header - 2 * header_size) / unit * unit;
-    if (usable > max_block)
-      usable = max_block;
-    first->prev_phys = nullptr;
-    first->size = usable;
-    detail::tlsf_block *end = next_phys(first);
-    end->prev_phys = first;
-    end->size = 0; // used, size 0: stops merging at the end of the pool
-    insert_free(first);
-  }
+  // the region holds bytes bytes; the pool header and the first and end blocks fit in it, as add_pool checked
+
+  auto *first = block_at(start + pool_header);
+  std::size_t usable = (bytes - pool_header - 2 * header_size) / unit * unit;
+  if (usable > max_block)
+    usable = max_block;
+  first->prev_phys = nullptr;
+  first->size = usable;
+  detail::tlsf_block *end = next_phys(first);
+  end->prev_phys = first;
+  end->size = 0; // used, size 0: stops merging at the end of the pool
+  insert_free(first);
 }
 
 inline void tlsf_allocator_context::take(tlsf_allocator_context &other) noexcept {
@@ -250,8 +252,8 @@ RELOCO_API void tlsf_allocator_context::deallocate(void *ptr, std::size_t) const
   if (ptr == nullptr)
     return;
   detail::tlsf_block *b = block_of(ptr);
-  RELOCO_ASSERT(!is_free(b), "tlsf_allocator: double free");
-  insert_free(merge_free(b));
+  RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(!is_free(b), "tlsf_allocator: double free"); }
+  RELOCO_UNSAFE("@@REASON@@") { insert_free(merge_free(b)); }
 }
 
 RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr, std::size_t,
@@ -260,16 +262,20 @@ RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr
   if (new_size > SIZE_MAX - unit)
     return reloco::unexpected(error::allocation_failed);
   const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
-  if (size_of(b) >= want)
-    return size_of(b);
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (size_of(b) >= want)
+      return size_of(b);
+  }
   detail::tlsf_block *next = next_phys(b);
-  if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
-    return reloco::unexpected(error::allocation_failed);
-  remove_free(next);
-  b->size = size_of(b) + header_size + size_of(next);
-  next_phys(b)->prev_phys = b;
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
+      return reloco::unexpected(error::allocation_failed);
+    remove_free(next);
+    b->size = size_of(b) + header_size + size_of(next);
+    next_phys(b)->prev_phys = b;
+  }
   split_tail(b, want);
-  return size_of(b);
+  RELOCO_UNSAFE("@@REASON@@") { return size_of(b); }
 }
 
 RELOCO_API result<mem_block> tlsf_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
@@ -277,22 +283,28 @@ RELOCO_API result<mem_block> tlsf_allocator_context::reallocate(void *ptr, std::
   if (ptr == nullptr)
     return allocate(new_size, alignment);
   detail::tlsf_block *b = block_of(ptr);
-  if (new_size <= size_of(b)) {
-    const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
-    split_tail(b, want);
-    return mem_block{ptr, size_of(b)};
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (new_size <= size_of(b)) {
+      const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
+      split_tail(b, want);
+      return mem_block{ptr, size_of(b)};
+    }
   }
-  if (auto grown = expand_in_place(ptr, old_size, new_size))
-    return mem_block{ptr, *grown};
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (auto grown = expand_in_place(ptr, old_size, new_size))
+      return mem_block{ptr, *grown};
+  }
   auto moved = allocate(new_size, alignment);
   if (!moved)
     return moved;
-  const std::size_t keep = old_size < size_of(b) ? old_size : size_of(b);
-  RELOCO_UNSAFE("keep is the smaller of the two sizes, so memcpy stays inside both blocks") {
+  RELOCO_UNSAFE("@@REASON@@") {
+    const std::size_t keep = old_size < size_of(b) ? old_size : size_of(b);
+
     std::memcpy(moved->ptr, ptr, keep);
+
+    deallocate(ptr, old_size);
+    return moved;
   }
-  deallocate(ptr, old_size);
-  return moved;
 }
 
 RELOCO_API void tlsf_allocator_context::release() noexcept {
@@ -314,11 +326,13 @@ RELOCO_API void tlsf_allocator_context::release() noexcept {
 
 RELOCO_API std::size_t tlsf_allocator_context::pool_count() const noexcept {
   std::size_t count = 0;
-  for (const detail::tlsf_pool *pool = pools_; pool != nullptr; pool = pool->next)
-    ++count;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (const detail::tlsf_pool *pool = pools_; pool != nullptr; pool = pool->next)
+      ++count;
+  }
   return count;
 }
 
 RELOCO_API std::size_t tlsf_allocator_context::usable_size(const void *ptr) const noexcept {
-  return size_of(block_of(ptr));
+  RELOCO_UNSAFE("@@REASON@@") { return size_of(block_of(ptr)); }
 }

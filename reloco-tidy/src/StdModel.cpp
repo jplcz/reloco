@@ -165,6 +165,33 @@ std::optional<bool> Facts::stdCarrier(const CXXRecordDecl *rd) {
   return false;
 }
 
+std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
+  const StdKind kind = stdKind(rd);
+  switch (kind) {
+  case StdKind::none:
+    return std::nullopt;
+  case StdKind::view:
+    return false; // a view's destruction touches nothing
+  case StdKind::erased:
+    return carrier(getRecordType(rd)); // a type-erased callable destroys what it may hold, unknown here
+  case StdKind::owner:
+  case StdKind::shared:
+    break;
+  }
+  llvm::SmallVector<QualType, 4> args;
+  typeArgs(rd, args);
+  for (QualType a : args) {
+    a = a.getCanonicalType();
+    if (dropUses(a))
+      return true;
+    // An allocator the owner returns its memory to: using it uses what it borrows (a pmr resource).
+    if (const CXXRecordDecl *ard = a->getAsCXXRecordDecl(); ard && ard->getIdentifier() &&
+                                                              ard->getName().contains("allocator") && carrier(a))
+      return true;
+  }
+  return false;
+}
+
 std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md) {
   const StdKind kind = stdKind(md->getParent());
   if (kind == StdKind::none)

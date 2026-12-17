@@ -109,8 +109,10 @@ public:
     // narrowly re-adds mutability the same way container_ref_traits does.
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    auto &mutable_pair = const_cast<value_type &>(found->get());
-    return std::ref(mutable_pair.second);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &mutable_pair = const_cast<value_type &>(found->get());
+      return std::ref(mutable_pair.second);
+    }
   }
 
   /**
@@ -183,7 +185,7 @@ public:
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
     });
   }
 
@@ -236,7 +238,7 @@ template <typename Key, typename Mapped, typename Compare> struct container_ref_
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
     });
   }
 };
@@ -277,6 +279,8 @@ struct collection_view_traits<flat_map<Key, Mapped, Compare>> {
  * stateless, trivially copyable) comparator can prevent that.
  */
 template <typename Key, typename Mapped, typename Compare>
-struct is_trivially_relocatable<flat_map<Key, Mapped, Compare>> : is_trivially_relocatable<Compare> {};
+struct RELOCO_UNSAFE("its elements live in memory it points to, which never points back to it: it relocates when its "
+                     "inline comparator does")
+    is_trivially_relocatable<flat_map<Key, Mapped, Compare>> : is_trivially_relocatable<Compare> {};
 
 } // namespace reloco

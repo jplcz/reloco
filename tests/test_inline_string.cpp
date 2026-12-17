@@ -142,25 +142,24 @@ TEST(InlineStringTest, PopBackAndClear) {
 }
 
 TEST(InlineStringTest, SelfAliasingSafety) {
-  RELOCO_UNSAFE(
-      "Passes views of the string to its own mutators on purpose: the containers must copy before they overwrite.") {
-    auto s = test_string::try_create("123").value();
+  // Passes views of the string to its own mutators on purpose: the containers must copy before they overwrite.
 
-    // Append the string to itself (s.view() points directly into s.data())
-    auto res = s.try_append(s.view());
-    ASSERT_TRUE(res.has_value());
-    EXPECT_EQ(s.view(), "123123");
+  auto s = test_string::try_create("123").value();
 
-    // Assign a substring of itself to itself
-    auto res2 = s.try_assign(s.view().substr(1, 4)); // "2312"
-    ASSERT_TRUE(res2.has_value());
-    EXPECT_EQ(s.view(), "2312");
+  // Append the string to itself (s.view() points directly into s.data())
+  auto res = s.try_append(s.view());
+  ASSERT_TRUE(res.has_value());
+  EXPECT_EQ(s.view(), "123123");
 
-    // Insert itself into itself
-    auto res3 = s.try_insert(2, s.view()); // Insert "2312" at index 2
-    ASSERT_TRUE(res3.has_value());
-    EXPECT_EQ(s.view(), "23231212");
-  }
+  // Assign a substring of itself to itself
+  auto res2 = s.try_assign(s.view().substr(1, 4)); // "2312"
+  ASSERT_TRUE(res2.has_value());
+  EXPECT_EQ(s.view(), "2312");
+
+  // Insert itself into itself
+  auto res3 = s.try_insert(2, s.view()); // Insert "2312" at index 2
+  ASSERT_TRUE(res3.has_value());
+  EXPECT_EQ(s.view(), "23231212");
 }
 
 TEST(InlineStringTest, SearchAndCompare) {

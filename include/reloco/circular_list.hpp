@@ -24,7 +24,9 @@ struct circular_list_policy {
   static constexpr bool doubly_linked = true;
 
   template <typename Node> [[nodiscard]] static typename queue<Node>::iterator make_iterator(Node &node) noexcept {
-    return typename queue<Node>::iterator(c_linux_hook_access<Node, &Node::link>::get(&node));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return typename queue<Node>::iterator(c_linux_hook_access<Node, &Node::link>::get(&node));
+    }
   }
 };
 

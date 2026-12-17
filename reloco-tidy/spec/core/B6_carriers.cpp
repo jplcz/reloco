@@ -87,19 +87,18 @@ struct node {
 struct queue {
   node *head = nullptr;
   void push_front(node *n) {
-    n->next = head;
+    RULES_UNSAFE("callers pass a live node not in any queue") { n->next = head; }
     head = n;
   }
   node *pop_front() {
     node *n = head;
     if (n != nullptr)
-      head = n->next;
+      RULES_UNSAFE("every linked node is alive while queued") { head = n->next; }
     return n;
   }
   node *first() const { return head; }
 };
 
-#pragma region reloco_unsafe_begin
 // Frees every node its queue member links: what the queue links is the list's own memory.
 class [[gsl::Owner]] owning_list {
 public:
@@ -109,19 +108,22 @@ public:
   ~owning_list() { clear(); }
   void clear() {
     while (node *n = q_.pop_front())
-      delete n;
+      RULES_UNSAFE("the list allocated every node it links, and each is popped once") { delete n; }
   }
   void push(int v) {
-    node *n = new node;
-    n->value = v;
-    q_.push_front(n);
+    RULES_UNSAFE("the new node is owned by the list from here, and freed by clear") {
+      node *n = new node;
+      n->value = v;
+      q_.push_front(n);
+    }
   }
-  const int *first() const [[clang::lifetimebound]] { return &q_.first()->value; }
+  const int *first() const [[clang::lifetimebound]] {
+    RULES_UNSAFE("the first node is null or a node the list owns") { return &q_.first()->value; }
+  }
 
 private:
   queue q_;
 };
-#pragma endregion reloco_unsafe_end
 } // namespace b6
 
 // case: bad element_pointer_across_clear
@@ -130,7 +132,7 @@ void bad_element_pointer_across_clear() {
   l.push(1);
   const int *p = l.first();
   l.clear(); // expect: reloco-borrow
-  sink(*p);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: good element_pointer_before_clear run
@@ -138,6 +140,39 @@ void good_element_pointer_before_clear() {
   b6::owning_list l;
   l.push(1);
   const int *p = l.first();
-  sink(*p);
+  RULES_UNSAFE("p points into the list's first node, still linked") { sink(*p); }
   l.clear();
+}
+
+// case: good destructor_touching_no_borrow run
+// Its destructor touches only its flag: destroying it does not use the borrow, which ends at its last use (Rust:
+// a Result<&T, E> holds nothing its drop reads).
+namespace b6_drop {
+struct found {
+  const toy::str &at;
+  bool ok;
+  ~found() { ok = false; }
+};
+} // namespace b6_drop
+void good_destructor_touching_no_borrow() {
+  toy::str s(40);
+  const b6_drop::found f{s, true};
+  sink(f.ok ? f.at[0] : 0);
+  s = toy::str(8);
+  sink(s[0]);
+}
+
+// case: bad destructor_reading_its_borrow
+// Its destructor reads what it borrows, so the borrow lasts until it is destroyed (Rust: a Drop impl that uses a
+// borrowed field).
+namespace b6_drop_use {
+struct logger {
+  const toy::str &at;
+  ~logger() { sink(at[0]); }
+};
+} // namespace b6_drop_use
+void bad_destructor_reading_its_borrow() {
+  toy::str s(40);
+  const b6_drop_use::logger l{s};
+  s = toy::str(8); // expect: reloco-borrow
 }

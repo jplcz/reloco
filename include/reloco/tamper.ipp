@@ -9,13 +9,13 @@
  * directly. */
 
 RELOCO_API uint64_t os_integer_region_cookie::integer_region_cookie() noexcept {
-  return cookie.get_or_init(detail::generate_weak_region_cookie);
+  RELOCO_UNSAFE("@@REASON@@") { return cookie.get_or_init(detail::generate_weak_region_cookie); }
 }
 
 RELOCO_API uint64_t os_integer_region_cookie::integer_region_cookie1() noexcept {
-  return cookie1.get_or_init(detail::generate_weak_region_cookie);
+  RELOCO_UNSAFE("@@REASON@@") { return cookie1.get_or_init(detail::generate_weak_region_cookie); }
 }
 
 RELOCO_API uint64_t os_integer_region_cookie::integer_region_cookie2() noexcept {
-  return cookie2.get_or_init(detail::generate_weak_region_cookie);
+  RELOCO_UNSAFE("@@REASON@@") { return cookie2.get_or_init(detail::generate_weak_region_cookie); }
 }

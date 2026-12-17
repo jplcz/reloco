@@ -69,7 +69,7 @@ void bad_pointer_then_clear() {
   toy::vec<int> v = b1::numbers(4);
   const int *p = &v[1];
   v.clear(); // expect: reloco-borrow
-  sink(*p);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: bad iterator_loop_push run
@@ -111,14 +111,16 @@ void bad_owner_reset_under_pointer() {
   toy::box<toy::str> b = toy::box<toy::str>::make(40);
   toy::str *raw = b.get();
   b.reset(); // expect: reloco-borrow
-  sink(static_cast<long>(raw->size()));
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(static_cast<long>(raw->size()));
+  }
 }
 
 // case: good owner_reset_after_use run
 void good_owner_reset_after_use() {
   toy::box<toy::str> b = toy::box<toy::str>::make(40);
   toy::str *raw = b.get();
-  sink(static_cast<long>(raw->size()));
+  RULES_UNSAFE("raw points into b, which still owns the str") { sink(static_cast<long>(raw->size())); }
   b.reset();
 }
 
@@ -127,7 +129,7 @@ void bad_c_str_then_reassign() {
   toy::str s(40);
   const char *p = s.c_str();
   s = toy::str(80, 'y'); // expect: reloco-borrow
-  sink(*p);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: good borrow_reassigned_to_new_target run
@@ -135,11 +137,11 @@ void good_borrow_reassigned_to_new_target() {
   toy::vec<int> a = b1::numbers(1);
   toy::vec<int> b = b1::numbers(1);
   int *p = &a[0];
-  sink(*p);
+  RULES_UNSAFE("p points into a, unchanged since") { sink(*p); }
   p = &b[0]; // the old borrow of `a` is gone
   for (int i = 0; i < 64; ++i)
     a.push(i);
-  sink(*p);
+  RULES_UNSAFE("p points into b, unchanged since") { sink(*p); }
 }
 
 // case: bad borrow_on_one_branch run
@@ -151,7 +153,7 @@ void bad_borrow_on_one_branch() {
     p = &a[0];
   for (int i = 0; i < 64; ++i)
     a.push(i); // expect: reloco-borrow
-  sink(*p);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: bad write_through_alias_while_borrowed run
@@ -261,7 +263,9 @@ void bad_owner_write_through_element_reference() {
   toy::box<int> &e = v[0];
   const int *c = e.get();
   e = toy::box<int>::make(8); // expect: reloco-borrow
-  sink(*c); // the int `c` points to was freed with the old box
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*c);
+  } // the int `c` points to was freed with the old box
 }
 
 // case: bad ref_then_push_released_through_interface run
@@ -292,7 +296,7 @@ void good_accessor_passing_member_by_reference_is_not_a_write() {
   b1::holder h;
   int &first = h.items[0];
   const b1::handle k = h.get();
-  sink(first + static_cast<long>(k.to->size()));
+  RULES_UNSAFE("k.to points to h.items, which is alive") { sink(first + static_cast<long>(k.to->size())); }
 }
 
 // case: bad write_while_whole_object_borrowed
@@ -337,7 +341,7 @@ void bad_pointer_across_self_replacement() {
   r.push(1);
   const int *p = r.first();
   r.renew(); // expect: reloco-borrow
-  sink(*p);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*p); }
 }
 
 // case: bad iterator_of_parameter_across_push run

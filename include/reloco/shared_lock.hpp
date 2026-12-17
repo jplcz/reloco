@@ -117,8 +117,10 @@ public:
 
   shared_lock &operator=(shared_lock &&other) noexcept {
     if (this != &other) {
-      if (owns_)
-        mutex_->unlock_shared();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (owns_)
+          mutex_->unlock_shared();
+      }
       mutex_ = other.mutex_;
       owns_ = other.owns_;
       other.mutex_ = nullptr;
@@ -140,8 +142,10 @@ public:
    * shared access, expected exclusive access" diagnostic at every call
    * site. */
   ~shared_lock() noexcept RELOCO_RELEASE() {
-    if (owns_)
-      mutex_->unlock_shared();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (owns_)
+        mutex_->unlock_shared();
+    }
   }
 
   /** @brief Blocks until the wrapped mutex is acquired for shared access,
@@ -257,7 +261,7 @@ private:
       mutex_->lock_shared(where);
     } else {
       (void)where;
-      mutex_->lock_shared();
+      RELOCO_UNSAFE("@@REASON@@") { mutex_->lock_shared(); }
     }
   }
 
@@ -270,7 +274,7 @@ private:
       return mutex_->try_lock_shared(where);
     } else {
       (void)where;
-      return mutex_->try_lock_shared();
+      RELOCO_UNSAFE("@@REASON@@") { return mutex_->try_lock_shared(); }
     }
   }
 
@@ -283,7 +287,7 @@ private:
       mutex_->unlock_shared(where);
     } else {
       (void)where;
-      mutex_->unlock_shared();
+      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock_shared(); }
     }
   }
 

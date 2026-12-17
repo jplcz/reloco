@@ -142,7 +142,7 @@ void unsafe_store(span<std::byte> bytes, T value) noexcept {
 template <typename T, byte_order Order> [[nodiscard]] result<T> try_load(span<const std::byte> bytes) noexcept {
   if (bytes.size() < sizeof(T))
     return reloco::unexpected(error::out_of_bounds);
-  return unsafe_load<T, Order>(bytes);
+  RELOCO_UNSAFE("@@REASON@@") { return unsafe_load<T, Order>(bytes); }
 }
 
 /** @brief Checked `unsafe_store`: `error::out_of_bounds` (and nothing written) if `bytes` is shorter than `sizeof(T)`.
@@ -150,7 +150,7 @@ template <typename T, byte_order Order> [[nodiscard]] result<T> try_load(span<co
 template <byte_order Order, typename T> [[nodiscard]] result<void> try_store(span<std::byte> bytes, T value) noexcept {
   if (bytes.size() < sizeof(T))
     return reloco::unexpected(error::out_of_bounds);
-  unsafe_store<Order>(bytes, value);
+  RELOCO_UNSAFE("@@REASON@@") { unsafe_store<Order>(bytes, value); }
   return {};
 }
 

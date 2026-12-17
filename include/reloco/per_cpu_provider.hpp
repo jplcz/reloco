@@ -108,7 +108,9 @@ private:
   static inline T instance_ = {};
 };
 
-template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept { return instance_; }
+template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { return instance_; }
+}
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
 

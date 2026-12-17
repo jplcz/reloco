@@ -169,14 +169,26 @@ private:
         break;
       case Source::deref:
         for (LoanId l : s.holds[x.id])
-          if (!body_.loans[l].weak) {
-            const auto &carried = s.holds[body_.loans[l].place.root];
-            out.insert(carried.begin(), carried.end());
-          }
+          carried(l, s, out, 0);
         break;
       }
     }
     return out;
+  }
+
+  // What the place a loan borrows carries. A loan of a referent (`*r`, a reborrow) is followed through the loans
+  // `r` holds to the objects it refers to: the reference's own loans are not what its referent carries.
+  void carried(LoanId l, const State &s, LoanSet &out, int depth) const {
+    const Loan &loan = body_.loans[l];
+    if (loan.weak || depth > 8)
+      return;
+    const auto &held = s.holds[loan.place.root];
+    if (!loan.place.deref) {
+      out.insert(held.begin(), held.end());
+      return;
+    }
+    for (LoanId inner : held)
+      carried(inner, s, out, depth + 1);
   }
 
   void step(const Op &op, State &s, const llvm::BitVector *liveAfter) {
@@ -252,8 +264,6 @@ private:
             continue;
           if (!reported_.insert(op.loc.getRawEncoding()).second)
             return;
-          if (check_.unsafeAt(op.loc))
-            return;
           check_.diag(op.loc, "%0 through '%1' of '%2' while it is borrowed by '%3'")
               << what(op.access) << body_.locals[r].name() << body_.locals[t.place.root].name()
               << body_.locals[l].name();
@@ -276,8 +286,6 @@ private:
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
-        if (check_.unsafeAt(op.loc))
-          return;
         check_.diag(op.loc, "%0 of '%1' while it is borrowed by '%2'")
             << what(op.access) << body_.locals[op.place.root].name() << body_.locals[l].name();
         check_.diag(loan.origin, "borrowed here", DiagnosticIDs::Note);
@@ -296,10 +304,13 @@ private:
           continue;
         if (!reported_.insert(loan.origin.getRawEncoding()).second)
           continue;
-        if (check_.unsafeAt(loan.origin))
-          continue;
-        check_.diag(loan.origin, "'%0' does not live long enough: '%1' still uses this borrow after it is destroyed")
-            << body_.locals[op.local].name() << body_.locals[l].name();
+        if (body_.locals[l].escapes)
+          check_.diag(loan.origin, "'%0' does not live long enough: this borrow escapes the function through %1")
+              << body_.locals[op.local].name() << body_.locals[l].name();
+        else
+          check_.diag(loan.origin,
+                      "'%0' does not live long enough: '%1' still uses this borrow after it is destroyed")
+              << body_.locals[op.local].name() << body_.locals[l].name();
         if (op.loc.isValid())
           check_.diag(op.loc, "destroyed here", DiagnosticIDs::Note);
       }
@@ -308,8 +319,6 @@ private:
 
   void reportMovedUse(const Op &op) {
     if (!reported_.insert(op.loc.getRawEncoding()).second)
-      return;
-    if (check_.unsafeAt(op.loc))
       return;
     check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[op.local].name();
   }
@@ -323,22 +332,16 @@ private:
 
 } // namespace
 
-void BorrowCheck::registerPPCallbacks(const SourceManager &sm, Preprocessor *pp, Preprocessor *) {
-  sm_ = &sm;
-  pp->addPPCallbacks(UnsafeRegions::callbacks(sm, regions_));
-}
-
 void BorrowCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"), this);
 }
 
 void BorrowCheck::check(const MatchFinder::MatchResult &result) {
-  regions_->collect(*result.Context);
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
   if (!fn || !fn->hasBody() || fn->isDependentContext() || fn->isTemplateInstantiation())
     return;
   const SourceManager &sm = *result.SourceManager;
-  if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())) || inUnsafeTier(fn))
+  if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())))
     return;
   Body body;
   if (!lower(fn, *result.Context, facts_, body))

@@ -156,10 +156,7 @@ public:
       // (with whatever alignment was requested) rather than reject -- see
       // the file docs. A too-large-alignment-but-in-range request is
       // still rejected by the bucket's own pool below, not retried here.
-      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-        return upstream_.allocate(bytes, alignment);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { return upstream_.allocate(bytes, alignment); }
     }
 
     return pools_[idx].try_allocate_block(bytes, alignment);
@@ -174,10 +171,7 @@ public:
     if (idx == bucket_count) {
       // Mirrors the allocate() fallback above: this block was handed out
       // directly by upstream_, so free it there too.
-      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-        upstream_.deallocate(ptr, bytes);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { upstream_.deallocate(ptr, bytes); }
       return;
     }
 
@@ -194,10 +188,7 @@ public:
       // old_size as one of our own buckets.
       if (!upstream_.can_expand_in_place())
         return reloco::unexpected(error::allocation_failed);
-      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-        return upstream_.expand_in_place(ptr, old_size, new_size);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { return upstream_.expand_in_place(ptr, old_size, new_size); }
     }
 
 #if !RELOCO_ASAN_ENABLED
@@ -222,8 +213,7 @@ public:
       // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
       // generic copy below still works (deallocate_block releases the old block to upstream_), since
       // reallocate is optional for an allocator.
-      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
-                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (upstream_.can_reallocate())
           return upstream_.reallocate(ptr, old_size, new_size, alignment);
       }
@@ -236,10 +226,7 @@ public:
     auto new_block = try_allocate_block(new_size, alignment);
     if (!new_block)
       return new_block;
-    RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt from "
-                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-      std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size); }
     deallocate_block(ptr, old_size);
     return new_block;
   }
@@ -256,7 +243,7 @@ private:
                            std::size_t slab_bytes) noexcept
         : pools{pool_allocator_context<Lock>(bucket_sizes[Is], alignment, upstream, slab_bytes)...} {}
 
-    RELOCO_CHECKED [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept {
+    [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept {
       RELOCO_ASSERT(idx < bucket_count, "bucket_allocator: bucket index out of range");
 
       return pools[idx];
@@ -295,21 +282,21 @@ struct allocator_traits<bucket_allocator_tag<Lock, BucketSizes...>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    return ctx->try_allocate_block(bytes, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_allocate_block(bytes, alignment); }
   }
 
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    ctx->deallocate_block(ptr, bytes);
+    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate_block(ptr, bytes); }
   }
 
   [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                            std::size_t new_size) noexcept {
-    return ctx->try_expand_in_place(ptr, old_size, new_size);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_expand_in_place(ptr, old_size, new_size); }
   }
 
   [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                     std::size_t new_size, std::size_t alignment) noexcept {
-    return ctx->try_reallocate_block(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_reallocate_block(ptr, old_size, new_size, alignment); }
   }
 
   // NOTE: `advise` is intentionally omitted (no partial-range usage advice

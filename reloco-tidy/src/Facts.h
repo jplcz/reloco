@@ -39,6 +39,12 @@ public:
   // or a class with such a member (closures included). An owned pointer carries what its target carries.
   bool carrier(clang::QualType t);
 
+  // Destroying a value of the type may use the borrows it carries (Rust's drop check): a user-written destructor,
+  // or a member function it calls, reads a member that carries borrows or hands the object to code the analyzer
+  // cannot see; or a member, base or element it destroys uses its own. Destroying a reference, a pointer or a
+  // view uses nothing, and a container's destruction uses only what its elements' does (Rust's may_dangle).
+  bool dropUses(clang::QualType t);
+
   // The member is released by its class: some member function passes its value (directly, through accessors or
   // locals) to something that frees it. A borrow of what it points to is then a borrow of the object.
   bool ownedField(const clang::FieldDecl *fd);
@@ -126,6 +132,8 @@ private:
   static clang::QualType getRecordType(const clang::CXXRecordDecl *rd);
 
   bool ownedCarrier(clang::QualType t);
+  std::optional<bool> stdDropUses(const clang::CXXRecordDecl *rd);
+  bool bodyUsesBorrows(const clang::Stmt *s, int depth);
   bool exprWritesObject(const clang::Stmt *s, int depth);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
   bool flows(const clang::Expr *e, const Origin &o, int depth);
@@ -136,6 +144,7 @@ private:
   void ownedFields(const clang::CXXRecordDecl *rd);
 
   llvm::DenseMap<const clang::Type *, bool> carrier_;
+  llvm::DenseMap<const clang::Type *, bool> dropUses_;
   llvm::DenseMap<const clang::FieldDecl *, bool> owned_;
   // Members whose value reaches code the analyzer cannot see (no body, a virtual call): they may be released.
   llvm::DenseMap<const clang::FieldDecl *, bool> maybeReleased_;

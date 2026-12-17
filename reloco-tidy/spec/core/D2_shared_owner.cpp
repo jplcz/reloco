@@ -22,7 +22,6 @@ using rules::sink;
 #define D2_SHARED [[clang::annotate("reloco_shared_owner")]]
 
 namespace d2 {
-#pragma region reloco_unsafe_begin
 struct count {
   long strong = 1;
   long weak = 0;
@@ -35,6 +34,8 @@ struct derived : base {};
 
 template <typename T> class D2_SHARED [[gsl::Owner]] shared {
 public:
+  // Adopts p, as Rc::from_raw: an unsafe function.
+  RULES_UNSAFE("callers pass an object from new that nothing else owns")
   explicit shared(T *p) : ptr_(p), count_(new count) {}
   shared(const shared &other) : ptr_(other.ptr_), count_(other.count_) { ++count_->strong; }
   template <typename U> shared(const shared<U> &other) : ptr_(other.ptr_), count_(other.count_) { // NOLINT
@@ -62,7 +63,6 @@ private:
   template <typename U> friend class shared;
 };
 
-#pragma endregion reloco_unsafe_end
 } // namespace d2
 
 // case: good copy_outlives_reset_of_original run
@@ -91,7 +91,6 @@ void bad_pointer_from_last_owner_outlives_reset() {
 
 // case: bad copy_that_does_not_retain
 namespace d2 {
-#pragma region reloco_unsafe_begin
 // Declared, but a copy only copies the pointer: it would free twice.
 class D2_SHARED [[gsl::Owner]] careless { // expect: reloco-annotation
 public:
@@ -104,5 +103,4 @@ public:
 private:
   long *p_;
 };
-#pragma endregion reloco_unsafe_end
 } // namespace d2

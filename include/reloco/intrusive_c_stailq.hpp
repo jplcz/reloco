@@ -21,14 +21,14 @@ namespace detail {
 // This allows binding directly to FreeBSD's anonymous `STAILQ_ENTRY` structs.
 /** @brief Accesses an intrusive singly linked-tail-queue hook in an object. */
 template <typename T, auto Hook> struct c_stailq_hook_access {
-  [[nodiscard]] static T *&next(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *&next(T *node) noexcept {
 
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return *reinterpret_cast<T **>(&(node->*Hook));
   }
 
-  [[nodiscard]] static T *const &next(const T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *const &next(const T *node) noexcept {
 
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
@@ -48,6 +48,7 @@ public:
   using reference = std::conditional_t<IsConst, const T &, T &>;
 
   constexpr c_stailq_iterator() noexcept = default;
+  RELOCO_UNSAFE("callers pass null or a node of a list that outlives the iterator")
   explicit constexpr c_stailq_iterator(T *node) noexcept : current_(node) {}
 
   template <bool WasConst, typename = std::enable_if_t<IsConst && !WasConst>>
@@ -55,19 +56,19 @@ public:
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr c_stailq_iterator(const c_stailq_iterator<T, Hook, WasConst> &other) noexcept : current_(other.node()) {}
 
-  RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept {
+  [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_stailq_iterator: Dereference on null element");
-    return *current_;
+    RELOCO_UNSAFE("@@REASON@@") { return *current_; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] pointer operator->() const noexcept {
+  [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_stailq_iterator: Dereference on null element");
     return current_;
   }
 
   c_stailq_iterator &operator++() & noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_stailq_iterator: incrementing an end() iterator");
-    current_ = detail::c_stailq_hook_access<T, Hook>::next(current_);
+    RELOCO_UNSAFE("@@REASON@@") { current_ = detail::c_stailq_hook_access<T, Hook>::next(current_); }
     return *this;
   }
 
@@ -137,10 +138,18 @@ public:
 
   [[nodiscard]] bool empty() const & noexcept { return first_ == nullptr; }
 
-  [[nodiscard]] iterator begin() & noexcept { return iterator(first_); }
-  [[nodiscard]] iterator end() & noexcept { return iterator(nullptr); }
-  [[nodiscard]] const_iterator begin() const & noexcept { return const_iterator(first_); }
-  [[nodiscard]] const_iterator end() const & noexcept { return const_iterator(nullptr); }
+  [[nodiscard]] iterator begin() & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(first_); }
+  }
+  [[nodiscard]] iterator end() & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(nullptr); }
+  }
+  [[nodiscard]] const_iterator begin() const & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(first_); }
+  }
+  [[nodiscard]] const_iterator end() const & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(nullptr); }
+  }
   [[nodiscard]] const_iterator cbegin() const & noexcept { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept { return end(); }
 
@@ -160,13 +169,14 @@ public:
 
     // `last_ptr_` addresses the last node's `next` slot, which is the first member of its hook.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return owner_from_member<Hook>(reinterpret_cast<hook_type *>(last_ptr_));
+    RELOCO_UNSAFE("@@REASON@@") { return owner_from_member<Hook>(reinterpret_cast<hook_type *>(last_ptr_)); }
   }
 
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
   [[nodiscard]] T *back() const && = delete;
 
   /** @brief STAILQ_INSERT_HEAD: O(1) insertion at the front. */
+  RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *&next = detail::c_stailq_hook_access<T, Hook>::next(&node);
     next = first_;
@@ -177,6 +187,7 @@ public:
   }
 
   /** @brief STAILQ_INSERT_TAIL: O(1) insertion at the back. */
+  RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_back(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_stailq_hook_access<T, Hook>::next(&node) = nullptr;
     *last_ptr_ = &node;
@@ -188,8 +199,10 @@ public:
   T *pop_front() & noexcept {
     T *node = first_;
     if (node != nullptr) {
-      first_ = detail::c_stailq_hook_access<T, Hook>::next(node);
-      detail::c_stailq_hook_access<T, Hook>::next(node) = nullptr;
+      RELOCO_UNSAFE("@@REASON@@") {
+        first_ = detail::c_stailq_hook_access<T, Hook>::next(node);
+        detail::c_stailq_hook_access<T, Hook>::next(node) = nullptr;
+      }
       if (first_ == nullptr) {
         last_ptr_ = &first_;
       }
@@ -198,6 +211,7 @@ public:
   }
 
   /** @brief STAILQ_INSERT_AFTER: O(1) insertion after a known node. */
+  RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     T *&node_next = detail::c_stailq_hook_access<T, Hook>::next(&node);
     T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
@@ -213,7 +227,7 @@ public:
 
   /** @brief STAILQ_REMOVE_AFTER: O(1) removal of the node following @p pos. Returns it, or `nullptr` if none. */
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
-  T *remove_after(T &pos) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this list") T *remove_after(T &pos) & noexcept {
     T *&pos_next = detail::c_stailq_hook_access<T, Hook>::next(&pos);
     T *node = pos_next;
     if (node != nullptr) {
@@ -227,7 +241,7 @@ public:
   }
 
   /** @brief STAILQ_REMOVE: O(n) removal of an arbitrary node. */
-  void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept {
     if (first_ == &node) {
       pop_front();
       return;
@@ -259,43 +273,49 @@ public:
    * like `std::forward_list::splice_after`. @p last must be reachable from `next(before_first)`, and @p pos must be
    * linked in this list outside the range.
    */
+  RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_after(T &pos, c_stailq &other, T &before_first, T &last) & noexcept {
     T *first = other.detach_range(&detail::c_stailq_hook_access<T, Hook>::next(&before_first), last);
     attach(&detail::c_stailq_hook_access<T, Hook>::next(&pos), *first, last);
   }
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to just after @p pos. */
+  RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_after(T &pos, c_stailq &other, T &last) & noexcept {
     T *first = other.detach_front(last);
     attach(&detail::c_stailq_hook_access<T, Hook>::next(&pos), *first, last);
   }
 
   /** @brief O(1) move of the nodes after @p before_first up to and including @p last (in @p other) to the front. */
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_front(c_stailq &other, T &before_first, T &last) & noexcept {
     T *first = other.detach_range(&detail::c_stailq_hook_access<T, Hook>::next(&before_first), last);
     attach(&first_, *first, last);
   }
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the front. */
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_front(c_stailq &other, T &last) & noexcept {
     T *first = other.detach_front(last);
     attach(&first_, *first, last);
   }
 
   /** @brief O(1) move of the nodes after @p before_first up to and including @p last (in @p other) to the back. */
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_back(c_stailq &other, T &before_first, T &last) & noexcept {
     T *first = other.detach_range(&detail::c_stailq_hook_access<T, Hook>::next(&before_first), last);
     attach(last_ptr_, *first, last);
   }
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the back. */
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_back(c_stailq &other, T &last) & noexcept {
     T *first = other.detach_front(last);
     attach(last_ptr_, *first, last);
   }
 
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just after @p pos. */
-  void splice_after(T &pos, c_stailq &other) & noexcept {
+  RELOCO_UNSAFE("callers pass pos linked into this list") void splice_after(T &pos, c_stailq &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_stailq: splicing a list into itself");
     if (!other.empty()) {
       splice_after(pos, other, *other.back());
@@ -306,7 +326,7 @@ public:
   void splice_front(c_stailq &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_stailq: splicing a list into itself");
     if (!other.empty()) {
-      splice_front(other, *other.back());
+      RELOCO_UNSAFE("@@REASON@@") { splice_front(other, *other.back()); }
     }
   }
 
@@ -314,7 +334,7 @@ public:
   void splice_back(c_stailq &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_stailq: splicing a list into itself");
     if (!other.empty()) {
-      splice_back(other, *other.back());
+      RELOCO_UNSAFE("@@REASON@@") { splice_back(other, *other.back()); }
     }
   }
 
@@ -322,9 +342,11 @@ public:
   void clear() & noexcept {
     T *cur = first_;
     while (cur != nullptr) {
-      T *next = detail::c_stailq_hook_access<T, Hook>::next(cur);
-      detail::c_stailq_hook_access<T, Hook>::next(cur) = nullptr;
-      cur = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        T *next = detail::c_stailq_hook_access<T, Hook>::next(cur);
+        detail::c_stailq_hook_access<T, Hook>::next(cur) = nullptr;
+        cur = next;
+      }
     }
     first_ = nullptr;
     last_ptr_ = &first_;
@@ -333,7 +355,7 @@ public:
 private:
   // detach_range from the head: first_ is this list's own field, so it is not passed in as a slot.
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
-  T *detach_front(T &last) & noexcept {
+  RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last") T *detach_front(T &last) & noexcept {
     T *first = first_;
     first_ = detail::c_stailq_hook_access<T, Hook>::next(&last);
     if (first_ == nullptr) {
@@ -344,6 +366,7 @@ private:
 
   // Unlinks the run starting at *slot and ending at @p last; returns its first node. Fixes the tail.
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.
+  RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last")
   T *detach_range(T **slot, T &last) & noexcept {
     T *first = *slot;
     *slot = detail::c_stailq_hook_access<T, Hook>::next(&last);
@@ -354,6 +377,7 @@ private:
   }
 
   // Links [first, last] into *slot, in front of whatever *slot currently points to. Fixes the tail.
+  RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void attach(T **slot, T &first, T &last) noexcept {
     detail::c_stailq_hook_access<T, Hook>::next(&last) = *slot;
     if (detail::c_stailq_hook_access<T, Hook>::next(&last) == nullptr) {

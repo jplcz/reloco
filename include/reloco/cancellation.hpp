@@ -73,7 +73,9 @@ public:
   [[nodiscard]] bool can_be_cancelled() const noexcept { return static_cast<bool>(source_); }
 
   /** @brief Whether cancellation was requested. */
-  [[nodiscard]] bool is_cancelled() const noexcept { return source_ && source_->is_cancelled(); }
+  [[nodiscard]] bool is_cancelled() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return source_ && source_->is_cancelled(); }
+  }
 
   /** @brief `error::operation_canceled` once cancellation was requested; success otherwise. */
   [[nodiscard]] result<void> check() const noexcept {
@@ -85,7 +87,7 @@ public:
   /** @brief Sleeps until cancellation. The token must be able to be cancelled, or this would never return. */
   RELOCO_MIGHT_SLEEP void wait() const noexcept {
     RELOCO_ASSERT(can_be_cancelled(), "cancellation_token::wait: a default token is never cancelled");
-    source_->cancelled_.wait();
+    RELOCO_UNSAFE("@@REASON@@") { source_->cancelled_.wait(); }
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
@@ -94,8 +96,10 @@ public:
    * cancelled sleeps for the whole timeout.
    */
   [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) const noexcept {
-    if (source_)
-      return source_->cancelled_.wait_for(timeout);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (source_)
+        return source_->cancelled_.wait_for(timeout);
+    }
     event never;
     return never.wait_for(timeout);
   }

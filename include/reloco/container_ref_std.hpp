@@ -54,7 +54,10 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
   static std::size_t size(const std::vector<T> &c) noexcept { return c.size(); }
   static bool empty(const std::vector<T> &c) noexcept { return c.empty(); }
   static void clear(std::vector<T> &c) noexcept { c.clear(); }
-  static T &at(std::vector<T> &c, std::size_t index) noexcept { return c[index]; }
+  static T &at(std::vector<T> &c, std::size_t index) noexcept {
+    RELOCO_ASSERT(index < c.size(), "container_ref: index out of bounds");
+    RELOCO_UNSAFE("index is below the vector's size, asserted above") { return c[index]; }
+  }
 
   static result<void> try_push_back(std::vector<T> &c, T value) noexcept {
 #if RELOCO_HAS_EXCEPTIONS
@@ -75,7 +78,9 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
 #if RELOCO_HAS_EXCEPTIONS
     // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
     try {
-      c.insert(c.begin(), std::move(value));
+      RELOCO_UNSAFE("c.begin() is a valid position for insert, also in an empty vector") {
+        c.insert(c.begin(), std::move(value));
+      }
       return {};
     } catch (...) {
       return reloco::unexpected(error::allocation_failed);
@@ -92,7 +97,9 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
 #if RELOCO_HAS_EXCEPTIONS
     // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
     try {
-      c.insert(c.begin() + static_cast<typename std::vector<T>::difference_type>(index), std::move(value));
+      RELOCO_UNSAFE("index is at most the size, checked above: begin() + index is a valid position for insert") {
+        c.insert(c.begin() + static_cast<typename std::vector<T>::difference_type>(index), std::move(value));
+      }
       return {};
     } catch (...) {
       return reloco::unexpected(error::allocation_failed);
@@ -106,7 +113,9 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
   static result<void> try_erase_at(std::vector<T> &c, std::size_t index) noexcept {
     if (index >= c.size())
       return reloco::unexpected(error::out_of_bounds);
-    c.erase(c.begin() + static_cast<typename std::vector<T>::difference_type>(index));
+    RELOCO_UNSAFE("index is below the size, checked above: begin() + index is an element") {
+      c.erase(c.begin() + static_cast<typename std::vector<T>::difference_type>(index));
+    }
     return {};
   }
 };
@@ -130,7 +139,7 @@ template <typename Key, typename Value> struct container_ref_traits<std::map<Key
 
   static Value *find(std::map<Key, Value> &c, const Key &key) noexcept {
     auto it = c.find(key);
-    return it == c.end() ? nullptr : &it->second;
+    RELOCO_UNSAFE("it is dereferenced only when it is not end()") { return it == c.end() ? nullptr : &it->second; }
   }
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.

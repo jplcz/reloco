@@ -17,6 +17,10 @@ option(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS
     "Enable comprehensive GCC and Clang warnings" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
 option(JPLCZ_RELOCO_ENABLE_WERROR
     "Enable build with -Werror" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
+option(JPLCZ_RELOCO_TRAP_UB
+    "Make the arithmetic C++ leaves undefined trap, as Rust panics on it: signed overflow, out-of-range shifts, \
+division by zero and out-of-range float-to-int conversions (UBSan in trap mode, no runtime library; GCC and \
+Clang). Passed on to every target linking jplcz_reloco" ON)
 option(JPLCZ_RELOCO_BUILD_TESTS
     "Build test suite" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
 option(JPLCZ_RELOCO_BUILD_HEADER_CHECKS
@@ -144,6 +148,16 @@ target_compile_features(jplcz_reloco INTERFACE cxx_std_17)
 target_compile_options(jplcz_reloco INTERFACE
     $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>
 )
+if(JPLCZ_RELOCO_TRAP_UB)
+    set(_reloco_trap_ub "signed-integer-overflow,shift,integer-divide-by-zero,float-cast-overflow")
+    target_compile_options(jplcz_reloco INTERFACE
+        $<$<CXX_COMPILER_ID:Clang,AppleClang>:-fsanitize=${_reloco_trap_ub}>
+        $<$<CXX_COMPILER_ID:Clang,AppleClang>:-fsanitize-trap=${_reloco_trap_ub}>
+        $<$<CXX_COMPILER_ID:GNU>:-fsanitize=${_reloco_trap_ub}>
+        $<$<CXX_COMPILER_ID:GNU>:-fsanitize-undefined-trap-on-error>
+    )
+    unset(_reloco_trap_ub)
+endif()
 set_target_properties(jplcz_reloco PROPERTIES EXPORT_NAME reloco)
 
 target_include_directories(jplcz_reloco INTERFACE

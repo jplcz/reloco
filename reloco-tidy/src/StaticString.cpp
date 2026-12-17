@@ -155,10 +155,6 @@ bool isStaticValue(const Expr *e, int depth) {
   return false;
 }
 
-void StaticStringCheck::registerPPCallbacks(const SourceManager &sm, Preprocessor *pp, Preprocessor *) {
-  pp->addPPCallbacks(UnsafeRegions::callbacks(sm, regions_));
-}
-
 void StaticStringCheck::registerMatchers(MatchFinder *finder) {
   // Every place a value enters a declaration of a static-string type.
   finder->addMatcher(varDecl(hasInitializer(expr().bind("value"))).bind("var"), this);

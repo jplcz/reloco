@@ -159,31 +159,37 @@ public:
     bool went_left = false;
     while (cur != nullptr) {
       parent = cur;
-      if (less(key, keyOf(*cur))) {
-        cur = hook_of(*cur).left;
-        went_left = true;
-      } else if (less(keyOf(*cur), key)) {
-        cur = hook_of(*cur).right;
-        went_left = false;
-      } else {
-        return reloco::unexpected(error::already_exists);
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (less(key, keyOf(*cur))) {
+          cur = hook_of(*cur).left;
+          went_left = true;
+        } else if (less(keyOf(*cur), key)) {
+          cur = hook_of(*cur).right;
+          went_left = false;
+        } else {
+          return reloco::unexpected(error::already_exists);
+        }
       }
     }
 
     auto &hook = hook_of(node);
-    hook.parent = parent;
-    hook.left = nullptr;
-    hook.right = nullptr;
+    RELOCO_UNSAFE("@@REASON@@") {
+      hook.parent = parent;
+      hook.left = nullptr;
+      hook.right = nullptr;
+    }
     hook.red = true;
     hook.linked = true;
-    if (parent == nullptr)
-      this->root_ = &node;
-    else if (went_left)
-      hook_of(*parent).left = &node;
-    else
-      hook_of(*parent).right = &node;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (parent == nullptr)
+        this->root_ = &node;
+      else if (went_left)
+        hook_of(*parent).left = &node;
+      else
+        hook_of(*parent).right = &node;
 
-    insert_fixup(&node);
+      insert_fixup(&node);
+    }
     ++this->size_;
     return {};
   }
@@ -197,7 +203,7 @@ private:
 
   // Called by `detail::intrusive_bst_base` (a friend) -- see this class's
   // `friend base_type;` declaration above.
-  void unlink(T &node) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree") void unlink(T &node) noexcept {
     T *z = &node;
     T *y = z;
     bool y_original_red = hook_of(*y).red;
@@ -252,11 +258,12 @@ private:
 
   // ---- CLRS red-black fixup, null-aware (no sentinel node) ----
 
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static bool is_red(const T *node) noexcept {
     return node != nullptr && hook_of(*const_cast<T *>(node)).red;
   }
 
-  void insert_fixup(T *z) noexcept {
+  RELOCO_UNSAFE("callers pass a node just linked as a leaf of this tree") void insert_fixup(T *z) noexcept {
     while (hook_of(*z).parent != nullptr && is_red(hook_of(*z).parent)) {
       T *parent = hook_of(*z).parent;
       T *grandparent = hook_of(*parent).parent; // non-null: a red node is never the root
@@ -301,6 +308,7 @@ private:
 
   // Replaces the subtree rooted at @p target with @p replacement (CLRS
   // "transplant"); @p replacement may be `nullptr`.
+  RELOCO_UNSAFE("callers pass a node of this tree, and null or a subtree to put in its place")
   void transplant(T *target, T *replacement) noexcept {
     T *parent = hook_of(*target).parent;
     if (parent == nullptr)
@@ -313,6 +321,7 @@ private:
       hook_of(*replacement).parent = parent;
   }
 
+  RELOCO_UNSAFE("callers pass the node that took the removed node's place (or null) and its parent in this tree")
   void delete_fixup(T *x, T *x_parent) noexcept {
     while (x != this->root_ && !is_red(x)) {
       RELOCO_ASSERT(x_parent != nullptr, "reloco::intrusive_rbtree: delete_fixup lost track of parent");

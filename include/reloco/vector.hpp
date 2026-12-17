@@ -110,19 +110,25 @@ public:
   /**
    * @brief Destructor. Automatically destroys elements and deallocates heap storage.
    */
-  ~vector() noexcept { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~vector() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // -------------------------------------------------------------------------
   // Move Semantics
   // -------------------------------------------------------------------------
 
   vector(vector &&other) noexcept : base_t(other.get_allocator()) {
-    this->move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    RELOCO_UNSAFE("@@REASON@@") {
+      this->move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    }
   }
 
   vector &operator=(vector &&other) noexcept {
     if (this != &other) {
-      this->move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("@@REASON@@") {
+        this->move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
@@ -184,7 +190,9 @@ public:
    * away (see `try_resize_for_overwrite` for the contract). `T` must be trivially default-constructible and
    * trivially destructible.
    */
-  [[nodiscard]] static result<vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers write every new element before reading it: the new elements are "
+      "uninitialized") static result<vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
     auto vec = try_allocate(alloc, count);
     if (!vec) {
       return vec;
@@ -196,7 +204,9 @@ public:
   }
 
   /** @brief `try_allocate_for_overwrite` using the default allocator. */
-  [[nodiscard]] static result<vector> try_create_for_overwrite(size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers write every new element before reading it: the new elements are "
+      "uninitialized") static result<vector> try_create_for_overwrite(size_type count) noexcept {
     return try_allocate_for_overwrite(default_allocator(), count);
   }
 
@@ -278,11 +288,14 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    if (detail::get_operations_for<T>()->clone_range) {
-      if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
-                                                                        clone.data_, this->size_, alloc);
-          !clone_res) {
-        return reloco::unexpected(clone_res.error());
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (detail::get_operations_for<T>()->clone_range) {
+
+        if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
+                                                                          clone.data_, this->size_, alloc);
+            !clone_res) {
+          return reloco::unexpected(clone_res.error());
+        }
       }
     }
     RELOCO_END_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
@@ -315,7 +328,10 @@ public:
  * handle is just an `allocator_ref` plus a pointer and two sizes, with no
  * self-reference into its own storage.
  */
-template <typename T> struct is_trivially_relocatable<vector<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<vector<T>> : std::true_type {};
 
 /**
  * @brief Adapts `vector<T, N>` for the collection views.

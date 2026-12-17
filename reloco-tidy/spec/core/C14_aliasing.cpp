@@ -1,0 +1,136 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule C14: operations that alias memory the type system cannot see are unsafe code.
+//
+//  * Casts that alias: reinterpret_cast (except a pointer to an integer), const_cast, static_cast from `void *` to
+//    an object pointer, a cast down a class hierarchy (static_cast or C-style), and C-style or functional casts that
+//    do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
+//  * Reading a union member: nothing records which member is alive. Assigning one, and taking its address, are safe.
+//  * Any use of a mutable global or static variable: every thread and every caller share it. Constants, atomics, the
+//    standard synchronization types and thread_local variables stay safe.
+//
+// Rust:      transmute and pointer-to-reference casts are unsafe; reading a union field is unsafe; using a
+//            `static mut` is unsafe.
+// Prevents:  type confusion, writing through a const view, reading the wrong union member, data races on globals.
+// Derived:   from the casts' kinds and the declarations' types; nothing is declared.
+
+// checks: reloco-unsafe
+
+#include "rules.hpp"
+
+#include <atomic>
+#include <bit>
+#include <cstdint>
+#include <mutex>
+
+using rules::sink;
+
+namespace c14 {
+struct base {
+  virtual ~base() = default;
+  int b = 1;
+};
+struct derived : base {
+  int d = 2;
+};
+union word {
+  int i;
+  float f;
+};
+int counter = 0;
+const int limit = 10;
+constexpr int width = 4;
+std::atomic<int> hits{0};
+std::mutex lock;
+thread_local int per_thread = 0;
+} // namespace c14
+
+// case: bad reinterpret_cast_between_types
+void bad_reinterpret_cast_between_types(float &f) {
+  int &i = reinterpret_cast<int &>(f); // expect: reloco-unsafe
+  sink(i != 0);
+}
+
+// case: bad const_cast_away_const
+void bad_const_cast_away_const(const int &x) {
+  int &y = const_cast<int &>(x); // expect: reloco-unsafe
+  sink(y);
+}
+
+// case: bad static_cast_down_the_hierarchy
+void bad_static_cast_down_the_hierarchy(c14::base &b) {
+  auto &d = static_cast<c14::derived &>(b); // expect: reloco-unsafe
+  sink(d.d);
+}
+
+// case: bad static_cast_from_void_pointer
+void bad_static_cast_from_void_pointer(void *p) {
+  const int *q = static_cast<int *>(p); // expect: reloco-unsafe
+  sink(q != nullptr);
+}
+
+// case: bad c_style_cast_that_aliases
+void bad_c_style_cast_that_aliases(const float &f, c14::base &b) {
+  const auto *i = (const int *)&f;            // expect: reloco-unsafe
+  auto *d = (c14::derived *)&b;               // expect: reloco-unsafe
+  using iptr = int *;
+  const int *j = iptr(const_cast<float *>(&f)); // expect: reloco-unsafe
+  sink(i != nullptr && d != nullptr && j != nullptr);
+}
+
+// case: good checked_and_copying_casts
+void good_checked_and_copying_casts(c14::base &b, const float f, const int *p) {
+  const auto *d = dynamic_cast<c14::derived *>(&b);
+  const auto bits = std::bit_cast<std::uint32_t>(f);
+  const auto address = reinterpret_cast<std::uintptr_t>(p);
+  const c14::base &up = static_cast<c14::base &>(b);
+  const double wide = static_cast<double>(f);
+  sink(d != nullptr && bits != 0 && address != 0 && up.b != 0 && wide > 0);
+}
+
+// case: bad union_member_read
+int bad_union_member_read(const c14::word &w) {
+  return w.i; // expect: reloco-unsafe
+}
+
+// case: good union_member_write_and_address
+void good_union_member_write_and_address(c14::word &w) {
+  w.f = 1.0F;
+  const float *p = &w.f;
+  sink(p != nullptr);
+}
+
+// case: good union_member_read_in_unsafe_block
+int good_union_member_read_in_unsafe_block(c14::word &w) {
+  w.i = 3;
+  RULES_UNSAFE("i was the member written last") { return w.i; }
+}
+
+// case: bad mutable_global
+void bad_mutable_global() {
+  c14::counter += 1; // expect: reloco-unsafe
+}
+
+// case: bad mutable_static_local
+namespace c14 {
+inline int next_id() {
+  static int last = 0;
+  return ++last; // expect: reloco-unsafe
+}
+} // namespace c14
+void bad_mutable_static_local() { sink(c14::next_id()); }
+
+// case: good constants_atomics_and_thread_locals
+void good_constants_atomics_and_thread_locals() {
+  c14::hits.fetch_add(1);
+  const std::lock_guard<std::mutex> g(c14::lock);
+  c14::per_thread += 1;
+  sink(c14::limit + c14::width + c14::per_thread);
+}
+
+// case: good mutable_global_in_unsafe_block
+void good_mutable_global_in_unsafe_block() {
+  RULES_UNSAFE("only the main thread calls this, before any other starts") { c14::counter = 0; }
+}

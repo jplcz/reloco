@@ -132,7 +132,7 @@ template <typename T, typename Compare> struct container_ref_traits<tree_set<T, 
     }
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return const_cast<element_type *>(&found_res->get());
+    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
   }
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
@@ -140,7 +140,9 @@ template <typename T, typename Compare> struct container_ref_traits<tree_set<T, 
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    c.for_each([visitor_ctx, visit](const T &val) noexcept { visit(visitor_ctx, val, const_cast<T &>(val)); });
+    c.for_each([visitor_ctx, visit](const T &val) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+    });
   }
 };
 
@@ -152,6 +154,8 @@ template <typename T, typename Compare> struct container_ref_traits<tree_set<T, 
  * nodes that a byte-copy of the `tree_set` itself never touches.
  */
 template <typename T, typename Compare>
-struct is_trivially_relocatable<tree_set<T, Compare>> : is_trivially_relocatable<Compare> {};
+struct RELOCO_UNSAFE("its elements live in memory it points to, which never points back to it: it relocates when its "
+                     "inline comparator does")
+    is_trivially_relocatable<tree_set<T, Compare>> : is_trivially_relocatable<Compare> {};
 
 } // namespace reloco

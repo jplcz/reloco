@@ -247,12 +247,12 @@ public:
     RELOCO_UNSAFE("data_ holds Capacity + 1 characters, so index 0 exists") { data_[0] = CharT(); }
   }
 
-  RELOCO_CHECKED [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
@@ -447,7 +447,7 @@ private:
   }
 
   // NOLINTNEXTLINE(reloco-no-c-array): inline_string is the primitive fixed-capacity buffer itself.
-  CharT data_[Capacity + 1]{};
+  RELOCO_UNSAFE("indexed only below size() + 1, which never exceeds Capacity + 1") CharT data_[Capacity + 1] {};
   size_type size_{0};
 };
 
@@ -455,7 +455,8 @@ template <std::size_t Capacity> using inline_string = basic_inline_string<Capaci
 template <std::size_t Capacity> using inline_wstring = basic_inline_string<Capacity, wchar_t>;
 
 template <std::size_t Capacity, typename CharT, typename TraitsT>
-struct is_trivially_relocatable<basic_inline_string<Capacity, CharT, TraitsT>> : std::true_type {};
+struct RELOCO_UNSAFE("its characters are stored inline and nothing points into it: copying its bytes moves it")
+    is_trivially_relocatable<basic_inline_string<Capacity, CharT, TraitsT>> : std::true_type {};
 
 } // namespace reloco
 

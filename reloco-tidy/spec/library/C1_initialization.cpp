@@ -20,10 +20,10 @@ inline bool flip(int n) noexcept { return (n & 1) != 0; }
 
 // case: bad local_read_on_some_path run msan
 void bad_local_read_on_some_path() {
-  int x; // expect: reloco-uninit-local
+  int x;
   if (c1::flip(rules::zero_int() + 2))
     x = 1;
-  if (x > 0) // read on the path that skipped the assignment
+  if (x > 0) // expect: reloco-uninit
     sink(1);
 }
 
@@ -41,13 +41,13 @@ void good_local_assigned_on_every_path() {
 // case: bad member_without_initialiser run msan
 namespace c1_member {
 struct counter {
-  int hits; // expect: reloco-member-init
+  int hits;
   int misses = 0;
 };
 } // namespace c1_member
 void bad_member_without_initialiser() {
   c1_member::counter c;
-  if (c.hits > 0)
+  if (c.hits > 0) // expect: reloco-uninit
     sink(1);
 }
 
@@ -65,6 +65,7 @@ void good_member_with_initialiser() {
 }
 
 // case: bad out_param_not_written_on_failure run msan
+// Handing out an uninitialized local needs unsafe code (MaybeUninit): parse may leave it unwritten.
 namespace c1_out {
 inline bool parse(int text, int &out) noexcept {
   if (text < 0)
@@ -74,8 +75,21 @@ inline bool parse(int text, int &out) noexcept {
 }
 } // namespace c1_out
 void bad_out_param_not_written_on_failure() {
-  int v; // expect: reloco-uninit-local
-  (void)c1_out::parse(-1, v);
-  if (v > 0) // the result was ignored, so `v` was never written
+  int v;
+  (void)c1_out::parse(-1, v); // expect: reloco-uninit
+  if (v > 0)                  // the result was ignored, so `v` was never written
+    sink(1);
+}
+
+// case: bad constructor_without_initialiser run msan
+namespace c1_ctor {
+struct counter {
+  int hits;
+  counter() {} // expect: reloco-uninit
+};
+} // namespace c1_ctor
+void bad_constructor_without_initialiser() {
+  const c1_ctor::counter c;
+  if (c.hits > 0)
     sink(1);
 }

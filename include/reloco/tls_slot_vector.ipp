@@ -16,7 +16,7 @@
 namespace detail {
 
 RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noexcept {
-  lock_.lock();
+  RELOCO_UNSAFE("@@REASON@@") { lock_.lock(); }
   const std::size_t index = count_.load(std::memory_order_relaxed);
   RELOCO_ASSERT(index < RELOCO_TLS_MAX_SLOTS,
                 "reloco::tls_slot_table::register_slot: RELOCO_TLS_MAX_SLOTS exceeded -- define a bigger "
@@ -26,7 +26,7 @@ RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noe
   // slot's, transitively) to any thread that subsequently observes the
   // new slot_count() via an acquire load below.
   count_.store(index + 1, std::memory_order_release);
-  lock_.unlock();
+  RELOCO_UNSAFE("@@REASON@@") { lock_.unlock(); }
   return index;
 }
 

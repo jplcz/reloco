@@ -95,15 +95,15 @@ public:
     f.alloc_ = alloc;
 
     if constexpr (std::is_convertible_v<F, R (*)(Args...)>) {
-      f.storage_.func_ptr = reinterpret_cast<void *>(static_cast<R (*)(Args...)>(func));
+      RELOCO_UNSAFE("a function pointer round-trips through void *: the invoker casts it back to R (*)(Args...)") {
+        f.storage_.func_ptr = reinterpret_cast<void *>(static_cast<R (*)(Args...)>(func));
+      }
       f.vtable_ = &c_pointer_vtable_factory<decayed_f>::instance;
     } else if constexpr (sizeof(decayed_f) <= soo_capacity && alignof(decayed_f) <= alignof(std::max_align_t)) {
-      RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
-        new (&f.storage_.buffer) decayed_f(std::forward<F>(func));
-      }
+      RELOCO_UNSAFE("@@REASON@@") { new (&f.storage_.buffer) decayed_f(std::forward<F>(func)); }
       f.vtable_ = &object_vtable_factory<decayed_f>::soo_instance;
     } else {
-      RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         auto block = alloc.allocate(sizeof(decayed_f), alignof(decayed_f));
         if (!block)
           return reloco::unexpected(block.error());
@@ -131,8 +131,10 @@ public:
   function &operator=(const function &) = delete;
 
   function(function &&other) noexcept : vtable_(other.vtable_), alloc_(other.alloc_) {
-    if (vtable_)
-      vtable_->move_and_destroy(&other.storage_, &storage_);
+    RELOCO_UNSAFE("vtable_ is the table of the callable other.storage_ holds, moved into this empty storage once") {
+      if (vtable_)
+        vtable_->move_and_destroy(&other.storage_, &storage_);
+    }
     other.vtable_ = nullptr;
   }
 
@@ -141,8 +143,10 @@ public:
       reset();
       vtable_ = other.vtable_;
       alloc_ = other.alloc_;
-      if (vtable_)
-        vtable_->move_and_destroy(&other.storage_, &storage_);
+      RELOCO_UNSAFE("vtable_ is the table of the callable other.storage_ holds, moved into this empty storage once") {
+        if (vtable_)
+          vtable_->move_and_destroy(&other.storage_, &storage_);
+      }
       other.vtable_ = nullptr;
     }
     return *this;
@@ -158,7 +162,9 @@ public:
    * own contract, `storage_` is `mutable`. */
   R operator()(Args... args) const {
     RELOCO_ASSERT(vtable_ != nullptr, "function: call to an empty function");
-    return vtable_->invoke(&storage_, std::forward<Args>(args)...);
+    RELOCO_UNSAFE("vtable_ is not null, asserted above: the table of the callable in storage_") {
+      return vtable_->invoke(&storage_, std::forward<Args>(args)...);
+    }
   }
 
   /**
@@ -186,11 +192,15 @@ public:
     if constexpr (detail::is_result_v<R>) {
       if (!vtable_)
         RELOCO_UNLIKELY { return R(reloco::unexpected(error::container_empty)); }
-      return vtable_->invoke(&storage_, std::forward<CallArgs>(args)...);
+      RELOCO_UNSAFE("vtable_ is not null, checked above: the table of the callable in storage_") {
+        return vtable_->invoke(&storage_, std::forward<CallArgs>(args)...);
+      }
     } else {
       if (!vtable_)
         RELOCO_UNLIKELY { return result<R>(reloco::unexpected(error::container_empty)); }
-      return result<R>(vtable_->invoke(&storage_, std::forward<CallArgs>(args)...));
+      RELOCO_UNSAFE("vtable_ is not null, checked above: the table of the callable in storage_") {
+        return result<R>(vtable_->invoke(&storage_, std::forward<CallArgs>(args)...));
+      }
     }
   }
 
@@ -200,7 +210,9 @@ public:
    * and resets this wrapper to the empty state. */
   void reset() noexcept {
     if (vtable_) {
-      vtable_->destroy(&storage_, alloc_);
+      RELOCO_UNSAFE("vtable_ is not null, checked above: the table of the callable in storage_, destroyed once") {
+        vtable_->destroy(&storage_, alloc_);
+      }
       vtable_ = nullptr;
     }
   }
@@ -215,26 +227,35 @@ public:
     if (!vtable_)
       return function();
 
-    auto cloned_storage = vtable_->try_clone(&storage_, alloc_);
-    if (!cloned_storage)
-      return reloco::unexpected(cloned_storage.error());
+    RELOCO_UNSAFE(
+        "vtable_ is not null, checked above: the table of the callable in storage_; cloned's storage is empty") {
+      auto cloned_storage = vtable_->try_clone(&storage_, alloc_);
+      if (!cloned_storage)
+        return reloco::unexpected(cloned_storage.error());
 
-    function cloned;
-    cloned.alloc_ = alloc_;
-    cloned.vtable_ = vtable_;
-    if (cloned_storage.value() == nullptr) {
-      // Sentinel: no allocation was needed (function pointer or SOO copy);
-      // vtable_->copy_soo performs the actual bitwise/placement-new copy.
-      RELOCO_ASSERT(vtable_->copy_soo != nullptr, "function: internal logic error");
-      vtable_->copy_soo(&storage_, &cloned.storage_);
-    } else {
-      cloned.storage_.heap_ptr = cloned_storage.value();
+      function cloned;
+      cloned.alloc_ = alloc_;
+      cloned.vtable_ = vtable_;
+      if (cloned_storage.value() == nullptr) {
+        // Sentinel: no allocation was needed (function pointer or SOO copy);
+        // vtable_->copy_soo performs the actual bitwise/placement-new copy.
+        RELOCO_UNSAFE("vtable_ is not null, checked above") {
+          RELOCO_ASSERT(vtable_->copy_soo != nullptr, "function: internal logic error");
+        }
+        RELOCO_UNSAFE(
+            "the table's clone reported no allocation, so it has copy_soo, asserted above; cloned's storage is empty") {
+          vtable_->copy_soo(&storage_, &cloned.storage_);
+        }
+      } else {
+        cloned.storage_.heap_ptr = cloned_storage.value();
+      }
+      return cloned;
     }
-    return cloned;
   }
 
 private:
   union storage {
+    RELOCO_UNSAFE("raw storage: holds the callable only while the function stores it inline")
     alignas(std::max_align_t) std::byte buffer[soo_capacity];
     void *heap_ptr;
     void *func_ptr;
@@ -254,31 +275,49 @@ private:
   template <typename F> struct c_pointer_vtable_factory {
     static constexpr vtable instance = {
         [](storage *s, Args... args) -> R {
-          auto fp = reinterpret_cast<R (*)(Args...)>(s->func_ptr);
-          return fp(std::forward<Args>(args)...);
+          RELOCO_UNSAFE("this table is installed only over storage holding a function pointer of exactly this type") {
+            auto fp = reinterpret_cast<R (*)(Args...)>(s->func_ptr);
+            return fp(std::forward<Args>(args)...);
+          }
         },
         [](storage *, allocator_ref) noexcept {
           // No-op: a bare function pointer owns nothing.
         },
-        [](storage *src, storage *dest) noexcept { dest->func_ptr = src->func_ptr; },
+        [](storage *src, storage *dest) noexcept {
+          RELOCO_UNSAFE("this table is installed only over storage holding a function pointer") {
+            dest->func_ptr = src->func_ptr;
+          }
+        },
         [](const storage *, allocator_ref) noexcept -> result<void *> {
           return result<void *>(nullptr); // No allocation needed.
         },
-        [](const storage *src, storage *dest) noexcept { dest->func_ptr = src->func_ptr; },
+        [](const storage *src, storage *dest) noexcept {
+          RELOCO_UNSAFE("this table is installed only over storage holding a function pointer") {
+            dest->func_ptr = src->func_ptr;
+          }
+        },
     };
   };
 
   template <typename F> struct object_vtable_factory {
     static constexpr vtable soo_instance = {
         [](storage *s, Args... args) -> R {
-          return (*reinterpret_cast<F *>(static_cast<void *>(s->buffer)))(std::forward<Args>(args)...);
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live F") {
+            return (*reinterpret_cast<F *>(static_cast<void *>(s->buffer)))(std::forward<Args>(args)...);
+          }
         },
-        [](storage *s, allocator_ref) noexcept { reinterpret_cast<F *>(static_cast<void *>(s->buffer))->~F(); },
+        [](storage *s, allocator_ref) noexcept {
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live F, destroyed once here") {
+            reinterpret_cast<F *>(static_cast<void *>(s->buffer))->~F();
+          }
+        },
         [](storage *src, storage *dest) noexcept {
-          RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+          RELOCO_UNSAFE("@@REASON@@") {
             new (dest->buffer) F(std::move(*reinterpret_cast<F *>(static_cast<void *>(src->buffer))));
           }
-          reinterpret_cast<F *>(static_cast<void *>(src->buffer))->~F();
+          RELOCO_UNSAFE("the F in src's buffer was just moved from: destroyed once here") {
+            reinterpret_cast<F *>(static_cast<void *>(src->buffer))->~F();
+          }
         },
         [](const storage *, allocator_ref) noexcept -> result<void *> {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
@@ -289,7 +328,7 @@ private:
         },
         [](const storage *src, storage *dest) noexcept {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
-            RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+            RELOCO_UNSAFE("@@REASON@@") {
               new (dest->buffer) F(*reinterpret_cast<const F *>(static_cast<const void *>(src->buffer)));
             }
           } else {
@@ -299,21 +338,29 @@ private:
     };
 
     static constexpr vtable heap_instance = {
-        [](storage *s, Args... args) -> R { return (*static_cast<F *>(s->heap_ptr))(std::forward<Args>(args)...); },
-        [](storage *s, allocator_ref alloc) noexcept {
-          static_cast<F *>(s->heap_ptr)->~F();
-          RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
-            alloc.deallocate(s->heap_ptr, sizeof(F));
+        [](storage *s, Args... args) -> R {
+          RELOCO_UNSAFE("this table is installed only over storage whose heap_ptr holds a live F") {
+            return (*static_cast<F *>(s->heap_ptr))(std::forward<Args>(args)...);
           }
         },
+        [](storage *s, allocator_ref alloc) noexcept {
+          RELOCO_UNSAFE(
+              "this table is installed only over storage whose heap_ptr holds a live F, destroyed once here") {
+            static_cast<F *>(s->heap_ptr)->~F();
+          }
+          RELOCO_UNSAFE("@@REASON@@") { alloc.deallocate(s->heap_ptr, sizeof(F)); }
+        },
         [](storage *src, storage *dest) noexcept {
-          dest->heap_ptr = src->heap_ptr;
-          src->heap_ptr = nullptr;
+          RELOCO_UNSAFE("src's heap_ptr is the live F this table describes: its ownership moves to dest") {
+            dest->heap_ptr = src->heap_ptr;
+            src->heap_ptr = nullptr;
+          }
         },
         [](const storage *s, allocator_ref alloc) noexcept -> result<void *> {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
-            const F &original = *static_cast<const F *>(s->heap_ptr);
-            RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+            RELOCO_UNSAFE("this table is installed only over storage whose heap_ptr holds a live F") {
+              const F &original = *static_cast<const F *>(s->heap_ptr);
+
               auto block = alloc.allocate(sizeof(F), alignof(F));
               if (!block)
                 return reloco::unexpected(block.error());

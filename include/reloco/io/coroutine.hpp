@@ -109,12 +109,14 @@ public:
     watch_.on_ready([this](io_events ev) noexcept { on_ready(ev); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      slot_.connect(*cancel_); // runs soon if already emitted
+      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); } // runs soon if already emitted
     }
-    if (auto armed = watch_.arm(*reactor_, source_, what_, trigger::oneshot); !armed && sync_.claim()) {
-      outcome_ = reloco::unexpected(armed.error());
-      (void)slot_.disconnect();
-      return false; // never suspended: nobody else will complete
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (auto armed = watch_.arm(*reactor_, source_, what_, trigger::oneshot); !armed && sync_.claim()) {
+        outcome_ = reloco::unexpected(armed.error());
+        (void)slot_.disconnect();
+        return false; // never suspended: nobody else will complete
+      }
     }
     return sync_.finish_setup(); // nothing of *this after this line
   }
@@ -182,9 +184,9 @@ public:
     timer_.on_expiry([this]() noexcept { on_expiry(); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      slot_.connect(*cancel_);
+      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); }
     }
-    timer_.start_at(*reactor_, deadline_);
+    RELOCO_UNSAFE("@@REASON@@") { timer_.start_at(*reactor_, deadline_); }
     return sync_.finish_setup();
   }
 
@@ -303,10 +305,10 @@ public:
       expired_.store(true, std::memory_order_release);
       (void)signal_.emit();
     });
-    timer_.start_at(*reactor_, deadline_);
+    RELOCO_UNSAFE("@@REASON@@") { timer_.start_at(*reactor_, deadline_); }
     if (outer_) {
       outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
-      outer_slot_.connect(*outer_);
+      RELOCO_UNSAFE("@@REASON@@") { outer_slot_.connect(*outer_); }
     }
     return inner_.await_ready();
   }
@@ -528,7 +530,7 @@ template <typename State, typename T> detached when_any_child(State &st, reloco:
   std::size_t expected = State::none;
   if (st.winner.compare_exchange_strong(expected, i, std::memory_order_acq_rel)) {
     st.value = std::move(r);
-    (void)st.signal->emit(); // tell the others to stop
+    RELOCO_UNSAFE("@@REASON@@") { (void)st.signal->emit(); } // tell the others to stop
   }
   st.join.arrive();
 }

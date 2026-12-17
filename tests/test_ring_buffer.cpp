@@ -157,7 +157,7 @@ struct PacketHeader {
 } // namespace
 // Ensure it's trivially copyable
 namespace reloco {
-template <> struct is_trivially_relocatable<PacketHeader> : std::true_type {};
+static_assert(is_trivially_relocatable_v<PacketHeader>); // trivially copyable: no promise needed
 } // namespace reloco
 
 namespace {
@@ -198,7 +198,7 @@ struct TestHeader {
 } // namespace
 
 namespace reloco {
-template <> struct is_trivially_relocatable<TestHeader> : std::true_type {};
+static_assert(is_trivially_relocatable_v<TestHeader>); // trivially copyable: no promise needed
 } // namespace reloco
 
 class RingBufferCodecTest : public ::testing::Test {

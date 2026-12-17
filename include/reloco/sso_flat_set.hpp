@@ -115,12 +115,14 @@ struct container_ref_traits<sso_flat_set<T, InlineCapacity, Compare>> {
     if (!found_res) {
       return nullptr;
     }
-    return const_cast<element_type *>(&found_res->get());
+    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
   }
 
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
-    c.for_each([visitor_ctx, visit](const T &val) noexcept { visit(visitor_ctx, val, const_cast<T &>(val)); });
+    c.for_each([visitor_ctx, visit](const T &val) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+    });
   }
 };
 

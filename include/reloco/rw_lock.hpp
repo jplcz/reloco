@@ -82,25 +82,27 @@ public:
      * shared access, expected exclusive access" diagnostic at every call
      * site (see `shared_lock.hpp` for the same fix and rationale). */
     ~read_guard() noexcept RELOCO_RELEASE() {
-      if (cell_ != nullptr)
-        cell_->mutex_.unlock_shared();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (cell_ != nullptr)
+          cell_->mutex_.unlock_shared();
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      return &cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_; }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -124,25 +126,27 @@ public:
     write_guard &operator=(const write_guard &) = delete;
 
     ~write_guard() noexcept RELOCO_RELEASE() {
-      if (cell_ != nullptr)
-        cell_->mutex_.unlock();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (cell_ != nullptr)
+          cell_->mutex_.unlock();
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      return &cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_; }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -150,7 +154,7 @@ public:
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
     [[nodiscard]] T &get_mut() const && = delete;

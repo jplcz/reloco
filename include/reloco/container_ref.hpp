@@ -185,13 +185,21 @@ public:
    * @brief Fixed, per-bound-container-type dispatch table.
    */
   struct vtable {
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     size_type (*size)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     bool (*empty)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     void (*clear)(void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*push_back)(void *ctx, T &&value) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*push_front)(void *ctx, T &&value) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*insert_at)(void *ctx, size_type index, T &&value) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*erase_at)(void *ctx, size_type index) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
     T &(*at)(void *ctx, size_type index) noexcept;
   };
 
@@ -225,12 +233,22 @@ public:
    * @brief Returns the number of elements in the bound container, or `0` if
    * unbound.
    */
-  [[nodiscard]] size_type size() const noexcept { return vtbl_ ? vtbl_->size(ctx_) : 0; }
+  [[nodiscard]] size_type size() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return vtbl_ ? vtbl_->size(ctx_) : 0;
+    }
+  }
 
   /**
    * @brief Checks whether the bound container (or the ref itself) is empty.
    */
-  [[nodiscard]] bool empty() const noexcept { return !vtbl_ || vtbl_->empty(ctx_); }
+  [[nodiscard]] bool empty() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return !vtbl_ || vtbl_->empty(ctx_);
+    }
+  }
 
   /**
    * @brief Always `false` for this specialization.
@@ -242,8 +260,10 @@ public:
    * ref is unbound.
    */
   void clear() noexcept {
-    if (vtbl_)
-      vtbl_->clear(ctx_);
+    RELOCO_UNSAFE("vtbl_ is checked before it is used: the table made for the container ctx_ points at") {
+      if (vtbl_)
+        vtbl_->clear(ctx_);
+    }
   }
 
   /**
@@ -256,7 +276,10 @@ public:
   [[nodiscard]] result<void> try_push_back(element_type value) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->push_back(ctx_, std::move(value));
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->push_back(ctx_, std::move(value));
+    }
   }
 
   /**
@@ -269,7 +292,10 @@ public:
   [[nodiscard]] result<void> try_push_front(element_type value) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->push_front(ctx_, std::move(value));
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->push_front(ctx_, std::move(value));
+    }
   }
 
   /**
@@ -284,7 +310,10 @@ public:
   [[nodiscard]] result<void> try_insert_at(size_type index, element_type value) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->insert_at(ctx_, index, std::move(value));
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->insert_at(ctx_, index, std::move(value));
+    }
   }
 
   /**
@@ -298,7 +327,10 @@ public:
   [[nodiscard]] result<void> try_erase_at(size_type index) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->erase_at(ctx_, index);
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->erase_at(ctx_, index);
+    }
   }
 
   /**
@@ -306,9 +338,11 @@ public:
    * @param index Zero-based index of the element to access.
    */
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept {
-    if (!vtbl_ || index >= vtbl_->size(ctx_))
-      return reloco::unexpected(error::out_of_bounds);
-    return std::ref(vtbl_->at(ctx_, index));
+    RELOCO_UNSAFE("vtbl_ is checked first, and index against its size, before the element is read") {
+      if (!vtbl_ || index >= vtbl_->size(ctx_))
+        return reloco::unexpected(error::out_of_bounds);
+      return std::ref(vtbl_->at(ctx_, index));
+    }
   }
 
   /**
@@ -316,8 +350,12 @@ public:
    * @param index Zero-based index of the element to access.
    */
   [[nodiscard]] T &at(size_type index) & noexcept {
-    RELOCO_ASSERT(vtbl_ && index < vtbl_->size(ctx_), "mutable_container_ref index out of bounds");
-    return vtbl_->at(ctx_, index);
+    RELOCO_UNSAFE("the assert checks vtbl_ first: a null table never reaches its size entry") {
+      RELOCO_ASSERT(vtbl_ && index < vtbl_->size(ctx_), "mutable_container_ref index out of bounds");
+    }
+    RELOCO_UNSAFE("asserted above: vtbl_ is set and index is below the container's size") {
+      return vtbl_->at(ctx_, index);
+    }
   }
 
   /**
@@ -341,48 +379,66 @@ public:
   template <typename Fn> void for_each(Fn &&fn) const noexcept {
     if (!vtbl_)
       return;
-    const size_type n = vtbl_->size(ctx_);
-    for (size_type i = 0; i < n; ++i)
-      fn(vtbl_->at(ctx_, i));
+    RELOCO_UNSAFE("vtbl_ is not null, checked above; every index passed to at is below the size read first") {
+      const size_type n = vtbl_->size(ctx_);
+      for (size_type i = 0; i < n; ++i)
+        fn(vtbl_->at(ctx_, i));
+    }
   }
 
 private:
-  template <typename Container> static size_type size_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static size_type size_entry(const void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
 
-  template <typename Container> static bool empty_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static bool empty_entry(const void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
 
-  template <typename Container> static void clear_entry(void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static void clear_entry(void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     traits::clear(*static_cast<Container *>(ctx));
   }
 
-  template <typename Container> static result<void> push_back_entry(void *ctx, T &&value) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> push_back_entry(void *ctx, T &&value) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_push_back(*static_cast<Container *>(ctx), std::move(value));
   }
 
-  template <typename Container> static result<void> push_front_entry(void *ctx, T &&value) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> push_front_entry(void *ctx, T &&value) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_push_front(*static_cast<Container *>(ctx), std::move(value));
   }
 
-  template <typename Container> static result<void> insert_at_entry(void *ctx, size_type index, T &&value) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> insert_at_entry(void *ctx, size_type index, T &&value) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_insert_at(*static_cast<Container *>(ctx), index, std::move(value));
   }
 
-  template <typename Container> static result<void> erase_at_entry(void *ctx, size_type index) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> erase_at_entry(void *ctx, size_type index) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_erase_at(*static_cast<Container *>(ctx), index);
   }
 
-  template <typename Container> static T &at_entry(void *ctx, size_type index) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
+  static T &at_entry(void *ctx, size_type index) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::at(*static_cast<Container *>(ctx), index);
   }
@@ -418,13 +474,20 @@ public:
    * @brief Fixed, per-bound-container-type dispatch table.
    */
   struct vtable {
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     size_type (*size)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     bool (*empty)(const void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     void (*clear)(void *ctx) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*insert_at)(void *ctx, key_type &&key, T &&value) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     result<void> (*erase)(void *ctx, const key_type &key) noexcept;
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     T *(*find)(void *ctx, const key_type &key) noexcept;
     // MSVC FIX: Expanded function pointer signature inline to avoid C2061 syntax error
+    RELOCO_UNSAFE("callers pass the context of the container this table was made for")
     void (*for_each)(void *ctx, void *visitor_ctx, void (*visit)(void *, const key_type &, T &) noexcept) noexcept;
   };
 
@@ -458,12 +521,22 @@ public:
    * @brief Returns the number of entries in the bound container, or `0` if
    * unbound.
    */
-  [[nodiscard]] size_type size() const noexcept { return vtbl_ ? vtbl_->size(ctx_) : 0; }
+  [[nodiscard]] size_type size() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return vtbl_ ? vtbl_->size(ctx_) : 0;
+    }
+  }
 
   /**
    * @brief Checks whether the bound container (or the ref itself) is empty.
    */
-  [[nodiscard]] bool empty() const noexcept { return !vtbl_ || vtbl_->empty(ctx_); }
+  [[nodiscard]] bool empty() const noexcept {
+    RELOCO_UNSAFE("vtbl_ is null or the table made for the container ctx_ points at, which the borrow check keeps "
+                  "alive while this view is used") {
+      return !vtbl_ || vtbl_->empty(ctx_);
+    }
+  }
 
   /**
    * @brief Always `true` for this specialization.
@@ -475,8 +548,10 @@ public:
    * ref is unbound.
    */
   void clear() noexcept {
-    if (vtbl_)
-      vtbl_->clear(ctx_);
+    RELOCO_UNSAFE("vtbl_ is checked before it is used: the table made for the container ctx_ points at") {
+      if (vtbl_)
+        vtbl_->clear(ctx_);
+    }
   }
 
   /**
@@ -489,7 +564,10 @@ public:
   [[nodiscard]] result<void> try_insert_at(key_type key, element_type value) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->insert_at(ctx_, std::move(key), std::move(value));
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->insert_at(ctx_, std::move(key), std::move(value));
+    }
   }
 
   /**
@@ -502,7 +580,10 @@ public:
   [[nodiscard]] result<void> try_erase(const key_type &key) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    return vtbl_->erase(ctx_, key);
+    RELOCO_UNSAFE("vtbl_ is not null, checked above: the table made for the container ctx_ points at, which outlives "
+                  "this ref's use") {
+      return vtbl_->erase(ctx_, key);
+    }
   }
 
   /**
@@ -511,10 +592,13 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(const key_type &key) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
-    T *found = vtbl_->find(ctx_, key);
-    if (!found)
-      return reloco::unexpected(error::not_found);
-    return std::ref(*found);
+    RELOCO_UNSAFE(
+        "vtbl_ is not null, checked above; find returns null or an element, and only a non-null one is read") {
+      T *found = vtbl_->find(ctx_, key);
+      if (!found)
+        return reloco::unexpected(error::not_found);
+      return std::ref(*found);
+    }
   }
 
   /**
@@ -522,9 +606,11 @@ public:
    */
   [[nodiscard]] T &at(const key_type &key) & noexcept {
     RELOCO_ASSERT(vtbl_, "mutable_container_ref is unbound");
-    T *found = vtbl_->find(ctx_, key);
-    RELOCO_ASSERT(found, "mutable_container_ref key not found");
-    return *found;
+    RELOCO_UNSAFE("vtbl_ is asserted above; found is asserted not null before it is read") {
+      T *found = vtbl_->find(ctx_, key);
+      RELOCO_ASSERT(found, "mutable_container_ref key not found");
+      return *found;
+    }
   }
 
   /**
@@ -548,43 +634,59 @@ public:
     if (!vtbl_)
       return;
     using decayed_fn = std::remove_reference_t<Fn>;
-    vtbl_->for_each(ctx_, std::addressof(fn), [](void *visitor_ctx, const key_type &key, T &value) noexcept {
-      (*static_cast<decayed_fn *>(visitor_ctx))(key, value);
-    });
+    RELOCO_UNSAFE("mvtbl_ is not null, checked above: the table made for the container ctx_ points at") {
+      vtbl_->for_each(ctx_, std::addressof(fn), [](void *visitor_ctx, const key_type &key, T &value) noexcept {
+        (*static_cast<decayed_fn *>(visitor_ctx))(key, value);
+      });
+    }
   }
 
 private:
-  template <typename Container> static size_type size_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static size_type size_entry(const void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
 
-  template <typename Container> static bool empty_entry(const void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static bool empty_entry(const void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
 
-  template <typename Container> static void clear_entry(void *ctx) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static void clear_entry(void *ctx) noexcept {
     using traits = container_ref_traits<Container>;
     traits::clear(*static_cast<Container *>(ctx));
   }
 
-  template <typename Container> static result<void> insert_at_entry(void *ctx, key_type &&key, T &&value) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> insert_at_entry(void *ctx, key_type &&key, T &&value) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_insert_at(*static_cast<Container *>(ctx), std::move(key), std::move(value));
   }
 
-  template <typename Container> static result<void> erase_entry(void *ctx, const key_type &key) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static result<void> erase_entry(void *ctx, const key_type &key) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::try_erase(*static_cast<Container *>(ctx), key);
   }
 
-  template <typename Container> static T *find_entry(void *ctx, const key_type &key) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static T *find_entry(void *ctx, const key_type &key) noexcept {
     using traits = container_ref_traits<Container>;
     return traits::find(*static_cast<Container *>(ctx), key);
   }
 
-  template <typename Container> static void for_each_entry(void *ctx, void *visitor_ctx, visit_fn visit) noexcept {
+  template <typename Container>
+  RELOCO_UNSAFE("callers pass the context of the container this view was built from")
+  static void for_each_entry(void *ctx, void *visitor_ctx, visit_fn visit) noexcept {
     using traits = container_ref_traits<Container>;
     traits::for_each(*static_cast<Container *>(ctx), visitor_ctx, visit);
   }

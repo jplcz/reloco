@@ -454,9 +454,8 @@ if (p) {                 // operator bool(): moved_from_ check only
 ```
 
 `take()` on the pointer specialization additionally nulls the source's
-pointer slot (on top of setting `moved_from_`), so even a disabled assert
-(`RELOCO_DISABLE_ASSERT`) degrades to a safe null dereference rather than
-reading stale memory — the same defense-in-depth `std::unique_ptr` gives its
+pointer slot (on top of setting `moved_from_`), so a stale copy of the
+pointer is never left behind to read — the same defense-in-depth `std::unique_ptr` gives its
 moved-from state.
 
 CTAD cannot select the pointer specialization from a bare `nullptr` literal:

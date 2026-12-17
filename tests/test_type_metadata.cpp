@@ -54,7 +54,9 @@ struct opted_in_relocatable {
 
 } // namespace
 
-template <> struct reloco::is_trivially_relocatable<opted_in_relocatable> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it has no members, and its copy constructor and destructor do nothing")
+    reloco::is_trivially_relocatable<opted_in_relocatable> : std::true_type {};
 
 TEST(TypeCapabilityTest, BitwiseOrCombinesFlags) {
   const auto combined = type_capability::trivially_destructible | type_capability::trivially_copyable;

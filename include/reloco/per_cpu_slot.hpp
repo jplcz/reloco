@@ -93,10 +93,13 @@ private:
                   "per_cpu_slot: the closure must not return a reference or pointer");
     RELOCO_ASSERT(ready_ != 0, "per_cpu_slot used before init()");
     // NOLINTNEXTLINE(reloco-banned-construct): storage_ holds a T once ready_ is set.
-    return std::forward<F>(f)(static_cast<Access &>(*std::launder(reinterpret_cast<T *>(storage_))));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return std::forward<F>(f)(static_cast<Access &>(*std::launder(reinterpret_cast<T *>(storage_))));
+    }
   }
 
   // NOLINTNEXTLINE(reloco-no-c-array): the slot must be zero-valid and constructible in raw zeroed memory.
+  RELOCO_UNSAFE("raw storage for the slot's value, alive while the slot says it is constructed")
   alignas(T) unsigned char storage_[sizeof(T)] = {};
   std::uint8_t ready_ = 0;
 };

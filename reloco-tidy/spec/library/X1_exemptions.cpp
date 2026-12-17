@@ -2,15 +2,13 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule X1: the rules are suspended only where the code says so, as Rust's `unsafe`: in an unsafe region, in the
-// unsafe tier (`namespace unsafe`, `unsafe_*` functions, RELOCO_UNSAFE_BUFFER_USAGE), under RELOCO_BORROW_EXEMPT,
-// or for one line with NOLINT and a reason. The author of such code takes over the proof. Calling into the unsafe
-// tier is itself only allowed from unsafe code.
+// Rule X1: the one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block or function. It
+// permits the unsafe operations (raw pointer dereference, pointer arithmetic, raw allocation, calls to unsafe
+// functions); it switches no other check off, so a borrow error inside it is still reported. A function is unsafe
+// only by its mark: not by its name or namespace. A single report may be silenced with NOLINT and a reason.
 //
-// Rust:      unsafe blocks and unsafe fn.
-// Derived:   nothing: these are the only annotations the analyzer trusts without checking.
-//
-// The cases below are memory errors on purpose; they must be quiet, and are not run.
+// Rust:      unsafe blocks and unsafe fn; the borrow checker runs inside both.
+// Derived:   nothing: the mark is the only annotation the analyzer trusts without checking.
 
 #include "rules.hpp"
 
@@ -20,59 +18,49 @@
 
 using rules::sink;
 
-// case: good unsafe_region
-void good_unsafe_region() {
+// case: good unsafe_block_permits_raw_dereference run
+void good_unsafe_block_permits_raw_dereference() {
+  const std::vector<int> v(1, 7);
+  const int *p = v.data();
+  RELOCO_UNSAFE("p points to the first element of v, which is unchanged") { sink(*p); }
+}
+
+// case: bad unsafe_block_is_still_borrow_checked
+void bad_unsafe_block_is_still_borrow_checked() {
   std::vector<int> v(1, 7);
-  int &r = v[0];
-  RELOCO_BEGIN_UNSAFE_CODE
-  v.push_back(8);
-  RELOCO_END_UNSAFE_CODE
+  const int &r = v[0];
+  RELOCO_UNSAFE("wrongly assumes push_back keeps r valid") {
+    v.push_back(8); // expect: reloco-borrow
+  }
   sink(r);
 }
 
-// case: good unsafe_namespace
+// case: good unsafe_function_called_from_unsafe_block run
+RELOCO_UNSAFE("callers pass a non-null pointer to a live int") inline int read_raw(const int *p) { return *p; }
+void good_unsafe_function_called_from_unsafe_block() {
+  const int x = 4;
+  RELOCO_UNSAFE("&x is a live int") { sink(read_raw(&x)); }
+}
+
+// case: bad unsafe_function_called_from_safe_code
+void bad_unsafe_function_called_from_safe_code() {
+  const int x = 4;
+  sink(read_raw(&x)); // expect: reloco-unsafe
+}
+
+// case: bad name_does_not_make_unsafe
+// Neither the `unsafe_` prefix nor a namespace `unsafe` exempts code: only the mark does.
 namespace unsafe {
-inline int read_after_push(std::vector<int> &v) {
-  int &r = v[0];
-  v.push_back(8);
-  return r;
+inline int unsafe_read(const int *p) {
+  return *p; // expect: reloco-unsafe
 }
 } // namespace unsafe
-
-// case: good unsafe_prefixed_function
-inline int unsafe_read_after_push(std::vector<int> &v) {
-  int &r = v[0];
-  v.push_back(8);
-  return r;
-}
 
 // case: good nolint_with_reason
 void good_nolint_with_reason() {
   std::vector<int> v(1, 7);
   v.reserve(16);
-  int &r = v[0];
-  v.push_back(8); // NOLINT(reloco-borrow-check): capacity reserved above, push_back cannot reallocate
+  const int &r = v[0];
+  v.push_back(8); // NOLINT(reloco-borrow): capacity reserved above, push_back cannot reallocate
   sink(r);
-}
-
-// case: bad unsafe_called_from_safe_code
-void bad_unsafe_called_from_safe_code() {
-  std::vector<int> v(1, 7);
-  sink(unsafe_read_after_push(v)); // expect: reloco-unsafe-call-scope
-}
-
-// case: good unsafe_called_from_unsafe_region
-void good_unsafe_called_from_unsafe_region() {
-  std::vector<int> v(1, 7);
-  v.reserve(16);
-  RELOCO_BEGIN_UNSAFE_CODE
-  sink(unsafe_read_after_push(v));
-  RELOCO_END_UNSAFE_CODE
-}
-
-// case: good borrow_exempt_function
-RELOCO_BORROW_EXEMPT inline int exempt_read_after_push(std::vector<int> &v) {
-  int &r = v[0];
-  v.push_back(8);
-  return r;
 }

@@ -144,8 +144,10 @@ public:
   any &operator=(const any &) = delete;
 
   any(any &&other) noexcept : vtable_(other.vtable_), alloc_(other.alloc_) {
-    if (vtable_)
-      vtable_->move_and_destroy(&other.storage_, &storage_);
+    RELOCO_UNSAFE("vtable_ is the table of the value other.storage_ holds, moved into this empty storage once") {
+      if (vtable_)
+        vtable_->move_and_destroy(&other.storage_, &storage_);
+    }
     other.vtable_ = nullptr;
   }
 
@@ -154,8 +156,10 @@ public:
       reset();
       vtable_ = other.vtable_;
       alloc_ = other.alloc_;
-      if (vtable_)
-        vtable_->move_and_destroy(&other.storage_, &storage_);
+      RELOCO_UNSAFE("vtable_ is the table of the value other.storage_ holds, moved into this empty storage once") {
+        if (vtable_)
+          vtable_->move_and_destroy(&other.storage_, &storage_);
+      }
       other.vtable_ = nullptr;
     }
     return *this;
@@ -173,7 +177,10 @@ public:
    * `std::decay_t<T>`, established without RTTI (see `type_id.hpp`).
    */
   template <typename T> [[nodiscard]] constexpr bool is() const noexcept {
-    return vtable_ != nullptr && vtable_->type_id == reloco::type_id::of<std::decay_t<T>>();
+    RELOCO_UNSAFE(
+        "vtable_ is null or the static table for the type storage_ holds; only the constructors and reset set it") {
+      return vtable_ != nullptr && vtable_->type_id == reloco::type_id::of<std::decay_t<T>>();
+    }
   }
 
   /**
@@ -182,7 +189,10 @@ public:
    * if this instance is empty.
    */
   [[nodiscard]] constexpr reloco::type_id type_id() const noexcept {
-    return vtable_ != nullptr ? vtable_->type_id : reloco::type_id();
+    RELOCO_UNSAFE(
+        "vtable_ is null or the static table for the type storage_ holds; only the constructors and reset set it") {
+      return vtable_ != nullptr ? vtable_->type_id : reloco::type_id();
+    }
   }
 
   /**
@@ -195,7 +205,9 @@ public:
    */
   template <typename T> [[nodiscard]] T *downcast_mut() & noexcept RELOCO_LIFETIMEBOUND {
     using decayed = std::decay_t<T>;
-    return is<decayed>() ? static_cast<decayed *>(vtable_->data(&storage_)) : nullptr;
+    RELOCO_UNSAFE("is<T>() is checked first: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return is<decayed>() ? static_cast<decayed *>(vtable_->data(&storage_)) : nullptr;
+    }
   }
 
   /**
@@ -205,7 +217,9 @@ public:
    */
   template <typename T> [[nodiscard]] const T *downcast_ref() const & noexcept RELOCO_LIFETIMEBOUND {
     using decayed = std::decay_t<T>;
-    return is<decayed>() ? static_cast<const decayed *>(vtable_->data(const_cast<storage *>(&storage_))) : nullptr;
+    RELOCO_UNSAFE("is<T>() is checked first: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return is<decayed>() ? static_cast<const decayed *>(vtable_->data(const_cast<storage *>(&storage_))) : nullptr;
+    }
   }
 
   template <typename T> [[nodiscard]] const T *downcast_ref() const && = delete;
@@ -224,14 +238,18 @@ public:
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<decayed>())
       RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
-    return result<decayed>(std::move(*static_cast<decayed *>(vtable_->data(&storage_))));
+    RELOCO_UNSAFE("checked above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return result<decayed>(std::move(*static_cast<decayed *>(vtable_->data(&storage_))));
+    }
   }
 
   /** @brief Destroys the held value (releasing any heap allocation) and
    * resets this instance to the empty state. */
   void reset() noexcept {
     if (vtable_) {
-      vtable_->destroy(&storage_, alloc_);
+      RELOCO_UNSAFE("vtable_ is not null, checked above: the table of the live value in storage_, destroyed once") {
+        vtable_->destroy(&storage_, alloc_);
+      }
       vtable_ = nullptr;
     }
   }
@@ -251,24 +269,31 @@ public:
 
     any cloned;
     cloned.alloc_ = alloc_;
-    auto res = vtable_->clone_into(&storage_, &cloned.storage_, alloc_);
-    if (!res)
-      return reloco::unexpected(res.error());
-    cloned.vtable_ = vtable_; // Only marked valid once construction has succeeded.
-    return cloned;
+    RELOCO_UNSAFE(
+        "vtable_ is not null, checked above: the table of the live value in storage_; cloned's storage is empty") {
+      auto res = vtable_->clone_into(&storage_, &cloned.storage_, alloc_);
+      if (!res)
+        return reloco::unexpected(res.error());
+      cloned.vtable_ = vtable_; // Only marked valid once construction has succeeded.
+      return cloned;
+    }
   }
 
   /** @brief Asserted access to the held `T`. See the class docs for the
    * checked (`try_get`) and unsafe (`unsafe_get`) alternatives. */
   template <typename T> [[nodiscard]] T &get() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(is<T>(), "any: get<T>() called with an empty instance or the wrong T");
-    return *static_cast<T *>(vtable_->data(&storage_));
+    RELOCO_UNSAFE("is<T>() is asserted above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return *static_cast<T *>(vtable_->data(&storage_));
+    }
   }
 
   /** @brief `const`-qualified overload of @ref get. */
   template <typename T> [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(is<T>(), "any: get<T>() called with an empty instance or the wrong T");
-    return *static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)));
+    RELOCO_UNSAFE("is<T>() is asserted above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return *static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)));
+    }
   }
 
   template <typename T> [[nodiscard]] const T &get() const && = delete;
@@ -276,7 +301,9 @@ public:
   /** @brief Rvalue overload of @ref get, moving the held `T` out. */
   template <typename T> [[nodiscard]] T &&get() && noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(is<T>(), "any: get<T>() called with an empty instance or the wrong T");
-    return std::move(*static_cast<T *>(vtable_->data(&storage_)));
+    RELOCO_UNSAFE("is<T>() is asserted above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return std::move(*static_cast<T *>(vtable_->data(&storage_)));
+    }
   }
 
   /**
@@ -289,7 +316,9 @@ public:
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
       RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
-    return result<std::reference_wrapper<T>>(std::ref(*static_cast<T *>(vtable_->data(&storage_))));
+    RELOCO_UNSAFE("checked above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return result<std::reference_wrapper<T>>(std::ref(*static_cast<T *>(vtable_->data(&storage_))));
+    }
   }
 
   /** @brief `const`-qualified overload of @ref try_get. */
@@ -299,8 +328,10 @@ public:
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
       RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
-    return result<std::reference_wrapper<const T>>(
-        std::cref(*static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)))));
+    RELOCO_UNSAFE("checked above: vtable_ is T's table, so its data() points at the live T in storage_") {
+      return result<std::reference_wrapper<const T>>(
+          std::cref(*static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)))));
+    }
   }
 
   /**
@@ -331,6 +362,7 @@ public:
 
 private:
   union storage {
+    RELOCO_UNSAFE("raw storage: holds an object only while the any's state says it is stored inline")
     alignas(std::max_align_t) std::byte buffer[soo_capacity];
     void *heap_ptr;
   };
@@ -356,12 +388,10 @@ private:
     a.alloc_ = alloc;
 
     if constexpr (sizeof(T) <= soo_capacity && alignof(T) <= alignof(std::max_align_t)) {
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
-        new (&a.storage_.buffer) T(std::forward<Args>(args)...);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { new (&a.storage_.buffer) T(std::forward<Args>(args)...); }
       a.vtable_ = &object_vtable_factory<T>::soo_instance;
     } else {
-      RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         auto block = alloc.allocate(sizeof(T), alignof(T));
         if (!block)
           return reloco::unexpected(block.error());
@@ -387,39 +417,54 @@ private:
 
     static constexpr vtable soo_instance = {
         reloco::type_id::of<T>(),
-        [](storage *s, allocator_ref) noexcept { reinterpret_cast<T *>(s->buffer)->~T(); },
-        [](storage *src, storage *dest) noexcept {
-          RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
-            new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer)));
+        [](storage *s, allocator_ref) noexcept {
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live T, destroyed once here") {
+            reinterpret_cast<T *>(s->buffer)->~T();
           }
-          reinterpret_cast<T *>(src->buffer)->~T();
+        },
+        [](storage *src, storage *dest) noexcept {
+          RELOCO_UNSAFE("@@REASON@@") { new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer))); }
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live T, destroyed once here") {
+            reinterpret_cast<T *>(src->buffer)->~T();
+          }
         },
         [](const storage *src, storage *dest, allocator_ref alloc) noexcept -> result<void> {
           if constexpr (cloneable) {
-            return construction_helpers::try_clone_at<T>(alloc, reinterpret_cast<T *>(dest->buffer),
-                                                         *reinterpret_cast<const T *>(src->buffer));
+            RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live T; dest is empty "
+                          "storage of the same size") {
+              return construction_helpers::try_clone_at<T>(alloc, reinterpret_cast<T *>(dest->buffer),
+                                                           *reinterpret_cast<const T *>(src->buffer));
+            }
           } else {
             return reloco::unexpected(error::unsupported_operation);
           }
         },
-        [](storage *s) noexcept -> void * { return reinterpret_cast<void *>(s->buffer); },
+        [](storage *s) noexcept -> void * {
+          RELOCO_UNSAFE(
+              "only the buffer's address is taken; the table is installed only over storage holding a T there") {
+            return reinterpret_cast<void *>(s->buffer);
+          }
+        },
     };
 
     static constexpr vtable heap_instance = {
         reloco::type_id::of<T>(),
         [](storage *s, allocator_ref alloc) noexcept {
-          static_cast<T *>(s->heap_ptr)->~T();
-          RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
-            alloc.deallocate(s->heap_ptr, sizeof(T));
+          RELOCO_UNSAFE(
+              "this table is installed only over storage whose heap_ptr holds a live T, destroyed once here") {
+            static_cast<T *>(s->heap_ptr)->~T();
           }
+          RELOCO_UNSAFE("@@REASON@@") { alloc.deallocate(s->heap_ptr, sizeof(T)); }
         },
         [](storage *src, storage *dest) noexcept {
-          dest->heap_ptr = src->heap_ptr;
-          src->heap_ptr = nullptr;
+          RELOCO_UNSAFE("src's heap_ptr is the live T this table describes: its ownership moves to dest") {
+            dest->heap_ptr = src->heap_ptr;
+            src->heap_ptr = nullptr;
+          }
         },
         [](const storage *src, storage *dest, allocator_ref alloc) noexcept -> result<void> {
           if constexpr (cloneable) {
-            RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+            RELOCO_UNSAFE("@@REASON@@") {
               auto block = alloc.allocate(sizeof(T), alignof(T));
               if (!block)
                 return reloco::unexpected(block.error());
@@ -438,7 +483,11 @@ private:
             return reloco::unexpected(error::unsupported_operation);
           }
         },
-        [](storage *s) noexcept -> void * { return s->heap_ptr; },
+        [](storage *s) noexcept -> void * {
+          RELOCO_UNSAFE("this table is installed only over storage whose heap_ptr holds a live T") {
+            return s->heap_ptr;
+          }
+        },
     };
   };
 

@@ -112,8 +112,10 @@ public:
     // exactly like flat_map::try_at's identical const_cast.
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    auto &mutable_pair = const_cast<value_type &>(found->get());
-    return std::ref(mutable_pair.second);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &mutable_pair = const_cast<value_type &>(found->get());
+      return std::ref(mutable_pair.second);
+    }
   }
 
   /**
@@ -238,7 +240,7 @@ public:
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
     });
   }
 
@@ -258,7 +260,7 @@ public:
       const auto &entry = *it_;
       // The mapped value is mutable by the API contract; only the key participates in ordering.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return reference(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return reference(entry.first, const_cast<mapped_type &>(entry.second)); }
     }
     mut_iterator &operator++() noexcept {
       ++it_;
@@ -375,7 +377,7 @@ template <typename Key, typename Mapped, typename Compare> struct container_ref_
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
     });
   }
 };
@@ -385,6 +387,8 @@ template <typename Key, typename Mapped, typename Compare> struct container_ref_
  * when `Compare` is -- same rationale as `tree_set`/`flat_map`.
  */
 template <typename Key, typename Mapped, typename Compare>
-struct is_trivially_relocatable<tree_map<Key, Mapped, Compare>> : is_trivially_relocatable<Compare> {};
+struct RELOCO_UNSAFE("its elements live in memory it points to, which never points back to it: it relocates when its "
+                     "inline comparator does")
+    is_trivially_relocatable<tree_map<Key, Mapped, Compare>> : is_trivially_relocatable<Compare> {};
 
 } // namespace reloco

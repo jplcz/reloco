@@ -36,7 +36,9 @@ public:
     return *this;
   }
 
-  ~vec_deque() noexcept { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~vec_deque() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // ---- Factories ----
 
@@ -79,8 +81,10 @@ public:
     auto ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
 
-    if (!ops->clone_range) {
-      return reloco::unexpected(error::unsupported_operation);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!ops->clone_range) {
+        return reloco::unexpected(error::unsupported_operation);
+      }
     }
 
     // A vec_deque can be wrapped, so we must clone its physical slices sequentially.
@@ -88,17 +92,21 @@ public:
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
-      if (!cr1)
-        return reloco::unexpected(cr1.error());
-      clone.len_ += s1.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
+        if (!cr1)
+          return reloco::unexpected(cr1.error());
+        clone.len_ += s1.size();
+      }
     }
 
     if (!s2.empty()) {
-      auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
-      if (!cr2)
-        return reloco::unexpected(cr2.error());
-      clone.len_ += s2.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
+        if (!cr2)
+          return reloco::unexpected(cr2.error());
+        clone.len_ += s2.size();
+      }
     }
 
     return clone;
@@ -123,7 +131,10 @@ public:
  * Its state consists entirely of a heap pointer, size/capacity/head indices,
  * and an allocator reference, with no self-references.
  */
-template <typename T> struct is_trivially_relocatable<vec_deque<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<vec_deque<T>> : std::true_type {};
 
 /**
  * @brief Adapts `vec_deque<T>` for collection views.

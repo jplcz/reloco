@@ -26,40 +26,40 @@ struct c_list_head_node {
 // Extracts the node and computes the owner-from-member offset.
 /** @brief Accesses a Linux-style list-head hook in an object. */
 template <typename T, auto Hook> struct c_linux_hook_access {
-  [[nodiscard]] static c_list_head_node *get(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static c_list_head_node *get(T *node) noexcept {
 
     return reinterpret_cast<c_list_head_node *>(&(node->*Hook));
   }
 
-  [[nodiscard]] static const c_list_head_node *get(const T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static const c_list_head_node *get(const T *node) noexcept {
 
     return reinterpret_cast<const c_list_head_node *>(&(node->*Hook));
   }
 
   // C++ equivalent of recovering the owner from a member pointer
+  RELOCO_UNSAFE("callers pass the hook of a live T")
   [[nodiscard]] static T *container(c_list_head_node *node) noexcept {
 
     std::byte *addr = reinterpret_cast<std::byte *>(node);
-    RELOCO_UNSAFE("Unsafe by design: intrusive list links are raw node pointers embedded in the owners; the checked "
-                  "list API is the public surface.") {
-      return reinterpret_cast<T *>(addr - offset());
-    }
+
+    return reinterpret_cast<T *>(addr - offset());
   }
 
+  RELOCO_UNSAFE("callers pass the hook of a live T")
   [[nodiscard]] static const T *container(const c_list_head_node *node) noexcept {
 
     const std::byte *addr = reinterpret_cast<const std::byte *>(node);
-    RELOCO_UNSAFE("Unsafe by design: intrusive list links are raw node pointers embedded in the owners; the checked "
-                  "list API is the public surface.") {
-      return reinterpret_cast<const T *>(addr - offset());
-    }
+
+    return reinterpret_cast<const T *>(addr - offset());
   }
 
 private:
   [[nodiscard]] static constexpr std::ptrdiff_t offset() noexcept {
     // Standard offset calculation without UB from null-pointer dereferences.
     // 8192 (0x2000) is used to avoid aggressive sanitizer null-checks.
-    return reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<T *>(8192)->*Hook)) - 8192;
+    RELOCO_UNSAFE("@@REASON@@") {
+      return reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<T *>(8192)->*Hook)) - 8192;
+    }
   }
 };
 
@@ -76,24 +76,25 @@ public:
   using node_ptr = std::conditional_t<IsConst, const detail::c_list_head_node *, detail::c_list_head_node *>;
 
   constexpr c_list_head_iterator() noexcept = default;
+  RELOCO_UNSAFE("callers pass null or a node of a list that outlives the iterator")
   explicit constexpr c_list_head_iterator(node_ptr node) noexcept : current_(node) {}
 
   template <bool WasConst, typename = std::enable_if_t<IsConst && !WasConst>>
   constexpr c_list_head_iterator(const c_list_head_iterator<T, Hook, WasConst> &other) noexcept
       : current_(other.node()) {}
 
-  RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept {
+  [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_list_head_iterator: dereference of null node");
-    return *detail::c_linux_hook_access<T, Hook>::container(current_);
+    RELOCO_UNSAFE("@@REASON@@") { return *detail::c_linux_hook_access<T, Hook>::container(current_); }
   }
 
-  RELOCO_CHECKED [[nodiscard]] pointer operator->() const noexcept {
+  [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_list_head_iterator: dereference of null node");
-    return detail::c_linux_hook_access<T, Hook>::container(current_);
+    RELOCO_UNSAFE("@@REASON@@") { return detail::c_linux_hook_access<T, Hook>::container(current_); }
   }
 
   c_list_head_iterator &operator++() & noexcept {
-    current_ = current_->next;
+    RELOCO_UNSAFE("@@REASON@@") { current_ = current_->next; }
     return *this;
   }
 
@@ -104,7 +105,7 @@ public:
   }
 
   c_list_head_iterator &operator--() & noexcept {
-    current_ = current_->prev;
+    RELOCO_UNSAFE("@@REASON@@") { current_ = current_->prev; }
     return *this;
   }
 
@@ -141,8 +142,10 @@ public:
   using const_iterator = c_list_head_iterator<T, Hook, true>;
 
   c_list_head() noexcept {
-    root_.next = &root_;
-    root_.prev = &root_;
+    RELOCO_UNSAFE("@@REASON@@") {
+      root_.next = &root_;
+      root_.prev = &root_;
+    }
   }
 
   c_list_head(const c_list_head &) = delete;
@@ -150,33 +153,49 @@ public:
 
   c_list_head(c_list_head &&other) noexcept {
     if (other.empty()) {
-      root_.next = &root_;
-      root_.prev = &root_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        root_.next = &root_;
+        root_.prev = &root_;
+      }
     } else {
-      root_.next = other.root_.next;
-      root_.prev = other.root_.prev;
-      root_.next->prev = &root_;
-      root_.prev->next = &root_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        root_.next = other.root_.next;
+        root_.prev = other.root_.prev;
+      }
+      RELOCO_UNSAFE("@@REASON@@") {
+        root_.next->prev = &root_;
+        root_.prev->next = &root_;
+      }
 
       // Reset other
-      other.root_.next = &other.root_;
-      other.root_.prev = &other.root_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        other.root_.next = &other.root_;
+        other.root_.prev = &other.root_;
+      }
     }
   }
 
   c_list_head &operator=(c_list_head &&other) noexcept {
     if (this != &other) {
       if (other.empty()) {
-        root_.next = &root_;
-        root_.prev = &root_;
+        RELOCO_UNSAFE("@@REASON@@") {
+          root_.next = &root_;
+          root_.prev = &root_;
+        }
       } else {
-        root_.next = other.root_.next;
-        root_.prev = other.root_.prev;
-        root_.next->prev = &root_;
-        root_.prev->next = &root_;
+        RELOCO_UNSAFE("@@REASON@@") {
+          root_.next = other.root_.next;
+          root_.prev = other.root_.prev;
+        }
+        RELOCO_UNSAFE("@@REASON@@") {
+          root_.next->prev = &root_;
+          root_.prev->next = &root_;
+        }
 
-        other.root_.next = &other.root_;
-        other.root_.prev = &other.root_;
+        RELOCO_UNSAFE("@@REASON@@") {
+          other.root_.next = &other.root_;
+          other.root_.prev = &other.root_;
+        }
       }
     }
     return *this;
@@ -184,42 +203,58 @@ public:
 
   [[nodiscard]] bool empty() const & noexcept { return root_.next == &root_; }
 
-  [[nodiscard]] iterator begin() & noexcept { return iterator(root_.next); }
-  [[nodiscard]] iterator end() & noexcept { return iterator(&root_); }
-  [[nodiscard]] const_iterator begin() const & noexcept { return const_iterator(root_.next); }
-  [[nodiscard]] const_iterator end() const & noexcept { return const_iterator(&root_); }
+  [[nodiscard]] iterator begin() & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(root_.next); }
+  }
+  [[nodiscard]] iterator end() & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(&root_); }
+  }
+  [[nodiscard]] const_iterator begin() const & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(root_.next); }
+  }
+  [[nodiscard]] const_iterator end() const & noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(&root_); }
+  }
   [[nodiscard]] const_iterator cbegin() const & noexcept { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept { return end(); }
 
   [[nodiscard]] T *front() const & noexcept {
-    return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.next);
+    RELOCO_UNSAFE("@@REASON@@") {
+      return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.next);
+    }
   }
 
   [[nodiscard]] T *front() const && = delete;
 
   [[nodiscard]] T *back() const & noexcept {
-    return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.prev);
+    RELOCO_UNSAFE("@@REASON@@") {
+      return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.prev);
+    }
   }
 
   [[nodiscard]] T *back() const && = delete;
 
   /** @brief list_add: O(1) insertion at the front. */
+  RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), &root_, root_.next);
   }
 
   /** @brief list_add_tail: O(1) insertion at the back. */
+  RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
   void push_back(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), root_.prev, &root_);
   }
 
   /** @brief list_add (after a known node): O(1) insertion after @p pos. */
+  RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_after(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), p, p->next);
   }
 
   /** @brief list_add_tail (before a known node): O(1) insertion before @p pos. */
+  RELOCO_UNSAFE("callers pass pos linked into this list and a node not linked into any list")
   void insert_before(T &pos, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     insert_between(detail::c_linux_hook_access<T, Hook>::get(&node), p->prev, p);
@@ -230,7 +265,7 @@ public:
     if (empty())
       return nullptr;
     T *node = front();
-    remove(*node);
+    RELOCO_UNSAFE("@@REASON@@") { remove(*node); }
     return node;
   }
 
@@ -239,12 +274,12 @@ public:
     if (empty())
       return nullptr;
     T *node = back();
-    remove(*node);
+    RELOCO_UNSAFE("@@REASON@@") { remove(*node); }
     return node;
   }
 
   /** @brief list_del: O(1) arbitrary removal. */
-  void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept {
     detail::c_list_head_node *n = detail::c_linux_hook_access<T, Hook>::get(&node);
     n->prev->next = n->next;
     n->next->prev = n->prev;
@@ -263,6 +298,7 @@ public:
   // `other` is unnamed on purpose: the circular layout lets every node reach its neighbours, so the source list is
   // never consulted; it may even be this list (moving a range within one list is valid as long as the target lies
   // outside the range).
+  RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_after(T &pos, c_list_head & /*other*/, T &first, T &last) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     cut_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last));
@@ -274,6 +310,7 @@ public:
   // `other` is unnamed on purpose: the circular layout lets every node reach its neighbours, so the source list is
   // never consulted; it may even be this list (moving a range within one list is valid as long as the target lies
   // outside the range).
+  RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_before(T &pos, c_list_head & /*other*/, T &first, T &last) & noexcept {
     detail::c_list_head_node *p = detail::c_linux_hook_access<T, Hook>::get(&pos);
     cut_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last));
@@ -285,6 +322,7 @@ public:
   // `other` is unnamed on purpose: the circular layout lets every node reach its neighbours, so the source list is
   // never consulted; it may even be this list (moving a range within one list is valid as long as the target lies
   // outside the range).
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_front(c_list_head & /*other*/, T &first, T &last) & noexcept {
     cut_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last));
     link_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last),
@@ -295,6 +333,7 @@ public:
   // `other` is unnamed on purpose: the circular layout lets every node reach its neighbours, so the source list is
   // never consulted; it may even be this list (moving a range within one list is valid as long as the target lies
   // outside the range).
+  RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_back(c_list_head & /*other*/, T &first, T &last) & noexcept {
     cut_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last));
     link_range(detail::c_linux_hook_access<T, Hook>::get(&first), detail::c_linux_hook_access<T, Hook>::get(&last),
@@ -302,7 +341,7 @@ public:
   }
 
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just after @p pos. */
-  void splice_after(T &pos, c_list_head &other) & noexcept {
+  RELOCO_UNSAFE("callers pass pos linked into this list") void splice_after(T &pos, c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
       splice_after(pos, other, *other.front(), *other.back());
@@ -310,7 +349,7 @@ public:
   }
 
   /** @brief O(1) move of all nodes of @p other (which must be a different list) to just before @p pos. */
-  void splice_before(T &pos, c_list_head &other) & noexcept {
+  RELOCO_UNSAFE("callers pass pos linked into this list") void splice_before(T &pos, c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
       splice_before(pos, other, *other.front(), *other.back());
@@ -321,7 +360,7 @@ public:
   void splice_front(c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
-      splice_front(other, *other.front(), *other.back());
+      RELOCO_UNSAFE("@@REASON@@") { splice_front(other, *other.front(), *other.back()); }
     }
   }
 
@@ -329,7 +368,7 @@ public:
   void splice_back(c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
-      splice_back(other, *other.front(), *other.back());
+      RELOCO_UNSAFE("@@REASON@@") { splice_back(other, *other.front(), *other.back()); }
     }
   }
 
@@ -337,23 +376,29 @@ public:
   void clear() & noexcept {
     detail::c_list_head_node *cur = root_.next;
     while (cur != &root_) {
-      detail::c_list_head_node *next = cur->next;
-      cur->next = nullptr;
-      cur->prev = nullptr;
-      cur = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        detail::c_list_head_node *next = cur->next;
+        cur->next = nullptr;
+        cur->prev = nullptr;
+        cur = next;
+      }
     }
-    root_.next = &root_;
-    root_.prev = &root_;
+    RELOCO_UNSAFE("@@REASON@@") {
+      root_.next = &root_;
+      root_.prev = &root_;
+    }
   }
 
 private:
   // Cuts [first, last] out of its list; the range keeps its internal links.
+  RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last")
   static void cut_range(detail::c_list_head_node *first, detail::c_list_head_node *last) noexcept {
     first->prev->next = last->next;
     last->next->prev = first->prev;
   }
 
   // Links the cut range between the adjacent nodes @p prev and @p next (read after cutting).
+  RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   static void link_range(detail::c_list_head_node *first, detail::c_list_head_node *last,
                          detail::c_list_head_node *prev, detail::c_list_head_node *next) noexcept {
     first->prev = prev;
@@ -362,6 +407,7 @@ private:
     next->prev = last;
   }
 
+  RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void insert_between(detail::c_list_head_node *new_node, detail::c_list_head_node *prev,
                       detail::c_list_head_node *next) & noexcept {
     next->prev = new_node;
@@ -371,7 +417,7 @@ private:
   }
 
   // In Linux, the list head is just a raw node.
-  detail::c_list_head_node root_;
+  detail::c_list_head_node root_{}; // linked to itself by every constructor
 };
 
 } // namespace reloco

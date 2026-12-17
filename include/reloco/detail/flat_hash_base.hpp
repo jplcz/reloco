@@ -109,16 +109,14 @@ public:
     skip_empty();
   }
 
-  [[nodiscard]] reference operator*() const noexcept { return **slot_; }
+  [[nodiscard]] reference operator*() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return **slot_; }
+  }
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   flat_hash_const_iterator &operator++() noexcept {
 
-    RELOCO_UNSAFE("Unsafe by design: open-addressing table indexes raw slot storage via type-erased pointers; the safe "
-                  "facade is the public flat_* containers. Exempt from reloco-tidy memory-safety rules; everything "
-                  "here is reached only through the checked public API.") {
-      ++slot_;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { ++slot_; }
 
     skip_empty();
     return *this;
@@ -143,9 +141,7 @@ private:
 
     if (slot_ == end_)
       return;
-    RELOCO_UNSAFE("Unsafe by design: open-addressing table indexes raw slot storage via type-erased pointers; the safe "
-                  "facade is the public flat_* containers. Exempt from reloco-tidy memory-safety rules; everything "
-                  "here is reached only through the checked public API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       while (slot_ != end_ && !slot_->has_value())
         ++slot_;
     }
@@ -443,17 +439,20 @@ private:
     if (capacity() == 0)
       return npos;
     const KeyOf key_of{};
-    size_type index = hash_(key) & mask_;
-    for (size_type probes = 0; probes <= mask_; ++probes) {
+    RELOCO_UNSAFE("@@REASON@@") {
+      size_type index = hash_(key) & mask_;
+      for (size_type probes = 0; probes <= mask_; ++probes) {
 
-      if (!slots_[index].has_value())
-        return npos;
-      if (eq_(key_of(*slots_[index]), key))
-        return index;
+        if (!slots_[index].has_value())
+          return npos;
 
-      index = (index + 1) & mask_;
+        if (eq_(key_of(*slots_[index]), key))
+          return index;
+
+        index = (index + 1) & mask_;
+      }
+      return npos;
     }
-    return npos;
   }
 
   [[nodiscard]] size_type probe_for_insert(const key_type &key) const noexcept {

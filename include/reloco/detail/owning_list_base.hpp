@@ -40,6 +40,7 @@ template <typename T, template <typename> class Link> struct list_node {
   // Element first, so a node's address equals its element's address.
   // Raw storage on purpose: the element is constructed later through the fallible construction protocol.
   // NOLINTNEXTLINE(reloco-no-c-array)
+  RELOCO_UNSAFE("raw storage for the node's element, alive while the node is linked")
   alignas(T) std::byte storage[sizeof(T)];
   Link<list_node> link;
 
@@ -48,17 +49,19 @@ template <typename T, template <typename> class Link> struct list_node {
   [[nodiscard]] T *value_ptr() & noexcept RELOCO_LIFETIMEBOUND {
     // The storage is suitably aligned and sized for T by construction.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return reinterpret_cast<T *>(storage);
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<T *>(storage); }
   }
 
-  [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND { return *std::launder(value_ptr()); }
+  [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return *std::launder(value_ptr()); }
+  }
 
   [[nodiscard]] T &value() const && = delete;
   [[nodiscard]] T *value_ptr() const && = delete;
 
   [[nodiscard]] const T &value() const & noexcept RELOCO_LIFETIMEBOUND {
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return *std::launder(reinterpret_cast<const T *>(storage));
+    RELOCO_UNSAFE("@@REASON@@") { return *std::launder(reinterpret_cast<const T *>(storage)); }
   }
 };
 
@@ -80,8 +83,8 @@ public:
   constexpr list_iterator(const list_iterator<T, OtherInner, WasConst> &other) noexcept : inner_(other.inner()) {}
 
   // Dereferencing `end()` is a precondition violation, exactly as for the standard containers.
-  RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept { return inner_->value(); }
-  RELOCO_CHECKED [[nodiscard]] pointer operator->() const noexcept { return std::addressof(inner_->value()); }
+  [[nodiscard]] reference operator*() const noexcept { return inner_->value(); }
+  [[nodiscard]] pointer operator->() const noexcept { return std::addressof(inner_->value()); }
 
   list_iterator &operator++() & noexcept {
     ++inner_;
@@ -186,14 +189,16 @@ public:
         return reloco::unexpected(node.error());
       }
 
-      auto cloned = construction_helpers::try_clone_at(alloc, (*node)->value_ptr(), value);
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cloned = construction_helpers::try_clone_at(alloc, (*node)->value_ptr(), value);
 
-      if (!cloned) {
-        out.free_node(*node);
-        return reloco::unexpected(cloned.error());
+        if (!cloned) {
+          out.free_node(*node);
+          return reloco::unexpected(cloned.error());
+        }
+        out.link_after(last, **node);
+        last = *node;
       }
-      out.link_after(last, **node);
-      last = *node;
     }
     return out;
   }
@@ -211,7 +216,7 @@ public:
 
   [[nodiscard]] reference front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "reloco list container is empty");
-    return queue_.front()->value();
+    RELOCO_UNSAFE("@@REASON@@") { return queue_.front()->value(); }
   }
   [[nodiscard]] const_reference front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "reloco list container is empty");
@@ -221,7 +226,7 @@ public:
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
   [[nodiscard]] reference back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "reloco list container is empty");
-    return queue_.back()->value();
+    RELOCO_UNSAFE("@@REASON@@") { return queue_.back()->value(); }
   }
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
   [[nodiscard]] const_reference back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -235,7 +240,7 @@ public:
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::ref(queue_.front()->value());
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(queue_.front()->value()); }
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
@@ -249,7 +254,7 @@ public:
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::ref(queue_.back()->value());
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(queue_.back()->value()); }
   }
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -304,9 +309,9 @@ public:
     if (!node) {
       return reloco::unexpected(node.error());
     }
-    queue_.push_front(**node);
+    RELOCO_UNSAFE("@@REASON@@") { queue_.push_front(**node); }
     ++size_;
-    return std::ref((*node)->value());
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref((*node)->value()); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_push_front(T value) & noexcept RELOCO_LIFETIMEBOUND {
@@ -319,9 +324,9 @@ public:
     if (!node) {
       return reloco::unexpected(node.error());
     }
-    queue_.push_back(**node);
+    RELOCO_UNSAFE("@@REASON@@") { queue_.push_back(**node); }
     ++size_;
-    return std::ref((*node)->value());
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref((*node)->value()); }
   }
 
   template <typename P = Policy, std::enable_if_t<P::has_push_back, int> = 0>
@@ -340,9 +345,9 @@ public:
     if (!node) {
       return reloco::unexpected(node.error());
     }
-    queue_.insert_after(*mutable_node(pos), **node);
+    RELOCO_UNSAFE("@@REASON@@") { queue_.insert_after(*mutable_node(pos), **node); }
     ++size_;
-    return std::ref((*node)->value());
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref((*node)->value()); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_insert_after(const_iterator pos,
@@ -368,9 +373,9 @@ public:
       if (!node) {
         return reloco::unexpected(node.error());
       }
-      queue_.insert_before(*mutable_node(pos), **node);
+      RELOCO_UNSAFE("@@REASON@@") { queue_.insert_before(*mutable_node(pos), **node); }
       ++size_;
-      return std::ref((*node)->value());
+      RELOCO_UNSAFE("@@REASON@@") { return std::ref((*node)->value()); }
     }
   }
 
@@ -414,13 +419,15 @@ public:
   template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
   iterator erase(const_iterator pos) & noexcept {
     RELOCO_ASSERT(pos != cend(), "reloco list container: erase of end()");
-    node_type &node = *mutable_node(pos);
-    const_iterator next = pos;
-    ++next;
-    queue_.remove(node);
-    destroy_node(&node);
-    --size_;
-    return make_mutable(next);
+    RELOCO_UNSAFE("@@REASON@@") {
+      node_type &node = *mutable_node(pos);
+      const_iterator next = pos;
+      ++next;
+      queue_.remove(node);
+      destroy_node(&node);
+      --size_;
+      return make_mutable(next);
+    }
   }
 
   /**
@@ -433,15 +440,17 @@ public:
     if (pos == cend()) {
       return reloco::unexpected(error::invalid_argument);
     }
-    node_type *removed = queue_.remove_after(*mutable_node(pos));
-    if (removed == nullptr) {
-      return reloco::unexpected(error::out_of_bounds);
+    RELOCO_UNSAFE("@@REASON@@") {
+      node_type *removed = queue_.remove_after(*mutable_node(pos));
+      if (removed == nullptr) {
+        return reloco::unexpected(error::out_of_bounds);
+      }
+      destroy_node(removed);
+      --size_;
+      const_iterator next = pos;
+      ++next;
+      return make_mutable(next);
     }
-    destroy_node(removed);
-    --size_;
-    const_iterator next = pos;
-    ++next;
-    return make_mutable(next);
   }
 
   template <typename P = Policy, std::enable_if_t<!P::doubly_linked, int> = 0>
@@ -473,27 +482,35 @@ public:
   public:
     /** @brief The element at the cursor, or `nullptr` at the ghost position. */
     [[nodiscard]] T *current() const noexcept RELOCO_LIFETIMEBOUND {
-      return pos_ == list_->cend() ? nullptr : std::addressof(list_->mutable_node(pos_)->value());
+      RELOCO_UNSAFE("@@REASON@@") {
+        return pos_ == list_->cend() ? nullptr : std::addressof(list_->mutable_node(pos_)->value());
+      }
     }
 
     /** @brief Whether the cursor is at the ghost position past the last element. */
-    [[nodiscard]] bool at_ghost() const noexcept { return pos_ == list_->cend(); }
+    [[nodiscard]] bool at_ghost() const noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { return pos_ == list_->cend(); }
+    }
 
     /** @brief Steps to the next element; from the last element to the ghost, from the ghost to the front. */
     void move_next() noexcept {
-      if (pos_ == list_->cend())
-        pos_ = list_->cbegin();
-      else
-        ++pos_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (pos_ == list_->cend())
+          pos_ = list_->cbegin();
+        else
+          ++pos_;
+      }
     }
 
     /** @brief Steps to the previous element; from the front to the ghost, from the ghost to the back. */
     template <typename P = Policy, std::enable_if_t<P::doubly_linked && P::has_back, int> = 0>
     void move_prev() noexcept {
-      if (pos_ == list_->cbegin())
-        pos_ = list_->cend();
-      else
-        --pos_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (pos_ == list_->cbegin())
+          pos_ = list_->cend();
+        else
+          --pos_;
+      }
     }
 
     /** @brief Inserts after the cursor (at the front from the ghost); the cursor stays where it is. */
@@ -517,11 +534,13 @@ public:
      */
     template <typename... Args, typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
     [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_before(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
-      const bool ghost = pos_ == list_->cend();
-      auto placed = list_->try_emplace(pos_, std::forward<Args>(args)...);
-      if (ghost)
-        pos_ = list_->cend();
-      return placed;
+      RELOCO_UNSAFE("@@REASON@@") {
+        const bool ghost = pos_ == list_->cend();
+        auto placed = list_->try_emplace(pos_, std::forward<Args>(args)...);
+        if (ghost)
+          pos_ = list_->cend();
+        return placed;
+      }
     }
 
     template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
@@ -535,12 +554,14 @@ public:
      */
     template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
     [[nodiscard]] result<T> try_remove_current() noexcept {
-      if (pos_ == list_->cend())
-        return reloco::unexpected(error::out_of_bounds);
-      node_type &node = *list_->mutable_node(pos_);
-      ++pos_;
-      list_->queue_.remove(node);
-      return list_->take(&node);
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (pos_ == list_->cend())
+          return reloco::unexpected(error::out_of_bounds);
+        node_type &node = *list_->mutable_node(pos_);
+        ++pos_;
+        list_->queue_.remove(node);
+        return list_->take(&node);
+      }
     }
 
     /**
@@ -549,15 +570,18 @@ public:
      */
     template <typename P = Policy, std::enable_if_t<!P::doubly_linked, int> = 0>
     [[nodiscard]] result<T> try_remove_next() noexcept {
-      if (pos_ == list_->cend()) {
-        auto front = list_->try_pop_front();
-        pos_ = list_->cend();
-        return front;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (pos_ == list_->cend()) {
+
+          auto front = list_->try_pop_front();
+          pos_ = list_->cend();
+          return front;
+        }
+        node_type *removed = list_->queue_.remove_after(*list_->mutable_node(pos_));
+        if (removed == nullptr)
+          return reloco::unexpected(error::out_of_bounds);
+        return list_->take(removed);
       }
-      node_type *removed = list_->queue_.remove_after(*list_->mutable_node(pos_));
-      if (removed == nullptr)
-        return reloco::unexpected(error::out_of_bounds);
-      return list_->take(removed);
     }
 
   private:
@@ -590,7 +614,7 @@ public:
     adopt_allocator(other);
     node_type *last = tail_node();
     while (node_type *node = other.queue_.pop_front()) {
-      link_after(last, *node);
+      RELOCO_UNSAFE("@@REASON@@") { link_after(last, *node); }
       last = node;
     }
     other.size_ = 0; // link_after already counted every moved node in size_
@@ -608,9 +632,9 @@ public:
     auto drain = [&merged, &last](queue_type &src) {
       while (node_type *node = src.pop_front()) {
         if (last == nullptr) {
-          merged.push_front(*node);
+          RELOCO_UNSAFE("@@REASON@@") { merged.push_front(*node); }
         } else {
-          merged.insert_after(*last, *node);
+          RELOCO_UNSAFE("@@REASON@@") { merged.insert_after(*last, *node); }
         }
         last = node;
       }
@@ -638,7 +662,7 @@ public:
     adopt_allocator(other);
     while (node_type *node = other.queue_.pop_front()) {
       --other.size_;
-      place_before(pos, *node);
+      RELOCO_UNSAFE("@@REASON@@") { place_before(pos, *node); }
     }
     return {};
   }
@@ -653,7 +677,7 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
-    move_before(pos, other, *other.mutable_node(it));
+    RELOCO_UNSAFE("@@REASON@@") { move_before(pos, other, *other.mutable_node(it)); }
     return {};
   }
 
@@ -666,9 +690,11 @@ public:
     }
     adopt_allocator(other);
     while (first != last) {
-      node_type &node = *other.mutable_node(first);
-      ++first;
-      move_before(pos, other, node);
+      RELOCO_UNSAFE("@@REASON@@") {
+        node_type &node = *other.mutable_node(first);
+        ++first;
+        move_before(pos, other, node);
+      }
     }
     return {};
   }
@@ -685,7 +711,7 @@ public:
     node_type *at = mutable_node(pos);
     while (node_type *node = other.queue_.pop_front()) {
       --other.size_;
-      queue_.insert_after(*at, *node);
+      RELOCO_UNSAFE("@@REASON@@") { queue_.insert_after(*at, *node); }
       ++size_;
       at = node;
     }
@@ -701,15 +727,17 @@ public:
     if (prev == other.cend()) {
       return reloco::unexpected(error::invalid_argument);
     }
-    node_type *node = other.queue_.remove_after(*other.mutable_node(prev));
-    if (node == nullptr) {
-      return reloco::unexpected(error::out_of_bounds);
+    RELOCO_UNSAFE("@@REASON@@") {
+      node_type *node = other.queue_.remove_after(*other.mutable_node(prev));
+      if (node == nullptr) {
+        return reloco::unexpected(error::out_of_bounds);
+      }
+      adopt_allocator(other);
+      --other.size_;
+      queue_.insert_after(*mutable_node(pos), *node);
+      ++size_;
+      return {};
     }
-    adopt_allocator(other);
-    --other.size_;
-    queue_.insert_after(*mutable_node(pos), *node);
-    ++size_;
-    return {};
   }
 
   /** @brief Moves the open range `(before_first, last)` of @p other right after @p pos. */
@@ -723,26 +751,28 @@ public:
       return reloco::unexpected(error::invalid_argument);
     }
     adopt_allocator(other);
-    node_type &anchor = *other.mutable_node(before_first);
-    node_type *at = mutable_node(pos);
-    const_iterator it = before_first;
-    ++it;
-    while (it != last) {
-      ++it; // step past the node before it is unlinked
-      node_type *node = other.queue_.remove_after(anchor);
-      --other.size_;
-      queue_.insert_after(*at, *node);
-      ++size_;
-      at = node;
+    RELOCO_UNSAFE("@@REASON@@") {
+      node_type &anchor = *other.mutable_node(before_first);
+      node_type *at = mutable_node(pos);
+      const_iterator it = before_first;
+      ++it;
+      while (it != last) {
+        ++it; // step past the node before it is unlinked
+        node_type *node = other.queue_.remove_after(anchor);
+        --other.size_;
+        queue_.insert_after(*at, *node);
+        ++size_;
+        at = node;
+      }
+      return {};
     }
-    return {};
   }
 
   /** @brief Reverses the order of the elements by relinking nodes. O(n), no allocation. */
   void reverse() & noexcept {
     queue_type reversed;
     while (node_type *node = queue_.pop_front()) {
-      reversed.push_front(*node);
+      RELOCO_UNSAFE("@@REASON@@") { reversed.push_front(*node); }
     }
     queue_ = std::move(reversed);
   }
@@ -751,15 +781,17 @@ public:
   template <typename Pred> void retain(Pred pred) & noexcept {
     queue_type kept;
     while (node_type *node = queue_.pop_front()) {
-      if (pred(std::as_const(node->value()))) {
-        kept.push_front(*node);
-      } else {
-        destroy_node(node);
-        --size_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (pred(std::as_const(node->value()))) {
+          kept.push_front(*node);
+        } else {
+          destroy_node(node);
+          --size_;
+        }
       }
     }
     while (node_type *node = kept.pop_front()) {
-      queue_.push_front(*node);
+      RELOCO_UNSAFE("@@REASON@@") { queue_.push_front(*node); }
     }
   }
 
@@ -796,16 +828,16 @@ private:
   void place_before(const_iterator pos, node_type &node) noexcept {
     if (pos == cend()) {
       if constexpr (Policy::has_push_back) {
-        queue_.push_back(node);
+        RELOCO_UNSAFE("@@REASON@@") { queue_.push_back(node); }
       }
     } else {
-      queue_.insert_before(*mutable_node(pos), node);
+      RELOCO_UNSAFE("@@REASON@@") { queue_.insert_before(*mutable_node(pos), node); }
     }
     ++size_;
   }
 
   void move_before(const_iterator pos, owning_list_base &src, node_type &node) noexcept {
-    src.queue_.remove(node);
+    RELOCO_UNSAFE("@@REASON@@") { src.queue_.remove(node); }
     --src.size_;
     place_before(pos, node);
   }
@@ -832,7 +864,7 @@ private:
   }
 
   void destroy_node(node_type *node) noexcept {
-    std::destroy_at(std::addressof(node->value()));
+    RELOCO_UNSAFE("@@REASON@@") { std::destroy_at(std::addressof(node->value())); }
     free_node(node);
   }
 
@@ -842,31 +874,36 @@ private:
       return node;
     }
 
-    auto constructed =
-        construction_helpers::try_construct<T>(alloc_, (*node)->value_ptr(), std::forward<Args>(args)...);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto constructed =
+          construction_helpers::try_construct<T>(alloc_, (*node)->value_ptr(), std::forward<Args>(args)...);
 
-    if (!constructed) {
-      free_node(*node);
-      return reloco::unexpected(constructed.error());
+      if (!constructed) {
+        free_node(*node);
+        return reloco::unexpected(constructed.error());
+      }
+      return node;
     }
-    return node;
   }
 
   [[nodiscard]] T take(node_type *node) noexcept {
     static_assert(std::is_nothrow_move_constructible_v<T>, "reloco list containers require noexcept move-construction");
-    T value(std::move(node->value()));
-    destroy_node(node);
-    --size_;
-    return value;
+    RELOCO_UNSAFE("@@REASON@@") {
+      T value(std::move(node->value()));
+      destroy_node(node);
+      --size_;
+      return value;
+    }
   }
 
   [[nodiscard]] T take_back() noexcept {
     node_type *node = queue_.back();
-    queue_.remove(*node);
+    RELOCO_UNSAFE("@@REASON@@") { queue_.remove(*node); }
     return take(node);
   }
 
   // Links `node` right after `last`, or at the front when `last` is null; used for in-order appends.
+  RELOCO_UNSAFE("callers pass null or this list's last node, and a node of no list")
   void link_after(node_type *last, node_type &node) noexcept {
     if (last == nullptr) {
       queue_.push_front(node);
@@ -895,14 +932,14 @@ private:
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a linked node, not storage of the list itself.
   [[nodiscard]] node_type *mutable_node(const_iterator pos) & noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return &const_cast<node_type &>(*pos.inner());
+    RELOCO_UNSAFE("@@REASON@@") { return &const_cast<node_type &>(*pos.inner()); }
   }
 
   [[nodiscard]] iterator make_mutable(const_iterator pos) noexcept {
     if (pos == cend()) {
       return end();
     }
-    return iterator(Policy::make_iterator(*mutable_node(pos)));
+    RELOCO_UNSAFE("@@REASON@@") { return iterator(Policy::make_iterator(*mutable_node(pos))); }
   }
 
   queue_type queue_;

@@ -104,8 +104,10 @@ public:
   once_lock &operator=(once_lock &&) = delete;
 
   ~once_lock() noexcept {
-    if (state_.load(std::memory_order_acquire) == ready)
-      ptr()->~T();
+    RELOCO_UNSAFE("state_ says storage_ holds a live T, destroyed once here; the destructor runs with no other users") {
+      if (state_.load(std::memory_order_acquire) == ready)
+        ptr()->~T();
+    }
   }
 
   /**
@@ -214,7 +216,7 @@ public:
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_lock::get_or_init: unreachable -- wrapped closure never fails");
-    return **init_result;
+    RELOCO_UNSAFE("init_result holds a value, checked above") { return **init_result; }
   }
 
   /**
@@ -232,9 +234,12 @@ public:
 
       std::uint32_t expected = ready;
       if (state_.compare_exchange_strong(expected, empty, std::memory_order_acq_rel, std::memory_order_acquire)) {
-        result<T> taken(std::move(*ptr()));
-        ptr()->~T();
-        return taken;
+        RELOCO_UNSAFE(
+            "this thread moved state_ from ready to empty: it alone owns the live T, moved out and destroyed once") {
+          result<T> taken(std::move(*ptr()));
+          ptr()->~T();
+          return taken;
+        }
       }
       // Lost a race against a concurrent take() that already reset the cell; retry (will observe `empty`).
     }
@@ -252,15 +257,19 @@ private:
     return s;
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
-    return std::addressof(storage_.value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the lock is ready") {
+      return std::addressof(storage_.value_);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
-    return std::addressof(storage_.value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the lock is ready") {
+      return std::addressof(storage_.value_);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *ptr() const && = delete;
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
   // See `fallible_singleton::storage_type` for why this union needs its
   // own no-op destructor: `T` may be non-trivially destructible, and a

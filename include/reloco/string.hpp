@@ -234,7 +234,7 @@ public:
     if (!res)
       return reloco::unexpected(res.error());
 
-    data_ = static_cast<CharT *>(res->ptr);
+    RELOCO_UNSAFE("@@REASON@@") { data_ = static_cast<CharT *>(res->ptr); }
     cap_ = size_;
     return {};
   }
@@ -483,12 +483,12 @@ public:
 
   // ---- element access (checked / fallible / explicitly-unsafe tiers) ----
 
-  RELOCO_CHECKED [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
@@ -631,14 +631,14 @@ public:
   // std-interop-begin: bridge to std::string_view
   // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator std::basic_string_view<CharT, TraitsT>() const & noexcept RELOCO_LIFETIMEBOUND {
-    return std::basic_string_view<CharT, TraitsT>(data(), size_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string_view<CharT, TraitsT>(data(), size_); }
   }
   // std-interop-end
 
   // std-interop-begin: opt-in conversion to std::basic_string for interop
   // with APIs that already speak std::string; never used internally.
   explicit operator std::basic_string<CharT, TraitsT>() const noexcept {
-    return std::basic_string<CharT, TraitsT>(data(), size_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string<CharT, TraitsT>(data(), size_); }
   }
   // std-interop-end
 
@@ -666,7 +666,7 @@ public:
 private:
   static CharT &empty_char() noexcept {
     static CharT value{};
-    return value;
+    RELOCO_UNSAFE("@@REASON@@") { return value; }
   }
 
   /**
@@ -729,7 +729,9 @@ using wstring = basic_string<wchar_t>;
  * `TraitsT`.
  */
 template <typename CharT, typename TraitsT>
-struct is_trivially_relocatable<basic_string<CharT, TraitsT>> : std::true_type {};
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<basic_string<CharT, TraitsT>> : std::true_type {};
 
 } // namespace reloco
 

@@ -98,9 +98,7 @@ template <typename T> void secure_wipe(T &object) noexcept {
                 "secure_wipe: a const object cannot be wiped (modifying it is undefined behaviour)");
   static_assert(std::is_trivially_copyable_v<T>,
                 "secure_wipe: byte-wise overwrite of a non-trivially-copyable object is undefined behaviour");
-  RELOCO_UNSAFE("Unsafe by design: raw byte writes that must never be optimised away.") {
-    secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));
-  }
+  RELOCO_UNSAFE("@@REASON@@") { secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T)); }
 }
 
 } // namespace reloco

@@ -286,10 +286,13 @@ public:
    */
   void insert_sorted(T &target) noexcept {
     address_type node_start = start_of_(target);
-    for (auto it = this->begin(), last = this->end(); it != last; ++it) {
-      if (start_of_(*it) > node_start) {
-        this->insert(it, target);
-        return;
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (auto it = this->begin(), last = this->end(); it != last; ++it) {
+
+        if (start_of_(*it) > node_start) {
+          this->insert(it, target);
+          return;
+        }
       }
     }
     this->push_back(target);
@@ -387,19 +390,21 @@ public:
     if (it == this->end())
       return;
     auto next = it;
-    ++next;
+    RELOCO_UNSAFE("@@REASON@@") { ++next; }
     while (next != this->end()) {
-      T &a = *it;
-      T &b = *next;
-      if (validator(a, b)) {
-        merger(a, b);
-        next = this->erase(next);
-        disposer(&b);
-        // `it` still denotes `a` (now covering the merged range); re-check
-        // it against the new `next` to absorb further contiguous runs.
-      } else {
-        it = next;
-        ++next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        T &a = *it;
+        T &b = *next;
+        if (validator(a, b)) {
+          merger(a, b);
+          next = this->erase(next);
+          disposer(&b);
+          // `it` still denotes `a` (now covering the merged range); re-check
+          // it against the new `next` to absorb further contiguous runs.
+        } else {
+          it = next;
+          ++next;
+        }
       }
     }
   }

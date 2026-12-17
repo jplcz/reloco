@@ -159,7 +159,7 @@ private:
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): the waker callback signature is `void (*)(void *)`
   static void wake_slot(void *data) noexcept {
-    static_cast<slot *>(data)->ready.store(true, std::memory_order_release);
+    RELOCO_UNSAFE("@@REASON@@") { static_cast<slot *>(data)->ready.store(true, std::memory_order_release); }
   }
 
   template <typename T> static task<void> run_and_store(task<T> t, optional<result<T>> &out) noexcept {

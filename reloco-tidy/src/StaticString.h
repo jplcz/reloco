@@ -23,8 +23,6 @@ bool isStaticValue(const clang::Expr *e, int depth = 0);
 class StaticStringCheck : public clang::tidy::ClangTidyCheck {
 public:
   using ClangTidyCheck::ClangTidyCheck;
-  void registerPPCallbacks(const clang::SourceManager &sm, clang::Preprocessor *pp,
-                           clang::Preprocessor *moduleExpanderPP) override;
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
   bool isLanguageVersionSupported(const clang::LangOptions &lo) const override { return lo.CPlusPlus; }

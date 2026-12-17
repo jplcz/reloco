@@ -27,6 +27,9 @@ struct Local {
   const clang::Expr *temp = nullptr;      // a temporary object
   bool isThis = false;
   std::string label; // what the local stands for when it is neither (an argument held during a call)
+  // What outlives the function (rule B4): its result, what its parameters refer to, a global. The exit block uses
+  // it after every local and by-value parameter died, so a loan of one of those it holds escapes the function.
+  bool escapes = false;
   std::string name() const;
 };
 

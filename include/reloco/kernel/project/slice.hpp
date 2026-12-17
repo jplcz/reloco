@@ -42,9 +42,11 @@ template <class T, std::size_t R>
   RELOCO_KERNEL_CHECK(offset < parent_storage.size(), "projection: offset outside the parent storage");
 
   // The caller checked every index against the parent's shape, so offset < parent_storage.size().
-  const span<T> rebased = parent_storage.unchecked_subspan(offset, parent_storage.size() - offset);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const span<T> rebased = parent_storage.unchecked_subspan(offset, parent_storage.size() - offset);
 
-  return tensor_access::make(rebased, extents, dynamic_strides<R>(str));
+    return tensor_access::make(rebased, extents, dynamic_strides<R>(str));
+  }
 }
 
 } // namespace reloco::kernel::detail

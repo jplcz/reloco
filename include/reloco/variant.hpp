@@ -101,7 +101,9 @@ public:
    */
   template <typename T, typename Pred> [[nodiscard]] bool is(Pred &&pred) const noexcept {
     const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this));
-    return value != nullptr && pred(*value);
+    RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; checked before it is read") {
+      return value != nullptr && pred(*value);
+    }
   }
 
   /**
@@ -112,14 +114,14 @@ public:
   template <typename T> [[nodiscard]] T &get() & noexcept RELOCO_LIFETIMEBOUND {
     auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this));
     RELOCO_ASSERT(value != nullptr, "variant does not hold the requested alternative");
-    return *value;
+    RELOCO_UNSAFE("value is not null, asserted above: the live alternative of this variant") { return *value; }
   }
 
   /** @copydoc get() & */
   template <typename T> [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this));
     RELOCO_ASSERT(value != nullptr, "variant does not hold the requested alternative");
-    return *value;
+    RELOCO_UNSAFE("value is not null, asserted above: the live alternative of this variant") { return *value; }
   }
 
   template <typename T> [[nodiscard]] const T &get() const && = delete;
@@ -128,7 +130,9 @@ public:
   template <typename T> [[nodiscard]] T &&get() && noexcept RELOCO_LIFETIMEBOUND {
     auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this));
     RELOCO_ASSERT(value != nullptr, "variant does not hold the requested alternative");
-    return std::move(*value);
+    RELOCO_UNSAFE("value is not null, asserted above: the live alternative of this variant") {
+      return std::move(*value);
+    }
   }
 
   /**
@@ -141,16 +145,20 @@ public:
    * pipeline.
    */
   template <typename T> [[nodiscard]] result<std::reference_wrapper<T>> try_get() & noexcept RELOCO_LIFETIMEBOUND {
-    if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
-      return std::ref(*value);
+    RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
+      if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
+        return std::ref(*value);
+    }
     return reloco::unexpected(error::not_found);
   }
 
   /** @copydoc try_get() & */
   template <typename T>
   [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
-    if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
-      return std::cref(*value);
+    RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
+      if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
+        return std::cref(*value);
+    }
     return reloco::unexpected(error::not_found);
   }
 
@@ -162,16 +170,20 @@ public:
    */
   template <typename T> [[nodiscard]] auto as() & noexcept RELOCO_LIFETIMEBOUND {
     using Result = optional<std::reference_wrapper<T>>;
-    if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
-      return Result(std::ref(*value));
+    RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
+      if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
+        return Result(std::ref(*value));
+    }
     return Result(nullopt);
   }
 
   /** @copydoc as() & */
   template <typename T> [[nodiscard]] auto as() const & noexcept RELOCO_LIFETIMEBOUND {
     using Result = optional<std::reference_wrapper<const T>>;
-    if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
-      return Result(std::cref(*value));
+    RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
+      if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
+        return Result(std::cref(*value));
+    }
     return Result(nullopt);
   }
 
@@ -235,6 +247,7 @@ public:
  * back into itself.
  */
 template <typename... Ts>
-struct is_trivially_relocatable<variant<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<variant<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
 
 } // namespace reloco

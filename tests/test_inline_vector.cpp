@@ -344,18 +344,18 @@ TEST(InlineVectorTest, ReverseIteratesInOrder) {
 }
 
 TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    inline_vector<int, 4> v;
-    ASSERT_TRUE(v.try_push_back(1));
-    ASSERT_TRUE(v.try_push_back(2));
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    inline_vector<int, 4> moved(std::move(v));
-    EXPECT_EQ(moved.size(), 2u);
-    EXPECT_EQ(moved[0], 1);
-    EXPECT_EQ(moved[1], 2);
-    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
-  }
+  inline_vector<int, 4> v;
+  ASSERT_TRUE(v.try_push_back(1));
+  ASSERT_TRUE(v.try_push_back(2));
+
+  inline_vector<int, 4> moved(std::move(v));
+  EXPECT_EQ(moved.size(), 2u);
+  EXPECT_EQ(moved[0], 1);
+  EXPECT_EQ(moved[1], 2);
+  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
@@ -376,21 +376,21 @@ TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
 }
 
 TEST(InlineVectorTest, MoveAssignmentReleasesPreviousElements) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    inline_vector<int, 4> a;
-    ASSERT_TRUE(a.try_push_back(1));
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    inline_vector<int, 4> b;
-    ASSERT_TRUE(b.try_push_back(2));
-    ASSERT_TRUE(b.try_push_back(3));
+  inline_vector<int, 4> a;
+  ASSERT_TRUE(a.try_push_back(1));
 
-    a = std::move(b);
-    EXPECT_EQ(a.size(), 2u);
-    EXPECT_EQ(a[0], 2);
-    EXPECT_EQ(a[1], 3);
-    EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
-  }
+  inline_vector<int, 4> b;
+  ASSERT_TRUE(b.try_push_back(2));
+  ASSERT_TRUE(b.try_push_back(3));
+
+  a = std::move(b);
+  EXPECT_EQ(a.size(), 2u);
+  EXPECT_EQ(a[0], 2);
+  EXPECT_EQ(a[1], 3);
+  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(InlineVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {

@@ -86,14 +86,17 @@
 // RELOCO_UNREACHABLE() / RELOCO_HAS_UNREACHABLE
 //     Optimizer hint for unreachable code. Set RELOCO_HAS_UNREACHABLE to 0
 //     alongside a no-op RELOCO_UNREACHABLE() if the platform has none.
+//     A promise to the optimizer: reloco-tidy treats a use as unsafe code.
+//     reloco's asserts never expand to it.
 //
 // RELOCO_DISABLE_ASSERT / RELOCO_DISABLE_ASSERT_STDIO
-//     Disable RELOCO_ASSERT/RELOCO_DEBUG_ASSERT entirely, or just their
-//     default std::fprintf(stderr, ...) diagnostic, respectively.
+//     Drop RELOCO_ASSERT's message and handler (a failed check still
+//     traps: unsafe code relies on it), or just the default
+//     std::fprintf(stderr, ...) diagnostic, respectively.
 //
 // RELOCO_DEBUG
 //     Force RELOCO_DEBUG_ASSERT to stay active even when NDEBUG is defined,
-//     instead of compiling down to RELOCO_UNREACHABLE()/no-op.
+//     instead of compiling down to a no-op.
 //
 // RELOCO_DEFAULT_ALLOCATOR_CUSTOM
 //     Define (to any value) to take over reloco::reloco_global_alloc::

@@ -92,38 +92,22 @@ struct RELOCO_EXPORT type_operations {
 
 struct RELOCO_EXPORT trivial_type_operations {
   static result<void> clone_one(const type_metadata &type, allocator_ref, void *dest, const void *src) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through type-erased "
-                  "pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; everything here "
-                  "is reached only through the checked public API.") {
-      std::memcpy(dest, src, type.element_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(dest, src, type.element_size); }
     return {};
   } // namespace reloco::detail
 
   static result<void> copy_construct_one(const type_metadata &type, allocator_ref, void *dest,
                                          const void *value_ptr) noexcept {
     if (!value_ptr) {
-      RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
-                    "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
-                    "everything here is reached only through the checked public API.") {
-        std::memset(dest, 0, type.element_size);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { std::memset(dest, 0, type.element_size); }
     } else {
-      RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
-                    "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
-                    "everything here is reached only through the checked public API.") {
-        std::memcpy(dest, value_ptr, type.element_size);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { std::memcpy(dest, value_ptr, type.element_size); }
     }
     return {};
   }
 
   static void relocate_one(const type_metadata &type, void *to, const void *from) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through type-erased "
-                  "pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; everything here "
-                  "is reached only through the checked public API.") {
-      std::memcpy(to, from, type.element_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(to, from, type.element_size); }
   }
 };
 
@@ -148,7 +132,9 @@ constexpr inline bool has_trivial_type_ops =
 template <typename T, typename = void> struct destroy_one_resolver {
   static constexpr auto get() noexcept {
     if constexpr (!std::is_trivially_destructible_v<T>) {
-      return [](const type_metadata &, void *data) noexcept { static_cast<T *>(data)->~T(); };
+      return [](const type_metadata &, void *data) noexcept {
+        RELOCO_UNSAFE("@@REASON@@") { static_cast<T *>(data)->~T(); }
+      };
     } else {
       return nullptr;
     }
@@ -162,7 +148,9 @@ template <typename T, typename = void> struct clone_one_resolver {
     } else if constexpr (is_try_cloneable_v<T> && std::is_nothrow_move_constructible_v<T>) {
       // try_clone_at relocates the clone into place, so pinned types are not cloneable here.
       return [](const type_metadata &, allocator_ref alloc, void *dest, const void *src) noexcept -> result<void> {
-        return construction_helpers::try_clone_at(alloc, static_cast<T *>(dest), *static_cast<const T *>(src));
+        RELOCO_UNSAFE("@@REASON@@") {
+          return construction_helpers::try_clone_at(alloc, static_cast<T *>(dest), *static_cast<const T *>(src));
+        }
       };
     } else {
       return static_cast<decltype(&trivial_type_operations::clone_one)>(nullptr);
@@ -177,20 +165,23 @@ template <typename T> struct copy_construct_one_resolver {
     } else {
       return
           [](const type_metadata &, allocator_ref alloc, void *dest, const void *value_ptr) noexcept -> result<void> {
-            T *ptr = static_cast<T *>(dest);
-            if (!value_ptr) {
-              // --- Path A: Default construction ---
-              if constexpr (!std::is_default_constructible_v<T>) {
-                return reloco::unexpected(error::invalid_argument);
+            RELOCO_UNSAFE("@@REASON@@") {
+              T *ptr = static_cast<T *>(dest);
+              if (!value_ptr) {
+                // --- Path A: Default construction ---
+                if constexpr (!std::is_default_constructible_v<T>) {
+                  return reloco::unexpected(error::invalid_argument);
+                } else {
+                  return construction_helpers::try_construct<T>(alloc, ptr);
+                }
               } else {
-                return construction_helpers::try_construct<T>(alloc, ptr);
-              }
-            } else {
-              // --- Path B: Copy construction ---
-              if constexpr (!is_try_constructible_v<T, const T &> && !std::is_copy_constructible_v<T>) {
-                return reloco::unexpected(error::unsupported_operation);
-              } else {
-                return construction_helpers::try_construct<T>(alloc, ptr, *static_cast<const T *>(value_ptr));
+                // --- Path B: Copy construction ---
+                if constexpr (!is_try_constructible_v<T, const T &> && !std::is_copy_constructible_v<T>) {
+                  return reloco::unexpected(error::unsupported_operation);
+                } else {
+
+                  return construction_helpers::try_construct<T>(alloc, ptr, *static_cast<const T *>(value_ptr));
+                }
               }
             }
           };
@@ -207,15 +198,13 @@ template <typename T> struct relocate_one_resolver {
       return static_cast<decltype(&trivial_type_operations::relocate_one)>(nullptr);
     } else {
       return [](const type_metadata &, void *to, const void *from) noexcept {
-        T *d = static_cast<T *>(to);
-        T *s = const_cast<T *>(static_cast<const T *>(from));
-        RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
-                      "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
-                      "everything here is reached only through the checked public API.") {
+        RELOCO_UNSAFE("@@REASON@@") {
+          T *d = static_cast<T *>(to);
+          T *s = const_cast<T *>(static_cast<const T *>(from));
           new (d) T(std::move(*s));
-        }
-        if constexpr (!std::is_trivially_destructible_v<T>) {
-          s->~T();
+          if constexpr (!std::is_trivially_destructible_v<T>) {
+            s->~T();
+          }
         }
       };
     }

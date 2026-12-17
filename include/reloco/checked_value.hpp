@@ -136,21 +136,15 @@ public:
     return std::move(value_);
   }
 
-  RELOCO_CHECKED constexpr T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") { return &get(); }
+
+  constexpr const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
     return &get();
   }
 
-  RELOCO_CHECKED constexpr const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN("unconsumed") {
-    return &get();
-  }
+  constexpr T &operator*() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") { return get(); }
 
-  RELOCO_CHECKED constexpr T &operator*() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
-    return get();
-  }
-
-  RELOCO_CHECKED constexpr const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
     return get();
   }
 
@@ -209,7 +203,9 @@ template <typename T> checked_value(T) -> checked_value<T>;
  * pointer back into itself; relocating it is safe whenever relocating `T`
  * on its own would be.
  */
-template <typename T> struct is_trivially_relocatable<checked_value<T>> : is_trivially_relocatable<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<checked_value<T>> : is_trivially_relocatable<T> {};
 
 /**
  * @brief Partial specialization for raw pointers.
@@ -291,14 +287,14 @@ public:
   }
 
   /** @brief Dereferences the pointee. Traps if moved from or null. */
-  RELOCO_CHECKED constexpr T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
-    return *value_;
+    RELOCO_UNSAFE("@@REASON@@") { return *value_; }
   }
 
   /** @brief Member access on the pointee. Traps if moved from or null. */
-  RELOCO_CHECKED constexpr T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
     return value_;
@@ -388,6 +384,8 @@ private:
  * @brief `checked_value<T *>` holds only a `T *` and a `bool`, with no
  * pointer back into itself. Always relocatable, regardless of `T`.
  */
-template <typename T> struct is_trivially_relocatable<checked_value<T *>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds a pointer value and no address of its own")
+    is_trivially_relocatable<checked_value<T *>> : std::true_type {};
 
 } // namespace reloco

@@ -42,7 +42,7 @@ public:
       RELOCO_SET_TYPESTATE(consumed) {
     RELOCO_ASSERT(m_node != nullptr, "relink_to: Called on consumed transaction");
     RELOCO_ASSERT(&container != m_container, "relink_to: Trying to mutate original container");
-    inserter(container, *m_node);
+    RELOCO_UNSAFE("@@REASON@@") { inserter(container, *m_node); }
     m_node = nullptr; // Node is safely handed off. Consume the typestate.
   }
 
@@ -57,14 +57,14 @@ public:
   // Safe read-only access to the payload
   const T &get() const & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    return *m_node;
+    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
   }
 
   const T &get() const && = delete;
 
   T &get_mut() & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    return *m_node;
+    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
   }
 
   isolated_node_tx &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
@@ -105,22 +105,25 @@ public:
       : m_container(&c), m_curr(c.begin()), m_pred(static_cast<Pred &&>(p)) {}
 
   [[nodiscard]] optional<isolated_node_tx<Container, typename Container::value_type>> next_impl() noexcept {
-    while (m_curr != m_container->end()) {
-      auto &item = *m_curr;
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (m_curr != m_container->end()) {
+        auto &item = *m_curr;
 
-      if (m_pred(item)) {
-        // The pipeline performs the unsafe topological mutation internally.
-        // `erase` returns the iterator to the element following the one just
-        // unlinked (matching `boost::intrusive`/`std::list::erase`), so the
-        // traversal cursor advances directly off of it instead of needing a
-        // separate lookahead `++m_curr` before mutating.
-        m_curr = m_container->erase(m_curr);
+        if (m_pred(item)) {
+          // The pipeline performs the unsafe topological mutation internally.
+          // `erase` returns the iterator to the element following the one just
+          // unlinked (matching `boost::intrusive`/`std::list::erase`), so the
+          // traversal cursor advances directly off of it instead of needing a
+          // separate lookahead `++m_curr` before mutating.
 
-        // Yield the safe RAII typestate wrapper downstream
-        return isolated_node_tx<Container, typename Container::value_type>{item, *m_container};
+          m_curr = m_container->erase(m_curr);
+
+          // Yield the safe RAII typestate wrapper downstream
+          return isolated_node_tx<Container, typename Container::value_type>{item, *m_container};
+        }
+
+        ++m_curr;
       }
-
-      ++m_curr;
     }
     return nullopt;
   }

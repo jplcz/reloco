@@ -127,10 +127,12 @@ public:
         return;
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      auto ins_res = set.try_insert(std::move(const_cast<T &>(elem)));
-      if (!ins_res) {
-        failed = true;
-        first_error = ins_res.error();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto ins_res = set.try_insert(std::move(const_cast<T &>(elem)));
+        if (!ins_res) {
+          failed = true;
+          first_error = ins_res.error();
+        }
       }
     });
     base::clear();
@@ -190,7 +192,7 @@ struct container_ref_traits<inline_flat_set<T, Capacity, Compare>> {
     }
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    return const_cast<element_type *>(&found_res->get());
+    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
   }
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
@@ -198,7 +200,9 @@ struct container_ref_traits<inline_flat_set<T, Capacity, Compare>> {
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    c.for_each([visitor_ctx, visit](const T &val) noexcept { visit(visitor_ctx, val, const_cast<T &>(val)); });
+    c.for_each([visitor_ctx, visit](const T &val) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+    });
   }
 };
 
@@ -234,7 +238,8 @@ struct collection_view_traits<inline_flat_set<T, Capacity, Compare>> {
  * `inline_vector.hpp`).
  */
 template <typename T, std::size_t Capacity, typename Compare>
-struct is_trivially_relocatable<inline_flat_set<T, Capacity, Compare>>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<inline_flat_set<T, Capacity, Compare>>
     : std::bool_constant<is_trivially_relocatable_v<T> && is_trivially_relocatable_v<Compare>> {};
 
 } // namespace reloco

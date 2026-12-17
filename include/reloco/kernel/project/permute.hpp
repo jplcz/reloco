@@ -29,9 +29,11 @@ template <std::size_t... P> [[nodiscard]] constexpr bool is_permutation_of_dimen
   reloco::array<bool, n> seen{};
 
   for (std::size_t i = 0; i < n; ++i) {
-    if (p.unchecked_at(i) >= n || seen.unchecked_at(p.unchecked_at(i))) // p[i] < n is checked first
-      return false;
-    seen.unchecked_at(p.unchecked_at(i)) = true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (p.unchecked_at(i) >= n || seen.unchecked_at(p.unchecked_at(i))) // p[i] < n is checked first
+        return false;
+      seen.unchecked_at(p.unchecked_at(i)) = true;
+    }
   }
 
   return true;
@@ -55,8 +57,10 @@ template <std::size_t... P, class T, std::size_t R, class S>
   reloco::array<std::size_t, R> str{};
 
   for (std::size_t d = 0; d < R; ++d) { // order[d] < R was proven at compile time
-    ext.unchecked_at(d) = v.extent(order.unchecked_at(d));
-    str.unchecked_at(d) = v.stride(order.unchecked_at(d));
+    RELOCO_UNSAFE("@@REASON@@") {
+      ext.unchecked_at(d) = v.extent(order.unchecked_at(d));
+      str.unchecked_at(d) = v.stride(order.unchecked_at(d));
+    }
   }
 
   return detail::tensor_access::make(v.storage(), shape<R>(ext), dynamic_strides<R>(str));
@@ -79,14 +83,18 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   for (std::size_t d = 0; d < R; ++d) {
     if (d == A || d == B)
       continue;
-    ext.unchecked_at(out) = v.extent(d); // out < R - 2 here, since two dimensions are skipped
-    str.unchecked_at(out) = v.stride(d);
+    RELOCO_UNSAFE("@@REASON@@") {
+      ext.unchecked_at(out) = v.extent(d); // out < R - 2 here, since two dimensions are skipped
+      str.unchecked_at(out) = v.stride(d);
+    }
     ++out;
   }
   // Step i reaches i * stride(A) + i * stride(B), which a non-empty parent already reaches. With fewer than two
   // steps the stride is never multiplied by anything but zero, so 0 avoids an overflowing sum in an empty parent.
-  ext.unchecked_at(R - 2) = n;
-  str.unchecked_at(R - 2) = n < 2 ? 0 : v.stride(A) + v.stride(B);
+  RELOCO_UNSAFE("@@REASON@@") {
+    ext.unchecked_at(R - 2) = n;
+    str.unchecked_at(R - 2) = n < 2 ? 0 : v.stride(A) + v.stride(B);
+  }
 
   return detail::tensor_access::make(v.storage(), shape<R - 1>(ext), dynamic_strides<R - 1>(str));
 }

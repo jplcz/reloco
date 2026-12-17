@@ -118,8 +118,10 @@ public:
     // identical const_cast.
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     // NOLINTNEXTLINE(reloco-banned-construct)
-    auto &mutable_pair = const_cast<value_type &>(found->get());
-    return std::ref(mutable_pair.second);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &mutable_pair = const_cast<value_type &>(found->get());
+      return std::ref(mutable_pair.second);
+    }
   }
 
   /**
@@ -200,7 +202,7 @@ public:
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
     });
   }
 
@@ -251,7 +253,7 @@ struct container_ref_traits<flat_hash_map<Key, Mapped, Hash, KeyEqual>> {
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
     });
   }
 };
@@ -262,7 +264,9 @@ struct container_ref_traits<flat_hash_map<Key, Mapped, Hash, KeyEqual>> {
  * rationale as `flat_hash_set`.
  */
 template <typename Key, typename Mapped, typename Hash, typename KeyEqual>
-struct is_trivially_relocatable<flat_hash_map<Key, Mapped, Hash, KeyEqual>>
+struct RELOCO_UNSAFE("its slots live in memory it points to and refer to no address of its own: it relocates when its "
+                     "inline hasher and comparator do")
+    is_trivially_relocatable<flat_hash_map<Key, Mapped, Hash, KeyEqual>>
     : std::conjunction<is_trivially_relocatable<Hash>, is_trivially_relocatable<KeyEqual>> {};
 
 } // namespace reloco

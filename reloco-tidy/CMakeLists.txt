@@ -73,6 +73,7 @@ add_library(reloco-tidy MODULE
     src/StdModel.cpp
     src/Mir.cpp
     src/BorrowCheck.cpp
+    src/UninitCheck.cpp
     src/Unsafe.cpp
     src/UnsafeCheck.cpp)
 set_target_properties(reloco-tidy PROPERTIES

@@ -53,8 +53,10 @@ public:
   /** @brief Resumes the task once. Polling a task that already delivered its result is a checked failure. */
   [[nodiscard]] reloco::poll<result<T>> poll(context &cx) noexcept {
     RELOCO_ASSERT(!delivered_, "poll_task::poll: polled again after the result was delivered");
-    if (slot_)
-      slot_->current = cx.get_waker();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (slot_)
+        slot_->current = cx.get_waker();
+    }
     task_.resume();
     if (!task_.done())
       return reloco::poll<result<T>>::pending();

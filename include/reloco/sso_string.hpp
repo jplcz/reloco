@@ -453,12 +453,12 @@ public:
 
   // ---- element access (checked / fallible / explicitly-unsafe tiers) ----
 
-  RELOCO_CHECKED [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
@@ -609,7 +609,7 @@ public:
   // Implicit by design: part of the documented value-like API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   [[nodiscard]] operator std::basic_string_view<CharT, TraitsT>() const & noexcept RELOCO_LIFETIMEBOUND {
-    return std::basic_string_view<CharT, TraitsT>(data(), size_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string_view<CharT, TraitsT>(data(), size_); }
   }
   // std-interop-end
 
@@ -618,7 +618,7 @@ public:
   // Allocates through std::allocator; its failure mode is the standard library's, not ours.
   // NOLINTNEXTLINE(reloco-noexcept)
   explicit operator std::basic_string<CharT, TraitsT>() const {
-    return std::basic_string<CharT, TraitsT>(data(), size_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string<CharT, TraitsT>(data(), size_); }
   }
   // std-interop-end
 
@@ -675,7 +675,7 @@ private:
   }
 
   allocator_ref alloc_{};
-  CharT sso_buf_[sso_capacity + 1]{};
+  RELOCO_UNSAFE("indexed only below size() + 1 while the string is short") CharT sso_buf_[sso_capacity + 1] {};
   CharT *data_{sso_buf_};
   size_type size_{0};
   size_type cap_{sso_capacity};

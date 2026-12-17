@@ -246,12 +246,10 @@ public:
 
     constexpr cursor() noexcept = default;
 
-    RELOCO_CHECKED [[nodiscard]] reference operator*() noexcept RELOCO_LIFETIMEBOUND {
-      return detail::unwrap_item(*current_);
-    }
+    [[nodiscard]] reference operator*() noexcept RELOCO_LIFETIMEBOUND { return detail::unwrap_item(*current_); }
 
     cursor &operator++() & noexcept {
-      current_ = owner_->next();
+      RELOCO_UNSAFE("@@REASON@@") { current_ = owner_->next(); }
       return *this;
     }
 
@@ -719,7 +717,9 @@ public:
   }
 
 private:
-  [[nodiscard]] Derived &derived() & noexcept RELOCO_LIFETIMEBOUND { return static_cast<Derived &>(*this); }
+  [[nodiscard]] Derived &derived() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+  }
 };
 
 namespace detail {
@@ -751,9 +751,11 @@ public:
   [[nodiscard]] optional<item_type> next_impl() noexcept {
     if (current_ == last_)
       return optional<item_type>();
-    item_type ref(*current_);
-    ++current_;
-    return ref;
+    RELOCO_UNSAFE("@@REASON@@") {
+      item_type ref(*current_);
+      ++current_;
+      return ref;
+    }
   }
 
   template <typename I = It, typename S = Sentinel,
@@ -764,8 +766,10 @@ public:
     if (current_ == last_) {
       return optional<item_type>();
     }
-    --last_;
-    return item_type(*last_);
+    RELOCO_UNSAFE("@@REASON@@") {
+      --last_;
+      return item_type(*last_);
+    }
   }
 
 private:
@@ -1122,7 +1126,7 @@ public:
       if (current_.has_value()) {
         if (inner_it_ != inner_end_) {
           optional<item_type> item = take_current();
-          ++inner_it_;
+          RELOCO_UNSAFE("@@REASON@@") { ++inner_it_; }
           return item;
         }
         current_.reset();
@@ -1141,11 +1145,11 @@ private:
   // moves on); a trivially copyable owned range (an array of scalars) is copied from.
   optional<item_type> take_current() noexcept {
     if constexpr (detail::flatten_yields_references_v<Upstream> || std::is_trivially_copyable_v<inner_type>) {
-      return item_type(*inner_it_);
+      RELOCO_UNSAFE("@@REASON@@") { return item_type(*inner_it_); }
     } else {
       static_assert(std::is_nothrow_move_constructible_v<item_type>,
                     "flatten: elements of a range held by value are moved out and must be nothrow-movable");
-      return item_type(std::move(*inner_it_));
+      RELOCO_UNSAFE("@@REASON@@") { return item_type(std::move(*inner_it_)); }
     }
   }
 

@@ -140,9 +140,11 @@ public:
     auto it = this->upper_bound(address, this->key_comp());
     if (it == this->begin())
       return reloco::unexpected(error::not_found);
-    --it;
-    if (address < end_of_(*it))
-      return &*it;
+    RELOCO_UNSAFE("@@REASON@@") {
+      --it;
+      if (address < end_of_(*it))
+        return &*it;
+    }
     return reloco::unexpected(error::not_found);
   }
 
@@ -223,8 +225,10 @@ public:
    * happen for malformed/overlapping input).
    */
   result<T *> insert_sorted(T &target) noexcept {
-    if (auto [it, inserted] = this->insert_unique(target); inserted)
-      return &*it;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (auto [it, inserted] = this->insert_unique(target); inserted)
+        return &*it;
+    }
     return reloco::unexpected(error::already_exists);
   }
 
@@ -246,8 +250,10 @@ public:
     }
     resizer(target, new_start, new_end);
     this->erase(this->iterator_to(target));
-    if (auto [it, inserted] = this->insert_unique(target); inserted)
-      return &*it;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (auto [it, inserted] = this->insert_unique(target); inserted)
+        return &*it;
+    }
     return reloco::unexpected(
         error::already_exists); // Should be unreachable: the overlap check above already excludes this.
   }
@@ -304,17 +310,19 @@ public:
     if (it == this->end())
       return;
     auto next = it;
-    ++next;
+    RELOCO_UNSAFE("@@REASON@@") { ++next; }
     while (next != this->end()) {
-      T &a = *it;
-      T &b = *next;
-      if (validator(a, b)) {
-        merger(a, b);
-        next = this->erase(next);
-        disposer(&b);
-      } else {
-        it = next;
-        ++next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        T &a = *it;
+        T &b = *next;
+        if (validator(a, b)) {
+          merger(a, b);
+          next = this->erase(next);
+          disposer(&b);
+        } else {
+          it = next;
+          ++next;
+        }
       }
     }
   }

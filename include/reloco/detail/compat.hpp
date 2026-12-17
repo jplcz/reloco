@@ -498,9 +498,9 @@
  * never to return nullptr.
  */
 #if RELOCO_HAS_ATTRIBUTE(returns_nonnull)
-#define RELOCO_RETURNS_NONNULL __attribute__((returns_nonnull))
+#define RELOCO_RETURNS_NONNULL(reason) __attribute__((returns_nonnull)) RELOCO_UNSAFE_ATTR(reason)
 #else
-#define RELOCO_RETURNS_NONNULL
+#define RELOCO_RETURNS_NONNULL(reason) RELOCO_UNSAFE_ATTR(reason)
 #endif
 
 /**
@@ -510,11 +510,11 @@
  * @param pos2 Optional 2-based index of the element size argument.
  */
 #if RELOCO_HAS_ATTRIBUTE(alloc_size)
-#define RELOCO_ATTR_ALLOC_SIZE(pos1) __attribute__((alloc_size(pos1)))
-#define RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2) __attribute__((alloc_size(pos1, pos2)))
+#define RELOCO_ATTR_ALLOC_SIZE(pos1, reason) __attribute__((alloc_size(pos1))) RELOCO_UNSAFE_ATTR(reason)
+#define RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2, reason) __attribute__((alloc_size(pos1, pos2))) RELOCO_UNSAFE_ATTR(reason)
 #else
-#define RELOCO_ATTR_ALLOC_SIZE(pos1)
-#define RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2)
+#define RELOCO_ATTR_ALLOC_SIZE(pos1, reason) RELOCO_UNSAFE_ATTR(reason)
+#define RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2, reason) RELOCO_UNSAFE_ATTR(reason)
 #endif
 
 /**
@@ -523,7 +523,7 @@
  * @param pos 1-based index of the alignment argument.
  */
 #if RELOCO_HAS_ATTRIBUTE(alloc_align)
-#define RELOCO_ATTR_ALLOC_ALIGN(pos) __attribute__((alloc_align(pos)))
+#define RELOCO_ATTR_ALLOC_ALIGN(pos, reason) __attribute__((alloc_align(pos))) RELOCO_UNSAFE_ATTR(reason)
 #else
-#define RELOCO_ATTR_ALLOC_ALIGN(pos)
+#define RELOCO_ATTR_ALLOC_ALIGN(pos, reason) RELOCO_UNSAFE_ATTR(reason)
 #endif

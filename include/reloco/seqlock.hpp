@@ -40,20 +40,22 @@ public:
     ~write_guard() noexcept RELOCO_RELEASE() RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       if (cell_ != nullptr) {
         // Release seqlock: Publish payload to readers and transition seq to EVEN
-        cell_->seq_.fetch_add(1, std::memory_order_release);
-        // Release hardware mutex: Allow the next writer to proceed
-        cell_->mutex_.unlock();
+        RELOCO_UNSAFE("@@REASON@@") {
+          cell_->seq_.fetch_add(1, std::memory_order_release);
+          // Release hardware mutex: Allow the next writer to proceed
+          cell_->mutex_.unlock();
+        }
       }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return cell_->payload_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->payload_; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return &cell_->payload_;
+      RELOCO_UNSAFE("@@REASON@@") { return &cell_->payload_; }
     }
 
   private:
@@ -90,7 +92,7 @@ public:
     // TSA is explicitly disabled here because readers mathematically bypass the mutex.
     explicit read_tx(const guarded_seqlock &lock) noexcept
         RELOCO_RETURN_TYPESTATE(unconsumed) RELOCO_NO_THREAD_SAFETY_ANALYSIS : cell_(&lock) {
-      start_seq_ = cell_->seq_.load(std::memory_order_acquire);
+      RELOCO_UNSAFE("@@REASON@@") { start_seq_ = cell_->seq_.load(std::memory_order_acquire); }
 
       // Early bailout: Only copy if the sequence is EVEN (no writer is active)
       if (start_seq_ % 2 == 0) {
@@ -110,7 +112,7 @@ public:
       std::atomic_thread_fence(std::memory_order_acquire);
 
       // Did a writer acquire the lock while we were copying?
-      return start_seq_ == cell_->seq_.load(std::memory_order_relaxed);
+      RELOCO_UNSAFE("@@REASON@@") { return start_seq_ == cell_->seq_.load(std::memory_order_relaxed); }
     }
 
     [[nodiscard]] T extract() const noexcept RELOCO_CALLABLE_WHEN(unconsumed) { return snapshot_; }

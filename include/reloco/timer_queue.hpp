@@ -127,10 +127,12 @@ public:
   sleep_awaiter(timer_queue<N> &queue, const waker &w, std::uint64_t deadline) noexcept
       : queue_(&queue), waker_(w), deadline_(deadline) {}
 
-  [[nodiscard]] bool await_ready() const noexcept { return queue_->now() >= deadline_; }
+  [[nodiscard]] bool await_ready() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return queue_->now() >= deadline_; }
+  }
 
   [[nodiscard]] bool await_suspend(std::coroutine_handle<>) noexcept {
-    status_ = queue_->try_register(deadline_, waker_);
+    RELOCO_UNSAFE("@@REASON@@") { status_ = queue_->try_register(deadline_, waker_); }
     return status_.has_value();
   }
 

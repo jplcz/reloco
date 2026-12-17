@@ -97,18 +97,24 @@ public:
   sso_vec_deque &operator=(const sso_vec_deque &) = delete;
 
   sso_vec_deque(sso_vec_deque &&other) noexcept : base_t(this->storage_bytes_, InlineCapacity, other.get_allocator()) {
-    base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    RELOCO_UNSAFE("@@REASON@@") {
+      base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+    }
   }
 
   sso_vec_deque &operator=(sso_vec_deque &&other) noexcept {
     if (this != &other) {
       this->clear();
-      base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("@@REASON@@") {
+        base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
 
-  ~sso_vec_deque() noexcept { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  ~sso_vec_deque() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+  }
 
   // ---- fallible construction / cloning (see concepts.hpp) ----
 
@@ -166,23 +172,29 @@ public:
 
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
-    if (!ops->clone_range)
-      return reloco::unexpected(error::unsupported_operation);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!ops->clone_range)
+        return reloco::unexpected(error::unsupported_operation);
+    }
 
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
-      if (!cr1)
-        return reloco::unexpected(cr1.error());
-      clone.len_ += s1.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
+        if (!cr1)
+          return reloco::unexpected(cr1.error());
+        clone.len_ += s1.size();
+      }
     }
 
     if (!s2.empty()) {
-      auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
-      if (!cr2)
-        return reloco::unexpected(cr2.error());
-      clone.len_ += s2.size();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
+        if (!cr2)
+          return reloco::unexpected(cr2.error());
+        clone.len_ += s2.size();
+      }
     }
 
     return clone;

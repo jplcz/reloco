@@ -139,7 +139,7 @@ public:
   }
 
   /** @brief The stride of dimension `d`; asserts `d < rank`. */
-  RELOCO_CHECKED [[nodiscard]] constexpr std::size_t operator[](std::size_t d) const noexcept {
+  [[nodiscard]] constexpr std::size_t operator[](std::size_t d) const noexcept {
     RELOCO_ASSERT(d < rank, "strides: dimension out of range");
     return select(d, std::make_index_sequence<rank>{});
   }

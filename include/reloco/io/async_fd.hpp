@@ -90,9 +90,11 @@ public:
   ~fd_awaiter() = default;
 
   [[nodiscard]] bool await_ready() noexcept {
-    if (cancel_ && cancel_->emitted()) {
-      outcome_ = reloco::unexpected(error::operation_canceled);
-      return true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (cancel_ && cancel_->emitted()) {
+        outcome_ = reloco::unexpected(error::operation_canceled);
+        return true;
+      }
     }
     if (auto r = op_.attempt(); r.has_value()) {
       outcome_ = std::move(*r);
@@ -106,12 +108,14 @@ public:
     watch_.on_ready([this](io_events) noexcept { on_ready(); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      slot_.connect(*cancel_);
+      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); }
     }
-    if (auto armed = watch_.arm(*reactor_, fd_, Op::wanted, trigger::oneshot); !armed && decide()) {
-      outcome_ = reloco::unexpected(armed.error());
-      (void)slot_.disconnect();
-      return false; // never suspended, and nobody else will complete
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (auto armed = watch_.arm(*reactor_, fd_, Op::wanted, trigger::oneshot); !armed && decide()) {
+        outcome_ = reloco::unexpected(armed.error());
+        (void)slot_.disconnect();
+        return false; // never suspended, and nobody else will complete
+      }
     }
     return sync_.finish_setup(); // nothing of *this after this line
   }

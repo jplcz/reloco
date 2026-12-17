@@ -68,6 +68,7 @@ namespace reloco::detail {
 // across translation units for no real code-size benefit.
 // ---------------------------------------------------------------------------
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_leftmost(const node_header *node) noexcept {
   if (!node)
     return nullptr;
@@ -76,10 +77,12 @@ namespace reloco::detail {
   return node;
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_leftmost(node_header *node) noexcept {
   return const_cast<node_header *>(bst_leftmost(static_cast<const node_header *>(node)));
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_rightmost(const node_header *node) noexcept {
   if (!node)
     return nullptr;
@@ -88,10 +91,12 @@ namespace reloco::detail {
   return node;
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_rightmost(node_header *node) noexcept {
   return const_cast<node_header *>(bst_rightmost(static_cast<const node_header *>(node)));
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_successor(const node_header *node) noexcept {
   if (!node)
     return nullptr;
@@ -105,10 +110,12 @@ namespace reloco::detail {
   return parent;
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_successor(node_header *node) noexcept {
   return const_cast<node_header *>(bst_successor(static_cast<const node_header *>(node)));
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_predecessor(const node_header *node) noexcept {
   if (!node)
     return nullptr;
@@ -122,6 +129,7 @@ namespace reloco::detail {
   return parent;
 }
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_predecessor(node_header *node) noexcept {
   return const_cast<node_header *>(bst_predecessor(static_cast<const node_header *>(node)));
 }
@@ -131,6 +139,7 @@ namespace reloco::detail {
 /// `nullptr`) -- CLRS's "transplant". Updates @p root itself when @p target
 /// had no parent. Only relinks `parent`/`left`/`right`; never touches a
 /// payload, so it is entirely `T`-independent.
+RELOCO_UNSAFE("callers pass a node of the tree rooted at root, and null or a subtree to put in its place")
 inline void bst_transplant(node_header *&root, node_header *target, node_header *replacement) noexcept {
   if (!target->parent())
     root = replacement;
@@ -150,6 +159,7 @@ inline void bst_transplant(node_header *&root, node_header *target, node_header 
  * `tree_base.ipp`: this is genuine branchy logic (three deletion cases),
  * unlike the handful of one-line navigation helpers above.
  */
+RELOCO_UNSAFE("callers pass a node linked in the tree rooted at root")
 RELOCO_API void bst_unlink(node_header *&root, node_header *node) noexcept;
 
 /**
@@ -163,6 +173,7 @@ RELOCO_API void bst_unlink(node_header *&root, node_header *node) noexcept;
  * KeyOf)`.
  */
 RELOCO_FREES(3)
+RELOCO_UNSAFE("callers pass an unlinked node that alloc allocated for type, holding a live payload; it is freed once")
 RELOCO_API void bst_destroy_node(allocator_ref alloc, const type_metadata &type, const type_operations &ops,
                                  node_header *node) noexcept;
 
@@ -175,6 +186,7 @@ RELOCO_API void bst_destroy_node(allocator_ref alloc, const type_metadata &type,
  * `tree_base.ipp`.
  */
 RELOCO_FREES(0)
+RELOCO_UNSAFE("callers pass the root of a well-formed tree whose nodes alloc allocated for type")
 RELOCO_API void bst_clear(node_header *&root, allocator_ref alloc, const type_metadata &type,
                           const type_operations &ops) noexcept;
 
@@ -201,15 +213,18 @@ public:
    * without a predecessor to walk up from -- `node_header` itself has no
    * way back to the tree once you have walked off its far edge.
    */
+  RELOCO_UNSAFE("callers pass null or a node of the tree rooted at root, which outlives the iterator")
   constexpr tree_const_iterator(const node_header *node, const node_header *root) noexcept : node_(node), root_(root) {}
 
   [[nodiscard]] reference operator*() const noexcept {
-    return *std::launder(static_cast<const T *>(node_base::payload_of(node_, metadata_for<T>)));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return *std::launder(static_cast<const T *>(node_base::payload_of(node_, metadata_for<T>)));
+    }
   }
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   tree_const_iterator &operator++() noexcept {
-    node_ = bst_successor(node_);
+    RELOCO_UNSAFE("@@REASON@@") { node_ = bst_successor(node_); }
     return *this;
   }
   tree_const_iterator operator++(int) noexcept {
@@ -218,7 +233,7 @@ public:
     return tmp;
   }
   tree_const_iterator &operator--() noexcept {
-    node_ = node_ ? bst_predecessor(node_) : bst_rightmost(root_);
+    RELOCO_UNSAFE("@@REASON@@") { node_ = node_ ? bst_predecessor(node_) : bst_rightmost(root_); }
     return *this;
   }
   tree_const_iterator operator--(int) noexcept {
@@ -250,6 +265,7 @@ struct unbalanced_policy {
   static void after_insert(node_header *&, node_header *) noexcept {}
 
   /// @brief Unlinks @p node from the tree rooted at @p root.
+  RELOCO_UNSAFE("callers pass a node linked in the tree rooted at root")
   static void unlink(node_header *&root, node_header *node) noexcept { bst_unlink(root, node); }
 };
 
@@ -258,6 +274,7 @@ struct unbalanced_policy {
  * rooted at @p root, or 0 when empty. Iterative (parent-link walk), so it is
  * safe on degenerate trees. Diagnostic/testing aid; `O(n)`.
  */
+RELOCO_UNSAFE("callers pass null or the root of a well-formed tree")
 [[nodiscard]] inline std::size_t bst_height(const node_header *root) noexcept {
   std::size_t best = 0;
   std::size_t depth = 1;
@@ -374,29 +391,40 @@ public:
     while (src) {
       const header *src_child = nullptr;
       header **dst_slot = nullptr;
-      if (src->left && !dst->left) {
-        src_child = src->left;
-        dst_slot = &dst->left;
-      } else if (src->right && !dst->right) {
-        src_child = src->right;
-        dst_slot = &dst->right;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (src->left && !dst->left) {
+
+          src_child = src->left;
+          dst_slot = &dst->left;
+
+        } else if (src->right && !dst->right) {
+
+          src_child = src->right;
+          dst_slot = &dst->right;
+        }
       }
       if (!src_child) {
-        src = src->parent();
-        dst = dst->parent();
+        RELOCO_UNSAFE("@@REASON@@") {
+          src = src->parent();
+          dst = dst->parent();
+        }
         continue;
       }
       auto child_copy = try_clone_node(alloc, src_child);
       if (!child_copy)
         return reloco::unexpected(
             child_copy.error()); // `cloned` (partial, left/right-consistent) is torn down by its dtor
-      *dst_slot = *child_copy;
-      (*child_copy)->set_parent(dst);
+      RELOCO_UNSAFE("@@REASON@@") {
+        *dst_slot = *child_copy;
+        (*child_copy)->set_parent(dst);
+      }
       src = src_child;
       dst = *child_copy;
     }
-    cloned->first_ = bst_leftmost(cloned->root_);
-    cloned->last_ = bst_rightmost(cloned->root_);
+    RELOCO_UNSAFE("@@REASON@@") {
+      cloned->first_ = bst_leftmost(cloned->root_);
+      cloned->last_ = bst_rightmost(cloned->root_);
+    }
     cloned->size_ = size_;
     return std::move(*cloned);
   }
@@ -409,10 +437,12 @@ public:
   [[nodiscard]] bool empty() const noexcept { return size_ == 0; }
 
   /// @brief Height of the tree (longest root-to-leaf node count, 0 when empty); `O(n)` diagnostic.
-  [[nodiscard]] size_type height() const noexcept { return bst_height(root_); }
+  [[nodiscard]] size_type height() const noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return bst_height(root_); }
+  }
 
   void clear() noexcept {
-    bst_clear(root_, alloc_, metadata_for<T>, *get_type_operations_for<T>());
+    RELOCO_UNSAFE("@@REASON@@") { bst_clear(root_, alloc_, metadata_for<T>, *get_type_operations_for<T>()); }
     first_ = last_ = nullptr;
     size_ = 0;
   }
@@ -442,11 +472,11 @@ public:
       const key_type &current_key = key_of(value_of(current));
       if (comp_(key, current_key)) {
         parent = current;
-        current = current->left;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
         insert_left = true;
       } else if (comp_(current_key, key)) {
         parent = current;
-        current = current->right;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
         insert_left = false;
       } else {
         return reloco::unexpected(error::already_exists);
@@ -458,26 +488,29 @@ public:
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
-    auto ctor_res = construction_helpers::try_construct<T>(
-        alloc_, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(value));
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto ctor_res = construction_helpers::try_construct<T>(
+          alloc_, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(value));
 
-    if (!ctor_res) {
-      node_base::deallocate_node(alloc_, node, metadata_for<T>);
-      return reloco::unexpected(ctor_res.error());
+      if (!ctor_res) {
+        node_base::deallocate_node(alloc_, node, metadata_for<T>);
+        return reloco::unexpected(ctor_res.error());
+      }
+
+      node->set_parent(parent);
+      if (!parent)
+        root_ = node;
+      else if (insert_left)
+        parent->left = node;
+      else
+        parent->right = node;
+
+      note_inserted(node, parent, insert_left);
+      Balance::after_insert(root_, node);
+      ++size_;
+
+      return std::ref(value_of(node));
     }
-
-    node->set_parent(parent);
-    if (!parent)
-      root_ = node;
-    else if (insert_left)
-      parent->left = node;
-    else
-      parent->right = node;
-    note_inserted(node, parent, insert_left);
-    Balance::after_insert(root_, node);
-    ++size_;
-
-    return std::ref(value_of(node));
   }
 
   template <typename Key> [[nodiscard]] bool contains(const Key &key) const noexcept {
@@ -498,7 +531,7 @@ public:
     if (!node)
       return reloco::unexpected(error::not_found);
     unlink_node(node);
-    bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+    RELOCO_UNSAFE("@@REASON@@") { bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node); }
     --size_;
     return {};
   }
@@ -563,13 +596,13 @@ public:
    */
   template <typename Key>
   [[nodiscard]] const_iterator lower_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    return const_iterator(lower_bound_node(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(lower_bound_node(key), root_); }
   }
 
   /** @brief First element whose key is greater than @p key (C++ `upper_bound`), or `end()`. */
   template <typename Key>
   [[nodiscard]] const_iterator upper_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    return const_iterator(upper_bound_node(key), root_);
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(upper_bound_node(key), root_); }
   }
 
   template <typename Key> auto lower_bound(const Key &) const && = delete;
@@ -614,13 +647,17 @@ public:
     } else if (last && comp_(key_of(value_of(last)), key_of(value_of(first)))) {
       first = last;
     }
-    return const_range(const_iterator(first, root_), const_iterator(last, root_));
+    RELOCO_UNSAFE("@@REASON@@") { return const_range(const_iterator(first, root_), const_iterator(last, root_)); }
   }
 
   template <typename R> auto range(const R &) const && = delete;
 
-  [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(first_, root_); }
-  [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(nullptr, root_); }
+  [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(first_, root_); }
+  }
+  [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(nullptr, root_); }
+  }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return end(); }
 
@@ -646,13 +683,17 @@ public:
   template <typename Pred> void retain(Pred &&pred) & noexcept {
     header *node = first_;
     while (node) {
-      header *next = bst_successor(node);
-      if (!pred(std::as_const(value_of(node)))) {
-        unlink_node(node);
-        bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
-        --size_;
+      RELOCO_UNSAFE("@@REASON@@") {
+        header *next = bst_successor(node);
+        if (!pred(std::as_const(value_of(node)))) {
+          unlink_node(node);
+
+          bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+
+          --size_;
+        }
+        node = next;
       }
-      node = next;
     }
   }
 
@@ -669,11 +710,13 @@ public:
   void append(tree_base &other) & noexcept {
     header *node = other.first_;
     while (node) {
-      header *next = bst_successor(node);
-      other.unlink_node(node);
-      --other.size_;
-      insert_node(node);
-      node = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        header *next = bst_successor(node);
+        other.unlink_node(node);
+        --other.size_;
+        insert_node(node);
+        node = next;
+      }
     }
   }
 
@@ -730,8 +773,10 @@ private:
   /// dependent cache misses, and the next node is known before the comparison finishes.
   static void prefetch_children(const header *node) noexcept {
 #if defined(__GNUC__) || defined(__clang__)
-    __builtin_prefetch(node->left);
-    __builtin_prefetch(node->right);
+    RELOCO_UNSAFE("@@REASON@@") {
+      __builtin_prefetch(node->left);
+      __builtin_prefetch(node->right);
+    }
 #else
     (void)node;
 #endif
@@ -750,11 +795,13 @@ private:
 
   /// Unlinks @p node from this tree, keeping the cached `first_`/`last_` ends valid.
   void unlink_node(header *node) noexcept {
-    if (node == first_)
-      first_ = bst_successor(node);
-    if (node == last_)
-      last_ = bst_predecessor(node);
-    Balance::unlink(root_, node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (node == first_)
+        first_ = bst_successor(node);
+      if (node == last_)
+        last_ = bst_predecessor(node);
+    }
+    RELOCO_UNSAFE("@@REASON@@") { Balance::unlink(root_, node); }
   }
 
   /// @brief Allocates one unlinked node holding a clone of @p src's payload, with @p src's `aux` bit.
@@ -767,28 +814,34 @@ private:
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
-    auto ctor_res = construction_helpers::try_construct<T>(
-        alloc, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(*value_copy));
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto ctor_res = construction_helpers::try_construct<T>(
+          alloc, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(*value_copy));
 
-    if (!ctor_res) {
-      node_base::deallocate_node(alloc, node, metadata_for<T>);
-      return reloco::unexpected(ctor_res.error());
+      if (!ctor_res) {
+        node_base::deallocate_node(alloc, node, metadata_for<T>);
+        return reloco::unexpected(ctor_res.error());
+      }
+      node->set_aux(src->aux());
+      return node;
     }
-    node->set_aux(src->aux());
-    return node;
   }
 
   [[nodiscard]] static T &value_of(header *node) noexcept {
-    return *std::launder(static_cast<T *>(node_base::payload_of(node, metadata_for<T>)));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return *std::launder(static_cast<T *>(node_base::payload_of(node, metadata_for<T>)));
+    }
   }
   [[nodiscard]] static const T &value_of(const header *node) noexcept {
-    return *std::launder(static_cast<const T *>(node_base::payload_of(node, metadata_for<T>)));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return *std::launder(static_cast<const T *>(node_base::payload_of(node, metadata_for<T>)));
+    }
   }
 
   [[nodiscard]] value_type pop_node(header *node) noexcept {
     value_type value(std::move(value_of(node)));
     unlink_node(node);
-    bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+    RELOCO_UNSAFE("@@REASON@@") { bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node); }
     --size_;
     return value;
   }
@@ -813,32 +866,36 @@ private:
       const key_type &current_key = key_of(value_of(current));
       if (comp_(key, current_key)) {
         parent = current;
-        current = current->left;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
         insert_left = true;
       } else if (comp_(current_key, key)) {
         parent = current;
-        current = current->right;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
         insert_left = false;
       } else {
         unlink_node(current);
-        bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), current);
+        RELOCO_UNSAFE("@@REASON@@") {
+          bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), current);
+        }
         --size_;
         insert_node(node);
         return;
       }
     }
 
-    node->set_parent(parent);
-    node->left = nullptr;
-    node->right = nullptr;
-    if (!parent)
-      root_ = node;
-    else if (insert_left)
-      parent->left = node;
-    else
-      parent->right = node;
+    RELOCO_UNSAFE("@@REASON@@") {
+      node->set_parent(parent);
+      node->left = nullptr;
+      node->right = nullptr;
+      if (!parent)
+        root_ = node;
+      else if (insert_left)
+        parent->left = node;
+      else
+        parent->right = node;
+    }
     note_inserted(node, parent, insert_left);
-    Balance::after_insert(root_, node);
+    RELOCO_UNSAFE("@@REASON@@") { Balance::after_insert(root_, node); }
     ++size_;
   }
 
@@ -848,10 +905,10 @@ private:
     header *current = root_;
     while (current) {
       if (comp_(key_of(value_of(current)), key)) {
-        current = current->right;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
       } else {
         result = current;
-        current = current->left;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
       }
     }
     return result;
@@ -864,9 +921,9 @@ private:
     while (current) {
       if (comp_(key, key_of(value_of(current)))) {
         result = current;
-        current = current->left;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
       } else {
-        current = current->right;
+        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
       }
     }
     return result;
@@ -878,12 +935,14 @@ private:
     while (current) {
       prefetch_children(current);
       const key_type &current_key = key_of(value_of(current));
-      if (comp_(key, current_key))
-        current = current->left;
-      else if (comp_(current_key, key))
-        current = current->right;
-      else
-        return current;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (comp_(key, current_key))
+          current = current->left;
+        else if (comp_(current_key, key))
+          current = current->right;
+        else
+          return current;
+      }
     }
     return nullptr;
   }

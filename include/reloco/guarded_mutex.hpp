@@ -87,16 +87,18 @@ public:
     mapped_guard &operator=(mapped_guard &&) = delete;
 
     ~mapped_guard() noexcept RELOCO_RELEASE() {
-      if (mutex_ != nullptr)
-        mutex_->unlock();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (mutex_ != nullptr)
+          mutex_->unlock();
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(mutex_ != nullptr, "mapped_guard used after being moved from");
-      return *value_;
+      RELOCO_UNSAFE("@@REASON@@") { return *value_; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(mutex_ != nullptr, "mapped_guard used after being moved from");
       return value_;
     }
@@ -125,8 +127,10 @@ public:
      * `g = cv.wait(g)` idiom, where the guard was moved out and is empty at assignment time. */
     guard &operator=(guard &&other) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       if (this != &other) {
-        if (cell_ != nullptr)
-          cell_->mutex_.unlock();
+        RELOCO_UNSAFE("@@REASON@@") {
+          if (cell_ != nullptr)
+            cell_->mutex_.unlock();
+        }
         cell_ = other.cell_;
         other.cell_ = nullptr;
       }
@@ -135,25 +139,27 @@ public:
     guard &operator=(const guard &) = delete;
 
     ~guard() noexcept RELOCO_RELEASE() {
-      if (cell_ != nullptr)
-        cell_->mutex_.unlock();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (cell_ != nullptr)
+          cell_->mutex_.unlock();
+      }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
-    RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return &cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_; }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -161,7 +167,7 @@ public:
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      return cell_->value_;
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
     }
 
     [[nodiscard]] T &get_mut() const && = delete;
@@ -180,10 +186,12 @@ public:
     [[nodiscard]] mapped_guard<U>
     map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      U &projected = std::forward<F>(f)(cell_->value_);
-      mapped_guard<U> result(&cell_->mutex_, &projected);
-      cell_ = nullptr;
-      return result;
+      RELOCO_UNSAFE("@@REASON@@") {
+        U &projected = std::forward<F>(f)(cell_->value_);
+        mapped_guard<U> result(&cell_->mutex_, &projected);
+        cell_ = nullptr;
+        return result;
+      }
     }
 
   private:

@@ -222,14 +222,14 @@ public:
   // NOLINTNEXTLINE(reloco-ref-qualified-member,reloco-lifetime-annotations)
   [[nodiscard]] constexpr allocator_ref get_allocator() const noexcept { return alloc_; }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "boxed_slice index out of bounds");
     RELOCO_UNSAFE("operator[] checks index < size_ before indexing ptr_, which holds size_ elements") {
       return ptr_[index];
     }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "boxed_slice index out of bounds");
     RELOCO_UNSAFE("operator[] checks index < size_ before indexing ptr_, which holds size_ elements") {
       return ptr_[index];
@@ -320,7 +320,10 @@ private:
  * `allocator_ref` -- none of which are self-referential -- so relocating
  * those bytes to a new address and abandoning the old one is always sound.
  */
-template <typename T> struct is_trivially_relocatable<boxed_slice<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<boxed_slice<T>> : std::true_type {};
 
 namespace detail {
 template <typename T, typename Base> Base *vector_base_of(typed_vector_base<T, Base> *) noexcept;

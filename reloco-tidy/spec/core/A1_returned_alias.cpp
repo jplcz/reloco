@@ -40,19 +40,21 @@ void bad_reference_result_outlives_argument() {
     const toy::vec<int> v = a1::numbers(2);
     p = &a1::first(v); // expect: reloco-borrow @dies
   }
-  sink(*p); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*p);
+  } // expect: reloco-borrow @dies
 }
 
 // case: bad reference_result_of_temporary run
 void bad_reference_result_of_temporary() {
   const int &r = a1::first(a1::numbers(2)); // expect: reloco-borrow @dies
-  sink(r); // expect: reloco-borrow @dies
+  sink(r);                                  // expect: reloco-borrow @dies
 }
 
 // case: bad result_through_helper run
 void bad_result_through_helper() {
   const int &r = a1::first_again(a1::numbers(2)); // expect: reloco-borrow @dies
-  sink(r); // expect: reloco-borrow @dies
+  sink(r);                                        // expect: reloco-borrow @dies
 }
 
 // case: bad view_result_outlives_argument run
@@ -106,13 +108,21 @@ struct cursor {
 struct skipping {
   cursor inner;
   int step;
-  int first() const { return *inner.at; }
+  int first() const {
+    RULES_UNSAFE("a cursor is built over a live, non-empty range") { return *inner.at; }
+  }
 };
-inline skipping make_skipping(cursor c, int step) { return skipping{c, step}; }
-inline skipping cursor::skip(int step) const { return skipping{*this, step}; }
+inline skipping make_skipping(cursor c, int step) {
+  RULES_UNSAFE("c's pointers come from a live cursor") { return skipping{c, step}; }
+}
+inline skipping cursor::skip(int step) const {
+  RULES_UNSAFE("this cursor's pointers bound a live range") { return skipping{*this, step}; }
+}
 inline skipping cursor::skip_by_copy(int step) const { return make_skipping(*this, step); }
 inline cursor walk(const toy::vec<int> &v) {
-  RULES_UNSAFE("one past the last element of v is a valid end pointer") { return cursor{v.data(), v.data() + v.size()}; }
+  RULES_UNSAFE("one past the last element of v is a valid end pointer") {
+    return cursor{v.data(), v.data() + v.size()};
+  }
 }
 } // namespace a1
 
@@ -126,7 +136,7 @@ void good_adaptor_copies_temporary_iterator() {
 // case: bad adaptor_outlives_iterated_vector run
 void bad_adaptor_outlives_iterated_vector() {
   const a1::skipping s = a1::walk(a1::numbers(3)).skip(1); // expect: reloco-borrow @dies
-  sink(s.first()); // expect: reloco-borrow @dies
+  sink(s.first());                                         // expect: reloco-borrow @dies
 }
 
 namespace a1 {
@@ -176,7 +186,7 @@ void good_converted_pointer_outlives_source_reset() {
   a1::ptr<a1::derived> p(&d);
   const a1::ptr<const a1::base> b = p; // derived to base, and to const
   p = a1::ptr<a1::derived>();
-  sink(b.at->value);
+  RULES_UNSAFE("b points to d, which is alive") { sink(b.at->value); }
 }
 
 // case: bad converted_pointer_outlives_target run
@@ -187,7 +197,9 @@ void bad_converted_pointer_outlives_target() {
     a1::ptr<a1::derived> p(&d); // expect: reloco-borrow @dies
     b = p;
   }
-  sink(b.at->value); // expect: reloco-borrow @dies
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(b.at->value);
+  } // expect: reloco-borrow @dies
 }
 
 // A handle built from `this` through a by-value wrapper still points at the object: the wrapper is copied, not the
@@ -212,9 +224,11 @@ private:
 };
 struct counter {
   int n = 4;
-  watcher watch() & [[clang::lifetimebound]] { return watcher(wrapped(this)); }
+  watcher watch() &[[clang::lifetimebound]] { return watcher(wrapped(this)); }
 };
-inline int watcher::read() const { return w_.get()->n; }
+inline int watcher::read() const {
+  RULES_UNSAFE("a watcher is made by counter::watch and borrows that counter") { return w_.get()->n; }
+}
 } // namespace a1
 
 // case: good watcher_within_counter_scope run

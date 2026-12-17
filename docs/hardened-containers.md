@@ -86,20 +86,27 @@ and requires an explicit opt-out. Checked reloco operations use
 removed merely because `NDEBUG` is defined. Invalid checked access calls the
 configured assertion handler and then traps.
 
-This makes hardening opt-out rather than opt-in: applications get checked
-behavior by default and must explicitly define `RELOCO_DISABLE_ASSERT` to
-remove it. Do this only after proving that every checked precondition is
-satisfied. With assertions disabled, violating a precondition is undefined
-behavior; the macro is a performance and code-size tradeoff, not an error
-recovery mode.
+The checks cannot be switched off, as Rust's `assert!` cannot: unsafe code
+inside reloco cites them as the reason it is sound. Defining
+`RELOCO_DISABLE_ASSERT` only shrinks them: a failed check skips the message
+and the assertion handler and traps straight away. It is a code-size
+tradeoff, never an optimizer hint, so violating a precondition still stops
+the program.
 
 ```cmake
 target_compile_definitions(firmware PRIVATE RELOCO_DISABLE_ASSERT=1)
 ```
 
-The opt-out applies globally to checked reloco operations in that target.
-Prefer selecting an `unsafe_*` operation at a measured hot call site instead
-of disabling hardening for the entire program.
+At a measured hot call site, select an `unsafe_*` operation inside a
+`RELOCO_UNSAFE("why the precondition holds")` block instead.
+`RELOCO_DEBUG_ASSERT` is the check that compiles out in release builds
+(`NDEBUG`); no unsafe code may rely on it.
+
+reloco also makes the arithmetic C++ leaves undefined trap, as Rust panics
+on it: signed overflow, out-of-range shifts, division by zero and
+out-of-range float-to-int conversions. The `JPLCZ_RELOCO_TRAP_UB` CMake
+option (on by default) builds every target linking `jplcz_reloco` with
+UBSan in trap mode for those checks, which needs no runtime library.
 
 ## Choose an access tier
 

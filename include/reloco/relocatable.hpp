@@ -65,6 +65,7 @@
  */
 
 #include "detail/compat.hpp"
+#include "lifetime.hpp"
 
 #include <type_traits>
 
@@ -155,9 +156,14 @@ template <typename T> consteval bool compose_relocatable() {
  * above for what "safe" requires).
  */
 #if RELOCO_HAS_REFLECTION
-template <typename T> struct is_trivially_relocatable : std::bool_constant<detail::compose_relocatable<T>()> {};
+template <typename T>
+struct RELOCO_UNSAFE("a true specialization promises that copying the object's bytes to a new address and abandoning "
+                     "the old ones moves it") is_trivially_relocatable
+    : std::bool_constant<detail::compose_relocatable<T>()> {};
 #else
-template <typename T> struct is_trivially_relocatable : std::is_trivially_copyable<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("a true specialization promises that copying the object's bytes to a new address and abandoning "
+                     "the old ones moves it") is_trivially_relocatable : std::is_trivially_copyable<T> {};
 #endif
 
 /**

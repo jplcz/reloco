@@ -93,25 +93,25 @@ TEST_F(FunctionRefTest, NamedLambdasRequired) {
 }
 
 TEST_F(FunctionRefTest, FunctorObjects) {
-  RELOCO_UNSAFE("Mutates the functor while a function_ref refers to it on purpose: shows it refers, not copies.") {
-    StatefulFunctor sf{3};
-    function_ref<int(int)> f_stateful = sf;
-    EXPECT_EQ(f_stateful(10), 30);
+  // Mutates the functor while a function_ref refers to it on purpose: shows it refers, not copies.
 
-    // Test mutating the functor through the original object
-    sf.multiplier = 4;
-    EXPECT_EQ(f_stateful(10), 40);
+  StatefulFunctor sf{3};
+  function_ref<int(int)> f_stateful = sf;
+  EXPECT_EQ(f_stateful(10), 30);
 
-    ConstFunctor cf;
-    function_ref<int(int)> f_const = cf;
-    EXPECT_EQ(f_const(10), 11);
+  // Test mutating the functor through the original object
+  sf.multiplier = 4;
+  EXPECT_EQ(f_stateful(10), 40);
 
-    // Explicitly test binding from a const lvalue reference.
-    // The trampoline must safely cast the const back to respect the original type.
-    const ConstFunctor &cf_ref = cf;
-    function_ref<int(int)> f_const_ref = cf_ref;
-    EXPECT_EQ(f_const_ref(20), 21);
-  }
+  ConstFunctor cf;
+  function_ref<int(int)> f_const = cf;
+  EXPECT_EQ(f_const(10), 11);
+
+  // Explicitly test binding from a const lvalue reference.
+  // The trampoline must safely cast the const back to respect the original type.
+  const ConstFunctor &cf_ref = cf;
+  function_ref<int(int)> f_const_ref = cf_ref;
+  EXPECT_EQ(f_const_ref(20), 21);
 }
 
 TEST_F(FunctionRefTest, Reassignment) {
@@ -140,23 +140,23 @@ TEST_F(FunctionRefTest, MutableLambda) {
 }
 
 TEST_F(FunctionRefTest, BoundMemberFunction) {
-  RELOCO_UNSAFE("Mutates the object while a function_ref is bound to it on purpose: shows it refers, not copies.") {
-    Counter c;
+  // Mutates the object while a function_ref is bound to it on purpose: shows it refers, not copies.
 
-    // Non-const member function, bound via the `nontype<&T::method>` tag.
-    function_ref<int(int)> f = function_ref<int(int)>(nontype<&Counter::add>, c);
-    EXPECT_EQ(f(5), 5);
-    EXPECT_EQ(f(5), 10);
+  Counter c;
 
-    // The borrow observes mutations made through the original object too.
-    c.value = 100;
-    EXPECT_EQ(f(1), 101);
+  // Non-const member function, bound via the `nontype<&T::method>` tag.
+  function_ref<int(int)> f = function_ref<int(int)>(nontype<&Counter::add>, c);
+  EXPECT_EQ(f(5), 5);
+  EXPECT_EQ(f(5), 10);
 
-    // Const member function bound to a const object.
-    const Counter cc{7};
-    function_ref<int(int)> f_const = function_ref<int(int)>(nontype<&Counter::add_const>, cc);
-    EXPECT_EQ(f_const(3), 10);
-  }
+  // The borrow observes mutations made through the original object too.
+  c.value = 100;
+  EXPECT_EQ(f(1), 101);
+
+  // Const member function bound to a const object.
+  const Counter cc{7};
+  function_ref<int(int)> f_const = function_ref<int(int)>(nontype<&Counter::add_const>, cc);
+  EXPECT_EQ(f_const(3), 10);
 }
 
 TEST_F(FunctionRefTest, BoundFreeFunctionViaNontype) {

@@ -33,7 +33,9 @@ struct widget {
 // Opt in explicitly: a user-defined copy constructor/destructor makes this
 // type non-trivially-copyable, so it does not qualify by default even
 // though it happens to hold no self-references.
-template <> struct reloco::is_trivially_relocatable<non_trivial_but_relocatable> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it has no members, and its copy constructor and destructor do nothing")
+    reloco::is_trivially_relocatable<non_trivial_but_relocatable> : std::true_type {};
 
 TEST(RelocatableTest, TriviallyCopyableTypesAreTriviallyRelocatableByDefault) {
   EXPECT_TRUE(reloco::is_trivially_relocatable_v<int>);

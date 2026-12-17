@@ -18,16 +18,16 @@
 
 #include "rules.hpp"
 
-#include <functional>
 #include <algorithm>
+#include <functional>
 #include <map>
-#include <mutex>
-#include <utility>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 using rules::sink;
@@ -35,7 +35,7 @@ using rules::sink;
 // case: bad element_reference_then_push_back run
 void bad_element_reference_then_push_back() {
   std::vector<long> v{1};
-  const long &r = v[0];
+  const long &r = v.at(0);
   for (long i = 0; i < 64; ++i)
     v.push_back(i); // expect: reloco-borrow
   sink(r);
@@ -47,13 +47,13 @@ void bad_iterator_then_push_back() {
   auto it = v.begin();
   for (long i = 0; i < 64; ++i)
     v.push_back(i); // expect: reloco-borrow
-  sink(*it);
+  RULES_UNSAFE("it points into v, still alive and unchanged since: the borrow check shows it is not") { sink(*it); }
 }
 
 // case: good copy_of_element_survives_push_back run
 void good_copy_of_element_survives_push_back() {
   std::vector<long> v{1};
-  const long first = v[0];
+  const long first = v.at(0);
   for (long i = 0; i < 64; ++i)
     v.push_back(i);
   sink(first + static_cast<long>(v.size()));
@@ -62,14 +62,14 @@ void good_copy_of_element_survives_push_back() {
 // case: good read_while_element_borrowed run
 void good_read_while_element_borrowed() {
   std::vector<long> v{1, 2};
-  const long &r = v[1];
+  const long &r = v.at(1);
   sink(static_cast<long>(v.size()) + r);
 }
 
 // case: bad view_of_temporary_string run
 void bad_view_of_temporary_string() {
   const std::string_view sv = std::string(64, 'x'); // expect: reloco-borrow
-  sink(sv[0]);
+  sink(sv.at(0));
 }
 
 // case: bad view_outlives_string run
@@ -79,7 +79,7 @@ void bad_view_outlives_string() {
     const std::string s(64, 'y');
     sv = s; // expect: reloco-borrow @dies
   }
-  sink(sv[0]); // expect: reloco-borrow @dies
+  sink(sv.at(0)); // expect: reloco-borrow @dies
 }
 
 // case: good view_copied_out_of_short_lived_view run
@@ -90,7 +90,7 @@ void good_view_copied_out_of_short_lived_view() {
     const std::string_view whole = s;
     kept = whole.substr(1); // borrows `s`, not `whole`
   }
-  sink(kept[0]);
+  sink(kept.at(0));
 }
 
 // case: bad string_mutated_while_viewed run
@@ -98,7 +98,7 @@ void bad_string_mutated_while_viewed() {
   std::string s(16, 'a');
   const std::string_view sv = s;
   s.append(256, 'b'); // expect: reloco-borrow
-  sink(sv[0]);
+  sink(sv.at(0));
 }
 
 // case: bad span_outlives_vector run
@@ -108,7 +108,9 @@ void bad_span_outlives_vector() {
     const std::vector<long> v{1, 2, 3};
     sp = std::span<const long>(v); // expect: reloco-borrow @dies
   }
-  sink(sp[0]); // expect: reloco-borrow @dies
+  RULES_UNSAFE("sp views three longs: the borrow check shows the vector is gone") {
+    sink(sp[0]); // expect: reloco-borrow @dies
+  }
 }
 
 // case: bad vector_of_views_outlives_string run
@@ -118,7 +120,7 @@ void bad_vector_of_views_outlives_string() {
     const std::string s(64, 'q');
     views.push_back(s); // expect: reloco-borrow @dies
   }
-  sink(views[0][0]); // expect: reloco-borrow @dies
+  sink(views.at(0).at(0)); // expect: reloco-borrow @dies
 }
 
 // case: good vector_of_views_within_string_scope run
@@ -127,7 +129,7 @@ void good_vector_of_views_within_string_scope() {
   std::vector<std::string_view> views;
   views.push_back(s);
   views.push_back(s.substr(0, 0).empty() ? std::string_view(s) : std::string_view());
-  sink(views[0][0]);
+  sink(views.at(0).at(0));
 }
 
 // case: bad unique_get_then_reset run
@@ -135,7 +137,7 @@ void bad_unique_get_then_reset() {
   auto p = std::make_unique<long>(4);
   const long *raw = p.get();
   p.reset(); // expect: reloco-borrow
-  sink(*raw);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*raw); }
 }
 
 // case: bad map_value_reference_then_erase run
@@ -150,7 +152,7 @@ void bad_map_value_reference_then_erase() {
 // Static only: the value lives inside the optional, so the stale read stays in bounds.
 void bad_optional_value_then_reset() {
   std::optional<long> o(3);
-  const long &r = *o;
+  const long &r = o.value();
   o.reset(); // expect: reloco-borrow
   sink(r);
 }
@@ -160,7 +162,7 @@ void good_shared_copy_outlives_reset_of_original() {
   auto a = std::make_shared<long>(5);
   const std::shared_ptr<long> b = a; // another owner
   a.reset();
-  sink(*b);
+  RULES_UNSAFE("b owns a long: make_shared made it") { sink(*b); }
 }
 
 // case: good weak_observer_outlives_reset run
@@ -176,7 +178,7 @@ void bad_shared_get_then_reset() {
   auto a = std::make_shared<long>(7);
   const long *raw = a.get();
   a.reset(); // expect: reloco-borrow
-  sink(*raw);
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*raw); }
 }
 
 // case: good container_built_from_range_does_not_borrow_it run
@@ -184,7 +186,7 @@ void good_container_built_from_range_does_not_borrow_it() {
   std::vector<long> src{1, 2, 3};
   const std::vector<long> copy(src.begin(), src.end());
   src.clear();
-  sink(copy[0]);
+  sink(copy.at(0));
 }
 
 // case: bad function_outlives_captured_local run
@@ -204,7 +206,7 @@ void bad_reference_wrapper_outlives_target() {
     const long n = 9;
     refs.push_back(std::cref(n)); // expect: reloco-borrow @dies
   }
-  sink(refs[0].get()); // expect: reloco-borrow @dies
+  sink(refs.at(0).get()); // expect: reloco-borrow @dies
 }
 
 // case: bad max_of_temporary
@@ -230,7 +232,7 @@ void bad_pair_of_view_outlives_string() {
     const std::string s(64, 'p');
     p = std::make_pair(1, std::string_view(s)); // expect: reloco-borrow @dies
   }
-  sink(p.second[0]); // expect: reloco-borrow @dies
+  sink(p.second.at(0)); // expect: reloco-borrow @dies
 }
 
 // case: bad lock_outlives_mutex
@@ -249,9 +251,9 @@ void good_owner_of_bytes_does_not_borrow_source_range() {
   std::vector<unsigned char> out;
   {
     const std::vector<unsigned char> block{1, 2, 3};
-    out.assign(block.begin(), block.end());
+    RULES_UNSAFE("both iterators come from block, begin before end") { out.assign(block.begin(), block.end()); }
   }
-  sink(out[0]);
+  sink(out.at(0));
 }
 
 // Arguments forwarded by make_unique or emplace do what the constructor they reach does to them.
@@ -262,7 +264,9 @@ struct counted {
 };
 struct [[gsl::Pointer]] watcher {
   explicit watcher(const counted &c [[clang::lifetimebound]]) : c_(&c) {}
-  int read() const { return c_->get(); }
+  int read() const {
+    RULES_UNSAFE("a watcher borrows the counted it was built from") { return c_->get(); }
+  }
 
 private:
   const counted *c_;
@@ -280,7 +284,7 @@ void good_forwarded_to_shared_constructor() {
   const auto b = std::make_unique<s1::watcher>(c);
   std::optional<s1::watcher> o;
   o.emplace(c);
-  sink(a.read() + b->read() + o->read());
+  RULES_UNSAFE("b owns a watcher: make_unique made it") { sink(a.read() + b->read() + o.value().read()); }
 }
 
 // case: bad forwarded_to_writing_constructor
@@ -288,5 +292,5 @@ void bad_forwarded_to_writing_constructor() {
   s1::counted c;
   const s1::watcher a(c);
   const auto b = std::make_unique<s1::bumper>(c); // expect: reloco-borrow
-  sink(a.read() + b->n);
+  RULES_UNSAFE("b owns a bumper: make_unique made it") { sink(a.read() + b->n); }
 }

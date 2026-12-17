@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <reloco/detail/assert.hpp>
 #include <reloco/detail/compat.hpp>
+#include <reloco/lifetime.hpp>
 #include <type_traits>
 
 namespace reloco {
@@ -20,31 +21,43 @@ namespace nospec {
  */
 inline void barrier() noexcept {
 #if defined(__x86_64__) || defined(__i386__)
-  __asm__ __volatile__("lfence" ::: "memory");
+  RELOCO_UNSAFE("a speculation barrier: it changes no register or memory the program sees") {
+    __asm__ __volatile__("lfence" ::: "memory");
+  }
 #elif defined(__aarch64__)
-  __asm__ __volatile__("csdb" ::: "memory");
+  RELOCO_UNSAFE("a speculation barrier: it changes no register or memory the program sees") {
+    __asm__ __volatile__("csdb" ::: "memory");
+  }
 #elif defined(__arm__)
 #ifdef __thumb__
   // Thumb-2 encoding for CSDB: 0xF3AF 8014.
   // Emitted as two 16-bit halfwords to ensure ancient assemblers
   // handle the endianness and alignment correctly.
-  __asm__ __volatile__("isb\n\t"
-                       ".short 0xf3af, 0x8014" ::
-                           : "memory");
+  RELOCO_UNSAFE("a speculation barrier: it changes no register or memory the program sees") {
+    __asm__ __volatile__("isb\n\t"
+                         ".short 0xf3af, 0x8014" ::
+                             : "memory");
+  }
 #else
   // ARM encoding for CSDB: 0xE320F014.
   // Emitted as a single 32-bit word.
-  __asm__ __volatile__("isb\n\t"
-                       ".word 0xe320f014" ::
-                           : "memory");
+  RELOCO_UNSAFE("a speculation barrier: it changes no register or memory the program sees") {
+    __asm__ __volatile__("isb\n\t"
+                         ".word 0xe320f014" ::
+                             : "memory");
+  }
 #endif
 #elif defined(__riscv)
   // RISC-V Zisb extension is not yet ubiquitous.
   // A full memory fence acts as a pipeline serializing fallback on most current microarchitectures.
-  __asm__ __volatile__("fence rw, rw" ::: "memory");
+  RELOCO_UNSAFE("a speculation barrier: it changes no register or memory the program sees") {
+    __asm__ __volatile__("fence rw, rw" ::: "memory");
+  }
 #else
   // Fallback compiler barrier
-  __asm__ __volatile__("" ::: "memory");
+  RELOCO_UNSAFE("an empty statement: it only keeps the compiler from moving memory accesses across it") {
+    __asm__ __volatile__("" ::: "memory");
+  }
 #endif
 }
 

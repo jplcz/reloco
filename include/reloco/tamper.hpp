@@ -40,7 +40,7 @@ struct os_integer_region_cookie {
  * @tparam T Integral value type.
  */
 template <typename T, typename std::enable_if_t<std::is_integral_v<T>, int> = 0> class masked_integral {
-  T obfuscated_val_;
+  T obfuscated_val_{}; // store() sets it in every constructor
 
   [[nodiscard]] inline T load() const noexcept {
     return obfuscated_val_ ^ static_cast<T>(security::os_integer_region_cookie::integer_region_cookie());
@@ -151,8 +151,8 @@ public:
 template <typename EnumT> class tamper_proof_state {
   static_assert(std::is_enum_v<EnumT> || std::is_same_v<EnumT, bool>, "Must be enum or bool");
 
-  uint32_t val_mask1_;
-  uint32_t val_mask2_;
+  uint32_t val_mask1_{}; // set() sets both in every constructor
+  uint32_t val_mask2_{};
 
 public:
   // Must explicitly initialize to avoid failing validation on first get()

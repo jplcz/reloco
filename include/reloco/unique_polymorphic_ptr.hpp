@@ -44,6 +44,8 @@ namespace reloco {
  */
 template <typename Base> class [[nodiscard]] RELOCO_OWNER unique_polymorphic_ptr {
 public:
+  /// @brief Marks an owner of its target, for `as_deref` (see `detail::owns_pointee`).
+  using reloco_owns_pointee = void;
   RELOCO_BLOCK_RVALUE_ACCESS(Base);
 
   /**
@@ -131,12 +133,12 @@ public:
 
   ~unique_polymorphic_ptr() noexcept { reset(); }
 
-  RELOCO_CHECKED [[nodiscard]] Base &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] Base &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_polymorphic_ptr: dereference of null pointer");
-    return *ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ is the object this pointer owns") { return *ptr_; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] Base *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] Base *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_polymorphic_ptr: access of null pointer");
     return ptr_;
   }
@@ -167,7 +169,11 @@ public:
   }
 
 private:
-  template <typename Derived> static void destroy_as(void *self) noexcept { static_cast<Derived *>(self)->~Derived(); }
+  template <typename Derived> static void destroy_as(void *self) noexcept {
+    RELOCO_UNSAFE("stored as the destroyer of a Derived: self is the Derived this pointer owns, destroyed once") {
+      static_cast<Derived *>(self)->~Derived();
+    }
+  }
 
   constexpr unique_polymorphic_ptr(Base *ptr, void *self, std::size_t size, void (*destroy)(void *) noexcept,
                                    allocator_ref alloc) noexcept
@@ -181,6 +187,9 @@ private:
 };
 
 /** @brief Plain data (pointers, size, function pointer, allocator_ref); never self-referential. */
-template <typename Base> struct is_trivially_relocatable<unique_polymorphic_ptr<Base>> : std::true_type {};
+template <typename Base>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<unique_polymorphic_ptr<Base>> : std::true_type {};
 
 } // namespace reloco

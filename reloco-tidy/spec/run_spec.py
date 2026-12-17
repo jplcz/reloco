@@ -28,7 +28,7 @@ from pathlib import Path
 
 # The memory-safety checks run on every rule file, and any diagnostic of theirs on an unmarked line of a case counts
 # against it. A file that specifies another check names it in a `// checks: a,b` line, which replaces the default.
-MEMORY_CHECKS = "reloco-borrow,reloco-static-string,reloco-unsafe"
+MEMORY_CHECKS = "reloco-borrow,reloco-static-string,reloco-uninit,reloco-unsafe"
 CHECKS_LINE = re.compile(r"^// checks: (?P<checks>[\w,-]+)\s*$", re.M)
 
 
@@ -123,9 +123,12 @@ def static_check(path, cases, args):
             groups.setdefault((group or f"line{no}", alts), []).append(no)
         missing = [(lines[0], alts) for (_, alts), lines in groups.items()
                    if not any(check in alts for no in lines for check, _ in found.get(no, []))]
-        marked = {no for no, _, _ in c.expected}
+        # A marked line may carry only the checks it names: a report from another check there is unexpected too.
+        allowed = {}
+        for no, alts, _ in c.expected:
+            allowed.setdefault(no, set()).update(alts)
         unexpected = [(no, check, msg) for no, diags in found.items() if c.first <= no <= c.last
-                      for check, msg in diags if no not in marked]
+                      for check, msg in diags if check not in allowed.get(no, ())]
         if c.kind == "good":
             c.static = "quiet" if not unexpected else "FALSE POSITIVE"
         elif not c.expected:

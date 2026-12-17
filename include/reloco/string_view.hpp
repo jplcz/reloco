@@ -455,14 +455,18 @@ public:
   /// The characters as raw bytes (`std::byte`).
   [[nodiscard]] dependent_span_t<const std::byte> as_bytes() const noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct): byte view of the characters, within the view bounds.
-    return dependent_span_t<const std::byte>(reinterpret_cast<const std::byte *>(data_), size_ * sizeof(CharT));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return dependent_span_t<const std::byte>(reinterpret_cast<const std::byte *>(data_), size_ * sizeof(CharT));
+    }
   }
 
   /// The characters as `uint8_t` (one-byte `CharT` only; `cast_to` rejects other sizes at compile time).
   [[nodiscard]] dependent_span_t<const unsigned char> as_uint8() const noexcept {
     static_assert(sizeof(CharT) == 1, "as_uint8 requires a one-byte character type");
     // NOLINTNEXTLINE(reloco-banned-construct): byte view of the characters, within the view bounds.
-    return dependent_span_t<const unsigned char>(reinterpret_cast<const unsigned char *>(data_), size_);
+    RELOCO_UNSAFE("@@REASON@@") {
+      return dependent_span_t<const unsigned char>(reinterpret_cast<const unsigned char *>(data_), size_);
+    }
   }
 
   constexpr basic_string_view(const CharT *str RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
@@ -479,31 +483,31 @@ public:
   [[nodiscard]] constexpr size_type length() const noexcept { return size_; }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr const_reference operator[](size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const_reference operator[](size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size(), "string_view index out of bounds");
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return data_[pos]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[pos]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return std::cref(data_[0]); }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return std::cref(data_[size_ - 1]); }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[size_ - 1]); }
   }
 
   [[nodiscard]] constexpr const_reference front() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "front() called on empty string_view");
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return data_[0]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
   }
 
   [[nodiscard]] constexpr const_reference back() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty string_view");
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return data_[size_ - 1]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[size_ - 1]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const_reference
@@ -532,7 +536,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size())
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") { return std::cref(data_[pos]); }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[pos]); }
   }
 
   [[nodiscard]] result<basic_string_view> try_substr(size_type pos, size_type count = npos) const noexcept {
@@ -555,7 +559,9 @@ public:
     return data_;
   }
 
-  [[nodiscard]] constexpr base to_std() const noexcept RELOCO_LIFETIMEBOUND { return base(data_, size_); }
+  [[nodiscard]] constexpr base to_std() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return base(data_, size_); }
+  }
 
   /**
    * @brief Copies the characters into a new owning `basic_string` (default allocator). Include `string.hpp` where
@@ -570,7 +576,9 @@ public:
   [[nodiscard]] result<Str> try_to_string(Alloc alloc) const noexcept {
     return Str::try_allocate(alloc, *this);
   }
-  [[nodiscard]] constexpr operator base() const noexcept RELOCO_LIFETIMEBOUND { return base(data_, size_); }
+  [[nodiscard]] constexpr operator base() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return base(data_, size_); }
+  }
 
   constexpr void remove_prefix(size_type n) & noexcept {
     RELOCO_ASSERT(n <= size(), "remove_prefix exceeds view size");
@@ -645,7 +653,7 @@ public:
     auto rend_ = std::make_reverse_iterator(data_);
     auto it = std::find_first_of(rbegin_, rend_, chars.data_, chars.data_ + chars.size_,
                                  [](CharT a, CharT b) { return TraitsT::eq(a, b); });
-    return it == rend_ ? npos : static_cast<size_type>(std::addressof(*it) - data_);
+    RELOCO_UNSAFE("@@REASON@@") { return it == rend_ ? npos : static_cast<size_type>(std::addressof(*it) - data_); }
   }
 
   [[nodiscard]] constexpr int compare(size_type pos, size_type count, basic_string_view rhs) const noexcept {
@@ -705,7 +713,7 @@ public:
   template <typename Pred = decltype(&basic_string_view::is_ascii_space)>
   [[nodiscard]] constexpr basic_string_view trim_start(Pred pred = &basic_string_view::is_ascii_space) const noexcept {
     size_type i = 0;
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       while (i < size_ && pred(data_[i]))
         ++i;
     }
@@ -720,7 +728,7 @@ public:
   template <typename Pred = decltype(&basic_string_view::is_ascii_space)>
   [[nodiscard]] constexpr basic_string_view trim_end(Pred pred = &basic_string_view::is_ascii_space) const noexcept {
     size_type i = size_;
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       while (i > 0 && pred(data_[i - 1]))
         --i;
     }
@@ -755,7 +763,7 @@ public:
     size_type i = pos >= size_ ? size_ : pos + 1;
     while (i > 0) {
       --i;
-      RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (TraitsT::eq(data_[i], ch))
           return i;
       }
@@ -776,7 +784,7 @@ public:
   }
 
   [[nodiscard]] constexpr size_type find_first_of(basic_string_view chars, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = pos; i < size_; ++i)
         if (chars.find(data_[i]) != npos)
           return i;
@@ -785,7 +793,7 @@ public:
   }
 
   [[nodiscard]] constexpr size_type find_first_not_of(basic_string_view chars, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = pos; i < size_; ++i)
         if (chars.find(data_[i]) == npos)
           return i;
@@ -797,7 +805,7 @@ public:
     size_type i = pos >= size_ ? size_ : pos + 1;
     while (i > 0) {
       --i;
-      RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (chars.find(data_[i]) == npos)
           return i;
       }
@@ -807,7 +815,7 @@ public:
 
   /// Index of the first character at or after @p pos satisfying @p pred, or `npos`.
   template <typename Pred> [[nodiscard]] constexpr size_type find_if(Pred &&pred, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = pos; i < size_; ++i)
         if (pred(data_[i]))
           return i;
@@ -817,7 +825,7 @@ public:
 
   /// Index of the last character satisfying @p pred, or `npos`.
   template <typename Pred> [[nodiscard]] constexpr size_type rfind_if(Pred &&pred) const noexcept {
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = size_; i > 0; --i)
         if (pred(data_[i - 1]))
           return i - 1;
@@ -984,7 +992,7 @@ public:
   // ---- ASCII (locale independent) ------------------------------------------------------------------------------
 
   [[nodiscard]] constexpr bool is_ascii() const noexcept {
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = 0; i < size_; ++i)
         if (static_cast<std::make_unsigned_t<CharT>>(data_[i]) >= 0x80u)
           return false;
@@ -1000,7 +1008,7 @@ public:
   [[nodiscard]] constexpr int compare_ignore_ascii_case(basic_string_view rhs) const noexcept {
     const size_type common = std::min(size_, rhs.size_);
     for (size_type i = 0; i < common; ++i) {
-      RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+      RELOCO_UNSAFE("@@REASON@@") {
         const CharT a = ascii_lower(data_[i]);
         const CharT b = ascii_lower(rhs.data_[i]);
         if (!TraitsT::eq(a, b))
@@ -1022,7 +1030,7 @@ public:
   [[nodiscard]] constexpr bool is_char_boundary(size_type pos) const noexcept {
     if (pos > size_)
       return false;
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       if constexpr (sizeof(CharT) == 1)
         return pos == size_ || (static_cast<unsigned char>(data_[pos]) & 0xC0u) != 0x80u;
       else
@@ -1240,7 +1248,7 @@ public:
 
   [[nodiscard]] static constexpr basic_string_view from_range(const CharT *first, const CharT *last) noexcept {
     RELOCO_ASSERT(first <= last, "invalid pointer range for string_view");
-    return basic_string_view(first, static_cast<size_type>(last - first));
+    RELOCO_UNSAFE("@@REASON@@") { return basic_string_view(first, static_cast<size_type>(last - first)); }
   }
 
 private:
@@ -1286,7 +1294,7 @@ private:
   template <typename Str> [[nodiscard]] result<void> case_into(Str &out, bool upper) const noexcept {
     if (auto r = out.try_reserve(size_); !r)
       return r;
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = 0; i < size_; ++i)
         if (auto r = out.try_push_back(upper ? ascii_upper(data_[i]) : ascii_lower(data_[i])); !r)
           return r;
@@ -1312,7 +1320,7 @@ private:
     using U = std::make_unsigned_t<Int>;
     size_type i = 0;
     bool negative = false;
-    RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+    RELOCO_UNSAFE("@@REASON@@") {
       if (i < size_ && TraitsT::eq(data_[i], CharT('+'))) {
         ++i;
       } else if (i < size_ && TraitsT::eq(data_[i], CharT('-'))) {
@@ -1331,7 +1339,7 @@ private:
     U acc = 0;
     bool overflow = false;
     for (; i < size_; ++i) {
-      RELOCO_UNSAFE("All of the below classes contain checked pointer arithmetic") {
+      RELOCO_UNSAFE("@@REASON@@") {
         const CharT c = data_[i];
         unsigned digit = 0;
         if (c >= CharT('0') && c <= CharT('9'))

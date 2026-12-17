@@ -5,6 +5,7 @@
 #include "AnnotationCheck.h"
 #include "BorrowCheck.h"
 #include "StaticString.h"
+#include "UninitCheck.h"
 #include "UnsafeCheck.h"
 
 #include "clang-tidy/ClangTidyModule.h"
@@ -21,6 +22,7 @@ public:
     f.registerCheck<AnnotationCheck>("reloco-annotation");
     f.registerCheck<BorrowCheck>("reloco-borrow");
     f.registerCheck<StaticStringCheck>("reloco-static-string");
+    f.registerCheck<UninitCheck>("reloco-uninit");
     f.registerCheck<UnsafeCheck>("reloco-unsafe");
   }
 };

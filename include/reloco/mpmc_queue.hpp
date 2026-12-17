@@ -86,6 +86,7 @@ RELOCO_FAULT_TAG(mpmc_pop_release);
 template <typename T> struct mpmc_queue_cell {
   /** @brief The cell's sequence minus its index: 0 initially, so zeroed memory is an empty queue. */
   std::atomic<std::size_t> sequence{0};
+  RELOCO_UNSAFE("raw storage: holds an object only while the cell's sequence says it is full")
   alignas(T) std::byte storage[sizeof(T)]{};
 };
 
@@ -126,24 +127,26 @@ public:
       RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
         c = &cells_[pos & mask_];
       }
-      const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
-      const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
-      if (diff == 0) {
-        RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_claim, pos);
-        if (enqueue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
-          break;
+      RELOCO_UNSAFE("@@REASON@@") {
+        const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
+        const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
+        if (diff == 0) {
+          RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_claim, pos);
+          if (enqueue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            break;
+          }
+        } else if (diff < 0) {
+          return reloco::unexpected(error::capacity_exceeded);
+        } else {
+          pos = enqueue_pos_.load(std::memory_order_relaxed);
         }
-      } else if (diff < 0) {
-        return reloco::unexpected(error::capacity_exceeded);
-      } else {
-        pos = enqueue_pos_.load(std::memory_order_relaxed);
       }
     }
     RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_publish, pos);
     RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
       ::new (static_cast<void *>(c->storage)) T(std::forward<Args>(args)...);
     }
-    c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release);
+    RELOCO_UNSAFE("@@REASON@@") { c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release); }
     return {};
   }
 
@@ -161,25 +164,29 @@ public:
       RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
         c = &cells_[pos & mask_];
       }
-      const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
-      const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
-      if (diff == 0) {
-        RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_claim, pos);
-        if (dequeue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
-          break;
+      RELOCO_UNSAFE("@@REASON@@") {
+        const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
+        const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
+        if (diff == 0) {
+          RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_claim, pos);
+          if (dequeue_pos_.compare_exchange_weak(pos, pos + 1, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            break;
+          }
+        } else if (diff < 0) {
+          return reloco::unexpected(error::container_empty);
+        } else {
+          pos = dequeue_pos_.load(std::memory_order_relaxed);
         }
-      } else if (diff < 0) {
-        return reloco::unexpected(error::container_empty);
-      } else {
-        pos = dequeue_pos_.load(std::memory_order_relaxed);
       }
     }
     RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_release, pos);
-    T *element = std::launder(reinterpret_cast<T *>(c->storage));
-    result<T> out(std::move(*element));
-    element->~T();
-    c->sequence.store(pos + mask_ + 1 - (pos & mask_), std::memory_order_release);
-    return out;
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *element = std::launder(reinterpret_cast<T *>(c->storage));
+      result<T> out(std::move(*element));
+      element->~T();
+      c->sequence.store(pos + mask_ + 1 - (pos & mask_), std::memory_order_release);
+      return out;
+    }
   }
 
   /** @brief Number of cells (0 for an uninitialized heap queue). */
@@ -246,7 +253,7 @@ template <typename T, std::size_t Capacity> class inline_mpmc_queue : public mpm
                 "inline_mpmc_queue capacity must be a power of 2, >= 2");
 
   // The base only stores this array's address, which is valid before the member is initialized.
-  mpmc_queue_cell<T> storage_[Capacity]{};
+  RELOCO_UNSAFE("indexed only by a position masked below Capacity") mpmc_queue_cell<T> storage_[Capacity] {};
 
 public:
   constexpr inline_mpmc_queue() noexcept : mpmc_queue<T>(storage_, Capacity) {}

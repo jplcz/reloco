@@ -33,7 +33,6 @@ struct blob {
   int value = 3;
 };
 
-#pragma region reloco_unsafe_begin
 // Defined elsewhere: the declaration is all any caller sees.
 blob *blob_new();
 D3_FREES(0) void blob_free(blob *b);
@@ -66,7 +65,6 @@ public:
 private:
   std::FILE *f_;
 };
-#pragma endregion reloco_unsafe_end
 
 // Defined elsewhere, with hints: its signature says the result refers to `b`, and to nothing else.
 const int *value_of(const blob &b [[clang::lifetimebound]], const int &fallback);
@@ -113,36 +111,27 @@ void bad_hinted_signature_borrows_what_it_names() {
 
 // case: bad free_apart_from_its_declaration_not_declared
 namespace d3 {
-#pragma region reloco_unsafe_begin
 void drop_blob(blob *b); // expect: reloco-annotation
 void drop_blob(blob *b) { delete b; }
-#pragma endregion reloco_unsafe_end
 } // namespace d3
 
 // case: bad declared_free_that_frees_nothing
 namespace d3 {
-#pragma region reloco_unsafe_begin
 D3_FREES(0) inline void forget_blob(blob *b) { sink(b->value); } // expect: reloco-annotation
-#pragma endregion reloco_unsafe_end
 } // namespace d3
 
 // case: bad free_index_past_the_parameters
 namespace d3 {
-#pragma region reloco_unsafe_begin
 D3_FREES(1) void free_blob_at(blob *b); // expect: reloco-annotation
-#pragma endregion reloco_unsafe_end
 } // namespace d3
 
 // case: good free_declared_where_callers_see_it
 namespace d3 {
-#pragma region reloco_unsafe_begin
 D3_FREES(0) void destroy_blob(blob *b);
 void destroy_blob(blob *b) { delete b; }
-#pragma endregion reloco_unsafe_end
 } // namespace d3
 
 namespace d3 {
-#pragma region reloco_unsafe_begin
 // Frees and makes blobs through function pointers (an allocator handle's vtable): the analyzer cannot see the
 // callees, so the declarations say what they do. `release` frees its argument; `fresh` is not lifetimebound, so the
 // blob it returns borrows nothing from the handle.
@@ -166,7 +155,6 @@ private:
   releaser r_;
   blob *b_;
 };
-#pragma endregion reloco_unsafe_end
 } // namespace d3
 
 // case: bad blob_outlives_box_that_frees_it_through_a_handle

@@ -107,6 +107,7 @@ public:
 
 private:
   // Guarantees exact size and alignment, but leaves it uninitialized
+  RELOCO_UNSAFE("raw storage: holds a value only while the owner says it is initialized")
   alignas(T) std::byte m_storage[sizeof(T)];
 };
 

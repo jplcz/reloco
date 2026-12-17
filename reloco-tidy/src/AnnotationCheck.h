@@ -29,8 +29,6 @@ namespace reloco::tidy {
 class AnnotationCheck : public clang::tidy::ClangTidyCheck {
 public:
   using ClangTidyCheck::ClangTidyCheck;
-  void registerPPCallbacks(const clang::SourceManager &sm, clang::Preprocessor *pp,
-                           clang::Preprocessor *moduleExpanderPP) override;
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
   void onEndOfTranslationUnit() override;

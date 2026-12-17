@@ -37,9 +37,12 @@ namespace rb_detail {
 inline constexpr unsigned char red = 0;
 inline constexpr unsigned char black = 1;
 
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline bool is_red(const node_header *node) noexcept { return node && node->aux() == red; }
+RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline bool is_black(const node_header *node) noexcept { return !node || node->aux() == black; }
 
+RELOCO_UNSAFE("callers pass null or a node of the tree rooted at root as parent, with old_child its child")
 inline void replace_child(node_header *&root, node_header *parent, node_header *old_child,
                           node_header *new_child) noexcept {
   if (!parent)
@@ -50,6 +53,7 @@ inline void replace_child(node_header *&root, node_header *parent, node_header *
     parent->right = new_child;
 }
 
+RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a right child")
 inline void rotate_left(node_header *&root, node_header *x) noexcept {
   node_header *y = x->right;
   x->right = y->left;
@@ -61,6 +65,7 @@ inline void rotate_left(node_header *&root, node_header *x) noexcept {
   x->set_parent(y);
 }
 
+RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a left child")
 inline void rotate_right(node_header *&root, node_header *x) noexcept {
   node_header *y = x->left;
   x->left = y->right;
@@ -79,6 +84,7 @@ inline void rotate_right(node_header *&root, node_header *x) noexcept {
  * leaf: colours it red, then recolours/rotates up the path to @p root.
  * Defined in `rbtree_base.ipp`.
  */
+RELOCO_UNSAFE("callers pass a node just linked as a leaf of the red-black tree rooted at root")
 RELOCO_API void rb_insert_fixup(node_header *&root, node_header *node) noexcept;
 
 /**
@@ -87,11 +93,13 @@ RELOCO_API void rb_insert_fixup(node_header *&root, node_header *node) noexcept;
  * so the caller still destroys its payload and frees it. Defined in
  * `rbtree_base.ipp`.
  */
+RELOCO_UNSAFE("callers pass a node linked in the red-black tree rooted at root")
 RELOCO_API void rb_unlink(node_header *&root, node_header *node) noexcept;
 
 /// @brief `tree_base` balancing policy that keeps the tree red-black.
 struct rb_policy {
   // Fast paths are inline; only the genuinely branchy rebalancing is out of line.
+  RELOCO_UNSAFE("callers pass a node just linked as a leaf of the red-black tree rooted at root")
   static void after_insert(node_header *&root, node_header *node) noexcept {
     if (!node->parent()) {
       node->set_aux(rb_detail::black);
@@ -102,6 +110,7 @@ struct rb_policy {
     }
   }
 
+  RELOCO_UNSAFE("callers pass a node linked in the red-black tree rooted at root")
   static void unlink(node_header *&root, node_header *node) noexcept {
     if (rb_detail::is_red(node) && !node->left && !node->right) {
       // Removing a red leaf never changes any black height.

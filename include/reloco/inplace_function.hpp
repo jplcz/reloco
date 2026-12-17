@@ -79,6 +79,7 @@ private:
 
   const vtable *vptr_{nullptr};
   // NOLINTNEXTLINE(reloco-no-c-array): raw bytes the callable is placement-constructed into.
+  RELOCO_UNSAFE("raw storage: holds the callable while the function is not empty")
   alignas(std::max_align_t) std::byte storage_[Capacity];
 
 public:
@@ -110,7 +111,10 @@ public:
 
   inplace_function(inplace_function &&other) noexcept RELOCO_RETURN_TYPESTATE(unknown) {
     if (other.vptr_) {
-      other.vptr_->relocate(storage_, other.storage_);
+      RELOCO_UNSAFE("other.vptr_ is not null, checked above: the table of the callable in other's storage, relocated "
+                    "into this empty storage") {
+        other.vptr_->relocate(storage_, other.storage_);
+      }
       vptr_ = other.vptr_;
       other.vptr_ = nullptr;
     }
@@ -118,7 +122,9 @@ public:
 
   ~inplace_function() {
     if (vptr_) {
-      vptr_->destroy(storage_);
+      RELOCO_UNSAFE("vptr_ is not null, checked above: the table of the callable in storage_, destroyed once") {
+        vptr_->destroy(storage_);
+      }
     }
   }
 
@@ -167,7 +173,9 @@ public:
    */
   R operator()(Args... args) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(vptr_ != nullptr, "inplace_function: invoked while empty");
-    return vptr_->invoke(storage_, std::forward<Args>(args)...);
+    RELOCO_UNSAFE("vptr_ is not null, asserted above: the table of the callable in storage_") {
+      return vptr_->invoke(storage_, std::forward<Args>(args)...);
+    }
   }
 
   /**
@@ -181,7 +189,9 @@ public:
 
   RELOCO_REINITIALIZES void reset() noexcept RELOCO_SET_TYPESTATE(consumed) {
     if (vptr_) {
-      vptr_->destroy(storage_);
+      RELOCO_UNSAFE("vptr_ is not null, checked above: the table of the callable in storage_, destroyed once") {
+        vptr_->destroy(storage_);
+      }
       vptr_ = nullptr;
     }
   }
@@ -203,17 +213,27 @@ public:
       return;
 
     if (vptr_ && other.vptr_) {
-      alignas(std::max_align_t) std::byte temp[Capacity];
-      vptr_->relocate(temp, storage_);
-      other.vptr_->relocate(storage_, other.storage_);
-      vptr_->relocate(other.storage_, temp);
-      std::swap(vptr_, other.vptr_);
+      RELOCO_UNSAFE("both are set, checked above: temp has the capacity and alignment of either storage") {
+        alignas(std::max_align_t) std::byte temp[Capacity];
+
+        vptr_->relocate(temp, storage_);
+        other.vptr_->relocate(storage_, other.storage_);
+        vptr_->relocate(other.storage_, temp);
+
+        std::swap(vptr_, other.vptr_);
+      }
     } else if (vptr_) {
-      vptr_->relocate(other.storage_, storage_);
+      RELOCO_UNSAFE(
+          "vptr_ is not null and other is empty, checked above: the callable moves into other's empty storage") {
+        vptr_->relocate(other.storage_, storage_);
+      }
       other.vptr_ = vptr_;
       vptr_ = nullptr;
     } else if (other.vptr_) {
-      other.vptr_->relocate(storage_, other.storage_);
+      RELOCO_UNSAFE("other.vptr_ is not null, checked above: the table of the callable in other's storage, relocated "
+                    "into this empty storage") {
+        other.vptr_->relocate(storage_, other.storage_);
+      }
       vptr_ = other.vptr_;
       other.vptr_ = nullptr;
     }

@@ -49,7 +49,7 @@ public:
   [[nodiscard]] bool is_pending() const noexcept { return !value_.has_value(); }
 
   /** @brief The result; checked: only valid when `is_ready()`. */
-  RELOCO_CHECKED [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(value_.has_value(), "poll::value: the poll is pending");
     return *value_;
   }

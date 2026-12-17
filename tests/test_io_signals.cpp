@@ -45,9 +45,10 @@ protected:
 } // namespace
 
 TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
+  // Declared before the object whose callback captures it: the callback must not outlive it.
+  std::optional<result<int>> got;
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
-  std::optional<result<int>> got;
   sigs.async_wait([&got](result<int> signo) noexcept { got.emplace(signo); });
   (void)r.poll();
   EXPECT_FALSE(got.has_value());
@@ -59,15 +60,17 @@ TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
 }
 
 TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
+  // Declared before the object whose callback captures it: the callback must not outlive it.
+  std::vector<int> seen;
+  bool inline_call = true;
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
   ASSERT_TRUE(sigs.add(SIGUSR2));
   ASSERT_EQ(::raise(SIGUSR1), 0);
   ASSERT_EQ(::raise(SIGUSR2), 0);
   ASSERT_EQ(::raise(SIGUSR1), 0); // raise() delivers before it returns: three occurrences
-  std::vector<int> seen;
   for (int i = 0; i < 3; ++i) {
-    bool inline_call = true;
+    inline_call = true;
     sigs.async_wait([&seen, &inline_call](result<int> signo) noexcept {
       EXPECT_FALSE(inline_call); // never inside async_wait, even with signals pending
       seen.push_back(signo.value_or(-1));
@@ -118,13 +121,14 @@ TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
 }
 
 TEST_F(IoSignalsTest, RemovingASignalDropsItsPendingOccurrences) {
+  // Declared before the object whose callback captures it: the callback must not outlive it.
+  int got = 0;
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
   ASSERT_TRUE(sigs.add(SIGUSR2));
   ASSERT_EQ(::raise(SIGUSR1), 0);
   ASSERT_TRUE(sigs.remove(SIGUSR1));
   ASSERT_EQ(::raise(SIGUSR2), 0);
-  int got = 0;
   sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
   EXPECT_TRUE(r.run());
   EXPECT_EQ(got, SIGUSR2);
@@ -141,9 +145,10 @@ TEST_F(IoSignalsTest, BadSignalsAreRefused) {
 }
 
 TEST_F(IoSignalsTest, WaitingWithNoSignalsFailsFromTheReactor) {
-  io::signal_set<reactor> sigs(r);
+  // Declared before the object whose callback captures it: the callback must not outlive it.
   error got = error{};
   bool ran = false;
+  io::signal_set<reactor> sigs(r);
   sigs.async_wait([&got, &ran](result<int> s) noexcept {
     got = error_of(s);
     ran = true;
@@ -154,9 +159,10 @@ TEST_F(IoSignalsTest, WaitingWithNoSignalsFailsFromTheReactor) {
 }
 
 TEST_F(IoSignalsTest, CancelEndsAPendingWait) {
+  // Declared before the object whose callback captures it: the callback must not outlive it.
+  error got = error{};
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
-  error got = error{};
   sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); });
   (void)r.poll();
   sigs.cancel();

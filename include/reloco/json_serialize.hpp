@@ -454,18 +454,18 @@ struct context {
   void leave() noexcept { --depth; }
   void key(string_view k) noexcept {
     if (path != nullptr) {
-      path->prepend_key(k);
+      RELOCO_UNSAFE("@@REASON@@") { path->prepend_key(k); }
     }
   }
   void index(std::size_t i) noexcept {
     if (path != nullptr) {
-      path->prepend_index(i);
+      RELOCO_UNSAFE("@@REASON@@") { path->prepend_index(i); }
     }
   }
   /** @brief Drops a segment recorded ahead of a step that then succeeded (the path is empty until a failure). */
   void forget() noexcept {
     if (path != nullptr) {
-      path->clear();
+      RELOCO_UNSAFE("@@REASON@@") { path->clear(); }
     }
   }
 };
@@ -1487,36 +1487,38 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
     if (k->kind != data_kind::text) {
       return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
     }
-    auto key = event_text(r, *k, c.key_buf);
-    if (!key) {
-      return reloco::unexpected(key.error());
-    }
-    auto val = r.next();
-    if (!val) {
-      return reloco::unexpected(val.error());
-    }
-    bool matched = false;
-    std::size_t index = 0;
-    result<void> status{};
-    reloco_json_fields(v, [&](string_view name, auto &m) noexcept {
-      if (name != *key) {
-        ++index;
-        return true;
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto key = event_text(r, *k, c.key_buf);
+      if (!key) {
+        return reloco::unexpected(key.error());
       }
-      matched = true;
-      seen |= std::uint64_t{1} << index;
-      status = read(r, *val, m, c);
+      auto val = r.next();
+      if (!val) {
+        return reloco::unexpected(val.error());
+      }
+      bool matched = false;
+      std::size_t index = 0;
+      result<void> status{};
+      reloco_json_fields(v, [&](string_view name, auto &m) noexcept {
+        if (name != *key) {
+          ++index;
+          return true;
+        }
+        matched = true;
+        seen |= std::uint64_t{1} << index;
+        status = read(r, *val, m, c);
+        if (!status) {
+          c.key(name);
+        }
+        return false;
+      });
       if (!status) {
-        c.key(name);
+        return status;
       }
-      return false;
-    });
-    if (!status) {
-      return status;
-    }
-    if (!matched) {
-      if (auto s = skip_value(r, *val); !s) {
-        return s;
+      if (!matched) {
+        if (auto s = skip_value(r, *val); !s) {
+          return s;
+        }
       }
     }
   }
@@ -1634,11 +1636,13 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
       if (e.kind != data_kind::text) {
         return reloco::unexpected(error::invalid_argument);
       }
-      auto name = event_text(r, e, c.key_buf);
-      if (!name) {
-        return reloco::unexpected(name.error());
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto name = event_text(r, e, c.key_buf);
+        if (!name) {
+          return reloco::unexpected(name.error());
+        }
+        return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
       }
-      return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
       std::underlying_type_t<T> u{};
       if (auto s = integer_from_event(e, u); !s) {
@@ -1813,10 +1817,10 @@ namespace detail::json_ser {
 template <typename T>
 [[nodiscard]] result<void> get_into(const json &j, T &out, data_path *where, allocator_ref a) noexcept {
   if (where != nullptr) {
-    where->clear();
+    RELOCO_UNSAFE("@@REASON@@") { where->clear(); }
   }
   context c;
-  c.path = where;
+  RELOCO_UNSAFE("@@REASON@@") { c.path = where; }
   c.alloc = a;
   return from_dom(j, out, c);
 }
@@ -1883,10 +1887,10 @@ namespace detail::json_ser {
 template <typename R, typename T>
 [[nodiscard]] result<void> read_top(R &r, T &v, data_path *where, allocator_ref a) noexcept {
   if (where != nullptr) {
-    where->clear();
+    RELOCO_UNSAFE("@@REASON@@") { where->clear(); }
   }
   context c;
-  c.path = where;
+  RELOCO_UNSAFE("@@REASON@@") { c.path = where; }
   c.alloc = a;
   auto e = r.next();
   if (!e) {

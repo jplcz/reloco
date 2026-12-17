@@ -64,6 +64,8 @@ namespace reloco {
  */
 template <typename T> class [[nodiscard]] RELOCO_OWNER unique_ptr {
 public:
+  /// @brief Marks an owner of its target, for `as_deref` (see `detail::owns_pointee`).
+  using reloco_owns_pointee = void;
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
   /**
@@ -124,12 +126,14 @@ public:
 
   ~unique_ptr() noexcept { reset(); }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: dereference of null unique_ptr");
-    return *ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ is the object this unique_ptr owns") {
+      return *ptr_;
+    }
   }
 
-  RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: access of null unique_ptr");
     return ptr_;
   }
@@ -190,6 +194,9 @@ private:
  * `unique_ptr` never points back to itself. True regardless of `T` (the
  * pointee is never relocated, only re-pointed-to).
  */
-template <typename T> struct is_trivially_relocatable<unique_ptr<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<unique_ptr<T>> : std::true_type {};
 
 } // namespace reloco

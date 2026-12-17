@@ -45,10 +45,6 @@ void note(bool needed, bool justified, bool written, bool &n, bool &j, bool &w, 
 
 } // namespace
 
-void AnnotationCheck::registerPPCallbacks(const SourceManager &sm, Preprocessor *pp, Preprocessor *) {
-  pp->addPPCallbacks(UnsafeRegions::callbacks(sm, regions_));
-}
-
 void AnnotationCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"), this);
   finder->addMatcher(functionDecl(unless(isImplicit()), hasAttr(attr::Annotate)).bind("declared"), this);
@@ -61,12 +57,11 @@ void AnnotationCheck::check(const MatchFinder::MatchResult &result) {
   auto skip = [&](const Decl *d) {
     return d->isInStdNamespace() || sm.isInSystemHeader(sm.getExpansionLoc(d->getLocation()));
   };
-  auto unsafe = [&](const Decl *d) { return inUnsafeTier(d) || regions_->contains(sm, d->getLocation()); };
   if (const auto *fd = result.Nodes.getNodeAs<FunctionDecl>("declared"); fd && !fd->isTemplateInstantiation())
     releaseIndexes(fd);
   if (const auto *fd = result.Nodes.getNodeAs<FunctionDecl>("fn")) {
     if (!fd->isDependentContext() && !fd->isDefaulted() && !fd->isDeleted() && !skip(patternOf(fd)))
-      function(fd, !unsafe(patternOf(fd)));
+      function(fd, true); // an unsafe function's signature states its lifetimes too, as in Rust
   } else if (const auto *rd = result.Nodes.getNodeAs<CXXRecordDecl>("class")) {
     if (!rd->isDependentContext() && !rd->isLambda() && !rd->isUnion() && !skip(patternOf(rd)))
       record(rd);
@@ -121,8 +116,10 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     const bool frees = facts_.releasesParam(fd, i);
     Hint &r = h.releases[i];
     note(frees && apart, frees, Facts::declaredFrees(fd, i).value_or(false), r.needed, r.justified, r.written, r.seen);
-    if (!hints) // unsafe code does what the analysis cannot follow (adopting a raw pointer): its clang hints are its
-      continue; // author's. What it frees is its interface, checked above.
+    // A raw pointer in an unsafe function's signature carries no lifetime, as in Rust (Box::from_raw): what the
+    // function does with it (adopting it) is its callers' duty. What it frees is its interface, checked above.
+    if (!hints || (pt->isPointerType() && inUnsafeTier(fd)))
+      continue;
     Hint &b = h.bound[i];
     note(ref ? itself : carried, itself || carried, Facts::paramBound(fd, i), b.needed, b.justified, b.written, b.seen);
     if (member) {

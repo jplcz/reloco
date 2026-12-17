@@ -327,7 +327,8 @@ template <typename... Ts> [[nodiscard]] constexpr tuple<Ts &&...> forward_as_tup
 
 /** @brief A tuple is trivially relocatable iff every element is. */
 template <typename... Ts>
-struct is_trivially_relocatable<tuple<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<tuple<Ts...>> : std::bool_constant<(is_trivially_relocatable_v<Ts> && ...)> {};
 
 } // namespace reloco
 

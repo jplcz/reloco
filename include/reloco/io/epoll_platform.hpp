@@ -72,11 +72,13 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     }
     epoll_event ev{};
     ev.events = EPOLLIN;
-    ev.data.ptr = nullptr; // the wakeup
-    if (::epoll_ctl(b.epoll_fd, EPOLL_CTL_ADD, b.wakeup.fd(), &ev) != 0) {
-      const error e = detail::posix::last_error();
-      close(b);
-      return reloco::unexpected(e);
+    RELOCO_UNSAFE("@@REASON@@") { ev.data.ptr = nullptr; } // the wakeup
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (::epoll_ctl(b.epoll_fd, EPOLL_CTL_ADD, b.wakeup.fd(), &ev) != 0) {
+        const error e = detail::posix::last_error();
+        close(b);
+        return reloco::unexpected(e);
+      }
     }
     return {};
   }
@@ -107,8 +109,10 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
   template <typename Watch> static void detach(backend_type &b, Watch &w) noexcept {
     watch_data &d = w.platform_data();
     if (d.fd >= 0) {
-      epoll_event ev{};                                        // Linux before 2.6.9 wants a non-null event even for DEL
-      (void)::epoll_ctl(b.epoll_fd, EPOLL_CTL_DEL, d.fd, &ev); // EBADF/ENOENT: already gone
+      epoll_event ev{}; // Linux before 2.6.9 wants a non-null event even for DEL
+      RELOCO_UNSAFE("@@REASON@@") {
+        (void)::epoll_ctl(b.epoll_fd, EPOLL_CTL_DEL, d.fd, &ev);
+      } // EBADF/ENOENT: already gone
       d.fd = -1;
     }
   }
@@ -120,27 +124,29 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     // events has MaxEvents entries, the count epoll_wait is given; each event carries the watch pointer modify stored,
     // alive while it is registered
 
-    const int n = ::epoll_wait(b.epoll_fd, b.events.data(), static_cast<int>(MaxEvents), timeout);
+    RELOCO_UNSAFE("@@REASON@@") {
+      const int n = ::epoll_wait(b.epoll_fd, b.events.data(), static_cast<int>(MaxEvents), timeout);
 
-    if (n < 0) {
-      if (errno == EINTR) {
-        return {}; // a signal: the reactor looks again
+      if (n < 0) {
+        if (errno == EINTR) {
+          return {}; // a signal: the reactor looks again
+        }
+        return reloco::unexpected(detail::posix::last_error());
       }
-      return reloco::unexpected(detail::posix::last_error());
-    }
-    for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
-      const epoll_event &ev = b.events[i];
-      // ev.data.ptr is null or the watch_base modify stored; a watch stays registered until it is removed
+      for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+        const epoll_event &ev = b.events[i];
+        // ev.data.ptr is null or the watch_base modify stored; a watch stays registered until it is removed
 
-      auto *watch = static_cast<watch_base *>(ev.data.ptr);
+        auto *watch = static_cast<watch_base *>(ev.data.ptr);
 
-      if (watch == nullptr) {
-        b.wakeup.drain();
-      } else {
-        watch->deliver(from_epoll(ev.events));
+        if (watch == nullptr) {
+          b.wakeup.drain();
+        } else {
+          watch->deliver(from_epoll(ev.events));
+        }
       }
+      return {};
     }
-    return {};
   }
 
   static void interrupt(backend_type &b) noexcept { b.wakeup.signal(); }
@@ -152,14 +158,16 @@ private:
     ev.events = to_epoll(what, how);
     // the pointer is only handed back to wait() while w stays registered
 
-    ev.data.ptr = static_cast<watch_base *>(std::addressof(w));
+    RELOCO_UNSAFE("@@REASON@@") { ev.data.ptr = static_cast<watch_base *>(std::addressof(w)); }
 
-    if (::epoll_ctl(b.epoll_fd, op, w.platform_data().fd, &ev) != 0) {
-      const error e = detail::posix::last_error();
-      if (op == EPOLL_CTL_ADD) {
-        w.platform_data().fd = -1;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (::epoll_ctl(b.epoll_fd, op, w.platform_data().fd, &ev) != 0) {
+        const error e = detail::posix::last_error();
+        if (op == EPOLL_CTL_ADD) {
+          w.platform_data().fd = -1;
+        }
+        return reloco::unexpected(e);
       }
-      return reloco::unexpected(e);
     }
     return {};
   }

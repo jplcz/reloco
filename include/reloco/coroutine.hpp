@@ -75,8 +75,7 @@ public:
   // plain operator delete the compiler must call from the ramp's cleanup
   // path, and that diagnostic lands in user code where it cannot be silenced.
   RELOCO_CORO_NOINLINE static void *operator new(std::size_t size) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
-                  "protocol.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       auto block = default_allocator().allocate(size, alignof(std::max_align_t));
       return block ? block.value().ptr : nullptr;
     }
@@ -84,8 +83,7 @@ public:
 
   // Sized form: the compiler passes the frame size, so no header is stored.
   RELOCO_CORO_NOINLINE static void operator delete(void *frame, std::size_t size) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
-                  "protocol.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       if (frame)
         default_allocator().deallocate(frame, size);
     }
@@ -124,8 +122,10 @@ public:
   task_promise_core(const task_promise_core &) = delete;
   task_promise_core &operator=(const task_promise_core &) = delete;
   ~task_promise_core() {
-    if (has_)
-      r_.~result<T>();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (has_)
+        r_.~result<T>();
+    }
   }
 
   RELOCO_CORO_WRAPPER [[nodiscard]] task<T> get_return_object() noexcept;
@@ -151,7 +151,9 @@ public:
     result<U> r;
     task_promise_core *self;
     bool await_ready() const noexcept { return r.has_value(); }
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept { return self->abandon(r.error()); }
+    std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { return self->abandon(r.error()); }
+    }
     U await_resume() noexcept {
       if constexpr (!std::is_void_v<U>)
         return std::move(r).value();
@@ -162,15 +164,19 @@ public:
     error err;
     task_promise_core *self;
     bool await_ready() const noexcept { return false; }
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept { return self->abandon(err); }
+    std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept {
+      RELOCO_UNSAFE("@@REASON@@") { return self->abandon(err); }
+    }
     void await_resume() const noexcept {}
   };
 
   template <typename U> try_awaiter<U> await_transform(result<U> &&r) noexcept {
-    return try_awaiter<U>{std::move(r), this};
+    RELOCO_UNSAFE("@@REASON@@") { return try_awaiter<U>{std::move(r), this}; }
   }
 
-  fail_awaiter await_transform(reloco::unexpected<error> &&err) noexcept { return fail_awaiter{err.value(), this}; }
+  fail_awaiter await_transform(reloco::unexpected<error> &&err) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return fail_awaiter{err.value(), this}; }
+  }
 
   // Any other awaitable (e.g. another task, a user event) is awaited as is.
   template <typename A> A &&await_transform(A &&a) & noexcept { return static_cast<A &&>(a); }
@@ -182,15 +188,12 @@ public:
   result<T> take() noexcept {
     if (!has_)
       return reloco::unexpected(error::invalid_state);
-    return std::move(r_);
+    RELOCO_UNSAFE("@@REASON@@") { return std::move(r_); }
   }
 
 protected:
   template <typename... Args> void emplace_result(Args &&...args) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
-                  "protocol.") {
-      new (&r_) result<T>(std::forward<Args>(args)...);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { new (&r_) result<T>(std::forward<Args>(args)...); }
     has_ = true;
   }
 
@@ -287,8 +290,10 @@ public:
     }
     // A task awaiting another task is suspended inside the innermost one; resume that frame.
     std::coroutine_handle<> target = h_;
-    for (detail::coro_promise_base *p = &h_.promise(); p->child_handle(); p = p->child_promise()) {
-      target = p->child_handle();
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (detail::coro_promise_base *p = &h_.promise(); p->child_handle(); p = p->child_promise()) {
+        target = p->child_handle();
+      }
     }
     target.resume();
   }
@@ -318,7 +323,7 @@ public:
     }
     result<T> await_resume() noexcept {
       if (parent_promise != nullptr) {
-        parent_promise->clear_child();
+        RELOCO_UNSAFE("@@REASON@@") { parent_promise->clear_child(); }
       }
       return t.take();
     }
@@ -347,7 +352,7 @@ private:
 
 namespace detail {
 template <typename T, typename D> RELOCO_CORO_WRAPPER task<T> task_promise_core<T, D>::get_return_object() noexcept {
-  return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this)));
+  RELOCO_UNSAFE("@@REASON@@") { return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this))); }
 }
 template <typename T> RELOCO_CORO_WRAPPER task<T> task_promise<T>::get_return_object_on_allocation_failure() noexcept {
   return task<T>(error::allocation_failed);

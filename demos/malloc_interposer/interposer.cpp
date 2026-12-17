@@ -204,8 +204,8 @@ inline allocator_ref reloco_global_alloc::default_allocator() noexcept { return 
 
 } // namespace reloco
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
+// The C entry points that take a caller's pointer are unsafe functions, as Rust's `unsafe extern "C" fn`: C
+// callers keep the contract.
 extern "C" {
 
 void *malloc(std::size_t size) noexcept {
@@ -217,7 +217,9 @@ void *malloc(std::size_t size) noexcept {
   return res->ptr;
 }
 
-void free(void *ptr) noexcept { heap().free(ptr); }
+RELOCO_UNSAFE("callers pass null or memory from this allocator, not yet freed") void free(void *ptr) noexcept {
+  heap().free(ptr);
+}
 
 void *calloc(std::size_t nmemb, std::size_t size) noexcept {
   std::size_t total;
@@ -230,10 +232,12 @@ void *calloc(std::size_t nmemb, std::size_t size) noexcept {
     errno = ENOMEM;
     return nullptr;
   }
+  // res->ptr is a fresh block of at least total bytes
   std::memset(res->ptr, 0, total);
   return res->ptr;
 }
 
+RELOCO_UNSAFE("callers pass null or memory from this allocator, not yet freed")
 void *realloc(void *ptr, std::size_t size) noexcept {
   auto res = heap().realloc(ptr, size);
   if (!res) {
@@ -243,6 +247,7 @@ void *realloc(void *ptr, std::size_t size) noexcept {
   return res->ptr;
 }
 
+RELOCO_UNSAFE("callers pass null or memory from this allocator, not yet freed")
 void *reallocarray(void *ptr, std::size_t nmemb, std::size_t size) noexcept {
   std::size_t total;
   if (__builtin_mul_overflow(nmemb, size, &total)) {
@@ -252,6 +257,7 @@ void *reallocarray(void *ptr, std::size_t nmemb, std::size_t size) noexcept {
   return realloc(ptr, total);
 }
 
+RELOCO_UNSAFE("callers pass a writable pointer slot")
 int posix_memalign(void **memptr, std::size_t alignment, std::size_t size) noexcept {
   if (alignment % sizeof(void *) != 0 || (alignment & (alignment - 1)) != 0)
     return EINVAL;
@@ -291,5 +297,3 @@ void *valloc(std::size_t size) noexcept {
 }
 
 } // extern "C"
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -325,34 +325,34 @@ TEST_F(spy_fixture, PushingAnElementOfTheSameBufferSurvivesGrowth) {
 }
 
 TEST_F(spy_fixture, MoveAssignmentWipesTheReplacedBuffer) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    secure_vector<std::uint8_t> a(alloc);
-    secure_vector<std::uint8_t> b(alloc);
-    for (int i = 0; i < 8; ++i)
-      ASSERT_TRUE(a.try_push_back(0x12));
-    ASSERT_TRUE(b.try_push_back(0x34));
-    const auto before = ctx.frees;
-    a = std::move(b);
-    EXPECT_EQ(ctx.frees, before + 1);
-    EXPECT_EQ(ctx.frees_not_zero, 0u);
-    EXPECT_EQ(a.size(), 1u);
-    EXPECT_EQ(a[0], 0x34);
-    EXPECT_EQ(b.size(), 0u);
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  secure_vector<std::uint8_t> a(alloc);
+  secure_vector<std::uint8_t> b(alloc);
+  for (int i = 0; i < 8; ++i)
+    ASSERT_TRUE(a.try_push_back(0x12));
+  ASSERT_TRUE(b.try_push_back(0x34));
+  const auto before = ctx.frees;
+  a = std::move(b);
+  EXPECT_EQ(ctx.frees, before + 1);
+  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(a.size(), 1u);
+  EXPECT_EQ(a[0], 0x34);
+  EXPECT_EQ(b.size(), 0u);
 }
 
 TEST_F(spy_fixture, MoveConstructionTransfersOwnershipWithoutFreeing) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    secure_vector<std::uint8_t> a(alloc);
-    ASSERT_TRUE(a.try_push_back(0x12));
-    const auto before = ctx.frees;
-    secure_vector<std::uint8_t> b(std::move(a));
-    EXPECT_EQ(ctx.frees, before);
-    EXPECT_EQ(b.size(), 1u);
-    EXPECT_EQ(a.capacity(), 0u);
-  }
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
+
+  secure_vector<std::uint8_t> a(alloc);
+  ASSERT_TRUE(a.try_push_back(0x12));
+  const auto before = ctx.frees;
+  secure_vector<std::uint8_t> b(std::move(a));
+  EXPECT_EQ(ctx.frees, before);
+  EXPECT_EQ(b.size(), 1u);
+  EXPECT_EQ(a.capacity(), 0u);
 }
 
 TEST_F(spy_fixture, CloneIsIndependentAndAlsoWiped) {

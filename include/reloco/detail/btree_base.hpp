@@ -55,11 +55,12 @@ template <typename T, std::size_t B> struct btree_node {
   std::uint16_t parent_index{0};
   std::uint16_t count{0};
   bool leaf{true};
+  RELOCO_UNSAFE("raw storage: the first count slots hold live elements")
   alignas(T) std::byte storage[capacity * sizeof(T)];
 };
 
 template <typename T, std::size_t B> struct btree_internal_node : btree_node<T, B> {
-  btree_node<T, B> *children[2 * B]{};
+  RELOCO_UNSAFE("indexed only below count + 1, which never exceeds 2 * B") btree_node<T, B> *children[2 * B] {};
 };
 
 /** @brief Bidirectional iterator over a B-tree in key order. */
@@ -81,27 +82,32 @@ public:
 
   [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(node_ != nullptr, "dereferencing a B-tree end() iterator");
-    return *std::launder(reinterpret_cast<const T *>(node_->storage) + index_);
+    RELOCO_UNSAFE("@@REASON@@") { return *std::launder(reinterpret_cast<const T *>(node_->storage) + index_); }
   }
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   btree_const_iterator &operator++() noexcept {
     RELOCO_ASSERT(node_ != nullptr, "incrementing a B-tree end() iterator");
-    if (!node_->leaf) {
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!node_->leaf) {
 
-      const node *n = static_cast<const internal *>(node_)->children[index_ + 1];
-      while (!n->leaf) {
+        const node *n = static_cast<const internal *>(node_)->children[index_ + 1];
+        while (!n->leaf) {
 
-        n = static_cast<const internal *>(n)->children[0];
+          n = static_cast<const internal *>(n)->children[0];
+        }
+        node_ = n;
+        index_ = 0;
+        return *this;
       }
-      node_ = n;
-      index_ = 0;
-      return *this;
     }
     ++index_;
-    while (node_ != nullptr && index_ == node_->count) {
-      index_ = node_->parent_index;
-      node_ = node_->parent;
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (node_ != nullptr && index_ == node_->count) {
+
+        index_ = node_->parent_index;
+        node_ = node_->parent;
+      }
     }
     if (node_ == nullptr) {
       index_ = 0;
@@ -118,29 +124,35 @@ public:
     if (node_ == nullptr) {
       RELOCO_ASSERT(root_ != nullptr, "decrementing end() of an empty B-tree");
       const node *n = root_;
-      while (!n->leaf) {
+      RELOCO_UNSAFE("@@REASON@@") {
+        while (!n->leaf) {
 
-        n = static_cast<const internal *>(n)->children[n->count];
+          n = static_cast<const internal *>(n)->children[n->count];
+        }
       }
       node_ = n;
-      index_ = n->count - 1U;
+      RELOCO_UNSAFE("@@REASON@@") { index_ = n->count - 1U; }
       return *this;
     }
-    if (!node_->leaf) {
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!node_->leaf) {
 
-      const node *n = static_cast<const internal *>(node_)->children[index_];
-      while (!n->leaf) {
+        const node *n = static_cast<const internal *>(node_)->children[index_];
+        while (!n->leaf) {
 
-        n = static_cast<const internal *>(n)->children[n->count];
+          n = static_cast<const internal *>(n)->children[n->count];
+        }
+        node_ = n;
+        index_ = n->count - 1U;
+        return *this;
       }
-      node_ = n;
-      index_ = n->count - 1U;
-      return *this;
     }
     while (index_ == 0) {
-      RELOCO_ASSERT(node_->parent != nullptr, "decrementing begin() of a B-tree");
-      index_ = node_->parent_index;
-      node_ = node_->parent;
+      RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(node_->parent != nullptr, "decrementing begin() of a B-tree"); }
+      RELOCO_UNSAFE("@@REASON@@") {
+        index_ = node_->parent_index;
+        node_ = node_->parent;
+      }
     }
     --index_;
     return *this;
@@ -232,20 +244,22 @@ public:
     node *dst = copy.root_;
     std::size_t next_child = 0;
     while (src != nullptr) {
-      if (!src->leaf && next_child <= src->count) {
-        const node *src_child = child_of(src, next_child);
-        auto child_copy = copy.try_copy_node(src_child, dst, next_child);
-        if (!child_copy) {
-          return reloco::unexpected(child_copy.error()); // `copy` tears down what was built
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (!src->leaf && next_child <= src->count) {
+          const node *src_child = child_of(src, next_child);
+          auto child_copy = copy.try_copy_node(src_child, dst, next_child);
+          if (!child_copy) {
+            return reloco::unexpected(child_copy.error()); // `copy` tears down what was built
+          }
+          src = src_child;
+          dst = *child_copy;
+          next_child = 0;
+          continue;
         }
-        src = src_child;
-        dst = *child_copy;
-        next_child = 0;
-        continue;
+        next_child = src->parent_index + 1U;
+        src = src->parent;
+        dst = dst->parent;
       }
-      next_child = src->parent_index + 1U;
-      src = src->parent;
-      dst = dst->parent;
     }
     copy.size_ = size_;
     return copy;
@@ -260,8 +274,10 @@ public:
   /// @brief Levels of nodes (0 when empty). Every leaf is at the same depth.
   [[nodiscard]] size_type height() const noexcept {
     size_type h = 0;
-    for (const node *n = root_; n != nullptr; n = n->leaf ? nullptr : child_of(n, 0)) {
-      ++h;
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (const node *n = root_; n != nullptr; n = n->leaf ? nullptr : child_of(n, 0)) {
+        ++h;
+      }
     }
     return h;
   }
@@ -272,23 +288,27 @@ public:
     bool descend = true;
     while (n != nullptr) {
       if (descend) {
-        while (!n->leaf && child_of(n, 0) != nullptr) {
-          n = child_of(n, 0);
+        RELOCO_UNSAFE("@@REASON@@") {
+          while (!n->leaf && child_of(n, 0) != nullptr) {
+            n = child_of(n, 0);
+          }
         }
       }
-      node *parent = n->parent;
-      const std::size_t index = n->parent_index;
-      destroy_node(n);
-      if (parent == nullptr) {
-        break;
-      }
-      // Children are built in order (see try_clone), so the first missing one ends the list.
-      if (index + 1U <= parent->count && child_of(parent, index + 1U) != nullptr) {
-        n = child_of(parent, index + 1U);
-        descend = true;
-      } else {
-        n = parent;
-        descend = false;
+      RELOCO_UNSAFE("@@REASON@@") {
+        node *parent = n->parent;
+        const std::size_t index = n->parent_index;
+        destroy_node(n);
+        if (parent == nullptr) {
+          break;
+        }
+        // Children are built in order (see try_clone), so the first missing one ends the list.
+        if (index + 1U <= parent->count && child_of(parent, index + 1U) != nullptr) {
+          n = child_of(parent, index + 1U);
+          descend = true;
+        } else {
+          n = parent;
+          descend = false;
+        }
       }
     }
     root_ = nullptr;
@@ -355,8 +375,10 @@ public:
       return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
-    while (!n->leaf) {
-      n = child_of(n, 0);
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (!n->leaf) {
+        n = child_of(n, 0);
+      }
     }
     return remove_at(n, 0);
   }
@@ -366,10 +388,12 @@ public:
       return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
-    while (!n->leaf) {
-      n = child_of(n, n->count);
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (!n->leaf) {
+        n = child_of(n, n->count);
+      }
+      return remove_at(n, n->count - 1U);
     }
-    return remove_at(n, n->count - 1U);
   }
 
   /** @brief First element whose key is not less than @p key, or `end()`. */
@@ -378,13 +402,15 @@ public:
     const_iterator best = end();
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = lower_index(n, key);
-      if (i < n->count) {
-        best = const_iterator(n, i, root_);
-        if (!comp_(key, key_at(n, i))) {
-          break; // equal: nothing smaller can follow
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (i < n->count) {
+          best = const_iterator(n, i, root_);
+          if (!comp_(key, key_at(n, i))) {
+            break; // equal: nothing smaller can follow
+          }
         }
+        n = n->leaf ? nullptr : child_of(n, i);
       }
-      n = n->leaf ? nullptr : child_of(n, i);
     }
     return best;
   }
@@ -395,10 +421,12 @@ public:
     const_iterator best = end();
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = upper_index(n, key);
-      if (i < n->count) {
-        best = const_iterator(n, i, root_);
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (i < n->count) {
+          best = const_iterator(n, i, root_);
+        }
+        n = n->leaf ? nullptr : child_of(n, i);
       }
-      n = n->leaf ? nullptr : child_of(n, i);
     }
     return best;
   }
@@ -449,8 +477,10 @@ public:
       return end();
     }
     const node *n = root_;
-    while (!n->leaf) {
-      n = child_of(n, 0);
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (!n->leaf) {
+        n = child_of(n, 0);
+      }
     }
     return const_iterator(n, 0, root_);
   }
@@ -493,26 +523,24 @@ public:
     const KeyOf key_of{};
     while (other.root_ != nullptr) {
       node *first = other.root_;
-      while (!first->leaf) {
-        first = child_of(first, 0);
-      }
-      const const_iterator existing = find(key_of(*slot(first, 0)));
-      if (existing.node_ != nullptr) {
-        value_type moved = other.remove_at(first, 0);
-        node *n = mutable_node(existing.node_);
-        slot(n, existing.index_)->~T();
-        RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
-                      "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
-                      "their checked API.") {
-          ::new (static_cast<void *>(slot(n, existing.index_))) T(std::move(moved));
+      RELOCO_UNSAFE("@@REASON@@") {
+        while (!first->leaf) {
+          first = child_of(first, 0);
         }
-        continue;
+        const const_iterator existing = find(key_of(*slot(first, 0)));
+        if (existing.node_ != nullptr) {
+          value_type moved = other.remove_at(first, 0);
+          node *n = mutable_node(existing.node_);
+          slot(n, existing.index_)->~T();
+          ::new (static_cast<void *>(slot(n, existing.index_))) T(std::move(moved));
+          continue;
+        }
+        auto plan = prepare_insert(key_of(*slot(first, 0)));
+        if (!plan) {
+          return reloco::unexpected(plan.error());
+        }
+        static_cast<void>(commit_insert(*plan, other.remove_at(first, 0)));
       }
-      auto plan = prepare_insert(key_of(*slot(first, 0)));
-      if (!plan) {
-        return reloco::unexpected(plan.error());
-      }
-      static_cast<void>(commit_insert(*plan, other.remove_at(first, 0)));
     }
     return {};
   }
@@ -566,74 +594,84 @@ private:
 
   // ---- node access ----
 
-  static T *slot(node *n, std::size_t i) noexcept { return std::launder(reinterpret_cast<T *>(n->storage) + i); }
-  static const T *slot(const node *n, std::size_t i) noexcept {
-    return std::launder(reinterpret_cast<const T *>(n->storage) + i);
+  static T *slot(node *n, std::size_t i) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return std::launder(reinterpret_cast<T *>(n->storage) + i); }
   }
-  static node *child_of(node *n, std::size_t i) noexcept { return static_cast<internal *>(n)->children[i]; }
+  static const T *slot(const node *n, std::size_t i) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return std::launder(reinterpret_cast<const T *>(n->storage) + i); }
+  }
+  static node *child_of(node *n, std::size_t i) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<internal *>(n)->children[i]; }
+  }
   static const node *child_of(const node *n, std::size_t i) noexcept {
 
-    return static_cast<const internal *>(n)->children[i];
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const internal *>(n)->children[i]; }
   }
   static void set_child(node *n, std::size_t i, node *c) noexcept {
 
-    static_cast<internal *>(n)->children[i] = c;
+    RELOCO_UNSAFE("@@REASON@@") {
+      static_cast<internal *>(n)->children[i] = c;
 
-    c->parent = n;
-    c->parent_index = static_cast<std::uint16_t>(i);
+      c->parent = n;
+      c->parent_index = static_cast<std::uint16_t>(i);
+    }
   }
   /** @brief The tree owns its nodes; iterators only carry const pointers to them. */
   static node *mutable_node(const node *n) noexcept {
     // NOLINTNEXTLINE(reloco-banned-construct): the node belongs to this (non-const) tree
-    return const_cast<node *>(n);
+    RELOCO_UNSAFE("@@REASON@@") { return const_cast<node *>(n); }
   }
-  static decltype(auto) key_at(const node *n, std::size_t i) noexcept { return KeyOf{}(*slot(n, i)); }
+  static decltype(auto) key_at(const node *n, std::size_t i) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return KeyOf{}(*slot(n, i)); }
+  }
 
   /** @brief Moves element @p sj of @p src into empty slot @p dj of @p dst. */
   static void move_element(node *dst, std::size_t dj, node *src, std::size_t sj) noexcept {
-    RELOCO_UNSAFE(
-        "Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their uninitialized "
-        "storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through their checked API.") {
-      ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj)));
-    }
-    slot(src, sj)->~T();
+    RELOCO_UNSAFE("@@REASON@@") { ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj))); }
+    RELOCO_UNSAFE("@@REASON@@") { slot(src, sj)->~T(); }
   }
 
   template <typename Key> std::size_t lower_index(const node *n, const Key &key) const noexcept {
     std::size_t lo = 0;
-    std::size_t hi = n->count;
-    while (lo < hi) {
-      const std::size_t mid = lo + (hi - lo) / 2;
-      if (comp_(key_at(n, mid), key)) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::size_t hi = n->count;
+      while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        if (comp_(key_at(n, mid), key)) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
       }
+      return lo;
     }
-    return lo;
   }
 
   template <typename Key> std::size_t upper_index(const node *n, const Key &key) const noexcept {
     std::size_t lo = 0;
-    std::size_t hi = n->count;
-    while (lo < hi) {
-      const std::size_t mid = lo + (hi - lo) / 2;
-      if (comp_(key, key_at(n, mid))) {
-        hi = mid;
-      } else {
-        lo = mid + 1;
+    RELOCO_UNSAFE("@@REASON@@") {
+      std::size_t hi = n->count;
+      while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        if (comp_(key, key_at(n, mid))) {
+          hi = mid;
+        } else {
+          lo = mid + 1;
+        }
       }
+      return lo;
     }
-    return lo;
   }
 
   template <typename Key> const_iterator find(const Key &key) const noexcept {
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = lower_index(n, key);
-      if (i < n->count && !comp_(key, key_at(n, i))) {
-        return const_iterator(n, i, root_);
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (i < n->count && !comp_(key, key_at(n, i))) {
+          return const_iterator(n, i, root_);
+        }
+        n = n->leaf ? nullptr : child_of(n, i);
       }
-      n = n->leaf ? nullptr : child_of(n, i);
     }
     return end();
   }
@@ -642,9 +680,7 @@ private:
 
   result<node *> allocate_node(bool leaf) noexcept {
     const std::size_t bytes = leaf ? sizeof(node) : sizeof(internal);
-    RELOCO_UNSAFE(
-        "Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their uninitialized "
-        "storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through their checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       auto block = alloc_.allocate(bytes, leaf ? alignof(node) : alignof(internal));
       if (!block) {
         return reloco::unexpected(block.error());
@@ -656,35 +692,33 @@ private:
   }
 
   void free_node(node *n) noexcept {
-    if (n->leaf) {
-      n->~node();
-      RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
-                    "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
-                    "their checked API.") {
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (n->leaf) {
+        n->~node();
         alloc_.deallocate(n, sizeof(node));
-      }
-    } else {
-      static_cast<internal *>(n)->~internal();
-      RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
-                    "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
-                    "their checked API.") {
+      } else {
+        static_cast<internal *>(n)->~internal();
         alloc_.deallocate(n, sizeof(internal));
       }
     }
   }
 
   void destroy_node(node *n) noexcept {
-    for (std::size_t i = 0; i < n->count; ++i) {
-      slot(n, i)->~T();
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (std::size_t i = 0; i < n->count; ++i) {
+        slot(n, i)->~T();
+      }
     }
     free_node(n);
   }
 
   void free_list(node *&list) noexcept {
     while (list != nullptr) {
-      node *next = list->parent;
-      free_node(list);
-      list = next;
+      RELOCO_UNSAFE("@@REASON@@") {
+        node *next = list->parent;
+        free_node(list);
+        list = next;
+      }
     }
   }
 
@@ -696,34 +730,39 @@ private:
   static node *take_spare(node *&list) noexcept {
     RELOCO_ASSERT(list != nullptr, "B-tree insertion used more nodes than it allocated");
     node *n = list;
-    list = n->parent;
-    n->parent = nullptr;
-    n->parent_index = 0;
-    n->count = 0;
+    RELOCO_UNSAFE("@@REASON@@") {
+      list = n->parent;
+      n->parent = nullptr;
+      n->parent_index = 0;
+      n->count = 0;
+    }
     return n;
   }
 
   /** @brief A copy of @p src's elements, attached as child @p index of @p parent (or as a root). */
   result<node *> try_copy_node(const node *src, node *parent, std::size_t index) noexcept {
-    auto made = allocate_node(src->leaf);
-    if (!made) {
-      return reloco::unexpected(made.error());
-    }
-    node *n = *made;
-    if (parent != nullptr) {
-      set_child(parent, index, n);
-    }
-    for (std::size_t i = 0; i < src->count; ++i) {
-      auto copied = construction_helpers::try_clone_at(alloc_, slot(n, i), *slot(src, i));
-      if (!copied) {
-        if (parent == nullptr) {
-          destroy_node(n); // not linked anywhere yet
-        }
-        return reloco::unexpected(copied.error());
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto made = allocate_node(src->leaf);
+      if (!made) {
+        return reloco::unexpected(made.error());
       }
-      ++n->count;
+      node *n = *made;
+      if (parent != nullptr) {
+        set_child(parent, index, n);
+      }
+      for (std::size_t i = 0; i < src->count; ++i) {
+
+        auto copied = construction_helpers::try_clone_at(alloc_, slot(n, i), *slot(src, i));
+        if (!copied) {
+          if (parent == nullptr) {
+            destroy_node(n); // not linked anywhere yet
+          }
+          return reloco::unexpected(copied.error());
+        }
+        ++n->count;
+      }
+      return n;
     }
-    return n;
   }
 
   // ---- insertion ----
@@ -735,18 +774,22 @@ private:
     if (root_ == nullptr) {
       leaves = 1;
     } else {
-      if (root_->count == capacity) {
-        ++internals; // a new root
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (root_->count == capacity) {
+          ++internals; // a new root
+        }
       }
       for (const node *n = root_; n != nullptr;) {
         const std::size_t i = lower_index(n, key);
-        if (i < n->count && !comp_(key, key_at(n, i))) {
-          return reloco::unexpected(error::already_exists);
+        RELOCO_UNSAFE("@@REASON@@") {
+          if (i < n->count && !comp_(key, key_at(n, i))) {
+            return reloco::unexpected(error::already_exists);
+          }
+          if (n->count == capacity) {
+            ++(n->leaf ? leaves : internals);
+          }
+          n = n->leaf ? nullptr : child_of(n, i);
         }
-        if (n->count == capacity) {
-          ++(n->leaf ? leaves : internals);
-        }
-        n = n->leaf ? nullptr : child_of(n, i);
       }
     }
     insert_plan plan;
@@ -758,7 +801,7 @@ private:
         return reloco::unexpected(made.error());
       }
       node *&list = leaf ? plan.spare_leaves : plan.spare_internals;
-      (*made)->parent = list;
+      RELOCO_UNSAFE("@@REASON@@") { (*made)->parent = list; }
       list = *made;
     }
     return plan;
@@ -767,38 +810,40 @@ private:
   /** @brief Inserts @p value using the nodes in @p plan; cannot fail. */
   value_type &commit_insert(insert_plan &plan, value_type &&value) noexcept {
     const KeyOf key_of{};
-    if (root_ == nullptr) {
-      root_ = take_spare(plan.spare_leaves);
-      root_->leaf = true;
-    } else if (root_->count == capacity) {
-      node *new_root = take_spare(plan.spare_internals);
-      new_root->leaf = false;
-      set_child(new_root, 0, root_);
-      root_ = new_root;
-      split_child(plan, new_root, 0);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (root_ == nullptr) {
+        root_ = take_spare(plan.spare_leaves);
+        root_->leaf = true;
+      } else if (root_->count == capacity) {
+        node *new_root = take_spare(plan.spare_internals);
+        new_root->leaf = false;
+        set_child(new_root, 0, root_);
+        root_ = new_root;
+        split_child(plan, new_root, 0);
+      }
     }
     node *n = root_;
     for (;;) {
       std::size_t i = lower_index(n, key_of(value));
-      if (n->leaf) {
-        for (std::size_t j = n->count; j > i; --j) {
-          move_element(n, j, n, j - 1U);
-        }
-        RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
-                      "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
-                      "their checked API.") {
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (n->leaf) {
+
+          for (std::size_t j = n->count; j > i; --j) {
+            move_element(n, j, n, j - 1U);
+          }
+
           ::new (static_cast<void *>(slot(n, i))) T(std::move(value));
+          ++n->count;
+          ++size_;
+          RELOCO_ASSERT(plan.spare_leaves == nullptr && plan.spare_internals == nullptr,
+                        "B-tree insertion allocated more nodes than it used");
+          return *slot(n, i);
         }
-        ++n->count;
-        ++size_;
-        RELOCO_ASSERT(plan.spare_leaves == nullptr && plan.spare_internals == nullptr,
-                      "B-tree insertion allocated more nodes than it used");
-        return *slot(n, i);
-      }
-      if (child_of(n, i)->count == capacity) {
-        split_child(plan, n, i);
-        if (comp_(key_at(n, i), key_of(value))) {
-          ++i;
+        if (child_of(n, i)->count == capacity) {
+          split_child(plan, n, i);
+          if (comp_(key_at(n, i), key_of(value))) {
+            ++i;
+          }
         }
       }
       n = child_of(n, i);
@@ -808,78 +853,89 @@ private:
   /** @brief Splits full child @p i of @p parent around its median, which moves up into @p parent. */
   void split_child(insert_plan &plan, node *parent, std::size_t i) noexcept {
     node *full = child_of(parent, i);
-    node *right = take_spare(full->leaf ? plan.spare_leaves : plan.spare_internals);
-    right->leaf = full->leaf;
-    for (std::size_t j = 0; j < B - 1; ++j) {
-      move_element(right, j, full, j + B);
-    }
-    if (!full->leaf) {
-      for (std::size_t j = 0; j < B; ++j) {
-        set_child(right, j, child_of(full, j + B));
+    RELOCO_UNSAFE("@@REASON@@") {
+      node *right = take_spare(full->leaf ? plan.spare_leaves : plan.spare_internals);
+      right->leaf = full->leaf;
+      for (std::size_t j = 0; j < B - 1; ++j) {
+        move_element(right, j, full, j + B);
       }
+      if (!full->leaf) {
+        for (std::size_t j = 0; j < B; ++j) {
+          set_child(right, j, child_of(full, j + B));
+        }
+      }
+      right->count = static_cast<std::uint16_t>(B - 1);
+      for (std::size_t j = parent->count; j > i; --j) {
+        move_element(parent, j, parent, j - 1U);
+      }
+      for (std::size_t j = parent->count + 1U; j > i + 1U; --j) {
+        set_child(parent, j, child_of(parent, j - 1U));
+      }
+      move_element(parent, i, full, B - 1);
+      set_child(parent, i + 1U, right);
+      full->count = static_cast<std::uint16_t>(B - 1);
+      ++parent->count;
     }
-    right->count = static_cast<std::uint16_t>(B - 1);
-    for (std::size_t j = parent->count; j > i; --j) {
-      move_element(parent, j, parent, j - 1U);
-    }
-    for (std::size_t j = parent->count + 1U; j > i + 1U; --j) {
-      set_child(parent, j, child_of(parent, j - 1U));
-    }
-    move_element(parent, i, full, B - 1);
-    set_child(parent, i + 1U, right);
-    full->count = static_cast<std::uint16_t>(B - 1);
-    ++parent->count;
   }
 
   // ---- removal ----
 
   /** @brief Removes element @p i of @p n and returns it, rebalancing upwards. */
   value_type remove_at(node *n, std::size_t i) noexcept {
-    value_type out(std::move(*slot(n, i)));
-    slot(n, i)->~T();
-    if (!n->leaf) {
-      // Replace it with its predecessor, the last element of the rightmost leaf on its left.
-      node *leaf = child_of(n, i);
-      while (!leaf->leaf) {
-        leaf = child_of(leaf, leaf->count);
+    RELOCO_UNSAFE("@@REASON@@") {
+      value_type out(std::move(*slot(n, i)));
+      slot(n, i)->~T();
+      if (!n->leaf) {
+        // Replace it with its predecessor, the last element of the rightmost leaf on its left.
+        node *leaf = child_of(n, i);
+
+        while (!leaf->leaf) {
+          leaf = child_of(leaf, leaf->count);
+        }
+        move_element(n, i, leaf, leaf->count - 1U);
+        --leaf->count;
+
+        n = leaf;
+      } else {
+
+        for (std::size_t j = i + 1U; j < n->count; ++j) {
+          move_element(n, j - 1U, n, j);
+        }
+        --n->count;
       }
-      move_element(n, i, leaf, leaf->count - 1U);
-      --leaf->count;
-      n = leaf;
-    } else {
-      for (std::size_t j = i + 1U; j < n->count; ++j) {
-        move_element(n, j - 1U, n, j);
-      }
-      --n->count;
+      --size_;
+      rebalance(n);
+      return out;
     }
-    --size_;
-    rebalance(n);
-    return out;
   }
 
   void rebalance(node *n) noexcept {
-    while (n != root_ && n->count < B - 1) {
-      node *parent = n->parent;
-      const std::size_t k = n->parent_index;
-      if (k > 0 && child_of(parent, k - 1U)->count >= B) {
-        rotate_right(parent, k - 1U);
-        return;
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (n != root_ && n->count < B - 1) {
+
+        node *parent = n->parent;
+        const std::size_t k = n->parent_index;
+        if (k > 0 && child_of(parent, k - 1U)->count >= B) {
+          rotate_right(parent, k - 1U);
+          return;
+        }
+        if (k < parent->count && child_of(parent, k + 1U)->count >= B) {
+          rotate_left(parent, k);
+          return;
+        }
+        merge(parent, k < parent->count ? k : k - 1U);
+        n = parent;
       }
-      if (k < parent->count && child_of(parent, k + 1U)->count >= B) {
-        rotate_left(parent, k);
-        return;
+      if (root_->count == 0) {
+        node *old = root_;
+        root_ = old->leaf ? nullptr : child_of(old, 0);
+        if (root_ != nullptr) {
+
+          root_->parent = nullptr;
+          root_->parent_index = 0;
+        }
+        free_node(old);
       }
-      merge(parent, k < parent->count ? k : k - 1U);
-      n = parent;
-    }
-    if (root_->count == 0) {
-      node *old = root_;
-      root_ = old->leaf ? nullptr : child_of(old, 0);
-      if (root_ != nullptr) {
-        root_->parent = nullptr;
-        root_->parent_index = 0;
-      }
-      free_node(old);
     }
   }
 
@@ -887,64 +943,75 @@ private:
   void rotate_right(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    for (std::size_t j = right->count; j > 0; --j) {
-      move_element(right, j, right, j - 1U);
-    }
-    if (!right->leaf) {
-      for (std::size_t j = right->count + 1U; j > 0; --j) {
-        set_child(right, j, child_of(right, j - 1U));
+    RELOCO_UNSAFE("@@REASON@@") {
+      for (std::size_t j = right->count; j > 0; --j) {
+        move_element(right, j, right, j - 1U);
       }
-      set_child(right, 0, child_of(left, left->count));
+      if (!right->leaf) {
+
+        for (std::size_t j = right->count + 1U; j > 0; --j) {
+          set_child(right, j, child_of(right, j - 1U));
+        }
+        set_child(right, 0, child_of(left, left->count));
+      }
     }
     move_element(right, 0, parent, k);
-    move_element(parent, k, left, left->count - 1U);
-    --left->count;
-    ++right->count;
+    RELOCO_UNSAFE("@@REASON@@") {
+      move_element(parent, k, left, left->count - 1U);
+      --left->count;
+      ++right->count;
+    }
   }
 
   /** @brief Moves one element from child `k + 1` of @p parent, through the parent, into child @p k. */
   void rotate_left(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    move_element(left, left->count, parent, k);
+    RELOCO_UNSAFE("@@REASON@@") { move_element(left, left->count, parent, k); }
     move_element(parent, k, right, 0);
-    if (!left->leaf) {
-      set_child(left, left->count + 1U, child_of(right, 0));
-      for (std::size_t j = 0; j < right->count; ++j) {
-        set_child(right, j, child_of(right, j + 1U));
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!left->leaf) {
+
+        set_child(left, left->count + 1U, child_of(right, 0));
+        for (std::size_t j = 0; j < right->count; ++j) {
+          set_child(right, j, child_of(right, j + 1U));
+        }
       }
+      for (std::size_t j = 1; j < right->count; ++j) {
+        move_element(right, j - 1U, right, j);
+      }
+      ++left->count;
+      --right->count;
     }
-    for (std::size_t j = 1; j < right->count; ++j) {
-      move_element(right, j - 1U, right, j);
-    }
-    ++left->count;
-    --right->count;
   }
 
   /** @brief Merges child `k + 1` of @p parent and the element between them into child @p k. */
   void merge(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    const std::size_t base = left->count;
-    move_element(left, base, parent, k);
-    for (std::size_t j = 0; j < right->count; ++j) {
-      move_element(left, base + 1U + j, right, j);
-    }
-    if (!left->leaf) {
-      for (std::size_t j = 0; j <= right->count; ++j) {
-        set_child(left, base + 1U + j, child_of(right, j));
+    RELOCO_UNSAFE("@@REASON@@") {
+      const std::size_t base = left->count;
+      move_element(left, base, parent, k);
+      for (std::size_t j = 0; j < right->count; ++j) {
+        move_element(left, base + 1U + j, right, j);
       }
+      if (!left->leaf) {
+
+        for (std::size_t j = 0; j <= right->count; ++j) {
+          set_child(left, base + 1U + j, child_of(right, j));
+        }
+      }
+      left->count = static_cast<std::uint16_t>(base + 1U + right->count);
+      for (std::size_t j = k + 1U; j < parent->count; ++j) {
+        move_element(parent, j - 1U, parent, j);
+      }
+      for (std::size_t j = k + 2U; j <= parent->count; ++j) {
+        set_child(parent, j - 1U, child_of(parent, j));
+      }
+      --parent->count;
+      right->count = 0;
+      free_node(right);
     }
-    left->count = static_cast<std::uint16_t>(base + 1U + right->count);
-    for (std::size_t j = k + 1U; j < parent->count; ++j) {
-      move_element(parent, j - 1U, parent, j);
-    }
-    for (std::size_t j = k + 2U; j <= parent->count; ++j) {
-      set_child(parent, j - 1U, child_of(parent, j));
-    }
-    --parent->count;
-    right->count = 0;
-    free_node(right);
   }
 };
 

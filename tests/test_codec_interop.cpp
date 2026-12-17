@@ -5,6 +5,7 @@
 // inflate.hpp and lz4.hpp against the reference libraries, in both directions where reloco can compress. Built only
 // when CMake finds zlib (RELOCO_TEST_HAVE_ZLIB) and/or liblz4 (RELOCO_TEST_HAVE_LZ4).
 
+#include <array>
 #include <gtest/gtest.h>
 #include <reloco/inflate.hpp>
 #include <reloco/lz4.hpp>
@@ -174,7 +175,8 @@ TEST_F(CodecInteropTest, Lz4FramesBothWays) {
     prefs.frameInfo.contentChecksumFlag = (t & 2) != 0 ? LZ4F_contentChecksumEnabled : LZ4F_noContentChecksum;
     prefs.frameInfo.blockChecksumFlag = (t & 4) != 0 ? LZ4F_blockChecksumEnabled : LZ4F_noBlockChecksum;
     prefs.frameInfo.contentSize = (t & 8) != 0 ? n : 0;
-    prefs.frameInfo.blockSizeID = static_cast<LZ4F_blockSizeID_t>(4 + (t / 16) % 4);
+    constexpr std::array<LZ4F_blockSizeID_t, 4> block_sizes{LZ4F_max64KB, LZ4F_max256KB, LZ4F_max1MB, LZ4F_max4MB};
+    prefs.frameInfo.blockSizeID = block_sizes.at(static_cast<std::size_t>((t / 16) % 4));
     prefs.compressionLevel = (t % 3) * 4;
     buffer ref(LZ4F_compressFrameBound(n, &prefs));
     const std::size_t ref_size = LZ4F_compressFrame(ref.data(), ref.size(), data.data(), n, &prefs);

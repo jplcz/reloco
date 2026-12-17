@@ -148,51 +148,45 @@ private:
     unsigned sl;
   };
 
+  RELOCO_UNSAFE("callers pass a block header of a region of this context")
   static std::size_t size_of(const detail::tlsf_block *b) noexcept { return b->size & ~free_bit; }
+  RELOCO_UNSAFE("callers pass a block header of a region of this context")
   static bool is_free(const detail::tlsf_block *b) noexcept { return (b->size & free_bit) != 0; }
   static std::byte *payload(detail::tlsf_block *b) noexcept {
-    RELOCO_UNSAFE(
-        "Unsafe by design: an allocator carves raw memory, links blocks through raw pointers and computes addresses.") {
-      return reinterpret_cast<std::byte *>(b) + header_size;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(b) + header_size; }
   }
   // Every block header sits at a multiple of `unit` from an aligned pool start, so these casts never misalign; they
   // go through `void *` because -Wcast-align cannot see that on strict-alignment targets (arm32, riscv64).
   static detail::tlsf_block *block_at(std::byte *p) noexcept {
-    return static_cast<detail::tlsf_block *>(static_cast<void *>(p));
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<detail::tlsf_block *>(static_cast<void *>(p)); }
   }
   static const detail::tlsf_block *block_at(const std::byte *p) noexcept {
-    return static_cast<const detail::tlsf_block *>(static_cast<const void *>(p));
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const detail::tlsf_block *>(static_cast<const void *>(p)); }
   }
   static detail::tlsf_block *block_of(void *ptr) noexcept {
-    RELOCO_UNSAFE(
-        "Unsafe by design: an allocator carves raw memory, links blocks through raw pointers and computes addresses.") {
-      return block_at(static_cast<std::byte *>(ptr) - header_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return block_at(static_cast<std::byte *>(ptr) - header_size); }
   }
   static const detail::tlsf_block *block_of(const void *ptr) noexcept {
-    RELOCO_UNSAFE(
-        "Unsafe by design: an allocator carves raw memory, links blocks through raw pointers and computes addresses.") {
-      return block_at(static_cast<const std::byte *>(ptr) - header_size);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return block_at(static_cast<const std::byte *>(ptr) - header_size); }
   }
   static detail::tlsf_block *next_phys(detail::tlsf_block *b) noexcept {
-    RELOCO_UNSAFE(
-        "Unsafe by design: an allocator carves raw memory, links blocks through raw pointers and computes addresses.") {
-      return block_at(payload(b) + size_of(b));
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return block_at(payload(b) + size_of(b)); }
   }
   static std::size_t round_up(std::size_t n) noexcept { return (n + unit - 1) / unit * unit; }
 
   static mapping map_insert(std::size_t size) noexcept;
   static optional<mapping> map_search(std::size_t size) noexcept;
+  RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   void insert_free(detail::tlsf_block *b) const noexcept;
+  RELOCO_UNSAFE("callers pass a block in one of this context's free lists")
   void remove_free(detail::tlsf_block *b) const noexcept;
   detail::tlsf_block *find_free(std::size_t size) const noexcept;
+  RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   detail::tlsf_block *merge_free(detail::tlsf_block *b) const noexcept;
   void split_tail(detail::tlsf_block *b, std::size_t size) const noexcept;
   result<mem_block> allocate_once(std::size_t size, std::size_t alignment) const noexcept;
   result<void> grow(std::size_t size, std::size_t alignment) const noexcept;
+  RELOCO_UNSAFE("callers pass bytes of writable memory at start that nothing else uses while this context lives")
   void add_region(std::byte *start, std::size_t bytes, bool owned) const noexcept;
   void take(tlsf_allocator_context &other) noexcept;
 
@@ -210,21 +204,21 @@ template <> struct allocator_traits<tlsf_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    return ctx->allocate(bytes, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->allocate(bytes, alignment); }
   }
 
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    ctx->deallocate(ptr, bytes);
+    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate(ptr, bytes); }
   }
 
   [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                            std::size_t new_size) noexcept {
-    return ctx->expand_in_place(ptr, old_size, new_size);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->expand_in_place(ptr, old_size, new_size); }
   }
 
   [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                     std::size_t new_size, std::size_t alignment) noexcept {
-    return ctx->reallocate(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->reallocate(ptr, old_size, new_size, alignment); }
   }
 };
 

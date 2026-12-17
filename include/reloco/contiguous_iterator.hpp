@@ -32,7 +32,9 @@ public:
       RELOCO_ASSERT(n == 0, "iterator arithmetic out of bounds (range is empty)");
       return;
     }
-    RELOCO_ASSERT(n >= 0 ? (end_ - current >= n) : (current - begin_ >= -n), "iterator arithmetic out of bounds");
+    RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_ASSERT(n >= 0 ? (end_ - current >= n) : (current - begin_ >= -n), "iterator arithmetic out of bounds");
+    }
   }
 
   constexpr void assert_domain(const static_bounds_policy &other) const noexcept {
@@ -62,23 +64,27 @@ public:
 
   constexpr void assert_deref(T *current) const noexcept {
     RELOCO_ASSERT(container_ != nullptr, "dereferencing uninitialized iterator");
-    const T *begin = container_->unsafe_data();
-    const T *end = begin + container_->size();
-    RELOCO_ASSERT(current >= begin && current < end, "iterator out of bounds OR invalidated by reallocation");
+    RELOCO_UNSAFE("@@REASON@@") {
+      const T *begin = container_->unsafe_data();
+      const T *end = begin + container_->size();
+      RELOCO_ASSERT(current >= begin && current < end, "iterator out of bounds OR invalidated by reallocation");
+    }
   }
 
   constexpr void assert_math(T *current, std::ptrdiff_t n) const noexcept {
     RELOCO_ASSERT(container_ != nullptr, "arithmetic on uninitialized iterator");
 
-    if (container_->empty()) {
-      RELOCO_ASSERT(n == 0, "iterator arithmetic out of bounds (container is empty)");
-      return;
-    }
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (container_->empty()) {
+        RELOCO_ASSERT(n == 0, "iterator arithmetic out of bounds (container is empty)");
+        return;
+      }
 
-    const T *begin = container_->unsafe_data();
-    const T *end = begin + container_->size();
-    RELOCO_ASSERT(n >= 0 ? (end - current >= n) : (current - begin >= -n),
-                  "iterator arithmetic out of bounds OR invalidated by reallocation");
+      const T *begin = container_->unsafe_data();
+      const T *end = begin + container_->size();
+      RELOCO_ASSERT(n >= 0 ? (end - current >= n) : (current - begin >= -n),
+                    "iterator arithmetic out of bounds OR invalidated by reallocation");
+    }
   }
 
   constexpr void assert_domain(const dynamic_bounds_policy &other) const noexcept {
@@ -131,18 +137,18 @@ public:
   // Contrast with begin()/end() below, which correctly remain
   // RELOCO_LIFETIMEBOUND: the *iterator itself* must not outlive the
   // container it was created from.
-  RELOCO_CHECKED [[nodiscard]] constexpr reference operator*() const & noexcept {
+  [[nodiscard]] constexpr reference operator*() const & noexcept {
     policy_.assert_deref(current_);
-    return *current_;
+    RELOCO_UNSAFE("@@REASON@@") { return *current_; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr pointer operator->() const & noexcept {
+  [[nodiscard]] constexpr pointer operator->() const & noexcept {
     policy_.assert_deref(current_);
     return current_;
   }
 
   // NOLINTNEXTLINE(reloco-ref-qualified-member): an iterator is a handle; the element outlives it.
-  RELOCO_CHECKED [[nodiscard]] constexpr reference operator[](difference_type n) const & noexcept {
+  [[nodiscard]] constexpr reference operator[](difference_type n) const & noexcept {
     policy_.assert_deref(current_ + n);
     // assert_deref(current_ + n) above validates the offset against the policy bounds.
     // NOLINTNEXTLINE(reloco-signed-index)

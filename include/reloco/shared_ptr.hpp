@@ -163,15 +163,26 @@ template <typename T> struct sp_control_block_separate final : sp_control_block 
 // NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
 template <typename T> struct sp_control_block_combined final : sp_control_block {
   // NOLINTNEXTLINE(reloco-no-c-array): raw aligned storage for in-place construction of T.
+  RELOCO_UNSAFE("raw storage for the shared value, alive while the strong count is not zero")
   alignas(T) std::byte storage_[sizeof(T)];
   allocator_ref alloc_;
 
   explicit sp_control_block_combined(allocator_ref alloc) noexcept : alloc_(alloc) {}
 
   // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
-  T *object() & noexcept RELOCO_LIFETIMEBOUND { return reinterpret_cast<T *>(static_cast<void *>(storage_)); }
+  T *object() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("storage_ is sized and aligned for a T; callers use the pointer only while the strong count keeps "
+                  "the T alive") {
+      return reinterpret_cast<T *>(static_cast<void *>(storage_));
+    }
+  }
 
-  void destroy_object() noexcept override { object()->~T(); }
+  void destroy_object() noexcept override {
+    RELOCO_UNSAFE("release_shared calls this once, when the strong count reaches zero: the T the make function "
+                  "constructed is still alive") {
+      object()->~T();
+    }
+  }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -242,6 +253,8 @@ struct RELOCO_EXPORT enable_shared_from_this_base {};
  */
 template <typename T> class RELOCO_OWNER RELOCO_SHARED_OWNER shared_ptr : private detail::requires_explicit_send_sync {
 public:
+  /// @brief Marks an owner of its target, for `as_deref` (see `detail::owns_pointee`).
+  using reloco_owns_pointee = void;
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
   constexpr shared_ptr() noexcept = default;
@@ -250,8 +263,11 @@ public:
   constexpr shared_ptr(std::nullptr_t) noexcept {}
 
   shared_ptr(const shared_ptr &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE(
+        "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
+      if (block_ != nullptr)
+        block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   /** @brief Converting copy from a compatible `shared_ptr<U>`. */
@@ -259,13 +275,18 @@ public:
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   shared_ptr(const shared_ptr<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE(
+        "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
+      if (block_ != nullptr)
+        block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   /** @brief Aliasing constructor: shares ownership with `other` but points
    * at `ptr` instead (used by the `*_pointer_cast` helpers below). */
-  template <typename U> shared_ptr(const shared_ptr<U> &other, T *ptr) noexcept : ptr_(ptr), block_(other.block_) {
+  template <typename U>
+  RELOCO_UNSAFE("callers pass null or a pointer into the object other owns")
+  inline shared_ptr(const shared_ptr<U> &other, T *ptr) noexcept : ptr_(ptr), block_(other.block_) {
     if (block_ != nullptr)
       block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
   }
@@ -284,8 +305,10 @@ public:
   }
 
   ~shared_ptr() {
-    if (block_ != nullptr)
-      block_->release_shared();
+    RELOCO_UNSAFE("block_ is null or the control block this shared_ptr holds a strong count in, released here once") {
+      if (block_ != nullptr)
+        block_->release_shared();
+    }
   }
 
   shared_ptr &operator=(const shared_ptr &other) noexcept {
@@ -311,12 +334,15 @@ public:
     std::swap(block_, other.block_);
   }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "shared_ptr: dereference of null shared_ptr");
-    return *ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ points into the object block_ keeps alive while "
+                  "this shared_ptr exists") {
+      return *ptr_;
+    }
   }
 
-  RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "shared_ptr: access of null shared_ptr");
     return ptr_;
   }
@@ -355,7 +381,9 @@ public:
   /** @brief Number of `shared_ptr`s (including this one) sharing ownership,
    * or `0` for an empty pointer. */
   [[nodiscard]] std::size_t use_count() const noexcept {
-    return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
+    RELOCO_UNSAFE("block_ is null or a control block this shared_ptr keeps alive") {
+      return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
+    }
   }
 
   /** @brief Rust-style alias of `use_count()`. */
@@ -363,7 +391,11 @@ public:
 
   /** @brief Number of `weak_ptr`s observing this object (the hidden one held by
    * `enable_shared_from_this` is not counted). */
-  [[nodiscard]] std::size_t weak_count() const noexcept { return block_ != nullptr ? block_->user_weak_count() : 0; }
+  [[nodiscard]] std::size_t weak_count() const noexcept {
+    RELOCO_UNSAFE("block_ is null or a control block this shared_ptr keeps alive") {
+      return block_ != nullptr ? block_->user_weak_count() : 0;
+    }
+  }
 
   /** @brief `true` if this is the only owner and nobody observes it weakly. */
   [[nodiscard]] bool is_unique() const noexcept { return use_count() == 1 && weak_count() == 0; }
@@ -375,7 +407,10 @@ public:
    * owner, and resets this pointer to the null state. */
   void reset() noexcept {
     if (block_ != nullptr) {
-      block_->release_shared();
+      RELOCO_UNSAFE("block_ is not null, checked above: the control block this shared_ptr holds a strong count in, "
+                    "released here once") {
+        block_->release_shared();
+      }
       block_ = nullptr;
       ptr_ = nullptr;
     }
@@ -481,21 +516,28 @@ public:
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_ptr(const shared_ptr<T> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE(
+        "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
+      if (block_ != nullptr)
+        block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   weak_ptr(const weak_ptr &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE("block_ is null or the control block other holds a weak count in, and other outlives this call") {
+      if (block_ != nullptr)
+        block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_ptr(const weak_ptr<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE("block_ is null or the control block other holds a weak count in, and other outlives this call") {
+      if (block_ != nullptr)
+        block_->weak_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   constexpr weak_ptr(weak_ptr &&other) noexcept : ptr_(other.ptr_), block_(other.block_) {
@@ -504,8 +546,10 @@ public:
   }
 
   ~weak_ptr() {
-    if (block_ != nullptr)
-      block_->release_weak();
+    RELOCO_UNSAFE("block_ is null or the control block this weak_ptr holds a weak count in, released here once") {
+      if (block_ != nullptr)
+        block_->release_weak();
+    }
   }
 
   weak_ptr &operator=(const weak_ptr &other) noexcept {
@@ -539,7 +583,9 @@ public:
   /** @brief `true` once the last `shared_ptr` has released the object (or
    * this observer was never bound to one). */
   [[nodiscard]] bool expired() const noexcept {
-    return block_ == nullptr || block_->shared_count_.load(std::memory_order_relaxed) == 0;
+    RELOCO_UNSAFE("block_ is null or a control block this weak_ptr's weak count keeps allocated") {
+      return block_ == nullptr || block_->shared_count_.load(std::memory_order_relaxed) == 0;
+    }
   }
 
   /** @brief Attempts to promote this observer to a `shared_ptr`, atomically
@@ -547,19 +593,27 @@ public:
   [[nodiscard]] result<shared_ptr<T>> lock() const noexcept {
     if (block_ == nullptr)
       return reloco::unexpected(error::empty_pointer);
-    if (!block_->try_add_shared())
-      return reloco::unexpected(error::pointer_expired);
+    RELOCO_UNSAFE("block_ is not null, checked above: a control block this weak_ptr's weak count keeps allocated") {
+      if (!block_->try_add_shared())
+        return reloco::unexpected(error::pointer_expired);
+    }
     return shared_ptr<T>(block_, ptr_);
   }
 
   [[nodiscard]] std::size_t use_count() const noexcept {
-    return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
+    RELOCO_UNSAFE("block_ is null or a control block this weak_ptr's weak count keeps allocated") {
+      return block_ != nullptr ? block_->shared_count_.load(std::memory_order_relaxed) : 0;
+    }
   }
 
   [[nodiscard]] std::size_t strong_count() const noexcept { return use_count(); }
 
   /** @brief Number of other `weak_ptr`s observing the same object. */
-  [[nodiscard]] std::size_t weak_count() const noexcept { return block_ != nullptr ? block_->user_weak_count() : 0; }
+  [[nodiscard]] std::size_t weak_count() const noexcept {
+    RELOCO_UNSAFE("block_ is null or a control block this weak_ptr's weak count keeps allocated") {
+      return block_ != nullptr ? block_->user_weak_count() : 0;
+    }
+  }
 
   /** @brief Rust-style alias of `lock()`. */
   [[nodiscard]] result<shared_ptr<T>> upgrade() const noexcept { return lock(); }
@@ -568,7 +622,10 @@ public:
 
   void reset() noexcept {
     if (block_ != nullptr) {
-      block_->release_weak();
+      RELOCO_UNSAFE("block_ is not null, checked above: the control block this weak_ptr holds a weak count in, "
+                    "released here once") {
+        block_->release_weak();
+      }
       block_ = nullptr;
       ptr_ = nullptr;
     }
@@ -833,23 +890,27 @@ template <typename T, typename... Args>
   return try_allocate_combined_shared<T>(default_allocator(), std::forward<Args>(args)...);
 }
 
-template <typename T, typename U> shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other) noexcept {
+template <typename T, typename U>
+RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)")
+shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other) noexcept {
   return shared_ptr<T>(other, static_cast<T *>(other.get()));
 }
 
 template <typename T, typename U> shared_ptr<T> dynamic_pointer_cast(const shared_ptr<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): explicit dynamic_pointer_cast, the caller asked for it.
   if (auto *ptr = dynamic_cast<T *>(other.get()))
-    return shared_ptr<T>(other, ptr);
+    RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns") { return shared_ptr<T>(other, ptr); }
   return shared_ptr<T>();
 }
 
-template <typename T, typename U> shared_ptr<T> const_pointer_cast(const shared_ptr<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): explicit const_pointer_cast, the caller asked for it.
+template <typename T, typename U>
+RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
+shared_ptr<T> const_pointer_cast(const shared_ptr<U> &other) noexcept {
   return shared_ptr<T>(other, const_cast<T *>(other.get()));
 }
 
-template <typename T, typename U> shared_ptr<T> reinterpret_pointer_cast(const shared_ptr<U> &other) noexcept {
+template <typename T, typename U>
+RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T")
+shared_ptr<T> reinterpret_pointer_cast(const shared_ptr<U> &other) noexcept {
   // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
   return shared_ptr<T>(other, reinterpret_cast<T *>(other.get()));
 }
@@ -860,11 +921,17 @@ template <typename T, typename U> shared_ptr<T> reinterpret_pointer_cast(const s
  * address and abandoning the old one never invalidates the pointee or the
  * control block. True regardless of `T`.
  */
-template <typename T> struct is_trivially_relocatable<shared_ptr<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<shared_ptr<T>> : std::true_type {};
 
 /** @brief Same rationale as `is_trivially_relocatable<shared_ptr<T>>`:
  * `weak_ptr<T>` only holds a `T *` and a control-block pointer. */
-template <typename T> struct is_trivially_relocatable<weak_ptr<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<weak_ptr<T>> : std::true_type {};
 
 /**
  * @brief `shared_ptr<T>`'s refcount is atomic, matching Rust's `Arc<T>`:

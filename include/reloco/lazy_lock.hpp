@@ -100,10 +100,12 @@ public:
    * first if this is the first call (from any thread; concurrent callers
    * block until it completes), matching Rust's `LazyLock`'s `Deref`.
    */
-  RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return *get(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("get() returns the address of the lock's initialized value, never null") { return *get(); }
+  }
 
   /** @brief Same as `operator*`, for `->` member access. */
-  RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
 
   /**
    * @brief Returns a pointer to the value, running the captured closure

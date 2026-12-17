@@ -77,17 +77,25 @@ namespace detail {
 template <typename T> class optional_storage {
 public:
   RELOCO_SANITIZER_CONSTEXPR optional_storage() noexcept : has_value_(false) {
-    detail::poison_memory_region(std::addressof(value_), sizeof(T));
+    RELOCO_UNSAFE("value_ holds no live T (has_value_ is false): only its address is taken, to mark the storage "
+                  "unreadable under ASan") {
+      detail::poison_memory_region(std::addressof(value_), sizeof(T));
+    }
   }
   // NOLINTNEXTLINE(reloco-explicit-conversion): nullopt converts to an empty optional implicitly, as in std.
   RELOCO_SANITIZER_CONSTEXPR optional_storage(nullopt_t) noexcept : has_value_(false) {
-    detail::poison_memory_region(std::addressof(value_), sizeof(T));
+    RELOCO_UNSAFE("value_ holds no live T (has_value_ is false): only its address is taken, to mark the storage "
+                  "unreadable under ASan") {
+      detail::poison_memory_region(std::addressof(value_), sizeof(T));
+    }
   }
 
   optional_storage(const optional_storage &other) noexcept(std::is_nothrow_copy_constructible_v<T>)
       : has_value_(false) {
     if (other.has_value_) {
-      construct(other.value_);
+      RELOCO_UNSAFE("other.has_value_ is checked above: other.value_ is live, and this storage is still empty") {
+        construct(other.value_);
+      }
     }
   }
 
@@ -104,7 +112,9 @@ public:
    */
   optional_storage(optional_storage &&other) noexcept(std::is_nothrow_move_constructible_v<T>) : has_value_(false) {
     if (other.has_value_) {
-      construct(std::move(other.value_));
+      RELOCO_UNSAFE("other.has_value_ is checked above: other.value_ is live, and this storage is still empty") {
+        construct(std::move(other.value_));
+      }
       other.destroy();
     }
   }
@@ -123,10 +133,13 @@ public:
                                                                       std::is_nothrow_copy_constructible_v<T>) {
     if (this != &other) {
       if (other.has_value_) {
-        if (has_value_)
-          value_ = other.value_;
-        else
-          construct(other.value_);
+        RELOCO_UNSAFE("other.has_value_ is checked above: other.value_ is live; has_value_ says whether value_ is live "
+                      "to assign or empty to construct") {
+          if (has_value_)
+            value_ = other.value_;
+          else
+            construct(other.value_);
+        }
       } else {
         destroy();
       }
@@ -140,10 +153,13 @@ public:
                                                                  std::is_nothrow_move_constructible_v<T>) {
     if (this != &other) {
       if (other.has_value_) {
-        if (has_value_)
-          value_ = std::move(other.value_);
-        else
-          construct(std::move(other.value_));
+        RELOCO_UNSAFE("other.has_value_ is checked above: other.value_ is live; has_value_ says whether value_ is live "
+                      "to assign or empty to construct") {
+          if (has_value_)
+            value_ = std::move(other.value_);
+          else
+            construct(std::move(other.value_));
+        }
         other.destroy();
       } else {
         destroy();
@@ -156,10 +172,14 @@ protected:
   RELOCO_CONSTEXPR20 void destroy() noexcept {
     if (has_value_) {
       if constexpr (!std::is_trivially_destructible_v<T>) {
-        value_.~T();
+        RELOCO_UNSAFE("has_value_ is checked above: value_ is live, destroyed once here before has_value_ is cleared") {
+          value_.~T();
+        }
       }
       has_value_ = false;
-      detail::poison_memory_region(std::addressof(value_), sizeof(T));
+      RELOCO_UNSAFE("has_value_ is now false: the storage holds no live T; only its address is taken, to poison it") {
+        detail::poison_memory_region(std::addressof(value_), sizeof(T));
+      }
     }
   }
 
@@ -300,7 +320,9 @@ public:
    * present and @p f returns `true` for it; `false` otherwise (@p f is
    * not invoked when empty).
    */
-  template <typename F> [[nodiscard]] bool is_some_and(F &&f) const noexcept { return has_value_ && f(value_); }
+  template <typename F> [[nodiscard]] bool is_some_and(F &&f) const noexcept {
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") { return has_value_ && f(value_); }
+  }
 
   /**
    * @brief Rust `Option::is_none_or` equivalent: `true` if empty, otherwise whether @p f returns `true` for the
@@ -320,17 +342,17 @@ public:
 
   [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
-    return value_;
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
 
   [[nodiscard]] const T &value() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
-    return value_;
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
 
   [[nodiscard]] T &&value() && noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
-    return std::move(value_);
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::move(value_); }
   }
 
   /** @brief Rust `Option::unwrap()` alias for `value()`. */
@@ -347,12 +369,12 @@ public:
    */
   [[nodiscard]] T &expect(const char *RELOCO_STATIC_STR msg) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
-    return value_;
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
   /** @copydoc expect(const char *) & */
   [[nodiscard]] const T &expect(const char *RELOCO_STATIC_STR msg) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
-    return value_;
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
   /** @copydoc expect(const char *) & */
   [[nodiscard]] T &&expect(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
@@ -360,23 +382,23 @@ public:
     return std::move(value_);
   }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
-  RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
 
-  RELOCO_CHECKED [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
-    return std::addressof(value_);
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::addressof(value_); }
   }
 
-  RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
-    return std::addressof(value_);
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::addressof(value_); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_value() & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       return reloco::unexpected(error::not_found);
-    return std::ref(value_);
+    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return std::ref(value_); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_value() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -390,8 +412,10 @@ public:
    * Allows specifying the exact error to return if the optional is empty.
    */
   [[nodiscard]] result<T> ok_or(error e) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
-    if (has_value_)
-      return value_;
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      if (has_value_)
+        return value_;
+    }
     return reloco::unexpected(e);
   }
 
@@ -403,12 +427,16 @@ public:
 
   template <typename U>
   [[nodiscard]] T value_or(U &&default_value) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
-    return has_value_ ? value_ : static_cast<T>(std::forward<U>(default_value));
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      return has_value_ ? value_ : static_cast<T>(std::forward<U>(default_value));
+    }
   }
 
   template <typename U>
   [[nodiscard]] T value_or(U &&default_value) && noexcept(std::is_nothrow_move_constructible_v<T>) {
-    return has_value_ ? std::move(value_) : static_cast<T>(std::forward<U>(default_value));
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      return has_value_ ? std::move(value_) : static_cast<T>(std::forward<U>(default_value));
+    }
   }
 
   /** @brief Rust `Option::unwrap_or` alias for `value_or`. */
@@ -428,12 +456,14 @@ public:
    */
   template <typename U = T, std::enable_if_t<std::is_nothrow_default_constructible_v<U>, int> = 0>
   [[nodiscard]] T unwrap_or_default() const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
-    return has_value_ ? value_ : T();
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") { return has_value_ ? value_ : T(); }
   }
   /** @copydoc unwrap_or_default() const & */
   template <typename U = T, std::enable_if_t<std::is_nothrow_default_constructible_v<U>, int> = 0>
   [[nodiscard]] T unwrap_or_default() && noexcept(std::is_nothrow_move_constructible_v<T>) {
-    return has_value_ ? std::move(value_) : T();
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      return has_value_ ? std::move(value_) : T();
+    }
   }
 
   /**
@@ -443,7 +473,7 @@ public:
    */
   template <typename F>
   [[nodiscard]] T unwrap_or_else(F &&f) const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
-    return has_value_ ? value_ : f();
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") { return has_value_ ? value_ : f(); }
   }
   /** @copydoc unwrap_or_else(F &&) const & */
   template <typename F> [[nodiscard]] T unwrap_or_else(F &&f) && noexcept(std::is_nothrow_move_constructible_v<T>) {
@@ -522,8 +552,10 @@ public:
    * @p default_value.
    */
   template <typename U, typename F> [[nodiscard]] U map_or(U default_value, F &&f) const & noexcept {
-    if (has_value_)
-      return f(value_);
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      if (has_value_)
+        return f(value_);
+    }
     return default_value;
   }
   /** @copydoc map_or(U, F &&) const & */
@@ -539,8 +571,10 @@ public:
    * @p default_fn (no arguments) and returns its result.
    */
   template <typename D, typename F> [[nodiscard]] auto map_or_else(D &&default_fn, F &&f) const & noexcept {
-    if (has_value_)
-      return f(value_);
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      if (has_value_)
+        return f(value_);
+    }
     return default_fn();
   }
   /** @copydoc map_or_else(D &&, F &&) const & */
@@ -559,8 +593,10 @@ public:
   [[nodiscard]] auto zip(const optional<U> &other) const & noexcept(std::is_nothrow_copy_constructible_v<T> &&
                                                                     std::is_nothrow_copy_constructible_v<U>) {
     using Zipped = optional<std::pair<T, U>>;
-    if (has_value_ && other.has_value())
-      return Zipped(std::in_place, value_, other.value());
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      if (has_value_ && other.has_value())
+        return Zipped(std::in_place, value_, other.value());
+    }
     return Zipped(nullopt);
   }
 
@@ -587,9 +623,11 @@ public:
   [[nodiscard]] optional take() & noexcept(std::is_nothrow_move_constructible_v<T>) {
     if (!has_value_)
       return optional(nullopt);
-    optional result(std::move(value_));
-    destroy();
-    return result;
+    RELOCO_UNSAFE("has_value_ is checked above: value_ is live, moved out and then destroyed once") {
+      optional result(std::move(value_));
+      destroy();
+      return result;
+    }
   }
 
   /**
@@ -617,33 +655,39 @@ public:
   }
 
   /**
-   * @brief Rust `Option::as_deref`: for an `optional` of a pointer-like type (raw pointer, `unique_ptr`,
-   * `value_ptr`, ...), a read-only reference to the pointee. Empty when the optional is empty or the pointer is
-   * null. Borrows from `*this`, so it is lvalue-only.
+   * @brief Rust `Option::as_deref`: for an `optional` of an owning pointer (`unique_ptr`, `rc`, `shared_ptr`,
+   * ...; see `detail::owns_pointee`), a read-only reference to the pointee. Empty when the optional is empty or the
+   * pointer is null. Borrows from `*this`, so it is lvalue-only.
    */
-  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0>
+  template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0>
   [[nodiscard]] optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>
   as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
     using result_t = optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>;
     if (has_value_) {
       if (auto *p = detail::pointer_like<Q>::raw(**this)) {
-        return result_t(std::cref(*p));
+        RELOCO_UNSAFE("p is the non-null target of the owning pointer this optional holds (owns_pointee): it lives "
+                      "while this optional, which the result borrows, holds it") {
+          return result_t(std::cref(*p));
+        }
       }
     }
     return result_t(nullopt);
   }
-  template <typename Q = T, std::enable_if_t<detail::is_pointer_like_v<Q>, int> = 0> void as_deref() const && = delete;
+  template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0> void as_deref() const && = delete;
 
   /** @brief Rust `Option::as_deref_mut`: like `as_deref`, with a writable reference to the pointee. */
   template <typename Q = T,
-            std::enable_if_t<detail::is_pointer_like_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
+            std::enable_if_t<detail::owns_pointee_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
                              int> = 0>
   [[nodiscard]] optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>
   as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
     using result_t = optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>;
     if (has_value_) {
       if (auto *p = detail::pointer_like<Q>::raw(**this)) {
-        return result_t(std::ref(*p));
+        RELOCO_UNSAFE("p is the non-null target of the owning pointer this optional holds (owns_pointee): it lives "
+                      "while this optional, which the result borrows, holds it") {
+          return result_t(std::ref(*p));
+        }
       }
     }
     return result_t(nullopt);
@@ -694,7 +738,7 @@ public:
   T &get_or_insert(T value) & noexcept(std::is_nothrow_move_constructible_v<T>) RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       construct(std::move(value));
-    return value_;
+    RELOCO_UNSAFE("has_value_ is true here: it was already, or construct has just made it so") { return value_; }
   }
 
   /**
@@ -706,7 +750,7 @@ public:
   template <typename F> T &get_or_insert_with(F &&factory) & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       construct(factory());
-    return value_;
+    RELOCO_UNSAFE("has_value_ is true here: it was already, or construct has just made it so") { return value_; }
   }
 
   /**
@@ -759,7 +803,7 @@ public:
                         "optional::emplace: an argument refers to the value it replaces");
     destroy();
     construct(std::forward<Args>(args)...);
-    return value_;
+    RELOCO_UNSAFE("construct has just made value_ live") { return value_; }
   }
 
   RELOCO_REINITIALIZES void reset() noexcept { destroy(); }
@@ -768,14 +812,20 @@ public:
     if (has_value_ == other.has_value_) {
       if (has_value_) {
         using std::swap;
-        swap(value_, other.value_);
+        RELOCO_UNSAFE("both have values (has_value_ is equal and true): value_ and other.value_ are live") {
+          swap(value_, other.value_);
+        }
       }
     } else {
       if (has_value_) {
-        other.construct(std::move(value_));
+        RELOCO_UNSAFE("this has a value and other does not: value_ is live and other's storage is empty") {
+          other.construct(std::move(value_));
+        }
         destroy();
       } else {
-        construct(std::move(other.value_));
+        RELOCO_UNSAFE("other has a value and this does not: other.value_ is live and this storage is empty") {
+          construct(std::move(other.value_));
+        }
         other.destroy();
       }
     }
@@ -791,7 +841,9 @@ private:
         return false;
       const std::less<const void *> lt{};
 
-      return !lt(std::addressof(arg), std::addressof(value_)) && lt(std::addressof(arg), std::addressof(value_) + 1);
+      RELOCO_UNSAFE("value_ is live, checked above; only addresses are compared") {
+        return !lt(std::addressof(arg), std::addressof(value_)) && lt(std::addressof(arg), std::addressof(value_) + 1);
+      }
     }
   }
 
@@ -804,7 +856,9 @@ private:
 /**
  * @brief Optional natively propagates the relocatability of its underlying type.
  */
-template <typename T> struct is_trivially_relocatable<optional<T>> : is_trivially_relocatable<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it relocates when every element type does")
+    is_trivially_relocatable<optional<T>> : is_trivially_relocatable<T> {};
 
 template <typename T> [[nodiscard]] constexpr bool operator==(const optional<T> &lhs, const optional<T> &rhs) noexcept {
   if (lhs.has_value() != rhs.has_value())
@@ -812,7 +866,7 @@ template <typename T> [[nodiscard]] constexpr bool operator==(const optional<T> 
   if (!lhs.has_value())
     return true;
 
-  return lhs.unsafe_value() == rhs.unsafe_value();
+  RELOCO_UNSAFE("both hold values, checked above") { return lhs.unsafe_value() == rhs.unsafe_value(); }
 }
 
 template <typename T> [[nodiscard]] constexpr bool operator!=(const optional<T> &lhs, const optional<T> &rhs) noexcept {
@@ -838,7 +892,7 @@ template <typename T> [[nodiscard]] constexpr bool operator!=(nullopt_t, const o
 template <typename T, typename U>
 [[nodiscard]] constexpr bool operator==(const optional<T> &opt, const U &value) noexcept {
 
-  return opt.has_value() ? opt.unsafe_value() == value : false;
+  RELOCO_UNSAFE("opt.has_value() is checked first") { return opt.has_value() ? opt.unsafe_value() == value : false; }
 }
 
 template <typename T, typename U>

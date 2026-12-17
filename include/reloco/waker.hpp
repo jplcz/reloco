@@ -74,7 +74,9 @@ class RELOCO_POINTER context {
 public:
   explicit constexpr context(const waker &w RELOCO_LIFETIMEBOUND) noexcept : waker_(w) {}
 
-  [[nodiscard]] constexpr const waker &get_waker() const & noexcept RELOCO_LIFETIMEBOUND { return *waker_; }
+  [[nodiscard]] constexpr const waker &get_waker() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return *waker_; }
+  }
   [[nodiscard]] constexpr const waker &get_waker() const && = delete;
 
 private:

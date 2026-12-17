@@ -322,7 +322,7 @@ RELOCO_API std::error_condition error_category_impl::default_error_condition(int
 }
 
 RELOCO_API bool error_category_impl::same_name(const std::error_category &other) const noexcept {
-  return std::string_view(other.name()) == std::string_view(name());
+  RELOCO_UNSAFE("@@REASON@@") { return std::string_view(other.name()) == std::string_view(name()); }
 }
 
 RELOCO_API bool error_category_impl::equivalent(const std::error_code &code, int condition) const noexcept {

@@ -112,8 +112,10 @@ public:
     // order). Mutating just the mapped half cannot break that invariant,
     // so this narrowly re-adds mutability the same way container_ref_traits
     // does.
-    auto &mutable_pair = const_cast<value_type &>(found->get());
-    return std::ref(mutable_pair.second);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &mutable_pair = const_cast<value_type &>(found->get());
+      return std::ref(mutable_pair.second);
+    }
   }
 
   /**
@@ -186,7 +188,7 @@ public:
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
       // NOLINTNEXTLINE(reloco-banned-construct)
-      return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
     });
   }
 
@@ -236,7 +238,7 @@ struct container_ref_traits<sso_flat_map<Key, Mapped, InlineCapacity, Compare>> 
     // const_cast shares the non-const implementation; the result is never written through a const object.
 
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
-      visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
     });
   }
 };

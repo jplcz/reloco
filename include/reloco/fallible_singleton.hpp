@@ -168,12 +168,14 @@ public:
     if (initialized)
       return ptr();
 
-    auto res = construction_helpers::try_construct<T>(alloc, ptr());
-    if (!res)
-      return reloco::unexpected(res.error());
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto res = construction_helpers::try_construct<T>(alloc, ptr());
+      if (!res)
+        return reloco::unexpected(res.error());
 
-    initialized = true;
-    return ptr();
+      initialized = true;
+      return ptr();
+    }
   }
 
   /**
@@ -198,8 +200,8 @@ private:
     T value_;
   };
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) static T *ptr() noexcept {
-    return std::addressof(storage().value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return std::addressof(storage().value_); }
   }
 
   // The only accesses to the static data members below. Out of class and not
@@ -213,10 +215,12 @@ private:
 };
 
 template <typename T> typename fallible_singleton<T>::storage_type &fallible_singleton<T>::storage() noexcept {
-  return storage_;
+  RELOCO_UNSAFE("@@REASON@@") { return storage_; }
 }
 
-template <typename T> bool &fallible_singleton<T>::initialized_flag() noexcept { return initialized_; }
+template <typename T> bool &fallible_singleton<T>::initialized_flag() noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { return initialized_; }
+}
 
 /**
  * @brief Thread-safe counterpart to @ref fallible_singleton, using a
@@ -260,16 +264,18 @@ public:
       futex_wait(state, initializing);
     }
 
-    auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr());
-    if (!ctor_res) {
-      state.store(empty, std::memory_order_release);
-      futex_wake_all(state);
-      return reloco::unexpected(ctor_res.error());
-    }
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr());
+      if (!ctor_res) {
+        state.store(empty, std::memory_order_release);
+        futex_wake_all(state);
+        return reloco::unexpected(ctor_res.error());
+      }
 
-    state.store(ready, std::memory_order_release);
-    futex_wake_all(state);
-    return ptr();
+      state.store(ready, std::memory_order_release);
+      futex_wake_all(state);
+      return ptr();
+    }
   }
 
   /**
@@ -279,8 +285,8 @@ public:
   [[nodiscard]] static result<T *> instance() noexcept { return instance(default_allocator()); }
 
 private:
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) static T *ptr() noexcept {
-    return std::addressof(storage().value_);
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return std::addressof(storage().value_); }
   }
 
   // See `fallible_singleton::storage_type` above for why this union needs
@@ -309,7 +315,7 @@ private:
 
 template <typename T>
 typename atomic_fallible_singleton<T>::storage_type &atomic_fallible_singleton<T>::storage() noexcept {
-  return storage_;
+  RELOCO_UNSAFE("@@REASON@@") { return storage_; }
 }
 
 template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noexcept { return state_; }

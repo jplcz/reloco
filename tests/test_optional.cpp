@@ -478,7 +478,9 @@ static_assert(is_trivially_relocatable<optional<int>>::value, "optional<int> sho
 // std::string is NOT trivially relocatable in some standard libraries,
 // but if reloco::string is, optional<reloco::string> will be too.
 struct TrivialRelocMock {};
-template <> struct reloco::is_trivially_relocatable<TrivialRelocMock> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("it has no members: copying its bytes moves it") reloco::is_trivially_relocatable<TrivialRelocMock>
+    : std::true_type {};
 
 static_assert(is_trivially_relocatable<optional<TrivialRelocMock>>::value,
               "optional<T> must propagate relocatability trait");
@@ -501,6 +503,9 @@ static_assert(std::is_move_constructible_v<optional<std::unique_ptr<int>>>);
 static_assert(!std::is_copy_constructible_v<optional<std::unique_ptr<int>>>);
 
 namespace {
+template <typename O, typename = void> struct detail_deref_ok : std::false_type {};
+template <typename O>
+struct detail_deref_ok<O, std::void_t<decltype(std::declval<O &>().as_deref().has_value())>> : std::true_type {};
 template <typename O, typename = void> struct detail_deref_rvalue_ok : std::false_type {};
 template <typename O>
 struct detail_deref_rvalue_ok<O, std::void_t<decltype(std::declval<O>().as_deref().has_value())>> : std::true_type {};
@@ -522,8 +527,8 @@ TEST(OptionalDerefTest, BorrowsThePointee) {
   optional<std::unique_ptr<int>> null_inside{std::unique_ptr<int>()};
   EXPECT_FALSE(null_inside.as_deref().has_value());
 
-  int local = 3;
-  optional<int *> raw(&local);
-  EXPECT_EQ(raw.as_deref()->get(), 3);
+  // A raw pointer proves nothing about its target: no as_deref, as Rust's Option<*const T> has none.
+  static_assert(!detail_deref_ok<optional<int *>>::value);
+  static_assert(detail_deref_ok<optional<std::unique_ptr<int>>>::value);
   static_assert(!detail_deref_rvalue_ok<optional<std::unique_ptr<int>>>::value);
 }

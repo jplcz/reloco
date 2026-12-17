@@ -152,7 +152,7 @@ public:
    */
   T &get() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
-    return *m_ptr;
+    RELOCO_UNSAFE("@@REASON@@") { return *m_ptr; }
   }
 
   /**
@@ -161,18 +161,18 @@ public:
    */
   const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
-    return *m_ptr;
+    RELOCO_UNSAFE("@@REASON@@") { return *m_ptr; }
   }
 
   const T &get() const && = delete;
 
   // Syntactic sugar for direct pointer access
-  RELOCO_CHECKED T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     return m_ptr;
   }
 
-  RELOCO_CHECKED const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     return m_ptr;
   }
@@ -202,8 +202,10 @@ public:
    */
   [[nodiscard]] epoch_guard<T> lock() const noexcept {
     // Deterministic O(1) Check: Is the memory still holding OUR generation?
-    if (m_target && m_target->current_epoch() == m_expected_epoch) {
-      return epoch_guard<T>{m_target};
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (m_target && m_target->current_epoch() == m_expected_epoch) {
+        return epoch_guard<T>{m_target};
+      }
     }
     return epoch_guard<T>{nullptr}; // Stale/Recycled!
   }

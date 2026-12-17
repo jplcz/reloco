@@ -169,8 +169,10 @@ public:
 
   unique_lock &operator=(unique_lock &&other) noexcept {
     if (this != &other) {
-      if (owns_)
-        mutex_->unlock();
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (owns_)
+          mutex_->unlock();
+      }
       mutex_ = other.mutex_;
       owns_ = other.owns_;
       other.mutex_ = nullptr;
@@ -184,8 +186,10 @@ public:
 
   /** @brief Releases the mutex, if still owned. */
   ~unique_lock() noexcept RELOCO_RELEASE() {
-    if (owns_)
-      mutex_->unlock();
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (owns_)
+        mutex_->unlock();
+    }
   }
 
   /** @brief Blocks until the wrapped mutex is acquired, capturing
@@ -298,7 +302,7 @@ private:
       mutex_->lock(where);
     } else {
       (void)where;
-      mutex_->lock();
+      RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
     }
   }
 
@@ -311,7 +315,7 @@ private:
       return mutex_->try_lock(where);
     } else {
       (void)where;
-      return mutex_->try_lock();
+      RELOCO_UNSAFE("@@REASON@@") { return mutex_->try_lock(); }
     }
   }
 
@@ -323,7 +327,7 @@ private:
       mutex_->unlock(where);
     } else {
       (void)where;
-      mutex_->unlock();
+      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
     }
   }
 

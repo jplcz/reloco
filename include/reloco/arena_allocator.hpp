@@ -129,7 +129,7 @@ public:
   [[nodiscard]] arena_mark mark() const noexcept {
     if (head_ == nullptr)
       return arena_mark{};
-    return arena_mark{head_->depth, static_cast<std::size_t>(cursor_ - payload(head_))};
+    RELOCO_UNSAFE("@@REASON@@") { return arena_mark{head_->depth, static_cast<std::size_t>(cursor_ - payload(head_))}; }
   }
 
   /** @brief Returns to @p m: frees every block taken after it and everything allocated since. */
@@ -149,16 +149,10 @@ public:
 
 private:
   [[nodiscard]] static std::byte *payload(detail::arena_block *block) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses. "
-                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-      return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block); }
   }
   [[nodiscard]] static std::byte *block_end(detail::arena_block *block) noexcept {
-    RELOCO_UNSAFE("Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses. "
-                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
-      return reinterpret_cast<std::byte *>(block) + block->size;
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(block) + block->size; }
   }
   RELOCO_FREES(0) void free_block(detail::arena_block *block) noexcept;
   void enter(detail::arena_block *block) const noexcept;
@@ -175,21 +169,21 @@ template <> struct allocator_traits<arena_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    return ctx->allocate(bytes, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->allocate(bytes, alignment); }
   }
 
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    ctx->deallocate(ptr, bytes);
+    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate(ptr, bytes); }
   }
 
   [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                            std::size_t new_size) noexcept {
-    return ctx->expand_in_place(ptr, old_size, new_size);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->expand_in_place(ptr, old_size, new_size); }
   }
 
   [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
                                                     std::size_t new_size, std::size_t alignment) noexcept {
-    return ctx->reallocate(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE("@@REASON@@") { return ctx->reallocate(ptr, old_size, new_size, alignment); }
   }
 };
 

@@ -6,6 +6,7 @@
 #include <reloco/error.hpp>
 #include <reloco/expected.hpp>
 
+#include <memory>
 #include <string>
 
 TEST(ExpectedTest, HoldsAndReportsAValue) {
@@ -294,16 +295,15 @@ TEST(ExpectedTest, UncheckedAccessAfterOutsideCheck) {
 #endif
 
 TEST(ExpectedTest, AsDerefBorrowsThePointee) {
-  int local = 4;
-  reloco::expected<int *, reloco::error> ok(&local);
+  reloco::expected<std::unique_ptr<int>, reloco::error> ok(std::make_unique<int>(4));
   auto ro = ok.as_deref();
   ASSERT_TRUE(ro.has_value());
   EXPECT_EQ(ro->get(), 4);
   auto rw = ok.as_deref_mut();
   rw->get() = 8;
-  EXPECT_EQ(local, 8);
+  EXPECT_EQ(*ok.value(), 8);
 
-  reloco::expected<int *, reloco::error> bad = reloco::unexpected(reloco::error::out_of_range);
+  reloco::expected<std::unique_ptr<int>, reloco::error> bad = reloco::unexpected(reloco::error::out_of_range);
   auto err = bad.as_deref();
   ASSERT_FALSE(err.has_value());
   EXPECT_EQ(err.error(), reloco::error::out_of_range);

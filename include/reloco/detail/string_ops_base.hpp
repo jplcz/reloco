@@ -895,9 +895,11 @@ protected:
   ~string_ops_base() = default;
 
 private:
-  [[nodiscard]] Derived &self() & noexcept RELOCO_LIFETIMEBOUND { return static_cast<Derived &>(*this); }
+  [[nodiscard]] Derived &self() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+  }
   [[nodiscard]] const Derived &self() const & noexcept RELOCO_LIFETIMEBOUND {
-    return static_cast<const Derived &>(*this);
+    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const Derived &>(*this); }
   }
   void self() const && = delete;
   [[nodiscard]] view_type view_of() const noexcept { return self().view(); }
@@ -915,21 +917,27 @@ private:
       error err;
       bool failed;
     };
-    state st{&self(), error::invalid_state, false};
-    const sink out{&st, [](void *ctx, reloco::string_view piece) noexcept {
-                     auto *stp = static_cast<state *>(ctx); // NOLINT(reloco-no-raw-pointer): sink ctx is type-erased
-                     if (stp->failed)
-                       return;
-                     if (auto r = stp->str->try_append(typename Derived::view_type(piece.data(), piece.size())); !r) {
-                       stp->failed = true;
-                       stp->err = r.error();
-                     }
-                   }};
-    const size_type old = self().size();
-    emit(out);
-    if (st.failed)
-      return rollback(old, result<void>(reloco::unexpected(st.err)));
-    return {};
+    RELOCO_UNSAFE("@@REASON@@") {
+      state st{&self(), error::invalid_state, false};
+      const sink out{&st, [](void *ctx, reloco::string_view piece) noexcept {
+                       auto *stp = static_cast<state *>(ctx); // NOLINT(reloco-no-raw-pointer): sink ctx is type-erased
+                       RELOCO_UNSAFE("@@REASON@@") {
+                         if (stp->failed)
+                           return;
+                         if (auto r = stp->str->try_append(typename Derived::view_type(piece.data(), piece.size()));
+                             !r) {
+
+                           stp->failed = true;
+                           stp->err = r.error();
+                         }
+                       }
+                     }};
+      const size_type old = self().size();
+      emit(out);
+      if (st.failed)
+        return rollback(old, result<void>(reloco::unexpected(st.err)));
+      return {};
+    }
   }
 
   result<void> rollback(size_type old_size, const result<void> &failure) noexcept {

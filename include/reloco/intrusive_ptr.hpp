@@ -159,6 +159,7 @@ struct intrusive_ref_counted_tag {};
  * @code
  * template <> struct reloco::intrusive_ptr_traits<legacy_obj> {
  *   static void add_ref(const legacy_obj &o) noexcept { legacy_retain(&o); }
+ *   RELOCO_UNSAFE("callers give up a reference they own")
  *   static void release(const legacy_obj &o) noexcept { legacy_release(&o); }
  *   static constexpr bool thread_safe = true; // optional, defaults to false
  * };
@@ -166,10 +167,12 @@ struct intrusive_ref_counted_tag {};
  *
  * `use_count` is optional (only needed if `intrusive_ptr::use_count()` is
  * called); `thread_safe` is optional and decides `is_send`/`is_sync`.
- * `T` is always passed without cv-qualifiers.
+ * `T` is always passed without cv-qualifiers. `release` gives up a reference its caller owns, so mark it
+ * `RELOCO_UNSAFE`: safe code that called it could free an object other owners still use.
  */
 template <typename T> struct intrusive_ptr_traits {
   static void add_ref(const T &obj) noexcept { obj.intrusive_add_ref(); }
+  RELOCO_UNSAFE("callers give up a reference to obj that they own: the object may be destroyed here")
   static void release(const T &obj) noexcept { obj.intrusive_release(); }
   static std::size_t use_count(const T &obj) noexcept { return obj.intrusive_use_count(); }
   static constexpr bool thread_safe = detail::intrusive_member_atomic<T>::value;
@@ -198,6 +201,8 @@ class RELOCO_OWNER RELOCO_SHARED_OWNER intrusive_ptr : private detail::requires_
   using traits = intrusive_ptr_traits<std::remove_cv_t<T>>;
 
 public:
+  /// @brief Marks an owner of its target, for `as_deref` (see `detail::owns_pointee`).
+  using reloco_owns_pointee = void;
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
   constexpr intrusive_ptr() noexcept = default;
@@ -223,7 +228,9 @@ public:
     other.ptr_ = nullptr;
   }
 
-  ~intrusive_ptr() { drop(ptr_); }
+  ~intrusive_ptr() {
+    RELOCO_UNSAFE("ptr_ is null or an object this pointer owns a reference to, given up here once") { drop(ptr_); }
+  }
 
   intrusive_ptr &operator=(const intrusive_ptr &other) noexcept {
     intrusive_ptr(other).swap(*this);
@@ -260,12 +267,15 @@ public:
 
   void swap(intrusive_ptr &other) noexcept { std::swap(ptr_, other.ptr_); }
 
-  RELOCO_CHECKED [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "intrusive_ptr: dereference of null intrusive_ptr");
-    return *ptr_;
+    RELOCO_UNSAFE(
+        "ptr_ is not null, checked above; a non-null ptr_ is an object this pointer's reference keeps alive") {
+      return *ptr_;
+    }
   }
 
-  RELOCO_CHECKED [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "intrusive_ptr: access of null intrusive_ptr");
     return ptr_;
   }
@@ -296,13 +306,18 @@ public:
    * @brief Number of references to the object (including this one), or `0`
    * for an empty pointer. Requires `intrusive_ptr_traits<T>::use_count`.
    */
-  [[nodiscard]] std::size_t use_count() const noexcept { return ptr_ != nullptr ? traits::use_count(*ptr_) : 0; }
+  [[nodiscard]] std::size_t use_count() const noexcept {
+    RELOCO_UNSAFE(
+        "ptr_ is not null, checked first; a non-null ptr_ is an object this pointer's reference keeps alive") {
+      return ptr_ != nullptr ? traits::use_count(*ptr_) : 0;
+    }
+  }
 
   /** @brief Releases this reference and resets the pointer to null. */
   void reset() noexcept {
     T *old = ptr_;
     ptr_ = nullptr;
-    drop(old);
+    RELOCO_UNSAFE("old is null or an object this pointer owned a reference to, given up here once") { drop(old); }
   }
 
   /**
@@ -319,11 +334,13 @@ private:
   constexpr explicit intrusive_ptr(T *ptr) noexcept : ptr_(ptr) {}
 
   void retain() const noexcept {
-    if (ptr_ != nullptr)
-      traits::add_ref(*ptr_);
+    RELOCO_UNSAFE("ptr_ is null or an object this pointer's reference keeps alive") {
+      if (ptr_ != nullptr)
+        traits::add_ref(*ptr_);
+    }
   }
 
-  static void drop(T *ptr) noexcept {
+  RELOCO_UNSAFE("callers pass null or an object one of whose references they own") static void drop(T *ptr) noexcept {
     if (ptr != nullptr)
       traits::release(*ptr);
   }
@@ -396,6 +413,7 @@ public:
 
   /** @brief Protocol hook called by `intrusive_ptr_traits`; frees the object
    * at zero if it came from `try_allocate_intrusive`. */
+  RELOCO_UNSAFE("callers give up a reference to this object that they own: it may be destroyed here")
   void intrusive_release() const noexcept {
     if (count_.sub() && destroy_ != nullptr)
       destroy_(*this);
@@ -411,14 +429,21 @@ public:
   [[nodiscard]] result<intrusive_ptr<Derived>> intrusive_from_this() noexcept {
     if (!count_.try_add())
       return reloco::unexpected(error::pointer_expired);
-    return intrusive_ptr<Derived>::unsafe_adopt(static_cast<Derived *>(this));
+    static_assert(std::is_base_of_v<intrusive_ref_counted, Derived>, "intrusive_ref_counted: Derived must inherit it");
+    RELOCO_UNSAFE("count_ just took a reference for this object, which the new pointer adopts; this is the Derived "
+                  "that inherits this CRTP base") {
+      return intrusive_ptr<Derived>::unsafe_adopt(static_cast<Derived *>(this));
+    }
   }
 
   /** @brief `const` overload of `intrusive_from_this()`. */
   [[nodiscard]] result<intrusive_ptr<const Derived>> intrusive_from_this() const noexcept {
     if (!count_.try_add())
       return reloco::unexpected(error::pointer_expired);
-    return intrusive_ptr<const Derived>::unsafe_adopt(static_cast<const Derived *>(this));
+    RELOCO_UNSAFE("count_ just took a reference for this object, which the new pointer adopts; this is the Derived "
+                  "that inherits this CRTP base") {
+      return intrusive_ptr<const Derived>::unsafe_adopt(static_cast<const Derived *>(this));
+    }
   }
 
 protected:
@@ -503,25 +528,32 @@ template <typename T, typename... Args>
   return try_allocate_intrusive<T>(default_allocator(), std::forward<Args>(args)...);
 }
 
-template <typename T, typename U> intrusive_ptr<T> static_pointer_cast(const intrusive_ptr<U> &other) noexcept {
+template <typename T, typename U>
+RELOCO_UNSAFE("callers ensure other is empty or points at an object that is a T (a downcast is not checked)")
+intrusive_ptr<T> static_pointer_cast(const intrusive_ptr<U> &other) noexcept {
   return intrusive_ptr<T>::unsafe_retain(static_cast<T *>(other.get()));
 }
 
 template <typename T, typename U> intrusive_ptr<T> dynamic_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): explicit dynamic_pointer_cast, the caller asked for it.
   if (auto *ptr = dynamic_cast<T *>(other.get()))
-    return intrusive_ptr<T>::unsafe_retain(ptr);
+    RELOCO_UNSAFE("ptr is the T dynamic_cast found in the object other keeps alive: retaining it adds an owner") {
+      return intrusive_ptr<T>::unsafe_retain(ptr);
+    }
   return intrusive_ptr<T>();
 }
 
-template <typename T, typename U> intrusive_ptr<T> const_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): explicit const_pointer_cast, the caller asked for it.
+template <typename T, typename U>
+RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
+intrusive_ptr<T> const_pointer_cast(const intrusive_ptr<U> &other) noexcept {
   return intrusive_ptr<T>::unsafe_retain(const_cast<T *>(other.get()));
 }
 
 /** @brief `intrusive_ptr<T>` only holds a `T *`; relocating it never
  * invalidates the pointee. True regardless of `T`. */
-template <typename T> struct is_trivially_relocatable<intrusive_ptr<T>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and an allocator reference: nothing refers "
+                     "to its own address, so copying its bytes moves it")
+    is_trivially_relocatable<intrusive_ptr<T>> : std::true_type {};
 
 /**
  * @brief `Send` only when the count is atomic (`intrusive_ptr_traits<T>::

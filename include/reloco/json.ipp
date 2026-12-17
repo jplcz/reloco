@@ -48,7 +48,7 @@ struct json_impl {
   }
 
   [[nodiscard]] static bool has_entries(const json &j) noexcept {
-    return j.block_ != nullptr && j.block_->first != nullptr;
+    RELOCO_UNSAFE("@@REASON@@") { return j.block_ != nullptr && j.block_->first != nullptr; }
   }
 
   /** @brief Frees the block @p root and everything under it, deepest first. */
@@ -85,9 +85,11 @@ struct json_impl {
   }
 
   /** @brief The array or object value that holds the entry @p j. */
-  [[nodiscard]] static json *container_of(const json &j) noexcept { return j.home_->parent->owner; }
+  [[nodiscard]] static json *container_of(const json &j) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return j.home_->parent->owner; }
+  }
 
-  static void unlink(json &c, json_node *n) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into c") static void unlink(json &c, json_node *n) noexcept {
     (n->prev != nullptr ? n->prev->next : c.block_->first) = n->next;
     (n->next != nullptr ? n->next->prev : c.block_->last) = n->prev;
     --c.block_->size;
@@ -231,31 +233,38 @@ struct json_impl {
       return w.status();
     }
     const json_block *b = root.block_;
-    const json_node *n = b->first;
-    while (w.status()) {
-      if (n == nullptr) {
-        end(w, *b->owner);
-        if (b == root.block_) {
-          break;
+    RELOCO_UNSAFE("@@REASON@@") {
+      const json_node *n = b->first;
+      while (w.status()) {
+        if (n == nullptr) {
+          end(w, *b->owner);
+          if (b == root.block_) {
+            break;
+          }
+
+          const json_node *up = b->owner->home_;
+          b = up->parent;
+          n = up->next;
+
+          continue;
         }
-        const json_node *up = b->owner->home_;
-        b = up->parent;
-        n = up->next;
-        continue;
+
+        if (b->owner->type_ == json_type::object) {
+          w.key(n->key());
+        }
+        begin(w, n->value);
+        if (has_entries(n->value)) {
+
+          b = n->value.block_;
+          n = b->first;
+
+          continue;
+        }
+        end(w, n->value);
+        n = n->next;
       }
-      if (b->owner->type_ == json_type::object) {
-        w.key(n->key());
-      }
-      begin(w, n->value);
-      if (has_entries(n->value)) {
-        b = n->value.block_;
-        n = b->first;
-        continue;
-      }
-      end(w, n->value);
-      n = n->next;
+      return w.status();
     }
-    return w.status();
   }
 
   /** @brief Frees a temporary buffer on scope exit. */
@@ -523,36 +532,43 @@ RELOCO_API result<json> json::try_clone(allocator_ref alloc) const noexcept {
     return out;
   }
   const detail::json_block *b = block_;
-  const detail::json_node *n = b->first;
-  json *dst = &*out;
-  for (;;) {
-    if (n == nullptr) {
-      if (b == block_) {
-        break;
+  RELOCO_UNSAFE("@@REASON@@") {
+    const detail::json_node *n = b->first;
+    json *dst = &*out;
+    for (;;) {
+      if (n == nullptr) {
+        if (b == block_) {
+          break;
+        }
+
+        const detail::json_node *up = b->owner->home_;
+        b = up->parent;
+        n = up->next;
+        dst = impl::container_of(*dst);
+
+        continue;
       }
-      const detail::json_node *up = b->owner->home_;
-      b = up->parent;
-      n = up->next;
-      dst = impl::container_of(*dst);
-      continue;
+
+      auto copy = impl::shallow_copy(n->value, alloc);
+      if (!copy) {
+        return reloco::unexpected(copy.error());
+      }
+      auto added = dst->append(n->key(), std::move(*copy));
+      if (!added) {
+        return reloco::unexpected(added.error());
+      }
+      if (impl::has_entries(n->value)) {
+
+        b = n->value.block_;
+        n = b->first;
+        dst = &(*added)->value;
+
+        continue;
+      }
+      n = n->next;
     }
-    auto copy = impl::shallow_copy(n->value, alloc);
-    if (!copy) {
-      return reloco::unexpected(copy.error());
-    }
-    auto added = dst->append(n->key(), std::move(*copy));
-    if (!added) {
-      return reloco::unexpected(added.error());
-    }
-    if (impl::has_entries(n->value)) {
-      b = n->value.block_;
-      n = b->first;
-      dst = &(*added)->value;
-      continue;
-    }
-    n = n->next;
+    return out;
   }
-  return out;
 }
 
 RELOCO_API string_view json::type_name() const noexcept {
@@ -581,9 +597,11 @@ RELOCO_API std::size_t json::size() const noexcept {
   switch (type_) {
   case json_type::null:
     return 0;
-  case json_type::array:
-  case json_type::object:
-    return block_ != nullptr ? block_->size : 0;
+    RELOCO_UNSAFE("@@REASON@@") {
+    case json_type::array:
+    case json_type::object:
+      return block_ != nullptr ? block_->size : 0;
+    }
   default:
     return 1;
   }
@@ -593,28 +611,36 @@ RELOCO_API detail::json_node *json::find(string_view key) const noexcept {
   if (type_ != json_type::object || block_ == nullptr) {
     return nullptr;
   }
-  for (detail::json_node *n = block_->last; n != nullptr; n = n->prev) {
-    if (n->key() == key) {
-      return n;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (detail::json_node *n = block_->last; n != nullptr; n = n->prev) {
+
+      if (n->key() == key) {
+        return n;
+      }
     }
   }
   return nullptr;
 }
 
 RELOCO_API detail::json_node *json::node_at(std::size_t index) const noexcept {
-  if (type_ != json_type::array || block_ == nullptr || index >= block_->size) {
-    return nullptr;
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (type_ != json_type::array || block_ == nullptr || index >= block_->size) {
+      return nullptr;
+    }
   }
   detail::json_node *n = nullptr;
-  if (index < block_->size / 2) {
-    n = block_->first;
-    for (std::size_t i = 0; i < index; ++i) {
-      n = n->next;
-    }
-  } else {
-    n = block_->last;
-    for (std::size_t i = block_->size - 1; i > index; --i) {
-      n = n->prev;
+  RELOCO_UNSAFE("@@REASON@@") {
+    if (index < block_->size / 2) {
+      n = block_->first;
+      for (std::size_t i = 0; i < index; ++i) {
+        n = n->next;
+      }
+    } else {
+
+      n = block_->last;
+      for (std::size_t i = block_->size - 1; i > index; --i) {
+        n = n->prev;
+      }
     }
   }
   return n;
@@ -655,7 +681,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(string_view key) & 
   if (n == nullptr) {
     return reloco::unexpected(error::not_found);
   }
-  return std::ref(n->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::ref(n->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view key) const & noexcept {
@@ -666,7 +692,7 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view k
   if (n == nullptr) {
     return reloco::unexpected(error::not_found);
   }
-  return std::cref(n->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::cref(n->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) & noexcept {
@@ -677,7 +703,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) 
   if (n == nullptr) {
     return reloco::unexpected(error::out_of_bounds);
   }
-  return std::ref(n->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::ref(n->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t index) const & noexcept {
@@ -688,7 +714,7 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t i
   if (n == nullptr) {
     return reloco::unexpected(error::out_of_bounds);
   }
-  return std::cref(n->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::cref(n->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, json v) & noexcept {
@@ -702,14 +728,16 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
     if (auto r = detail::json_impl::adopt(*this, v); !r) {
       return reloco::unexpected(r.error());
     }
-    n->value = std::move(v);
-    return std::ref(n->value);
+    RELOCO_UNSAFE("@@REASON@@") {
+      n->value = std::move(v);
+      return std::ref(n->value);
+    }
   }
   auto n = append(key, std::move(v));
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  return std::ref((*n)->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, string_view s) & noexcept {
@@ -734,7 +762,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_append(string_view key
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  return std::ref((*n)->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & noexcept {
@@ -748,7 +776,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & no
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  return std::ref((*n)->value);
+  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(string_view s) & noexcept {
@@ -767,7 +795,7 @@ RELOCO_API bool json::erase(string_view key) noexcept {
   if (n == nullptr) {
     return false;
   }
-  detail::json_impl::unlink(*this, n);
+  RELOCO_UNSAFE("@@REASON@@") { detail::json_impl::unlink(*this, n); }
   return true;
 }
 
@@ -776,7 +804,7 @@ RELOCO_API bool json::erase(std::size_t index) noexcept {
   if (n == nullptr) {
     return false;
   }
-  detail::json_impl::unlink(*this, n);
+  RELOCO_UNSAFE("@@REASON@@") { detail::json_impl::unlink(*this, n); }
   return true;
 }
 
@@ -794,7 +822,9 @@ RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
                                          detail::json_float_parser parse_float) noexcept {
   json_reader r(text);
   auto decode = [](const data_event &e, span<std::byte> out) noexcept {
-    return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
+    }
   };
   auto j = detail::json_impl::build(r, alloc, parse_float, json_cbor_tags::error, decode, nullptr);
   if (j) {
@@ -808,7 +838,9 @@ RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
 RELOCO_API result<json> json::read_from_with(json_reader &r, const data_event &first, allocator_ref alloc,
                                              detail::json_float_parser parse_float) noexcept {
   auto decode = [](const data_event &e, span<std::byte> out) noexcept {
-    return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
+    RELOCO_UNSAFE("@@REASON@@") {
+      return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
+    }
   };
   return detail::json_impl::build(r, alloc, parse_float, json_cbor_tags::error, decode, &first);
 }
@@ -840,33 +872,40 @@ RELOCO_API bool operator==(const json &a, const json &b) noexcept {
   }
   const detail::json_block *ba = a.block_;
   const detail::json_block *bb = b.block_;
-  const detail::json_node *na = ba->first;
-  const detail::json_node *nb = bb->first;
-  for (;;) {
-    if (na == nullptr) { // nb too: the sizes matched
-      if (ba == a.block_) {
-        return true;
+  RELOCO_UNSAFE("@@REASON@@") {
+    const detail::json_node *na = ba->first;
+    const detail::json_node *nb = bb->first;
+    for (;;) {
+      if (na == nullptr) { // nb too: the sizes matched
+        if (ba == a.block_) {
+          return true;
+        }
+
+        const detail::json_node *ua = ba->owner->home_;
+        const detail::json_node *ub = bb->owner->home_;
+        ba = ua->parent;
+        bb = ub->parent;
+        na = ua->next;
+        nb = ub->next;
+
+        continue;
       }
-      const detail::json_node *ua = ba->owner->home_;
-      const detail::json_node *ub = bb->owner->home_;
-      ba = ua->parent;
-      bb = ub->parent;
-      na = ua->next;
-      nb = ub->next;
-      continue;
+
+      if (na->key() != nb->key() || !impl::shallow_equal(na->value, nb->value)) {
+        return false;
+      }
+      if (impl::has_entries(na->value)) {
+
+        ba = na->value.block_;
+        bb = nb->value.block_;
+        na = ba->first;
+        nb = bb->first;
+
+        continue;
+      }
+      na = na->next;
+      nb = nb->next;
     }
-    if (na->key() != nb->key() || !impl::shallow_equal(na->value, nb->value)) {
-      return false;
-    }
-    if (impl::has_entries(na->value)) {
-      ba = na->value.block_;
-      bb = nb->value.block_;
-      na = ba->first;
-      nb = bb->first;
-      continue;
-    }
-    na = na->next;
-    nb = nb->next;
   }
 }
 

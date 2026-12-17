@@ -112,22 +112,28 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     return out;
   const auto u = static_cast<std::uint32_t>(cp);
   if (u < 0x80u) {
-    out.units[0] = static_cast<char>(u & 0x7Fu);
+    RELOCO_UNSAFE("@@REASON@@") { out.units[0] = static_cast<char>(u & 0x7Fu); }
     out.length = 1;
   } else if (u < 0x800u) {
-    out.units[0] = static_cast<char>(0xC0u | ((u >> 6) & 0x1Fu));
-    out.units[1] = static_cast<char>(0x80u | (u & 0x3Fu));
+    RELOCO_UNSAFE("@@REASON@@") {
+      out.units[0] = static_cast<char>(0xC0u | ((u >> 6) & 0x1Fu));
+      out.units[1] = static_cast<char>(0x80u | (u & 0x3Fu));
+    }
     out.length = 2;
   } else if (u < 0x10000u) {
-    out.units[0] = static_cast<char>(0xE0u | ((u >> 12) & 0x0Fu));
-    out.units[1] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
-    out.units[2] = static_cast<char>(0x80u | (u & 0x3Fu));
+    RELOCO_UNSAFE("@@REASON@@") {
+      out.units[0] = static_cast<char>(0xE0u | ((u >> 12) & 0x0Fu));
+      out.units[1] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
+      out.units[2] = static_cast<char>(0x80u | (u & 0x3Fu));
+    }
     out.length = 3;
   } else {
-    out.units[0] = static_cast<char>(0xF0u | ((u >> 18) & 0x07u));
-    out.units[1] = static_cast<char>(0x80u | ((u >> 12) & 0x3Fu));
-    out.units[2] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
-    out.units[3] = static_cast<char>(0x80u | (u & 0x3Fu));
+    RELOCO_UNSAFE("@@REASON@@") {
+      out.units[0] = static_cast<char>(0xF0u | ((u >> 18) & 0x07u));
+      out.units[1] = static_cast<char>(0x80u | ((u >> 12) & 0x3Fu));
+      out.units[2] = static_cast<char>(0x80u | ((u >> 6) & 0x3Fu));
+      out.units[3] = static_cast<char>(0x80u | (u & 0x3Fu));
+    }
     out.length = 4;
   }
   return out;
@@ -140,12 +146,14 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
     return out;
   const auto u = static_cast<std::uint32_t>(cp);
   if (u < 0x10000u) {
-    out.units[0] = static_cast<char16_t>(u & 0xFFFFu);
+    RELOCO_UNSAFE("@@REASON@@") { out.units[0] = static_cast<char16_t>(u & 0xFFFFu); }
     out.length = 1;
   } else {
     const std::uint32_t v = u - 0x10000u;
-    out.units[0] = static_cast<char16_t>(0xD800u + ((v >> 10) & 0x3FFu));
-    out.units[1] = static_cast<char16_t>(0xDC00u + (v & 0x3FFu));
+    RELOCO_UNSAFE("@@REASON@@") {
+      out.units[0] = static_cast<char16_t>(0xD800u + ((v >> 10) & 0x3FFu));
+      out.units[1] = static_cast<char16_t>(0xDC00u + (v & 0x3FFu));
+    }
     out.length = 2;
   }
   return out;
@@ -159,7 +167,7 @@ public:
   public:
     iterator(span<U> text, std::size_t pos) noexcept : text_(text), pos_(pos) {}
     // decode_utf16 indexes the span, which checks the position.
-    [[nodiscard]] RELOCO_CHECKED char32_t operator*() const noexcept { return decode_utf16(text_, pos_).code_point; }
+    [[nodiscard]] char32_t operator*() const noexcept { return decode_utf16(text_, pos_).code_point; }
     iterator &operator++() & noexcept {
       pos_ += decode_utf16(text_, pos_).length;
       return *this;

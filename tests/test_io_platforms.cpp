@@ -367,8 +367,9 @@ TEST(IoSelectPlatform, DescriptorsAboveSetSize) {
 TEST(IoDefaultPlatform, ReactorAlias) {
   reloco::io::reactor r;
   ASSERT_TRUE(r.open());
-  reloco::io::reactor::completion c(r);
+  // Declared before the object whose callback captures it: the callback must not outlive it.
   int runs = 0;
+  reloco::io::reactor::completion c(r);
   c.on_run([&runs]() noexcept { ++runs; });
   c.post();
   EXPECT_EQ(ran(r.run()), 1U);

@@ -115,7 +115,6 @@ struct [[gsl::Owner]] inline_cells {
   int &first() [[clang::lifetimebound]] { return items[0]; }
 };
 
-#pragma region reloco_unsafe_begin
 // case: bad owning_class_not_marked_owner
 struct box { // expect: reloco-annotation
   int *p = new int(0);
@@ -135,5 +134,4 @@ struct [[gsl::Owner]] marked_box {
   ~marked_box() { delete p; }
   int &get() [[clang::lifetimebound]] { return *p; }
 };
-#pragma endregion reloco_unsafe_end
 } // namespace d1

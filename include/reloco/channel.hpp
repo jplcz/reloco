@@ -172,10 +172,12 @@ template <typename T> struct channel_shared {
 template <typename T>
 void push_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_t &queue_len,
                unique_ptr<channel_node<T>> node) noexcept {
-  unique_ptr<channel_node<T>> &slot = tail ? tail->next : head;
-  slot = std::move(node);
-  tail = slot.get();
-  ++queue_len;
+  RELOCO_UNSAFE("@@REASON@@") {
+    unique_ptr<channel_node<T>> &slot = tail ? tail->next : head;
+    slot = std::move(node);
+    tail = slot.get();
+    ++queue_len;
+  }
 }
 
 } // namespace detail
@@ -235,7 +237,9 @@ public:
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->receiver_alive)
         return reloco::unexpected(error::invalid_state);
-      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+      RELOCO_UNSAFE("@@REASON@@") {
+        detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+      }
     }
     shared_->not_empty.notify_one();
     return {};
@@ -378,8 +382,8 @@ public:
     /** @brief Constructs the `end()` sentinel: never dereferenced, never advanced. */
     iterator() noexcept = default;
 
-    RELOCO_CHECKED [[nodiscard]] reference operator*() const & noexcept RELOCO_LIFETIMEBOUND { return *current_; }
-    RELOCO_CHECKED [[nodiscard]] pointer operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &*current_; }
+    [[nodiscard]] reference operator*() const & noexcept RELOCO_LIFETIMEBOUND { return *current_; }
+    [[nodiscard]] pointer operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &*current_; }
 
     iterator &operator++() & noexcept {
       advance();
@@ -406,11 +410,13 @@ public:
     iterator(receiver *r, bool blocking) noexcept : receiver_(r), blocking_(blocking) { advance(); }
 
     void advance() noexcept {
-      auto next = blocking_ ? receiver_->recv() : receiver_->try_recv();
-      if (next)
-        current_.emplace(std::move(*next));
-      else
-        current_.reset();
+      RELOCO_UNSAFE("@@REASON@@") {
+        auto next = blocking_ ? receiver_->recv() : receiver_->try_recv();
+        if (next)
+          current_.emplace(std::move(*next));
+        else
+          current_.reset();
+      }
     }
 
     receiver *receiver_ = nullptr;
@@ -433,7 +439,9 @@ public:
     [[nodiscard]] iterator begin() const noexcept { return iterator(rx, /*blocking=*/false); }
     [[nodiscard]] iterator end() const noexcept { return iterator(); }
   };
-  [[nodiscard]] try_iter_view try_iter() noexcept { return try_iter_view{this}; }
+  [[nodiscard]] try_iter_view try_iter() noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { return try_iter_view{this}; }
+  }
 
 private:
   friend result<std::pair<sender<T>, receiver<T>>> channel<T>(allocator_ref) noexcept;
@@ -445,8 +453,10 @@ private:
   T pop_front() noexcept {
     unique_ptr<detail::channel_node<T>> node = std::move(shared_->head);
     shared_->head = std::move(node->next);
-    if (!shared_->head)
-      shared_->tail = nullptr;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (!shared_->head)
+        shared_->tail = nullptr;
+    }
     --shared_->queue_len;
     return std::move(node->value);
   }
@@ -523,7 +533,9 @@ public:
     if (!shared_->receiver_alive)
       return reloco::unexpected(error::invalid_state);
 
-    detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+    RELOCO_UNSAFE("@@REASON@@") {
+      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+    }
     shared_->not_empty.notify_one();
 
     if (shared_->capacity != 0)
@@ -564,7 +576,9 @@ public:
       if (!has_room)
         return reloco::unexpected(error::capacity_exceeded);
 
-      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+      RELOCO_UNSAFE("@@REASON@@") {
+        detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
+      }
     }
     shared_->not_empty.notify_one();
     return {};

@@ -133,6 +133,102 @@ bool Facts::carrier(QualType t) {
   return result;
 }
 
+bool Facts::dropUses(QualType t) {
+  if (t.isNull())
+    return false;
+  t = t.getCanonicalType();
+  if (t->isReferenceType() || t->isPointerType() || !carrier(t))
+    return false;
+  if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
+    return dropUses(at->getElementType());
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  if (!rd)
+    return false;
+  const CXXRecordDecl *def = rd->getDefinition();
+  if (!def)
+    return true; // an incomplete type may do anything
+  if (def->isUnion() || def->hasTrivialDestructor())
+    return false;
+  if (auto it = dropUses_.find(t.getTypePtr()); it != dropUses_.end())
+    return it->second;
+  dropUses_[t.getTypePtr()] = false; // a recursive type uses what its other parts use
+  bool result = false;
+  if (auto s = stdDropUses(def)) {
+    result = *s;
+  } else {
+    const CXXDestructorDecl *dd = def->getDestructor();
+    if (dd && dd->isUserProvided()) {
+      const FunctionDecl *body = nullptr;
+      result = !dd->hasBody(body) || bodyUsesBorrows(body->getBody(), 0);
+    }
+    for (const FieldDecl *f : def->fields())
+      if (!result)
+        result = dropUses(f->getType());
+    for (const CXXBaseSpecifier &b : def->bases())
+      if (!result)
+        result = dropUses(b.getType());
+  }
+  dropUses_[t.getTypePtr()] = result;
+  return result;
+}
+
+// A destructor's body (or a member function it calls) uses the object's borrows: it reads a member that carries
+// them, or hands the object on. Destroying a value explicitly uses what that value's destruction uses.
+bool Facts::bodyUsesBorrows(const Stmt *s, int depth) {
+  if (!s)
+    return false;
+  if (depth > 4)
+    return true;
+  // `x.~T()`, `p->~T()`: what destroying a T uses.
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(s)) {
+    const CXXMethodDecl *md = mc->getMethodDecl();
+    if (llvm::isa_and_nonnull<CXXDestructorDecl>(md))
+      return dropUses(md->getThisType()->getPointeeType());
+    const Expr *obj = mc->getImplicitObjectArgument();
+    if (md && obj && llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts())) {
+      // A member function of the object: what its body does, and what its arguments read.
+      const FunctionDecl *def = nullptr;
+      if (md->isVirtual() || !md->hasBody(def))
+        return true;
+      for (const Expr *a : mc->arguments())
+        if (bodyUsesBorrows(a, depth))
+          return true;
+      return bodyUsesBorrows(def->getBody(), depth + 1);
+    }
+  }
+  if (llvm::isa<CXXPseudoDestructorExpr>(s))
+    return false; // a scalar's destruction
+  // `delete p`: what destroying the pointee uses; its dynamic type is unknown when it is polymorphic.
+  if (const auto *de = llvm::dyn_cast<CXXDeleteExpr>(s)) {
+    const QualType pointee = de->getDestroyedType();
+    if (const CXXRecordDecl *prd = pointee->getAsCXXRecordDecl();
+        prd && prd->hasDefinition() && prd->isPolymorphic() && !prd->hasAttr<FinalAttr>())
+      return true;
+    return dropUses(pointee);
+  }
+  // std::destroy_at(p), std::destroy(first, last): what destroying the pointee uses.
+  if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {
+    const FunctionDecl *fd = c->getDirectCallee();
+    if (fd && (isStd(fd, "destroy_at") || isStd(fd, "destroy") || isStd(fd, "destroy_n")) && c->getNumArgs() >= 1) {
+      const QualType p = c->getArg(0)->getType();
+      return p->isPointerType() ? dropUses(p->getPointeeType()) : true;
+    }
+  }
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(s)) {
+    if (llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts())) {
+      if (const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
+        return carrier(f->getType()) && !ownedField(f); // a borrowing member is read
+      return false;
+    }
+  }
+  if (llvm::isa<CXXThisExpr>(s))
+    return true; // the object handed on
+  for (const Stmt *c : s->children())
+    if (bodyUsesBorrows(c, depth))
+      return true;
+  return false;
+}
+
 bool Facts::mayOwnField(const FieldDecl *fd) {
   if (ownedField(fd))
     return true;

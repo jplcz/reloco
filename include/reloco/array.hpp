@@ -27,7 +27,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   static_assert(N > 0, "use the zero-size array specialization");
 
   // NOLINTNEXTLINE(reloco-no-c-array): the storage behind reloco::array itself.
-  alignas(effective_alignment_v<T>) T data_[N];
+  RELOCO_UNSAFE("indexed only by members that check the index against N") alignas(effective_alignment_v<T>) T data_[N];
 
   using value_type = T;
   using size_type = std::size_t;
@@ -43,27 +43,23 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::ref(data_[index]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[index]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::cref(data_[index]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[index]); }
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < N, "array index out of bounds");
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[index]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < N, "array index out of bounds");
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[index]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type index) & noexcept
@@ -90,40 +86,32 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   }
 
   [[nodiscard]] constexpr T &front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[0]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
   }
   [[nodiscard]] constexpr const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[0]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
   }
   [[nodiscard]] constexpr T &back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[N - 1]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[N - 1]; }
   }
   [[nodiscard]] constexpr const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") { return data_[N - 1]; }
+    RELOCO_UNSAFE("@@REASON@@") { return data_[N - 1]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::ref(data_[0]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::cref(data_[0]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::ref(data_[N - 1]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[N - 1]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-      return std::cref(data_[N - 1]);
-    }
+    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[N - 1]); }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() & noexcept
@@ -155,16 +143,16 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   [[nodiscard]] static constexpr size_type size() noexcept { return N; }
   [[nodiscard]] static constexpr bool empty() noexcept { return false; }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) constexpr T *data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is declared alignas(effective_alignment_v<T>)") constexpr T *data() & noexcept RELOCO_LIFETIMEBOUND {
     return data_;
   }
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) constexpr const T *data() const & noexcept
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is declared alignas(effective_alignment_v<T>)") constexpr const T *data() const & noexcept
       RELOCO_LIFETIMEBOUND {
     return data_;
   }
 
   constexpr void fill(const T &value) noexcept {
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = 0; i < N; ++i)
         data_[i] = value;
     }
@@ -173,9 +161,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   constexpr void swap(array &other) noexcept {
     for (size_type i = 0; i < N; ++i) {
       using std::swap;
-      RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
-        swap(data_[i], other.data_[i]);
-      }
+      RELOCO_UNSAFE("@@REASON@@") { swap(data_[i], other.data_[i]); }
     }
   }
 
@@ -196,7 +182,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   template <typename F> [[nodiscard]] constexpr auto map(F &&func) const & noexcept {
     using return_type = std::decay_t<decltype(func(data_[0]))>;
     array<return_type, N> result{};
-    RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
+    RELOCO_UNSAFE("@@REASON@@") {
       for (size_type i = 0; i < N; ++i)
         result.data_[i] = func(data_[i]);
     }
@@ -205,7 +191,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
 
   [[nodiscard]] friend constexpr bool operator==(const array &lhs, const array &rhs) noexcept {
     for (size_type i = 0; i < N; ++i) {
-      RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (lhs.data_[i] != rhs.data_[i])
           return false;
       }
@@ -217,7 +203,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
 
   [[nodiscard]] friend constexpr bool operator<(const array &lhs, const array &rhs) noexcept {
     for (size_type i = 0; i < N; ++i) {
-      RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
+      RELOCO_UNSAFE("@@REASON@@") {
         if (lhs.data_[i] < rhs.data_[i])
           return true;
         if (rhs.data_[i] < lhs.data_[i])
@@ -275,34 +261,34 @@ template <typename T> struct array<T, 0> {
     return reloco::unexpected(error::container_empty);
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr T &operator[](size_type) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &operator[](size_type) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "array index out of bounds");
-    return *static_cast<T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr const T &operator[](size_type) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const T &operator[](size_type) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "array index out of bounds");
-    return *static_cast<const T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
   }
 
   [[nodiscard]] constexpr T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "front() called on empty array");
-    return *static_cast<T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
   }
 
   [[nodiscard]] constexpr const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "front() called on empty array");
-    return *static_cast<const T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
   }
 
   [[nodiscard]] constexpr T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "back() called on empty array");
-    return *static_cast<T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
   }
 
   [[nodiscard]] constexpr const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "back() called on empty array");
-    return *static_cast<const T *>(nullptr);
+    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type) & noexcept
@@ -399,7 +385,7 @@ template <typename T> struct array<T, 0> {
 template <typename T, std::size_t N>
 [[nodiscard]] constexpr array<std::remove_cv_t<T>, N> to_array(T (&source)[N]) noexcept {
   array<std::remove_cv_t<T>, N> result{};
-  RELOCO_UNSAFE("The built-in array operations below are bounds-checked before indexing.") {
+  RELOCO_UNSAFE("@@REASON@@") {
     for (std::size_t i = 0; i < N; ++i)
       result[i] = source[i];
   }

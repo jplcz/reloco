@@ -113,7 +113,9 @@ public:
 
   cow(cow &&other) noexcept(std::is_nothrow_move_constructible_v<T>) : alloc_(other.alloc_) {
     if (other.owned_) {
-      construct_owned(std::move(*other.owned_ptr()));
+      RELOCO_UNSAFE("other.owned_ says other's storage holds a live T, which is moved from here") {
+        construct_owned(std::move(*other.owned_ptr()));
+      }
       other.destroy_owned();
     } else {
       ptr_ = other.ptr_;
@@ -147,13 +149,16 @@ public:
    */
   [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(owned_ || ptr_ != nullptr, "cow dereferenced while empty");
-    return owned_ ? *owned_ptr() : *ptr_;
+    RELOCO_UNSAFE(
+        "checked above: owned_ says storage_ holds a live T, or ptr_ is the borrowed value, which outlives this cow") {
+      return owned_ ? *owned_ptr() : *ptr_;
+    }
   }
 
   [[nodiscard]] const T &get() const && = delete;
 
-  RELOCO_CHECKED [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
-  RELOCO_CHECKED [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
 
   /**
    * @brief Rust `Cow::to_mut` equivalent: clones the borrowed value into
@@ -163,12 +168,14 @@ public:
    */
   [[nodiscard]] result<std::reference_wrapper<T>> to_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (!owned_) {
-      auto cloned = traits_type::try_clone(alloc_, *ptr_);
-      if (!cloned)
-        return reloco::unexpected(cloned.error());
-      construct_owned(std::move(*cloned));
+      RELOCO_UNSAFE("not owned_, so ptr_ is the borrowed value, which outlives this cow (get() asserts it is set)") {
+        auto cloned = traits_type::try_clone(alloc_, *ptr_);
+        if (!cloned)
+          return reloco::unexpected(cloned.error());
+        construct_owned(std::move(*cloned));
+      }
     }
-    return std::ref(*owned_ptr());
+    RELOCO_UNSAFE("owned_ is set here or above: storage_ holds a live T") { return std::ref(*owned_ptr()); }
   }
 
   /**
@@ -178,11 +185,15 @@ public:
    */
   [[nodiscard]] result<T> into_owned() && noexcept {
     if (owned_) {
-      T value(std::move(*owned_ptr()));
-      destroy_owned();
-      return value;
+      RELOCO_UNSAFE("owned_ says storage_ holds a live T, moved out and destroyed once here") {
+        T value(std::move(*owned_ptr()));
+        destroy_owned();
+        return value;
+      }
     }
-    return traits_type::try_clone(alloc_, *ptr_);
+    RELOCO_UNSAFE("not owned_, so ptr_ is the borrowed value, which outlives this cow") {
+      return traits_type::try_clone(alloc_, *ptr_);
+    }
   }
   result<T> into_owned() const & = delete;
 
@@ -199,8 +210,18 @@ public:
   }
 
 private:
-  T *owned_ptr() & noexcept RELOCO_LIFETIMEBOUND { return reinterpret_cast<T *>(&storage_); }
-  const T *owned_ptr() const & noexcept RELOCO_LIFETIMEBOUND { return reinterpret_cast<const T *>(&storage_); }
+  T *owned_ptr() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "storage_ is sized and aligned for a T; callers use the pointer only while owned_ says it holds one") {
+      return reinterpret_cast<T *>(&storage_);
+    }
+  }
+  const T *owned_ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "storage_ is sized and aligned for a T; callers use the pointer only while owned_ says it holds one") {
+      return reinterpret_cast<const T *>(&storage_);
+    }
+  }
 
   const T *owned_ptr() const && = delete;
 
@@ -213,7 +234,9 @@ private:
   }
 
   void destroy_owned() noexcept {
-    owned_ptr()->~T();
+    RELOCO_UNSAFE("callers call this only while owned_ says storage_ holds a live T, and clear owned_ after") {
+      owned_ptr()->~T();
+    }
     owned_ = false;
   }
 
@@ -223,7 +246,7 @@ private:
     ptr_ = nullptr;
   }
 
-  alignas(T) std::byte storage_[sizeof(T)];
+  RELOCO_UNSAFE("raw storage for the shared value, alive while the block is") alignas(T) std::byte storage_[sizeof(T)];
   const T *ptr_{nullptr};
   bool owned_{false};
   allocator_ref alloc_{};

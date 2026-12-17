@@ -104,15 +104,15 @@ TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
 }
 
 TEST(IntrusivePtrTest, SelfAssignmentIsSafe) {
-  RELOCO_UNSAFE("Assigns the pointer to itself through an alias on purpose.") {
-    auto p = reloco::try_create_intrusive<widget>(3).value();
-    auto &alias = p;
-    p = alias;
-    EXPECT_EQ(p.use_count(), 1U);
-    p = std::move(alias);
-    EXPECT_EQ(p.use_count(), 1U);
-    EXPECT_EQ(p->value, 3);
-  }
+  // Assigns the pointer to itself through an alias on purpose.
+
+  auto p = reloco::try_create_intrusive<widget>(3).value();
+  auto &alias = p;
+  p = alias;
+  EXPECT_EQ(p.use_count(), 1U);
+  p = std::move(alias);
+  EXPECT_EQ(p.use_count(), 1U);
+  EXPECT_EQ(p->value, 3);
 }
 
 TEST(IntrusivePtrTest, TryGetOnEmptyReportsError) {

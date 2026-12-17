@@ -65,9 +65,9 @@ RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes
 }
 
 RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes) const noexcept {
-  auto *start = static_cast<std::byte *>(ptr);
-  RELOCO_UNSAFE("ptr came from this arena: start + bytes is compared against the cursor of the current block, so the "
-                "pointer arithmetic stays inside it") {
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto *start = static_cast<std::byte *>(ptr);
+
     if (head_ != nullptr && start + bytes == cursor_ && start >= payload(head_)) {
       cursor_ = start;
       detail::poison_memory_region(start, bytes);
@@ -77,48 +77,53 @@ RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes
 
 RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *ptr, std::size_t old_size,
                                                                         std::size_t new_size) const noexcept {
-  auto *start = static_cast<std::byte *>(ptr);
-  RELOCO_UNSAFE("the comparisons above keep start + new_size within the current block, below limit_") {
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto *start = static_cast<std::byte *>(ptr);
+
     if (head_ != nullptr && start + old_size == cursor_ && new_size >= old_size &&
         new_size - old_size <= static_cast<std::size_t>(limit_ - cursor_)) {
       detail::unpoison_memory_region(cursor_, new_size - old_size);
       cursor_ = start + new_size;
       return new_size;
     }
+
+    return reloco::unexpected(error::allocation_failed);
   }
-  return reloco::unexpected(error::allocation_failed);
 }
 
 RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
                                                                  std::size_t alignment) const noexcept {
   if (ptr == nullptr)
     return allocate(new_size, alignment);
-  auto *start = static_cast<std::byte *>(ptr);
-  if (new_size <= old_size) {
-    RELOCO_UNSAFE("new_size <= old_size, so start + new_size lies inside the caller's block; memcpy copies old_size "
-                  "bytes from that block into a fresh one of new_size > old_size bytes") {
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto *start = static_cast<std::byte *>(ptr);
+    if (new_size <= old_size) {
+
       deallocate(start + new_size, old_size - new_size);
-    } // gives the tail back when this is the newest allocation
-    return mem_block{ptr, new_size};
-  }
-  if (auto grown = expand_in_place(ptr, old_size, new_size); grown)
-    return mem_block{ptr, *grown};
-  auto moved = allocate(new_size, alignment);
-  if (!moved)
-    return moved;
-  RELOCO_UNSAFE("new_size <= old_size, so start + new_size lies inside the caller's block; memcpy copies old_size "
-                "bytes from that block into a fresh one of new_size > old_size bytes") {
+      // gives the tail back when this is the newest allocation
+      return mem_block{ptr, new_size};
+    }
+    if (auto grown = expand_in_place(ptr, old_size, new_size); grown)
+      return mem_block{ptr, *grown};
+    auto moved = allocate(new_size, alignment);
+    if (!moved)
+      return moved;
+
     std::memcpy(moved->ptr, ptr, old_size);
+
+    // The old allocation is left in place: it is no longer the newest, so freeing it would do nothing.
+    return moved;
   }
-  // The old allocation is left in place: it is no longer the newest, so freeing it would do nothing.
-  return moved;
 }
 
 RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
-  while (head_ != nullptr && head_->depth > m.blocks) {
-    detail::arena_block *prev = head_->prev;
-    free_block(head_);
-    head_ = prev;
+  RELOCO_UNSAFE("@@REASON@@") {
+    while (head_ != nullptr && head_->depth > m.blocks) {
+
+      detail::arena_block *prev = head_->prev;
+      free_block(head_);
+      head_ = prev;
+    }
   }
   if (head_ == nullptr) {
     RELOCO_ASSERT(m.blocks == 0, "arena_allocator::rewind: mark from another arena, or already released");
@@ -126,10 +131,14 @@ RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
     limit_ = nullptr;
     return;
   }
-  RELOCO_ASSERT(head_->depth == m.blocks, "arena_allocator::rewind: mark from another arena, or already reset");
+  RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_ASSERT(head_->depth == m.blocks, "arena_allocator::rewind: mark from another arena, or already reset");
+  }
   limit_ = block_end(head_);
-  RELOCO_ASSERT(m.offset <= static_cast<std::size_t>(limit_ - payload(head_)),
-                "arena_allocator::rewind: mark is out of range");
+  RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_ASSERT(m.offset <= static_cast<std::size_t>(limit_ - payload(head_)),
+                  "arena_allocator::rewind: mark is out of range");
+  }
   RELOCO_UNSAFE("m.offset was asserted to lie within the current block's payload") {
     std::byte *at = payload(head_) + m.offset;
     detail::poison_memory_region(at, static_cast<std::size_t>(limit_ - at));
@@ -140,23 +149,28 @@ RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
 RELOCO_API void arena_allocator_context::reset() noexcept {
   if (head_ == nullptr)
     return;
-  detail::arena_block *older = head_->prev;
-  while (older != nullptr) {
-    detail::arena_block *prev = older->prev;
-    free_block(older);
-    older = prev;
+  RELOCO_UNSAFE("@@REASON@@") {
+    detail::arena_block *older = head_->prev;
+    while (older != nullptr) {
+
+      detail::arena_block *prev = older->prev;
+      free_block(older);
+      older = prev;
+    }
+    head_->prev = nullptr;
+    head_->depth = 1;
+    enter(head_);
+    detail::poison_memory_region(cursor_, static_cast<std::size_t>(limit_ - cursor_));
   }
-  head_->prev = nullptr;
-  head_->depth = 1;
-  enter(head_);
-  detail::poison_memory_region(cursor_, static_cast<std::size_t>(limit_ - cursor_));
 }
 
 RELOCO_API void arena_allocator_context::release() noexcept {
   while (head_ != nullptr) {
-    detail::arena_block *prev = head_->prev;
-    free_block(head_);
-    head_ = prev;
+    RELOCO_UNSAFE("@@REASON@@") {
+      detail::arena_block *prev = head_->prev;
+      free_block(head_);
+      head_ = prev;
+    }
   }
   cursor_ = nullptr;
   limit_ = nullptr;
@@ -164,14 +178,18 @@ RELOCO_API void arena_allocator_context::release() noexcept {
 
 RELOCO_API std::size_t arena_allocator_context::bytes_reserved() const noexcept {
   std::size_t total = 0;
-  for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
-    total += block->size;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
+      total += block->size;
+  }
   return total;
 }
 
 RELOCO_API std::size_t arena_allocator_context::block_count() const noexcept {
   std::size_t count = 0;
-  for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
-    ++count;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
+      ++count;
+  }
   return count;
 }

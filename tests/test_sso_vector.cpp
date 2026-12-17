@@ -387,40 +387,39 @@ TEST(SsoVectorTest, ReverseIteratesInOrder) {
 }
 
 TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    sso_vector<int, 4> v;
-    ASSERT_TRUE(v.try_push_back(1));
-    ASSERT_TRUE(v.try_push_back(2));
-    ASSERT_TRUE(v.is_inline());
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    sso_vector<int, 4> moved(std::move(v));
-    EXPECT_TRUE(moved.is_inline());
-    EXPECT_EQ(moved.size(), 2u);
-    EXPECT_EQ(moved[0], 1);
-    EXPECT_EQ(moved[1], 2);
-    EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-    EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
-  }
+  sso_vector<int, 4> v;
+  ASSERT_TRUE(v.try_push_back(1));
+  ASSERT_TRUE(v.try_push_back(2));
+  ASSERT_TRUE(v.is_inline());
+
+  sso_vector<int, 4> moved(std::move(v));
+  EXPECT_TRUE(moved.is_inline());
+  EXPECT_EQ(moved.size(), 2u);
+  EXPECT_EQ(moved[0], 1);
+  EXPECT_EQ(moved[1], 2);
+  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose, and compares the stolen buffer's address with one taken "
-                "before the move.") {
-    sso_vector<int, 2> v;
-    ASSERT_TRUE(v.try_push_back(1));
-    ASSERT_TRUE(v.try_push_back(2));
-    ASSERT_TRUE(v.try_push_back(3));
-    ASSERT_FALSE(v.is_inline());
-    const int *original_data = v.data();
+  // Inspects the moved-from object on purpose, and compares the stolen buffer's address with one taken before the move.
 
-    sso_vector<int, 2> moved(std::move(v));
-    EXPECT_FALSE(moved.is_inline());
-    EXPECT_EQ(moved.data(), original_data);
-    EXPECT_EQ(moved.size(), 3u);
-    EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-    EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
-  }
+  sso_vector<int, 2> v;
+  ASSERT_TRUE(v.try_push_back(1));
+  ASSERT_TRUE(v.try_push_back(2));
+  ASSERT_TRUE(v.try_push_back(3));
+  ASSERT_FALSE(v.is_inline());
+  const int *original_data = v.data();
+
+  sso_vector<int, 2> moved(std::move(v));
+  EXPECT_FALSE(moved.is_inline());
+  EXPECT_EQ(moved.data(), original_data);
+  EXPECT_EQ(moved.size(), 3u);
+  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
@@ -441,40 +440,40 @@ TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
 }
 
 TEST(SsoVectorTest, MoveAssignmentReleasesPreviousElements) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    sso_vector<int, 4> a;
-    ASSERT_TRUE(a.try_push_back(1));
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    sso_vector<int, 4> b;
-    ASSERT_TRUE(b.try_push_back(2));
-    ASSERT_TRUE(b.try_push_back(3));
+  sso_vector<int, 4> a;
+  ASSERT_TRUE(a.try_push_back(1));
 
-    a = std::move(b);
-    EXPECT_EQ(a.size(), 2u);
-    EXPECT_EQ(a[0], 2);
-    EXPECT_EQ(a[1], 3);
-    EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
-  }
+  sso_vector<int, 4> b;
+  ASSERT_TRUE(b.try_push_back(2));
+  ASSERT_TRUE(b.try_push_back(3));
+
+  a = std::move(b);
+  EXPECT_EQ(a.size(), 2u);
+  EXPECT_EQ(a[0], 2);
+  EXPECT_EQ(a[1], 3);
+  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
-  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
-                "safe code never reads.") {
-    sso_vector<int, 2> a;
-    ASSERT_TRUE(a.try_push_back(1));
+  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+  // never reads.
 
-    sso_vector<int, 2> b;
-    for (int i = 0; i < 5; ++i)
-      ASSERT_TRUE(b.try_push_back(i));
-    ASSERT_FALSE(b.is_inline());
+  sso_vector<int, 2> a;
+  ASSERT_TRUE(a.try_push_back(1));
 
-    a = std::move(b);
-    EXPECT_FALSE(a.is_inline());
-    EXPECT_EQ(a.size(), 5u);
-    EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
-    EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
-  }
+  sso_vector<int, 2> b;
+  for (int i = 0; i < 5; ++i)
+    ASSERT_TRUE(b.try_push_back(i));
+  ASSERT_FALSE(b.is_inline());
+
+  a = std::move(b);
+  EXPECT_FALSE(a.is_inline());
+  EXPECT_EQ(a.size(), 5u);
+  EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
+  EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {

@@ -307,8 +307,10 @@ public:
   RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
-    while (!pred())
-      pthread_cond_wait(&cond_, locker.mutex()->native_handle());
+    RELOCO_UNSAFE("@@REASON@@") {
+      while (!pred())
+        pthread_cond_wait(&cond_, locker.mutex()->native_handle());
+    }
     return {};
   }
 
@@ -327,14 +329,16 @@ public:
       return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
-    clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
+    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now); }
     struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
 
     while (!pred()) {
-      int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
-      if (rc == ETIMEDOUT)
-        break;
-      RELOCO_ASSERT(rc == 0, "pthread_cond_timedwait failed");
+      RELOCO_UNSAFE("@@REASON@@") {
+        int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
+        if (rc == ETIMEDOUT)
+          break;
+        RELOCO_ASSERT(rc == 0, "pthread_cond_timedwait failed");
+      }
     }
     return pred();
   }
@@ -350,11 +354,13 @@ public:
       return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
-    clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
+    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now); }
     const struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
-    const int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
-    RELOCO_ASSERT(rc == 0 || rc == ETIMEDOUT, "pthread_cond_timedwait failed");
-    return rc != ETIMEDOUT;
+    RELOCO_UNSAFE("@@REASON@@") {
+      const int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
+      RELOCO_ASSERT(rc == 0 || rc == ETIMEDOUT, "pthread_cond_timedwait failed");
+      return rc != ETIMEDOUT;
+    }
   }
 
   RELOCO_API void notify_one() & noexcept;

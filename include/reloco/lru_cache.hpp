@@ -159,13 +159,15 @@ public:
 
     constexpr const_iterator() noexcept = default;
 
-    RELOCO_CHECKED [[nodiscard]] value_type operator*() const noexcept {
-      const node &n = nodes_->operator[](idx_).value();
-      return value_type(n.key, n.value);
+    [[nodiscard]] value_type operator*() const noexcept {
+      RELOCO_UNSAFE("@@REASON@@") {
+        const node &n = nodes_->operator[](idx_).value();
+        return value_type(n.key, n.value);
+      }
     }
 
     const_iterator &operator++() & noexcept {
-      idx_ = nodes_->operator[](idx_).value().next;
+      RELOCO_UNSAFE("@@REASON@@") { idx_ = nodes_->operator[](idx_).value().next; }
       return *this;
     }
     const_iterator operator++(int) noexcept {
@@ -458,7 +460,8 @@ private:
  * unconditionally relocatable regardless of what they store.
  */
 template <typename Key, typename Mapped, typename Hash, typename KeyEqual>
-struct is_trivially_relocatable<lru_cache<Key, Mapped, Hash, KeyEqual>>
+struct RELOCO_UNSAFE("its slots live in memory it points to and refer to no address of its own: it relocates when its "
+                     "inline hasher and comparator do") is_trivially_relocatable<lru_cache<Key, Mapped, Hash, KeyEqual>>
     : std::conjunction<is_trivially_relocatable<Hash>, is_trivially_relocatable<KeyEqual>> {};
 
 } // namespace reloco

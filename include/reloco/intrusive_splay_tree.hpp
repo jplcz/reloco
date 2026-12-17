@@ -176,31 +176,37 @@ public:
     bool went_left = false;
     while (cur != nullptr) {
       parent = cur;
-      if (less(key, keyOf(*cur))) {
-        cur = hook_of(*cur).left;
-        went_left = true;
-      } else if (less(keyOf(*cur), key)) {
-        cur = hook_of(*cur).right;
-        went_left = false;
-      } else {
-        return reloco::unexpected(error::already_exists);
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (less(key, keyOf(*cur))) {
+          cur = hook_of(*cur).left;
+          went_left = true;
+        } else if (less(keyOf(*cur), key)) {
+          cur = hook_of(*cur).right;
+          went_left = false;
+        } else {
+          return reloco::unexpected(error::already_exists);
+        }
       }
     }
 
     auto &hook = hook_of(node);
-    hook.parent = parent;
-    hook.left = nullptr;
-    hook.right = nullptr;
+    RELOCO_UNSAFE("@@REASON@@") {
+      hook.parent = parent;
+      hook.left = nullptr;
+      hook.right = nullptr;
+    }
     hook.linked = true;
-    if (parent == nullptr)
-      this->root_ = &node;
-    else if (went_left)
-      hook_of(*parent).left = &node;
-    else
-      hook_of(*parent).right = &node;
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (parent == nullptr)
+        this->root_ = &node;
+      else if (went_left)
+        hook_of(*parent).left = &node;
+      else
+        hook_of(*parent).right = &node;
+    }
 
     ++this->size_;
-    splay(&node);
+    RELOCO_UNSAFE("@@REASON@@") { splay(&node); }
     return {};
   }
 
@@ -215,7 +221,7 @@ public:
     T *found = find_and_splay(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    return std::ref(*found);
+    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*found); }
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) && = delete;
 
@@ -227,7 +233,7 @@ public:
     T *found = find_and_splay(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    unlink(*found);
+    RELOCO_UNSAFE("@@REASON@@") { unlink(*found); }
     return {};
   }
 
@@ -236,7 +242,7 @@ public:
    * splays it to the root, then joins its left/right subtrees.
    * `RELOCO_ASSERT`s @p node is currently linked.
    */
-  void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_splay_tree::remove: node is not linked");
     unlink(node);
   }
@@ -244,20 +250,26 @@ public:
 
   /** @brief Reference to the smallest element, splaying it to the root. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() & noexcept {
-    T *node = this->leftmost(this->root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    splay(node);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = this->leftmost(this->root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+
+      splay(node);
+      return std::ref(*node);
+    }
   }
 
   /** @brief Reference to the greatest element, splaying it to the root. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() & noexcept {
-    T *node = this->rightmost(this->root_);
-    if (node == nullptr)
-      return reloco::unexpected(error::container_empty);
-    splay(node);
-    return std::ref(*node);
+    RELOCO_UNSAFE("@@REASON@@") {
+      T *node = this->rightmost(this->root_);
+      if (node == nullptr)
+        return reloco::unexpected(error::container_empty);
+
+      splay(node);
+      return std::ref(*node);
+    }
   }
 
 private:
@@ -272,17 +284,21 @@ private:
     T *last = nullptr;
     while (cur != nullptr) {
       last = cur;
-      if (less(key, keyOf(*cur))) {
-        cur = hook_of(*cur).left;
-      } else if (less(keyOf(*cur), key)) {
-        cur = hook_of(*cur).right;
-      } else {
-        splay(cur);
-        return cur;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (less(key, keyOf(*cur))) {
+          cur = hook_of(*cur).left;
+        } else if (less(keyOf(*cur), key)) {
+          cur = hook_of(*cur).right;
+        } else {
+          splay(cur);
+          return cur;
+        }
       }
     }
-    if (last != nullptr)
-      splay(last);
+    RELOCO_UNSAFE("@@REASON@@") {
+      if (last != nullptr)
+        splay(last);
+    }
     return nullptr;
   }
 
@@ -294,7 +310,7 @@ private:
    * until @p x is the root. Assumes @p x is non-null and already linked
    * into *this* tree.
    */
-  void splay(T *x) noexcept {
+  RELOCO_UNSAFE("callers pass a node of this tree") void splay(T *x) noexcept {
     while (hook_of(*x).parent != nullptr) {
       T *parent = hook_of(*x).parent;
       T *grandparent = hook_of(*parent).parent;
@@ -327,6 +343,7 @@ private:
    * child), then attaches @p right directly under it -- the standard
    * splay-tree join used by deletion. Either may be `nullptr`.
    */
+  RELOCO_UNSAFE("callers pass two detached subtrees of this tree, every key of left below every key of right")
   [[nodiscard]] T *join(T *left, T *right) noexcept {
     if (left == nullptr)
       return right;
@@ -343,7 +360,7 @@ private:
 
   // Called by `detail::intrusive_bst_base` (a friend) -- see this class's
   // `friend base_type;` declaration above.
-  void unlink(T &node) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree") void unlink(T &node) noexcept {
     splay(&node);
     T *left = hook_of(node).left;
     T *right = hook_of(node).right;

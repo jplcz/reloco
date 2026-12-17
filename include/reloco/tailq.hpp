@@ -24,7 +24,7 @@ struct tailq_policy {
   static constexpr bool doubly_linked = true;
 
   template <typename Node> [[nodiscard]] static typename queue<Node>::iterator make_iterator(Node &node) noexcept {
-    return typename queue<Node>::iterator(&node);
+    RELOCO_UNSAFE("@@REASON@@") { return typename queue<Node>::iterator(&node); }
   }
 };
 

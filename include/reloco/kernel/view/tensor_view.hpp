@@ -146,19 +146,19 @@ private:
   [[nodiscard]] constexpr bool in_shape(const reloco::array<std::size_t, Rank> &idx,
                                         std::index_sequence<D...>) const noexcept {
 
-    return ((idx.unchecked_at(D) < shape_.template get<D>()) && ...);
+    RELOCO_UNSAFE("@@REASON@@") { return ((idx.unchecked_at(D) < shape_.template get<D>()) && ...); }
   }
 
   template <std::size_t... D>
   [[nodiscard]] constexpr std::size_t offset_of(const reloco::array<std::size_t, Rank> &idx,
                                                 std::index_sequence<D...>) const noexcept {
 
-    return (std::size_t{0} + ... + (idx.unchecked_at(D) * strides_.template get<D>()));
+    RELOCO_UNSAFE("@@REASON@@") { return (std::size_t{0} + ... + (idx.unchecked_at(D) * strides_.template get<D>())); }
   }
 
   [[nodiscard]] constexpr T &element(std::size_t offset) const noexcept {
     RELOCO_KERNEL_CHECK(offset < storage_.size(), "tensor_view: offset outside the validated storage");
-    return storage_.unchecked_at(offset);
+    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(offset); }
   }
 
   span<T> storage_{};

@@ -182,9 +182,11 @@ namespace detail {
 [[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *RELOCO_STATIC_STR name) noexcept {
   std::uint64_t h = UINT64_C(0xcbf29ce484222325);
 
-  for (; *name != '\0'; ++name) {
-    h ^= static_cast<unsigned char>(*name);
-    h *= UINT64_C(0x100000001b3);
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (; *name != '\0'; ++name) {
+      h ^= static_cast<unsigned char>(*name);
+      h *= UINT64_C(0x100000001b3);
+    }
   }
 
   return h != 0 ? h : 1;
@@ -210,18 +212,20 @@ struct type_id_ident {
   if (base.key == 0 || base.quals >= (UINT32_C(1) << 28))
     return {}; // unregistered base, or a chain too deep to encode: address identity
   const std::uint64_t h = (base.key ^ code) * UINT64_C(0x100000001b3);
-  return {h != 0 ? h : 1, base.name, base.quals * 8 + code};
+  RELOCO_UNSAFE("@@REASON@@") { return {h != 0 ? h : 1, base.name, base.quals * 8 + code}; }
 }
 
 /** @brief Compares two registered names (only reached when their keys already match). */
 [[nodiscard]] constexpr bool type_id_names_equal(const char *RELOCO_STATIC_STR a,
                                                  const char *RELOCO_STATIC_STR b) noexcept {
 
-  for (; *a != '\0' && *a == *b; ++a, ++b) {
-  }
-  const bool equal = *a == *b;
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (; *a != '\0' && *a == *b; ++a, ++b) {
+    }
+    const bool equal = *a == *b;
 
-  return equal;
+    return equal;
+  }
 }
 
 } // namespace detail
@@ -306,7 +310,7 @@ namespace detail {
  * registration of the qualified type itself (`RELOCO_TYPE_ID_NAME(const T, ...)`) takes precedence. */
 template <typename T> [[nodiscard]] constexpr type_id_ident type_id_ident_of() noexcept {
   if constexpr (type_id_name_key_of<type_id_tag<T>>::value != 0) {
-    return {type_id_name_key_of<type_id_tag<T>>::value, type_id_tag<T>::name(), 0};
+    RELOCO_UNSAFE("@@REASON@@") { return {type_id_name_key_of<type_id_tag<T>>::value, type_id_tag<T>::name(), 0}; }
   } else if constexpr (std::is_lvalue_reference_v<T>) {
     return type_id_qualify(type_id_ident_of<std::remove_reference_t<T>>(), 4);
   } else if constexpr (std::is_rvalue_reference_v<T>) {
