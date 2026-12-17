@@ -46,7 +46,7 @@ namespace reloco {
  * @brief A reusable rendezvous point for exactly `num_threads` threads,
  * matching Rust's `std::sync::Barrier`.
  */
-class RELOCO_INTERIOR_MUTABLE barrier {
+class barrier {
 public:
   /**
    * @brief Constructs a barrier that releases a wave of waiting threads

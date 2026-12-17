@@ -69,7 +69,7 @@ template <typename Guard> struct wait_timeout_result {
   bool timed_out; ///< `true` if the wait ended because the timeout elapsed.
 };
 
-class RELOCO_INTERIOR_MUTABLE condvar {
+class condvar {
 public:
   condvar() noexcept = default;
   condvar(const condvar &) = delete;

@@ -104,7 +104,7 @@ private:
  * makes `handle<A>` and `handle<B>` different types that cost nothing extra.
  * All instances compare equal.
  */
-template <typename T> struct RELOCO_COPYABLE phantom_data {
+template <typename T> struct phantom_data {
   constexpr phantom_data() noexcept = default;
 
   [[nodiscard]] friend constexpr bool operator==(phantom_data, phantom_data) noexcept { return true; }

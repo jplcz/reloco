@@ -233,7 +233,7 @@ public:
 
   /** @brief Sentinel type `end()` returns; compares equal to a `cursor`
    * that has been exhausted. Carries no state. */
-  class RELOCO_COPYABLE sentinel {};
+  class sentinel {};
 
   /** @brief Single-pass `std::input_iterator_tag` cursor driving `Derived`
    * through repeated `next()` calls; caches the current item so

@@ -31,12 +31,8 @@
   `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them; `scripts/fuzz-coverage.sh` reports corpus coverage.
   See `docs/fuzzing.md`.
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
-- `RELOCO_KEPT` (`lifetime.hpp`) marks a handle whoever receives it keeps; `allocator_ref` carries it. The allocator wrappers (`allocator<Tag>`, `malloc_allocator`, `pool_allocator`, `bucket_allocator`, `deferred_allocator`) are `RELOCO_INTERIOR_MUTABLE`, and `allocator<Tag>::context()` is `RELOCO_EXCLUSIVE`.
-- The synchronisation types are `RELOCO_INTERIOR_MUTABLE`, like Rust's `Mutex`/`OnceLock` with `&self` methods: `mutex`, `recursive_mutex`, `shared_mutex`, `error_checking_mutex`, `condition_variable`, `guarded_mutex`, `rw_lock`, `spin_lock`, `condvar`, `once_cell`, `once_lock`, `lazy_lock`, `barrier`, `latch`, `semaphore`, `event`, `auto_reset_event` and `cancellation_source`.
-- `RELOCO_EXCLUSIVE` (`lifetime.hpp`) marks a member of an interior-mutable type that needs exclusive access (Rust's `&mut self`). `once_cell`/`once_lock` `take()` and `get_mut()` and `guarded_mutex`/`rw_lock` `unsafe_get_mut()` carry it.
 - `weak_rc` and `weak_ptr` are `RELOCO_OWNER` instead of `RELOCO_POINTER`: they hold their own weak count and do not dangle when the strong pointer goes away, so they no longer count as borrowing it.
 - `inflate`'s decoder keeps its bit reader in a member of its own, apart from the workspace with the code tables, so reading bits while a table is borrowed is a disjoint borrow.
-- `RELOCO_INTERIOR_MUTABLE` (`lifetime.hpp`) marks a class that changes through any reference, like a Rust type with `&self` methods. `io::basic_reactor` and `io::io_strand` carry it.
 - `ref_cell::try_borrow_mut()` and `borrow_mut()` are `const`, like Rust's `RefCell`: an overlapping borrow is refused at run time, so asking for one is not a change to the cell.
 - **Breaking:** `flatten()`/`flat_map()` over ranges held by value (the containers a `flat_map` function returns) yield the elements by value, moved out, instead of `std::reference_wrapper`s into a range the adaptor destroys when it moves on. An item kept across a later `next()` used to dangle (a heap-use-after-free under ASan). Flattening ranges that live elsewhere (`iter(vv).flatten()`) or views held by value (`span<std::string>`) still yields references.
 - Intrusive containers (`c_list`, `c_slist`, `c_stailq`, `c_tailq`, `c_list_head`, `intrusive_rbtree`, `intrusive_splay_tree`, `intrusive_hash_table`) mark the node they link `RELOCO_LIFETIME_CAPTURE_BY_THIS`.
@@ -49,6 +45,10 @@
 
 - `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
 - `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
+
+### Removed
+
+- The reloco-tidy v1 tags `RELOCO_COPYABLE`, `RELOCO_BORROW_EXEMPT`, `RELOCO_COPIES`, `RELOCO_CONSUMES`, `RELOCO_OUT`, `RELOCO_MUST_CONSUME`, `RELOCO_UNGUARDED` and `RELOCO_SAFE_MATH` (`lifetime.hpp`). reloco-tidy derives what they stated from the code, so code that still uses them must drop them. Named lifetimes (`RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`) remain, for a function whose result borrows what the object borrows, which clang's hints cannot express.
 
 ### Fixed
 

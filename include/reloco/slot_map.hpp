@@ -44,7 +44,7 @@
 namespace reloco {
 
 /** @brief Generational key into a `slot_map`. A default-constructed key is null and never matches a value. */
-struct RELOCO_COPYABLE slot_key {
+struct slot_key {
   std::uint32_t index = UINT32_MAX;
   std::uint32_t generation = 0; ///< Odd while the value lives; 0 only in the null key.
 

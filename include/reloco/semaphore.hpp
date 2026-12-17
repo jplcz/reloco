@@ -42,7 +42,7 @@
 namespace reloco {
 
 /** @brief Counting semaphore. Not copyable or movable: threads wait on its address. */
-class RELOCO_INTERIOR_MUTABLE semaphore {
+class semaphore {
 public:
   /** @brief The largest count `release` may reach. */
   static constexpr std::uint32_t max_count = UINT32_MAX;

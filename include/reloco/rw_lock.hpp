@@ -50,8 +50,7 @@ namespace reloco {
  * `try_lock_shared()` with the same signatures as `reloco::shared_mutex`
  * (the default).
  */
-template <typename T, typename SharedMutexT = shared_mutex>
-class RELOCO_INTERIOR_MUTABLE RELOCO_CAPABILITY("mutex") rw_lock {
+template <typename T, typename SharedMutexT = shared_mutex> class RELOCO_CAPABILITY("mutex") rw_lock {
   static_assert(is_send_v<T>,
                 "rw_lock<T>: T must be Send (see send_sync.hpp) -- write() hands exclusive access of T to whichever "
                 "thread acquires the exclusive lock");
@@ -223,9 +222,7 @@ public:
    * `read_guard`/`write_guard` live at the same time, racing this access
    * against it.
    */
-  RELOCO_EXCLUSIVE [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    return value_;
-  }
+  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
 private:
   T value_;

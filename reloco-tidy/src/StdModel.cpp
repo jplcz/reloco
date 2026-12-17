@@ -50,14 +50,12 @@ Facts::StdKind kindOfName(llvm::StringRef name) {
       .Cases({"basic_string", "valarray", "basic_stringbuf", "basic_stringstream", "basic_istringstream"}, K::owner)
       .Cases({"basic_ostringstream", "basic_spanbuf"}, K::owner)
       // associative
-      .Cases({"map", "multimap", "set", "multiset", "flat_map", "flat_multimap", "flat_set", "flat_multiset"},
-             K::owner)
+      .Cases({"map", "multimap", "set", "multiset", "flat_map", "flat_multimap", "flat_set", "flat_multiset"}, K::owner)
       .Cases({"unordered_map", "unordered_multimap", "unordered_set", "unordered_multiset"}, K::owner)
       // adaptors
       .Cases({"queue", "stack", "priority_queue"}, K::owner)
       // single values
-      .Cases({"optional", "expected", "variant", "tuple", "pair", "unique_ptr", "indirect", "polymorphic"},
-             K::owner)
+      .Cases({"optional", "expected", "variant", "tuple", "pair", "unique_ptr", "indirect", "polymorphic"}, K::owner)
       .Cases({"single_view", "owning_view", "future", "promise", "basic_regex"}, K::owner)
       // type erased
       .Cases({"function", "move_only_function", "copyable_function", "any", "packaged_task"}, K::erased)
@@ -65,8 +63,7 @@ Facts::StdKind kindOfName(llvm::StringRef name) {
       .Cases({"shared_ptr", "weak_ptr", "__shared_ptr", "__shared_ptr_access", "__weak_ptr", "shared_future"},
              K::shared)
       // views
-      .Cases({"basic_string_view", "span", "mdspan", "reference_wrapper", "initializer_list", "function_ref"},
-             K::view)
+      .Cases({"basic_string_view", "span", "mdspan", "reference_wrapper", "initializer_list", "function_ref"}, K::view)
       .Cases({"ref_view", "subrange", "sub_match", "match_results", "atomic_ref"}, K::view)
       .Cases({"lock_guard", "scoped_lock", "unique_lock", "shared_lock"}, K::view)
       .Default(K::none);
@@ -191,7 +188,7 @@ std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md)
     for (QualType a : args)
       if (a.getCanonicalType().getUnqualifiedType() == ret.getUnqualifiedType())
         return ResultFrom::objectsBorrows; // an element by value: value_or, a popped element
-    return ResultFrom::object;               // an iterator or a view into the owner
+    return ResultFrom::object;             // an iterator or a view into the owner
   }
   return ResultFrom::objectsBorrows;
 }
@@ -315,6 +312,22 @@ std::optional<bool> Facts::stdReleasesParam(const FunctionDecl *fd, unsigned i) 
     if (fd->getParamDecl(p)->getType()->isPointerType())
       return p == i;
   return false;
+}
+
+std::optional<bool> Facts::cReleasesParam(const FunctionDecl *fd, unsigned i) {
+  if (!fd->getIdentifier() || !fd->isExternC())
+    return std::nullopt;
+  // Each frees (or unmaps, or closes and frees) what its first parameter points to; `realloc` gives it up too, as
+  // Rust's `realloc` takes the old allocation.
+  const bool first = llvm::StringSwitch<bool>(fd->getName())
+                         .Cases({"realloc", "reallocarray", "reallocf", "_aligned_free", "_aligned_realloc"}, true)
+                         .Cases({"fclose", "pclose", "closedir", "freeaddrinfo", "freeifaddrs", "globfree"}, true)
+                         .Cases({"regfree", "freelocale", "munmap", "dlclose", "iconv_close", "if_freenameindex"}, true)
+                         .Cases({"aligned_free", "free_sized", "free_aligned_sized"}, true)
+                         .Default(false);
+  if (!first)
+    return std::nullopt;
+  return i == 0;
 }
 
 } // namespace reloco::tidy

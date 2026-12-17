@@ -30,9 +30,7 @@ const ValueDecl *rootDecl(const Expr *e) {
   return nullptr;
 }
 
-bool nonConstLvalueRef(QualType t) {
-  return t->isLValueReferenceType() && !t->getPointeeType().isConstQualified();
-}
+bool nonConstLvalueRef(QualType t) { return t->isLValueReferenceType() && !t->getPointeeType().isConstQualified(); }
 
 const Stmt *bodyOf(const FunctionDecl *fd) {
   const FunctionDecl *def = nullptr;
@@ -167,10 +165,185 @@ bool Facts::ownedCarrier(QualType t) {
   return carrier(t);
 }
 
+bool Facts::paramBound(const FunctionDecl *fd, unsigned i) {
+  for (const FunctionDecl *r : fd->redecls())
+    if (i < r->getNumParams() && r->getParamDecl(i)->hasAttr<LifetimeBoundAttr>())
+      return true;
+  return false;
+}
+
+bool Facts::paramCapturedByThis(const FunctionDecl *fd, unsigned i) {
+  for (const FunctionDecl *r : fd->redecls()) {
+    if (i >= r->getNumParams())
+      continue;
+    if (const auto *a = r->getParamDecl(i)->getAttr<LifetimeCaptureByAttr>()) {
+      if (a->isThis())
+        return true;
+      for (int p : a->params())
+        if (p == LifetimeCaptureByAttr::This)
+          return true;
+    }
+  }
+  return false;
+}
+
+// `[[clang::lifetimebound]]` after the parameter list: an attribute on the function's type.
+bool Facts::thisBound(const FunctionDecl *fd) {
+  for (const FunctionDecl *r : fd->redecls()) {
+    if (r->hasAttr<LifetimeBoundAttr>())
+      return true;
+    const TypeSourceInfo *ts = r->getTypeSourceInfo();
+    if (!ts)
+      continue;
+    for (TypeLoc tl = ts->getTypeLoc();;) {
+      if (auto atl = tl.getAs<AttributedTypeLoc>()) {
+        if (atl.getAttrAs<LifetimeBoundAttr>())
+          return true;
+        tl = atl.getModifiedLoc();
+      } else if (auto mtl = tl.getAs<MacroQualifiedTypeLoc>()) {
+        tl = mtl.getInnerLoc();
+      } else {
+        break;
+      }
+    }
+  }
+  return false;
+}
+
+llvm::SmallVector<llvm::StringRef, 2> Facts::lifetimes(const Decl *d, llvm::StringRef prefix) {
+  llvm::SmallVector<llvm::StringRef, 2> out;
+  for (const auto *a : d->specific_attrs<AnnotateAttr>())
+    if (a->getAnnotation().starts_with(prefix) &&
+        !llvm::is_contained(out, a->getAnnotation().drop_front(prefix.size())))
+      out.push_back(a->getAnnotation().drop_front(prefix.size()));
+  return out;
+}
+
+namespace {
+void lifetimesOf(const Decl *d, llvm::StringRef prefix, llvm::SmallVectorImpl<llvm::StringRef> &out) {
+  for (const auto *a : d->specific_attrs<AnnotateAttr>())
+    if (a->getAnnotation().starts_with(prefix) &&
+        !llvm::is_contained(out, a->getAnnotation().drop_front(prefix.size())))
+      out.push_back(a->getAnnotation().drop_front(prefix.size()));
+}
+const FunctionDecl *lifetimeSource(const FunctionDecl *fd) {
+  const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
+  return pattern ? pattern : fd;
+}
+} // namespace
+
+llvm::SmallVector<llvm::StringRef, 2> Facts::returnLifetimes(const FunctionDecl *fd) {
+  llvm::SmallVector<llvm::StringRef, 2> out;
+  for (const FunctionDecl *r : lifetimeSource(fd)->redecls())
+    lifetimesOf(r, "reloco_lt_return:", out);
+  return out;
+}
+
+bool Facts::thisLifetime(const FunctionDecl *fd, llvm::StringRef name) {
+  llvm::SmallVector<llvm::StringRef, 2> out;
+  for (const FunctionDecl *r : lifetimeSource(fd)->redecls())
+    lifetimesOf(r, "reloco_lt_this:", out);
+  return llvm::is_contained(out, name);
+}
+
+bool Facts::paramLifetime(const FunctionDecl *fd, unsigned i, llvm::StringRef name) {
+  llvm::SmallVector<llvm::StringRef, 2> out;
+  for (const FunctionDecl *r : lifetimeSource(fd)->redecls())
+    if (i < r->getNumParams())
+      lifetimesOf(r->getParamDecl(i), "reloco_lt:", out);
+  return llvm::is_contained(out, name);
+}
+
+bool Facts::fieldLifetime(const CXXRecordDecl *rd, llvm::StringRef name, int depth) {
+  if (!rd || depth > 8)
+    return false;
+  if (const CXXRecordDecl *pattern = rd->getTemplateInstantiationPattern())
+    rd = pattern;
+  if (!(rd = rd->getDefinition()))
+    return false;
+  for (const FieldDecl *f : rd->fields()) {
+    llvm::SmallVector<llvm::StringRef, 2> out;
+    lifetimesOf(f, "reloco_lt:", out);
+    if (llvm::is_contained(out, name))
+      return true;
+  }
+  for (const CXXBaseSpecifier &b : rd->bases())
+    if (fieldLifetime(b.getType()->getAsCXXRecordDecl(), name, depth + 1))
+      return true;
+  return false;
+}
+
+std::optional<Facts::ResultFrom> Facts::namedMemberResult(const CXXMethodDecl *md) {
+  const auto names = returnLifetimes(md);
+  if (names.empty())
+    return std::nullopt;
+  int from = 0;
+  for (llvm::StringRef n : names) {
+    if (thisLifetime(md, n))
+      from |= static_cast<int>(ResultFrom::object);
+    if (fieldLifetime(md->getParent(), n))
+      from |= static_cast<int>(ResultFrom::objectsBorrows);
+  }
+  return static_cast<ResultFrom>(from);
+}
+
+bool Facts::namedParamFlows(const FunctionDecl *fd, unsigned i) {
+  for (llvm::StringRef n : returnLifetimes(fd))
+    if (paramLifetime(fd, i, n))
+      return true;
+  return false;
+}
+
+bool Facts::hinted(const FunctionDecl *fd) {
+  if (thisBound(fd) || !returnLifetimes(fd).empty())
+    return true;
+  for (unsigned i = 0; i < fd->getNumParams(); ++i)
+    if (paramBound(fd, i) || paramCapturedByThis(fd, i))
+      return true;
+  return false;
+}
+
+std::optional<bool> Facts::declaredFrees(const FunctionDecl *fd, unsigned i) {
+  std::optional<bool> result;
+  auto read = [&](const FunctionDecl *d) {
+    for (const FunctionDecl *r : d->redecls())
+      for (const auto *a : r->specific_attrs<AnnotateAttr>()) {
+        if (a->getAnnotation() != "reloco_frees")
+          continue;
+        if (!result)
+          result = false;
+        for (const Expr *e : a->args())
+          if (auto v = e->getIntegerConstantExpr(fd->getASTContext()); v && *v == i)
+            result = true;
+      }
+  };
+  read(fd);
+  if (const FunctionDecl *pattern = fd->getTemplateInstantiationPattern())
+    read(pattern);
+  return result;
+}
+
+bool Facts::sharedOwner(const CXXRecordDecl *rd) {
+  if (!rd)
+    return false;
+  auto marked = [](const CXXRecordDecl *r) {
+    for (const auto *a : r->specific_attrs<AnnotateAttr>())
+      if (a->getAnnotation() == "reloco_shared_owner")
+        return true;
+    return false;
+  };
+  if (marked(rd))
+    return true;
+  const CXXRecordDecl *pattern = rd->getTemplateInstantiationPattern();
+  return pattern && marked(pattern);
+}
+
 bool Facts::ownedField(const FieldDecl *fd) {
   const auto *rd = llvm::dyn_cast<CXXRecordDecl>(fd->getParent());
   if (!rd || rd->isLambda())
     return false;
+  if (sharedOwner(rd) && fd->getType()->isPointerType())
+    return true; // declared: what it points to is shared among its owners
   ownedFields(rd);
   auto it = owned_.find(fd);
   return it != owned_.end() && it->second;
@@ -215,7 +388,8 @@ void Facts::ownedFields(const CXXRecordDecl *rd) {
       llvm::ArrayRef<const Expr *> args(c->getArgs(), c->getNumArgs());
       if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c)) {
         const Expr *obj = strip(mc->getImplicitObjectArgument());
-        if (obj && (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj)) && fd && !llvm::cast<CXXMethodDecl>(fd)->isConst())
+        if (obj && (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj)) && fd &&
+            !llvm::cast<CXXMethodDecl>(fd)->isConst())
           onThis = true;
       } else if (llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(fd)) {
         args = args.drop_front();
@@ -312,8 +486,16 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   if (isDeallocation(fd))
     return i == 0;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def || depth_ > maxDepth)
+  if (!def) {
+    // No body: what the declaration says (RELOCO_FREES), or the C library's model.
+    if (auto declared = declaredFrees(fd, i))
+      return *declared;
+    if (auto stated = cReleasesParam(fd, i))
+      return *stated;
     return false; // nothing shows it frees
+  }
+  if (depth_ > maxDepth)
+    return false;
   const auto key = std::make_pair(def, i);
   if (auto it = releases_.find(key); it != releases_.end())
     return it->second;
@@ -479,8 +661,14 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   if (auto it = result_.find(key); it != result_.end())
     return it->second;
   const Stmt *body = bodyOf(md);
-  if (!body || depth_ > maxDepth)
-    return ResultFrom::object; // Rust's elision: a member's result borrows its object
+  if (!body) // its hints are its signature; without any, Rust's elision: a member's result borrows its object
+  {
+    if (auto named = namedMemberResult(md)) // RELOCO_LT_RETURN: Rust's named lifetimes
+      return thisBound(md) ? static_cast<ResultFrom>(static_cast<int>(*named) | 1) : *named;
+    return !hinted(md) || thisBound(md) ? ResultFrom::object : ResultFrom::nothing;
+  }
+  if (depth_ > maxDepth)
+    return ResultFrom::object;
   result_[key] = ResultFrom::nothing;
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
@@ -741,9 +929,11 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (!carrier(ce->getType()))
       return false;
     for (unsigned i = 0; i < ce->getNumArgs(); ++i) {
-      if (!o.throughCopies && (ctor->isCopyOrMoveConstructor() || byValueClass(ctor, i)))
+      // A copy of the origin is not the origin; a value that points into it (`value_ptr(this)`) still is, also
+      // when a by-value class parameter takes it: such a parameter passes on what its value carries.
+      if (!o.throughCopies && ctor->isCopyOrMoveConstructor())
         continue;
-      if ((ctor->isCopyOrMoveConstructor() || paramFlows(ctor, i, !o.throughCopies)) &&
+      if ((ctor->isCopyOrMoveConstructor() || paramFlows(ctor, i, !o.throughCopies && !byValueClass(ctor, i))) &&
           flows(ce->getArg(i), o, depth + 1))
         return true;
     }
@@ -788,8 +978,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         return true;
     }
     for (unsigned i = 0; i < mc->getNumArgs(); ++i)
-      if ((o.throughCopies || !byValueClass(md, i)) && paramFlows(md, i, !o.throughCopies) &&
-          flows(mc->getArg(i), o, depth + 1))
+      if (paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)) && flows(mc->getArg(i), o, depth + 1))
         return true;
     return false;
   }
@@ -804,8 +993,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (isStd(fd, "move") || isStd(fd, "forward"))
       return !args.empty() && flows(args[0], o, depth + 1);
     for (unsigned i = 0; i < args.size(); ++i)
-      if ((o.throughCopies || !fd || !byValueClass(fd, i)) && (!fd || paramFlows(fd, i, !o.throughCopies)) &&
-          flows(args[i], o, depth + 1))
+      if ((!fd || paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i))) && flows(args[i], o, depth + 1))
         return true;
     return false;
   }
@@ -849,8 +1037,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       const Expr *at = n->getPlacementArg(0)->IgnoreParenCasts();
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(at); u && u->getOpcode() == UO_AddrOf)
         at = u->getSubExpr();
-      else if (const auto *c = llvm::dyn_cast<CallExpr>(at); c && isStd(c->getDirectCallee(), "addressof") &&
-                                                                 c->getNumArgs() == 1)
+      else if (const auto *c = llvm::dyn_cast<CallExpr>(at);
+               c && isStd(c->getDirectCallee(), "addressof") && c->getNumArgs() == 1)
         at = c->getArg(0);
       else
         return true;
@@ -878,11 +1066,16 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
     return false;
   if (auto stated = stdStoresParam(fd, i, itself))
     return *stated;
+  // A shared owner built or assigned from another one co-owns what it shares; it does not borrow the other.
+  if (itself && sharedOwner(md->getParent()))
+    if (const CXXRecordDecl *from = fd->getParamDecl(i)->getType().getNonReferenceType()->getAsCXXRecordDecl();
+        from && sharedOwner(from))
+      return false;
   if (md->getParent()->isLambda())
     return false;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def)
-    return !md->isConst(); // nothing says otherwise
+  if (!def) // its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst
+    return hinted(fd) ? paramCapturedByThis(fd, i) : !md->isConst();
   if (depth_ > maxDepth)
     return false;
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
@@ -920,8 +1113,8 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   if (auto stated = stdParamFlows(fd, i, itself))
     return *stated;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def)
-    return true; // nothing says otherwise
+  if (!def) // its hints are its signature; without any, assume the worst
+    return hinted(fd) ? paramBound(fd, i) || namedParamFlows(fd, i) : true;
   if (depth_ > maxDepth)
     return true;
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));

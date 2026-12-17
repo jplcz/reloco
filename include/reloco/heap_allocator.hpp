@@ -76,12 +76,13 @@ template <> struct allocator_traits<heap_allocator_tag> {
   /**
    * @brief Frees a block previously returned by `allocate`/`reallocate`.
    */
-  static RELOCO_API void deallocate(void *ptr, std::size_t) noexcept;
+  RELOCO_FREES(0) static RELOCO_API void deallocate(void *ptr, std::size_t) noexcept;
 
   /**
    * @brief Resizes a block in place when possible, falling back to a fresh
    * allocation plus copy otherwise.
    */
+  RELOCO_FREES(0)
   [[nodiscard]] static RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
                                                                std::size_t alignment) noexcept;
 };

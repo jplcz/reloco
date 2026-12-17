@@ -75,7 +75,7 @@ private:
 } // namespace detail
 
 /** @brief Manual-reset event: once set, every wait returns until `reset()`. */
-class RELOCO_INTERIOR_MUTABLE event {
+class event {
 public:
   explicit event(bool initially_set = false) noexcept : word_(initially_set) {}
 
@@ -119,7 +119,7 @@ private:
 };
 
 /** @brief Auto-reset event: each `set()` lets one wait through. */
-class RELOCO_INTERIOR_MUTABLE auto_reset_event {
+class auto_reset_event {
 public:
   explicit auto_reset_event(bool initially_set = false) noexcept : word_(initially_set) {}
 

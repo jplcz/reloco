@@ -187,3 +187,48 @@ void bad_converted_pointer_outlives_target() {
   }
   sink(b.at->value); // expect: reloco-borrow @dies
 }
+
+// A handle built from `this` through a by-value wrapper still points at the object: the wrapper is copied, not the
+// object.
+namespace a1 {
+struct counter;
+class [[gsl::Pointer]] wrapped {
+public:
+  explicit wrapped(counter *p [[clang::lifetimebound]]) : p_(p) {}
+  counter *get() const { return p_; }
+
+private:
+  counter *p_;
+};
+class [[gsl::Pointer]] watcher {
+public:
+  explicit watcher(wrapped w) : w_(w) {}
+  int read() const;
+
+private:
+  wrapped w_;
+};
+struct counter {
+  int n = 4;
+  watcher watch() & [[clang::lifetimebound]] { return watcher(wrapped(this)); }
+};
+inline int watcher::read() const { return w_.get()->n; }
+} // namespace a1
+
+// case: good watcher_within_counter_scope run
+void good_watcher_within_counter_scope() {
+  a1::counter c;
+  const a1::watcher w = c.watch();
+  sink(w.read());
+}
+
+// case: bad watcher_outlives_counter run
+void bad_watcher_outlives_counter() {
+  a1::wrapped none(nullptr);
+  a1::watcher w(none);
+  {
+    a1::counter c;
+    w = c.watch(); // expect: reloco-borrow @dies
+  }
+  sink(w.read()); // expect: reloco-borrow @dies
+}

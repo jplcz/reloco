@@ -71,7 +71,7 @@ struct posix_sync {
     pthread_cond_t c_{};
   };
 
-  class RELOCO_COPYABLE thread_id {
+  class thread_id {
   public:
     constexpr thread_id() noexcept = default;
     explicit thread_id(pthread_t t) noexcept : t_(t), valid_(true) {}

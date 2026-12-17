@@ -20,7 +20,7 @@ namespace reloco::io {
  * @brief A set of readiness conditions. Used both for what a watch asks for and for what it is told:
  * `readable`, `writable` and `priority` can be asked for; `error` and `hangup` are always reported.
  */
-class RELOCO_COPYABLE io_events {
+class io_events {
 public:
   using bits_type = std::uint32_t;
 

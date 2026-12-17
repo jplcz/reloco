@@ -43,7 +43,7 @@ namespace reloco {
 class cancellation_token;
 
 /** @brief Owner side: cancels every token it handed out. */
-class RELOCO_INTERIOR_MUTABLE cancellation_source {
+class cancellation_source {
 public:
   cancellation_source() noexcept = default;
   cancellation_source(const cancellation_source &) = delete;

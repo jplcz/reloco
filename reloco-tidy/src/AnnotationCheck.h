@@ -10,10 +10,15 @@
 // takes a hint as a fact.
 //
 // A template is judged over all its instantiations in the translation unit: a hint is needed when any
-// instantiation needs it, and wrong when none does.
+// instantiation needs it, and wrong when none does. A function in unsafe code does what the analysis cannot follow
+// (adopting a raw pointer), so its hints are its author's. Class hints follow from the class's shape, and owners are
+// written in unsafe code, so they are checked there too.
 #pragma once
 
 #include "Facts.h"
+
+#include "Unsafe.h"
+#include "llvm/ADT/DenseSet.h"
 
 #include "clang-tidy/ClangTidyCheck.h"
 
@@ -24,6 +29,8 @@ namespace reloco::tidy {
 class AnnotationCheck : public clang::tidy::ClangTidyCheck {
 public:
   using ClangTidyCheck::ClangTidyCheck;
+  void registerPPCallbacks(const clang::SourceManager &sm, clang::Preprocessor *pp,
+                           clang::Preprocessor *moduleExpanderPP) override;
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
   void onEndOfTranslationUnit() override;
@@ -38,19 +45,30 @@ private:
     bool seen = false;
   };
   struct FunctionHints {
-    llvm::SmallVector<Hint, 4> bound;   // lifetimebound on parameter i
-    llvm::SmallVector<Hint, 4> capture; // lifetime_capture_by(this) on parameter i
-    Hint boundThis;                     // lifetimebound on the implicit object
+    llvm::SmallVector<Hint, 4> bound;    // lifetimebound on parameter i
+    llvm::SmallVector<Hint, 4> capture;  // lifetime_capture_by(this) on parameter i
+    Hint boundThis;                      // lifetimebound on the implicit object
+    llvm::SmallVector<Hint, 4> releases; // RELOCO_FREES naming parameter i
   };
   struct ClassHints {
     Hint owner;   // [[gsl::Owner]]
     Hint pointer; // [[gsl::Pointer]]
+    // RELOCO_SHARED_OWNER's shape: seen, has copies from shared owners, one of them retains, destructor releases.
+    bool sharedSeen = false;
+    bool sharedCopies = false;
+    bool sharedRetains = false;
+    bool sharedReleases = false;
   };
 
-  void function(const clang::FunctionDecl *fd);
+  void function(const clang::FunctionDecl *fd, bool hints);
+  void releaseIndexes(const clang::FunctionDecl *fd);
+  void namedLifetimes(const clang::FunctionDecl *fd, bool apart, bool hints);
   void record(const clang::CXXRecordDecl *rd);
 
   Facts facts_;
+  llvm::DenseSet<const clang::Decl *> namedChecked_; // functions and classes whose named lifetimes were checked
+  llvm::DenseSet<const clang::Attr *> badIndex_;     // RELOCO_FREES indexes past the parameters, reported once
+  std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
   llvm::MapVector<const clang::FunctionDecl *, FunctionHints> functions_;
   llvm::MapVector<const clang::CXXRecordDecl *, ClassHints> classes_;
 };

@@ -133,42 +133,31 @@
 // ============================================================================
 
 /**
- * @def RELOCO_BORROW_EXEMPT
- * @brief Exempts one function (or every member of a class) from reloco-tidy's
- * `reloco-borrow-check`, for code that deliberately aliases, e.g. swap/exchange primitives,
- * self-referential containers or split-borrow helpers. Place it before the declaration:
- * `RELOCO_BORROW_EXEMPT void swap(T &a, T &b) noexcept;`. Compiles to nothing for GCC/MSVC.
- * Every use should carry a comment saying why the aliasing is sound.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_BORROW_EXEMPT [[clang::annotate("reloco_borrow_exempt")]]
-#else
-#define RELOCO_BORROW_EXEMPT
-#endif
-
-/**
  * @def RELOCO_LT
- * @brief Rust-style named lifetime on a parameter, field or variable: `RELOCO_LT(a)` says the
- * object it refers to lives for lifetime `a`. Place it after the name. On a field it means every
- * value stored into the field must carry `a`; `RELOCO_LT(static)` means only static-duration values. Pair it with
- * RELOCO_LT_RETURN(a) on the function to say the result borrows from every parameter tagged `a`:
+ * @brief Rust-style named lifetime, for the one signature clang's hints cannot state: a member function whose
+ * result borrows what the object borrows (its input), not the object, like Rust's
+ * `fn next(&mut self) -> Event<'input>`. Tag the field that holds the borrow `RELOCO_LT(a)` (after its name) and the
+ * function `RELOCO_LT_RETURN(a)`:
  * @code
- * RELOCO_LT_RETURN(a) const T &pick(const T &x RELOCO_LT(a), const T &y RELOCO_LT(a),
- *                                   const T &z) noexcept;  // result borrows x and y, never z
+ * RELOCO_LT_RETURN(input) result<data_event> next() noexcept;  // events stay valid across further calls
+ * string_view text_ RELOCO_LT(input);
  * @endcode
- * Checked by reloco-tidy only (`reloco-lifetime-names`, `reloco-borrow-check`); Clang does not see
- * it, so keep RELOCO_LIFETIMEBOUND on the parameters Clang should also warn about. Compiles to
- * nothing for GCC/MSVC.
+ * A parameter may carry a name too, for a free function whose result borrows some parameters and not others.
+ * reloco-tidy reads the names only where it cannot see the body (a function compiled in a source file); where it
+ * can, `reloco-annotation` checks them against it, requires them on a declaration apart from its definition when
+ * Rust's elision (the result borrows the object) would be wrong, and reports a name no `RELOCO_LT_RETURN` uses.
+ * Anything else is said by RELOCO_LIFETIMEBOUND and RELOCO_LIFETIME_CAPTURE_BY_THIS. Compiles to nothing for
+ * GCC/MSVC.
  */
 /**
  * @def RELOCO_LT_RETURN
- * @brief Declares which named lifetime(s) the return value borrows from (see RELOCO_LT). Place it
- * at the start of the declaration; stack several to borrow from several lifetimes.
+ * @brief Declares which named lifetime(s) the return value borrows from (see RELOCO_LT). Place it at the start of
+ * the declaration; stack several to borrow from several lifetimes.
  */
 /**
  * @def RELOCO_LT_THIS
- * @brief Tags the receiver (`*this`) of a member function with lifetime `a`, so that
- * RELOCO_LT_RETURN(a) makes the result borrow the object. Place it at the start of the declaration.
+ * @brief Tags the receiver (`*this`) of a member function with lifetime `a`, so that RELOCO_LT_RETURN(a) makes the
+ * result borrow the object as well. Place it at the start of the declaration.
  */
 #if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
 #define RELOCO_LT(name) [[clang::annotate("reloco_lt:" #name)]]
@@ -181,48 +170,33 @@
 #endif
 
 /**
- * @def RELOCO_COPIES
- * @brief Marks a pointer or reference parameter of a handle (`RELOCO_POINTER`) constructor as
- * only *read and copied*: the handle keeps a copy of the pointee's value, not a pointer to it,
- * so the argument may be a temporary. reloco-tidy's `reloco-lifetime-annotations` otherwise asks
- * for `RELOCO_LIFETIMEBOUND` / `RELOCO_LIFETIME_CAPTURE_BY_THIS` on every such parameter whose
- * flow it cannot prove is a copy. Place it after the parameter name:
- * `view(const config &cfg RELOCO_COPIES) noexcept : limit_(cfg.limit) {}`.
+ * @def RELOCO_SHARED_OWNER
+ * @brief Declares a class a shared owner, like Rust's `Rc`/`Arc`/`Weak`: its pointer members carry no lifetime of
+ * their own, so a shared owner built or assigned from another is another owner of what it shares, not a borrow of
+ * that other object. What it hands out (`get()`, `operator*`) still borrows it, as `Rc`'s `Deref` does.
+ * reloco-tidy's `reloco-annotation` checks the shape behind the promise: some copy from a shared owner acts on the
+ * shared state (a count, a retain call), and the destructor releases. Place it after the class key, next to
+ * `RELOCO_OWNER`. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_SHARED_OWNER [[clang::annotate("reloco_shared_owner")]]
+#else
+#define RELOCO_SHARED_OWNER
+#endif
+
+/**
+ * @def RELOCO_FREES
+ * @brief Declares that a function frees (or gives up, as `realloc` does) what the parameters it names point to,
+ * counting from 0, like a Rust `extern` function whose signature takes ownership. reloco-tidy derives this from a
+ * visible body; the declaration is for callers that see only it, such as a function defined in a source file.
+ * `reloco-annotation` requires it on such a declaration and reports it where the body frees nothing. Place it first,
+ * before the declaration's specifiers: `RELOCO_FREES(0) static void deallocate(void *ptr, std::size_t);`.
  * Compiles to nothing for GCC/MSVC.
  */
 #if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_COPIES [[clang::annotate("reloco_copies")]]
+#define RELOCO_FREES(...) [[clang::annotate("reloco_frees", __VA_ARGS__)]]
 #else
-#define RELOCO_COPIES
-#endif
-
-/**
- * @def RELOCO_INTERIOR_MUTABLE
- * @brief Marks a class whose state may change through any reference to it, like a Rust type whose methods take
- * `&self` and mutate through interior mutability (a reactor, an event loop, a runtime-checked cell). reloco-tidy's
- * `reloco-borrow-check` then treats calling its non-const methods, or passing it by non-const reference, as a use
- * rather than a change, so objects that borrow it (operations holding the reactor) may coexist with calls such as
- * `poll()`. Assigning to it, moving from it and destroying it still count as changes. Place it after the class key:
- * `class RELOCO_INTERIOR_MUTABLE basic_reactor { ... };`. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_INTERIOR_MUTABLE [[clang::annotate("reloco_interior_mutable")]]
-#else
-#define RELOCO_INTERIOR_MUTABLE
-#endif
-
-/**
- * @def RELOCO_KEPT
- * @brief Marks a handle that whoever receives it keeps, such as `allocator_ref`: a container built with one, or
- * returned by a factory given one, allocates through it until it is destroyed, like Rust's `Vec<T, &Arena>`.
- * reloco-borrow-check then treats that object as borrowing what the handle borrows, up to the end of its scope (its
- * destructor still uses the handle), so releasing or destroying the arena under it is reported. Place it after the
- * class key, next to `RELOCO_POINTER`. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_KEPT [[clang::annotate("reloco_kept")]]
-#else
-#define RELOCO_KEPT
+#define RELOCO_FREES(...)
 #endif
 
 /**
@@ -242,91 +216,6 @@
 #else
 #define RELOCO_CORO_LIFETIMEBOUND
 #define RELOCO_CORO_WRAPPER
-#endif
-
-/**
- * @def RELOCO_EXCLUSIVE
- * @brief Marks a member function of a `RELOCO_INTERIOR_MUTABLE` class that needs exclusive access, like a Rust method
- * taking `&mut self` on a type whose other methods take `&self`: `once_cell::take()`, `once_cell::get_mut()`.
- * reloco-borrow-check counts a call to it as a change, so it is reported while anything borrows the object.
- * `&&`-qualified members are exclusive without it. Place it first: `RELOCO_EXCLUSIVE [[nodiscard]] result<T> take();`.
- * Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_EXCLUSIVE [[clang::annotate("reloco_exclusive")]]
-#else
-#define RELOCO_EXCLUSIVE
-#endif
-
-/**
- * @def RELOCO_COPYABLE
- * @brief Marks a class/struct as implicitly copyable, like Rust's `Copy` trait. reloco-tidy's
- * `reloco-implicit-copy` warns whenever a class without this marker is copied implicitly
- * (copy-initialisation, by-value argument, copy assignment) instead of moved. Place it after
- * the class key: `struct RELOCO_COPYABLE point { int x, y; };`. Views (`RELOCO_POINTER`) are
- * always copyable. An explicit copy, `T(x)`, `T y(x)` or `static_cast<T>(x)`, is the
- * equivalent of Rust's `.clone()` and is allowed for any type. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_COPYABLE [[clang::annotate("reloco_copyable")]]
-#else
-#define RELOCO_COPYABLE
-#endif
-
-/**
- * @def RELOCO_OUT
- * @brief Marks a pointer or non-const reference parameter as an out-parameter: the function
- * must write it (`*x = v;` for `T *x`, `x = v;` for `T &x`, or hand it to a callee that takes a
- * non-const pointer/reference) on every path that returns, and must not read it before
- * the first write. reloco-tidy's `reloco-out-param` enforces this. Place it after the
- * parameter name: `void get(int *x RELOCO_OUT) noexcept;`. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_OUT [[clang::annotate("reloco_out")]]
-#else
-#define RELOCO_OUT
-#endif
-
-/**
- * @def RELOCO_MUST_CONSUME
- * @brief Marks a class as a linear resource (Rust's "must be consumed" / explicit drop): a local
- * or by-value parameter of this type must be consumed on every path that leaves the function,
- * by `std::move(x)`, `return x;`, taking its address (escape), or a member marked
- * `RELOCO_CONSUMES`. reloco-tidy's `reloco-leak` reports paths that drop it silently. Place it after
- * the class key: `struct RELOCO_MUST_CONSUME txn { RELOCO_CONSUMES void commit() noexcept; };`.
- * Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_MUST_CONSUME [[clang::annotate("reloco_must_consume")]]
-#else
-#define RELOCO_MUST_CONSUME
-#endif
-
-/**
- * @def RELOCO_CONSUMES
- * @brief Marks a member function of a RELOCO_MUST_CONSUME class as consuming its object: after
- * the call the object counts as released for `reloco-leak`. Place it first in the declaration
- * (an attribute after `noexcept` would apply to the function type): `RELOCO_CONSUMES void commit() noexcept;`. Compiles
- * to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_CONSUMES [[clang::annotate("reloco_consumes")]]
-#else
-#define RELOCO_CONSUMES
-#endif
-
-/**
- * @def RELOCO_UNGUARDED
- * @brief Marks a data member that lives next to a mutex but is deliberately not protected by
- * it (immutable after construction, only touched by one thread, protected by another
- * mechanism). Without it, `reloco-lock-guard` requires `RELOCO_GUARDED_BY(mutex)` on every mutable
- * member of a class that owns a mutex. Place it after the member name:
- * `int generation_ RELOCO_UNGUARDED;`. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_UNGUARDED [[clang::annotate("reloco_unguarded")]]
-#else
-#define RELOCO_UNGUARDED
 #endif
 
 /**
@@ -462,19 +351,6 @@
 #define RELOCO_CHECKED [[clang::annotate("reloco_checked")]]
 #else
 #define RELOCO_CHECKED
-#endif
-
-/**
- * @def RELOCO_SAFE_MATH
- * @brief Opt-in marker on a function or class: reloco-tidy's `reloco-safe-math` then rejects raw
- * integer `+ - * / % << >>`, `++`, `--` and unary `-` on non-constant operands inside it, requiring
- * the checked/saturating/wrapping helpers (`reloco/checked.hpp`, `saturating.hpp`, `wrapping.hpp`).
- * Code without the marker is never checked. Compiles to nothing for GCC/MSVC.
- */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
-#define RELOCO_SAFE_MATH [[clang::annotate("reloco_safe_math")]]
-#else
-#define RELOCO_SAFE_MATH
 #endif
 
 // ============================================================================

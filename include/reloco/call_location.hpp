@@ -202,7 +202,7 @@ struct call_location {
  * immediate caller's own location) or `none()`/the default constructor
  * (no location), and read it back via `has_value()`/`value()`.
  */
-class RELOCO_COPYABLE call_location_ref {
+class call_location_ref {
 public:
   /** @brief Wraps "no location is available". Same as `none()`. */
   constexpr call_location_ref() noexcept : file_(nullptr), line_(0) {}

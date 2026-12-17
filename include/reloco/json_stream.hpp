@@ -251,7 +251,7 @@ private:
 /** @brief Pulls `data_event`s from one JSON text. See the file comment. */
 class RELOCO_POINTER json_reader {
 public:
-  explicit json_reader(string_view text RELOCO_LIFETIMEBOUND RELOCO_LT(input)) noexcept : text_(text) {}
+  explicit json_reader(string_view text RELOCO_LIFETIMEBOUND) noexcept : text_(text) {}
 
   /** @brief The next event; `data_kind::end` once the value and any trailing whitespace are read. */
   [[nodiscard]] RELOCO_LT_RETURN(input) RELOCO_API result<data_event> next() noexcept;

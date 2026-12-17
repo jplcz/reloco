@@ -51,7 +51,7 @@ class condvar;
  * -- only exclusive access is modeled, matching Rust's `Mutex<T>` (see
  * `mutex.hpp` directly for reader/writer locking without an owned value).
  */
-template <typename T, typename MutexT = mutex> class RELOCO_INTERIOR_MUTABLE RELOCO_CAPABILITY("mutex") guarded_mutex {
+template <typename T, typename MutexT = mutex> class RELOCO_CAPABILITY("mutex") guarded_mutex {
   static_assert(is_send_v<T>, "guarded_mutex<T>: T must be Send (see send_sync.hpp) -- the mutex synchronizes every "
                               "access, matching Rust's `unsafe impl<T: Send> Sync for Mutex<T>`, but a value that is "
                               "unsound to transfer to another thread at all (e.g. rc<U>/weak_rc<U>) is still unsound "
@@ -251,9 +251,7 @@ public:
    */
   [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) { return std::move(value_); }
 
-  RELOCO_EXCLUSIVE [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    return value_;
-  }
+  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
 private:
   friend class condvar;

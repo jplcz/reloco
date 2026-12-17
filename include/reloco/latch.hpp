@@ -35,7 +35,7 @@
 namespace reloco {
 
 /** @brief Single-use countdown latch. Not copyable or movable: threads wait on its address. */
-class RELOCO_INTERIOR_MUTABLE latch {
+class latch {
 public:
   /** @brief Starts at @p expected; a latch created at 0 is already open. */
   explicit latch(std::uint32_t expected) noexcept : count_(expected) {}

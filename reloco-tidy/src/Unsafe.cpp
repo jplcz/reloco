@@ -35,7 +35,8 @@ public:
       return;
     for (unsigned i = 0; i < args->getNumMacroArguments(); ++i)
       for (const Token *t = args->getUnexpArgument(i); t->isNot(tok::eof); ++t)
-        if (const IdentifierInfo *id = t->getIdentifierInfo(); id && marker(id->getName(), sm_.getExpansionLoc(range.getBegin())))
+        if (const IdentifierInfo *id = t->getIdentifierInfo();
+            id && marker(id->getName(), sm_.getExpansionLoc(range.getBegin())))
           return;
   }
 
@@ -84,8 +85,7 @@ bool UnsafeRegions::contains(const SourceManager &sm, SourceLocation loc) const 
   return inside;
 }
 
-std::unique_ptr<PPCallbacks> UnsafeRegions::callbacks(const SourceManager &sm,
-                                                      std::shared_ptr<UnsafeRegions> regions) {
+std::unique_ptr<PPCallbacks> UnsafeRegions::callbacks(const SourceManager &sm, std::shared_ptr<UnsafeRegions> regions) {
   return std::make_unique<Callbacks>(sm, std::move(regions));
 }
 

@@ -245,7 +245,7 @@ private:
 /** @brief Pulls `data_event`s from one CBOR item. See the file comment. */
 class RELOCO_POINTER cbor_reader {
 public:
-  explicit cbor_reader(span<const std::byte> in RELOCO_LIFETIMEBOUND RELOCO_LT(input)) noexcept : in_(in) {}
+  explicit cbor_reader(span<const std::byte> in RELOCO_LIFETIMEBOUND) noexcept : in_(in) {}
 
   /** @brief The next event; `data_kind::end` once the top-level item is complete. */
   [[nodiscard]] RELOCO_LT_RETURN(input) RELOCO_API result<data_event> next() noexcept;

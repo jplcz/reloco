@@ -42,9 +42,9 @@ namespace {
 using LoanSet = std::set<LoanId>;
 
 struct State {
-  std::vector<LoanSet> holds;          // per local: the loans it may hold
-  std::vector<llvm::BitVector> from;   // per local: the locals its loans were copied from, transitively
-  llvm::BitVector moved;               // per local: may have been moved from
+  std::vector<LoanSet> holds;        // per local: the loans it may hold
+  std::vector<llvm::BitVector> from; // per local: the locals its loans were copied from, transitively
+  llvm::BitVector moved;             // per local: may have been moved from
   bool operator==(const State &o) const { return holds == o.holds && from == o.from && moved == o.moved; }
 };
 

@@ -323,7 +323,7 @@ struct allocator_traits<bucket_allocator_tag<Lock, BucketSizes...>> {
  * `pool_allocator<Lock>` (see its own docs): only ever exposes a
  * type-erased `allocator_ref` via `.ref()`.
  */
-template <typename Lock, std::size_t... BucketSizes> class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE bucket_allocator {
+template <typename Lock, std::size_t... BucketSizes> class RELOCO_OWNER bucket_allocator {
 public:
   constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream, std::size_t slab_bytes) noexcept
       : context_(alignment, upstream, slab_bytes) {}

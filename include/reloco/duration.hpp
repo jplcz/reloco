@@ -77,7 +77,7 @@ namespace reloco {
  * `std::time::Duration`. See the file-level documentation above for why
  * `std::chrono::duration` is not used instead.
  */
-class RELOCO_COPYABLE duration {
+class duration {
 public:
   static constexpr std::uint64_t nanos_per_sec = 1'000'000'000ULL;
 

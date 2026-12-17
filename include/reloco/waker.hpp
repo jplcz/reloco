@@ -29,7 +29,7 @@
 
 namespace reloco {
 
-class RELOCO_POINTER RELOCO_COPYABLE waker {
+class RELOCO_POINTER waker {
 public:
   using wake_fn = void (*)(void *data) noexcept;
 

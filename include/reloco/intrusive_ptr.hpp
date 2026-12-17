@@ -195,7 +195,8 @@ struct intrusive_thread_safe<T, std::void_t<decltype(intrusive_ptr_traits<T>::th
  * Holds exactly one `T *`. Construct owned objects with
  * `try_allocate_intrusive`/`try_create_intrusive` rather than directly.
  */
-template <typename T> class RELOCO_OWNER intrusive_ptr : private detail::requires_explicit_send_sync {
+template <typename T>
+class RELOCO_OWNER RELOCO_SHARED_OWNER intrusive_ptr : private detail::requires_explicit_send_sync {
   using traits = intrusive_ptr_traits<std::remove_cv_t<T>>;
 
 public:

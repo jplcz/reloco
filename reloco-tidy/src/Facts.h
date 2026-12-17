@@ -13,6 +13,8 @@
 #include "clang/AST/ExprCXX.h"
 
 #include "llvm/ADT/DenseMap.h"
+#include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallVector.h"
 
 #include <optional>
 
@@ -74,6 +76,33 @@ public:
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
 
+  // The clang hints a declaration carries (on any redeclaration). Where no body is visible they are the function's
+  // signature, as an extern declaration's is in Rust; elsewhere reloco-annotation checks them against the body.
+  static bool paramBound(const clang::FunctionDecl *fd, unsigned i);
+  static bool paramCapturedByThis(const clang::FunctionDecl *fd, unsigned i);
+  static bool thisBound(const clang::FunctionDecl *fd); // [[clang::lifetimebound]] after the parameter list
+  static bool hinted(const clang::FunctionDecl *fd);    // any of the three
+  // Rust's named lifetimes, for a signature clang's hints cannot state: RELOCO_LT_RETURN(a) on a function says its
+  // result borrows only what carries `a`: a parameter tagged RELOCO_LT(a), what the object borrows through a field
+  // tagged RELOCO_LT(a), the object itself when the function is tagged RELOCO_LT_THIS(a).
+  static llvm::SmallVector<llvm::StringRef, 2> returnLifetimes(const clang::FunctionDecl *fd);
+  // The names one declaration carries, for a prefix such as "reloco_lt:".
+  static llvm::SmallVector<llvm::StringRef, 2> lifetimes(const clang::Decl *d, llvm::StringRef prefix);
+  static bool thisLifetime(const clang::FunctionDecl *fd, llvm::StringRef name);
+  static bool paramLifetime(const clang::FunctionDecl *fd, unsigned i, llvm::StringRef name);
+  static bool fieldLifetime(const clang::CXXRecordDecl *rd, llvm::StringRef name, int depth = 0);
+  // What the names say a member's result borrows; nullopt when it states none.
+  static std::optional<ResultFrom> namedMemberResult(const clang::CXXMethodDecl *md);
+  static bool namedParamFlows(const clang::FunctionDecl *fd, unsigned i);
+  // RELOCO_FREES(i...) ([[clang::annotate("reloco_frees", i...)]]): whether it names parameter i; nullopt
+  // when the declaration states nothing.
+  static std::optional<bool> declaredFrees(const clang::FunctionDecl *fd, unsigned i);
+
+  // Declared a shared owner (RELOCO_SHARED_OWNER, [[clang::annotate("reloco_shared_owner")]]): its pointer members
+  // carry no lifetime of their own, as Rc's NonNull does. Built from another shared owner it is a co-owner, not a
+  // borrow; reloco-annotation checks that its copies retain and its destructor releases.
+  static bool sharedOwner(const clang::CXXRecordDecl *rd);
+
   // The standard library's classes, as StdModel.cpp states them.
   enum class StdKind { none, owner, erased, shared, view };
   static StdKind stdKind(const clang::CXXRecordDecl *rd);
@@ -87,6 +116,8 @@ private:
   std::optional<bool> stdStoresParam(const clang::FunctionDecl *fd, unsigned i, bool itself);
   std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
   std::optional<bool> stdReleasesParam(const clang::FunctionDecl *fd, unsigned i);
+  // The C library's releases (fclose, closedir, freeaddrinfo, ...), which no header can state.
+  static std::optional<bool> cReleasesParam(const clang::FunctionDecl *fd, unsigned i);
   static clang::QualType getRecordType(const clang::CXXRecordDecl *rd);
 
   bool ownedCarrier(clang::QualType t);

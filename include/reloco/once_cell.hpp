@@ -33,7 +33,7 @@
 
 namespace reloco {
 
-template <typename T> class RELOCO_INTERIOR_MUTABLE once_cell : private detail::requires_explicit_send_sync {
+template <typename T> class once_cell : private detail::requires_explicit_send_sync {
   static_assert(std::is_nothrow_move_constructible_v<T>, "once_cell<T>: T must be nothrow move constructible");
 
 public:
@@ -54,9 +54,7 @@ public:
   [[nodiscard]] const T *get() const && = delete;
 
   /** @brief Mutable access to the value, or `nullptr` if the cell is empty. */
-  RELOCO_EXCLUSIVE [[nodiscard]] T *get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    return state_ == ready ? ptr() : nullptr;
-  }
+  [[nodiscard]] T *get_mut() & noexcept RELOCO_LIFETIMEBOUND { return state_ == ready ? ptr() : nullptr; }
 
   /** @brief Stores `value`; fails with `error::already_exists` if the cell is
    * already set. */
@@ -100,7 +98,7 @@ public:
 
   /** @brief Moves the value out and leaves the cell empty;
    * `error::not_initialized` if it was empty. */
-  RELOCO_EXCLUSIVE [[nodiscard]] result<T> take() noexcept {
+  [[nodiscard]] result<T> take() noexcept {
     if (state_ != ready)
       return reloco::unexpected(error::not_initialized);
     result<T> taken(std::move(*ptr()));

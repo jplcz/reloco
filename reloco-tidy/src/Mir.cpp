@@ -443,8 +443,7 @@ private:
     }
   }
 
-  template <typename R>
-  void member(const CXXMethodDecl *md, const Expr *obj, R range, unsigned skip, Sources &out) {
+  template <typename R> void member(const CXXMethodDecl *md, const Expr *obj, R range, unsigned skip, Sources &out) {
     if (!md || !obj)
       return;
     const auto *closure = md->getParent();
@@ -526,8 +525,7 @@ private:
           effects.push_back({src, AccessKind::move});
           continue;
         }
-      } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() &&
-                 facts_.writesParam(fd, p)) {
+      } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() && facts_.writesParam(fd, p)) {
         effects.push_back({a, AccessKind::write});
         continue;
       }
@@ -571,9 +569,9 @@ private:
   bool assignedWhole(const DeclRefExpr *dre) {
     const Stmt *child = dre;
     const Stmt *parent = pm_.getParent(child);
-    while (parent && (llvm::isa<ParenExpr>(parent) ||
-                      (llvm::isa<ImplicitCastExpr>(parent) &&
-                       llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))) {
+    while (parent &&
+           (llvm::isa<ParenExpr>(parent) ||
+            (llvm::isa<ImplicitCastExpr>(parent) && llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))) {
       child = parent;
       parent = pm_.getParent(parent);
     }
@@ -853,8 +851,7 @@ void dump(const Body &body, const SourceManager &sm) {
       }
       static const char *const sources[] = {" loan", " copy", " copyStrong", " deref"};
       for (const Source &s : op.sources)
-        os << sources[s.kind] << ":"
-           << (s.kind == Source::loan ? std::to_string(s.id) : body.locals[s.id].name());
+        os << sources[s.kind] << ":" << (s.kind == Source::loan ? std::to_string(s.id) : body.locals[s.id].name());
       os << " @" << line(op.loc) << "\n";
     }
   }

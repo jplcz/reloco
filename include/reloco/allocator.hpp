@@ -59,7 +59,7 @@ namespace reloco {
  * guaranteed to be greater than or equal to the originally requested size
  * (e.g., due to alignment padding, slab binning, or page-size rounding).
  */
-struct [[nodiscard]] RELOCO_EXPORT RELOCO_COPYABLE mem_block {
+struct [[nodiscard]] RELOCO_EXPORT mem_block {
   /** Pointer to the start of the allocated memory block, or `nullptr` if empty. */
   void *ptr;
   /** Actual capacity of the memory block in bytes (guaranteed to be >= requested size). */
@@ -206,7 +206,7 @@ struct has_stateless_allocator_advise<
  * base class, no RTTI, and no allocation of its own. The bound context (for
  * stateful tags) must outlive every `allocator_ref` built from it.
  */
-class RELOCO_EXPORT RELOCO_POINTER RELOCO_KEPT allocator_ref {
+class RELOCO_EXPORT RELOCO_POINTER allocator_ref {
 public:
   struct vtable {
     result<mem_block> (*allocate)(void *ctx, std::size_t bytes, std::size_t alignment) noexcept;
@@ -240,8 +240,7 @@ public:
             std::enable_if_t<!std::is_void_v<typename Traits::context_type> &&
                                  std::is_convertible_v<Context *, typename Traits::context_type *>,
                              int> = 0>
-  constexpr allocator_ref(Tag,
-                          Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_LT(context)) noexcept
+  constexpr allocator_ref(Tag, Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : ctx_(&ctx), vtbl_(&s_vtbl<Tag>) {}
 
   template <typename Tag, typename Context, std::enable_if_t<!std::is_lvalue_reference_v<Context>, int> = 0>
@@ -423,7 +422,7 @@ private:
   static constexpr vtable s_vtbl{&allocate_entry<Tag>, expand_in_place_entry<Tag>(), reallocate_entry<Tag>(),
                                  &deallocate_entry<Tag>, advise_entry<Tag>()};
 
-  RELOCO_LT(context) value_ptr<void> ctx_ {};
+  value_ptr<void> ctx_{};
   const vtable *vtbl_{nullptr};
 };
 
@@ -439,14 +438,14 @@ private:
  */
 template <typename Tag, bool Stateless = std::is_void_v<typename allocator_traits<Tag>::context_type>> class allocator;
 
-template <typename Tag> class RELOCO_OWNER RELOCO_INTERIOR_MUTABLE allocator<Tag, false> {
+template <typename Tag> class RELOCO_OWNER allocator<Tag, false> {
 public:
   using traits_type = allocator_traits<Tag>;
   using context_type = typename traits_type::context_type;
 
   constexpr explicit allocator(context_type context) noexcept : context_(std::move(context)) {}
 
-  RELOCO_EXCLUSIVE [[nodiscard]] constexpr value_ref<context_type> context() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr value_ref<context_type> context() & noexcept RELOCO_LIFETIMEBOUND {
     return value_ref<context_type>(context_);
   }
 
