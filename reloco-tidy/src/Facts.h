@@ -16,15 +16,33 @@
 
 namespace reloco::tidy {
 
+// Where a borrow may come from: a parameter, a field of `this`, or (anyThis) anything of `this`.
+struct Origin {
+  const clang::ParmVarDecl *param = nullptr;
+  const clang::FieldDecl *field = nullptr;
+  bool anyThis = false;
+  // False: only what refers to the origin itself; a copy of it (a class passed or built by value) carries the
+  // origin's borrows but does not borrow the origin.
+  bool throughCopies = true;
+};
+
 class Facts {
 public:
-  // A value of the type may refer to memory it does not own: a reference, a pointer, or a class with such a field
-  // (closures included).
+  // A value of the type may refer to memory it does not own: a reference, a pointer the type does not release,
+  // or a class with such a member (closures included). An owned pointer carries what its target carries.
   bool carrier(clang::QualType t);
 
-  // The pointer field is released by its class (`delete`/`delete[]` in a member): the object owns what it points
-  // to, so a borrow of the pointee is a borrow of the object.
+  // The member is released by its class: some member function passes its value (directly, through accessors or
+  // locals) to something that frees it. A borrow of what it points to is then a borrow of the object.
   bool ownedField(const clang::FieldDecl *fd);
+
+  // The member may be released by its class: proven (ownedField), or its value reaches code the analyzer cannot
+  // see. What it points to may then be the object's own memory.
+  bool mayOwnField(const clang::FieldDecl *fd);
+
+  // The function frees what parameter `i` points to: `delete`, the global deallocation functions, or a call that
+  // passes it on to a function that does (deleters, allocators).
+  bool releasesParam(const clang::FunctionDecl *fd, unsigned i);
 
   // The member function changes the object's own state: assigns, increments or frees a member, calls a mutating
   // member, or passes a member on by non-const reference. Writes through pointer members change the pointee, not
@@ -35,23 +53,45 @@ public:
   bool writesParam(const clang::FunctionDecl *fd, unsigned i);
 
   // How a member function's result relates to its object.
-  enum class ResultFrom { nothing, object, objectsBorrows };
+  // A set: the result may borrow the object itself, carry what the object borrows, or both.
+  enum class ResultFrom { nothing = 0, object = 1, objectsBorrows = 2, both = 3 };
   ResultFrom memberResult(const clang::CXXMethodDecl *md);
 
-  // Whether parameter `i` flows into the result (a function returning a reference, pointer or carrier) or, for a
-  // constructor, into the object being built.
-  bool paramFlows(const clang::FunctionDecl *fd, unsigned i);
+  // A borrow carried by parameter `i` may reach the result (a reference, pointer or carrier); for a constructor,
+  // the object being built. Without a body: whenever both can carry one.
+  // itself: the argument itself (what a reference parameter refers to, what a pointer points to) reaches it, not
+  // only what the argument carries (a splice moves another list's borrows; it does not borrow the list).
+  bool paramFlows(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+
+  // The member function stores a borrow carried by parameter `i` into its object (rule A2).
+  bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+
+  // The value of `e` may carry a borrow that comes from `o`.
+  bool flowsFrom(const clang::Expr *e, const Origin &o);
 
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
 
 private:
+  bool ownedCarrier(clang::QualType t);
   bool exprWritesObject(const clang::Stmt *s, int depth);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
-  bool mentionsParam(const clang::Stmt *s, const clang::ParmVarDecl *p);
+  bool flows(const clang::Expr *e, const Origin &o, int depth);
+  bool storesInto(const clang::Stmt *body, const Origin &o, int depth);
+  bool releases(const clang::Stmt *body, const Origin &o);
+  void ownedFields(const clang::CXXRecordDecl *rd);
 
   llvm::DenseMap<const clang::Type *, bool> carrier_;
   llvm::DenseMap<const clang::FieldDecl *, bool> owned_;
+  // Members whose value reaches code the analyzer cannot see (no body, a virtual call): they may be released.
+  llvm::DenseMap<const clang::FieldDecl *, bool> maybeReleased_;
+  // Classes whose members call member functions the analyzer cannot see on the object itself.
+  llvm::DenseMap<const clang::CXXRecordDecl *, bool> opaque_;
+  llvm::DenseMap<const clang::CXXRecordDecl *, bool> ownedScanned_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> releases_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> flows_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
   llvm::DenseMap<const clang::CXXMethodDecl *, bool> writes_;
   llvm::DenseMap<const clang::CXXMethodDecl *, ResultFrom> result_;
   int depth_ = 0;

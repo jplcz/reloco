@@ -11,6 +11,7 @@
 //    while the container reference it came from lives on).
 //  * A call that writes through one argument holds the other arguments' loans while it runs (lowered in Mir).
 //  * Reads never conflict: with the rules above, no read can reach memory a write invalidated.
+//  * Any write conflicts, as in Rust. A range-for's begin and end iterators are one borrow (Rust's iter_mut).
 //  * A local may not be destroyed while a live local holds a loan of it (B3, B7).
 //  * A local that may have been moved from may not be used until it is assigned again (B5).
 //
@@ -23,6 +24,7 @@
 #include "Mir.h"
 
 #include "clang/ASTMatchers/ASTMatchFinder.h"
+#include "clang/Lex/Preprocessor.h"
 
 #include "llvm/ADT/BitVector.h"
 #include "llvm/ADT/DenseSet.h"
@@ -133,6 +135,7 @@ private:
   void liveStep(const Op &op, llvm::BitVector &live) const {
     switch (op.kind) {
     case Op::use:
+    case Op::dropUse:
       live.set(op.local);
       break;
     case Op::assign:
@@ -160,6 +163,13 @@ private:
         for (LoanId l : s.holds[x.id])
           out.insert(body_.loans[l].weak ? body_.loans[l].strongTwin : l);
         break;
+      case Source::deref:
+        for (LoanId l : s.holds[x.id])
+          if (!body_.loans[l].weak) {
+            const auto &carried = s.holds[body_.loans[l].place.root];
+            out.insert(carried.begin(), carried.end());
+          }
+        break;
       }
     }
     return out;
@@ -170,6 +180,8 @@ private:
     case Op::use:
       if (liveAfter && s.moved.test(op.local))
         reportMovedUse(op);
+      break;
+    case Op::dropUse:
       break;
     case Op::assign:
       s.holds[op.local] = resolve(op.sources, s);
@@ -201,7 +213,7 @@ private:
 
   static void derive(const Op &op, State &s) {
     for (const Source &x : op.sources)
-      if (x.kind != Source::loan && x.id != op.local) {
+      if ((x.kind == Source::copy || x.kind == Source::copyStrong) && x.id != op.local) {
         s.from[op.local].set(x.id);
         s.from[op.local] |= s.from[x.id];
       }
@@ -212,6 +224,14 @@ private:
     return names[static_cast<int>(k)];
   }
 
+  // `l` is the end iterator of a range-for whose begin iterator the writer `r` is, or was derived from.
+  bool rangeEnd(unsigned l, unsigned r, const State &s) const {
+    for (auto [begin, end] : body_.rangeFor)
+      if (end == l && (begin == r || s.from[r].test(begin)))
+        return true;
+    return false;
+  }
+
   // A write through `op.place.root`: everything it borrows is written.
   void conflictsThrough(const Op &op, const State &s, const llvm::BitVector &live) {
     const unsigned r = op.place.root;
@@ -220,13 +240,15 @@ private:
       if (t.weak)
         continue;
       for (unsigned l : live.set_bits()) {
-        if (l == r || s.from[r].test(l))
-          continue; // the writer itself, or a borrow it was derived from
+        if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s))
+          continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value
         for (LoanId id : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || !overlap(loan.place, t.place))
             continue;
           if (!reported_.insert(op.loc.getRawEncoding()).second)
+            return;
+          if (check_.unsafeAt(op.loc))
             return;
           check_.diag(op.loc, "%0 through '%1' of '%2' while it is borrowed by '%3'")
               << what(op.access) << body_.locals[r].name() << body_.locals[t.place.root].name()
@@ -243,29 +265,36 @@ private:
       conflictsThrough(op, s, live);
       return;
     }
-    for (unsigned l : live.set_bits())
+    for (unsigned l : live.set_bits()) {
+      if (s.moved.test(l))
+        continue; // its borrows moved on with its value
       for (LoanId id : s.holds[l]) {
         const Loan &loan = body_.loans[id];
         if (loan.weak || !overlap(loan.place, op.place))
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
+        if (check_.unsafeAt(op.loc))
+          return;
         check_.diag(op.loc, "%0 of '%1' while it is borrowed by '%2'")
             << what(op.access) << body_.locals[op.place.root].name() << body_.locals[l].name();
         check_.diag(loan.origin, "borrowed here", DiagnosticIDs::Note);
         return;
       }
+    }
   }
 
   void outlives(const Op &op, const State &s, const llvm::BitVector &live) {
     for (unsigned l : live.set_bits()) {
-      if (l == op.local)
+      if (l == op.local || s.moved.test(l))
         continue;
       for (LoanId id : s.holds[l]) {
         const Loan &loan = body_.loans[id];
         if (loan.place.root != op.local || loan.place.deref)
           continue;
         if (!reported_.insert(loan.origin.getRawEncoding()).second)
+          continue;
+        if (check_.unsafeAt(loan.origin))
           continue;
         check_.diag(loan.origin, "'%0' does not live long enough: '%1' still uses this borrow after it is destroyed")
             << body_.locals[op.local].name() << body_.locals[l].name();
@@ -277,6 +306,8 @@ private:
 
   void reportMovedUse(const Op &op) {
     if (!reported_.insert(op.loc.getRawEncoding()).second)
+      return;
+    if (check_.unsafeAt(op.loc))
       return;
     check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[op.local].name();
   }
@@ -290,6 +321,11 @@ private:
 
 } // namespace
 
+void BorrowCheck::registerPPCallbacks(const SourceManager &sm, Preprocessor *pp, Preprocessor *) {
+  sm_ = &sm;
+  pp->addPPCallbacks(UnsafeRegions::callbacks(sm, regions_));
+}
+
 void BorrowCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"), this);
 }
@@ -299,7 +335,7 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
   if (!fn || !fn->hasBody() || fn->isDependentContext() || fn->isTemplateInstantiation())
     return;
   const SourceManager &sm = *result.SourceManager;
-  if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())))
+  if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())) || inUnsafeTier(fn))
     return;
   Body body;
   if (!lower(fn, *result.Context, facts_, body))

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "BorrowCheck.h"
+#include "UnsafeCheck.h"
 
 #include "clang-tidy/ClangTidyModule.h"
 #if __has_include("clang-tidy/ClangTidyModuleRegistry.h")
@@ -16,6 +17,7 @@ class Module : public clang::tidy::ClangTidyModule {
 public:
   void addCheckFactories(clang::tidy::ClangTidyCheckFactories &f) override {
     f.registerCheck<BorrowCheck>("reloco-borrow");
+    f.registerCheck<UnsafeCheck>("reloco-unsafe");
   }
 };
 

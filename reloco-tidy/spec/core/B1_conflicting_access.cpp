@@ -13,6 +13,9 @@
 //    vector self-insert): the callee cannot know the two alias.
 //  * Reading the object while a mutable borrow is alive is allowed (Rust rejects it): with the two rules above
 //    such a read can no longer reach memory a write invalidates.
+//  * Any write conflicts with live borrows of the place it writes, as in Rust, even one that frees nothing.
+//    A range-for's hidden begin and end iterators are one borrow, as Rust's iter_mut is: element writes in the
+//    loop body do not conflict with the end iterator.
 //
 // Rust:      "cannot borrow `v` as mutable because it is also borrowed as immutable".
 // Prevents:  use after free and stale reads when a mutation reallocates, destroys or replaces what a borrow
@@ -205,4 +208,100 @@ void good_mutable_argument_with_unrelated_borrow() {
 void good_overlapping_arguments_callee_only_reads() {
   toy::vec<int> v = b1::numbers(2);
   sink(b1::size_plus(v, v[1])); // `of` is a non-const reference, but `size_plus` never writes through it
+}
+
+// case: bad scalar_write_while_borrowed
+// Not a memory error (the int stays alive), but Rust rejects it: `let r = &x; x = 5; r`.
+void bad_scalar_write_while_borrowed() {
+  int x = 1;
+  const int &r = x;
+  x = 5; // expect: reloco-borrow
+  sink(r);
+}
+
+// case: good range_for_element_writes run
+namespace b1 {
+struct table {
+  toy::vec<int> data = numbers(4);
+  void fill(int seed) {
+    for (int &x : data)
+      x = seed++; // the loop's begin and end iterators are one borrow, as Rust's iter_mut
+  }
+};
+} // namespace b1
+void good_range_for_element_writes() {
+  b1::table t;
+  t.fill(3);
+  sink(t.data[0]);
+}
+
+// case: bad separate_end_iterator_while_writing
+// Two separate borrows of `data`, one written through while the other is alive: Rust has no way to write it.
+// A range-for, or recomputing `end()`, expresses the same loop with one borrow.
+namespace b1 {
+struct explicit_table {
+  toy::vec<int> data = numbers(4);
+  void fill(int seed) {
+    int *end = data.end();
+    for (int *it = data.begin(); it != end; ++it)
+      *it = seed++; // expect: reloco-borrow
+  }
+};
+} // namespace b1
+void bad_separate_end_iterator_while_writing() {
+  b1::explicit_table t;
+  t.fill(3);
+  sink(t.data[0]);
+}
+
+// case: bad owner_write_through_element_reference run
+void bad_owner_write_through_element_reference() {
+  toy::vec<toy::box<int>> v;
+  v.push(toy::box<int>::make(7));
+  toy::box<int> &e = v[0];
+  const int *c = e.get();
+  e = toy::box<int>::make(8); // expect: reloco-borrow
+  sink(*c); // the int `c` points to was freed with the old box
+}
+
+// case: bad ref_then_push_released_through_interface run
+void bad_ref_then_push_released_through_interface() {
+  toy::new_pool heap;
+  toy::pooled_vec<int> v(heap);
+  v.push(1);
+  int &r = v[0];
+  for (int i = 0; i < 64; ++i)
+    v.push(i); // expect: reloco-borrow
+  sink(r);
+}
+
+namespace b1 {
+// A handle to a vector, built from a non-const reference it only keeps.
+struct handle {
+  toy::vec<int> *to;
+  explicit handle(toy::vec<int> &v) : to(&v) {}
+};
+struct holder {
+  toy::vec<int> items = numbers(2);
+  handle get() { return handle(items); } // passes a member by non-const reference, writes nothing
+};
+} // namespace b1
+
+// case: good accessor_passing_member_by_reference_is_not_a_write run
+void good_accessor_passing_member_by_reference_is_not_a_write() {
+  b1::holder h;
+  int &first = h.items[0];
+  const b1::handle k = h.get();
+  sink(first + static_cast<long>(k.to->size()));
+}
+
+// case: bad write_while_whole_object_borrowed
+// Rust: `let m = &v; v.push(1); m.len()` is rejected. The object itself survives the write, so this is not a
+// memory error here, but the rules follow Rust: a type that wants writes while borrowed provides them through
+// interior mutability (const member functions changing `mutable` or atomic state), as Rust's `&self` methods do.
+void bad_write_while_whole_object_borrowed() {
+  toy::vec<int> v = b1::numbers(1);
+  const toy::vec<int> &m = v;
+  v.push(2); // expect: reloco-borrow
+  sink(static_cast<long>(m.size()));
 }

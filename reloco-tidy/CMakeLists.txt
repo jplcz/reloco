@@ -69,7 +69,9 @@ add_library(reloco-tidy MODULE
     src/Module.cpp
     src/Facts.cpp
     src/Mir.cpp
-    src/BorrowCheck.cpp)
+    src/BorrowCheck.cpp
+    src/Unsafe.cpp
+    src/UnsafeCheck.cpp)
 set_target_properties(reloco-tidy PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON

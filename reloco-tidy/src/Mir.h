@@ -9,6 +9,7 @@
 #include "Facts.h"
 
 #include "clang/AST/ASTContext.h"
+#include "clang/AST/Type.h"
 #include "clang/Basic/SourceLocation.h"
 
 #include "llvm/ADT/SmallVector.h"
@@ -48,7 +49,9 @@ struct Loan {
 
 // Where a value's loans come from: a new loan, or every loan some local holds.
 struct Source {
-  enum Kind { loan, copy, copyStrong } kind;
+  // loan: a new loan; copy: every loan the local holds; copyStrong: the same, a closure's weak loans made strong;
+  // deref: what the local's referents carry (a copy made through a reference).
+  enum Kind { loan, copy, copyStrong, deref } kind;
   unsigned id;
 };
 using Sources = llvm::SmallVector<Source, 2>;
@@ -63,6 +66,7 @@ struct Op {
     write,         // the place is written, moved from or destroyed; a deref place is written through its local:
                    // what that local borrows is written
     storageDead,   // the local is destroyed
+    dropUse,       // the local's destructor runs: a use of what it carries (Rust's drop check)
   } kind;
   LocalId local = 0;
   Place place;
@@ -82,6 +86,8 @@ struct Body {
   std::vector<Loan> loans;
   std::vector<Block> blocks;
   unsigned entry = 0;
+  // Each range-for's hidden begin and end iterators: one borrow, as Rust's iter_mut.
+  std::vector<std::pair<LocalId, LocalId>> rangeFor;
 };
 
 // Prints the body to stderr (debugging: RELOCO_TIDY_DUMP_MIR=1).

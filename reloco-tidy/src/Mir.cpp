@@ -5,6 +5,8 @@
 #include "Mir.h"
 
 #include "clang/AST/ParentMap.h"
+#include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/StmtCXX.h"
 #include "clang/Analysis/CFG.h"
 #include "clang/Basic/SourceManager.h"
 
@@ -60,6 +62,20 @@ public:
     thisLocal_ = addLocal(Local{nullptr, nullptr, true});
     for (const ParmVarDecl *p : fn_->parameters())
       varLocal_[p] = addLocal(Local{p, nullptr, false});
+    struct RangeFors : RecursiveASTVisitor<RangeFors> {
+      Lowerer *l;
+      bool VisitCXXForRangeStmt(CXXForRangeStmt *f) {
+        const auto *b = f->getBeginStmt() ? llvm::dyn_cast<VarDecl>(f->getBeginStmt()->getSingleDecl()) : nullptr;
+        const auto *e = f->getEndStmt() ? llvm::dyn_cast<VarDecl>(f->getEndStmt()->getSingleDecl()) : nullptr;
+        auto bl = b ? l->varLocal(b) : std::nullopt;
+        auto el = e ? l->varLocal(e) : std::nullopt;
+        if (bl && el)
+          l->body_.rangeFor.push_back({*bl, *el});
+        return true;
+      }
+    } rf;
+    rf.l = this;
+    rf.TraverseStmt(fn_->getBody());
     for (const CFGBlock *b : *cfg_) {
       Block &blk = body_.blocks[b->getBlockID()];
       for (const CFGBlock::AdjacentBlock &s : b->succs())
@@ -343,8 +359,13 @@ private:
         copyOf(c->getArg(0), out);
         return;
       }
-      if (const FunctionDecl *fd = c->getDirectCallee(); fd && facts_.carrier(c->getType()))
+      // The declared return type: a call's expression type drops the reference.
+      if (const FunctionDecl *fd = c->getDirectCallee(); fd && facts_.carrier(fd->getReturnType()))
         args(fd, c->arguments(), 0, out);
+      return;
+    }
+    if (const auto *ne = llvm::dyn_cast<CXXNewExpr>(e)) {
+      value(ne->getInitializer(), out); // what the new object carries
       return;
     }
   }
@@ -352,13 +373,39 @@ private:
   // The loans of the value an expression designates when it is copied or moved: a local's loans, or a temporary's.
   void copyOf(const Expr *e, Sources &out) {
     if (auto p = placeOf(e)) {
-      if (body_.locals[p->root].temp && p->path.empty() && !p->deref)
+      if (p->deref)
+        out.push_back({Source::deref, p->root}); // a copy of what a reference refers to
+      else if (body_.locals[p->root].temp && p->path.empty())
         value(e, out); // a temporary carries what the expression that built it borrows
       else
         out.push_back({Source::copy, p->root});
-    } else {
-      value(e, out);
+      return;
     }
+    if (e->isGLValue()) {
+      // A copy of what a call's reference result refers to: what the referenced objects carry.
+      Sources refs;
+      value(e, refs);
+      for (const Source &s : refs) {
+        if (s.kind == Source::loan)
+          out.push_back({Source::copy, body_.loans[s.id].place.root});
+        else
+          out.push_back({Source::deref, s.id});
+      }
+      return;
+    }
+    value(e, out);
+  }
+
+  // The loans an argument passes on: for an lvalue reference parameter, a borrow of the argument when the callee
+  // keeps the argument itself, and what the argument carries when it keeps only that; by value, what it carries.
+  void argument(QualType param, const Expr *a, bool itself, Sources &out) {
+    if (param->isLValueReferenceType()) {
+      if (itself)
+        bind(a, out);
+      copyOf(a, out);
+      return;
+    }
+    value(a, out);
   }
 
   template <typename R> void args(const FunctionDecl *fd, R range, unsigned skip, Sources &out) {
@@ -370,11 +417,7 @@ private:
       const unsigned p = idx - skip;
       if (p >= fd->getNumParams() || !facts_.paramFlows(fd, p))
         continue;
-      if (fd->getParamDecl(p)->getType()->isReferenceType() &&
-          !fd->getParamDecl(p)->getType()->isRValueReferenceType())
-        bind(a, out);
-      else
-        value(a, out);
+      argument(fd->getParamDecl(p)->getType(), a, facts_.paramFlows(fd, p, true), out);
     }
   }
 
@@ -389,16 +432,11 @@ private:
         out.push_back({Source::copyStrong, p->root});
       return;
     }
-    switch (facts_.memberResult(md)) {
-    case Facts::ResultFrom::nothing:
-      break;
-    case Facts::ResultFrom::object:
+    const auto from = static_cast<int>(facts_.memberResult(md));
+    if (from & static_cast<int>(Facts::ResultFrom::object))
       bind(obj, out);
-      break;
-    case Facts::ResultFrom::objectsBorrows:
+    if (from & static_cast<int>(Facts::ResultFrom::objectsBorrows))
       copyOf(obj, out);
-      break;
-    }
     args(md, range, skip, out);
   }
 
@@ -559,8 +597,16 @@ private:
     if (auto le = el.getAs<CFGLifetimeEnds>()) {
       const VarDecl *vd = le->getVarDecl();
       const SourceLocation at = le->getTriggerStmt()->getEndLoc();
-      if (auto it = varLocal_.find(vd); it != varLocal_.end())
+      if (auto it = varLocal_.find(vd); it != varLocal_.end()) {
+        const CXXRecordDecl *rd = vd->getType()->getAsCXXRecordDecl();
+        if (rd && rd->hasDefinition() && !rd->hasTrivialDestructor() && facts_.carrier(vd->getType())) {
+          Op use{Op::dropUse};
+          use.local = it->second;
+          use.loc = at;
+          emit(use);
+        }
         end(it->second, at);
+      }
       if (auto it = extended_.find(vd); it != extended_.end())
         for (LocalId t : it->second)
           end(t, at);
@@ -581,6 +627,24 @@ private:
   }
 
   void statement(const Stmt *s) {
+    if (llvm::isa<MaterializeTemporaryExpr>(s) || llvm::isa<CXXBindTemporaryExpr>(s)) {
+      // A temporary is created: it carries what the expression that built it borrows.
+      const auto *e = llvm::cast<Expr>(s);
+      auto id = tempLocal(e);
+      if (!id || !facts_.carrier(e->getType()) || !builtTemps_.insert(*id).second)
+        return;
+      Sources src;
+      if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+        value(mt->getSubExpr(), src);
+      else
+        value(llvm::cast<CXXBindTemporaryExpr>(e)->getSubExpr(), src);
+      Op op{Op::assign};
+      op.local = *id;
+      op.sources = std::move(src);
+      op.loc = e->getBeginLoc();
+      emit(std::move(op));
+      return;
+    }
     if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(s)) {
       if (auto id = varLocal(dre->getDecl()); id && !assignedWhole(dre)) {
         Op op{Op::use};
@@ -638,6 +702,7 @@ private:
           assignTo(oc->getArg(0), oc->getArg(1), false, at);
           return;
         }
+        stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
         return;
       }
@@ -652,6 +717,7 @@ private:
         closureCall(mc->getImplicitObjectArgument(), at);
         return;
       }
+      stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()});
       const bool writes = md && facts_.writesObject(md);
       call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
            llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write);
@@ -665,6 +731,26 @@ private:
       call(ce->getConstructor(), ce->arguments(), 0, ce->getExprLoc());
       return;
     }
+  }
+
+  // A member function that stores an argument's borrow into its object (rule A2): the object now holds it too.
+  void stores(const CXXMethodDecl *md, const Expr *obj, llvm::ArrayRef<const Expr *> args) {
+    if (!md || !obj)
+      return;
+    auto p = placeOf(obj);
+    if (!p || p->deref)
+      return;
+    Sources src;
+    for (unsigned i = 0; i < args.size() && i < md->getNumParams(); ++i)
+      if (facts_.storesParam(md, i))
+        argument(md->getParamDecl(i)->getType(), args[i], facts_.storesParam(md, i, true), src);
+    if (src.empty())
+      return;
+    Op op{Op::assignPartial};
+    op.local = p->root;
+    op.sources = std::move(src);
+    op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
+    emit(std::move(op));
   }
 
   // Calling a closure does to its by-reference captures what its body does.
@@ -705,6 +791,7 @@ private:
   llvm::DenseMap<const Stmt *, llvm::SmallVector<LocalId, 2>> fullExprEnd_;
   llvm::DenseMap<const ValueDecl *, llvm::SmallVector<LocalId, 2>> extended_;
   llvm::DenseSet<const CXXBindTemporaryExpr *> withDtor_;
+  llvm::DenseSet<LocalId> builtTemps_;
 };
 
 } // namespace
@@ -722,7 +809,7 @@ void dump(const Body &body, const SourceManager &sm) {
     place(body.loans[i].place);
     os << " @" << line(body.loans[i].origin) << "\n";
   }
-  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead"};
+  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead", "dropUse"};
   static const char *const access[] = {"write", "move", "drop"};
   for (size_t b = 0; b < body.blocks.size(); ++b) {
     os << "  bb" << b << " ->";
@@ -737,8 +824,9 @@ void dump(const Body &body, const SourceManager &sm) {
       } else {
         os << body.locals[op.local].name();
       }
+      static const char *const sources[] = {" loan", " copy", " copyStrong", " deref"};
       for (const Source &s : op.sources)
-        os << (s.kind == Source::loan ? " loan" : s.kind == Source::copy ? " copy" : " copyStrong") << ":"
+        os << sources[s.kind] << ":"
            << (s.kind == Source::loan ? std::to_string(s.id) : body.locals[s.id].name());
       os << " @" << line(op.loc) << "\n";
     }

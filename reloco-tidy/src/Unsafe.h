@@ -1,0 +1,49 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Unsafe code: where a person, not the analyzer, vouches for soundness (Rust's `unsafe`).
+//
+//  * a region between `#pragma region reloco_unsafe_begin` and `#pragma endregion reloco_unsafe_end` (however the
+//    pragma is spelled: directly, through _Pragma, or through a macro);
+//  * the unsafe tier: a declaration named `unsafe_*`, inside a namespace `unsafe`, or marked
+//    [[clang::unsafe_buffer_usage]], and everything nested in one.
+//
+// The markers are recognised by their spelling, so no header has to be read to know them.
+#pragma once
+
+#include "clang/AST/Decl.h"
+#include "clang/Basic/SourceManager.h"
+#include "clang/Lex/PPCallbacks.h"
+
+#include "llvm/ADT/DenseMap.h"
+
+#include <memory>
+#include <vector>
+
+namespace reloco::tidy {
+
+class UnsafeRegions {
+public:
+  // Called by the preprocessor callbacks: a region opens or closes at `loc`.
+  void mark(const clang::SourceManager &sm, clang::SourceLocation loc, bool open);
+
+  // `loc` (its expansion) lies in an unsafe region.
+  bool contains(const clang::SourceManager &sm, clang::SourceLocation loc) const;
+
+  // Records region markers on `pp`'s pragmas into `regions`.
+  static std::unique_ptr<clang::PPCallbacks> callbacks(const clang::SourceManager &sm,
+                                                       std::shared_ptr<UnsafeRegions> regions);
+
+private:
+  struct Mark {
+    unsigned offset;
+    bool open;
+  };
+  llvm::DenseMap<clang::FileID, std::vector<Mark>> marks_;
+};
+
+// The declaration or one that encloses it is in the unsafe tier.
+bool inUnsafeTier(const clang::Decl *d);
+
+} // namespace reloco::tidy

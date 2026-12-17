@@ -67,7 +67,19 @@ const Expr *strip(const Expr *e) {
 
 bool rootedAtThis(const Expr *e) {
   e = strip(e);
-  while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+  for (;;) {
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+      // An element of a member array is part of the object; through a pointer it is not.
+      const Expr *base = as->getBase()->IgnoreParens();
+      const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(base);
+      if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay)
+        return false;
+      e = strip(decay->getSubExpr());
+      continue;
+    }
+    const auto *me = llvm::dyn_cast<MemberExpr>(e);
+    if (!me)
+      return false;
     const Expr *base = strip(me->getBase());
     if (llvm::isa<CXXThisExpr>(base))
       return true;
@@ -75,7 +87,6 @@ bool rootedAtThis(const Expr *e) {
       return false;
     e = base;
   }
-  return false;
 }
 
 bool Facts::carrier(QualType t) {
@@ -93,12 +104,12 @@ bool Facts::carrier(QualType t) {
     return false;
   if (auto it = carrier_.find(t.getTypePtr()); it != carrier_.end())
     return it->second;
-  carrier_[t.getTypePtr()] = false; // a recursive type holds what its other fields hold
+  carrier_[t.getTypePtr()] = false; // a recursive type holds what its other members hold
   const CXXRecordDecl *def = rd->getDefinition();
   bool result = !def; // an incomplete type may hold anything
   if (def) {
     for (const FieldDecl *f : def->fields())
-      if (carrier(f->getType())) {
+      if (ownedField(f) ? ownedCarrier(f->getType()) : carrier(f->getType())) {
         result = true;
         break;
       }
@@ -113,35 +124,192 @@ bool Facts::carrier(QualType t) {
   return result;
 }
 
-bool Facts::ownedField(const FieldDecl *fd) {
-  if (auto it = owned_.find(fd); it != owned_.end())
-    return it->second;
-  bool owned = false;
+bool Facts::mayOwnField(const FieldDecl *fd) {
+  if (ownedField(fd))
+    return true;
   const auto *rd = llvm::dyn_cast<CXXRecordDecl>(fd->getParent());
-  struct V : RecursiveASTVisitor<V> {
-    const FieldDecl *fd;
-    bool found = false;
-    bool VisitCXXDeleteExpr(CXXDeleteExpr *d) {
-      if (const auto *me = llvm::dyn_cast<MemberExpr>(strip(d->getArgument())))
-        found |= me->getMemberDecl() == fd && rootedAtThis(me);
-      return !found;
+  return maybeReleased_.lookup(fd) || (rd && opaque_.lookup(rd->getDefinition()));
+}
+
+// What an owned member carries: what its targets carry (a box of a view borrows what the view borrows).
+bool Facts::ownedCarrier(QualType t) {
+  t = t.getCanonicalType();
+  if (t->isPointerType()) {
+    const QualType target = t->getPointeeType();
+    if (const CXXRecordDecl *rd = target->getAsCXXRecordDecl(); rd && rd->hasDefinition() && rd->isPolymorphic())
+      return true; // the dynamic type is unknown: it may carry anything (Box<dyn Fn() + 'a>)
+    return !target->isVoidType() && carrier(target);
+  }
+  if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
+    return ownedCarrier(at->getElementType());
+  if (const CXXRecordDecl *rd = t->getAsCXXRecordDecl()) {
+    const CXXRecordDecl *def = rd->getDefinition();
+    if (!def)
+      return true;
+    for (const FieldDecl *f : def->fields())
+      if (ownedCarrier(f->getType()))
+        return true;
+    return false;
+  }
+  return carrier(t);
+}
+
+bool Facts::ownedField(const FieldDecl *fd) {
+  const auto *rd = llvm::dyn_cast<CXXRecordDecl>(fd->getParent());
+  if (!rd || rd->isLambda())
+    return false;
+  ownedFields(rd);
+  auto it = owned_.find(fd);
+  return it != owned_.end() && it->second;
+}
+
+// Finds, once per class, the members its member functions release.
+void Facts::ownedFields(const CXXRecordDecl *rd) {
+  rd = rd->getDefinition();
+  if (!rd || !ownedScanned_.try_emplace(rd, true).second)
+    return;
+  for (const FieldDecl *f : rd->fields())
+    owned_[f] = false; // while scanning: a member is not owned until a release is found
+  llvm::SmallVector<const FieldDecl *, 8> candidates;
+  for (const FieldDecl *f : rd->fields()) {
+    const QualType t = f->getType().getCanonicalType();
+    if (t->isPointerType() || t->isRecordType() || t->isArrayType())
+      candidates.push_back(f);
+  }
+  // Code the analyzer cannot see: no body, or a virtual call that may reach any override.
+  auto opaque = [](const FunctionDecl *fd, const Expr *call) {
+    if (!fd || !definitionOf(fd))
+      return true;
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+    if (!md || !md->isVirtual() || md->hasAttr<FinalAttr>() || md->getParent()->hasAttr<FinalAttr>())
+      return false;
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call))
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens()))
+        return !me->hasQualifier(); // `Base::f()` is not dispatched
+    return true;
+  };
+  struct Opaque : RecursiveASTVisitor<Opaque> {
+    Facts *facts;
+    decltype(opaque) *isOpaque;
+    llvm::ArrayRef<const FieldDecl *> candidates;
+    llvm::DenseMap<const FieldDecl *, bool> *released;
+    bool onThis = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (!(*isOpaque)(fd, c))
+        return true;
+      llvm::ArrayRef<const Expr *> args(c->getArgs(), c->getNumArgs());
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c)) {
+        const Expr *obj = strip(mc->getImplicitObjectArgument());
+        if (obj && (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj)) && fd && !llvm::cast<CXXMethodDecl>(fd)->isConst())
+          onThis = true;
+      } else if (llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(fd)) {
+        args = args.drop_front();
+      }
+      for (const Expr *a : args)
+        for (const FieldDecl *f : candidates) {
+          Origin o;
+          o.field = f;
+          if (!(*released)[f] && facts->flowsFrom(a, o))
+            (*released)[f] = true;
+        }
+      return true;
     }
   };
-  if (rd && rd->getDefinition())
-    for (const CXXMethodDecl *m : rd->getDefinition()->methods()) {
-      const Stmt *body = bodyOf(m);
-      if (!body)
-        continue;
-      V v;
-      v.fd = fd;
-      v.TraverseStmt(const_cast<Stmt *>(body));
-      if (v.found) {
-        owned = true;
-        break;
+  if (const CXXDestructorDecl *dtor = rd->getDestructor(); dtor && dtor->isUserProvided() && !definitionOf(dtor))
+    opaque_[rd] = true;
+  if (candidates.empty())
+    return;
+  for (const Decl *d : rd->decls()) {
+    const auto *m = llvm::dyn_cast<CXXMethodDecl>(d);
+    if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(d))
+      m = llvm::dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl());
+    const Stmt *body = m ? bodyOf(m) : nullptr;
+    if (!body)
+      continue;
+    Opaque v;
+    v.facts = this;
+    v.isOpaque = &opaque;
+    v.candidates = candidates;
+    v.released = &maybeReleased_;
+    v.TraverseStmt(const_cast<Stmt *>(body));
+    if (v.onThis)
+      opaque_[rd] = true;
+    for (const FieldDecl *f : candidates)
+      if (!owned_[f]) {
+        Origin o;
+        o.field = f;
+        if (releases(body, o))
+          owned_[f] = true;
       }
+  }
+}
+
+namespace {
+bool isDeallocation(const FunctionDecl *fd) {
+  const OverloadedOperatorKind op = fd->getOverloadedOperator();
+  if (op == OO_Delete || op == OO_Array_Delete)
+    return true;
+  // The C library's release (the language has no other primitive below `operator delete`).
+  return fd->getIdentifier() && fd->getName() == "free" && fd->isExternC();
+}
+} // namespace
+
+// Whether `body` releases a value that flows from `o`.
+bool Facts::releases(const Stmt *body, const Origin &o) {
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    const Origin *o;
+    bool found = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitCXXDeleteExpr(CXXDeleteExpr *d) {
+      found |= facts->flowsFrom(d->getArgument(), *o);
+      return !found;
     }
-  owned_[fd] = owned;
-  return owned;
+    void call(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+      if (!fd)
+        return;
+      for (unsigned i = 0; i < args.size() && !found; ++i)
+        if (facts->releasesParam(fd, i) && facts->flowsFrom(args[i], *o))
+          found = true;
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      llvm::ArrayRef<const Expr *> args(c->getArgs(), c->getNumArgs());
+      if (llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(c->getDirectCallee()))
+        args = args.drop_front();
+      call(c->getDirectCallee(), args);
+      return !found;
+    }
+  } v;
+  v.facts = this;
+  v.o = &o;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  return v.found;
+}
+
+bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
+  if (!fd || i >= fd->getNumParams())
+    return false;
+  const QualType pt = fd->getParamDecl(i)->getType().getNonReferenceType().getCanonicalType();
+  if (!pt->isPointerType() && !pt->isRecordType())
+    return false;
+  if (isDeallocation(fd))
+    return i == 0;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def || depth_ > maxDepth)
+    return false; // nothing shows it frees
+  const auto key = std::make_pair(def, i);
+  if (auto it = releases_.find(key); it != releases_.end())
+    return it->second;
+  releases_[key] = false;
+  ++depth_;
+  Origin o;
+  o.param = def->getParamDecl(i);
+  const bool result = releases(def->getBody(), o);
+  --depth_;
+  releases_[key] = result;
+  return result;
 }
 
 bool Facts::writesObject(const CXXMethodDecl *md) {
@@ -216,7 +384,7 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
         const unsigned p = i++;
         if (!fd || p >= fd->getNumParams())
           continue;
-        if (nonConstLvalueRef(fd->getParamDecl(p)->getType()) && rootedAtThis(a))
+        if (nonConstLvalueRef(fd->getParamDecl(p)->getType()) && rootedAtThis(a) && facts->writesParam(fd, p))
           found = true;
       }
       return !found;
@@ -298,10 +466,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
     Facts *facts;
     bool reference;
     ResultFrom result = ResultFrom::nothing;
-    void raise(ResultFrom r) {
-      if (r == ResultFrom::object || (r == ResultFrom::objectsBorrows && result == ResultFrom::nothing))
-        result = r;
-    }
+    void raise(ResultFrom r) { result = static_cast<ResultFrom>(static_cast<int>(result) | static_cast<int>(r)); }
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
     void classify(const Expr *e) {
       e = strip(e);
@@ -322,7 +487,9 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && rootedAtThis(me)) {
         const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
         if (fd && fd->getType()->isPointerType())
-          raise(facts->ownedField(fd) ? ResultFrom::object : ResultFrom::objectsBorrows);
+          raise(facts->ownedField(fd)    ? ResultFrom::object
+                : facts->mayOwnField(fd) ? ResultFrom::both
+                                         : ResultFrom::objectsBorrows);
         else if (reference || (fd && !facts->carrier(fd->getType())))
           raise(ResultFrom::object);
         else
@@ -356,7 +523,20 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           const Expr *obj = strip(oc->getArg(0));
           if (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj))
             raise(facts->memberResult(om));
+          return;
         }
+      // Anything else (free functions, locals, adaptors): a reference into the object, or a copy of it that
+      // carries what it borrows.
+      Origin any;
+      any.anyThis = true;
+      any.throughCopies = false;
+      if (facts->flowsFrom(e, any)) {
+        raise(ResultFrom::object);
+        return;
+      }
+      any.throughCopies = true;
+      if (facts->flowsFrom(e, any))
+        raise(ResultFrom::objectsBorrows);
     }
     bool VisitReturnStmt(ReturnStmt *r) {
       classify(r->getRetValue());
@@ -371,48 +551,305 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   return v.result;
 }
 
-bool Facts::mentionsParam(const Stmt *s, const ParmVarDecl *p) {
+bool Facts::flowsFrom(const Expr *e, const Origin &o) { return flows(e, o, 0); }
+
+// The local variable's value: its initialiser and every assignment to it in its function.
+static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
+  if (const Expr *init = vd->getInit())
+    out.push_back(init);
+  const auto *fn = llvm::dyn_cast<FunctionDecl>(vd->getDeclContext());
+  if (!fn || !fn->getBody())
+    return;
   struct V : RecursiveASTVisitor<V> {
-    const ParmVarDecl *p;
-    bool found = false;
-    bool VisitDeclRefExpr(DeclRefExpr *e) {
-      found |= e->getDecl() == p;
-      return !found;
+    const VarDecl *vd;
+    llvm::SmallVectorImpl<const Expr *> *out;
+    bool target(const Expr *lhs) const {
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(lhs->IgnoreParenImpCasts());
+      return dre && dre->getDecl() == vd;
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->isAssignmentOp() && target(b->getLHS()))
+        out->push_back(b->getRHS());
+      return true;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      if (c->getOperator() == OO_Equal && c->getNumArgs() == 2 && target(c->getArg(0)))
+        out->push_back(c->getArg(1));
+      return true;
     }
   } v;
-  v.p = p;
-  v.TraverseStmt(const_cast<Stmt *>(s));
-  return v.found;
+  v.vd = vd;
+  v.out = &out;
+  v.TraverseStmt(fn->getBody());
 }
 
-bool Facts::paramFlows(const FunctionDecl *fd, unsigned i) {
-  if (!fd || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+// Parameter `i` takes a class by value: the callee gets a copy.
+static bool byValueClass(const FunctionDecl *fd, unsigned i) {
+  if (i >= fd->getNumParams())
     return false;
-  const FunctionDecl *def = definitionOf(fd);
-  if (!def)
-    return true; // nothing says otherwise
-  const ParmVarDecl *p = def->getParamDecl(i);
-  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def)) {
-    for (const CXXCtorInitializer *init : ctor->inits())
-      if (init->isWritten() && mentionsParam(init->getInit(), p))
+  const QualType t = fd->getParamDecl(i)->getType();
+  return !t->isReferenceType() && t->isRecordType();
+}
+
+bool Facts::flows(const Expr *e, const Origin &o, int depth) {
+  if (!e || depth > 16)
+    return false;
+  if (!o.throughCopies)
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e->IgnoreParens());
+        ic && ic->getCastKind() == CK_LValueToRValue) {
+      // Reading a value stored in the origin (a member, an element) copies what the origin carries; only an
+      // owned pointer read this way still points into the origin itself.
+      const Expr *read = strip(ic->getSubExpr());
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(read)) {
+        const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+        if (!fd || !fd->getType()->isPointerType() || !mayOwnField(fd))
+          return false;
+      } else if (llvm::isa<ArraySubscriptExpr>(read) ||
+                 (llvm::isa<UnaryOperator>(read) && llvm::cast<UnaryOperator>(read)->getOpcode() == UO_Deref)) {
+        return false;
+      }
+    }
+  e = strip(e);
+  if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
+    return flows(ce->getSubExpr(), o, depth + 1);
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+    if (o.param && dre->getDecl() == o.param)
+      return true;
+    const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+    if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
+      return false;
+    llvm::SmallVector<const Expr *, 4> values;
+    localValues(vd, values);
+    for (const Expr *v : values)
+      if (flows(v, o, depth + 1))
         return true;
-    return mentionsParam(def->getBody(), p);
-  }
-  if (!carrier(def->getReturnType()))
     return false;
+  }
+  if (llvm::isa<CXXThisExpr>(e))
+    return o.anyThis || o.field;
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+    const Expr *base = strip(me->getBase());
+    if (llvm::isa<CXXThisExpr>(base))
+      return o.anyThis || (o.field && me->getMemberDecl() == o.field);
+    return flows(base, o, depth + 1);
+  }
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e))
+    return flows(u->getSubExpr(), o, depth + 1);
+  if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e))
+    return flows(as->getBase(), o, depth + 1);
+  if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e)) {
+    if (bo->getOpcode() == BO_Comma || bo->isAssignmentOp())
+      return flows(bo->getRHS(), o, depth + 1);
+    if (bo->isAdditiveOp())
+      return flows(bo->getLHS(), o, depth + 1) || flows(bo->getRHS(), o, depth + 1);
+    return false;
+  }
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e))
+    return flows(co->getTrueExpr(), o, depth + 1) || flows(co->getFalseExpr(), o, depth + 1);
+  if (const auto *da = llvm::dyn_cast<CXXDefaultArgExpr>(e))
+    return flows(da->getExpr(), o, depth + 1);
+  if (const auto *il = llvm::dyn_cast<InitListExpr>(e)) {
+    for (const Expr *i : il->inits())
+      if (flows(i, o, depth + 1))
+        return true;
+    return false;
+  }
+  if (const auto *ne = llvm::dyn_cast<CXXNewExpr>(e))
+    return ne->getInitializer() && flows(ne->getInitializer(), o, depth + 1);
+  if (const auto *le = llvm::dyn_cast<LambdaExpr>(e)) {
+    auto init = le->capture_init_begin();
+    for (const LambdaCapture &c : le->captures()) {
+      const Expr *ie = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      if (c.capturesThis() && (o.anyThis || o.field))
+        return true;
+      if (ie && flows(ie, o, depth + 1))
+        return true;
+    }
+    return false;
+  }
+  if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    const CXXConstructorDecl *ctor = ce->getConstructor();
+    if (!carrier(ce->getType()))
+      return false;
+    for (unsigned i = 0; i < ce->getNumArgs(); ++i) {
+      if (!o.throughCopies && (ctor->isCopyOrMoveConstructor() || byValueClass(ctor, i)))
+        continue;
+      if ((ctor->isCopyOrMoveConstructor() || paramFlows(ctor, i, !o.throughCopies)) &&
+          flows(ce->getArg(i), o, depth + 1))
+        return true;
+    }
+    return false;
+  }
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
+    const CXXMethodDecl *md = mc->getMethodDecl();
+    if (!md)
+      return false;
+    const Expr *obj = mc->getImplicitObjectArgument();
+    if (obj && llvm::isa<CXXThisExpr>(strip(obj)) && o.field && !o.anyThis) {
+      // A member function of the same object: what it returns from that member.
+      const auto key = std::make_pair(static_cast<const FunctionDecl *>(md), o.field);
+      auto it = memberFlows_.find(key);
+      bool r = false;
+      if (it != memberFlows_.end()) {
+        r = it->second;
+      } else if (const FunctionDecl *def = definitionOf(md); def && carrier(md->getReturnType())) {
+        memberFlows_[key] = false;
+        struct V : RecursiveASTVisitor<V> {
+          Facts *facts;
+          const Origin *o;
+          bool found = false;
+          bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+          bool VisitReturnStmt(ReturnStmt *r) {
+            found |= facts->flowsFrom(r->getRetValue(), *o);
+            return !found;
+          }
+        } v;
+        v.facts = this;
+        v.o = &o;
+        v.TraverseStmt(def->getBody());
+        r = v.found;
+        memberFlows_[key] = r;
+      }
+      if (r)
+        return true;
+    } else if (obj && flows(obj, o, depth + 1)) {
+      // Not through copies: only a result that borrows the object itself refers to the origin.
+      const auto from = static_cast<int>(memberResult(md));
+      if (o.throughCopies ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
+        return true;
+    }
+    for (unsigned i = 0; i < mc->getNumArgs(); ++i)
+      if ((o.throughCopies || !byValueClass(md, i)) && paramFlows(md, i, !o.throughCopies) &&
+          flows(mc->getArg(i), o, depth + 1))
+        return true;
+    return false;
+  }
+  if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
+    const FunctionDecl *fd = c->getDirectCallee();
+    llvm::ArrayRef<const Expr *> args(c->getArgs(), c->getNumArgs());
+    if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd); md && llvm::isa<CXXOperatorCallExpr>(c)) {
+      if (!args.empty() && memberResult(md) != ResultFrom::nothing && flows(args[0], o, depth + 1))
+        return true;
+      args = args.drop_front();
+    }
+    if (fd && fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward"))
+      return !args.empty() && flows(args[0], o, depth + 1);
+    for (unsigned i = 0; i < args.size(); ++i)
+      if ((o.throughCopies || !fd || !byValueClass(fd, i)) && (!fd || paramFlows(fd, i, !o.throughCopies)) &&
+          flows(args[i], o, depth + 1))
+        return true;
+    return false;
+  }
+  return false;
+}
+
+// Whether `body` stores a borrow flowing from `o` into its object: assigns it to a member, or passes it to a
+// member's function that stores it.
+bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
-    const ParmVarDecl *p;
+    const Origin *o;
     bool found = false;
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
-    bool VisitReturnStmt(ReturnStmt *r) {
-      found |= r->getRetValue() && facts->mentionsParam(r->getRetValue(), p);
+    static bool atThis(const Expr *e) {
+      e = strip(e);
+      return llvm::isa<CXXThisExpr>(e) || rootedAtThis(e);
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      found |= b->getOpcode() == BO_Assign && rootedAtThis(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
+               facts->flowsFrom(b->getRHS(), *o);
+      return !found;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      if (c->getOperator() == OO_Equal && c->getNumArgs() == 2 && rootedAtThis(c->getArg(0)))
+        found |= facts->carrier(c->getArg(0)->getType()) && facts->flowsFrom(c->getArg(1), *o);
+      return !found;
+    }
+    bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
+      const Expr *obj = c->getImplicitObjectArgument();
+      const CXXMethodDecl *md = c->getMethodDecl();
+      if (obj && md && atThis(obj))
+        for (unsigned i = 0; i < c->getNumArgs() && !found; ++i)
+          found = facts->storesParam(md, i, !o->throughCopies) && facts->flowsFrom(c->getArg(i), *o);
       return !found;
     }
   } v;
   v.facts = this;
-  v.p = p;
+  v.o = &o;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  return v.found;
+}
+
+bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
+  const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
+  if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+    return false;
+  if (md->getParent()->isLambda())
+    return false;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def)
+    return !md->isConst(); // nothing says otherwise
+  if (depth_ > maxDepth)
+    return false;
+  const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
+  if (auto it = stores_.find(key); it != stores_.end())
+    return it->second;
+  stores_[key] = false;
+  ++depth_;
+  Origin o;
+  o.param = def->getParamDecl(i);
+  o.throughCopies = !itself;
+  bool result = storesInto(def->getBody(), o, depth_);
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def))
+    for (const CXXCtorInitializer *init : ctor->inits()) {
+      if (result)
+        break;
+      if (!init->isWritten() || !init->getInit())
+        continue;
+      const FieldDecl *member = init->getMember();
+      const bool keeps = member ? (ownedField(member) ? ownedCarrier(member->getType()) : carrier(member->getType()))
+                                : init->isBaseInitializer() || init->isDelegatingInitializer();
+      result = keeps && flowsFrom(init->getInit(), o);
+    }
+  --depth_;
+  stores_[key] = result;
+  return result;
+}
+
+bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
+  if (!fd || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+    return false;
+  if (llvm::isa<CXXConstructorDecl>(fd))
+    return storesParam(fd, i, itself);
+  if (!carrier(fd->getReturnType()))
+    return false;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def)
+    return true; // nothing says otherwise
+  if (depth_ > maxDepth)
+    return true;
+  const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
+  if (auto it = flows_.find(key); it != flows_.end())
+    return it->second;
+  flows_[key] = false; // recursion through itself adds nothing
+  ++depth_;
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    Origin o;
+    bool found = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      found |= r->getRetValue() && facts->flowsFrom(r->getRetValue(), o);
+      return !found;
+    }
+  } v;
+  v.facts = this;
+  v.o.param = def->getParamDecl(i);
+  v.o.throughCopies = !itself;
   v.TraverseStmt(def->getBody());
+  --depth_;
+  flows_[key] = v.found;
   return v.found;
 }
 
