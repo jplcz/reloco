@@ -117,9 +117,9 @@ template <typename Reactor> class signal_set {
 public:
   using handler_type = typename fd_operation<Reactor, detail::sig::wait_op>::handler_type;
 
-  explicit signal_set(Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), op_(r) {}
+  explicit signal_set(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), op_(r) {}
   /** @brief Handlers run on @p s. */
-  signal_set(Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+  signal_set(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(r)), op_(r, s) {}
   signal_set(const signal_set &) = delete;
   signal_set &operator=(const signal_set &) = delete;
@@ -168,7 +168,8 @@ public:
   }
   /** @brief `async_wait` that ends with `operation_canceled` when @p cancel is emitted. */
   template <typename Handler>
-  void async_wait(Handler &&handler, typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+  void async_wait(Handler &&handler,
+                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     start(std::forward<Handler>(handler), std::addressof(cancel));
   }
 
@@ -177,14 +178,14 @@ public:
   /** @brief Whether a wait is pending. */
   [[nodiscard]] bool busy() const noexcept { return op_.busy(); }
 
-  [[nodiscard]] Reactor &reactor() const & noexcept RELOCO_LIFETIMEBOUND { return *reactor_; }
-  Reactor &reactor() const && = delete;
+  [[nodiscard]] const Reactor &reactor() const & noexcept RELOCO_LIFETIMEBOUND { return *reactor_; }
+  const Reactor &reactor() const && = delete;
 
 private:
   template <typename> friend struct detail::sig_access;
 
   template <typename Handler>
-  void start(Handler &&handler, value_ptr<typename Reactor::cancel_signal> cancel) noexcept {
+  void start(Handler &&handler, value_ptr<const typename Reactor::cancel_signal> cancel) noexcept {
     if (slot_ == detail::sig::no_slot) {
       op_.fail(std::forward<Handler>(handler), error::invalid_state); // nothing to wait for
       return;
@@ -193,7 +194,7 @@ private:
   }
 
   // wake_ outlives op_ (whose watch is on wake_'s descriptor) and the registry slot (released in ~signal_set()).
-  value_ptr<Reactor> reactor_;
+  value_ptr<const Reactor> reactor_;
   posix_wakeup wake_{};
   std::size_t slot_{detail::sig::no_slot};
   fd_operation<Reactor, detail::sig::wait_op> op_;
@@ -225,7 +226,7 @@ fd_awaiter<Reactor, detail::sig::wait_op> wait_signal(signal_set<Reactor> &set R
 template <typename Reactor>
 fd_awaiter<Reactor, detail::sig::wait_op>
 wait_signal(signal_set<Reactor> &set RELOCO_LIFETIMEBOUND,
-            typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+            const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   using access = detail::sig_access<Reactor>;
   return {set.reactor(), access::wake(set).fd(), detail::sig::wait_op(access::wake(set), access::slot(set)),
           std::addressof(cancel)};

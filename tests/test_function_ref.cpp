@@ -92,6 +92,8 @@ TEST_F(FunctionRefTest, NamedLambdasRequired) {
   EXPECT_EQ(result2, 77);
 }
 
+// Mutates the functor while a function_ref refers to it on purpose: shows it refers, not copies.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(FunctionRefTest, FunctorObjects) {
   StatefulFunctor sf{3};
   function_ref<int(int)> f_stateful = sf;
@@ -111,6 +113,7 @@ TEST_F(FunctionRefTest, FunctorObjects) {
   function_ref<int(int)> f_const_ref = cf_ref;
   EXPECT_EQ(f_const_ref(20), 21);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST_F(FunctionRefTest, Reassignment) {
   auto lambda1 = [] { return 1; };
@@ -137,6 +140,8 @@ TEST_F(FunctionRefTest, MutableLambda) {
   EXPECT_EQ(counter_lambda(), 4);
 }
 
+// Mutates the object while a function_ref is bound to it on purpose: shows it refers, not copies.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(FunctionRefTest, BoundMemberFunction) {
   Counter c;
 
@@ -154,6 +159,7 @@ TEST_F(FunctionRefTest, BoundMemberFunction) {
   function_ref<int(int)> f_const = function_ref<int(int)>(nontype<&Counter::add_const>, cc);
   EXPECT_EQ(f_const(3), 10);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST_F(FunctionRefTest, BoundFreeFunctionViaNontype) {
   // Free functions can also be bound through the same `nontype<Fn>` tag,

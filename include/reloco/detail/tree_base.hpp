@@ -167,6 +167,7 @@ RELOCO_API void bst_unlink(node_header *&root, node_header *node) noexcept;
  * compiled once for the whole program instead of once per `(T, Compare,
  * KeyOf)`.
  */
+RELOCO_FREES(3)
 RELOCO_API void bst_destroy_node(allocator_ref alloc, const type_metadata &type, const type_operations &ops,
                                  node_header *node) noexcept;
 
@@ -178,6 +179,7 @@ RELOCO_API void bst_destroy_node(allocator_ref alloc, const type_metadata &type,
  * degenerate (linked-list-shaped) tree. Declared here, defined in
  * `tree_base.ipp`.
  */
+RELOCO_FREES(0)
 RELOCO_API void bst_clear(node_header *&root, allocator_ref alloc, const type_metadata &type,
                           const type_operations &ops) noexcept;
 

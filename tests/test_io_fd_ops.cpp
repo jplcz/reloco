@@ -339,7 +339,7 @@ namespace {
 
 using mt_reactor = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
 
-void run_pool(mt_reactor &r, int threads) {
+void run_pool(const mt_reactor &r, int threads) {
   std::vector<std::thread> pool;
   for (int i = 0; i < threads; ++i) {
     pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
@@ -352,7 +352,8 @@ void run_pool(mt_reactor &r, int threads) {
 // Reads a stream to its end with one read_some_operation, restarting from each handler. After `stop` is emitted it
 // keeps reading without the signal: a cancelled read must have lost nothing.
 struct stream_reader {
-  stream_reader(mt_reactor &reactor, int descriptor, mt_reactor::cancel_signal &signal, std::size_t threshold) noexcept
+  stream_reader(const mt_reactor &reactor, int descriptor, const mt_reactor::cancel_signal &signal,
+                std::size_t threshold) noexcept
       : rd(reactor), fd(descriptor), stop(signal), emit_after(threshold) {}
   void next() noexcept {
     auto handler = [this](result<std::size_t> n) noexcept {
@@ -377,7 +378,7 @@ struct stream_reader {
   }
   io::read_some_operation<mt_reactor> rd;
   int fd;
-  mt_reactor::cancel_signal &stop;
+  const mt_reactor::cancel_signal &stop;
   std::size_t emit_after;
   std::string buf = std::string(4096, '\0');
   std::size_t total = 0;

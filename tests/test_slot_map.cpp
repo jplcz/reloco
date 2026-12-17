@@ -136,7 +136,9 @@ TEST(SlotMapTest, ManyInsertsAndRemovesAgreeWithModel) {
       const std::size_t victim = static_cast<std::size_t>(round) % live.size();
       EXPECT_TRUE(map.erase(live[victim].first));
       dead.push_back(live[victim].first);
-      live.erase(live.begin() + static_cast<std::ptrdiff_t>(victim));
+      const auto last = live.back(); // swap-remove by index (Rust: Vec::swap_remove)
+      live[victim] = last;
+      live.pop_back();
     }
   }
   EXPECT_EQ(live.size(), map.size());

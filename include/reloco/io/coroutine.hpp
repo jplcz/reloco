@@ -96,8 +96,8 @@ template <typename Reactor> class [[nodiscard]] RELOCO_POINTER ready_awaiter {
 public:
   using source_type = typename Reactor::platform_type::source_type;
 
-  ready_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, source_type source, interest what,
-                value_ptr<typename Reactor::cancel_signal> cancel) noexcept
+  ready_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, source_type source, interest what,
+                value_ptr<const typename Reactor::cancel_signal> cancel) noexcept
       : reactor_(std::addressof(r)), source_(source), what_(what), cancel_(cancel) {}
   ready_awaiter(const ready_awaiter &) = delete;
   ready_awaiter &operator=(const ready_awaiter &) = delete;
@@ -139,10 +139,10 @@ private:
     sync_.complete();
   }
 
-  value_ptr<Reactor> reactor_;
+  value_ptr<const Reactor> reactor_;
   source_type source_;
   interest what_;
-  value_ptr<typename Reactor::cancel_signal> cancel_;
+  value_ptr<const typename Reactor::cancel_signal> cancel_;
   result<io_events> outcome_{reloco::unexpected(error::invalid_state)};
   detail::wait_sync sync_{};
   typename Reactor::watch watch_{};
@@ -152,15 +152,15 @@ private:
 /** @brief `co_await`: waits until @p source has one of @p what (or `error`/`hangup`). Yields the events, or
  * `operation_canceled`, or the platform's error from arming the watch. */
 template <typename Reactor>
-ready_awaiter<Reactor> wait_ready(Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::platform_type::source_type source,
-                                  interest what) noexcept {
+ready_awaiter<Reactor> wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND,
+                                  typename Reactor::platform_type::source_type source, interest what) noexcept {
   return ready_awaiter<Reactor>(r, source, what, nullptr);
 }
 /** @brief `wait_ready` that also ends, with `operation_canceled`, when @p cancel is emitted. */
 template <typename Reactor>
-ready_awaiter<Reactor> wait_ready(Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::platform_type::source_type source,
-                                  interest what,
-                                  typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+ready_awaiter<Reactor> wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND,
+                                  typename Reactor::platform_type::source_type source, interest what,
+                                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return ready_awaiter<Reactor>(r, source, what, std::addressof(cancel));
 }
 
@@ -169,8 +169,8 @@ ready_awaiter<Reactor> wait_ready(Reactor &r RELOCO_LIFETIMEBOUND, typename Reac
 /** @brief Awaitable of `sleep_until`/`sleep_for`: one timer. */
 template <typename Reactor> class [[nodiscard]] RELOCO_POINTER sleep_awaiter {
 public:
-  sleep_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
-                value_ptr<typename Reactor::cancel_signal> cancel) noexcept
+  sleep_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
+                value_ptr<const typename Reactor::cancel_signal> cancel) noexcept
       : reactor_(std::addressof(r)), deadline_(deadline), cancel_(cancel) {}
   sleep_awaiter(const sleep_awaiter &) = delete;
   sleep_awaiter &operator=(const sleep_awaiter &) = delete;
@@ -208,9 +208,9 @@ private:
     sync_.complete();
   }
 
-  value_ptr<Reactor> reactor_;
+  value_ptr<const Reactor> reactor_;
   reloco::instant deadline_;
-  value_ptr<typename Reactor::cancel_signal> cancel_;
+  value_ptr<const typename Reactor::cancel_signal> cancel_;
   result<void> outcome_{reloco::unexpected(error::invalid_state)};
   detail::wait_sync sync_{};
   typename Reactor::timer timer_{};
@@ -219,21 +219,22 @@ private:
 
 /** @brief `co_await`: resumes at @p deadline on the reactor's clock. Yields success or `operation_canceled`. */
 template <typename Reactor>
-sleep_awaiter<Reactor> sleep_until(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline) noexcept {
+sleep_awaiter<Reactor> sleep_until(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline) noexcept {
   return sleep_awaiter<Reactor>(r, deadline, nullptr);
 }
 template <typename Reactor>
-sleep_awaiter<Reactor> sleep_until(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
-                                   typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+sleep_awaiter<Reactor> sleep_until(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
+                                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return sleep_awaiter<Reactor>(r, deadline, std::addressof(cancel));
 }
 /** @brief `co_await`: resumes after @p d. */
-template <typename Reactor> sleep_awaiter<Reactor> sleep_for(Reactor &r RELOCO_LIFETIMEBOUND, duration d) noexcept {
+template <typename Reactor>
+sleep_awaiter<Reactor> sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration d) noexcept {
   return sleep_awaiter<Reactor>(r, r.now() + d, nullptr);
 }
 template <typename Reactor>
-sleep_awaiter<Reactor> sleep_for(Reactor &r RELOCO_LIFETIMEBOUND, duration d,
-                                 typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+sleep_awaiter<Reactor> sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration d,
+                                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return sleep_awaiter<Reactor>(r, r.now() + d, std::addressof(cancel));
 }
 
@@ -242,8 +243,9 @@ sleep_awaiter<Reactor> sleep_for(Reactor &r RELOCO_LIFETIMEBOUND, duration d,
 /** @brief Awaitable of `schedule`: one completion. */
 template <typename Reactor> class [[nodiscard]] schedule_awaiter {
 public:
-  explicit schedule_awaiter(Reactor &r RELOCO_LIFETIMEBOUND) noexcept : completion_(r) {}
-  schedule_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+  explicit schedule_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : completion_(r) {}
+  schedule_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND,
+                   const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
       : completion_(r, s) {}
   schedule_awaiter(const schedule_awaiter &) = delete;
   schedule_awaiter &operator=(const schedule_awaiter &) = delete;
@@ -263,7 +265,7 @@ private:
  * @brief `co_await`: continues the coroutine from the reactor: on one of its threads, after the callbacks already
  * queued. Use it to move onto the reactor from elsewhere, or to let other work run in a long computation.
  */
-template <typename Reactor> schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND) noexcept {
+template <typename Reactor> schedule_awaiter<Reactor> schedule(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept {
   return schedule_awaiter<Reactor>(r);
 }
 
@@ -273,8 +275,8 @@ template <typename Reactor> schedule_awaiter<Reactor> schedule(Reactor &r RELOCO
  * doing the same. After the next `co_await` it is off the strand again: `schedule(r, s)` once more to get back.
  */
 template <typename Reactor>
-schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND,
-                                   typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept {
+schedule_awaiter<Reactor> schedule(const Reactor &r RELOCO_LIFETIMEBOUND,
+                                   const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept {
   return schedule_awaiter<Reactor>(r, s);
 }
 
@@ -287,8 +289,8 @@ schedule_awaiter<Reactor> schedule(Reactor &r RELOCO_LIFETIMEBOUND,
 template <typename Reactor, typename Inner> class [[nodiscard]] RELOCO_POINTER timeout_awaiter {
 public:
   template <typename Make>
-  timeout_awaiter(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make &make,
-                  value_ptr<typename Reactor::cancel_signal> outer) noexcept
+  timeout_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make &make,
+                  value_ptr<const typename Reactor::cancel_signal> outer) noexcept
       : reactor_(std::addressof(r)), deadline_(deadline), outer_(outer), signal_(r), inner_(make(signal_)) {}
   timeout_awaiter(const timeout_awaiter &) = delete;
   timeout_awaiter &operator=(const timeout_awaiter &) = delete;
@@ -323,9 +325,9 @@ public:
 
 private:
   // Destroyed in reverse: the wrapped awaitable (and its slot on signal_) first, signal_ last.
-  value_ptr<Reactor> reactor_;
+  value_ptr<const Reactor> reactor_;
   reloco::instant deadline_;
-  value_ptr<typename Reactor::cancel_signal> outer_;
+  value_ptr<const typename Reactor::cancel_signal> outer_;
   std::atomic<bool> expired_{false};
   typename Reactor::cancel_signal signal_;
   typename Reactor::timer timer_{};
@@ -335,7 +337,7 @@ private:
 
 namespace detail {
 template <typename Reactor, typename Make>
-using timeout_inner_t = std::invoke_result_t<Make &, typename Reactor::cancel_signal &>;
+using timeout_inner_t = std::invoke_result_t<Make &, const typename Reactor::cancel_signal &>;
 }
 
 /**
@@ -351,26 +353,26 @@ using timeout_inner_t = std::invoke_result_t<Make &, typename Reactor::cancel_si
  */
 template <typename Reactor, typename Make>
 timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
-with_deadline(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make) noexcept {
+with_deadline(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make) noexcept {
   return {r, deadline, make, nullptr};
 }
 /** @brief `with_deadline` that also ends, with `operation_canceled`, when @p cancel is emitted. */
 template <typename Reactor, typename Make>
 timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
-with_deadline(Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make,
-              typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+with_deadline(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make,
+              const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return {r, deadline, make, std::addressof(cancel)};
 }
 /** @brief `with_deadline(r, r.now() + d, make)`. */
 template <typename Reactor, typename Make>
-timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>> with_timeout(Reactor &r RELOCO_LIFETIMEBOUND,
+timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>> with_timeout(const Reactor &r RELOCO_LIFETIMEBOUND,
                                                                               duration d, Make make) noexcept {
   return {r, r.now() + d, make, nullptr};
 }
 template <typename Reactor, typename Make>
 timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
-with_timeout(Reactor &r RELOCO_LIFETIMEBOUND, duration d, Make make,
-             typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+with_timeout(const Reactor &r RELOCO_LIFETIMEBOUND, duration d, Make make,
+             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return {r, r.now() + d, make, std::addressof(cancel)};
 }
 
@@ -396,7 +398,7 @@ struct ignore_result {
 };
 
 template <typename Reactor, typename T, typename Done>
-detached run_detached(Reactor &r, reloco::task<T> t, Done done) noexcept {
+detached run_detached(const Reactor &r, reloco::task<T> t, Done done) noexcept {
   typename Reactor::work_guard guard(r); // run() keeps going while the task lives, whatever it waits for
   co_await schedule(r);                  // start on the reactor
   auto outcome = co_await std::move(t);
@@ -411,7 +413,7 @@ detached run_detached(Reactor &r, reloco::task<T> t, Done done) noexcept {
  * @return `allocation_failed` if the frame could not be allocated (the task is then dropped unrun).
  */
 template <typename Reactor, typename T, typename Done = detail::ignore_result>
-result<void> spawn(Reactor &r, reloco::task<T> t, Done done = {}) noexcept {
+result<void> spawn(const Reactor &r, reloco::task<T> t, Done done = {}) noexcept {
   static_assert(std::is_nothrow_invocable_v<Done &, result<T> &&>,
                 "io::spawn: `done` must be callable noexcept with result<T>");
   if (!detail::run_detached(r, std::move(t), std::move(done)).started) {

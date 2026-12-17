@@ -57,9 +57,9 @@ TEST(KeyedIntrusiveRegistryTest, SetCreatesThenOverwrites) {
   EXPECT_EQ(found->get(), "one");
 
   ASSERT_TRUE(registry.set(1, "uno", reloco::default_allocator()).has_value());
-  found = registry.try_find(1);
-  ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "uno");
+  auto again = registry.try_find(1);
+  ASSERT_TRUE(again.has_value());
+  EXPECT_EQ(again->get(), "uno");
   EXPECT_EQ(registry.size(), 1u);
 }
 

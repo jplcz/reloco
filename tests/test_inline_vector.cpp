@@ -87,6 +87,8 @@ TEST(InlineVectorTest, TryCreateFromCopiesAndRespectsCapacity) {
   EXPECT_EQ((*v)[2], 3);
 }
 
+// Assigns a span of the vector's own storage to it on purpose: the vector must copy before it overwrites.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, TryAppendSpanFailsAtomicallyWhenFull) {
   inline_vector<int, 3> v;
   const int src[] = {1, 2, 3, 4};
@@ -102,6 +104,7 @@ TEST(InlineVectorTest, TryAppendSpanFailsAtomicallyWhenFull) {
   EXPECT_EQ(v[0], 1);
   EXPECT_EQ(v[1], 2);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(InlineVectorTest, DefaultConstructedIsEmpty) {
   inline_vector<int, 4> v;
@@ -340,6 +343,8 @@ TEST(InlineVectorTest, ReverseIteratesInOrder) {
   EXPECT_EQ(expected, 0);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
   inline_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(1));
@@ -351,7 +356,10 @@ TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
   EXPECT_EQ(moved[1], 2);
   EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
   bool destroyed[2] = {false, false};
   inline_vector<move_only, 4> v;
@@ -366,7 +374,10 @@ TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
   EXPECT_EQ(moved[1].value, 2);
   EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveAssignmentReleasesPreviousElements) {
   inline_vector<int, 4> a;
   ASSERT_TRUE(a.try_push_back(1));
@@ -381,6 +392,7 @@ TEST(InlineVectorTest, MoveAssignmentReleasesPreviousElements) {
   EXPECT_EQ(a[1], 3);
   EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(InlineVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
   inline_vector<int, 4> v;

@@ -42,7 +42,7 @@ error error_of(const result<void> &v) noexcept { return v ? error{} : v.error();
 
 // ---- coroutine bodies (free functions: a coroutine lambda's captures die with the lambda) ----
 
-task<int> read_one(reactor &re, manual_source &src, std::string &log) {
+task<int> read_one(const reactor &re, manual_source &src, std::string &log) {
   auto ev = co_await io::wait_ready(re, &src, interest::readable());
   if (!ev) {
     co_return reloco::unexpected(ev.error());
@@ -51,17 +51,17 @@ task<int> read_one(reactor &re, manual_source &src, std::string &log) {
   co_return 42;
 }
 
-task<void> read_until_cancelled(reactor &re, manual_source &src, reactor::cancel_signal &sig) {
+task<void> read_until_cancelled(const reactor &re, manual_source &src, const reactor::cancel_signal &sig) {
   auto ev = co_await io::wait_ready(re, &src, interest::readable(), sig);
   co_await std::move(ev); // propagates the error
 }
 
-task<void> long_sleep(reactor &re, reactor::cancel_signal &sig, bool &was_cancelled) {
+task<void> long_sleep(const reactor &re, const reactor::cancel_signal &sig, bool &was_cancelled) {
   auto s = co_await io::sleep_for(re, duration::from_secs(3600), sig);
   was_cancelled = !s && s.error() == error::operation_canceled;
 }
 
-task<void> tick_three_times(reactor &re, std::vector<std::uint64_t> &at) {
+task<void> tick_three_times(const reactor &re, std::vector<std::uint64_t> &at) {
   const auto t0 = re.now();
   for (int i = 0; i < 3; ++i) {
     auto s = co_await io::sleep_for(re, duration::from_millis(250));
@@ -70,31 +70,31 @@ task<void> tick_three_times(reactor &re, std::vector<std::uint64_t> &at) {
   }
 }
 
-task<void> emit_after(reactor &re, duration d, reactor::cancel_signal &sig) {
+task<void> emit_after(const reactor &re, duration d, const reactor::cancel_signal &sig) {
   auto s = co_await io::sleep_for(re, d);
   co_await std::move(s);
   sig.emit();
 }
 
-task<int> inner(reactor &re, manual_source &src) {
+task<int> inner(const reactor &re, manual_source &src) {
   auto ev = co_await io::wait_ready(re, &src, interest::readable());
   co_await std::move(ev);
   co_return 7;
 }
 
-task<int> outer(reactor &re, manual_source &src) {
+task<int> outer(const reactor &re, manual_source &src) {
   auto a = co_await inner(re, src);
   const int v = co_await std::move(a);
   co_await io::schedule(re);
   co_return v * 6;
 }
 
-task<void> sleep_then_mark(reactor &re, bool &flag) {
+task<void> sleep_then_mark(const reactor &re, bool &flag) {
   (void)co_await io::sleep_for(re, duration::from_secs(1));
   flag = true;
 }
 
-task<void> write_letters(reactor &re, char c, int n, std::string &log) {
+task<void> write_letters(const reactor &re, char c, int n, std::string &log) {
   for (int i = 0; i < n; ++i) {
     log += c;
     co_await io::schedule(re);
@@ -212,7 +212,7 @@ namespace {
 using mt_reactor = reloco::io::basic_reactor<RELOCO_IO_PLATFORM, reloco::io::multi_threaded>;
 constexpr int pool_steps = 50;
 
-task<void> hop_around(mt_reactor &re, std::atomic<int> &total) {
+task<void> hop_around(const mt_reactor &re, std::atomic<int> &total) {
   for (int i = 0; i < pool_steps; ++i) {
     co_await io::schedule(re);
     total.fetch_add(1);
@@ -222,7 +222,7 @@ task<void> hop_around(mt_reactor &re, std::atomic<int> &total) {
   }
 }
 
-task<void> sleep_forever(mt_reactor &re, mt_reactor::cancel_signal &sig, std::atomic<int> &cancelled) {
+task<void> sleep_forever(const mt_reactor &re, const mt_reactor::cancel_signal &sig, std::atomic<int> &cancelled) {
   auto s = co_await io::sleep_for(re, duration::from_secs(3600), sig);
   if (!s && s.error() == error::operation_canceled) {
     cancelled.fetch_add(1);
@@ -280,44 +280,44 @@ TEST(IoCoroutineThreads, CancelFromAnotherThread) {
 
 namespace {
 
-task<int> sleep_and_return(reactor &re, duration d, int value) {
+task<int> sleep_and_return(const reactor &re, duration d, int value) {
   auto s = co_await io::sleep_for(re, d);
   co_await std::move(s);
   co_return value;
 }
 
-task<int> sleep_and_return_unless(reactor &re, duration d, int value, reactor::cancel_signal &stop) {
+task<int> sleep_and_return_unless(const reactor &re, duration d, int value, const reactor::cancel_signal &stop) {
   auto s = co_await io::sleep_for(re, d, stop);
   co_await std::move(s);
   co_return value;
 }
 
-task<void> sleep_void(reactor &re, duration d) {
+task<void> sleep_void(const reactor &re, duration d) {
   auto s = co_await io::sleep_for(re, d);
   co_await std::move(s);
 }
 
-task<void> sleep_with_timeout(reactor &re, duration sleep, duration limit, error &got) {
+task<void> sleep_with_timeout(const reactor &re, duration sleep, duration limit, error &got) {
   auto s =
       co_await io::with_timeout(re, limit, [&re, sleep](auto &sig) noexcept { return io::sleep_for(re, sleep, sig); });
   got = s ? error{} : s.error();
 }
 
-task<void> sleep_with_timeout_or_stop(reactor &re, reactor::cancel_signal &stop, error &got) {
+task<void> sleep_with_timeout_or_stop(const reactor &re, const reactor::cancel_signal &stop, error &got) {
   auto s = co_await io::with_timeout(
       re, duration::from_secs(10),
       [&re](auto &sig) noexcept { return io::sleep_for(re, duration::from_secs(60), sig); }, stop);
   got = s ? error{} : s.error();
 }
 
-task<void> both(reactor &re, int &a_out, error &b_out) {
+task<void> both(const reactor &re, int &a_out, error &b_out) {
   auto [a, b] =
       co_await io::when_all(sleep_and_return(re, duration::from_secs(3), 1), sleep_void(re, duration::from_secs(2)));
   a_out = a ? a.value() : -1;
   b_out = b ? error{} : b.error();
 }
 
-task<void> race(reactor &re, reactor::cancel_signal &stop, std::size_t &index, int &value) {
+task<void> race(const reactor &re, const reactor::cancel_signal &stop, std::size_t &index, int &value) {
   auto first = co_await io::when_any(stop, sleep_and_return_unless(re, duration::from_secs(5), 5, stop),
                                      sleep_and_return_unless(re, duration::from_secs(1), 1, stop),
                                      sleep_and_return_unless(re, duration::from_secs(9), 9, stop));
@@ -389,7 +389,7 @@ struct shared_counter {
   bool overlapped = false;
 };
 
-task<void> count_on_strand(mt_reactor &re, mt_reactor::strand &s, shared_counter &c) {
+task<void> count_on_strand(const mt_reactor &re, const mt_reactor::strand &s, shared_counter &c) {
   for (int i = 0; i < 200; ++i) {
     co_await io::schedule(re, s);
     if (c.inside) {

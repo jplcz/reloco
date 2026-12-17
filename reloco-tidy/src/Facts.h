@@ -28,6 +28,9 @@ struct Origin {
   // False: only what refers to the origin itself; a copy of it (a class passed or built by value) carries the
   // origin's borrows but does not borrow the origin.
   bool throughCopies = true;
+  // False: a result of code the analyzer cannot see (an indirect call, no definition) does not flow from its
+  // arguments; the enclosing function's declaration says instead.
+  bool opaqueFlows = true;
 };
 
 class Facts {
@@ -97,6 +100,8 @@ public:
   // RELOCO_FREES(i...) ([[clang::annotate("reloco_frees", i...)]]): whether it names parameter i; nullopt
   // when the declaration states nothing.
   static std::optional<bool> declaredFrees(const clang::FunctionDecl *fd, unsigned i);
+  // `body` passes a value flowing from `o` to code the analyzer cannot see (an indirect call, no definition).
+  bool reachesOpaque(const clang::Stmt *body, const Origin &o);
 
   // Declared a shared owner (RELOCO_SHARED_OWNER, [[clang::annotate("reloco_shared_owner")]]): its pointer members
   // carry no lifetime of their own, as Rc's NonNull does. Built from another shared owner it is a co-owner, not a

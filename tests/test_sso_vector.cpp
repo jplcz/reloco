@@ -387,6 +387,8 @@ TEST(SsoVectorTest, ReverseIteratesInOrder) {
   EXPECT_EQ(expected, 0);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
   sso_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(1));
@@ -401,7 +403,10 @@ TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
   EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose, and compares the stolen buffer's address with one taken before the move.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
   sso_vector<int, 2> v;
   ASSERT_TRUE(v.try_push_back(1));
@@ -417,7 +422,10 @@ TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
   EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
   bool destroyed[2] = {false, false};
   sso_vector<move_only, 4> v;
@@ -432,7 +440,10 @@ TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
   EXPECT_EQ(moved[1].value, 2);
   EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveAssignmentReleasesPreviousElements) {
   sso_vector<int, 4> a;
   ASSERT_TRUE(a.try_push_back(1));
@@ -447,7 +458,10 @@ TEST(SsoVectorTest, MoveAssignmentReleasesPreviousElements) {
   EXPECT_EQ(a[1], 3);
   EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
   sso_vector<int, 2> a;
   ASSERT_TRUE(a.try_push_back(1));
@@ -463,6 +477,7 @@ TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
   EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
   EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(SsoVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
   sso_vector<int, 4> v;

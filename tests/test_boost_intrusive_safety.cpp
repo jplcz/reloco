@@ -184,7 +184,7 @@ TEST(BoostIntrusiveSafeUnorderedSetHookTest, UsableAsOrdinaryUnorderedSetBaseHoo
   hashed h1(7);
   set.insert(h1);
   EXPECT_EQ(set.size(), 1u);
-  set.erase(set.iterator_to(h1));
+  set.erase(h1); // by key: the element itself
   EXPECT_TRUE(set.empty());
 }
 
@@ -246,7 +246,7 @@ TEST(BoostIntrusiveSafeUnorderedSetMemberHookTest, UsableAsOrdinaryUnorderedSetM
   member_hashed h1(7);
   set.insert(h1);
   EXPECT_EQ(set.size(), 1u);
-  set.erase(set.iterator_to(h1));
+  set.erase(h1); // by key: the element itself
   EXPECT_TRUE(set.empty());
 }
 

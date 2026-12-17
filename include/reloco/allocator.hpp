@@ -279,7 +279,7 @@ public:
    * @brief Releases a block previously returned by `allocate`/`reallocate`.
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE void deallocate(void *ptr, std::size_t bytes) const noexcept {
+  RELOCO_FREES(0) RELOCO_UNSAFE_BUFFER_USAGE void deallocate(void *ptr, std::size_t bytes) const noexcept {
     if (vtbl_)
       vtbl_->deallocate(ctx_.get(), ptr, bytes);
   }
@@ -309,8 +309,10 @@ public:
    * @brief Resizes a block, possibly moving it.
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block>
-  reallocate(void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) const noexcept {
+  RELOCO_FREES(0)
+  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block> reallocate(void *ptr, std::size_t old_size,
+                                                                        std::size_t new_size,
+                                                                        std::size_t alignment) const noexcept {
     if (!can_reallocate())
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);

@@ -253,3 +253,40 @@ void good_owner_of_bytes_does_not_borrow_source_range() {
   }
   sink(out[0]);
 }
+
+// Arguments forwarded by make_unique or emplace do what the constructor they reach does to them.
+namespace s1 {
+struct counted {
+  int n = 0;
+  int get() const { return n; }
+};
+struct [[gsl::Pointer]] watcher {
+  explicit watcher(const counted &c [[clang::lifetimebound]]) : c_(&c) {}
+  int read() const { return c_->get(); }
+
+private:
+  const counted *c_;
+};
+struct bumper {
+  explicit bumper(counted &c) : n(++c.n) {}
+  int n;
+};
+} // namespace s1
+
+// case: good forwarded_to_shared_constructor run
+void good_forwarded_to_shared_constructor() {
+  s1::counted c;
+  const s1::watcher a(c);
+  const auto b = std::make_unique<s1::watcher>(c);
+  std::optional<s1::watcher> o;
+  o.emplace(c);
+  sink(a.read() + b->read() + o->read());
+}
+
+// case: bad forwarded_to_writing_constructor
+void bad_forwarded_to_writing_constructor() {
+  s1::counted c;
+  const s1::watcher a(c);
+  const auto b = std::make_unique<s1::bumper>(c); // expect: reloco-borrow
+  sink(a.read() + b->n);
+}

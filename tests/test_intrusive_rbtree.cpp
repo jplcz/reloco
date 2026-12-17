@@ -282,6 +282,8 @@ TEST(IntrusiveRbtreeTest, StressInsertRemovePreservesOrderAndSize) {
   EXPECT_EQ(count, static_cast<std::size_t>(n / 2));
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(IntrusiveRbtreeTest, MoveConstructTransfersOwnership) {
   tree_type tree;
   node a{1, "one", {}};
@@ -292,6 +294,7 @@ TEST(IntrusiveRbtreeTest, MoveConstructTransfersOwnership) {
   EXPECT_TRUE(moved.contains(1));
   EXPECT_EQ(tree.size(), 0); // NOLINT(bugprone-use-after-move) -- moved-from state is well-defined here
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(IntrusiveRbtreeTest, LowerBoundUpperBound) {
   tree_type tree;

@@ -141,6 +141,8 @@ TEST(InlineStringTest, PopBackAndClear) {
   EXPECT_EQ(s.unsafe_c_str()[0], '\0');
 }
 
+// Passes views of the string to its own mutators on purpose: the containers must copy before they overwrite.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineStringTest, SelfAliasingSafety) {
   auto s = test_string::try_create("123").value();
 
@@ -159,6 +161,7 @@ TEST(InlineStringTest, SelfAliasingSafety) {
   ASSERT_TRUE(res3.has_value());
   EXPECT_EQ(s.view(), "23231212");
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(InlineStringTest, SearchAndCompare) {
   // "needle in a hay" is 15 characters, safely fitting in inline_string<16>

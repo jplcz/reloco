@@ -305,3 +305,37 @@ void bad_write_while_whole_object_borrowed() {
   v.push(2); // expect: reloco-borrow
   sink(static_cast<long>(m.size()));
 }
+
+// A member that replaces its object wholesale (`*this = std::move(fresh)`) changes it, like any assignment.
+namespace b1 {
+class renewable {
+public:
+  renewable() = default;
+  renewable(const renewable &) = delete;
+  renewable &operator=(const renewable &) = delete;
+  renewable(renewable &&o) noexcept : v_(std::move(o.v_)) {}
+  renewable &operator=(renewable &&o) noexcept {
+    v_ = std::move(o.v_);
+    return *this;
+  }
+  const int *first() const [[clang::lifetimebound]] { return &v_[0]; }
+  void renew() {
+    renewable fresh;
+    fresh.v_.push(7);
+    *this = std::move(fresh);
+  }
+  void push(int x) { v_.push(x); }
+
+private:
+  toy::vec<int> v_;
+};
+} // namespace b1
+
+// case: bad pointer_across_self_replacement run
+void bad_pointer_across_self_replacement() {
+  b1::renewable r;
+  r.push(1);
+  const int *p = r.first();
+  r.renew(); // expect: reloco-borrow
+  sink(*p);
+}

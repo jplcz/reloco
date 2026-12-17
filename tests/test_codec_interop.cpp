@@ -9,8 +9,10 @@
 #include <reloco/inflate.hpp>
 #include <reloco/lz4.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <random>
 #include <vector>
 
@@ -70,8 +72,9 @@ buffer deflate_with(const buffer &in, int level, int window_bits, int strategy) 
   z.next_out = out.data();
   z.avail_out = static_cast<uInt>(out.size());
   EXPECT_EQ(deflate(&z, Z_FINISH), Z_STREAM_END);
-  out.resize(z.total_out);
-  deflateEnd(&z);
+  const uLong written = z.total_out;
+  deflateEnd(&z); // done with the stream before `out` changes under its next_out
+  out.resize(written);
   return out;
 }
 
@@ -218,7 +221,7 @@ TEST_F(CodecInteropTest, Lz4LegacyStreamOfLiblz4Blocks) {
     for (unsigned b = 0; b < 4; ++b) {
       stream.push_back(static_cast<unsigned char>(static_cast<unsigned>(size) >> (8U * b)));
     }
-    stream.insert(stream.end(), block.begin(), block.begin() + size);
+    std::copy(block.begin(), block.begin() + size, std::back_inserter(stream));
   }
   const std::size_t stream_size = stream.size();
   for (unsigned b = 0; b < 4; ++b) {

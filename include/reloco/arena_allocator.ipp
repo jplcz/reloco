@@ -14,13 +14,14 @@ inline void arena_allocator_context::free_block(detail::arena_block *block) noex
   upstream_.deallocate(block, block->size);
 }
 
-inline void arena_allocator_context::enter(detail::arena_block *block) noexcept {
+inline void arena_allocator_context::enter(detail::arena_block *block) const noexcept {
   head_ = block;
   cursor_ = payload(block);
   limit_ = block_end(block);
 }
 
-RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes, std::size_t alignment) noexcept {
+RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes,
+                                                               std::size_t alignment) const noexcept {
   if (alignment == 0 || (alignment & (alignment - 1)) != 0)
     return reloco::unexpected(error::invalid_argument);
   if (head_ != nullptr) {
@@ -47,6 +48,7 @@ RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes
   auto *block = static_cast<detail::arena_block *>(raw->ptr);
   block->prev = head_;
   block->size = raw->size;
+  block->depth = head_ != nullptr ? head_->depth + 1 : 1;
   detail::poison_memory_region(payload(block), raw->size - header);
   enter(block);
 
@@ -59,7 +61,7 @@ RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes
   return mem_block{aligned, bytes};
 }
 
-RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes) noexcept {
+RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes) const noexcept {
   auto *start = static_cast<std::byte *>(ptr);
   if (head_ != nullptr && start + bytes == cursor_ && start >= payload(head_)) {
     cursor_ = start;
@@ -68,7 +70,7 @@ RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes
 }
 
 RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *ptr, std::size_t old_size,
-                                                                        std::size_t new_size) noexcept {
+                                                                        std::size_t new_size) const noexcept {
   auto *start = static_cast<std::byte *>(ptr);
   if (head_ != nullptr && start + old_size == cursor_ && new_size >= old_size &&
       new_size - old_size <= static_cast<std::size_t>(limit_ - cursor_)) {
@@ -80,7 +82,7 @@ RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *pt
 }
 
 RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                                 std::size_t alignment) noexcept {
+                                                                 std::size_t alignment) const noexcept {
   if (ptr == nullptr)
     return allocate(new_size, alignment);
   auto *start = static_cast<std::byte *>(ptr);
@@ -99,21 +101,24 @@ RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std:
 }
 
 RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
-  while (head_ != nullptr && head_ != m.block) {
+  while (head_ != nullptr && head_->depth > m.blocks) {
     detail::arena_block *prev = head_->prev;
     free_block(head_);
     head_ = prev;
   }
   if (head_ == nullptr) {
-    RELOCO_ASSERT(m.block == nullptr, "arena_allocator::rewind: mark from another arena, or already released");
+    RELOCO_ASSERT(m.blocks == 0, "arena_allocator::rewind: mark from another arena, or already released");
     cursor_ = nullptr;
     limit_ = nullptr;
     return;
   }
+  RELOCO_ASSERT(head_->depth == m.blocks, "arena_allocator::rewind: mark from another arena, or already reset");
   limit_ = block_end(head_);
-  RELOCO_ASSERT(m.cursor >= payload(head_) && m.cursor <= limit_, "arena_allocator::rewind: mark is out of range");
-  detail::poison_memory_region(m.cursor, static_cast<std::size_t>(limit_ - m.cursor));
-  cursor_ = m.cursor;
+  RELOCO_ASSERT(m.offset <= static_cast<std::size_t>(limit_ - payload(head_)),
+                "arena_allocator::rewind: mark is out of range");
+  std::byte *at = payload(head_) + m.offset;
+  detail::poison_memory_region(at, static_cast<std::size_t>(limit_ - at));
+  cursor_ = at;
 }
 
 RELOCO_API void arena_allocator_context::reset() noexcept {
@@ -126,6 +131,7 @@ RELOCO_API void arena_allocator_context::reset() noexcept {
     older = prev;
   }
   head_->prev = nullptr;
+  head_->depth = 1;
   enter(head_);
   detail::poison_memory_region(cursor_, static_cast<std::size_t>(limit_ - cursor_));
 }

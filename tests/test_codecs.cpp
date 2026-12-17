@@ -14,7 +14,9 @@
 #include <reloco/lz4.hpp>
 #include <reloco/xxhash.hpp>
 
+#include <algorithm>
 #include <cstdint>
+#include <iterator>
 #include <random>
 #include <string>
 #include <vector>
@@ -247,7 +249,7 @@ TEST_F(InflateTest, StoredBlocks) {
 
 TEST_F(InflateTest, TrailingDataIsLeftAlone) {
   std::vector<std::uint8_t> two = gzip_member;
-  two.insert(two.end(), gzip_member.begin(), gzip_member.end());
+  std::copy(gzip_member.begin(), gzip_member.end(), std::back_inserter(two));
   auto first = reloco::gzip_decompress(bytes_of(two), writable(out), work);
   ASSERT_TRUE(first);
   EXPECT_EQ(first.value().consumed, gzip_member.size());
@@ -320,9 +322,11 @@ TEST_F(Lz4Test, FrameChecksumsAndHeaderAreVerified) {
 TEST_F(Lz4Test, LegacyStreamAsLinuxWritesIt) {
   // Magic, one block (the reference block above), then the uncompressed size Linux appends.
   std::vector<std::uint8_t> legacy = {0x02, 0x21, 0x4C, 0x18, static_cast<std::uint8_t>(lz4_block.size()), 0, 0, 0};
-  legacy.insert(legacy.end(), lz4_block.begin(), lz4_block.end());
+  std::copy(lz4_block.begin(), lz4_block.end(), std::back_inserter(legacy));
   const std::size_t stream_end = legacy.size();
-  legacy.insert(legacy.end(), {static_cast<std::uint8_t>(lz4_text.size()), 0, 0, 0});
+  for (const std::uint8_t b :
+       {static_cast<std::uint8_t>(lz4_text.size()), std::uint8_t{0}, std::uint8_t{0}, std::uint8_t{0}})
+    legacy.push_back(b);
   auto r = reloco::lz4_decompress_frame(bytes_of(legacy), writable(out));
   ASSERT_TRUE(r);
   EXPECT_EQ(r.value().consumed, stream_end); // the size word is not part of the stream
@@ -330,7 +334,7 @@ TEST_F(Lz4Test, LegacyStreamAsLinuxWritesIt) {
 
   // Two concatenated streams: the second magic is skipped and both blocks decode.
   std::vector<std::uint8_t> twice(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
-  twice.insert(twice.end(), legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
+  std::copy(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end), std::back_inserter(twice));
   auto both = reloco::lz4_decompress_frame(bytes_of(twice), writable(out));
   ASSERT_TRUE(both);
   EXPECT_EQ(text_of(out, both.value().produced), lz4_text + lz4_text);

@@ -111,7 +111,8 @@ TEST(SetTest, RandomizedAgainstStdSet) {
 
   while (!ref.empty()) {
     ASSERT_TRUE(set.try_pop_first().has_value());
-    ref.erase(ref.begin());
+    const int first = *ref.begin();
+    ref.erase(first);
   }
   EXPECT_TRUE(set.empty());
   EXPECT_EQ(set.height(), 0u);

@@ -143,6 +143,8 @@ TEST(BoxedSliceTest, FrontAndBack) {
   EXPECT_EQ(bs.back(), 30);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(BoxedSliceTest, MoveConstructionTransfersOwnership) {
   auto res = boxed_slice<int>::try_create(2, 5);
   boxed_slice<int> bs = std::move(res.value());
@@ -150,7 +152,10 @@ TEST(BoxedSliceTest, MoveConstructionTransfersOwnership) {
   EXPECT_TRUE(bs.empty());
   EXPECT_EQ(bs2.size(), 2u);
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(BoxedSliceTest, MoveAssignmentReleasesPreviousStorage) {
   auto res1 = boxed_slice<int>::try_create(2, 1);
   auto res2 = boxed_slice<int>::try_create(3, 2);
@@ -160,6 +165,7 @@ TEST(BoxedSliceTest, MoveAssignmentReleasesPreviousStorage) {
   EXPECT_EQ(bs1.size(), 3u);
   EXPECT_TRUE(bs2.empty());
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(BoxedSliceTest, IsTriviallyRelocatable) {
   static_assert(reloco::is_trivially_relocatable<boxed_slice<int>>::value,

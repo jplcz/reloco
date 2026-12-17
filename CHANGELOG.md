@@ -33,6 +33,8 @@
 - `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
 - `weak_rc` and `weak_ptr` are `RELOCO_OWNER` instead of `RELOCO_POINTER`: they hold their own weak count and do not dangle when the strong pointer goes away, so they no longer count as borrowing it.
 - `inflate`'s decoder keeps its bit reader in a member of its own, apart from the workspace with the code tables, so reading bits while a table is borrowed is a disjoint borrow.
+- Owning lists (`list`, `slist`, `stailq`, `tailq`, `circular_list`): `cursor_front()` returns a cursor that holds the list, like Rust's `LinkedList::CursorMut`. It moves over the elements (`move_next`, `move_prev`), inserts beside the current one (`try_insert_after`, `try_insert_before`) and removes elements (`try_remove_current`, or `try_remove_next` on the singly linked lists). Passing an iterator back to `erase` or `try_insert` mutates the list while the iterator still borrows it; a cursor makes every edit through the one borrow.
+- `lifetime.hpp`: `RELOCO_SHARED_OWNER` marks a class whose copies share one owned object (`rc`, `shared_ptr`, `intrusive_ptr` and their weak forms). `RELOCO_FREES(i)` declares that a function frees what parameter `i` points to (`heap_allocator`, `allocator_ref::deallocate` and `reallocate`), for callers that see only the declaration.
 - `ref_cell::try_borrow_mut()` and `borrow_mut()` are `const`, like Rust's `RefCell`: an overlapping borrow is refused at run time, so asking for one is not a change to the cell.
 - **Breaking:** `flatten()`/`flat_map()` over ranges held by value (the containers a `flat_map` function returns) yield the elements by value, moved out, instead of `std::reference_wrapper`s into a range the adaptor destroys when it moves on. An item kept across a later `next()` used to dangle (a heap-use-after-free under ASan). Flattening ranges that live elsewhere (`iter(vv).flatten()`) or views held by value (`span<std::string>`) still yields references.
 - Intrusive containers (`c_list`, `c_slist`, `c_stailq`, `c_tailq`, `c_list_head`, `intrusive_rbtree`, `intrusive_splay_tree`, `intrusive_hash_table`) mark the node they link `RELOCO_LIFETIME_CAPTURE_BY_THIS`.
@@ -45,6 +47,8 @@
 
 - `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
 - `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
+- **Breaking:** `io` objects share their reactor as Rust's `&self` does. Watches, timers, completions, signals and cancel signals take a `const` reactor (and strand, and cancel signal), and their operations are `const`. So are the reactor's own operations, except `open`, `close` and assignment.
+- **Breaking:** `tlsf_allocator_context` and `arena_allocator_context` allocate, free and resize through `const` members, like Rust's `Allocator` trait. Blocks share the context, and only `release`, `reset`, `rewind`, a move or destruction conflicts with them. `arena_mark` is a plain value (a block count and an offset) instead of pointers into the arena. Both contexts are `RELOCO_OWNER`.
 
 ### Removed
 

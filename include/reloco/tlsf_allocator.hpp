@@ -79,7 +79,7 @@ struct tlsf_pool {
 } // namespace detail
 
 /** @brief TLSF allocator state: free lists, bitmaps and pools. Move-only. */
-class RELOCO_EXPORT RELOCO_POINTER tlsf_allocator_context {
+class RELOCO_EXPORT RELOCO_OWNER tlsf_allocator_context {
 public:
   /** @brief Alignment every allocation gets at no extra cost, and the granularity of block sizes. */
   static constexpr std::size_t unit = alignof(std::max_align_t) > 2 * sizeof(void *) ? alignof(std::max_align_t)
@@ -118,12 +118,12 @@ public:
    */
   [[nodiscard]] RELOCO_API result<void> add_pool(span<std::byte> memory) noexcept;
 
-  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
-  RELOCO_API void deallocate(void *ptr, std::size_t bytes) noexcept;
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) const noexcept;
+  RELOCO_API void deallocate(void *ptr, std::size_t bytes) const noexcept;
   [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
-                                                               std::size_t new_size) noexcept;
+                                                               std::size_t new_size) const noexcept;
   [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                        std::size_t alignment) noexcept;
+                                                        std::size_t alignment) const noexcept;
 
   /** @brief Forgets every pool and returns the owned ones to the upstream. Every allocation becomes invalid. */
   RELOCO_API void release() noexcept;
@@ -175,23 +175,23 @@ private:
 
   static mapping map_insert(std::size_t size) noexcept;
   static optional<mapping> map_search(std::size_t size) noexcept;
-  void insert_free(detail::tlsf_block *b) noexcept;
-  void remove_free(detail::tlsf_block *b) noexcept;
-  detail::tlsf_block *find_free(std::size_t size) noexcept;
-  detail::tlsf_block *merge_free(detail::tlsf_block *b) noexcept;
-  void split_tail(detail::tlsf_block *b, std::size_t size) noexcept;
-  result<mem_block> allocate_once(std::size_t size, std::size_t alignment) noexcept;
-  result<void> grow(std::size_t size, std::size_t alignment) noexcept;
-  void add_region(std::byte *start, std::size_t bytes, bool owned) noexcept;
+  void insert_free(detail::tlsf_block *b) const noexcept;
+  void remove_free(detail::tlsf_block *b) const noexcept;
+  detail::tlsf_block *find_free(std::size_t size) const noexcept;
+  detail::tlsf_block *merge_free(detail::tlsf_block *b) const noexcept;
+  void split_tail(detail::tlsf_block *b, std::size_t size) const noexcept;
+  result<mem_block> allocate_once(std::size_t size, std::size_t alignment) const noexcept;
+  result<void> grow(std::size_t size, std::size_t alignment) const noexcept;
+  void add_region(std::byte *start, std::size_t bytes, bool owned) const noexcept;
   void take(tlsf_allocator_context &other) noexcept;
 
   optional<allocator_ref> upstream_;
   std::size_t grow_size_ = 0;
-  std::uint64_t fl_bitmap_ = 0;
-  array<std::uint32_t, fl_count> sl_bitmap_{};
-  array<array<detail::tlsf_block *, sl_count>, fl_count> heads_{};
-  detail::tlsf_pool *pools_ = nullptr;
-  std::size_t free_bytes_ = 0;
+  mutable std::uint64_t fl_bitmap_ = 0;
+  mutable array<std::uint32_t, fl_count> sl_bitmap_{};
+  mutable array<array<detail::tlsf_block *, sl_count>, fl_count> heads_{};
+  mutable detail::tlsf_pool *pools_ = nullptr;
+  mutable std::size_t free_bytes_ = 0;
 };
 
 template <> struct allocator_traits<tlsf_allocator_tag> {

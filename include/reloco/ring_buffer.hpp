@@ -118,9 +118,9 @@ protected:
                                       const size_type head, const size_type len) noexcept
       : data_(storage), head_(head), len_(len), cap_(capacity) {}
 
-  [[nodiscard]] RELOCO_API result<void> try_reserve_base(allocator_ref alloc, std::size_t new_cap,
-                                                         std::size_t elem_size, std::size_t align, void *inline_storage,
-                                                         std::size_t max_inline, std::size_t max_cap) noexcept;
+  // Growing (which frees the old block) lives in `ring_growth`, used only by the rings that own their storage: a
+  // view over the caller's storage holds no code that could free it.
+  friend struct ring_growth;
 
   // Bulk write (lossless). Fails if there isn't enough capacity.
   [[nodiscard]] RELOCO_API result<void> try_write_base(const void *src, std::size_t count,
@@ -131,6 +131,15 @@ protected:
 
   // Bulk read (consuming). Reads up to `count` elements into `dest`. Returns elements read.
   RELOCO_API std::size_t read_base(void *dest, std::size_t count, std::size_t elem_size) noexcept;
+};
+
+/** @brief Growth of a ring that owns its storage: moves the elements into a larger block and frees the old one. */
+struct ring_growth {
+  RELOCO_FREES(0)
+  [[nodiscard]] static RELOCO_API result<void> try_reserve(unowned_trivial_ring_base &ring, allocator_ref alloc,
+                                                           std::size_t new_cap, std::size_t elem_size,
+                                                           std::size_t align, void *inline_storage,
+                                                           std::size_t max_inline, std::size_t max_cap) noexcept;
 };
 
 template <typename T> class RELOCO_POINTER unowned_ring_base : public unowned_trivial_ring_base {
@@ -1752,8 +1761,8 @@ public:
    * exceeds the fixed capacity.
    */
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
-    return this->try_reserve_base(Base::get_allocator(), new_cap, sizeof(T), alignof(T), Base::get_inline_storage(),
-                                  Base::inline_capacity(), Base::max_capacity(sizeof(T)));
+    return ring_growth::try_reserve(*this, Base::get_allocator(), new_cap, sizeof(T), alignof(T),
+                                    Base::get_inline_storage(), Base::inline_capacity(), Base::max_capacity(sizeof(T)));
   }
 
   /**

@@ -100,11 +100,11 @@ RELOCO_API std::size_t unowned_trivial_ring_base::read_base(void *dest, std::siz
 RELOCO_END_UNSAFE_CODE
 
 RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_ref alloc, std::size_t new_cap,
-                                                                    std::size_t elem_size, std::size_t align,
-                                                                    void *inline_storage, std::size_t max_inline,
-                                                                    std::size_t max_cap) noexcept {
-  if (new_cap <= cap_)
+RELOCO_API result<void> ring_growth::try_reserve(unowned_trivial_ring_base &ring, allocator_ref alloc,
+                                                 std::size_t new_cap, std::size_t elem_size, std::size_t align,
+                                                 void *inline_storage, std::size_t max_inline,
+                                                 std::size_t max_cap) noexcept {
+  if (new_cap <= ring.cap_)
     return {};
   if (new_cap > max_cap)
     return reloco::unexpected(error::capacity_exceeded);
@@ -112,9 +112,9 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
   const std::size_t required_bytes = new_cap * elem_size;
 
   // Inline Promotion
-  if (inline_storage != nullptr && data_ == inline_storage) {
+  if (inline_storage != nullptr && ring.data_ == inline_storage) {
     if (new_cap <= max_inline) {
-      cap_ = max_inline;
+      ring.cap_ = max_inline;
       return {};
     }
     auto res = alloc.allocate(required_bytes, align);
@@ -122,55 +122,58 @@ RELOCO_API result<void> unowned_trivial_ring_base::try_reserve_base(allocator_re
       return reloco::unexpected(res.error());
 
     char *new_data = static_cast<char *>(res->ptr);
-    if (len_ > 0) {
-      const std::size_t first_chunk = std::min(len_, cap_ - head_);
-      std::memcpy(new_data, static_cast<char *>(data_) + head_ * elem_size, first_chunk * elem_size);
-      if (first_chunk < len_) {
-        std::memcpy(new_data + first_chunk * elem_size, data_, (len_ - first_chunk) * elem_size);
+    if (ring.len_ > 0) {
+      const std::size_t first_chunk = std::min(ring.len_, ring.cap_ - ring.head_);
+      std::memcpy(new_data, static_cast<char *>(ring.data_) + ring.head_ * elem_size, first_chunk * elem_size);
+      if (first_chunk < ring.len_) {
+        std::memcpy(new_data + first_chunk * elem_size, ring.data_, (ring.len_ - first_chunk) * elem_size);
       }
     }
-    data_ = new_data;
-    cap_ = res->size / elem_size;
-    head_ = 0;
+    ring.data_ = new_data;
+    ring.cap_ = res->size / elem_size;
+    ring.head_ = 0;
     return {};
   }
 
   // Expand in place (requires shifting if wrapped)
-  if (data_ != nullptr) {
-    if (auto res = alloc.expand_in_place(data_, cap_ * elem_size, required_bytes); res) {
+  if (ring.data_ != nullptr) {
+    if (auto res = alloc.expand_in_place(ring.data_, ring.cap_ * elem_size, required_bytes); res) {
       const std::size_t newly_allocated_cap = *res / elem_size;
-      if (len_ > 0 && head_ + len_ > cap_) {
-        const std::size_t added_cap = newly_allocated_cap - cap_;
-        const std::size_t head_len = cap_ - head_;
-        char *byte_data = static_cast<char *>(data_);
-        std::memmove(byte_data + (head_ + added_cap) * elem_size, byte_data + head_ * elem_size, head_len * elem_size);
-        head_ += added_cap;
+      if (ring.len_ > 0 && ring.head_ + ring.len_ > ring.cap_) {
+        const std::size_t added_cap = newly_allocated_cap - ring.cap_;
+        const std::size_t head_len = ring.cap_ - ring.head_;
+        char *byte_data = static_cast<char *>(ring.data_);
+        std::memmove(byte_data + (ring.head_ + added_cap) * elem_size, byte_data + ring.head_ * elem_size,
+                     head_len * elem_size);
+        ring.head_ += added_cap;
       }
-      cap_ = newly_allocated_cap;
+      ring.cap_ = newly_allocated_cap;
       return {};
     }
   }
 
   // Reallocate / Allocate
-  auto res = data_ != nullptr ? detail::reallocate_bytes(alloc, data_, cap_ * elem_size, required_bytes, align)
-                              : alloc.allocate(required_bytes, align);
+  auto res = ring.data_ != nullptr
+                 ? detail::reallocate_bytes(alloc, ring.data_, ring.cap_ * elem_size, required_bytes, align)
+                 : alloc.allocate(required_bytes, align);
   if (!res)
     return reloco::unexpected(res.error());
 
   char *new_data = static_cast<char *>(res->ptr);
   const std::size_t newly_allocated_cap = res->size / elem_size;
 
-  if (data_ != nullptr) {
-    if (len_ > 0 && head_ + len_ > cap_) {
-      const std::size_t added_cap = newly_allocated_cap - cap_;
-      const std::size_t head_len = cap_ - head_;
-      std::memmove(new_data + (head_ + added_cap) * elem_size, new_data + head_ * elem_size, head_len * elem_size);
-      head_ += added_cap;
+  if (ring.data_ != nullptr) {
+    if (ring.len_ > 0 && ring.head_ + ring.len_ > ring.cap_) {
+      const std::size_t added_cap = newly_allocated_cap - ring.cap_;
+      const std::size_t head_len = ring.cap_ - ring.head_;
+      std::memmove(new_data + (ring.head_ + added_cap) * elem_size, new_data + ring.head_ * elem_size,
+                   head_len * elem_size);
+      ring.head_ += added_cap;
     }
   }
 
-  data_ = new_data;
-  cap_ = newly_allocated_cap;
+  ring.data_ = new_data;
+  ring.cap_ = newly_allocated_cap;
   return {};
 }
 RELOCO_END_UNSAFE_CODE

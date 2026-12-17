@@ -169,6 +169,8 @@ TEST(CSlistTest, Clear) {
   EXPECT_EQ(n2.link.next, nullptr);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(CSlistTest, MoveConstructAndAssign) {
   test_list list1;
   test_node n1(1);
@@ -187,6 +189,7 @@ TEST(CSlistTest, MoveConstructAndAssign) {
   EXPECT_FALSE(list3.empty());
   EXPECT_EQ(list3.front(), &n1);
 }
+RELOCO_END_UNSAFE_CODE
 
 std::vector<int> splice_values(const test_list &list) {
   std::vector<int> out;

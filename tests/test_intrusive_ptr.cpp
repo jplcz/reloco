@@ -83,6 +83,8 @@ TEST(IntrusivePtrTest, CreateAndDestroy) {
   EXPECT_EQ(widget::live_count, 0);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
   widget::live_count = 0;
   auto first = reloco::try_create_intrusive<widget>(1).value();
@@ -101,7 +103,10 @@ TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
   EXPECT_EQ(widget::live_count, 0);
   EXPECT_EQ(first.use_count(), 0U);
 }
+RELOCO_END_UNSAFE_CODE
 
+// Assigns the pointer to itself through an alias on purpose.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(IntrusivePtrTest, SelfAssignmentIsSafe) {
   auto p = reloco::try_create_intrusive<widget>(3).value();
   auto &alias = p;
@@ -111,6 +116,7 @@ TEST(IntrusivePtrTest, SelfAssignmentIsSafe) {
   EXPECT_EQ(p.use_count(), 1U);
   EXPECT_EQ(p->value, 3);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(IntrusivePtrTest, TryGetOnEmptyReportsError) {
   reloco::intrusive_ptr<widget> empty;

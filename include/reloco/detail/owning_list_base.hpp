@@ -455,6 +455,119 @@ public:
     size_ = 0;
   }
 
+  // ---- cursor ----
+
+  /**
+   * @brief A position in the list that owns the mutable borrow of it (Rust: `LinkedList::CursorMut`).
+   *
+   * An iterator only names a position; passing one back to `erase`/`try_insert` mutates the list while it is
+   * borrowed. A cursor instead holds the list itself, so every edit goes through the one borrow. Besides the
+   * elements it can sit at the "ghost" position past the last element (where it starts on an empty list): moving
+   * forward from the last element reaches the ghost, and from the ghost the front.
+   */
+  class RELOCO_POINTER cursor {
+  public:
+    /** @brief The element at the cursor, or `nullptr` at the ghost position. */
+    [[nodiscard]] T *current() const noexcept RELOCO_LIFETIMEBOUND {
+      return pos_ == list_->cend() ? nullptr : std::addressof(list_->mutable_node(pos_)->value());
+    }
+
+    /** @brief Whether the cursor is at the ghost position past the last element. */
+    [[nodiscard]] bool at_ghost() const noexcept { return pos_ == list_->cend(); }
+
+    /** @brief Steps to the next element; from the last element to the ghost, from the ghost to the front. */
+    void move_next() noexcept {
+      if (pos_ == list_->cend())
+        pos_ = list_->cbegin();
+      else
+        ++pos_;
+    }
+
+    /** @brief Steps to the previous element; from the front to the ghost, from the ghost to the back. */
+    template <typename P = Policy, std::enable_if_t<P::doubly_linked && P::has_back, int> = 0>
+    void move_prev() noexcept {
+      if (pos_ == list_->cbegin())
+        pos_ = list_->cend();
+      else
+        --pos_;
+    }
+
+    /** @brief Inserts after the cursor (at the front from the ghost); the cursor stays where it is. */
+    template <typename... Args>
+    [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_after(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+      if (pos_ == list_->cend()) {
+        auto placed = list_->try_emplace_front(std::forward<Args>(args)...);
+        pos_ = list_->cend(); // an empty list's ghost is its begin(); keep naming the ghost
+        return placed;
+      }
+      return list_->try_emplace_after(pos_, std::forward<Args>(args)...);
+    }
+
+    [[nodiscard]] result<std::reference_wrapper<T>> try_insert_after(T value) noexcept RELOCO_LIFETIMEBOUND {
+      return try_emplace_after(std::move(value));
+    }
+
+    /**
+     * @brief Inserts before the cursor (at the back from the ghost, when the list has a tail; otherwise the ghost
+     * fails with `invalid_argument`); the cursor stays where it is.
+     */
+    template <typename... Args, typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
+    [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_before(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+      const bool ghost = pos_ == list_->cend();
+      auto placed = list_->try_emplace(pos_, std::forward<Args>(args)...);
+      if (ghost)
+        pos_ = list_->cend();
+      return placed;
+    }
+
+    template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
+    [[nodiscard]] result<std::reference_wrapper<T>> try_insert_before(T value) noexcept RELOCO_LIFETIMEBOUND {
+      return try_emplace_before(std::move(value));
+    }
+
+    /**
+     * @brief Removes the element at the cursor and returns it; the cursor moves to the element that followed.
+     * Fails with `out_of_bounds` at the ghost position.
+     */
+    template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
+    [[nodiscard]] result<T> try_remove_current() noexcept {
+      if (pos_ == list_->cend())
+        return reloco::unexpected(error::out_of_bounds);
+      node_type &node = *list_->mutable_node(pos_);
+      ++pos_;
+      list_->queue_.remove(node);
+      return list_->take(&node);
+    }
+
+    /**
+     * @brief Removes the element after the cursor (the front, from the ghost) and returns it; the cursor stays.
+     * Fails with `out_of_bounds` when nothing follows.
+     */
+    template <typename P = Policy, std::enable_if_t<!P::doubly_linked, int> = 0>
+    [[nodiscard]] result<T> try_remove_next() noexcept {
+      if (pos_ == list_->cend()) {
+        auto front = list_->try_pop_front();
+        pos_ = list_->cend();
+        return front;
+      }
+      node_type *removed = list_->queue_.remove_after(*list_->mutable_node(pos_));
+      if (removed == nullptr)
+        return reloco::unexpected(error::out_of_bounds);
+      return list_->take(removed);
+    }
+
+  private:
+    friend class owning_list_base;
+    cursor(owning_list_base &list, const_iterator pos) noexcept : list_(&list), pos_(pos) {}
+
+    owning_list_base *list_;
+    const_iterator pos_;
+  };
+
+  /** @brief A cursor at the first element (at the ghost position when the list is empty). */
+  [[nodiscard]] cursor cursor_front() & noexcept RELOCO_LIFETIMEBOUND { return cursor(*this, cbegin()); }
+  auto cursor_front() && = delete;
+
   // ---- relinking (no allocation, no element moves) ----
 
   /**
@@ -565,12 +678,12 @@ public:
       return ok;
     }
     adopt_allocator(other);
-    node_type *cursor = mutable_node(pos);
+    node_type *at = mutable_node(pos);
     while (node_type *node = other.queue_.pop_front()) {
       --other.size_;
-      queue_.insert_after(*cursor, *node);
+      queue_.insert_after(*at, *node);
       ++size_;
-      cursor = node;
+      at = node;
     }
     return {};
   }
@@ -607,16 +720,16 @@ public:
     }
     adopt_allocator(other);
     node_type &anchor = *other.mutable_node(before_first);
-    node_type *cursor = mutable_node(pos);
+    node_type *at = mutable_node(pos);
     const_iterator it = before_first;
     ++it;
     while (it != last) {
       ++it; // step past the node before it is unlinked
       node_type *node = other.queue_.remove_after(anchor);
       --other.size_;
-      queue_.insert_after(*cursor, *node);
+      queue_.insert_after(*at, *node);
       ++size_;
-      cursor = node;
+      at = node;
     }
     return {};
   }

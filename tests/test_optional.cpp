@@ -63,7 +63,9 @@ protected:
 #if !defined(NDEBUG) || defined(RELOCO_DEBUG)
 namespace {
 // Each overwrites the value with one built from (part of) that same value: the old value is destroyed (or moved
-// out, for replace) before the argument is read.
+// out, for replace) before the argument is read. Unsafe on purpose: the borrow rules reject this (the argument
+// borrows `o` while the call changes it); these exercise the debug assertion that catches it at run time.
+RELOCO_BEGIN_UNSAFE_CODE
 void emplace_from_own_value() {
   optional<std::string> o(std::string(40, 'x'));
   o.emplace(*o);
@@ -76,6 +78,7 @@ void replace_from_own_value() {
   optional<std::string> o(std::string(40, 'x'));
   (void)o.replace(*o);
 }
+RELOCO_END_UNSAFE_CODE
 } // namespace
 
 TEST(OptionalAliasingDeathTest, OverwritingFromTheOwnValueTraps) {
@@ -183,6 +186,8 @@ TEST_F(OptionalTest, InPlaceConstruction) {
   EXPECT_FLOAT_EQ(opt->b, 3.14f);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(OptionalTest, LifecycleTracking) {
   {
     optional<LifetimeTracker> opt1;
@@ -211,6 +216,7 @@ TEST_F(OptionalTest, LifecycleTracking) {
   // Both out of scope
   EXPECT_EQ(LifetimeTracker::instances_alive, 0);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST_F(OptionalTest, Swap) {
   optional<int> empty;

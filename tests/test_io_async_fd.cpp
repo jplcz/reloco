@@ -362,20 +362,20 @@ struct pair_fds {
   }
 };
 
-task<std::size_t> read_exactly(mt_reactor &re, int fd, std::size_t size) {
+task<std::size_t> read_exactly(const mt_reactor &re, int fd, std::size_t size) {
   std::string buf(size, '\0');
   auto n = co_await io::async_read(re, fd, bytes_of(buf));
   co_return co_await std::move(n);
 }
 
-task<std::size_t> write_buffer(mt_reactor &re, int fd, const std::string &data) {
+task<std::size_t> write_buffer(const mt_reactor &re, int fd, const std::string &data) {
   auto n = co_await io::async_write(re, fd, bytes_of(data));
   co_return co_await std::move(n);
 }
 
 // Reads with `stop` until cancelled, then reads the rest without it: every byte must still arrive.
-task<std::size_t> read_across_a_cancel(mt_reactor &re, int fd, std::size_t expected, mt_reactor::cancel_signal &stop,
-                                       std::atomic<bool> &was_cancelled) {
+task<std::size_t> read_across_a_cancel(const mt_reactor &re, int fd, std::size_t expected,
+                                       const mt_reactor::cancel_signal &stop, std::atomic<bool> &was_cancelled) {
   std::string buf(4096, '\0');
   std::size_t total = 0;
   while (total < expected) {
@@ -394,7 +394,7 @@ task<std::size_t> read_across_a_cancel(mt_reactor &re, int fd, std::size_t expec
   co_return total;
 }
 
-void run_pool(mt_reactor &r, int threads) {
+void run_pool(const mt_reactor &r, int threads) {
   std::vector<std::thread> pool;
   for (int i = 0; i < threads; ++i) {
     pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });

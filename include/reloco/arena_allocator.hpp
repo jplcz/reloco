@@ -67,20 +67,25 @@ struct RELOCO_EXPORT arena_allocator_tag {};
 
 namespace detail {
 /** Header at the start of each block; the payload follows it. */
-struct arena_block {
+// Aligned so the payload right after the header is aligned for any type.
+struct alignas(std::max_align_t) arena_block {
   arena_block *prev;
-  std::size_t size; ///< Whole block, header included, as allocated from the upstream.
+  std::size_t size;  ///< Whole block, header included, as allocated from the upstream.
+  std::size_t depth; ///< Blocks in the chain up to and including this one.
 };
 } // namespace detail
 
-/** @brief A saved arena position, from `arena_allocator_context::mark()`. */
+/**
+ * @brief A saved arena position, from `arena_allocator_context::mark()`: a plain value (how many blocks, how far
+ * into the newest), so holding one does not borrow the arena. The default mark is the empty arena.
+ */
 struct arena_mark {
-  detail::arena_block *block = nullptr;
-  std::byte *cursor = nullptr;
+  std::size_t blocks = 0; ///< Blocks held when the mark was taken.
+  std::size_t offset = 0; ///< Bytes from the start of the newest block's payload to the bump pointer.
 };
 
 /** @brief State of an `arena_allocator`: the block chain and the bump pointer. Move-only. */
-class RELOCO_EXPORT RELOCO_POINTER arena_allocator_context {
+class RELOCO_EXPORT RELOCO_OWNER arena_allocator_context {
 public:
   /** @brief Default size of each block taken from the upstream, header included. */
   static constexpr std::size_t default_block_size = 4096;
@@ -112,22 +117,26 @@ public:
   ~arena_allocator_context() { release(); }
 
   /** @brief Bump-allocates @p bytes at @p alignment, taking a new block when the current one is full. */
-  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) const noexcept;
 
   /** @brief Rolls the bump pointer back when @p ptr is the most recent allocation; otherwise does nothing. */
-  RELOCO_API void deallocate(void *ptr, std::size_t bytes) noexcept;
+  RELOCO_API void deallocate(void *ptr, std::size_t bytes) const noexcept;
 
   /** @brief Grows the most recent allocation in place, if the current block has room. */
   [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
-                                                               std::size_t new_size) noexcept;
+                                                               std::size_t new_size) const noexcept;
 
   /** @brief Resizes @p ptr: in place when it is the most recent allocation and fits, else into a new allocation
    * (copying `min(old_size, new_size)` bytes). */
   [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                        std::size_t alignment) noexcept;
+                                                        std::size_t alignment) const noexcept;
 
   /** @brief The current position, for a later `rewind`. */
-  [[nodiscard]] arena_mark mark() const noexcept { return arena_mark{head_, cursor_}; }
+  [[nodiscard]] arena_mark mark() const noexcept {
+    if (head_ == nullptr)
+      return arena_mark{};
+    return arena_mark{head_->depth, static_cast<std::size_t>(cursor_ - payload(head_))};
+  }
 
   /** @brief Returns to @p m: frees every block taken after it and everything allocated since. */
   RELOCO_API void rewind(arena_mark m) noexcept;
@@ -151,14 +160,14 @@ private:
   [[nodiscard]] static std::byte *block_end(detail::arena_block *block) noexcept {
     return reinterpret_cast<std::byte *>(block) + block->size;
   }
-  void free_block(detail::arena_block *block) noexcept;
-  void enter(detail::arena_block *block) noexcept;
+  RELOCO_FREES(0) void free_block(detail::arena_block *block) noexcept;
+  void enter(detail::arena_block *block) const noexcept;
 
   allocator_ref upstream_;
   std::size_t block_size_;
-  detail::arena_block *head_ = nullptr; ///< Newest block; `prev` links to older ones.
-  std::byte *cursor_ = nullptr;         ///< Next free byte in `head_`.
-  std::byte *limit_ = nullptr;          ///< End of `head_`.
+  mutable detail::arena_block *head_ = nullptr; ///< Newest block; `prev` links to older ones.
+  mutable std::byte *cursor_ = nullptr;         ///< Next free byte in `head_`.
+  mutable std::byte *limit_ = nullptr;          ///< End of `head_`.
 };
 
 template <> struct allocator_traits<arena_allocator_tag> {

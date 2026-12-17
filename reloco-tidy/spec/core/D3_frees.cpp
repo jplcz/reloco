@@ -140,3 +140,51 @@ D3_FREES(0) void destroy_blob(blob *b);
 void destroy_blob(blob *b) { delete b; }
 #pragma endregion reloco_unsafe_end
 } // namespace d3
+
+namespace d3 {
+#pragma region reloco_unsafe_begin
+// Frees and makes blobs through function pointers (an allocator handle's vtable): the analyzer cannot see the
+// callees, so the declarations say what they do. `release` frees its argument; `fresh` is not lifetimebound, so the
+// blob it returns borrows nothing from the handle.
+struct releaser {
+  blob *(*make)();
+  void (*drop)(blob *);
+  blob *fresh() const { return make(); }
+  D3_FREES(0) void release(blob *b) const { drop(b); }
+};
+
+// Frees its blob through the handle: it owns it.
+class [[gsl::Owner]] handled_box {
+public:
+  explicit handled_box(releaser r) : r_(r), b_(r.fresh()) {}
+  handled_box(const handled_box &) = delete;
+  handled_box &operator=(const handled_box &) = delete;
+  ~handled_box() { r_.release(b_); }
+  blob *get() const [[clang::lifetimebound]] { return b_; }
+
+private:
+  releaser r_;
+  blob *b_;
+};
+#pragma endregion reloco_unsafe_end
+} // namespace d3
+
+// case: bad blob_outlives_box_that_frees_it_through_a_handle
+void bad_blob_outlives_box_that_frees_it_through_a_handle() {
+  const d3::blob *raw = nullptr;
+  {
+    const d3::handled_box box(d3::releaser{&d3::blob_new, &d3::blob_free});
+    raw = box.get(); // expect: reloco-borrow
+  }
+  sink(raw->value);
+}
+
+// case: good fresh_blob_outlives_the_handle_that_made_it
+void good_fresh_blob_outlives_the_handle_that_made_it() {
+  d3::blob *b = nullptr;
+  {
+    const d3::releaser r{&d3::blob_new, &d3::blob_free};
+    b = r.fresh();
+  }
+  d3::blob_free(b);
+}

@@ -122,6 +122,8 @@ TEST(RcTest, LastOwnerReleasingDestroysTheObject) {
   EXPECT_EQ(widget::live_count, 0);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
   auto r = reloco::try_create_rc<widget>(9);
   reloco::rc<widget> a = std::move(r.value());
@@ -130,6 +132,7 @@ TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
   EXPECT_TRUE(b);
   EXPECT_EQ(b->value, 9);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(RcTest, WeakRcLockSucceedsWhileObjectAlive) {
   auto r = reloco::try_create_combined_rc<widget>(3);
@@ -271,6 +274,9 @@ TEST(RcExtrasTest, MakeMutClonesWhenSharedAndKeepsOthersIntact) {
   EXPECT_TRUE(b.is_unique());
 }
 
+// `before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that borrows
+// nothing); it is never dereferenced once the value may have moved.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
   auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
   auto *before = a.get();
@@ -282,6 +288,7 @@ TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
   EXPECT_TRUE(w.expired());
   EXPECT_EQ(a->value, 1);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(RcExtrasTest, MakeMutAllocationFailureLeavesRcUnchanged) {
   reloco::allocator<budget_allocator_tag> alloc;

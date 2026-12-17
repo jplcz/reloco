@@ -88,6 +88,8 @@ TEST(UniqueLockTest, TryLockOnAlreadyUnlockedObjectCanFail) {
   m.unlock();
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(UniqueLockTest, MoveConstructionTransfersOwnership) {
   reloco::mutex m;
   reloco::unique_lock<reloco::mutex> lk1(m);
@@ -97,6 +99,7 @@ TEST(UniqueLockTest, MoveConstructionTransfersOwnership) {
   EXPECT_TRUE(lk2.owns_lock());
   EXPECT_EQ(lk2.mutex(), &m);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(UniqueLockTest, MoveAssignmentReleasesPreviouslyHeldMutex) {
   reloco::mutex m1;

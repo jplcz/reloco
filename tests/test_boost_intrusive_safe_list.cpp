@@ -109,6 +109,8 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
   delete pending;
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes) {
   task t1(9), t2(10);
   task_list source;
@@ -122,3 +124,4 @@ TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes
   moved.erase(moved.iterator_to(t1));
   moved.erase(moved.iterator_to(t2));
 }
+RELOCO_END_UNSAFE_CODE

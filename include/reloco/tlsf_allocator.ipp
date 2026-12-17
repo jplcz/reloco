@@ -34,7 +34,7 @@ inline optional<tlsf_allocator_context::mapping> tlsf_allocator_context::map_sea
   return m;
 }
 
-inline void tlsf_allocator_context::insert_free(detail::tlsf_block *b) noexcept {
+inline void tlsf_allocator_context::insert_free(detail::tlsf_block *b) const noexcept {
   const mapping m = map_insert(size_of(b));
   detail::tlsf_block *head = heads_[m.fl][m.sl];
   b->size |= free_bit;
@@ -48,7 +48,7 @@ inline void tlsf_allocator_context::insert_free(detail::tlsf_block *b) noexcept 
   free_bytes_ += size_of(b);
 }
 
-inline void tlsf_allocator_context::remove_free(detail::tlsf_block *b) noexcept {
+inline void tlsf_allocator_context::remove_free(detail::tlsf_block *b) const noexcept {
   const mapping m = map_insert(size_of(b));
   if (b->prev_free != nullptr)
     b->prev_free->next_free = b->next_free;
@@ -66,7 +66,7 @@ inline void tlsf_allocator_context::remove_free(detail::tlsf_block *b) noexcept 
 }
 
 // A free block of at least @p size, removed from its list, or null. Two bitmap scans, no list walk.
-inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) noexcept {
+inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) const noexcept {
   const auto m = map_search(size);
   if (!m)
     return nullptr;
@@ -87,7 +87,7 @@ inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) n
 }
 
 // Merges free block @p b (not in a list) with free physical neighbours; returns the merged block, still unlisted.
-inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block *b) noexcept {
+inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block *b) const noexcept {
   detail::tlsf_block *prev = b->prev_phys;
   if (prev != nullptr && is_free(prev)) {
     remove_free(prev);
@@ -105,7 +105,7 @@ inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block
 }
 
 // Shrinks used block @p b to @p size payload bytes when the rest can form a block of its own, freeing the rest.
-inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) noexcept {
+inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) const noexcept {
   const std::size_t have = size_of(b);
   if (have < size + header_size + min_block)
     return;
@@ -117,7 +117,7 @@ inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_
   insert_free(merge_free(rest));
 }
 
-inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size, std::size_t alignment) noexcept {
+inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size, std::size_t alignment) const noexcept {
   if (alignment <= unit) {
     detail::tlsf_block *b = find_free(size);
     if (b == nullptr)
@@ -151,7 +151,7 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
   return mem_block{payload(b), size_of(b)};
 }
 
-inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t alignment) noexcept {
+inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t alignment) const noexcept {
   if (!upstream_)
     return reloco::unexpected(error::allocation_failed);
   // A pool whose single block lands in a class that map_search(size + padding) will look in.
@@ -180,7 +180,7 @@ inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t a
   return {};
 }
 
-inline void tlsf_allocator_context::add_region(std::byte *start, std::size_t bytes, bool owned) noexcept {
+inline void tlsf_allocator_context::add_region(std::byte *start, std::size_t bytes, bool owned) const noexcept {
   auto *pool = static_cast<detail::tlsf_pool *>(static_cast<void *>(start));
   pool->next = pools_;
   pool->bytes = bytes;
@@ -222,7 +222,7 @@ RELOCO_API result<void> tlsf_allocator_context::add_pool(span<std::byte> memory)
   return {};
 }
 
-RELOCO_API result<mem_block> tlsf_allocator_context::allocate(std::size_t bytes, std::size_t alignment) noexcept {
+RELOCO_API result<mem_block> tlsf_allocator_context::allocate(std::size_t bytes, std::size_t alignment) const noexcept {
   if (alignment == 0 || (alignment & (alignment - 1)) != 0)
     return reloco::unexpected(error::invalid_argument);
   if (bytes > SIZE_MAX - unit)
@@ -237,7 +237,7 @@ RELOCO_API result<mem_block> tlsf_allocator_context::allocate(std::size_t bytes,
   return allocate_once(size, alignment);
 }
 
-RELOCO_API void tlsf_allocator_context::deallocate(void *ptr, std::size_t) noexcept {
+RELOCO_API void tlsf_allocator_context::deallocate(void *ptr, std::size_t) const noexcept {
   if (ptr == nullptr)
     return;
   detail::tlsf_block *b = block_of(ptr);
@@ -246,7 +246,7 @@ RELOCO_API void tlsf_allocator_context::deallocate(void *ptr, std::size_t) noexc
 }
 
 RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr, std::size_t,
-                                                                       std::size_t new_size) noexcept {
+                                                                       std::size_t new_size) const noexcept {
   detail::tlsf_block *b = block_of(ptr);
   if (new_size > SIZE_MAX - unit)
     return reloco::unexpected(error::allocation_failed);
@@ -264,7 +264,7 @@ RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr
 }
 
 RELOCO_API result<mem_block> tlsf_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                                std::size_t alignment) noexcept {
+                                                                std::size_t alignment) const noexcept {
   if (ptr == nullptr)
     return allocate(new_size, alignment);
   detail::tlsf_block *b = block_of(ptr);

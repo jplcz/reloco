@@ -122,6 +122,8 @@ TEST_F(InplaceFunctionTest, LifecycleTrackingAndDestruction) {
   EXPECT_EQ(LifetimeTracker::destructions, 3); // Original, Temporary Lambda, Stored Lambda
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(InplaceFunctionTest, MoveSemantics) {
   inplace_function<int()> f1 = [t = LifetimeTracker(10)]() { return t.value; };
   EXPECT_EQ(LifetimeTracker::instances_alive, 1);
@@ -141,6 +143,7 @@ TEST_F(InplaceFunctionTest, MoveSemantics) {
     EXPECT_EQ(f2(), 10);
   }
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST_F(InplaceFunctionTest, Swap) {
   inplace_function<int()> f1 = []() { return 1; };

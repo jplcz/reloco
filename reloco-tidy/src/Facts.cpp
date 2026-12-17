@@ -450,15 +450,18 @@ bool Facts::releases(const Stmt *body, const Origin &o) {
     const Origin *o;
     bool found = false;
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    // An object that frees itself (`delete this`, `alloc.deallocate(this, ...)`) releases its own storage, not what
+    // its members point to.
+    bool self(const Expr *e) const { return o->field && llvm::isa_and_nonnull<CXXThisExpr>(strip(e)); }
     bool VisitCXXDeleteExpr(CXXDeleteExpr *d) {
-      found |= facts->flowsFrom(d->getArgument(), *o);
+      found |= !self(d->getArgument()) && facts->flowsFrom(d->getArgument(), *o);
       return !found;
     }
     void call(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
       if (!fd)
         return;
       for (unsigned i = 0; i < args.size() && !found; ++i)
-        if (facts->releasesParam(fd, i) && facts->flowsFrom(args[i], *o))
+        if (!self(args[i]) && facts->releasesParam(fd, i) && facts->flowsFrom(args[i], *o))
           found = true;
     }
     bool VisitCallExpr(CallExpr *c) {
@@ -467,6 +470,30 @@ bool Facts::releases(const Stmt *body, const Origin &o) {
         args = args.drop_front();
       call(c->getDirectCallee(), args);
       return !found;
+    }
+  } v;
+  v.facts = this;
+  v.o = &o;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  return v.found;
+}
+
+bool Facts::reachesOpaque(const Stmt *body, const Origin &o) {
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    const Origin *o;
+    bool found = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (fd && definitionOf(fd))
+        return true;
+      for (const Expr *a : c->arguments())
+        if (facts->flowsFrom(a, *o)) {
+          found = true;
+          return false;
+        }
+      return true;
     }
   } v;
   v.facts = this;
@@ -503,7 +530,12 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   ++depth_;
   Origin o;
   o.param = def->getParamDecl(i);
-  const bool result = releases(def->getBody(), o);
+  bool result = releases(def->getBody(), o);
+  // The body hands the pointer to code the analyzer cannot see (a function pointer, a declaration without a body):
+  // there, what the declaration states (RELOCO_FREES) is what that code does, as a Rust signature over an extern
+  // call is.
+  if (!result && declaredFrees(fd, i).value_or(false) && reachesOpaque(def->getBody(), o))
+    result = true;
   --depth_;
   releases_[key] = result;
   return result;
@@ -538,6 +570,8 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
     bool found = false;
     static bool atThis(const Expr *e) {
       e = strip(e);
+      if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
+        e = strip(u->getSubExpr());
       return llvm::isa<CXXThisExpr>(e) || rootedAtThis(e);
     }
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
@@ -603,7 +637,11 @@ bool Facts::writesParam(const FunctionDecl *fd, unsigned i) {
   if (!def || depth_ > maxDepth)
     return true;
   ++depth_;
-  const bool result = writesVia(def->getBody(), def->getParamDecl(i), depth_);
+  bool result = writesVia(def->getBody(), def->getParamDecl(i), depth_);
+  if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def)) // the member initialisers are its code too
+    for (const CXXCtorInitializer *init : ctor->inits())
+      if (!result && init->isWritten() && init->getInit())
+        result = writesVia(init->getInit(), def->getParamDecl(i), depth_);
   --depth_;
   return result;
 }
@@ -613,7 +651,24 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
     Facts *facts;
     const ValueDecl *root;
     bool found = false;
-    bool at(const Expr *e) const { return rootDecl(e) == root; }
+    // std::forward and std::move hand on the argument itself: what happens to their result happens to it.
+    static const Expr *passedOn(const Expr *e) {
+      for (;;) {
+        const auto *c = llvm::dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
+        if (!c || c->getNumArgs() != 1 ||
+            !(isStd(c->getDirectCallee(), "forward") || isStd(c->getDirectCallee(), "move")))
+          return e;
+        e = c->getArg(0);
+      }
+    }
+    bool at(const Expr *e) const { return rootDecl(passedOn(e)) == root; }
+    bool VisitCXXConstructExpr(CXXConstructExpr *c) {
+      const CXXConstructorDecl *ctor = c->getConstructor();
+      for (unsigned i = 0; i < c->getNumArgs() && i < ctor->getNumParams() && !found; ++i)
+        if (at(c->getArg(i)) && nonConstLvalueRef(ctor->getParamDecl(i)->getType()))
+          found = facts->writesParam(ctor, i);
+      return !found;
+    }
     bool VisitBinaryOperator(BinaryOperator *b) {
       found |= b->isAssignmentOp() && at(b->getLHS());
       return !found;
@@ -639,6 +694,8 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
       if (llvm::isa<CXXMemberCallExpr>(c))
         return true;
       const FunctionDecl *fd = c->getDirectCallee();
+      if (c->getNumArgs() == 1 && (isStd(fd, "forward") || isStd(fd, "move")))
+        return true; // passedOn: judged where the result goes
       for (unsigned i = 0; i < c->getNumArgs(); ++i)
         if (at(c->getArg(i)) && (!fd || facts->writesParam(fd, i)))
           found = true;
@@ -673,6 +730,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
+    const CXXMethodDecl *md = nullptr;
     bool reference;
     ResultFrom result = ResultFrom::nothing;
     void raise(ResultFrom r) { result = static_cast<ResultFrom>(static_cast<int>(result) | static_cast<int>(r)); }
@@ -739,13 +797,36 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       Origin any;
       any.anyThis = true;
       any.throughCopies = false;
+      any.opaqueFlows = false;
       if (facts->flowsFrom(e, any)) {
         raise(ResultFrom::object);
         return;
       }
       any.throughCopies = true;
-      if (facts->flowsFrom(e, any))
+      if (!facts->flowsFrom(e, any)) {
+        // Only through code the analyzer cannot see (`vtbl_->allocate(ctx_, ...)`): the declaration says, as a
+        // Rust signature over an extern call does. lifetimebound: the object; none: nothing (a fresh block).
+        any.opaqueFlows = true;
+        if (md && Facts::thisBound(md) && facts->flowsFrom(e, any))
+          raise(ResultFrom::object);
+        return;
+      }
+      {
+        // What an owned member links (the nodes of an intrusive queue the class frees) is the object's own memory,
+        // not something the object borrows.
+        if (md)
+          if (const CXXRecordDecl *rd = md->getParent()->getDefinition())
+            for (const FieldDecl *f : rd->fields())
+              if (f->getType()->isRecordType() && facts->ownedField(f)) {
+                Origin owned;
+                owned.field = f;
+                if (facts->flowsFrom(e, owned)) {
+                  raise(ResultFrom::object);
+                  return;
+                }
+              }
         raise(ResultFrom::objectsBorrows);
+      }
     }
     bool VisitReturnStmt(ReturnStmt *r) {
       classify(r->getRetValue());
@@ -753,6 +834,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
     }
   } v;
   v.facts = this;
+  v.md = md;
   v.reference = ret->isReferenceType();
   v.TraverseStmt(const_cast<Stmt *>(body));
   --depth_;
@@ -992,6 +1074,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     }
     if (isStd(fd, "move") || isStd(fd, "forward"))
       return !args.empty() && flows(args[0], o, depth + 1);
+    if (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd))))
+      return false;
     for (unsigned i = 0; i < args.size(); ++i)
       if ((!fd || paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i))) && flows(args[i], o, depth + 1))
         return true;
@@ -1010,6 +1094,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
     static bool atThis(const Expr *e) {
       e = strip(e);
+      if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
+        e = strip(u->getSubExpr());
       return llvm::isa<CXXThisExpr>(e) || rootedAtThis(e);
     }
     bool VisitBinaryOperator(BinaryOperator *b) {

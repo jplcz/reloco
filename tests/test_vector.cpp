@@ -633,6 +633,8 @@ TEST(VectorTest, RetainMutAndDedupByKey) {
   EXPECT_EQ(w[2], 31);
 }
 
+// Inserts a span of the vector's own storage on purpose: the vector must copy before it reallocates.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(VectorTest, TryInsertSpanInsertsInMiddleAndHandlesAliasing) {
   vector<int> v;
   for (int i : {1, 2, 5})
@@ -651,6 +653,7 @@ TEST(VectorTest, TryInsertSpanInsertsInMiddleAndHandlesAliasing) {
   EXPECT_EQ(v[6], 5);
   EXPECT_EQ(v.try_insert_span(99, reloco::span<const int>(mid, 2)).error(), error::out_of_bounds);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(VectorTest, TryEraseRangeSwapRemoveTruncate) {
   vector<int> v;

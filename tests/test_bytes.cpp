@@ -165,6 +165,8 @@ TEST(BytesMutTest, ClearResetsLengthNotCapacity) {
   EXPECT_EQ(buf.capacity(), cap_before);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(BytesMutTest, MoveConstructTransfersOwnership) {
   auto res = bytes_mut::try_create();
   bytes_mut buf = std::move(*res);
@@ -174,6 +176,7 @@ TEST(BytesMutTest, MoveConstructTransfersOwnership) {
   EXPECT_EQ(buf.len(), 0u); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
   EXPECT_EQ(buf.data(), nullptr);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(BytesMutTest, MoveAssignReleasesPreviousBuffer) {
   auto a_res = bytes_mut::try_create();
@@ -258,6 +261,8 @@ TEST(BytesTest, DefaultConstructedIsEmpty) {
   EXPECT_EQ(b.data(), nullptr);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(BytesTest, MovedFromIsEmpty) {
   // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
   // it was a use after free.
@@ -277,6 +282,7 @@ TEST(BytesTest, MovedFromIsEmpty) {
   assigned.clear();
   EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(BytesTest, TryCopyFromEmptySpanProducesEmptyBytes) {
   auto res = bytes::try_copy_from(reloco::span<const std::byte>());

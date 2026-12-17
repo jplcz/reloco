@@ -41,6 +41,8 @@ TEST(CheckedValueTest, OperatorArrowBorrowsMemberOfHeldValue) {
   EXPECT_EQ(value->size(), 5u);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, MoveConstructionTransfersValueAndPoisonsSource) {
   checked_value<std::string> a(std::string("payload"));
   checked_value<std::string> b(std::move(a));
@@ -48,7 +50,10 @@ TEST(CheckedValueTest, MoveConstructionTransfersValueAndPoisonsSource) {
   EXPECT_EQ(b.get(), "payload");
   EXPECT_TRUE(a.is_moved_from());
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, MoveAssignmentTransfersValueAndPoisonsSource) {
   checked_value<int> a(1);
   checked_value<int> b(2);
@@ -58,7 +63,10 @@ TEST(CheckedValueTest, MoveAssignmentTransfersValueAndPoisonsSource) {
   EXPECT_EQ(b.get(), 1);
   EXPECT_TRUE(a.is_moved_from());
 }
+RELOCO_END_UNSAFE_CODE
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
   checked_value<int> a(1);
   checked_value<int> b(std::move(a));
@@ -69,6 +77,7 @@ TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
   EXPECT_FALSE(a.is_moved_from());
   EXPECT_EQ(a.get(), 99);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(CheckedValueTest, TakeMovesValueOutAndPoisonsWrapper) {
   checked_value<std::string> value(std::string("owned"));
@@ -139,6 +148,8 @@ TEST(CheckedValuePointerTest, ConstructsFromNullPointer) {
   EXPECT_EQ(p.get(), nullptr);
 }
 
+// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
+RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValuePointerTest, MoveTransfersPointerAndNullsSource) {
   widget w;
   checked_value<widget *> a(&w);
@@ -147,6 +158,7 @@ TEST(CheckedValuePointerTest, MoveTransfersPointerAndNullsSource) {
   EXPECT_TRUE(a.is_moved_from());
   EXPECT_EQ(b.get(), &w);
 }
+RELOCO_END_UNSAFE_CODE
 
 TEST(CheckedValuePointerTest, TakeNullsSourceAndPoisonsWrapper) {
   widget w;

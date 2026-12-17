@@ -81,12 +81,12 @@ TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
 }
 
 TEST_F(IoSignalsTest, EverySetGetsEveryOccurrence) {
+  int got_a = 0;
+  int got_b = 0;
   io::signal_set<reactor> a(r);
   io::signal_set<reactor> b(r);
   ASSERT_TRUE(a.add(SIGUSR1));
   ASSERT_TRUE(b.add(SIGUSR1));
-  int got_a = 0;
-  int got_b = 0;
   a.async_wait([&got_a](result<int> s) noexcept { got_a = s.value_or(-1); });
   b.async_wait([&got_b](result<int> s) noexcept { got_b = s.value_or(-1); });
   ASSERT_EQ(::raise(SIGUSR1), 0);
@@ -192,9 +192,9 @@ TEST_F(IoSignalsTest, StopTheReactorOnASignal) {
 TEST_F(IoSignalsTest, WorksOnOtherPlatformsToo) {
   io::basic_reactor<io::poll_platform> pr;
   ASSERT_TRUE(pr.open());
+  int got = 0;
   io::signal_set<io::basic_reactor<io::poll_platform>> sigs(pr);
   ASSERT_TRUE(sigs.add(SIGUSR1));
-  int got = 0;
   sigs.async_wait([&got](result<int> s) noexcept { got = s.value_or(-1); });
   ASSERT_EQ(::raise(SIGUSR1), 0);
   EXPECT_TRUE(pr.run());

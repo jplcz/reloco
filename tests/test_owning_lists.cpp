@@ -315,11 +315,18 @@ TEST(SinglyLinkedTest, EraseAfter) {
   ASSERT_TRUE(s.try_emplace_front(3).has_value());
   ASSERT_TRUE(s.try_emplace_front(2).has_value());
   ASSERT_TRUE(s.try_emplace_front(1).has_value());
-  auto next = s.erase_after(s.cbegin());
-  EXPECT_EQ(next->value, 3);
-  EXPECT_EQ(values(s), (std::vector<int>{1, 3}));
-  EXPECT_FALSE(s.try_erase_after(std::next(s.cbegin())).has_value()); // nothing after the last element
-  EXPECT_FALSE(s.try_erase_after(s.cend()).has_value());
+  auto c = s.cursor_front();
+  auto removed = c.try_remove_next();
+  ASSERT_TRUE(removed.has_value());
+  EXPECT_EQ(removed->value, 2);
+  EXPECT_EQ(c.current()->value, 1); // the cursor stays
+  c.move_next();
+  EXPECT_EQ(c.current()->value, 3);
+  EXPECT_EQ(c.try_remove_next().error(), reloco::error::out_of_bounds); // nothing after the last element
+  c.move_next();
+  ASSERT_TRUE(c.at_ghost());
+  EXPECT_EQ(c.try_remove_next().value().value, 1); // from the ghost: the front
+  EXPECT_EQ(values(s), (std::vector<int>{3}));
 }
 
 TEST(SinglyLinkedTest, StailqEraseAfterLastUpdatesTail) {
@@ -327,8 +334,9 @@ TEST(SinglyLinkedTest, StailqEraseAfterLastUpdatesTail) {
   for (int i = 1; i <= 3; ++i) {
     ASSERT_TRUE(q.try_emplace_back(i).has_value());
   }
-  auto next = q.erase_after(std::next(q.cbegin())); // removes 3, the tail
-  EXPECT_EQ(next, q.end());
+  auto c = q.cursor_front();
+  c.move_next();
+  EXPECT_EQ(c.try_remove_next().value().value, 3); // the tail
   EXPECT_EQ(q.back().value, 2);
   ASSERT_TRUE(q.try_emplace_back(4).has_value());
   EXPECT_EQ(values(q), (std::vector<int>{1, 2, 4}));
@@ -354,24 +362,63 @@ TEST(TailqTest, EraseAndInsertBefore) {
   for (int i = 1; i <= 4; ++i) {
     ASSERT_TRUE(q.try_emplace_back(i).has_value());
   }
-  auto it = q.erase(std::next(q.cbegin())); // erase 2
-  EXPECT_EQ(it->value, 3);
-  it = q.erase(std::next(q.cbegin(), 2)); // erase 4, the tail
-  EXPECT_EQ(it, q.end());
+  auto c = q.cursor_front();
+  c.move_next();
+  EXPECT_EQ(c.try_remove_current().value().value, 2);
+  EXPECT_EQ(c.current()->value, 3); // moved to the element that followed
+  c.move_next();
+  EXPECT_EQ(c.try_remove_current().value().value, 4); // the tail
+  EXPECT_TRUE(c.at_ghost());
+  EXPECT_EQ(c.try_remove_current().error(), reloco::error::out_of_bounds);
   EXPECT_EQ(q.back().value, 3);
-  ASSERT_TRUE(q.try_insert(q.cbegin(), tracked(0)).has_value());
-  ASSERT_TRUE(q.try_insert(q.cend(), tracked(9)).has_value()); // before end() appends
+  ASSERT_TRUE(c.try_insert_before(tracked(9)).has_value()); // before the ghost appends
+  c.move_next();
+  ASSERT_TRUE(c.try_insert_before(tracked(0)).has_value());
   EXPECT_EQ(values(q), (std::vector<int>{0, 1, 3, 9}));
   EXPECT_EQ(q.back().value, 9);
 }
 
-TEST(ListTest, InsertBeforeEndIsRejected) {
+// The STL-style positional members take a position borrowed from the list and mutate the list through it, which
+// the borrow rules reject; checked code edits through `cursor_front()`. Their own behaviour is tested here.
+RELOCO_BEGIN_UNSAFE_CODE
+TEST(OwningListTest, PositionalMembers) {
+  reloco::slist<tracked> s;
+  for (int i = 3; i >= 1; --i) {
+    ASSERT_TRUE(s.try_emplace_front(i).has_value());
+  }
+  auto next = s.erase_after(s.cbegin());
+  EXPECT_EQ(next->value, 3);
+  EXPECT_FALSE(s.try_erase_after(std::next(s.cbegin())).has_value()); // nothing after the last element
+  EXPECT_FALSE(s.try_erase_after(s.cend()).has_value());
+  EXPECT_EQ(values(s), (std::vector<int>{1, 3}));
+
+  reloco::tailq<tracked> q;
+  for (int i = 1; i <= 4; ++i) {
+    ASSERT_TRUE(q.try_emplace_back(i).has_value());
+  }
+  auto it = q.erase(std::next(q.cbegin()));
+  EXPECT_EQ(it->value, 3);
+  it = q.erase(std::next(q.cbegin(), 2)); // the tail
+  EXPECT_EQ(it, q.end());
+  ASSERT_TRUE(q.try_insert(q.cend(), tracked(9)).has_value()); // before end() appends
+  EXPECT_EQ(values(q), (std::vector<int>{1, 3, 9}));
+
   reloco::list<tracked> l;
   ASSERT_TRUE(l.try_emplace_front(1).has_value());
   EXPECT_FALSE(l.try_emplace(l.cend(), 2).has_value()); // no tail pointer, so no O(1) append
-  ASSERT_TRUE(l.try_emplace(l.cbegin(), 0).has_value());
+}
+RELOCO_END_UNSAFE_CODE
+
+TEST(ListTest, InsertBeforeEndIsRejected) {
+  reloco::list<tracked> l;
+  ASSERT_TRUE(l.try_emplace_front(1).has_value());
+  auto c = l.cursor_front();
+  ASSERT_TRUE(c.try_emplace_before(0).has_value());
   EXPECT_EQ(values(l), (std::vector<int>{0, 1}));
-  l.erase(l.cbegin());
+  c.move_next();
+  EXPECT_FALSE(c.try_emplace_before(2).has_value()); // the ghost: no tail pointer, so no O(1) append
+  c.move_next();
+  EXPECT_EQ(c.try_remove_current().value().value, 0);
   EXPECT_EQ(values(l), (std::vector<int>{1}));
 }
 
@@ -388,11 +435,19 @@ TEST(CircularListTest, BidirectionalIteration) {
   }
   EXPECT_EQ(backwards, (std::vector<int>{3, 2, 1}));
   EXPECT_EQ(l.back().value, 3);
-  ASSERT_TRUE(l.try_insert(l.cend(), tracked(4)).has_value());
-  ASSERT_TRUE(l.try_insert(std::next(l.cbegin()), tracked(7)).has_value());
+  auto c = l.cursor_front();
+  c.move_prev();
+  ASSERT_TRUE(c.at_ghost());
+  ASSERT_TRUE(c.try_insert_before(tracked(4)).has_value()); // before the ghost appends
+  c.move_prev();
+  c.move_prev();
+  c.move_prev();
+  EXPECT_EQ(c.current()->value, 2);
+  ASSERT_TRUE(c.try_insert_before(tracked(7)).has_value());
   EXPECT_EQ(values(l), (std::vector<int>{1, 7, 2, 3, 4}));
-  const auto after_erased = l.erase(std::next(l.cbegin())); // sequenced: the comparison must not race the erase
-  EXPECT_EQ(after_erased, std::next(l.begin()));
+  c.move_prev();
+  EXPECT_EQ(c.try_remove_current().value().value, 7);
+  EXPECT_EQ(c.current()->value, 2);
   EXPECT_EQ(l.pop_back().value, 4);
 }
 

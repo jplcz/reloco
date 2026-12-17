@@ -248,38 +248,43 @@ TEST_F(IoReactorTest, TimersFireInDeadlineThenStartOrder) {
 }
 
 TEST_F(IoReactorTest, PeriodicTimersDoNotDriftAndCountOverruns) {
+  std::vector<std::uint64_t> overruns;
+  std::vector<duration> at;
+  // The callback cancels its own timer: the record reaches the timer through a pointer set once the callback is in
+  // place, and holds nothing that runs code when destroyed, so it may outlive the timer it points to.
   struct record {
-    reactor *r;
-    reactor::timer *t;
+    const reactor *r;
+    const reactor::timer *t;
     reloco::instant start;
-    std::vector<std::uint64_t> overruns;
-    std::vector<duration> at;
+    std::vector<std::uint64_t> *overruns;
+    std::vector<duration> *at;
   };
+  record rec{&r, nullptr, r.now(), &overruns, &at};
   reactor::timer t;
-  record rec{&r, &t, r.now(), {}, {}};
   t.on_expiry([&rec]() noexcept {
-    rec.overruns.push_back(rec.t->overruns());
-    rec.at.push_back(rec.r->now() - rec.start);
-    if (rec.at.size() == 2) {
+    rec.overruns->push_back(rec.t->overruns());
+    rec.at->push_back(rec.r->now() - rec.start);
+    if (rec.at->size() == 2) {
       manual_platform::advance(rec.r->backend(), duration::from_millis(35)); // a slow callback
     }
-    if (rec.at.size() == 4) {
+    if (rec.at->size() == 4) {
       (void)rec.t->cancel();
     }
   });
+  rec.t = &t;
   t.start_periodic(r, duration::from_millis(10));
   ASSERT_EQ(ran(r.run()), 4U);
-  EXPECT_EQ(rec.at, (std::vector<duration>{duration::from_millis(10), duration::from_millis(20),
-                                           duration::from_millis(55), duration::from_millis(60)}));
-  EXPECT_EQ(rec.overruns, (std::vector<std::uint64_t>{0, 0, 2, 0})); // 30 and 40 missed; 50 runs late at 55
+  EXPECT_EQ(at, (std::vector<duration>{duration::from_millis(10), duration::from_millis(20), duration::from_millis(55),
+                                       duration::from_millis(60)}));
+  EXPECT_EQ(overruns, (std::vector<std::uint64_t>{0, 0, 2, 0})); // 30 and 40 missed; 50 runs late at 55
 }
 
 TEST_F(IoReactorTest, RunReturnsWhenOutOfWorkUnlessGuarded) {
   ASSERT_EQ(ran(r.run()), 0U); // nothing at all
 
   // A guard keeps run() waiting; the idle hook stands in for another thread posting work, then letting go.
-  reactor::completion c(r);
   int runs = 0;
+  reactor::completion c(r);
   c.on_run([&runs]() noexcept { ++runs; });
   std::optional<reactor::work_guard> guard;
   guard.emplace(r);
@@ -312,8 +317,8 @@ TEST_F(IoReactorTest, NotifyWakesAWaitingReactor) {
 }
 
 TEST_F(IoReactorTest, StopAndRestart) {
-  reactor::timer t;
   int runs = 0;
+  reactor::timer t;
   t.on_expiry([&runs, this]() noexcept {
     ++runs;
     r.stop();
@@ -375,8 +380,8 @@ TEST_F(IoReactorTest, PostFromAnotherThread) {
 
 TEST_F(IoReactorTest, NextExpiryForExternallyDrivenReactors) {
   EXPECT_FALSE(r.next_expiry().has_value());
-  reactor::timer a, b;
   int runs = 0;
+  reactor::timer a, b;
   a.on_expiry([&runs]() noexcept { ++runs; });
   b.on_expiry([&runs]() noexcept { ++runs; });
   a.start_after(r, duration::from_millis(30));
@@ -445,11 +450,11 @@ TEST_F(IoReactorTest, CancelSlotDisconnectDropsAQueuedCallback) {
 TEST_F(IoReactorTest, CancelSlotCancelsAnOperation) {
   // The typical use: a read with a timeout. Whichever comes first cancels the other.
   manual_source rx;
+  std::string what;
   reactor::cancel_signal timed_out(r);
   reactor::timer deadline;
   reactor::watch w;
   reactor::cancel_slot stop_read;
-  std::string what;
   w.on_ready([&what, &deadline](io_events) noexcept {
     what = "read";
     (void)deadline.cancel();
@@ -549,8 +554,8 @@ TEST_F(IoReactorTest, CancelDuringPollKeepsNewReadinessForTheNextPass) {
   int a_runs = 0;
   int d_runs = 0;
   reactor::watch a;
+  reactor::watch d; // before b, whose callback uses it
   reactor::watch b;
-  reactor::watch d;
   a.on_ready([&a_runs](io_events) noexcept { ++a_runs; });
   b.on_ready([&d](io_events) noexcept { (void)d.cancel(); });
   d.on_ready([&d_runs](io_events) noexcept { ++d_runs; });
