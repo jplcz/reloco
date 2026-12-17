@@ -5,11 +5,13 @@
 // Unsafe code: where a person, not the analyzer, vouches for soundness (Rust's `unsafe`).
 //
 //  * a region between `#pragma region reloco_unsafe_begin` and `#pragma endregion reloco_unsafe_end` (however the
-//    pragma is spelled: directly, through _Pragma, or through a macro);
+//    pragma is spelled: directly, through _Pragma, or through a macro that stringizes its argument);
 //  * the unsafe tier: a declaration named `unsafe_*`, inside a namespace `unsafe`, or marked
 //    [[clang::unsafe_buffer_usage]], and everything nested in one.
 //
-// The markers are recognised by their spelling, so no header has to be read to know them.
+// The markers are recognised by their spelling, so no header has to be read to know them. Clang's
+// `#pragma clang unsafe_buffer_usage` region is not one: it silences a warning about pointer arithmetic and
+// vouches for nothing else.
 #pragma once
 
 #include "clang/AST/Decl.h"

@@ -8,7 +8,8 @@ Every rule file is a specification: a header comment states the rule, and `// ca
 open cases that last until the next case line. Inside a case, `// expect: check[|other-check]` marks a line that
 must be reported by one of the named checks; `@name` after the checks puts the line in a group, and the
 expectation holds if any line of the group is reported (a borrow that outlives its owner may be reported where it
-is created or where it is used). A good case must produce no diagnostic from the memory-safety checks.
+is created or where it is used). A good case must produce no diagnostic from the checks the file runs:
+the memory-safety checks, or those a `// checks: a,b` line names.
 
 A case marked `run` defines `void bad_NAME()` or `void good_NAME()`. The file is compiled with ASan and UBSan and
 every such function runs in its own process: a bad case must end in a sanitizer report (the rule guards against a
@@ -25,9 +26,15 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-# Every check of the plugin is a memory-safety check: all of them run, and any diagnostic on an unmarked line of a
-# case counts against it.
-ALL_CHECKS = "reloco-*"
+# The memory-safety checks run on every rule file, and any diagnostic of theirs on an unmarked line of a case counts
+# against it. A file that specifies another check names it in a `// checks: a,b` line, which replaces the default.
+MEMORY_CHECKS = "reloco-borrow,reloco-static-string,reloco-unsafe"
+CHECKS_LINE = re.compile(r"^// checks: (?P<checks>[\w,-]+)\s*$", re.M)
+
+
+def checks_of(path):
+    m = CHECKS_LINE.search(path.read_text())
+    return m.group("checks") if m else MEMORY_CHECKS
 CASE = re.compile(r"^\s*//\s*case:\s*(?P<kind>bad|good)\s+(?P<name>\w+)(?:\s+run(?:\s+(?P<mode>asan|msan|tsan))?(?P<run>))?\s*$")
 EXPECT = re.compile(r"//\s*expect:\s*(?P<names>[\w\-|, ]+?)\s*(?:@(?P<group>\w+))?\s*$")
 DIAG = re.compile(r"^(?P<file>[^:\n]+):(?P<line>\d+):\d+: (?:warning|error): (?P<msg>.*) \[(?P<check>reloco-[\w-]+)(?:,[^\]]*)?\]$")
@@ -95,7 +102,7 @@ def owner(cases, line):
 
 
 def static_check(path, cases, args):
-    cmd = [args.clang_tidy, f"--load={args.plugin}", f"--checks=-*,{ALL_CHECKS}", "--quiet", str(path), "--",
+    cmd = [args.clang_tidy, f"--load={args.plugin}", f"--checks=-*,{checks_of(path)}", "--quiet", str(path), "--",
            "-std=c++20", "-fno-exceptions", *include_flags(path, args)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     prelude = []

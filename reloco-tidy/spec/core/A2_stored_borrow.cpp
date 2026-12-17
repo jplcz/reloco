@@ -8,7 +8,9 @@
 //
 // Rust:      struct Cursor<'a> { at: &'a str }; fn watch(&mut self, s: &'a str).
 // Prevents:  the object reaching through a pointer, view or callback whose target died.
-// Derived:   from the body: a member initialiser or assignment of a value that flows from the parameter.
+// Derived:   from the body: a member initialiser or assignment of a value that flows from the parameter, or a
+//            construction in place into a member (`new (&member) T(...)`, as optional and expected do).
+//            An aggregate stores what its members are initialised with.
 
 #include "rules.hpp"
 #include "toy.hpp"
@@ -117,4 +119,133 @@ void bad_splice_carries_short_borrow() {
     dst.take_all(src);
   }
   sink((*dst.items[0])[0]); // expect: reloco-borrow @dies
+}
+
+namespace a2 {
+struct pin {
+  const int *at;
+};
+struct ref {
+  const int *at;
+  const int &get() const { return *at; }
+};
+#pragma region reloco_unsafe_begin
+// An optional built in place, as expected and optional are.
+template <typename T> struct maybe {
+  union {
+    T value;
+  };
+  explicit maybe(const T &v) { new (&value) T(v); }
+  T *operator->() { return &value; }
+};
+#pragma endregion reloco_unsafe_end
+} // namespace a2
+
+// case: bad aggregate_outlives_target run
+void bad_aggregate_outlives_target() {
+  a2::pin p{nullptr};
+  {
+    const int y = 4;
+    p = a2::pin{&y}; // expect: reloco-borrow @dies
+  }
+  sink(*p.at); // expect: reloco-borrow @dies
+}
+
+// case: bad value_built_in_place_outlives_target run
+void bad_value_built_in_place_outlives_target() {
+  const int *p = nullptr;
+  {
+    const int y = 5;
+    a2::maybe<a2::ref> m(a2::ref{&y}); // expect: reloco-borrow @dies
+    p = &m->get();
+  }
+  sink(*p); // expect: reloco-borrow @dies
+}
+
+// case: good reference_through_arrow_outlives_holder run
+void good_reference_through_arrow_outlives_holder() {
+  const int y = 6;
+  const int *p = nullptr;
+  {
+    a2::maybe<a2::ref> m(a2::ref{&y});
+    p = &m->get(); // refers to `y`, not into `m`
+  }
+  sink(*p);
+}
+
+namespace a2 {
+// Copy assignment of a member copies the view: the object keeps what the other object's view borrows.
+struct viewer {
+  toy::span<int> view;
+  void adopt(const viewer &other) { view = other.view; }
+};
+} // namespace a2
+
+// case: good copy_assigned_view_outlives_source_object run
+void good_copy_assigned_view_outlives_source_object() {
+  toy::vec<int> v;
+  v.push(7);
+  a2::viewer kept{toy::span<int>(v)};
+  {
+    const a2::viewer short_lived{toy::span<int>(v)};
+    kept.adopt(short_lived);
+  } // `short_lived` dies; `kept` borrows `v`, not `short_lived`
+  sink(kept.view[0]);
+}
+
+// case: bad copy_assigned_view_outlives_target run
+void bad_copy_assigned_view_outlives_target() {
+  toy::vec<int> w;
+  w.push(1);
+  a2::viewer kept{toy::span<int>(w)};
+  {
+    toy::vec<int> v;
+    v.push(7);
+    const a2::viewer short_lived{toy::span<int>(v)}; // expect: reloco-borrow @dies
+    kept.adopt(short_lived);
+  }
+  sink(kept.view[0]); // expect: reloco-borrow @dies
+}
+
+namespace a2 {
+#pragma region reloco_unsafe_begin
+// An owner whose member takes another owner's buffer, as a container's move helper does (Rust's mem::take).
+struct buffer {
+  int *p = new int(3);
+  buffer() = default;
+  buffer(const buffer &) = delete;
+  buffer &operator=(const buffer &) = delete;
+  ~buffer() { delete p; }
+  void take_from(buffer &other) {
+    delete p;
+    p = other.p;
+    other.p = nullptr;
+  }
+};
+#pragma endregion reloco_unsafe_end
+// Looks into an owner's buffer without taking it.
+struct peek {
+  const int *at = nullptr;
+  void look_into(const buffer &b) { at = b.p; }
+};
+} // namespace a2
+
+// case: good taken_buffer_outlives_its_old_owner run
+void good_taken_buffer_outlives_its_old_owner() {
+  a2::buffer dst;
+  {
+    a2::buffer src;
+    dst.take_from(src);
+  } // `src` dies empty; the buffer is `dst`'s now
+  sink(*dst.p);
+}
+
+// case: bad peeked_buffer_outlives_its_owner run
+void bad_peeked_buffer_outlives_its_owner() {
+  a2::peek view;
+  {
+    a2::buffer src;
+    view.look_into(src); // expect: reloco-borrow @dies
+  }
+  sink(*view.at); // expect: reloco-borrow @dies
 }

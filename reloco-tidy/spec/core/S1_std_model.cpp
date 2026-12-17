@@ -1,0 +1,255 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule S1: the standard library follows the same rules as user code, from stated facts instead of derived ones:
+// its headers cannot carry reloco's tags, and their bodies differ between implementations.
+//
+//  * Owners (vector, string, map, optional, unique_ptr, function, ...) own their elements. What they hand out by
+//    reference, pointer, iterator or view borrows the owner; their non-const members other than accessors mutate
+//    it; elements they are given are copied in, carrying what the elements borrow.
+//  * Co-owners (shared_ptr, weak_ptr): a copy is another owner, not a borrow (Rc::clone).
+//  * Views (string_view, span, reference_wrapper) borrow what they are built from; what they hand out borrows
+//    that memory, not the view (&'a str is Copy).
+//
+// Rust:      Vec, String, BTreeMap, Option, Box, Rc / Weak, &str, &[T].
+// Prevents:  iterator and reference invalidation, views of dead strings, dangling get() results.
+// Stated:    reloco-tidy's StdModel; the rest of namespace std is derived from its bodies.
+
+#include "rules.hpp"
+
+#include <functional>
+#include <algorithm>
+#include <map>
+#include <mutex>
+#include <utility>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+using rules::sink;
+
+// case: bad element_reference_then_push_back run
+void bad_element_reference_then_push_back() {
+  std::vector<long> v{1};
+  const long &r = v[0];
+  for (long i = 0; i < 64; ++i)
+    v.push_back(i); // expect: reloco-borrow
+  sink(r);
+}
+
+// case: bad iterator_then_push_back run
+void bad_iterator_then_push_back() {
+  std::vector<long> v{1, 2};
+  auto it = v.begin();
+  for (long i = 0; i < 64; ++i)
+    v.push_back(i); // expect: reloco-borrow
+  sink(*it);
+}
+
+// case: good copy_of_element_survives_push_back run
+void good_copy_of_element_survives_push_back() {
+  std::vector<long> v{1};
+  const long first = v[0];
+  for (long i = 0; i < 64; ++i)
+    v.push_back(i);
+  sink(first + static_cast<long>(v.size()));
+}
+
+// case: good read_while_element_borrowed run
+void good_read_while_element_borrowed() {
+  std::vector<long> v{1, 2};
+  const long &r = v[1];
+  sink(static_cast<long>(v.size()) + r);
+}
+
+// case: bad view_of_temporary_string run
+void bad_view_of_temporary_string() {
+  const std::string_view sv = std::string(64, 'x'); // expect: reloco-borrow
+  sink(sv[0]);
+}
+
+// case: bad view_outlives_string run
+void bad_view_outlives_string() {
+  std::string_view sv;
+  {
+    const std::string s(64, 'y');
+    sv = s; // expect: reloco-borrow @dies
+  }
+  sink(sv[0]); // expect: reloco-borrow @dies
+}
+
+// case: good view_copied_out_of_short_lived_view run
+void good_view_copied_out_of_short_lived_view() {
+  const std::string s(64, 'z');
+  std::string_view kept;
+  {
+    const std::string_view whole = s;
+    kept = whole.substr(1); // borrows `s`, not `whole`
+  }
+  sink(kept[0]);
+}
+
+// case: bad string_mutated_while_viewed run
+void bad_string_mutated_while_viewed() {
+  std::string s(16, 'a');
+  const std::string_view sv = s;
+  s.append(256, 'b'); // expect: reloco-borrow
+  sink(sv[0]);
+}
+
+// case: bad span_outlives_vector run
+void bad_span_outlives_vector() {
+  std::span<const long> sp;
+  {
+    const std::vector<long> v{1, 2, 3};
+    sp = std::span<const long>(v); // expect: reloco-borrow @dies
+  }
+  sink(sp[0]); // expect: reloco-borrow @dies
+}
+
+// case: bad vector_of_views_outlives_string run
+void bad_vector_of_views_outlives_string() {
+  std::vector<std::string_view> views;
+  {
+    const std::string s(64, 'q');
+    views.push_back(s); // expect: reloco-borrow @dies
+  }
+  sink(views[0][0]); // expect: reloco-borrow @dies
+}
+
+// case: good vector_of_views_within_string_scope run
+void good_vector_of_views_within_string_scope() {
+  const std::string s(64, 'q');
+  std::vector<std::string_view> views;
+  views.push_back(s);
+  views.push_back(s.substr(0, 0).empty() ? std::string_view(s) : std::string_view());
+  sink(views[0][0]);
+}
+
+// case: bad unique_get_then_reset run
+void bad_unique_get_then_reset() {
+  auto p = std::make_unique<long>(4);
+  const long *raw = p.get();
+  p.reset(); // expect: reloco-borrow
+  sink(*raw);
+}
+
+// case: bad map_value_reference_then_erase run
+void bad_map_value_reference_then_erase() {
+  std::map<int, long> m{{1, 10}};
+  const long &r = m.at(1);
+  m.erase(1); // expect: reloco-borrow
+  sink(r);
+}
+
+// case: bad optional_value_then_reset
+// Static only: the value lives inside the optional, so the stale read stays in bounds.
+void bad_optional_value_then_reset() {
+  std::optional<long> o(3);
+  const long &r = *o;
+  o.reset(); // expect: reloco-borrow
+  sink(r);
+}
+
+// case: good shared_copy_outlives_reset_of_original run
+void good_shared_copy_outlives_reset_of_original() {
+  auto a = std::make_shared<long>(5);
+  const std::shared_ptr<long> b = a; // another owner
+  a.reset();
+  sink(*b);
+}
+
+// case: good weak_observer_outlives_reset run
+void good_weak_observer_outlives_reset() {
+  auto a = std::make_shared<long>(6);
+  const std::weak_ptr<long> w = a;
+  a.reset();
+  sink(w.expired() ? 1 : 0);
+}
+
+// case: bad shared_get_then_reset run
+void bad_shared_get_then_reset() {
+  auto a = std::make_shared<long>(7);
+  const long *raw = a.get();
+  a.reset(); // expect: reloco-borrow
+  sink(*raw);
+}
+
+// case: good container_built_from_range_does_not_borrow_it run
+void good_container_built_from_range_does_not_borrow_it() {
+  std::vector<long> src{1, 2, 3};
+  const std::vector<long> copy(src.begin(), src.end());
+  src.clear();
+  sink(copy[0]);
+}
+
+// case: bad function_outlives_captured_local run
+void bad_function_outlives_captured_local() {
+  std::function<long()> f;
+  {
+    long n = 8;
+    f = [&n] { return n; }; // expect: reloco-borrow @dies
+  }
+  sink(f()); // expect: reloco-borrow @dies
+}
+
+// case: bad reference_wrapper_outlives_target run
+void bad_reference_wrapper_outlives_target() {
+  std::vector<std::reference_wrapper<const long>> refs;
+  {
+    const long n = 9;
+    refs.push_back(std::cref(n)); // expect: reloco-borrow @dies
+  }
+  sink(refs[0].get()); // expect: reloco-borrow @dies
+}
+
+// case: bad max_of_temporary
+// Static only: the temporary's stack slot is not reused before the read.
+void bad_max_of_temporary(long a) {
+  const long &m = std::max(a, 1L); // expect: reloco-borrow
+  sink(m);
+}
+
+// case: bad map_subscript_inserts_while_borrowed
+// Static only: std::map does not move its nodes; Rust's entry() takes the map mutably all the same.
+void bad_map_subscript_inserts_while_borrowed() {
+  std::map<int, long> m{{1, 10}};
+  const long &r = m.at(1);
+  m[2] = 20; // expect: reloco-borrow
+  sink(r);
+}
+
+// case: bad pair_of_view_outlives_string run
+void bad_pair_of_view_outlives_string() {
+  std::pair<int, std::string_view> p{0, {}};
+  {
+    const std::string s(64, 'p');
+    p = std::make_pair(1, std::string_view(s)); // expect: reloco-borrow @dies
+  }
+  sink(p.second[0]); // expect: reloco-borrow @dies
+}
+
+// case: bad lock_outlives_mutex
+// Static only: destroying a locked mutex is undefined, not a memory error ASan sees.
+void bad_lock_outlives_mutex() {
+  std::unique_lock<std::mutex> held;
+  {
+    std::mutex m;
+    held = std::unique_lock<std::mutex>(m); // expect: reloco-borrow @dies
+  }
+  sink(held.owns_lock() ? 1 : 0); // expect: reloco-borrow @dies
+}
+
+// case: good owner_of_bytes_does_not_borrow_source_range run
+void good_owner_of_bytes_does_not_borrow_source_range() {
+  std::vector<unsigned char> out;
+  {
+    const std::vector<unsigned char> block{1, 2, 3};
+    out.assign(block.begin(), block.end());
+  }
+  sink(out[0]);
+}

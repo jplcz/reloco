@@ -72,6 +72,29 @@ void good_inside_unsafe_region() {
 #pragma endregion reloco_unsafe_end
 }
 
+#define C10_PRAGMA(x) _Pragma(#x)
+#define C10_BEGIN_UNSAFE_CODE C10_PRAGMA(region reloco_unsafe_begin)
+#define C10_END_UNSAFE_CODE C10_PRAGMA(endregion reloco_unsafe_end)
+
+// case: bad buffer_usage_region_is_not_unsafe_code
+// Clang's opt-out from -Wunsafe-buffer-usage silences a warning about pointer arithmetic; it vouches for nothing.
+void bad_buffer_usage_region_is_not_unsafe_code() {
+#pragma clang unsafe_buffer_usage begin
+  int *p = new int(4); // expect: reloco-unsafe
+  sink(*p);
+  delete p; // expect: reloco-unsafe
+#pragma clang unsafe_buffer_usage end
+}
+
+// case: good inside_stringized_region_macro run
+void good_inside_stringized_region_macro() {
+  C10_BEGIN_UNSAFE_CODE
+  int *p = new int(6); // as RELOCO_BEGIN_UNSAFE_CODE spells it
+  sink(*p);
+  delete p;
+  C10_END_UNSAFE_CODE
+}
+
 // case: bad safe_code_calls_unsafe_tier
 namespace c10 {
 inline int *unsafe_leak_int(int v) { return new int(v); } // the unsafe tier: its callers take over the duty

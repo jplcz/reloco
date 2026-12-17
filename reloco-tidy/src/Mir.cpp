@@ -368,6 +368,20 @@ private:
       value(ne->getInitializer(), out); // what the new object carries
       return;
     }
+    // An aggregate carries what its members are initialised with: a reference member binds its initialiser (the
+    // only glvalue initialiser), a value member copies.
+    llvm::ArrayRef<Expr *> inits;
+    if (const auto *il = llvm::dyn_cast<InitListExpr>(e))
+      inits = il->inits();
+    else if (const auto *pl = llvm::dyn_cast<CXXParenListInitExpr>(e))
+      inits = pl->getInitExprs();
+    if (!inits.empty() && facts_.carrier(e->getType()))
+      for (const Expr *i : inits) {
+        if (i->isGLValue())
+          bind(i, out);
+        else
+          value(i, out);
+      }
   }
 
   // The loans of the value an expression designates when it is copied or moved: a local's loans, or a temporary's.
@@ -382,18 +396,26 @@ private:
       return;
     }
     if (e->isGLValue()) {
-      // A copy of what a call's reference result refers to: what the referenced objects carry.
-      Sources refs;
-      value(e, refs);
-      for (const Source &s : refs) {
-        if (s.kind == Source::loan)
-          out.push_back({Source::copy, body_.loans[s.id].place.root});
-        else
-          out.push_back({Source::deref, s.id});
-      }
+      pointeeCopy(e, out); // a call's reference result
       return;
     }
     value(e, out);
+  }
+
+  // What the object a reference or pointer value refers to carries: for each loan, what its place's local carries.
+  void pointeeCopy(const Expr *e, Sources &out) {
+    if (auto root = pointerRoot(e)) {
+      out.push_back({Source::deref, *root});
+      return;
+    }
+    Sources refs;
+    value(e, refs);
+    for (const Source &s : refs) {
+      if (s.kind == Source::loan)
+        out.push_back({Source::copy, body_.loans[s.id].place.root});
+      else
+        out.push_back({Source::deref, s.id});
+    }
   }
 
   // The loans an argument passes on: for an lvalue reference parameter, a borrow of the argument when the callee
@@ -435,8 +457,13 @@ private:
     const auto from = static_cast<int>(facts_.memberResult(md));
     if (from & static_cast<int>(Facts::ResultFrom::object))
       bind(obj, out);
-    if (from & static_cast<int>(Facts::ResultFrom::objectsBorrows))
-      copyOf(obj, out);
+    if (from & static_cast<int>(Facts::ResultFrom::objectsBorrows)) {
+      // `p->f()`: the object is what the pointer points at.
+      if (obj->getType()->isPointerType() && !llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts()))
+        pointeeCopy(obj, out);
+      else
+        copyOf(obj, out);
+    }
     args(md, range, skip, out);
   }
 

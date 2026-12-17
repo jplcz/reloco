@@ -67,7 +67,10 @@ message(STATUS "reloco-tidy: LLVM ${LLVM_PACKAGE_VERSION} at ${_reloco_tidy_root
 
 add_library(reloco-tidy MODULE
     src/Module.cpp
+    src/AnnotationCheck.cpp
     src/Facts.cpp
+    src/StaticString.cpp
+    src/StdModel.cpp
     src/Mir.cpp
     src/BorrowCheck.cpp
     src/Unsafe.cpp

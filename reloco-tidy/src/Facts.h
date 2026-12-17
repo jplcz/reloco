@@ -14,6 +14,8 @@
 
 #include "llvm/ADT/DenseMap.h"
 
+#include <optional>
+
 namespace reloco::tidy {
 
 // Where a borrow may come from: a parameter, a field of `this`, or (anyThis) anything of `this`.
@@ -72,13 +74,29 @@ public:
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
 
+  // The standard library's classes, as StdModel.cpp states them.
+  enum class StdKind { none, owner, erased, shared, view };
+  static StdKind stdKind(const clang::CXXRecordDecl *rd);
+
 private:
+  // Stated facts for the standard library (StdModel.cpp); nullopt: derive from the body.
+  std::optional<bool> stdCarrier(const clang::CXXRecordDecl *rd);
+  std::optional<ResultFrom> stdMemberResult(const clang::CXXMethodDecl *md);
+  std::optional<bool> stdWritesObject(const clang::CXXMethodDecl *md);
+  std::optional<bool> stdWritesParam(const clang::FunctionDecl *fd, unsigned i);
+  std::optional<bool> stdStoresParam(const clang::FunctionDecl *fd, unsigned i, bool itself);
+  std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
+  std::optional<bool> stdReleasesParam(const clang::FunctionDecl *fd, unsigned i);
+  static clang::QualType getRecordType(const clang::CXXRecordDecl *rd);
+
   bool ownedCarrier(clang::QualType t);
   bool exprWritesObject(const clang::Stmt *s, int depth);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
   bool flows(const clang::Expr *e, const Origin &o, int depth);
   bool storesInto(const clang::Stmt *body, const Origin &o, int depth);
   bool releases(const clang::Stmt *body, const Origin &o);
+  // The function overwrites `field` of the argument bound to `param`: what it read from there was taken.
+  bool takenFrom(const clang::ParmVarDecl *param, const clang::FieldDecl *field);
   void ownedFields(const clang::CXXRecordDecl *rd);
 
   llvm::DenseMap<const clang::Type *, bool> carrier_;
@@ -93,6 +111,7 @@ private:
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
   llvm::DenseMap<const clang::CXXMethodDecl *, bool> writes_;
+  llvm::DenseMap<std::pair<const clang::ParmVarDecl *, const clang::FieldDecl *>, bool> taken_;
   llvm::DenseMap<const clang::CXXMethodDecl *, ResultFrom> result_;
   int depth_ = 0;
 };
@@ -102,5 +121,7 @@ const clang::Expr *strip(const clang::Expr *e);
 
 // The member expression's chain ends at `this` (implicitly or explicitly): `m_`, `this->m_.x`.
 bool rootedAtThis(const clang::Expr *e);
+// `fd` is std::`name`.
+bool isStd(const clang::FunctionDecl *fd, llvm::StringRef name);
 
 } // namespace reloco::tidy

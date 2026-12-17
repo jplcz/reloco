@@ -152,3 +152,38 @@ void bad_copy_out_of_reference_outlives_vector() {
   }
   sink(s[0]); // expect: reloco-borrow @dies
 }
+
+namespace a1 {
+// A pointer wrapper converting from a derived wrapper: the conversion copies the pointer, so the new wrapper
+// carries what the old one points at, not the old wrapper itself.
+struct base {
+  int value = 1;
+};
+struct derived : base {};
+template <typename T> struct ptr {
+  T *at = nullptr;
+  ptr() = default;
+  explicit ptr(T *p) : at(p) {}
+  template <typename U> ptr(const ptr<U> &other) : at(other.at) {} // NOLINT(google-explicit-constructor)
+};
+} // namespace a1
+
+// case: good converted_pointer_outlives_source_reset run
+void good_converted_pointer_outlives_source_reset() {
+  a1::derived d;
+  a1::ptr<a1::derived> p(&d);
+  const a1::ptr<const a1::base> b = p; // derived to base, and to const
+  p = a1::ptr<a1::derived>();
+  sink(b.at->value);
+}
+
+// case: bad converted_pointer_outlives_target run
+void bad_converted_pointer_outlives_target() {
+  a1::ptr<const a1::base> b;
+  {
+    a1::derived d;
+    a1::ptr<a1::derived> p(&d); // expect: reloco-borrow @dies
+    b = p;
+  }
+  sink(b.at->value); // expect: reloco-borrow @dies
+}

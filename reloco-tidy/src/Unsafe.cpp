@@ -6,6 +6,7 @@
 
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
+#include "clang/Lex/MacroArgs.h"
 
 #include <algorithm>
 
@@ -21,17 +22,34 @@ public:
 
   void PragmaDirective(SourceLocation loc, PragmaIntroducerKind) override {
     const SourceLocation at = sm_.getExpansionLoc(loc);
-    // The pragma's text: through a macro, _Pragma's string is in scratch space at the spelling location.
-    llvm::StringRef text = line(sm_.getSpellingLoc(loc));
-    if (!text.contains("reloco_unsafe_"))
-      text = line(at);
+    // The pragma's text, written directly or in the body of a macro that holds _Pragma("...").
+    for (const llvm::StringRef text : {line(sm_.getSpellingLoc(loc)), line(at)})
+      if (marker(text, at))
+        return;
+  }
+
+  // `RELOCO_PRAGMA(region reloco_unsafe_begin)` with `#define RELOCO_PRAGMA(x) _Pragma(#x)`: the text exists only
+  // as the macro's argument.
+  void MacroExpands(const Token &, const MacroDefinition &, SourceRange range, const MacroArgs *args) override {
+    if (!args)
+      return;
+    for (unsigned i = 0; i < args->getNumMacroArguments(); ++i)
+      for (const Token *t = args->getUnexpArgument(i); t->isNot(tok::eof); ++t)
+        if (const IdentifierInfo *id = t->getIdentifierInfo(); id && marker(id->getName(), sm_.getExpansionLoc(range.getBegin())))
+          return;
+  }
+
+private:
+  bool marker(llvm::StringRef text, SourceLocation at) {
     if (text.contains("reloco_unsafe_begin"))
       regions_->mark(sm_, at, true);
     else if (text.contains("reloco_unsafe_end"))
       regions_->mark(sm_, at, false);
+    else
+      return false;
+    return true;
   }
 
-private:
   llvm::StringRef line(SourceLocation l) const {
     bool invalid = false;
     const llvm::StringRef buf = sm_.getBufferData(sm_.getFileID(l), &invalid);

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Facts.h"
+#include "StaticString.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtCXX.h"
@@ -65,6 +66,10 @@ const Expr *strip(const Expr *e) {
   }
 }
 
+bool isStd(const FunctionDecl *fd, llvm::StringRef name) {
+  return fd && fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == name;
+}
+
 bool rootedAtThis(const Expr *e) {
   e = strip(e);
   for (;;) {
@@ -90,8 +95,8 @@ bool rootedAtThis(const Expr *e) {
 }
 
 bool Facts::carrier(QualType t) {
-  if (t.isNull())
-    return false;
+  if (t.isNull() || isStaticString(t))
+    return false; // &'static str: it can never dangle
   t = t.getCanonicalType();
   if (t->isReferenceType())
     return true;
@@ -104,6 +109,12 @@ bool Facts::carrier(QualType t) {
     return false;
   if (auto it = carrier_.find(t.getTypePtr()); it != carrier_.end())
     return it->second;
+  if (stdKind(rd) != StdKind::none) {
+    carrier_[t.getTypePtr()] = false; // a recursive type holds what its other members hold
+    const bool result = *stdCarrier(rd);
+    carrier_[t.getTypePtr()] = result;
+    return result;
+  }
   carrier_[t.getTypePtr()] = false; // a recursive type holds what its other members hold
   const CXXRecordDecl *def = rd->getDefinition();
   bool result = !def; // an incomplete type may hold anything
@@ -143,6 +154,8 @@ bool Facts::ownedCarrier(QualType t) {
   if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
     return ownedCarrier(at->getElementType());
   if (const CXXRecordDecl *rd = t->getAsCXXRecordDecl()) {
+    if (stdKind(rd) != StdKind::none)
+      return carrier(t); // what the standard class carries, as stated
     const CXXRecordDecl *def = rd->getDefinition();
     if (!def)
       return true;
@@ -291,6 +304,8 @@ bool Facts::releases(const Stmt *body, const Origin &o) {
 bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams())
     return false;
+  if (auto stated = stdReleasesParam(fd, i))
+    return *stated;
   const QualType pt = fd->getParamDecl(i)->getType().getNonReferenceType().getCanonicalType();
   if (!pt->isPointerType() && !pt->isRecordType())
     return false;
@@ -315,6 +330,8 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
 bool Facts::writesObject(const CXXMethodDecl *md) {
   if (!md || md->isStatic())
     return false;
+  if (auto stated = stdWritesObject(md))
+    return *stated;
   if (llvm::isa<CXXDestructorDecl>(md))
     return true;
   if (md->isConst())
@@ -398,6 +415,8 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
 bool Facts::writesParam(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams() || !nonConstLvalueRef(fd->getParamDecl(i)->getType()))
     return false;
+  if (auto stated = stdWritesParam(fd, i))
+    return *stated;
   const FunctionDecl *def = definitionOf(fd);
   if (!def || depth_ > maxDepth)
     return true;
@@ -451,6 +470,8 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
 }
 
 Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
+  if (auto stated = stdMemberResult(md))
+    return *stated;
   const QualType ret = md->getReturnType();
   if (!carrier(ret))
     return ResultFrom::nothing;
@@ -591,12 +612,48 @@ static bool byValueClass(const FunctionDecl *fd, unsigned i) {
   return !t->isReferenceType() && t->isRecordType();
 }
 
+bool Facts::takenFrom(const ParmVarDecl *param, const FieldDecl *field) {
+  const auto key = std::make_pair(param, field);
+  if (auto it = taken_.find(key); it != taken_.end())
+    return it->second;
+  const auto *fn = llvm::dyn_cast<FunctionDecl>(param->getDeclContext());
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *param;
+    const FieldDecl *field;
+    bool found = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool target(const Expr *lhs) const {
+      const auto *me = llvm::dyn_cast<MemberExpr>(lhs->IgnoreParenImpCasts());
+      if (!me || me->getMemberDecl() != field)
+        return false;
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(me->getBase()));
+      return dre && dre->getDecl() == param;
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      found |= b->getOpcode() == BO_Assign && target(b->getLHS());
+      return !found;
+    }
+  } v;
+  v.param = param;
+  v.field = field;
+  if (fn && fn->getBody())
+    v.TraverseStmt(fn->getBody());
+  taken_[key] = v.found;
+  return v.found;
+}
+
 bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (!e || depth > 16)
     return false;
-  if (!o.throughCopies)
-    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e->IgnoreParens());
-        ic && ic->getCastKind() == CK_LValueToRValue) {
+  if (!o.throughCopies) {
+    // Conversions of the read value (a derived pointer to its base) keep it a read.
+    const Expr *v = e->IgnoreParens();
+    while (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(v)) {
+      if (ic->getCastKind() == CK_LValueToRValue)
+        break;
+      v = ic->getSubExpr()->IgnoreParens();
+    }
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(v); ic && ic->getCastKind() == CK_LValueToRValue) {
       // Reading a value stored in the origin (a member, an element) copies what the origin carries; only an
       // owned pointer read this way still points into the origin itself.
       const Expr *read = strip(ic->getSubExpr());
@@ -604,11 +661,22 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
         if (!fd || !fd->getType()->isPointerType() || !mayOwnField(fd))
           return false;
+        // Taken out of the argument (Rust's mem::take): the function also overwrites that member of it, so the
+        // owned memory moves to the reader instead of being borrowed from the argument.
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(me->getBase()));
+            dre && o.param && dre->getDecl() == o.param && takenFrom(o.param, fd))
+          return false;
       } else if (llvm::isa<ArraySubscriptExpr>(read) ||
                  (llvm::isa<UnaryOperator>(read) && llvm::cast<UnaryOperator>(read)->getOpcode() == UO_Deref)) {
         return false;
+      } else if (llvm::isa<CallExpr>(read)) {
+        return false; // the value a returned reference refers to (std::forward(v))
+      } else if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(read);
+                 dre && dre->getDecl()->getType()->isReferenceType()) {
+        return false; // the value a reference refers to: a copy of the argument, not the argument
       }
     }
+  }
   e = strip(e);
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
     return flows(ce->getSubExpr(), o, depth + 1);
@@ -733,7 +801,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         return true;
       args = args.drop_front();
     }
-    if (fd && fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward"))
+    if (isStd(fd, "move") || isStd(fd, "forward"))
       return !args.empty() && flows(args[0], o, depth + 1);
     for (unsigned i = 0; i < args.size(); ++i)
       if ((o.throughCopies || !fd || !byValueClass(fd, i)) && (!fd || paramFlows(fd, i, !o.throughCopies)) &&
@@ -762,8 +830,31 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
-      if (c->getOperator() == OO_Equal && c->getNumArgs() == 2 && rootedAtThis(c->getArg(0)))
-        found |= facts->carrier(c->getArg(0)->getType()) && facts->flowsFrom(c->getArg(1), *o);
+      if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !rootedAtThis(c->getArg(0)) ||
+          !facts->carrier(c->getArg(0)->getType()))
+        return true;
+      // A copy or move assignment copies the value, as a copy constructor does; another assignment operator
+      // stores what its own body stores.
+      const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
+      if (!o->throughCopies && md &&
+          (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || !facts->storesParam(md, 0, true)))
+        return true;
+      found |= facts->flowsFrom(c->getArg(1), *o);
+      return !found;
+    }
+    // Construction in place, as optional and expected build their value: `new (&member) T(...)`.
+    bool VisitCXXNewExpr(CXXNewExpr *n) {
+      if (n->getNumPlacementArgs() != 1 || !n->getInitializer())
+        return true;
+      const Expr *at = n->getPlacementArg(0)->IgnoreParenCasts();
+      if (const auto *u = llvm::dyn_cast<UnaryOperator>(at); u && u->getOpcode() == UO_AddrOf)
+        at = u->getSubExpr();
+      else if (const auto *c = llvm::dyn_cast<CallExpr>(at); c && isStd(c->getDirectCallee(), "addressof") &&
+                                                                 c->getNumArgs() == 1)
+        at = c->getArg(0);
+      else
+        return true;
+      found |= rootedAtThis(at) && facts->carrier(n->getAllocatedType()) && facts->flowsFrom(n->getInitializer(), *o);
       return !found;
     }
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
@@ -785,6 +876,8 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
   if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
     return false;
+  if (auto stated = stdStoresParam(fd, i, itself))
+    return *stated;
   if (md->getParent()->isLambda())
     return false;
   const FunctionDecl *def = definitionOf(fd);
@@ -807,7 +900,7 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
         break;
       if (!init->isWritten() || !init->getInit())
         continue;
-      const FieldDecl *member = init->getMember();
+      const FieldDecl *member = init->getAnyMember(); // a member of an anonymous union included
       const bool keeps = member ? (ownedField(member) ? ownedCarrier(member->getType()) : carrier(member->getType()))
                                 : init->isBaseInitializer() || init->isDelegatingInitializer();
       result = keeps && flowsFrom(init->getInit(), o);
@@ -824,6 +917,8 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
     return storesParam(fd, i, itself);
   if (!carrier(fd->getReturnType()))
     return false;
+  if (auto stated = stdParamFlows(fd, i, itself))
+    return *stated;
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
     return true; // nothing says otherwise
