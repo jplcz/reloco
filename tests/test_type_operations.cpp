@@ -146,7 +146,7 @@ TEST(TypeOperationsTest, NonTrivialTypeTableIsSingleton) {
 TEST(TypeOperationsTest, DestroyOneInvokesDestructor) {
   int destroy_count = 0;
   raw_slot<tracked> slot;
-  new (slot.ptr()) tracked(9, &destroy_count);
+  RELOCO_UNSAFE("@@REASON@@") { new (slot.ptr()) tracked(9, &destroy_count); }
   get_type_operations_for<tracked>()->destroy_one(metadata_for<tracked>, slot.ptr());
   EXPECT_EQ(destroy_count, 1);
 }
@@ -185,7 +185,7 @@ TEST(TypeOperationsTest, RelocateOneMovesValueAndDestroysExactlyOnceOverall) {
   int destroy_count = 0;
   raw_slot<tracked> src_slot;
   raw_slot<tracked> dest_slot;
-  new (src_slot.ptr()) tracked(55, &destroy_count);
+  RELOCO_UNSAFE("@@REASON@@") { new (src_slot.ptr()) tracked(55, &destroy_count); }
 
   get_type_operations_for<tracked>()->relocate_one(metadata_for<tracked>, dest_slot.ptr(), src_slot.ptr());
 

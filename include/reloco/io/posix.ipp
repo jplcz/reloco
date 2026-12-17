@@ -128,9 +128,8 @@ RELOCO_API result<void> posix_wakeup::open() noexcept {
   write_fd_ = fd;
 #else
   reloco::array<int, 2> fds{{-1, -1}};
-  RELOCO_BEGIN_UNSAFE_CODE
-  const int rc = ::pipe(fds.data());
-  RELOCO_END_UNSAFE_CODE
+  int rc = -1;
+  RELOCO_UNSAFE("pipe writes exactly two ints, the size of fds") { rc = ::pipe(fds.data()); }
   if (rc != 0) {
     return reloco::unexpected(detail::posix::last_error());
   }
@@ -167,18 +166,20 @@ RELOCO_API void posix_wakeup::signal() noexcept {
   const int saved = errno; // signal handlers must not change errno
   const std::uint64_t one = 1;
   ssize_t n = 0;
-  RELOCO_BEGIN_UNSAFE_CODE
+  // write reads sizeof(one) bytes from one
+
   do {
     // 8 bytes for an eventfd; a pipe takes them too.
     n = ::write(write_fd_, &one, sizeof(one));
   } while (n < 0 && errno == EINTR);
-  RELOCO_END_UNSAFE_CODE
+
   errno = saved; // EAGAIN means it is readable already, which is all we want
 }
 
 RELOCO_API void posix_wakeup::drain() noexcept {
   reloco::array<std::uint64_t, 8> buf{};
-  RELOCO_BEGIN_UNSAFE_CODE
+  // read writes at most sizeof(buf) bytes into buf
+
   for (;;) {
     const ssize_t n = ::read(read_fd_, buf.data(), sizeof(buf));
     if (n > 0 && read_fd_ != write_fd_ && static_cast<std::size_t>(n) == sizeof(buf)) {
@@ -189,12 +190,12 @@ RELOCO_API void posix_wakeup::drain() noexcept {
     }
     break;
   }
-  RELOCO_END_UNSAFE_CODE
-      // Clear the flag only now that the descriptor is empty. A signal before this line saw the flag set and did not
-      // write, but this exchange reads its store, so its work (queued before it signalled) is visible to the caller,
-      // who looks for work next. A signal after this line writes again. Clearing first instead would let the reads
-      // swallow a racing signal's byte while leaving the flag set: every later signal would be skipped.
-      (void) pending_.exchange(false, std::memory_order_acq_rel);
+
+  // Clear the flag only now that the descriptor is empty. A signal before this line saw the flag set and did not
+  // write, but this exchange reads its store, so its work (queued before it signalled) is visible to the caller,
+  // who looks for work next. A signal after this line writes again. Clearing first instead would let the reads
+  // swallow a racing signal's byte while leaving the flag set: every later signal would be skipped.
+  (void)pending_.exchange(false, std::memory_order_acq_rel);
 }
 
 } // namespace reloco::io

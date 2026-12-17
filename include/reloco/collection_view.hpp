@@ -273,7 +273,8 @@ public:
    * @brief Returns the contiguous data pointer with a debug-only
    * precondition check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_data() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      const T *unsafe_data() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(supports_direct_access(), "collection_view does not support contiguous data access");
     return vtbl_->data(ctx_);
   }
@@ -300,7 +301,8 @@ public:
   /**
    * @brief Accesses an element with a debug-only bounds check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(vtbl_ && index < vtbl_->size(ctx_), "collection_view index out of bounds");
     return vtbl_->at(ctx_, index);
   }
@@ -454,7 +456,8 @@ public:
    * @brief Returns the contiguous data pointer with a debug-only
    * precondition check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(mvtbl_ && mvtbl_->data, "mutable_collection_view does not support contiguous data access");
     return mvtbl_->data(this->context());
   }
@@ -467,7 +470,8 @@ public:
   [[nodiscard]] const T &at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND { return base::at(index); }
 
   /** @brief Read-only counterpart of the mutable @ref unsafe_at, with a debug-only bounds check. */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
+      RELOCO_LIFETIMEBOUND {
     return base::unsafe_at(index);
   }
 
@@ -493,7 +497,8 @@ public:
   /**
    * @brief Accesses an element with a debug-only bounds check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(mvtbl_ && index < this->size(), "mutable_collection_view index out of bounds");
     return mvtbl_->at(this->context(), index);
   }
@@ -624,7 +629,10 @@ template <typename T> struct collection_view_traits<std::span<T>> {
 
   static std::size_t size(const std::span<T> &c) noexcept { return c.size(); }
   static bool empty(const std::span<T> &c) noexcept { return c.empty(); }
-  static T &at(const std::span<T> &c, std::size_t index) noexcept { return c[index]; }
+  static T &at(const std::span<T> &c, std::size_t index) noexcept {
+    // collection_view checks index < size() before it calls at
+    return c[index];
+  }
   static T *data(const std::span<T> &c) noexcept { return c.data(); }
 };
 

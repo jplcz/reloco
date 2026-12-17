@@ -31,8 +31,8 @@ void bad_naked_new_and_delete() {
 // case: bad array_new_and_delete
 void bad_array_new_and_delete() {
   char *p = new char[8]; // expect: reloco-unsafe
-  p[0] = 'a';
-  sink(p[0]);
+  *p = 'a';
+  sink(*p);
   delete[] p; // expect: reloco-unsafe
 }
 

@@ -128,7 +128,7 @@ TEST(LatchTest, WaitersWakeOnLastArrival) {
 }
 
 #ifndef RELOCO_DISABLE_ASSERT
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE // gtest's death-test macros call fprintf
+
 TEST(LatchDeathTest, CountingDownPastZeroAsserts) {
   EXPECT_DEATH(
       {
@@ -137,5 +137,5 @@ TEST(LatchDeathTest, CountingDownPastZeroAsserts) {
       },
       "");
 }
-RELOCO_END_UNSAFE_BUFFER_USAGE
+
 #endif

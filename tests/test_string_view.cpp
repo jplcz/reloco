@@ -38,12 +38,12 @@ TEST(StringViewTest, ProvidesCheckedOperations) {
 TEST(StringViewTest, ProvidesExplicitlyUnsafeAccessors) {
   reloco::string_view view = "value";
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(view.unsafe_front(), 'v');
-  EXPECT_EQ(view.unsafe_back(), 'e');
-  EXPECT_EQ(view.unsafe_substr(1, 3), "alu");
-  EXPECT_EQ(view.unsafe_data(), view.data());
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(view.unsafe_front(), 'v');
+    EXPECT_EQ(view.unsafe_back(), 'e');
+    EXPECT_EQ(view.unsafe_substr(1, 3), "alu");
+    EXPECT_EQ(view.unsafe_data(), view.data());
+  }
 }
 
 TEST(StringViewSpanInteropTest, ConvertsBothWays) {

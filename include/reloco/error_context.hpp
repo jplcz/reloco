@@ -77,7 +77,7 @@ public:
   // NOLINTNEXTLINE(reloco-ref-qualified-member): returns a static string literal, not storage owned by the chain.
   [[nodiscard]] constexpr const char *RELOCO_STATIC_STR note(std::size_t i) const noexcept {
     RELOCO_ASSERT(i < count_, "error_chain note index out of range");
-    return notes_[count_ - 1 - i];
+    RELOCO_UNSAFE("i was checked to be below count_, and count_ never exceeds Depth") { return notes_[count_ - 1 - i]; }
   }
 
   /** @brief Adds a note (a string literal) as the newest one; drops the oldest if full. */
@@ -115,7 +115,7 @@ public:
 
 private:
   error code_;
-  array<const char *, Depth> notes_{};
+  array<const char *RELOCO_STATIC_STR, Depth> notes_{};
   std::size_t count_{0};
   bool truncated_{false};
 };

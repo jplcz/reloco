@@ -11,11 +11,6 @@
 using reloco::bytes;
 using reloco::bytes_mut;
 
-// This file compares raw byte contents with std::memcmp throughout, which
-// clang flags as -Wunsafe-buffer-usage-in-libc-call; treated as a single
-// checked boundary like reloco/bytes.hpp itself.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 // Every allocation request fails, exercising the allocation-failure paths
@@ -23,7 +18,11 @@ namespace {
 struct exhausted_allocator_tag {};
 
 reloco::span<const std::byte> str_span(const char *s) noexcept {
-  return reloco::span<const std::byte>(reinterpret_cast<const std::byte *>(s), std::strlen(s));
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    return reloco::span<const std::byte>(reinterpret_cast<const std::byte *>(s), std::strlen(s));
+  }
 }
 
 } // namespace
@@ -77,7 +76,11 @@ TEST(BytesMutTest, TryPutSliceAppendsSlice) {
   ASSERT_TRUE(buf.try_put_slice(str_span("hello")));
   ASSERT_TRUE(buf.try_put_slice(str_span(" world")));
   EXPECT_EQ(buf.len(), 11u);
-  EXPECT_EQ(std::memcmp(buf.data(), "hello world", 11), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(buf.data(), "hello world", 11), 0);
+  }
 }
 
 TEST(BytesMutTest, TryExtendFromSliceIsAliasForPutSlice) {
@@ -165,18 +168,18 @@ TEST(BytesMutTest, ClearResetsLengthNotCapacity) {
   EXPECT_EQ(buf.capacity(), cap_before);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(BytesMutTest, MoveConstructTransfersOwnership) {
-  auto res = bytes_mut::try_create();
-  bytes_mut buf = std::move(*res);
-  ASSERT_TRUE(buf.try_put_slice(str_span("hello")));
-  bytes_mut moved(std::move(buf));
-  EXPECT_EQ(moved.len(), 5u);
-  EXPECT_EQ(buf.len(), 0u); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
-  EXPECT_EQ(buf.data(), nullptr);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    auto res = bytes_mut::try_create();
+    bytes_mut buf = std::move(*res);
+    ASSERT_TRUE(buf.try_put_slice(str_span("hello")));
+    bytes_mut moved(std::move(buf));
+    EXPECT_EQ(moved.len(), 5u);
+    EXPECT_EQ(buf.len(), 0u); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    EXPECT_EQ(buf.data(), nullptr);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(BytesMutTest, MoveAssignReleasesPreviousBuffer) {
   auto a_res = bytes_mut::try_create();
@@ -189,7 +192,11 @@ TEST(BytesMutTest, MoveAssignReleasesPreviousBuffer) {
 
   a = std::move(b);
   EXPECT_EQ(a.len(), 5u);
-  EXPECT_EQ(std::memcmp(a.data(), "bbbbb", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(a.data(), "bbbbb", 5), 0);
+  }
 }
 
 TEST(BytesMutTest, ManyPushesGrowRepeatedly) {
@@ -210,7 +217,11 @@ TEST(BytesMutTest, AsSpanReflectsCurrentContents) {
   ASSERT_TRUE(buf.try_put_slice(str_span("xyz")));
   auto sp = buf.as_span();
   EXPECT_EQ(sp.size(), 3u);
-  EXPECT_EQ(std::memcmp(sp.data(), "xyz", 3), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(sp.data(), "xyz", 3), 0);
+  }
 }
 
 TEST(BytesMutTest, TryReserveFailsWhenAllocatorExhausted) {
@@ -247,7 +258,11 @@ TEST(BytesMutTest, FreezeNonEmptyBufferPreservesContents) {
   auto frozen = std::move(buf).try_freeze();
   ASSERT_TRUE(frozen.has_value());
   EXPECT_EQ(frozen->size(), 11u);
-  EXPECT_EQ(std::memcmp(frozen->data(), "hello world", 11), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(frozen->data(), "hello world", 11), 0);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -261,28 +276,28 @@ TEST(BytesTest, DefaultConstructedIsEmpty) {
   EXPECT_EQ(b.data(), nullptr);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(BytesTest, MovedFromIsEmpty) {
-  // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
-  // it was a use after free.
-  auto made = bytes::try_copy_from(str_span("hello"));
-  ASSERT_TRUE(made.has_value());
-  bytes source = std::move(*made);
-  bytes moved(std::move(source));
-  EXPECT_TRUE(source.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
-  EXPECT_EQ(source.data(), nullptr);
-  EXPECT_FALSE(source.try_at(0).has_value());
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    // The moved-from bytes kept its pointer and length while giving up the buffer: once the new owner let go, reading
+    // it was a use after free.
+    auto made = bytes::try_copy_from(str_span("hello"));
+    ASSERT_TRUE(made.has_value());
+    bytes source = std::move(*made);
+    bytes moved(std::move(source));
+    EXPECT_TRUE(source.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+    EXPECT_EQ(source.data(), nullptr);
+    EXPECT_FALSE(source.try_at(0).has_value());
 
-  bytes assigned;
-  assigned = std::move(moved);
-  EXPECT_TRUE(moved.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
-  EXPECT_FALSE(moved.try_at(0).has_value());
-  ASSERT_EQ(assigned.size(), 5U);
-  assigned.clear();
-  EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
+    bytes assigned;
+    assigned = std::move(moved);
+    EXPECT_TRUE(moved.is_empty()); // NOLINT(bugprone-use-after-move): checking the moved-from state
+    EXPECT_FALSE(moved.try_at(0).has_value());
+    ASSERT_EQ(assigned.size(), 5U);
+    assigned.clear();
+    EXPECT_TRUE(moved.as_span().empty()); // NOLINT(bugprone-use-after-move): no view of the freed buffer remains
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(BytesTest, TryCopyFromEmptySpanProducesEmptyBytes) {
   auto res = bytes::try_copy_from(reloco::span<const std::byte>());
@@ -294,7 +309,11 @@ TEST(BytesTest, TryCopyFromCopiesData) {
   auto res = bytes::try_copy_from(str_span("hello"));
   ASSERT_TRUE(res.has_value());
   EXPECT_EQ(res->size(), 5u);
-  EXPECT_EQ(std::memcmp(res->data(), "hello", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(res->data(), "hello", 5), 0);
+  }
 }
 
 TEST(BytesTest, TryCopyFromFailsWhenAllocatorExhausted) {
@@ -334,7 +353,11 @@ TEST(BytesTest, SliceSharesStorageAndAdjustsView) {
   bytes b = std::move(*res);
   bytes mid = b.slice(6, 5);
   EXPECT_EQ(mid.size(), 5u);
-  EXPECT_EQ(std::memcmp(mid.data(), "world", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(mid.data(), "world", 5), 0);
+  }
 }
 
 TEST(BytesTest, TrySliceOutOfRangeFails) {
@@ -350,9 +373,17 @@ TEST(BytesTest, SplitToKeepsRemainderInOriginal) {
   bytes b = std::move(*res);
   bytes front = b.split_to(6);
   EXPECT_EQ(front.size(), 6u);
-  EXPECT_EQ(std::memcmp(front.data(), "hello ", 6), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(front.data(), "hello ", 6), 0);
+  }
   EXPECT_EQ(b.size(), 5u);
-  EXPECT_EQ(std::memcmp(b.data(), "world", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(b.data(), "world", 5), 0);
+  }
 }
 
 TEST(BytesTest, SplitOffKeepsPrefixInOriginal) {
@@ -360,9 +391,17 @@ TEST(BytesTest, SplitOffKeepsPrefixInOriginal) {
   bytes b = std::move(*res);
   bytes back = b.split_off(6);
   EXPECT_EQ(b.size(), 6u);
-  EXPECT_EQ(std::memcmp(b.data(), "hello ", 6), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(b.data(), "hello ", 6), 0);
+  }
   EXPECT_EQ(back.size(), 5u);
-  EXPECT_EQ(std::memcmp(back.data(), "world", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(back.data(), "world", 5), 0);
+  }
 }
 
 TEST(BytesTest, TrySplitToOutOfRangeFails) {
@@ -413,7 +452,11 @@ TEST(BytesTest, AsSpanReflectsView) {
   bytes b = std::move(*res);
   auto sp = b.as_span();
   EXPECT_EQ(sp.size(), 5u);
-  EXPECT_EQ(std::memcmp(sp.data(), "hello", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(sp.data(), "hello", 5), 0);
+  }
 }
 
 TEST(BytesTest, SharingKeepsStorageAliveAfterOriginalCleared) {
@@ -423,12 +466,14 @@ TEST(BytesTest, SharingKeepsStorageAliveAfterOriginalCleared) {
   a.clear();
   EXPECT_TRUE(a.is_empty());
   ASSERT_EQ(b.size(), 5u);
-  EXPECT_EQ(std::memcmp(b.data(), "hello", 5), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::memcmp throughout, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp itself.") {
+    EXPECT_EQ(std::memcmp(b.data(), "hello", 5), 0);
+  }
 }
 
 TEST(BytesTest, IsTriviallyRelocatable) {
   EXPECT_TRUE(reloco::is_trivially_relocatable_v<bytes>);
   EXPECT_TRUE(reloco::is_trivially_relocatable_v<bytes_mut>);
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

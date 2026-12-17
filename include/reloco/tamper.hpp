@@ -2,8 +2,6 @@
 #pragma once
 #include "masked_byte_region.hpp"
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 namespace security {
@@ -289,5 +287,3 @@ public:
 using tamper_bool = tamper_bool_impl<void>;
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

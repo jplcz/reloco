@@ -80,18 +80,18 @@ TEST(SharedLockTest, UnlockThenLockRoundTrips) {
   EXPECT_TRUE(lk.owns_lock());
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SharedLockTest, MoveConstructionTransfersOwnership) {
-  reloco::shared_mutex m;
-  reloco::shared_lock<reloco::shared_mutex> lk1(m);
-  reloco::shared_lock<reloco::shared_mutex> lk2(std::move(lk1));
-  EXPECT_FALSE(lk1.owns_lock());
-  EXPECT_EQ(lk1.mutex(), nullptr);
-  EXPECT_TRUE(lk2.owns_lock());
-  EXPECT_EQ(lk2.mutex(), &m);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    reloco::shared_mutex m;
+    reloco::shared_lock<reloco::shared_mutex> lk1(m);
+    reloco::shared_lock<reloco::shared_mutex> lk2(std::move(lk1));
+    EXPECT_FALSE(lk1.owns_lock());
+    EXPECT_EQ(lk1.mutex(), nullptr);
+    EXPECT_TRUE(lk2.owns_lock());
+    EXPECT_EQ(lk2.mutex(), &m);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(SharedLockTest, MoveAssignmentReleasesPreviouslyHeldMutex) {
   reloco::shared_mutex m1;

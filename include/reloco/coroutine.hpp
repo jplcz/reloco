@@ -59,11 +59,6 @@
 #define RELOCO_CORO_NOINLINE
 #endif
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise protocol.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 template <typename T = void> class task;
@@ -80,14 +75,20 @@ public:
   // plain operator delete the compiler must call from the ramp's cleanup
   // path, and that diagnostic lands in user code where it cannot be silenced.
   RELOCO_CORO_NOINLINE static void *operator new(std::size_t size) noexcept {
-    auto block = default_allocator().allocate(size, alignof(std::max_align_t));
-    return block ? block.value().ptr : nullptr;
+    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
+                  "protocol.") {
+      auto block = default_allocator().allocate(size, alignof(std::max_align_t));
+      return block ? block.value().ptr : nullptr;
+    }
   }
 
   // Sized form: the compiler passes the frame size, so no header is stored.
   RELOCO_CORO_NOINLINE static void operator delete(void *frame, std::size_t size) noexcept {
-    if (frame)
-      default_allocator().deallocate(frame, size);
+    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
+                  "protocol.") {
+      if (frame)
+        default_allocator().deallocate(frame, size);
+    }
   }
 
   void set_continuation(std::coroutine_handle<> cont) noexcept { cont_ = cont; }
@@ -186,7 +187,10 @@ public:
 
 protected:
   template <typename... Args> void emplace_result(Args &&...args) noexcept {
-    new (&r_) result<T>(std::forward<Args>(args)...);
+    RELOCO_UNSAFE("Unsafe by design: coroutine frames are raw allocations managed through the compiler-defined promise "
+                  "protocol.") {
+      new (&r_) result<T>(std::forward<Args>(args)...);
+    }
     has_ = true;
   }
 
@@ -354,10 +358,6 @@ RELOCO_CORO_WRAPPER inline task<void> task_promise<void>::get_return_object_on_a
 } // namespace detail
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 #else
 #define RELOCO_HAS_COROUTINES 0

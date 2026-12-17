@@ -38,19 +38,18 @@ template <class T, std::size_t W> struct lane_traits {
   [[nodiscard]] static constexpr type load(span<const std::remove_const_t<T>> from) noexcept {
     RELOCO_KERNEL_CHECK(from.size() == W, "lane_traits::load: span must hold exactly W elements");
     type lane{};
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     for (std::size_t k = 0; k < W; ++k)
       lane.unchecked_at(k) = from.unchecked_at(k);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     return lane;
   }
 
   static constexpr void store(span<std::remove_const_t<T>> to, const type &lane) noexcept {
     RELOCO_KERNEL_CHECK(to.size() == W, "lane_traits::store: span must hold exactly W elements");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     for (std::size_t k = 0; k < W; ++k)
       to.unchecked_at(k) = lane.unchecked_at(k);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 };
 

@@ -126,8 +126,10 @@ template <typename P> constexpr array<typename P::value_type, 256> crc_make_tabl
   array<T, 256> table{};
   // Entry i is byte i run through an empty register: the step for one byte, whichever end of the register it
   // enters at (crc_step_table aligns the index accordingly).
+
   for (unsigned i = 0; i < 256; ++i)
     table[i] = crc_step_bitwise<P>(T{0}, static_cast<unsigned char>(i));
+
   return table;
 }
 
@@ -138,9 +140,12 @@ constexpr typename P::value_type crc_step_table(typename P::value_type reg, unsi
   using T = typename P::value_type;
   constexpr T mask = crc_mask<T, P::width>();
   if constexpr (P::refin) {
+
     return static_cast<T>((P::width > 8 ? (reg >> 8) : T{0}) ^ crc_table<P>[(reg ^ byte) & 0xFFU]);
+
   } else {
     const auto index = static_cast<std::size_t>(((reg >> (P::width - 8)) ^ byte) & 0xFFU);
+
     return static_cast<T>(((P::width > 8 ? (reg << 8) : T{0}) ^ crc_table<P>[index]) & mask);
   }
 }

@@ -56,6 +56,7 @@ void AnnotationCheck::registerMatchers(MatchFinder *finder) {
 }
 
 void AnnotationCheck::check(const MatchFinder::MatchResult &result) {
+  regions_->collect(*result.Context);
   const SourceManager &sm = *result.SourceManager;
   auto skip = [&](const Decl *d) {
     return d->isInStdNamespace() || sm.isInSystemHeader(sm.getExpansionLoc(d->getLocation()));

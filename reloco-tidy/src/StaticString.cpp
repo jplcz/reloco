@@ -31,8 +31,55 @@ bool isStaticString(QualType t) {
 }
 
 namespace {
+// The type an object expression was declared with, sugar kept: `array<const char *RELOCO_STATIC_STR, 4> notes_`.
+QualType declaredType(const Expr *obj) {
+  obj = obj->IgnoreParenImpCasts();
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(obj))
+    return me->getMemberDecl()->getType();
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(obj))
+    return dre->getDecl()->getType();
+  return QualType();
+}
+
+// Whether @p obj was declared as a class template specialization with a static-string argument of type @p t: what a
+// container of static strings holds and hands out is static (Rust: `Vec<&'static str>`).
+bool markedArgument(const Expr *obj, QualType t) {
+  QualType d = declaredType(obj);
+  if (d.isNull() || t.isNull())
+    return false;
+  d = d.getNonReferenceType();
+  const QualType want = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  for (int guard = 0; !d.isNull() && guard < 32; ++guard) {
+    if (const auto *ts = d->getAs<TemplateSpecializationType>()) {
+      for (const TemplateArgument &a : ts->template_arguments())
+        if (a.getKind() == TemplateArgument::Type && isStaticString(a.getAsType()) &&
+            a.getAsType().getCanonicalType().getUnqualifiedType() == want)
+          return true;
+      return false;
+    }
+    const QualType next = d->getLocallyUnqualifiedSingleStepDesugaredType();
+    if (next.getTypePtr() == d.getTypePtr())
+      return false;
+    d = next;
+  }
+  return false;
+}
+
+// The object a member call acts on.
+const Expr *callObject(const Expr *e) {
+  e = e->IgnoreParens();
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e))
+    return mc->getImplicitObjectArgument();
+  if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+      oc && llvm::isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()) && oc->getNumArgs() > 0)
+    return oc->getArg(0);
+  return nullptr;
+}
+
 // An element of an array whose element type is a static string: `notes_[i]`.
 bool staticElement(const Expr *e) {
+  if (const Expr *obj = callObject(e))
+    return markedArgument(obj, e->getType());
   const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e->IgnoreParens());
   if (!as)
     return false;
@@ -123,8 +170,8 @@ void StaticStringCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(cxxConstructExpr().bind("construct"), this);
 }
 
-void StaticStringCheck::require(const Expr *value, QualType into, const SourceManager &sm) {
-  if (!value || !isStaticString(into) || isStaticValue(value))
+void StaticStringCheck::require(const Expr *value, QualType into, const SourceManager &sm, bool marked) {
+  if (!value || !(marked || isStaticString(into)) || isStaticValue(value))
     return;
   const SourceLocation at = value->getBeginLoc();
   if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at))
@@ -134,6 +181,7 @@ void StaticStringCheck::require(const Expr *value, QualType into, const SourceMa
 }
 
 void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
+  regions_->collect(*result.Context);
   const SourceManager &sm = *result.SourceManager;
   const auto &n = result.Nodes;
   // Unsafe code vouches for its own values; a template is checked in its instantiations.
@@ -162,7 +210,7 @@ void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
       require(init->getInit(), f->getType(), sm);
   } else if (const auto *as = n.getNodeAs<BinaryOperator>("assign")) {
     if (!trusted(enclosing(as)))
-      require(as->getRHS(), as->getLHS()->getType(), sm);
+      require(as->getRHS(), as->getLHS()->getType(), sm, staticElement(as->getLHS()));
   } else if (const auto *ret = n.getNodeAs<ReturnStmt>("return")) {
     const DeclContext *dc = enclosing(ret);
     const auto *fn = llvm::dyn_cast_or_null<FunctionDecl>(dc);
@@ -175,8 +223,12 @@ void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
     llvm::ArrayRef<const Expr *> args(call->getArgs(), call->getNumArgs());
     if (llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa<CXXMethodDecl>(fd))
       args = args.drop_front();
-    for (unsigned i = 0; i < args.size() && i < fd->getNumParams(); ++i)
-      require(args[i], fd->getParamDecl(i)->getType(), sm);
+    const Expr *obj = callObject(call);
+    for (unsigned i = 0; i < args.size() && i < fd->getNumParams(); ++i) {
+      const QualType pt = fd->getParamDecl(i)->getType();
+      // Into a container of static strings (`notes.push_back(p)`): the element must be static.
+      require(args[i], pt, sm, obj && markedArgument(obj, pt));
+    }
   } else if (const auto *ce = n.getNodeAs<CXXConstructExpr>("construct")) {
     const CXXConstructorDecl *ctor = ce->getConstructor();
     if (trusted(enclosing(ce)))

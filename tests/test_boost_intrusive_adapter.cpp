@@ -83,20 +83,23 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfRelinksWithInsertInserterIntoAnotherSet
 }
 
 TEST(BoostIntrusiveAdapterTest, ExtractIfReleasesWithDefaultDeleteDisposer) {
-  auto *a = new item(1, true);
-  auto *b = new item(2, false);
-  item_list active;
-  active.push_back(*a);
-  active.push_back(*b);
+  RELOCO_UNSAFE(
+      "the list holds a and b; extract_if deletes a once through the disposer and the test deletes b once at the end") {
+    auto *a = new item(1, true);
+    auto *b = new item(2, false);
+    item_list active;
+    active.push_back(*a);
+    active.push_back(*b);
 
-  reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
-    tx.release_to(reloco::boost_intrusive::default_delete_disposer<item>());
-  });
+    reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto &&tx_obj) {
+      auto &tx = tx_obj.as_known();
+      tx.release_to(reloco::boost_intrusive::default_delete_disposer<item>());
+    });
 
-  ASSERT_EQ(active.size(), 1u);
-  EXPECT_EQ(&active.front(), b);
-  delete b;
+    ASSERT_EQ(active.size(), 1u);
+    EXPECT_EQ(&active.front(), b);
+    delete b;
+  }
 }
 
 // A foreign API that only ever hands back a `list_member_hook<>*` can

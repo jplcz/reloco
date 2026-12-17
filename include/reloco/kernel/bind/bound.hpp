@@ -86,6 +86,7 @@ template <bool AllowAlias, std::size_t N>
 [[nodiscard]] bool ranges_are_compatible(const reloco::array<range_info, N> &ranges) noexcept {
   for (std::size_t i = 0; i < N; ++i) {
     for (std::size_t j = i + 1; j < N; ++j) {
+
       const range_info &a = ranges[i];
       const range_info &b = ranges[j];
       if (a.begin >= a.end || b.begin >= b.end)
@@ -228,10 +229,11 @@ private:
 
   template <class U, std::size_t... Is>
   [[nodiscard]] bool describes_compatible(span<U> table, std::index_sequence<Is...>) const noexcept {
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the descriptions are only compared, never dereferenced
+
     const reloco::array<detail::range_info, sizeof...(Ts) + 1> ranges{
         detail::unsafe_describe(this->template view<Is>().storage())..., detail::unsafe_describe(table)};
-    RELOCO_END_UNSAFE_CODE
+
     return detail::ranges_are_compatible<false>(ranges);
   }
 
@@ -252,9 +254,10 @@ template <class Brand, bool AllowAlias, class... Ts>
   if (!long_enough)
     return reloco::unexpected(error::out_of_bounds);
 
-  RELOCO_BEGIN_UNSAFE_CODE
+  // the descriptions are only compared, and views are bound only when they do not overlap
+
   const reloco::array<range_info, sizeof...(Ts)> ranges{unsafe_describe(views)...};
-  RELOCO_END_UNSAFE_CODE
+
   bool compatible = ranges_are_compatible<AllowAlias>(ranges);
   RELOCO_FAULT_POINT_ARGS(fault::bind_disjoint, compatible);
   if (!compatible)

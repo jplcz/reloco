@@ -30,7 +30,7 @@ public:
   bool isLanguageVersionSupported(const clang::LangOptions &lo) const override { return lo.CPlusPlus; }
 
 private:
-  void require(const clang::Expr *value, clang::QualType into, const clang::SourceManager &sm);
+  void require(const clang::Expr *value, clang::QualType into, const clang::SourceManager &sm, bool marked = false);
 
   std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
 };

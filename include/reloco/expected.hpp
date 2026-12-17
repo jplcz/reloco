@@ -70,7 +70,9 @@ public:
 
   template <typename U = T, std::enable_if_t<std::is_nothrow_default_constructible_v<U>, int> = 0>
   constexpr expected() noexcept : m_has_value(true) {
-    new (&m_value) T();
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      new (&m_value) T();
+    }
   }
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
@@ -81,7 +83,9 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(U &&val) noexcept : m_has_value(true) {
-    new (&m_value) T(std::forward<U>(val));
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      new (&m_value) T(std::forward<U>(val));
+    }
   }
 
   template <
@@ -90,10 +94,12 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(expected<U, G> &&other) noexcept : m_has_value(other.has_value()) {
-    if (m_has_value) {
-      new (&m_value) T(std::move(other.value()));
-    } else {
-      new (&m_error) E(std::move(other.error()));
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (m_has_value) {
+        new (&m_value) T(std::move(other.value()));
+      } else {
+        new (&m_error) E(std::move(other.error()));
+      }
     }
   }
 
@@ -101,7 +107,9 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(reloco::unexpected<G> &&err) noexcept : m_has_value(false) {
-    new (&m_error) E(std::move(err.value()));
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      new (&m_error) E(std::move(err.value()));
+    }
   }
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.

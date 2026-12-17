@@ -80,15 +80,14 @@ SO_PLUGIN_EXPORT std::int64_t SO_FN(add_local_slot)(std::int64_t value) noexcept
   return slot->get();
 }
 
-// Copying a masked pointer's raw bytes in and out is the point of these two
-// test-only functions: a pointer masked in one module must unmask in another.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 SO_PLUGIN_EXPORT so_masked_bytes SO_FN(mask)(int *pointer) noexcept {
   const reloco::masked_pointer<int> masked(pointer);
   static_assert(sizeof(masked) <= sizeof(so_masked_bytes));
   so_masked_bytes out{};
-  std::memcpy(out.bytes, static_cast<const void *>(&masked), sizeof(masked));
+  RELOCO_UNSAFE("Copying a masked pointer's raw bytes in and out is the point of these two test-only functions: a "
+                "pointer masked in one module must unmask in another.") {
+    std::memcpy(out.bytes, static_cast<const void *>(&masked), sizeof(masked));
+  }
   return out;
 }
 
@@ -103,14 +102,15 @@ SO_PLUGIN_EXPORT so_masked_bytes SO_FN(mask)(int *pointer) noexcept {
 #endif
 SO_PLUGIN_EXPORT int *SO_FN(unmask)(so_masked_bytes in) noexcept {
   reloco::masked_pointer<int> masked;
-  std::memcpy(static_cast<void *>(&masked), in.bytes, sizeof(masked));
+  RELOCO_UNSAFE("Copying a masked pointer's raw bytes in and out is the point of these two test-only functions: a "
+                "pointer masked in one module must unmask in another.") {
+    std::memcpy(static_cast<void *>(&masked), in.bytes, sizeof(masked));
+  }
   return masked.get();
 }
 #if defined(__clang__)
 #pragma clang diagnostic pop
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 SO_PLUGIN_EXPORT void SO_FN(current_thread)(reloco::optional<reloco::thread_handle> *out) noexcept {
   out->emplace(reloco::this_thread::current());

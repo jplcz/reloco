@@ -113,8 +113,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 #if !defined(RELOCO_THREAD_BACKEND_CUSTOM)
 
 namespace reloco {
@@ -685,8 +683,6 @@ private:
 #endif // !RELOCO_THREAD_BACKEND_CUSTOM
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 // The backend sets the thread types' layout under the same mangled names: every RELOCO_SHARED module must agree
 // (detail/abi_check.hpp).

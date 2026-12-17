@@ -40,12 +40,16 @@ public:
 
   [[nodiscard]] constexpr T *get() const noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
+  // value_ptr is built from any raw pointer, so nothing proves the pointee is alive: reading through it is unsafe,
+  // as dereferencing a raw pointer is (Rust's *const T). Prefer a reference, span, unique_ptr or rc.
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
+  RELOCO_UNSAFE("callers ensure the pointee is still alive")
   RELOCO_CHECKED [[nodiscard]] constexpr U &operator*() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }
 
+  RELOCO_UNSAFE("callers ensure the pointee is still alive")
   RELOCO_CHECKED [[nodiscard]] constexpr T *operator->() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return ptr_;
@@ -66,7 +70,8 @@ public:
    * making the opt-out to the unsafe tier explicit and greppable at each use.
    */
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr U &unsafe_deref() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null and the pointee is still alive") constexpr U
+      &unsafe_deref() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }

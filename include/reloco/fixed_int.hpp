@@ -214,6 +214,7 @@ public:
   constexpr wide_int(const wide_int<M, S> &other) noexcept { // NOLINT(*-explicit-constructor)
     constexpr std::size_t other_limbs = M / 32;
     const std::uint32_t fill = (S && other.is_negative()) ? 0xFFFFFFFFU : 0U;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       limbs_[i] = (i < other_limbs) ? other.limb(i) : fill;
   }
@@ -236,8 +237,10 @@ public:
       using UT = unsigned_counterpart_t<T>;
       constexpr std::size_t t_limbs = sizeof(T) * 8 / 32;
       UT acc = 0;
+
       for (std::size_t i = 0; i < t_limbs && i < limb_count; ++i)
         acc |= static_cast<UT>(limbs_[i]) << (i * 32);
+
       return static_cast<T>(acc);
     }
   }
@@ -246,12 +249,15 @@ public:
   template <std::size_t M, bool S, typename = std::enable_if_t<(M <= N)>>
   explicit constexpr operator wide_int<M, S>() const noexcept {
     wide_int<M, S> result;
+
     for (std::size_t i = 0; i < M / 32; ++i)
       result.set_limb(i, limbs_[i]);
+
     return result;
   }
 
   constexpr void set_limb(std::size_t index, std::uint32_t value) noexcept {
+
     if (index < limb_count)
       limbs_[index] = value;
   }
@@ -260,6 +266,7 @@ public:
     wide_int result;
     std::uint64_t carry = 0;
     for (std::size_t i = 0; i < limb_count; ++i) {
+
       std::uint64_t sum = static_cast<std::uint64_t>(a.limbs_[i]) + b.limbs_[i] + carry;
       // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
       result.limbs_[i] = static_cast<std::uint32_t>(sum);
@@ -270,8 +277,10 @@ public:
 
   [[nodiscard]] friend constexpr wide_int operator-(wide_int v) noexcept {
     wide_int inv;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       inv.limbs_[i] = ~v.limbs_[i];
+
     return inv + wide_int(1);
   }
 
@@ -282,6 +291,7 @@ public:
     for (std::size_t i = 0; i < limb_count; ++i) {
       std::uint64_t carry = 0;
       for (std::size_t j = 0; j + i < limb_count; ++j) {
+
         std::uint64_t prod = static_cast<std::uint64_t>(a.limbs_[i]) * b.limbs_[j] + result.limbs_[i + j] + carry;
         // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
         result.limbs_[i + j] = static_cast<std::uint32_t>(prod);
@@ -322,29 +332,37 @@ public:
 
   [[nodiscard]] friend constexpr wide_int operator&(wide_int a, wide_int b) noexcept {
     wide_int result;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       result.limbs_[i] = a.limbs_[i] & b.limbs_[i];
+
     return result;
   }
 
   [[nodiscard]] friend constexpr wide_int operator|(wide_int a, wide_int b) noexcept {
     wide_int result;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       result.limbs_[i] = a.limbs_[i] | b.limbs_[i];
+
     return result;
   }
 
   [[nodiscard]] friend constexpr wide_int operator^(wide_int a, wide_int b) noexcept {
     wide_int result;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       result.limbs_[i] = a.limbs_[i] ^ b.limbs_[i];
+
     return result;
   }
 
   [[nodiscard]] friend constexpr wide_int operator~(wide_int v) noexcept {
     wide_int result;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       result.limbs_[i] = ~v.limbs_[i];
+
     return result;
   }
 
@@ -358,6 +376,7 @@ public:
       // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
       auto src_idx = static_cast<std::ptrdiff_t>(i) - limb_shift;
       // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+
       std::uint32_t cur = (src_idx >= 0) ? v.limbs_[static_cast<std::size_t>(src_idx)] : 0U;
       // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
       std::uint32_t prev = (src_idx - 1 >= 0) ? v.limbs_[static_cast<std::size_t>(src_idx - 1)] : 0U;
@@ -375,14 +394,17 @@ public:
     wide_int result;
     const std::uint32_t fill = (Signed && v.is_negative()) ? 0xFFFFFFFFU : 0U;
     if (shift >= N) {
+
       for (std::size_t i = 0; i < limb_count; ++i)
         result.limbs_[i] = fill;
+
       return result;
     }
     std::size_t limb_shift = shift / 32;
     unsigned bit_shift = shift % 32;
     for (std::size_t i = 0; i < limb_count; ++i) {
       std::size_t src_idx = i + limb_shift;
+
       std::uint32_t cur = (src_idx < limb_count) ? v.limbs_[src_idx] : fill;
       std::uint32_t next = (src_idx + 1 < limb_count) ? v.limbs_[src_idx + 1] : fill;
       result.limbs_[i] =
@@ -407,9 +429,11 @@ public:
   constexpr wide_int &operator>>=(unsigned shift) & noexcept { return *this = *this >> shift; }
 
   [[nodiscard]] friend constexpr bool operator==(const wide_int &a, const wide_int &b) noexcept {
+
     for (std::size_t i = 0; i < limb_count; ++i)
       if (a.limbs_[i] != b.limbs_[i])
         return false;
+
     return true;
   }
 
@@ -438,12 +462,14 @@ private:
     using UU = unsigned_counterpart_t<U>;
     auto uvalue = static_cast<UU>(value);
     const std::uint32_t fill = (arithmetic_is_signed<U>() && value < U(0)) ? 0xFFFFFFFFU : 0U;
+
     for (std::size_t i = 0; i < limb_count; ++i)
       limbs_[i] = (i < u_limbs) ? static_cast<std::uint32_t>(uvalue >> (i * 32)) : fill;
   }
 
   [[nodiscard]] static constexpr bool unsigned_less(const wide_int &a, const wide_int &b) noexcept {
     for (std::size_t i = limb_count; i-- > 0;) {
+
       if (a.limbs_[i] != b.limbs_[i])
         return a.limbs_[i] < b.limbs_[i];
     }

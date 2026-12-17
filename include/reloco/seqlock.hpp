@@ -94,14 +94,12 @@ public:
 
       // Early bailout: Only copy if the sequence is EVEN (no writer is active)
       if (start_seq_ % 2 == 0) {
-        // `memcpy` of a fixed, statically-known `sizeof(T)` between two
-        // `T`-sized objects (guaranteed trivially copyable by the
-        // static_assert above) can't overrun either object; safe despite
-        // Clang's blanket "libc call" flag.
-        RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
         // NOLINTNEXTLINE(reloco-banned-construct): trivially-copyable payload copied as raw bytes by design.
-        std::memcpy(&snapshot_, &cell_->payload_, sizeof(T));
-        RELOCO_END_UNSAFE_BUFFER_USAGE
+        RELOCO_UNSAFE(
+            "T is trivially copyable, and the copy is checked against the sequence number before it is used") {
+          std::memcpy(&snapshot_, &cell_->payload_, sizeof(T));
+        }
       }
     }
 

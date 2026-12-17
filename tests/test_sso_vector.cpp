@@ -201,7 +201,7 @@ TEST(SsoVectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileInline) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   sso_vector<move_only, 4> v;
   ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
@@ -212,11 +212,10 @@ TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileInline) {
   EXPECT_TRUE(destroyed[0]);
   EXPECT_TRUE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileHeap) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   sso_vector<move_only, 1> v;
   ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
@@ -229,7 +228,6 @@ TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileHeap) {
   EXPECT_TRUE(destroyed[0]);
   EXPECT_TRUE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(SsoVectorTest, TryInsertAtShiftsElementsRight) {
@@ -353,10 +351,11 @@ TEST(SsoVectorTest, TryDataFailsOnEmpty) {
 TEST(SsoVectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   sso_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(7));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  EXPECT_EQ(v.unsafe_at(0), 7);
-  EXPECT_EQ(*v.unsafe_data(), 7);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(v.unsafe_at(0), 7);
+    EXPECT_EQ(*v.unsafe_data(), 7);
+  }
 }
 
 TEST(SsoVectorTest, IteratesInOrder) {
@@ -387,97 +386,96 @@ TEST(SsoVectorTest, ReverseIteratesInOrder) {
   EXPECT_EQ(expected, 0);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
-  sso_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
-  ASSERT_TRUE(v.is_inline());
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    sso_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
+    ASSERT_TRUE(v.is_inline());
 
-  sso_vector<int, 4> moved(std::move(v));
-  EXPECT_TRUE(moved.is_inline());
-  EXPECT_EQ(moved.size(), 2u);
-  EXPECT_EQ(moved[0], 1);
-  EXPECT_EQ(moved[1], 2);
-  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
+    sso_vector<int, 4> moved(std::move(v));
+    EXPECT_TRUE(moved.is_inline());
+    EXPECT_EQ(moved.size(), 2u);
+    EXPECT_EQ(moved[0], 1);
+    EXPECT_EQ(moved[1], 2);
+    EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
+    EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose, and compares the stolen buffer's address with one taken before the move.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
-  sso_vector<int, 2> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
-  ASSERT_TRUE(v.try_push_back(3));
-  ASSERT_FALSE(v.is_inline());
-  const int *original_data = v.data();
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose, and compares the stolen buffer's address with one taken "
+                "before the move.") {
+    sso_vector<int, 2> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
+    ASSERT_TRUE(v.try_push_back(3));
+    ASSERT_FALSE(v.is_inline());
+    const int *original_data = v.data();
 
-  sso_vector<int, 2> moved(std::move(v));
-  EXPECT_FALSE(moved.is_inline());
-  EXPECT_EQ(moved.data(), original_data);
-  EXPECT_EQ(moved.size(), 3u);
-  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
+    sso_vector<int, 2> moved(std::move(v));
+    EXPECT_FALSE(moved.is_inline());
+    EXPECT_EQ(moved.data(), original_data);
+    EXPECT_EQ(moved.size(), 3u);
+    EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
+    EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
-  bool destroyed[2] = {false, false};
-  sso_vector<move_only, 4> v;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    bool destroyed[2] = {false, false};
+    sso_vector<move_only, 4> v;
 
-  sso_vector<move_only, 4> moved(std::move(v));
-  EXPECT_EQ(moved.size(), 2u);
-  EXPECT_EQ(moved[0].value, 1);
-  EXPECT_EQ(moved[1].value, 2);
-  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+
+    sso_vector<move_only, 4> moved(std::move(v));
+    EXPECT_EQ(moved.size(), 2u);
+    EXPECT_EQ(moved[0].value, 1);
+    EXPECT_EQ(moved[1].value, 2);
+    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveAssignmentReleasesPreviousElements) {
-  sso_vector<int, 4> a;
-  ASSERT_TRUE(a.try_push_back(1));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    sso_vector<int, 4> a;
+    ASSERT_TRUE(a.try_push_back(1));
 
-  sso_vector<int, 4> b;
-  ASSERT_TRUE(b.try_push_back(2));
-  ASSERT_TRUE(b.try_push_back(3));
+    sso_vector<int, 4> b;
+    ASSERT_TRUE(b.try_push_back(2));
+    ASSERT_TRUE(b.try_push_back(3));
 
-  a = std::move(b);
-  EXPECT_EQ(a.size(), 2u);
-  EXPECT_EQ(a[0], 2);
-  EXPECT_EQ(a[1], 3);
-  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
+    a = std::move(b);
+    EXPECT_EQ(a.size(), 2u);
+    EXPECT_EQ(a[0], 2);
+    EXPECT_EQ(a[1], 3);
+    EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
-  sso_vector<int, 2> a;
-  ASSERT_TRUE(a.try_push_back(1));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    sso_vector<int, 2> a;
+    ASSERT_TRUE(a.try_push_back(1));
 
-  sso_vector<int, 2> b;
-  for (int i = 0; i < 5; ++i)
-    ASSERT_TRUE(b.try_push_back(i));
-  ASSERT_FALSE(b.is_inline());
+    sso_vector<int, 2> b;
+    for (int i = 0; i < 5; ++i)
+      ASSERT_TRUE(b.try_push_back(i));
+    ASSERT_FALSE(b.is_inline());
 
-  a = std::move(b);
-  EXPECT_FALSE(a.is_inline());
-  EXPECT_EQ(a.size(), 5u);
-  EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
+    a = std::move(b);
+    EXPECT_FALSE(a.is_inline());
+    EXPECT_EQ(a.size(), 5u);
+    EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
+    EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(SsoVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
   sso_vector<int, 4> v;
@@ -607,7 +605,7 @@ TEST(SsoVectorTest, TryResizeGrowsWithFillValueAndPromotesToHeap) {
 }
 
 TEST(SsoVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[4] = {false, false, false, false};
   sso_vector<move_only, 4> v;
   ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
@@ -621,7 +619,6 @@ TEST(SsoVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
   EXPECT_FALSE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
   EXPECT_TRUE(destroyed[3]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 namespace {

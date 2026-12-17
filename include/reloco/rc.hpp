@@ -47,8 +47,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class rc;
@@ -132,16 +130,20 @@ template <typename T> struct rc_control_block_separate final : rc_control_block 
   rc_control_block_separate(T *ptr, allocator_ref alloc) noexcept : ptr_(ptr), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
-    ptr_->~T();
-    alloc_.deallocate(ptr_, sizeof(T));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      ptr_->~T();
+      alloc_.deallocate(ptr_, sizeof(T));
+    }
   }
 
   [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
-    allocator_ref alloc = alloc_;
-    this->~rc_control_block_separate();
-    alloc.deallocate(this, sizeof(*this));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      allocator_ref alloc = alloc_;
+      this->~rc_control_block_separate();
+      alloc.deallocate(this, sizeof(*this));
+    }
   }
 };
 
@@ -165,9 +167,11 @@ template <typename T> struct rc_control_block_combined final : rc_control_block 
   [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
-    const allocator_ref alloc = alloc_;
-    this->~rc_control_block_combined();
-    alloc.deallocate(this, sizeof(*this));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      const allocator_ref alloc = alloc_;
+      this->~rc_control_block_combined();
+      alloc.deallocate(this, sizeof(*this));
+    }
   }
 };
 
@@ -280,7 +284,7 @@ public:
    * `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only once
    * non-null has already been established via `operator bool()`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "rc: access of null rc");
     return ptr_;
   }
@@ -648,34 +652,37 @@ private:
  */
 template <typename T, typename... Args>
 [[nodiscard]] result<rc<T>> try_allocate_rc(allocator_ref alloc, Args &&...args) noexcept {
-  auto object_block = alloc.allocate(sizeof(T), alignof(T));
-  if (!object_block)
-    return reloco::unexpected(object_block.error());
-  auto *raw_ptr = static_cast<T *>(object_block->ptr);
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    auto object_block = alloc.allocate(sizeof(T), alignof(T));
+    if (!object_block)
+      return reloco::unexpected(object_block.error());
+    auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(ctor_res.error());
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
+
+    using control_block_t = detail::rc_control_block_separate<T>;
+    auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!cb_block) {
+      raw_ptr->~T();
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(cb_block.error());
+    }
+    auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
+
+    if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      ++cb->weak_count_;
+      cb->hidden_weak_ = 1;
+    }
+
+    return rc<T>(cb, raw_ptr);
   }
-
-  using control_block_t = detail::rc_control_block_separate<T>;
-  auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!cb_block) {
-    raw_ptr->~T();
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(cb_block.error());
-  }
-  auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
-
-  if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    ++cb->weak_count_;
-    cb->hidden_weak_ = 1;
-  }
-
-  return rc<T>(cb, raw_ptr);
 }
 
 /**
@@ -684,31 +691,34 @@ template <typename T, typename... Args>
  */
 template <typename T, typename... Args>
 [[nodiscard]] result<rc<T>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept {
-  using control_block_t = detail::rc_control_block_combined<T>;
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    using control_block_t = detail::rc_control_block_combined<T>;
 
-  auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!block)
-    return reloco::unexpected(block.error());
+    auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!block)
+      return reloco::unexpected(block.error());
 
-  auto *cb = new (block->ptr) control_block_t(alloc);
-  T *raw_ptr = cb->object();
+    auto *cb = new (block->ptr) control_block_t(alloc);
+    T *raw_ptr = cb->object();
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    allocator_ref alloc_copy = alloc;
-    cb->~control_block_t();
-    alloc_copy.deallocate(block->ptr, block->size);
-    return reloco::unexpected(ctor_res.error());
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      allocator_ref alloc_copy = alloc;
+      cb->~control_block_t();
+      alloc_copy.deallocate(block->ptr, block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
+
+    if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      ++cb->weak_count_;
+      cb->hidden_weak_ = 1;
+    }
+
+    return rc<T>(cb, raw_ptr);
   }
-
-  if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    ++cb->weak_count_;
-    cb->hidden_weak_ = 1;
-  }
-
-  return rc<T>(cb, raw_ptr);
 }
 
 /**
@@ -721,35 +731,38 @@ template <typename T, typename... Args>
  */
 template <typename T, typename F>
 [[nodiscard]] result<rc<T>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept {
-  using control_block_t = detail::rc_control_block_combined<T>;
-  static_assert(std::is_same_v<std::invoke_result_t<F &, const weak_rc<T> &>, T>,
-                "try_allocate_cyclic_rc: the callable must return T by value");
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    using control_block_t = detail::rc_control_block_combined<T>;
+    static_assert(std::is_same_v<std::invoke_result_t<F &, const weak_rc<T> &>, T>,
+                  "try_allocate_cyclic_rc: the callable must return T by value");
 
-  auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!block)
-    return reloco::unexpected(block.error());
+    auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!block)
+      return reloco::unexpected(block.error());
 
-  auto *cb = new (block->ptr) control_block_t(alloc);
-  T *raw_ptr = cb->object();
-  // No owner exists until the object is built: upgrading the weak handle must fail meanwhile.
-  cb->shared_count_ = 0;
-  {
-    weak_rc<T> self;
-    self.ptr_ = raw_ptr;
-    self.block_ = cb;
-    ++cb->weak_count_;
-    new (static_cast<void *>(raw_ptr)) T(make(std::as_const(self)));
+    auto *cb = new (block->ptr) control_block_t(alloc);
+    T *raw_ptr = cb->object();
+    // No owner exists until the object is built: upgrading the weak handle must fail meanwhile.
+    cb->shared_count_ = 0;
+    {
+      weak_rc<T> self;
+      self.ptr_ = raw_ptr;
+      self.block_ = cb;
+      ++cb->weak_count_;
+      new (static_cast<void *>(raw_ptr)) T(make(std::as_const(self)));
+    }
+    cb->shared_count_ = 1;
+
+    if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      ++cb->weak_count_;
+      cb->hidden_weak_ = 1;
+    }
+
+    return rc<T>(cb, raw_ptr);
   }
-  cb->shared_count_ = 1;
-
-  if constexpr (std::is_base_of_v<detail::enable_rc_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    ++cb->weak_count_;
-    cb->hidden_weak_ = 1;
-  }
-
-  return rc<T>(cb, raw_ptr);
 }
 
 /** @brief `try_allocate_cyclic_rc` using the process-wide default allocator. */
@@ -844,5 +857,3 @@ template <typename T> struct hash<reloco::rc<T>> {
 };
 
 } // namespace std
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

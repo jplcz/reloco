@@ -812,12 +812,12 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         return;
       }
       {
-        // What an owned member links (the nodes of an intrusive queue the class frees) is the object's own memory,
-        // not something the object borrows.
+        // What an owned member points to or links (a Vec's buffer, the nodes of an intrusive queue the class frees)
+        // is the object's own memory, not something the object borrows, also when a copy carries it (an iterator).
         if (md)
           if (const CXXRecordDecl *rd = md->getParent()->getDefinition())
             for (const FieldDecl *f : rd->fields())
-              if (f->getType()->isRecordType() && facts->ownedField(f)) {
+              if (facts->ownedField(f)) {
                 Origin owned;
                 owned.field = f;
                 if (facts->flowsFrom(e, owned)) {
@@ -1098,13 +1098,32 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
         e = strip(u->getSubExpr());
       return llvm::isa<CXXThisExpr>(e) || rootedAtThis(e);
     }
+    // The object's own memory: its members, and what an owned pointer member points to (a Vec's buffer).
+    bool ownPlace(const Expr *e) const {
+      e = strip(e);
+      const Expr *through = nullptr;
+      if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+        const Expr *base = as->getBase()->IgnoreParens();
+        const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(base);
+        if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay)
+          through = base;
+      } else if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+        through = u->getSubExpr();
+      }
+      if (through) {
+        const auto *me = llvm::dyn_cast<MemberExpr>(strip(through));
+        const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+        return f && rootedAtThis(me) && facts->ownedField(f);
+      }
+      return rootedAtThis(e);
+    }
     bool VisitBinaryOperator(BinaryOperator *b) {
-      found |= b->getOpcode() == BO_Assign && rootedAtThis(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
+      found |= b->getOpcode() == BO_Assign && ownPlace(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
                facts->flowsFrom(b->getRHS(), *o);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
-      if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !rootedAtThis(c->getArg(0)) ||
+      if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !ownPlace(c->getArg(0)) ||
           !facts->carrier(c->getArg(0)->getType()))
         return true;
       // A copy or move assignment copies the value, as a copy constructor does; another assignment operator
@@ -1135,8 +1154,12 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       const Expr *obj = c->getImplicitObjectArgument();
       const CXXMethodDecl *md = c->getMethodDecl();
       if (obj && md && atThis(obj))
-        for (unsigned i = 0; i < c->getNumArgs() && !found; ++i)
-          found = facts->storesParam(md, i, !o->throughCopies) && facts->flowsFrom(c->getArg(i), *o);
+        for (unsigned i = 0; i < c->getNumArgs() && !found; ++i) {
+          // A parameter taken by value is the callee's own copy: nothing outside can refer to it, so what matters
+          // is whether the callee stores what the copy carries.
+          const bool byValue = i < md->getNumParams() && !md->getParamDecl(i)->getType()->isReferenceType();
+          found = facts->storesParam(md, i, !o->throughCopies && !byValue) && facts->flowsFrom(c->getArg(i), *o);
+        }
       return !found;
     }
   } v;

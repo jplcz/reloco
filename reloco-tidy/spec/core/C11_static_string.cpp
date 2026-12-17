@@ -31,7 +31,7 @@ const char letters[] = "abc";
 inline const char *C11_STATIC name_of(int i) { return i == 0 ? "zero" : "other"; }
 struct notes {
   const char *C11_STATIC items[2] = {"a", "b"};
-  const char *C11_STATIC at(int i) const { return items[i]; }
+  const char *C11_STATIC at(int i) const { return i == 0 ? items[0] : items[1]; }
 };
 inline const char *C11_STATIC digits(bool upper) {
   const char *C11_STATIC d = upper ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -49,7 +49,7 @@ void good_literals_and_static_objects() {
   const c11::notes n;
   const c11::label f(n.at(1));
   const c11::label g(c11::digits(true));
-  sink(a.get()[0] + b.get()[0] + c.get()[0] + d.get()[0] + e.get()[0] + f.get()[0] + g.get()[0]);
+  sink(*a.get() + *b.get() + *c.get() + *d.get() + *e.get() + *f.get() + *g.get());
 }
 
 // case: good static_string_outlives_its_holder run
@@ -59,7 +59,7 @@ void good_static_string_outlives_its_holder() {
     const c11::label l("kept");
     kept = l.get(); // carries no borrow of `l`
   }
-  sink(kept[0]);
+  sink(*kept);
 }
 
 // case: bad buffer_passed_as_static_string run
@@ -70,7 +70,7 @@ void bad_buffer_passed_as_static_string() {
     const c11::label l(s.c_str()); // expect: reloco-static-string
     kept = l.get();
   }
-  sink(kept[0]);
+  sink(*kept);
 }
 
 // case: bad local_array_returned_as_static_string
@@ -85,7 +85,7 @@ const char *C11_STATIC bad_local_array_returned_as_static_string() {
 void bad_assigned_from_plain_pointer(const char *p) {
   const char *C11_STATIC kept = "x";
   kept = p; // expect: reloco-static-string
-  sink(kept[0]);
+  sink(*kept);
 }
 
 // case: good unsafe_code_vouches_for_its_value
@@ -93,5 +93,5 @@ void good_unsafe_code_vouches_for_its_value(const char *p) {
 #pragma region reloco_unsafe_begin
   const char *C11_STATIC kept = p; // the caller promised `p` is static
 #pragma endregion reloco_unsafe_end
-  sink(kept[0]);
+  sink(*kept);
 }

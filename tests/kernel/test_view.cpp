@@ -14,9 +14,6 @@
 #include <type_traits>
 #include <vector>
 
-// EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 namespace kernel = reloco::kernel;
@@ -209,9 +206,12 @@ template <std::size_t Rank> void check_random_layouts(std::uint64_t seed) {
     reloco::array<std::size_t, Rank> str{};
     std::size_t total = 1;
     for (std::size_t d = 0; d < Rank; ++d) {
-      ext[d] = rng.next(4) + 1;
-      str[d] = rng.next(7);
-      total *= ext[d];
+      RELOCO_UNSAFE(
+          "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+        ext[d] = rng.next(4) + 1;
+        str[d] = rng.next(7);
+        total *= ext[d];
+      }
     }
     const std::size_t size = rng.next(40);
     std::vector<int> storage(size, 0);
@@ -223,8 +223,11 @@ template <std::size_t Rank> void check_random_layouts(std::uint64_t seed) {
       std::size_t rest = flat;
       std::size_t offset = 0;
       for (std::size_t d = Rank; d-- > 0;) {
-        offset += (rest % ext[d]) * str[d];
-        rest /= ext[d];
+        RELOCO_UNSAFE(
+            "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+          offset += (rest % ext[d]) * str[d];
+          rest /= ext[d];
+        }
       }
       if (offset >= size)
         in_range = false;
@@ -236,12 +239,15 @@ template <std::size_t Rank> void check_random_layouts(std::uint64_t seed) {
       disjoint = disjoint && h <= 1;
 
     kernel::shape<Rank> shape_value;
-    if constexpr (Rank == 1)
-      shape_value = kernel::shape<1>(ext[0]);
-    else if constexpr (Rank == 2)
-      shape_value = kernel::shape<2>(ext[0], ext[1]);
-    else
-      shape_value = kernel::shape<3>(ext[0], ext[1], ext[2]);
+    RELOCO_UNSAFE(
+        "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+      if constexpr (Rank == 1)
+        shape_value = kernel::shape<1>(ext[0]);
+      else if constexpr (Rank == 2)
+        shape_value = kernel::shape<2>(ext[0], ext[1]);
+      else
+        shape_value = kernel::shape<3>(ext[0], ext[1], ext[2]);
+    }
     kernel::dynamic_strides<Rank> strides_value = kernel::dynamic_strides<Rank>(str);
 
     auto read_only =
@@ -285,7 +291,10 @@ TEST(KernelTensorTest, UnsafeAtMatchesAt) {
   auto made = kernel::try_make_contiguous_tensor<int, 2>(reloco::span<int>(data), {2, 3});
   ASSERT_TRUE(made.has_value());
   auto m = made.value();
-  EXPECT_EQ(m.unsafe_at(1, 2), m.at(1, 2));
+  RELOCO_UNSAFE(
+      "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+    EXPECT_EQ(m.unsafe_at(1, 2), m.at(1, 2));
+  }
 }
 
 TEST(KernelTensorTest, ReadOnlyConversionSharesStorage) {
@@ -329,5 +338,3 @@ TEST(KernelLaneTraitsTest, DefaultLaneRoundTrips) {
 }
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

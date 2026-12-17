@@ -42,8 +42,10 @@ template <std::size_t N, class T, std::size_t R, class S>
     return reloco::unexpected(error::invalid_argument);
   reloco::array<std::size_t, N> str{};
   reloco::array<std::size_t, N> ext{};
+
   for (std::size_t d = 0; d < N; ++d)
     ext[d] = extents[d];
+
   if (*old_count == 0)
     return detail::make_projection<T, N>(v.storage(), 0, ext, str);
 
@@ -56,6 +58,7 @@ template <std::size_t N, class T, std::size_t R, class S>
   }
   running = 1;
   for (std::size_t d = N; d-- > 0;) {
+
     str[d] = running;
     running *= extents[d];
   }
@@ -80,6 +83,7 @@ template <std::size_t N, class T, std::size_t R, class S>
     if (d < N - R) // a new leading dimension repeats
       continue;
     const std::size_t src = d - (N - R);
+
     if (v.extent(src) == extents[d])
       str[d] = v.stride(src);
     else if (v.extent(src) != 1)

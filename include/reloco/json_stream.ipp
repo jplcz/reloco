@@ -368,7 +368,9 @@ RELOCO_API void json_writer::quoted(string_view s) noexcept {
       break;
     default:
       esc[4] = static_cast<char>('0' + (c >> 4U));
-      esc[5] = "0123456789abcdef"[c & 0xFU];
+      RELOCO_UNSAFE("esc holds 6 characters; the hex literal is indexed by a 4-bit nibble") {
+        esc[5] = "0123456789abcdef"[c & 0xFU];
+      }
       len = 6;
       break;
     }

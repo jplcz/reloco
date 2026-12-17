@@ -21,8 +21,6 @@ void scale_bound(reloco::span<int> out, reloco::span<const int> in);
 void scale_algo(reloco::span<int> out, reloco::span<const int> in);
 }
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 constexpr int repetitions = 15;
@@ -65,5 +63,3 @@ int main() {
   run(1 << 20, 50); // memory bound; the variants should converge
   return 0;
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

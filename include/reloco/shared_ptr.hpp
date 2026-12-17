@@ -68,8 +68,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class shared_ptr;
@@ -144,14 +142,18 @@ template <typename T> struct sp_control_block_separate final : sp_control_block 
   sp_control_block_separate(T *ptr, allocator_ref alloc) noexcept : ptr_(ptr), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
-    ptr_->~T();
-    alloc_.deallocate(ptr_, sizeof(T));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      ptr_->~T();
+      alloc_.deallocate(ptr_, sizeof(T));
+    }
   }
 
   void destroy_self() noexcept override {
-    allocator_ref alloc = alloc_;
-    this->~sp_control_block_separate();
-    alloc.deallocate(this, sizeof(*this));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      allocator_ref alloc = alloc_;
+      this->~sp_control_block_separate();
+      alloc.deallocate(this, sizeof(*this));
+    }
   }
 };
 
@@ -172,9 +174,11 @@ template <typename T> struct sp_control_block_combined final : sp_control_block 
   void destroy_object() noexcept override { object()->~T(); }
 
   void destroy_self() noexcept override {
-    allocator_ref alloc = alloc_;
-    this->~sp_control_block_combined();
-    alloc.deallocate(this, sizeof(*this));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      allocator_ref alloc = alloc_;
+      this->~sp_control_block_combined();
+      alloc.deallocate(this, sizeof(*this));
+    }
   }
 };
 
@@ -206,17 +210,21 @@ template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_de
       : ptr_(ptr), deleter_(std::move(deleter)), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
-    deleter_.get()(ptr_);
-    if constexpr (AllocatedByUs) {
-      ptr_->~T();
-      alloc_.deallocate(ptr_, sizeof(T));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      deleter_.get()(ptr_);
+      if constexpr (AllocatedByUs) {
+        ptr_->~T();
+        alloc_.deallocate(ptr_, sizeof(T));
+      }
     }
   }
 
   void destroy_self() noexcept override {
-    allocator_ref alloc = alloc_;
-    this->~sp_control_block_deleter();
-    alloc.deallocate(this, sizeof(*this));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      allocator_ref alloc = alloc_;
+      this->~sp_control_block_deleter();
+      alloc.deallocate(this, sizeof(*this));
+    }
   }
 };
 
@@ -328,7 +336,7 @@ public:
    * `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only once
    * non-null has already been established via `operator bool()`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "shared_ptr: access of null shared_ptr");
     return ptr_;
   }
@@ -381,7 +389,8 @@ public:
    * owns exactly one reference: pair it with exactly one `unsafe_adopt`.
    * Aliasing pointers round-trip because the object pointer is stored too.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] reloco_shared_ref unsafe_release() noexcept {
+  RELOCO_UNSAFE("callers adopt or release the returned reference exactly once")
+  [[nodiscard]] reloco_shared_ref unsafe_release() noexcept {
     reloco_shared_ref ref{const_cast<std::remove_cv_t<T> *>(ptr_), block_};
     ptr_ = nullptr;
     block_ = nullptr;
@@ -395,7 +404,8 @@ public:
    * `T` must be the type the slot was released from (or a base of it that
    * `ptr` already points to); a slot must be adopted at most once.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] static shared_ptr unsafe_adopt(reloco_shared_ref ref) noexcept {
+  RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up")
+  [[nodiscard]] static shared_ptr unsafe_adopt(reloco_shared_ref ref) noexcept {
     return shared_ptr(static_cast<detail::sp_control_block *>(ref.block), static_cast<T *>(ref.ptr));
   }
 
@@ -645,34 +655,37 @@ private:
  */
 template <typename T, typename... Args>
 [[nodiscard]] result<shared_ptr<T>> try_allocate_shared(allocator_ref alloc, Args &&...args) noexcept {
-  auto object_block = alloc.allocate(sizeof(T), alignof(T));
-  if (!object_block)
-    return reloco::unexpected(object_block.error());
-  auto *raw_ptr = static_cast<T *>(object_block->ptr);
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    auto object_block = alloc.allocate(sizeof(T), alignof(T));
+    if (!object_block)
+      return reloco::unexpected(object_block.error());
+    auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(ctor_res.error());
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
+
+    using control_block_t = detail::sp_control_block_separate<T>;
+    auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!cb_block) {
+      raw_ptr->~T();
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(cb_block.error());
+    }
+    auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
+
+    if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      cb->hidden_weak_ = 1;
+    }
+
+    return shared_ptr<T>(cb, raw_ptr);
   }
-
-  using control_block_t = detail::sp_control_block_separate<T>;
-  auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!cb_block) {
-    raw_ptr->~T();
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(cb_block.error());
-  }
-  auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, alloc);
-
-  if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
-    cb->hidden_weak_ = 1;
-  }
-
-  return shared_ptr<T>(cb, raw_ptr);
 }
 
 namespace detail {
@@ -697,22 +710,25 @@ template <typename T, typename D> constexpr void check_shared_deleter() noexcept
  */
 template <typename T, typename D>
 [[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc, T *ptr, D deleter) noexcept {
-  detail::check_shared_deleter<T, D>();
-  if (ptr == nullptr)
-    return reloco::unexpected(error::invalid_argument);
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    detail::check_shared_deleter<T, D>();
+    if (ptr == nullptr)
+      return reloco::unexpected(error::invalid_argument);
 
-  using control_block_t = detail::sp_control_block_deleter<T, D, false>;
-  auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!cb_block)
-    return reloco::unexpected(cb_block.error());
-  auto *cb = new (cb_block->ptr) control_block_t(ptr, std::move(deleter), alloc);
-  if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
-    ptr->weak_this_.ptr_ = ptr;
-    ptr->weak_this_.block_ = cb;
-    cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
-    cb->hidden_weak_ = 1;
+    using control_block_t = detail::sp_control_block_deleter<T, D, false>;
+    auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!cb_block)
+      return reloco::unexpected(cb_block.error());
+    auto *cb = new (cb_block->ptr) control_block_t(ptr, std::move(deleter), alloc);
+    if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
+      ptr->weak_this_.ptr_ = ptr;
+      ptr->weak_this_.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      cb->hidden_weak_ = 1;
+    }
+    return shared_ptr<T>(cb, ptr);
   }
-  return shared_ptr<T>(cb, ptr);
 }
 
 /** @brief `try_adopt_shared` using the process-wide default allocator for the control block. */
@@ -732,33 +748,36 @@ template <typename T, typename D> [[nodiscard]] result<shared_ptr<T>> try_adopt_
 template <typename T, typename D, typename... Args>
 [[nodiscard]] result<shared_ptr<T>> try_allocate_shared_with_deleter(allocator_ref alloc, D deleter,
                                                                      Args &&...args) noexcept {
-  detail::check_shared_deleter<T, D>();
-  auto object_block = alloc.allocate(sizeof(T), alignof(T));
-  if (!object_block)
-    return reloco::unexpected(object_block.error());
-  auto *raw_ptr = static_cast<T *>(object_block->ptr);
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    detail::check_shared_deleter<T, D>();
+    auto object_block = alloc.allocate(sizeof(T), alignof(T));
+    if (!object_block)
+      return reloco::unexpected(object_block.error());
+    auto *raw_ptr = static_cast<T *>(object_block->ptr);
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(ctor_res.error());
-  }
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
 
-  using control_block_t = detail::sp_control_block_deleter<T, D, true>;
-  auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!cb_block) {
-    raw_ptr->~T();
-    alloc.deallocate(object_block->ptr, object_block->size);
-    return reloco::unexpected(cb_block.error());
+    using control_block_t = detail::sp_control_block_deleter<T, D, true>;
+    auto cb_block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!cb_block) {
+      raw_ptr->~T();
+      alloc.deallocate(object_block->ptr, object_block->size);
+      return reloco::unexpected(cb_block.error());
+    }
+    auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, std::move(deleter), alloc);
+    if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      cb->hidden_weak_ = 1;
+    }
+    return shared_ptr<T>(cb, raw_ptr);
   }
-  auto *cb = new (cb_block->ptr) control_block_t(raw_ptr, std::move(deleter), alloc);
-  if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
-    cb->hidden_weak_ = 1;
-  }
-  return shared_ptr<T>(cb, raw_ptr);
 }
 
 /**
@@ -767,31 +786,34 @@ template <typename T, typename D, typename... Args>
  */
 template <typename T, typename... Args>
 [[nodiscard]] result<shared_ptr<T>> try_allocate_combined_shared(allocator_ref alloc, Args &&...args) noexcept {
-  using control_block_t = detail::sp_control_block_combined<T>;
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    using control_block_t = detail::sp_control_block_combined<T>;
 
-  auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
-  if (!block)
-    return reloco::unexpected(block.error());
+    auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!block)
+      return reloco::unexpected(block.error());
 
-  auto *cb = new (block->ptr) control_block_t(alloc);
-  T *raw_ptr = cb->object();
+    auto *cb = new (block->ptr) control_block_t(alloc);
+    T *raw_ptr = cb->object();
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    allocator_ref alloc_copy = alloc;
-    cb->~control_block_t();
-    alloc_copy.deallocate(block->ptr, block->size);
-    return reloco::unexpected(ctor_res.error());
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      allocator_ref alloc_copy = alloc;
+      cb->~control_block_t();
+      alloc_copy.deallocate(block->ptr, block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
+
+    if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      cb->hidden_weak_ = 1;
+    }
+
+    return shared_ptr<T>(cb, raw_ptr);
   }
-
-  if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
-    raw_ptr->weak_this_.ptr_ = raw_ptr;
-    raw_ptr->weak_this_.block_ = cb;
-    cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
-    cb->hidden_weak_ = 1;
-  }
-
-  return shared_ptr<T>(cb, raw_ptr);
 }
 
 /**
@@ -879,5 +901,3 @@ template <typename T> struct hash<reloco::shared_ptr<T>> {
 };
 
 } // namespace std
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

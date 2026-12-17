@@ -46,6 +46,7 @@ public:
     if (count_ == Capacity) {
       return reloco::unexpected(error::capacity_exceeded);
     }
+
     entry &e = entries_[count_];
     e.fd = fd;
     e.wanted = what;
@@ -76,6 +77,7 @@ public:
     const std::size_t i = slot.index;
     const std::size_t last = --count_;
     if (i != last) {
+
       const entry moved = entries_[last]; // i != last, but the copy keeps the two element accesses apart
       entries_[i] = moved;
       entries_[i].slot->index = i;
@@ -86,6 +88,7 @@ public:
 
   /** @brief Reports @p events for entry @p i; a oneshot entry stops being asked for until `modify`. */
   void deliver(std::size_t i, io_events events) noexcept {
+
     entry &e = entries_[i];
     if (events.empty() || !e.enabled) {
       return;

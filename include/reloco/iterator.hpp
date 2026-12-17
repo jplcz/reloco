@@ -92,8 +92,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 namespace detail {
@@ -1278,9 +1276,11 @@ public:
     auto item = upstream_.next();
     if (!item)
       return nullopt;
+
     for (std::size_t i = 0; i + 1 < N; ++i)
       buffer_.data_[i] = std::move(buffer_.data_[i + 1]);
     buffer_.data_[N - 1] = detail::unwrap_item(*item);
+
     return item_type(buffer_);
   }
 
@@ -1793,5 +1793,3 @@ template <typename T, std::size_t N> auto array<T, N>::iter() & noexcept { retur
 template <typename T, std::size_t N> auto array<T, N>::iter() const & noexcept { return reloco::iter(*this); }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

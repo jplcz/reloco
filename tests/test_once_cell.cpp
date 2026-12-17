@@ -94,8 +94,6 @@ TEST(LazyCellTest, RunsClosureOnceOnFirstAccess) {
   EXPECT_FALSE(reloco::is_sync_v<decltype(value)>);
 }
 
-// gtest's death-test macros expand to libc calls flagged by -Wunsafe-buffer-usage-in-libc-call.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 #ifndef RELOCO_DISABLE_ASSERT
 TEST(OnceCellDeathTest, ReentrantInitializationTraps) {
   EXPECT_DEATH(
@@ -106,4 +104,3 @@ TEST(OnceCellDeathTest, ReentrantInitializationTraps) {
       "");
 }
 #endif
-RELOCO_END_UNSAFE_BUFFER_USAGE

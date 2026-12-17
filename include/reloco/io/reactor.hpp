@@ -193,10 +193,6 @@ private:
 class reactor_core;
 class ready_node;
 
-// The reactor's queues link nodes through raw pointers: the nodes are caller-owned, and every link is made and
-// broken by the reactor under its lock (or, for the lock-free incoming stack, by a single compare-exchange).
-RELOCO_BEGIN_UNSAFE_CODE
-
 /** @brief A running callback's record, on the dispatching thread's stack. */
 struct frame_base {
   bool destroyed{false}; // the object was destroyed by its own callback: touch nothing of it afterwards
@@ -247,11 +243,10 @@ protected:
   // shared borrows, like `Rc<Watch>` with `&self` methods), so their operations are const, and the reactor links and
   // updates them through this. Sound because every member the reactor or an operation writes is `mutable`, and the
   // reactor's lock (or the atomic state word) serializes those writes.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename T> [[nodiscard]] T &mut_as() const noexcept {
     return static_cast<T &>(const_cast<ready_node &>(*this));
   }
-  RELOCO_END_UNSAFE_CODE
 
   mutable std::atomic<std::uint32_t> state_{0};
   const strand_base *strand_{nullptr}; // NOLINT(reloco-pointer-annotation)
@@ -330,8 +325,6 @@ private:
   interrupt_fn interrupt_;
   void *ctx_;
 };
-
-RELOCO_END_UNSAFE_CODE
 
 } // namespace detail
 
@@ -708,11 +701,11 @@ private:
   static constexpr node_ops ops{&io_cancel_signal::prepare, &io_cancel_signal::invoke, &io_cancel_signal::finish};
 
   mutable value_ptr<const Reactor> reactor_;
-  RELOCO_BEGIN_UNSAFE_CODE
+
   // NOLINTBEGIN(reloco-pointer-annotation)
   mutable io_cancel_slot<Reactor> *first_{nullptr}; // connected slots, under the reactor's lock
   // NOLINTEND(reloco-pointer-annotation)
-  RELOCO_END_UNSAFE_CODE
+
   mutable std::atomic<bool> emitted_{false};
 };
 
@@ -765,12 +758,12 @@ private:
   mutable handler_type handler_{};
   mutable value_ptr<const Reactor> reactor_{};            // set at the first connect; kept for the destructor
   mutable value_ptr<io_cancel_signal<Reactor>> signal_{}; // the signal connected to; used only while connected
-  RELOCO_BEGIN_UNSAFE_CODE
+
   // NOLINTBEGIN(reloco-pointer-annotation)
   mutable io_cancel_slot *slot_prev_{nullptr};
   mutable io_cancel_slot *slot_next_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
-  RELOCO_END_UNSAFE_CODE
+
   mutable bool connected_{false};
 };
 
@@ -995,15 +988,15 @@ private:
   static constexpr bool sync_detach_with_wait = multi && detail::delivers_in_wait<Platform>::value;
   static constexpr bool serialize_control = multi && !detail::concurrent_control<Platform>::value;
 
-  RELOCO_BEGIN_UNSAFE_CODE
   // The C-style hook reactor_core calls: the context is this reactor.
   static void interrupt_thunk(void *ctx) noexcept {
+    // reactor_core calls the hook with the context it was given: this reactor, alive while the hook is set
+
     auto *self = static_cast<basic_reactor *>(ctx);
     if (self->open_) {
       Platform::interrupt(self->backend_);
     }
   }
-  RELOCO_END_UNSAFE_CODE
 
   template <typename T> [[nodiscard]] T read_locked(const T &field) const noexcept {
     guard g(lock_);
@@ -1012,7 +1005,6 @@ private:
 
   // ---- queues (lock held) ----
 
-  RELOCO_BEGIN_UNSAFE_CODE
   void append_local(node &n) const noexcept {
     n.prev_ = tail_;
     n.next_ = nullptr;
@@ -1205,7 +1197,6 @@ private:
     }
     return false;
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- object lifetime (lock held) ----
 
@@ -1215,9 +1206,10 @@ private:
     if (!n.running_) {
       return;
     }
-    RELOCO_BEGIN_UNSAFE_CODE
+    // a node with a frame belongs to a running dispatch whose frame object outlives it
+
     auto &f = static_cast<frame &>(*n.frame_);
-    RELOCO_END_UNSAFE_CODE
+
     if (f.thread == sync::current_thread()) {
       if (destroying) {
         f.destroyed = true;
@@ -1419,7 +1411,6 @@ private:
 
   // ---- cancellation (lock held where noted) ----
 
-  RELOCO_BEGIN_UNSAFE_CODE
   /** @brief Lock held: queues every slot connected to @p sig that is not queued already. */
   void fan_out(cancel_signal &sig) const noexcept {
     for (cancel_slot *s = sig.first_; s != nullptr; s = s->slot_next_) {
@@ -1483,7 +1474,6 @@ private:
       }
     }
   }
-  RELOCO_END_UNSAFE_CODE
 
   bool disconnect_slot(cancel_slot &s) const noexcept {
     guard g(lock_);
@@ -1679,14 +1669,14 @@ private:
   mutable condition_type idle_cv_{}; // threads with nothing to do while another is in the platform's wait
   mutable condition_type done_cv_{}; // a callback returned, or a wait ended: for settle() and quiescing
   mutable timer_tree timers_;
-  RELOCO_BEGIN_UNSAFE_CODE
+
   // NOLINTBEGIN(reloco-pointer-annotation)
   mutable node *head_{nullptr};
   mutable node *tail_{nullptr};
   mutable node *held_head_{nullptr}; // see append_held()
   mutable node *held_tail_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
-  RELOCO_END_UNSAFE_CODE
+
   mutable std::size_t local_size_{0};
   mutable std::size_t fanned_out_{0};      // slots a signal queued during the current poll() pass
   mutable std::size_t running_{0};         // callbacks running now

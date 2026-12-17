@@ -128,9 +128,9 @@ TEST(VectorTest, TryAppendAndAssignFromOwnStorage) {
   ASSERT_EQ(v->size(), 4u);
   EXPECT_EQ((*v)[2], 7);
   EXPECT_EQ((*v)[3], 8);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  ASSERT_TRUE(v->try_assign(reloco::span<const int>(v->data() + 1, 2)));
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { ASSERT_TRUE(v->try_assign(reloco::span<const int>(v->data() + 1, 2))); }
+
   ASSERT_EQ(v->size(), 2u);
   EXPECT_EQ((*v)[0], 8);
   EXPECT_EQ((*v)[1], 7);
@@ -183,7 +183,7 @@ TEST(VectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(VectorTest, ClearDestroysElementsAndResetsSize) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   auto v = vector<move_only>::try_create();
   ASSERT_TRUE(v);
@@ -195,7 +195,6 @@ TEST(VectorTest, ClearDestroysElementsAndResetsSize) {
   EXPECT_TRUE(destroyed[0]);
   EXPECT_TRUE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(VectorTest, TryInsertAtShiftsElementsRight) {
@@ -273,7 +272,7 @@ TEST(VectorTest, TryEraseAtOutOfBoundsFails) {
 }
 
 TEST(VectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   auto v = vector<move_only>::try_create();
   ASSERT_TRUE(v);
@@ -283,7 +282,7 @@ TEST(VectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
 
   ASSERT_TRUE(v->try_erase_at(0));
   EXPECT_TRUE(destroyed[0]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+
   ASSERT_EQ(v->size(), 2u);
   EXPECT_EQ((*v)[0].value, 2);
   EXPECT_EQ((*v)[1].value, 3);
@@ -370,10 +369,11 @@ TEST(VectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   auto v = vector<int>::try_create();
   ASSERT_TRUE(v);
   ASSERT_TRUE(v->try_push_back(7));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  EXPECT_EQ(v->unsafe_at(0), 7);
-  EXPECT_EQ(*v->unsafe_data(), 7);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(v->unsafe_at(0), 7);
+    EXPECT_EQ(*v->unsafe_data(), 7);
+  }
 }
 
 TEST(VectorTest, IteratesInOrder) {
@@ -533,7 +533,7 @@ TEST(VectorTest, TryResizeGrowsWithFillValue) {
 }
 
 TEST(VectorTest, TryResizeShrinksAndDestroysTrailingElements) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[4] = {false, false, false, false};
   auto v = vector<move_only>::try_create();
   ASSERT_TRUE(v);
@@ -548,7 +548,6 @@ TEST(VectorTest, TryResizeShrinksAndDestroysTrailingElements) {
   EXPECT_FALSE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
   EXPECT_TRUE(destroyed[3]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(VectorTest, TryResizeToSameSizeIsNoop) {
@@ -633,27 +632,26 @@ TEST(VectorTest, RetainMutAndDedupByKey) {
   EXPECT_EQ(w[2], 31);
 }
 
-// Inserts a span of the vector's own storage on purpose: the vector must copy before it reallocates.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(VectorTest, TryInsertSpanInsertsInMiddleAndHandlesAliasing) {
-  vector<int> v;
-  for (int i : {1, 2, 5})
-    ASSERT_TRUE(v.try_push_back(i));
-  const int mid[] = {3, 4};
-  ASSERT_TRUE(v.try_insert_span(2, reloco::span<const int>(mid, 2)));
-  ASSERT_EQ(v.size(), 5u);
-  for (std::size_t i = 0; i < 5; ++i)
-    EXPECT_EQ(v[i], static_cast<int>(i) + 1);
-  // Alias own storage: insert [1,2] at the front (storage reallocates during the reserve).
-  ASSERT_TRUE(v.try_insert_span(0, reloco::span<const int>(v.data(), 2)));
-  ASSERT_EQ(v.size(), 7u);
-  EXPECT_EQ(v[0], 1);
-  EXPECT_EQ(v[1], 2);
-  EXPECT_EQ(v[2], 1);
-  EXPECT_EQ(v[6], 5);
-  EXPECT_EQ(v.try_insert_span(99, reloco::span<const int>(mid, 2)).error(), error::out_of_bounds);
+  RELOCO_UNSAFE("Inserts a span of the vector's own storage on purpose: the vector must copy before it reallocates.") {
+    vector<int> v;
+    for (int i : {1, 2, 5})
+      ASSERT_TRUE(v.try_push_back(i));
+    const int mid[] = {3, 4};
+    ASSERT_TRUE(v.try_insert_span(2, reloco::span<const int>(mid, 2)));
+    ASSERT_EQ(v.size(), 5u);
+    for (std::size_t i = 0; i < 5; ++i)
+      EXPECT_EQ(v[i], static_cast<int>(i) + 1);
+    // Alias own storage: insert [1,2] at the front (storage reallocates during the reserve).
+    ASSERT_TRUE(v.try_insert_span(0, reloco::span<const int>(v.data(), 2)));
+    ASSERT_EQ(v.size(), 7u);
+    EXPECT_EQ(v[0], 1);
+    EXPECT_EQ(v[1], 2);
+    EXPECT_EQ(v[2], 1);
+    EXPECT_EQ(v[6], 5);
+    EXPECT_EQ(v.try_insert_span(99, reloco::span<const int>(mid, 2)).error(), error::out_of_bounds);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(VectorTest, TryEraseRangeSwapRemoveTruncate) {
   vector<int> v;

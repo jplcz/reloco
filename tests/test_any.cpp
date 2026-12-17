@@ -215,9 +215,8 @@ TEST(AnyTest, ConstTryGetReturnsAReadOnlyReference) {
 TEST(AnyTest, UnsafeGetSkipsTheCheck) {
   auto a = reloco::any::try_create(42);
   ASSERT_TRUE(a);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(a->template unsafe_get<int>(), 42);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("a was just checked to hold an int") { EXPECT_EQ(a->template unsafe_get<int>(), 42); }
 }
 
 TEST(AnyTest, RvalueGetMovesTheValueOut) {

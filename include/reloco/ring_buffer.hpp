@@ -49,8 +49,6 @@
 namespace reloco {
 namespace detail {
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 class RELOCO_EXPORT RELOCO_POINTER unowned_trivial_ring_base {
 public:
   using size_type = std::size_t;
@@ -255,7 +253,9 @@ public:
     if (tail >= this->cap_)
       tail -= this->cap_;
 
-    static_cast<T *>(this->data_)[tail] = value;
+    RELOCO_UNSAFE("tail is reduced modulo cap_, the number of elements data_ holds") {
+      static_cast<T *>(this->data_)[tail] = value;
+    }
 
     if (this->len_ < this->cap_) {
       ++this->len_;
@@ -272,10 +272,12 @@ public:
   [[nodiscard]] result<T> try_pop_front() & noexcept {
     if (this->len_ == 0)
       return reloco::unexpected(error::container_empty);
-    T val = static_cast<const T *>(this->data_)[this->head_];
-    this->head_ = (this->head_ + 1 == this->cap_) ? 0 : this->head_ + 1;
-    --this->len_;
-    return val;
+    RELOCO_UNSAFE("the ring was checked not to be empty; head_ stays below cap_") {
+      T val = static_cast<const T *>(this->data_)[this->head_];
+      this->head_ = (this->head_ + 1 == this->cap_) ? 0 : this->head_ + 1;
+      --this->len_;
+      return val;
+    }
   }
 
   /**
@@ -288,9 +290,11 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    T val = static_cast<const T *>(this->data_)[tail];
-    --this->len_;
-    return val;
+    RELOCO_UNSAFE("the ring was checked not to be empty; tail is reduced modulo cap_") {
+      T val = static_cast<const T *>(this->data_)[tail];
+      --this->len_;
+      return val;
+    }
   }
 
   /**
@@ -303,7 +307,9 @@ public:
       return;
 
     this->head_ = (this->head_ == 0) ? this->cap_ - 1 : this->head_ - 1;
-    static_cast<T *>(this->data_)[this->head_] = value;
+    RELOCO_UNSAFE("head_ stays below cap_, the number of elements data_ holds") {
+      static_cast<T *>(this->data_)[this->head_] = value;
+    }
 
     if (this->len_ < this->cap_) {
       ++this->len_;
@@ -318,7 +324,9 @@ public:
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
-    return static_cast<T *>(this->data_)[physical];
+    RELOCO_UNSAFE("index was checked against len_, and physical is reduced modulo cap_") {
+      return static_cast<T *>(this->data_)[physical];
+    }
   }
 
   RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -326,17 +334,23 @@ public:
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
-    return static_cast<const T *>(this->data_)[physical];
+    RELOCO_UNSAFE("index was checked against len_, and physical is reduced modulo cap_") {
+      return static_cast<const T *>(this->data_)[physical];
+    }
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "ring_buffer is empty");
-    return static_cast<T *>(this->data_)[this->head_];
+    RELOCO_UNSAFE("the ring was checked not to be empty; head_ stays below cap_") {
+      return static_cast<T *>(this->data_)[this->head_];
+    }
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "ring_buffer is empty");
-    return static_cast<const T *>(this->data_)[this->head_];
+    RELOCO_UNSAFE("the ring was checked not to be empty; head_ stays below cap_") {
+      return static_cast<const T *>(this->data_)[this->head_];
+    }
   }
 
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {
@@ -344,7 +358,9 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    return static_cast<T *>(this->data_)[tail];
+    RELOCO_UNSAFE("the ring was checked not to be empty; tail is reduced modulo cap_") {
+      return static_cast<T *>(this->data_)[tail];
+    }
   }
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -352,7 +368,9 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    return static_cast<const T *>(this->data_)[tail];
+    RELOCO_UNSAFE("the ring was checked not to be empty; tail is reduced modulo cap_") {
+      return static_cast<const T *>(this->data_)[tail];
+    }
   }
 
   /**
@@ -396,39 +414,39 @@ public:
    * @brief Reorders the physical buffer so that all elements are contiguous,
    * returning a single span. Uses zero allocations. (Rust: `make_contiguous`)
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   span<T> make_contiguous() & noexcept RELOCO_LIFETIMEBOUND {
-    if (this->len_ <= 1) {
-      if (this->len_ == 1 && this->head_ > 0) {
-        T *typed_data = static_cast<T *>(this->data_);
-        typed_data[0] = typed_data[this->head_];
-      }
-      this->head_ = 0;
-      return span<T>(static_cast<T *>(this->data_), this->len_);
-    }
-
-    std::size_t tail = this->head_ + this->len_;
-    T *typed_data = static_cast<T *>(this->data_);
-
-    // Already contiguous, but not at the front.
-    // Slide it left to unify all free space at the back.
-    if (tail <= this->cap_) {
-      if (this->head_ > 0) {
-        std::memmove(typed_data, typed_data + this->head_, this->len_ * sizeof(T));
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      if (this->len_ <= 1) {
+        if (this->len_ == 1 && this->head_ > 0) {
+          T *typed_data = static_cast<T *>(this->data_);
+          typed_data[0] = typed_data[this->head_];
+        }
         this->head_ = 0;
+        return span<T>(static_cast<T *>(this->data_), this->len_);
       }
+
+      std::size_t tail = this->head_ + this->len_;
+      T *typed_data = static_cast<T *>(this->data_);
+
+      // Already contiguous, but not at the front.
+      // Slide it left to unify all free space at the back.
+      if (tail <= this->cap_) {
+        if (this->head_ > 0) {
+          std::memmove(typed_data, typed_data + this->head_, this->len_ * sizeof(T));
+          this->head_ = 0;
+        }
+        return span<T>(typed_data, this->len_);
+      }
+
+      // Wrapped. We have two chunks: [head_, cap_) and [0, tail - cap_).
+      // std::rotate perfectly glues Chunk 2 right after Chunk 1 and shifts the head to 0.
+      std::rotate(typed_data, typed_data + this->head_, typed_data + this->cap_);
+
+      this->head_ = 0;
       return span<T>(typed_data, this->len_);
     }
-
-    // Wrapped. We have two chunks: [head_, cap_) and [0, tail - cap_).
-    // std::rotate perfectly glues Chunk 2 right after Chunk 1 and shifts the head to 0.
-    std::rotate(typed_data, typed_data + this->head_, typed_data + this->cap_);
-
-    this->head_ = 0;
-    return span<T>(typed_data, this->len_);
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- Heterogeneous Object I/O ----
 
@@ -484,35 +502,35 @@ public:
    * Useful for reading packet headers to determine payload sizes before extracting.
    * @param element_offset The logical index to start peeking from (defaults to 0 / front).
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] result<U> try_peek_object(size_type element_offset = 0) const & noexcept {
-    static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable to peek");
-    static_assert(sizeof(U) % sizeof(T) == 0, "Object size must be a multiple of buffer element size");
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable to peek");
+      static_assert(sizeof(U) % sizeof(T) == 0, "Object size must be a multiple of buffer element size");
 
-    const std::size_t required_elements = sizeof(U) / sizeof(T);
-    if (required_elements > this->len_ || element_offset > this->len_ - required_elements) {
-      return reloco::unexpected(error::out_of_bounds);
+      const std::size_t required_elements = sizeof(U) / sizeof(T);
+      if (required_elements > this->len_ || element_offset > this->len_ - required_elements) {
+        return reloco::unexpected(error::out_of_bounds);
+      }
+
+      U obj;
+      char *dest_bytes = reinterpret_cast<char *>(&obj);
+      const char *src_bytes = static_cast<const char *>(this->data_);
+
+      std::size_t read_head = this->head_ + element_offset;
+      if (read_head >= this->cap_)
+        read_head %= this->cap_;
+
+      std::size_t first_chunk = std::min(required_elements, this->cap_ - read_head);
+      std::memcpy(dest_bytes, src_bytes + read_head * sizeof(T), first_chunk * sizeof(T));
+
+      if (first_chunk < required_elements) {
+        std::memcpy(dest_bytes + first_chunk * sizeof(T), src_bytes, (required_elements - first_chunk) * sizeof(T));
+      }
+
+      return obj;
     }
-
-    U obj;
-    char *dest_bytes = reinterpret_cast<char *>(&obj);
-    const char *src_bytes = static_cast<const char *>(this->data_);
-
-    std::size_t read_head = this->head_ + element_offset;
-    if (read_head >= this->cap_)
-      read_head %= this->cap_;
-
-    std::size_t first_chunk = std::min(required_elements, this->cap_ - read_head);
-    std::memcpy(dest_bytes, src_bytes + read_head * sizeof(T), first_chunk * sizeof(T));
-
-    if (first_chunk < required_elements) {
-      std::memcpy(dest_bytes + first_chunk * sizeof(T), src_bytes, (required_elements - first_chunk) * sizeof(T));
-    }
-
-    return obj;
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- Stream Parsing & Frame Decoding ----
 
@@ -749,11 +767,12 @@ public:
    * @param[out] header_bytes Encoded size of the header.
    * @param[out] frame_size Total size of the frame (header included) as reported by the codec.
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename Codec>
   [[nodiscard]] packed_probe peek_packed_header(typename Codec::header_type &header, size_type &header_bytes,
                                                 size_type &frame_size) const noexcept {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
     static_assert(sizeof(T) == 1, "packed frames require a byte-oriented buffer (char, uint8_t, std::byte)");
     static_assert(Codec::max_header_size > 0, "a packed header codec must declare max_header_size");
 
@@ -776,7 +795,6 @@ public:
       return packed_probe::corrupt;
     return packed_probe::ok;
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Packed-header counterpart of `try_peek_frame`: hands the payload of the oldest complete frame to
@@ -943,28 +961,28 @@ public:
    * @param offset Logical index to start peeking from (defaults to 0).
    * @return The actual number of elements copied.
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   size_type peek(span<T> dest, size_type offset = 0) const & noexcept {
-    if (offset >= this->len_ || dest.empty())
-      return 0;
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      if (offset >= this->len_ || dest.empty())
+        return 0;
 
-    std::size_t count = std::min(dest.size(), this->len_ - offset);
-    char *dest_bytes = reinterpret_cast<char *>(dest.data());
-    const char *src_bytes = static_cast<const char *>(this->data_);
+      std::size_t count = std::min(dest.size(), this->len_ - offset);
+      char *dest_bytes = reinterpret_cast<char *>(dest.data());
+      const char *src_bytes = static_cast<const char *>(this->data_);
 
-    std::size_t read_head = (this->head_ + offset) % this->cap_;
-    std::size_t first_chunk = std::min(count, this->cap_ - read_head);
+      std::size_t read_head = (this->head_ + offset) % this->cap_;
+      std::size_t first_chunk = std::min(count, this->cap_ - read_head);
 
-    std::memcpy(dest_bytes, src_bytes + read_head * sizeof(T), first_chunk * sizeof(T));
+      std::memcpy(dest_bytes, src_bytes + read_head * sizeof(T), first_chunk * sizeof(T));
 
-    if (first_chunk < count) {
-      std::memcpy(dest_bytes + first_chunk * sizeof(T), src_bytes, (count - first_chunk) * sizeof(T));
+      if (first_chunk < count) {
+        std::memcpy(dest_bytes + first_chunk * sizeof(T), src_bytes, (count - first_chunk) * sizeof(T));
+      }
+
+      return count;
     }
-
-    return count;
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- Cascading Transfers ----
 
@@ -1054,9 +1072,10 @@ public:
    * @param offset Logical byte offset to read from (default 0).
    * @return The struct by value, or reloco::nullopt if not enough bytes exist.
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] optional<U> peek_struct(size_type offset = 0) const noexcept {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
     static_assert(sizeof(T) == 1, "peek_struct requires a byte-oriented buffer (char, uint8_t, std::byte)");
     static_assert(std::is_trivially_copyable_v<U>, "Can only peek trivially copyable structs");
 
@@ -1071,7 +1090,6 @@ public:
 
     return result;
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Attempts to extract a complete length-prefixed packet.
@@ -1109,9 +1127,10 @@ public:
    *
    * @param alignment The required byte alignment (e.g., alignof(MyStruct)).
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   void align_write_head(std::size_t alignment) & noexcept {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
     static_assert(sizeof(T) == 1, "Alignment padding requires a byte-oriented buffer");
     if (this->cap_ == 0)
       return; // no storage, nothing to pad
@@ -1136,7 +1155,6 @@ public:
       this->commit(padding_needed);
     }
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- Zero-Copy Allocation & Commit ----
 
@@ -1173,9 +1191,10 @@ public:
    * @brief Allocates uninitialized contiguous space for a trivially copyable object.
    * Allows direct mutation (e.g., placement-new or direct struct assignment).
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] result<U *> try_allocate_object() & noexcept RELOCO_LIFETIMEBOUND {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
     static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
     static_assert(sizeof(U) % sizeof(T) == 0, "Object size must align with buffer element size");
 
@@ -1188,7 +1207,6 @@ public:
 
     return reinterpret_cast<U *>(chunk.data());
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Commits elements written directly into the allocated space, officially adding them to the buffer.
@@ -1468,7 +1486,9 @@ public:
 
     // Write to the current physical tail
     std::size_t physical_tail = (this->head_ + this->len_) % this->cap_;
-    static_cast<T *>(this->data_)[physical_tail] = value;
+    RELOCO_UNSAFE("physical_tail is reduced modulo cap_, the number of elements data_ holds") {
+      static_cast<T *>(this->data_)[physical_tail] = value;
+    }
 
     // Adjust state based on capacity
     if (this->len_ < this->cap_) {
@@ -1495,12 +1515,14 @@ protected:
   ~heap_trivial_ring_base() noexcept = default;
 
   void destroy_elements(std::size_t elem_size) noexcept {
-    if (this->data_) {
-      alloc_.deallocate(this->data_, this->cap_ * elem_size);
-      this->data_ = nullptr;
-      this->head_ = 0;
-      this->len_ = 0;
-      this->cap_ = 0;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (this->data_) {
+        alloc_.deallocate(this->data_, this->cap_ * elem_size);
+        this->data_ = nullptr;
+        this->head_ = 0;
+        this->len_ = 0;
+        this->cap_ = 0;
+      }
     }
   }
 
@@ -1547,8 +1569,6 @@ public:
   inline_trivial_ring_base &operator=(inline_trivial_ring_base &&) = delete;
 
 protected:
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   constexpr inline_trivial_ring_base(void *storage, const std::size_t capacity) noexcept
       : unowned_ring_base<T>(storage, capacity) {}
 
@@ -1558,29 +1578,27 @@ protected:
     this->len_ = 0;
     this->head_ = 0;
   }
-  RELOCO_END_UNSAFE_CODE
 
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   void move_construct_from_base(std::size_t elem_size, inline_trivial_ring_base &&other) noexcept {
-    if (other.len_ > 0) {
-      char *dest = static_cast<char *>(this->data_);
-      char *src = static_cast<char *>(other.data_);
-      std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
-      std::memcpy(dest, src + other.head_ * elem_size, first_chunk * elem_size);
-      if (first_chunk < other.len_) {
-        std::memcpy(dest + first_chunk * elem_size, src, (other.len_ - first_chunk) * elem_size);
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      if (other.len_ > 0) {
+        char *dest = static_cast<char *>(this->data_);
+        char *src = static_cast<char *>(other.data_);
+        std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
+        std::memcpy(dest, src + other.head_ * elem_size, first_chunk * elem_size);
+        if (first_chunk < other.len_) {
+          std::memcpy(dest + first_chunk * elem_size, src, (other.len_ - first_chunk) * elem_size);
+        }
+        this->len_ = other.len_;
+        this->head_ = 0;
+      } else {
+        this->len_ = 0;
+        this->head_ = 0;
       }
-      this->len_ = other.len_;
-      this->head_ = 0;
-    } else {
-      this->len_ = 0;
-      this->head_ = 0;
+      other.len_ = 0;
+      other.head_ = 0;
     }
-    other.len_ = 0;
-    other.head_ = 0;
   }
-  RELOCO_END_UNSAFE_CODE
 
   void move_assign_from_base(std::size_t elem_size, inline_trivial_ring_base &&other) noexcept {
     if (this == &other)
@@ -1588,10 +1606,11 @@ protected:
     move_construct_from_base(elem_size, std::move(other));
   }
 
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
-  [[nodiscard]] constexpr void *get_inline_storage() const & noexcept RELOCO_LIFETIMEBOUND { return this->data_; }
-  RELOCO_END_UNSAFE_CODE
+  [[nodiscard]] constexpr void *get_inline_storage() const & noexcept RELOCO_LIFETIMEBOUND {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
+    return this->data_;
+  }
 
   [[nodiscard]] constexpr void *get_inline_storage() const && = delete;
   [[nodiscard]] constexpr std::size_t max_capacity(std::size_t) const noexcept { return this->cap_; }
@@ -1610,8 +1629,6 @@ public:
   outline_trivial_ring_base &operator=(outline_trivial_ring_base &&) = delete;
 
 protected:
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   constexpr outline_trivial_ring_base(void *storage, std::size_t capacity) noexcept
       : unowned_trivial_ring_base(storage, capacity) {}
 
@@ -1628,16 +1645,17 @@ protected:
                              (memory.size() * sizeof(U)) / sizeof(T)) {
     static_assert(!std::is_const_v<U>, "outline_ring_buffer writes to its storage and requires a mutable span");
   }
-  RELOCO_END_UNSAFE_CODE
 
   void destroy_elements(std::size_t) noexcept {
     this->len_ = 0;
     this->head_ = 0;
   }
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
-  [[nodiscard]] constexpr void *get_inline_storage() const & noexcept RELOCO_LIFETIMEBOUND { return this->data_; }
-  RELOCO_END_UNSAFE_CODE
+
+  [[nodiscard]] constexpr void *get_inline_storage() const & noexcept RELOCO_LIFETIMEBOUND {
+    // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
+
+    return this->data_;
+  }
 
   [[nodiscard]] constexpr void *get_inline_storage() const && = delete;
   [[nodiscard]] constexpr std::size_t max_capacity(std::size_t) const noexcept { return this->cap_; }
@@ -1670,49 +1688,50 @@ protected:
   ~mixed_trivial_ring_base() noexcept = default;
 
   void destroy_elements(std::size_t elem_size) noexcept {
-    if (this->data_) {
-      if (!is_inline())
-        alloc_.deallocate(this->data_, this->cap_ * elem_size);
-      this->data_ = inline_storage_;
-      this->head_ = 0;
-      this->len_ = 0;
-      this->cap_ = inline_capacity_;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (this->data_) {
+        if (!is_inline())
+          alloc_.deallocate(this->data_, this->cap_ * elem_size);
+        this->data_ = inline_storage_;
+        this->head_ = 0;
+        this->len_ = 0;
+        this->cap_ = inline_capacity_;
+      }
     }
   }
 
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   void move_construct_from_base(std::size_t elem_size, mixed_trivial_ring_base &&other) noexcept {
-    alloc_ = other.alloc_;
-    if (other.is_inline()) {
-      if (other.len_ > 0) {
-        char *dest = static_cast<char *>(this->data_);
-        char *src = static_cast<char *>(other.data_);
-        std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
-        std::memcpy(dest, src + other.head_ * elem_size, first_chunk * elem_size);
-        if (first_chunk < other.len_)
-          std::memcpy(dest + first_chunk * elem_size, src, (other.len_ - first_chunk) * elem_size);
-        this->len_ = other.len_;
-        this->head_ = 0;
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      alloc_ = other.alloc_;
+      if (other.is_inline()) {
+        if (other.len_ > 0) {
+          char *dest = static_cast<char *>(this->data_);
+          char *src = static_cast<char *>(other.data_);
+          std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
+          std::memcpy(dest, src + other.head_ * elem_size, first_chunk * elem_size);
+          if (first_chunk < other.len_)
+            std::memcpy(dest + first_chunk * elem_size, src, (other.len_ - first_chunk) * elem_size);
+          this->len_ = other.len_;
+          this->head_ = 0;
+        } else {
+          this->len_ = 0;
+          this->head_ = 0;
+        }
+        this->cap_ = inline_capacity_;
+        other.len_ = 0;
+        other.head_ = 0;
       } else {
-        this->len_ = 0;
-        this->head_ = 0;
+        this->data_ = other.data_;
+        this->head_ = other.head_;
+        this->len_ = other.len_;
+        this->cap_ = other.cap_;
+        other.data_ = other.inline_storage_;
+        other.head_ = 0;
+        other.len_ = 0;
+        other.cap_ = other.inline_capacity_;
       }
-      this->cap_ = inline_capacity_;
-      other.len_ = 0;
-      other.head_ = 0;
-    } else {
-      this->data_ = other.data_;
-      this->head_ = other.head_;
-      this->len_ = other.len_;
-      this->cap_ = other.cap_;
-      other.data_ = other.inline_storage_;
-      other.head_ = 0;
-      other.len_ = 0;
-      other.cap_ = other.inline_capacity_;
     }
   }
-  RELOCO_END_UNSAFE_CODE
 
   void move_assign_from_base(std::size_t elem_size, mixed_trivial_ring_base &&other) noexcept {
     if (this == &other)
@@ -1781,7 +1800,9 @@ public:
     if (tail >= this->cap_)
       tail -= this->cap_;
 
-    static_cast<T *>(this->data_)[tail] = value;
+    RELOCO_UNSAFE("tail is reduced modulo cap_, and capacity was ensured above") {
+      static_cast<T *>(this->data_)[tail] = value;
+    }
     ++this->len_;
 
     return {};
@@ -1829,7 +1850,9 @@ public:
       if (tail >= this->cap_)
         tail -= this->cap_;
 
-      static_cast<T *>(this->data_)[tail] = value;
+      RELOCO_UNSAFE("tail is reduced modulo cap_, and capacity for new_len was ensured above") {
+        static_cast<T *>(this->data_)[tail] = value;
+      }
       ++this->len_;
     }
 
@@ -1840,39 +1863,37 @@ public:
    * @brief Deep-copies the ring buffer using the provided allocator.
    * Linearizes the layout into the new clone automatically!
    */
-  // Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   [[nodiscard]] result<typed_ring_buffer> try_clone(allocator_ref alloc = Base::get_allocator()) const noexcept {
-    typed_ring_buffer clone(alloc);
+    RELOCO_UNSAFE("Raw access to the ring's untyped storage; every index is bounded by len_/cap_ before use.") {
+      typed_ring_buffer clone(alloc);
 
-    if (this->len_ > 0) {
-      auto res = clone.try_reserve(this->len_);
-      if (!res)
-        return reloco::unexpected(res.error());
+      if (this->len_ > 0) {
+        auto res = clone.try_reserve(this->len_);
+        if (!res)
+          return reloco::unexpected(res.error());
 
-      // Because T is trivial, we can just use our own read_slices!
-      auto [s1, s2] = this->read_slices();
+        // Because T is trivial, we can just use our own read_slices!
+        auto [s1, s2] = this->read_slices();
 
-      // We can bypass try_write because we know capacity is exact
-      std::memcpy(static_cast<T *>(clone.data_), s1.data(), s1.size() * sizeof(T));
-      if (!s2.empty()) {
-        std::memcpy(static_cast<T *>(clone.data_) + s1.size(), s2.data(), s2.size() * sizeof(T));
+        // We can bypass try_write because we know capacity is exact
+        std::memcpy(static_cast<T *>(clone.data_), s1.data(), s1.size() * sizeof(T));
+        if (!s2.empty()) {
+          std::memcpy(static_cast<T *>(clone.data_) + s1.size(), s2.data(), s2.size() * sizeof(T));
+        }
+
+        clone.len_ = this->len_;
       }
 
-      clone.len_ = this->len_;
+      return clone;
     }
-
-    return clone;
   }
-  RELOCO_END_UNSAFE_CODE
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "ring_buffer.ipp"
 
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace detail
 

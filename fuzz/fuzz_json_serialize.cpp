@@ -155,9 +155,9 @@ void check_path(const reloco::data_path &where) {
 }
 
 template <typename T> void run(bool cbor, long budget, reloco::span<const std::byte> doc) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   const auto text = reloco::string_view(reinterpret_cast<const char *>(doc.data()), doc.size());
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   T v;
   reloco::data_path where;
   alloc_state.budget = budget;

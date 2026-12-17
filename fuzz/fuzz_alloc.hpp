@@ -28,14 +28,14 @@ struct allocator_state {
 
 /** @brief Whether the @p bytes bytes at @p p are all zero. */
 inline bool all_zero(const void *p, std::size_t bytes) noexcept {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   const auto *b = static_cast<const unsigned char *>(p);
   for (std::size_t i = 0; i < bytes; ++i) {
     if (b[i] != 0) {
       return false;
     }
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return true;
 }
 

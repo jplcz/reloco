@@ -37,7 +37,6 @@ struct budget_allocator_tag {
 
 } // namespace
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 template <> struct reloco::allocator_traits<budget_allocator_tag> {
   using context_type = void;
 
@@ -45,13 +44,13 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
     if (budget_allocator_tag::budget == 0)
       return reloco::unexpected(reloco::error::allocation_failed);
     --budget_allocator_tag::budget;
-    return reloco::default_allocator().allocate(bytes, align);
+    RELOCO_UNSAFE("@@REASON@@") { return reloco::default_allocator().allocate(bytes, align); }
   }
 
-  static void deallocate(void *p, std::size_t bytes) noexcept { reloco::default_allocator().deallocate(p, bytes); }
+  static void deallocate(void *p, std::size_t bytes) noexcept {
+    RELOCO_UNSAFE("@@REASON@@") { reloco::default_allocator().deallocate(p, bytes); }
+  }
 };
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 template <> struct reloco::allocator_traits<exhausted_allocator_tag> {
   using context_type = void;
@@ -122,17 +121,17 @@ TEST(RcTest, LastOwnerReleasingDestroysTheObject) {
   EXPECT_EQ(widget::live_count, 0);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
-  auto r = reloco::try_create_rc<widget>(9);
-  reloco::rc<widget> a = std::move(r.value());
-  reloco::rc<widget> b = std::move(a);
-  EXPECT_FALSE(a);
-  EXPECT_TRUE(b);
-  EXPECT_EQ(b->value, 9);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    auto r = reloco::try_create_rc<widget>(9);
+    reloco::rc<widget> a = std::move(r.value());
+    reloco::rc<widget> b = std::move(a);
+    EXPECT_FALSE(a);
+    EXPECT_TRUE(b);
+    EXPECT_EQ(b->value, 9);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(RcTest, WeakRcLockSucceedsWhileObjectAlive) {
   auto r = reloco::try_create_combined_rc<widget>(3);
@@ -274,21 +273,20 @@ TEST(RcExtrasTest, MakeMutClonesWhenSharedAndKeepsOthersIntact) {
   EXPECT_TRUE(b.is_unique());
 }
 
-// `before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that borrows
-// nothing); it is never dereferenced once the value may have moved.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
-  auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
-  auto *before = a.get();
-  EXPECT_EQ(a.try_make_mut().value(), before);
+  RELOCO_UNSAFE("`before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that "
+                "borrows nothing); it is never dereferenced once the value may have moved.") {
+    auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
+    auto *before = a.get();
+    EXPECT_EQ(a.try_make_mut().value(), before);
 
-  auto w = reloco::downgrade(a);
-  ASSERT_TRUE(a.try_make_mut());
-  EXPECT_NE(a.get(), before);
-  EXPECT_TRUE(w.expired());
-  EXPECT_EQ(a->value, 1);
+    auto w = reloco::downgrade(a);
+    ASSERT_TRUE(a.try_make_mut());
+    EXPECT_NE(a.get(), before);
+    EXPECT_TRUE(w.expired());
+    EXPECT_EQ(a->value, 1);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(RcExtrasTest, MakeMutAllocationFailureLeavesRcUnchanged) {
   reloco::allocator<budget_allocator_tag> alloc;

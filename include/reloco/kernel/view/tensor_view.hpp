@@ -118,7 +118,8 @@ public:
   /** @brief Element at the given indexes with only a debug-build range check; the caller guarantees the range. */
   template <std::integral... I>
     requires(sizeof...(I) == Rank)
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_at(I... indexes) const noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass indexes within the extents") constexpr T &unsafe_at(
+      I... indexes) const noexcept {
     const reloco::array<std::size_t, Rank> idx{static_cast<std::size_t>(indexes)...};
     RELOCO_DEBUG_ASSERT(in_shape(idx), "tensor_view::unsafe_at: index out of range");
     return element(offset_of(idx));
@@ -144,26 +145,21 @@ private:
   template <std::size_t... D>
   [[nodiscard]] constexpr bool in_shape(const reloco::array<std::size_t, Rank> &idx,
                                         std::index_sequence<D...>) const noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return ((idx.unchecked_at(D) < shape_.template get<D>()) && ...);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   template <std::size_t... D>
   [[nodiscard]] constexpr std::size_t offset_of(const reloco::array<std::size_t, Rank> &idx,
                                                 std::index_sequence<D...>) const noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return (std::size_t{0} + ... + (idx.unchecked_at(D) * strides_.template get<D>()));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
-  // The offset was proven in range by try_make_tensor; the span access adds no check of its own.
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
   [[nodiscard]] constexpr T &element(std::size_t offset) const noexcept {
     RELOCO_KERNEL_CHECK(offset < storage_.size(), "tensor_view: offset outside the validated storage");
     return storage_.unchecked_at(offset);
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
 
   span<T> storage_{};
   shape_type shape_{};
@@ -203,6 +199,7 @@ template <class T, std::size_t Rank, class Strides = dynamic_strides<Rank>>
   reloco::array<std::size_t, Rank> ext{};
   reloco::array<std::size_t, Rank> str{};
   for (std::size_t d = 0; d < Rank; ++d) {
+
     ext[d] = extents[d];
     str[d] = strides[d];
   }
@@ -240,6 +237,7 @@ template <class T, std::size_t Rank>
   reloco::array<std::size_t, Rank> str{};
   std::size_t running = 1;
   for (std::size_t d = Rank; d-- > 0;) {
+
     str[d] = running;
     auto next = checked_mul(running, extents[d]);
     if (!next)

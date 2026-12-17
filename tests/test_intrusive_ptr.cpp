@@ -12,8 +12,6 @@
 #include <utility>
 #include <vector>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 struct widget : reloco::intrusive_ref_counted<widget> {
@@ -83,40 +81,39 @@ TEST(IntrusivePtrTest, CreateAndDestroy) {
   EXPECT_EQ(widget::live_count, 0);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
-  widget::live_count = 0;
-  auto first = reloco::try_create_intrusive<widget>(1).value();
-  {
-    reloco::intrusive_ptr<widget> second = first;
-    EXPECT_EQ(first.use_count(), 2U);
-    EXPECT_EQ(first, second);
-    reloco::intrusive_ptr<widget> third = std::move(second);
-    EXPECT_FALSE(second);
-    EXPECT_EQ(first.use_count(), 2U);
-    third.reset();
-    EXPECT_EQ(first.use_count(), 1U);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    widget::live_count = 0;
+    auto first = reloco::try_create_intrusive<widget>(1).value();
+    {
+      reloco::intrusive_ptr<widget> second = first;
+      EXPECT_EQ(first.use_count(), 2U);
+      EXPECT_EQ(first, second);
+      reloco::intrusive_ptr<widget> third = std::move(second);
+      EXPECT_FALSE(second);
+      EXPECT_EQ(first.use_count(), 2U);
+      third.reset();
+      EXPECT_EQ(first.use_count(), 1U);
+    }
+    EXPECT_EQ(widget::live_count, 1);
+    first.reset();
+    EXPECT_EQ(widget::live_count, 0);
+    EXPECT_EQ(first.use_count(), 0U);
   }
-  EXPECT_EQ(widget::live_count, 1);
-  first.reset();
-  EXPECT_EQ(widget::live_count, 0);
-  EXPECT_EQ(first.use_count(), 0U);
 }
-RELOCO_END_UNSAFE_CODE
 
-// Assigns the pointer to itself through an alias on purpose.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(IntrusivePtrTest, SelfAssignmentIsSafe) {
-  auto p = reloco::try_create_intrusive<widget>(3).value();
-  auto &alias = p;
-  p = alias;
-  EXPECT_EQ(p.use_count(), 1U);
-  p = std::move(alias);
-  EXPECT_EQ(p.use_count(), 1U);
-  EXPECT_EQ(p->value, 3);
+  RELOCO_UNSAFE("Assigns the pointer to itself through an alias on purpose.") {
+    auto p = reloco::try_create_intrusive<widget>(3).value();
+    auto &alias = p;
+    p = alias;
+    EXPECT_EQ(p.use_count(), 1U);
+    p = std::move(alias);
+    EXPECT_EQ(p.use_count(), 1U);
+    EXPECT_EQ(p->value, 3);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(IntrusivePtrTest, TryGetOnEmptyReportsError) {
   reloco::intrusive_ptr<widget> empty;
@@ -153,10 +150,12 @@ TEST(IntrusivePtrTest, StackObjectIsNeverFreed) {
   widget::live_count = 0;
   {
     widget stack_obj{9};
-    auto p = reloco::intrusive_ptr<widget>::unsafe_retain(&stack_obj);
-    EXPECT_EQ(p.use_count(), 1U);
-    p.reset();
-    EXPECT_EQ(widget::live_count, 1);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto p = reloco::intrusive_ptr<widget>::unsafe_retain(&stack_obj);
+      EXPECT_EQ(p.use_count(), 1U);
+      p.reset();
+      EXPECT_EQ(widget::live_count, 1);
+    }
   }
   EXPECT_EQ(widget::live_count, 0);
 }
@@ -196,21 +195,25 @@ TEST(IntrusivePtrTest, ConstPointeeCanRetainAndRelease) {
 TEST(IntrusivePtrTest, UnsafeReleaseAndAdoptRoundTrip) {
   widget::live_count = 0;
   auto p = reloco::try_create_intrusive<widget>(2).value();
-  widget *raw = p.unsafe_release();
-  EXPECT_FALSE(p);
-  EXPECT_EQ(widget::live_count, 1);
-  auto owner = reloco::intrusive_ptr<widget>::unsafe_adopt(raw);
-  EXPECT_EQ(owner.use_count(), 1U);
-  owner.reset();
-  EXPECT_EQ(widget::live_count, 0);
+  RELOCO_UNSAFE("@@REASON@@") {
+    widget *raw = p.unsafe_release();
+    EXPECT_FALSE(p);
+    EXPECT_EQ(widget::live_count, 1);
+    auto owner = reloco::intrusive_ptr<widget>::unsafe_adopt(raw);
+    EXPECT_EQ(owner.use_count(), 1U);
+    owner.reset();
+    EXPECT_EQ(widget::live_count, 0);
+  }
 }
 
 TEST(IntrusivePtrTest, CustomTraitsManageLegacyType) {
   legacy_obj obj;
   {
-    auto a = reloco::intrusive_ptr<legacy_obj>::unsafe_retain(&obj);
-    auto b = a;
-    EXPECT_EQ(a.use_count(), 2U);
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto a = reloco::intrusive_ptr<legacy_obj>::unsafe_retain(&obj);
+      auto b = a;
+      EXPECT_EQ(a.use_count(), 2U);
+    }
   }
   EXPECT_EQ(obj.refs, 2);
   EXPECT_EQ(obj.releases, 2);
@@ -269,5 +272,3 @@ TEST(IntrusivePtrTest, ConcurrentCopiesAreAtomic) {
   }
   EXPECT_EQ(widget::live_count, 0);
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

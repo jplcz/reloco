@@ -115,6 +115,7 @@ struct inflate_bit_reader {
     if (count_ < inflate_max_bits) {
       refill();
     }
+
     const std::uint16_t entry = h.fast[static_cast<std::size_t>(buffer_ & (h.fast_size - 1U))];
     if (entry != 0) {
       const unsigned len = entry >> 12U;
@@ -133,6 +134,7 @@ struct inflate_bit_reader {
         return reloco::unexpected(error::bad_message);
       }
       code |= static_cast<int>((buffer_ >> (len - 1U)) & 1U);
+
       const int count = h.count[len];
       if (code - count < first) {
         drop(len);
@@ -143,7 +145,8 @@ struct inflate_bit_reader {
       first <<= 1;
       code <<= 1;
     }
-    return reloco::unexpected(error::bad_message); // an incomplete code's unused bit pattern
+    return reloco::unexpected(error::bad_message);
+    // an incomplete code's unused bit pattern
   }
 };
 

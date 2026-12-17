@@ -16,13 +16,6 @@
 #include <boost/intrusive/unordered_set.hpp>
 #include <gtest/gtest.h>
 
-// Every EXPECT_DEATH below re-execs this binary and expands to gtest's own
-// internal fprintf() call sites (gtest-death-test-internal.h) -- not
-// anything in reloco or this file -- which -Wunsafe-buffer-usage-in-libc-call
-// otherwise flags; see RELOCO_BEGIN_UNSAFE_BUFFER_USAGE's own docs
-// (lifetime.hpp) and tests/test_packed_bits.cpp for the same pattern.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 struct task : public reloco::boost_intrusive::safe_list_hook<> {
@@ -340,5 +333,3 @@ TEST(BoostIntrusiveSafeAvlSetMemberHookDeathTest, DestroyingLinkedNodeTraps) {
       },
       "");
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

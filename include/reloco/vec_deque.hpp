@@ -3,8 +3,6 @@
 
 namespace reloco {
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 template <typename T> class RELOCO_OWNER vec_deque : public detail::typed_deque_base<T, detail::heap_deque_base> {
   using base = detail::typed_deque_base<T, detail::heap_deque_base>;
 
@@ -110,11 +108,13 @@ public:
 
   [[nodiscard]] static result<void> try_clone_at(const allocator_ref alloc, vec_deque *storage,
                                                  const vec_deque &source) noexcept {
-    auto res = source.try_clone(alloc);
-    if (!res)
-      return reloco::unexpected(res.error());
-    new (storage) vec_deque(std::move(*res));
-    return {};
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      auto res = source.try_clone(alloc);
+      if (!res)
+        return reloco::unexpected(res.error());
+      new (storage) vec_deque(std::move(*res));
+      return {};
+    }
   }
 };
 
@@ -169,7 +169,5 @@ template <typename T> struct container_ref_traits<reloco::vec_deque<T>> {
     return c.try_erase_at(index);
   }
 };
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace reloco

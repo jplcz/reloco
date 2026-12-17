@@ -258,14 +258,16 @@ public:
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
     return iterator(&node, root_);
   }
-  // Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   [[nodiscard]] const_iterator iterator_to(const T &node) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
-                  "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
-    return const_iterator(const_cast<T *>(&node), root_);
+    RELOCO_UNSAFE(
+        "Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.") {
+      RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
+                    "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
+      return const_iterator(const_cast<T *>(&node), root_);
+    }
   }
-  RELOCO_END_UNSAFE_CODE
+
   iterator iterator_to(T &node) && = delete;
   const_iterator iterator_to(const T &node) const && = delete;
 

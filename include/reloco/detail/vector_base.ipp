@@ -11,17 +11,13 @@
  * Never included directly.
  */
 
-// Unsafe by design: type-erased storage: grows/relocates raw byte buffers via runtime type metadata; the safe, typed
-// facade is vector<T>. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the checked
-// public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 RELOCO_API result<void> trivial_operator_set::clone_range(const type_metadata &type, const void *src, void *dest,
                                                           std::size_t size, allocator_ref) noexcept {
   if (size > 0) {
-    std::memcpy(dest, src, size * type.element_size);
+    RELOCO_UNSAFE(
+        "Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.") {
+      std::memcpy(dest, src, size * type.element_size);
+    }
   }
   return {};
 }
@@ -31,10 +27,16 @@ RELOCO_API result<void> trivial_operator_set::copy_construct_range(const type_me
                                                                    const void *value_ptr) noexcept {
   char *byte_data = static_cast<char *>(data);
   if (!value_ptr) {
-    std::memset(byte_data + from * type.element_size, 0, (to - from) * type.element_size);
+    RELOCO_UNSAFE(
+        "Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.") {
+      std::memset(byte_data + from * type.element_size, 0, (to - from) * type.element_size);
+    }
   } else {
     for (std::size_t i = from; i < to; ++i) {
-      std::memcpy(byte_data + i * type.element_size, value_ptr, type.element_size);
+      RELOCO_UNSAFE(
+          "Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.") {
+        std::memcpy(byte_data + i * type.element_size, value_ptr, type.element_size);
+      }
     }
   }
   return {};
@@ -43,14 +45,19 @@ RELOCO_API result<void> trivial_operator_set::copy_construct_range(const type_me
 RELOCO_API void trivial_operator_set::move_range(const type_metadata &type, void *to, const void *from,
                                                  std::size_t count) {
   if (count > 0) {
-    std::memmove(to, from, count * type.element_size);
+    RELOCO_UNSAFE(
+        "Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.") {
+      std::memmove(to, from, count * type.element_size);
+    }
   }
 }
 
 RELOCO_API void trivial_operator_set::move_range_up(const type_metadata &type, void *to, const void *from,
                                                     std::size_t count) {
   if (count > 0) {
-    std::memmove(to, from, count * type.element_size);
+    RELOCO_UNSAFE("Relocates elements between slots of buffers this vector owns, within their capacities.") {
+      std::memmove(to, from, count * type.element_size);
+    }
   }
 }
 
@@ -58,79 +65,81 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
                                                               const type_metadata &type, std::size_t new_cap,
                                                               void *inline_storage, std::size_t max_inline,
                                                               std::size_t max_cap) noexcept {
-  if (new_cap <= cap_)
-    return {};
-  if (new_cap > max_cap)
-    return reloco::unexpected(error::capacity_exceeded);
+  RELOCO_UNSAFE("Moves the elements into a larger buffer and frees the old one, which only this container refers to.") {
+    if (new_cap <= cap_)
+      return {};
+    if (new_cap > max_cap)
+      return reloco::unexpected(error::capacity_exceeded);
 
-  const std::size_t elem_size = type.element_size;
-  const std::size_t required_bytes = new_cap * elem_size;
+    const std::size_t elem_size = type.element_size;
+    const std::size_t required_bytes = new_cap * elem_size;
 
-  RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
+    RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
 
-  // We need special code path if container has either only or optional inline storage
-  if (inline_storage) {
-    RELOCO_DEBUG_ASSERT(max_inline != 0, "Non-empty inline storage with zero capacity");
+    // We need special code path if container has either only or optional inline storage
+    if (inline_storage) {
+      RELOCO_DEBUG_ASSERT(max_inline != 0, "Non-empty inline storage with zero capacity");
 
-    // If we're in inline storage world now
-    if (data_ == inline_storage) {
-      // Grow to max inline capacity
-      if (new_cap <= max_inline) {
-        cap_ = max_inline;
+      // If we're in inline storage world now
+      if (data_ == inline_storage) {
+        // Grow to max inline capacity
+        if (new_cap <= max_inline) {
+          cap_ = max_inline;
+          return {};
+        }
+        // We have to relocate to heap world
+        if (size_ > 0 && !can_relocate(operations, type))
+          return reloco::unexpected(error::unsupported_operation);
+        auto res = alloc.allocate(required_bytes, type.element_alignment);
+        if (!res)
+          return reloco::unexpected(res.error());
+        if (size_ > 0) {
+          // Relocates: each element is moved and its source destroyed (relocate_one), so nothing is left in the
+          // inline storage to destroy, and it needs no freeing.
+          operations->move_range(type, res->ptr, data_, size_);
+        }
+        data_ = res->ptr;
+        cap_ = res->size / elem_size;
         return {};
       }
-      // We have to relocate to heap world
+    } else {
+      RELOCO_DEBUG_ASSERT(inline_storage == nullptr, "Non-empty inline storage with zero capacity");
+    }
+
+    if (data_) {
+      if (auto res = alloc.expand_in_place(data_, cap_ * elem_size, required_bytes); res) {
+        cap_ = *res / elem_size;
+        return {};
+      }
+    }
+
+    // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
+    if (type.is_trivially_relocatable() && (!data_ || alloc.can_reallocate())) {
+      auto res = data_ ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
+                       : alloc.allocate(required_bytes, type.element_alignment);
+      if (!res)
+        return reloco::unexpected(res.error());
+      data_ = res->ptr;
+      cap_ = res->size / elem_size;
+    } else {
       if (size_ > 0 && !can_relocate(operations, type))
         return reloco::unexpected(error::unsupported_operation);
       auto res = alloc.allocate(required_bytes, type.element_alignment);
       if (!res)
         return reloco::unexpected(res.error());
+
+      void *new_data = res->ptr;
       if (size_ > 0) {
-        // Relocates: each element is moved and its source destroyed (relocate_one), so nothing is left in the
-        // inline storage to destroy, and it needs no freeing.
-        operations->move_range(type, res->ptr, data_, size_);
+        operations->move_range(type, new_data, data_, size_);
       }
-      data_ = res->ptr;
+
+      if (data_)
+        alloc.deallocate(data_, cap_ * elem_size);
+      data_ = new_data;
       cap_ = res->size / elem_size;
-      return {};
     }
-  } else {
-    RELOCO_DEBUG_ASSERT(inline_storage == nullptr, "Non-empty inline storage with zero capacity");
+    return {};
   }
-
-  if (data_) {
-    if (auto res = alloc.expand_in_place(data_, cap_ * elem_size, required_bytes); res) {
-      cap_ = *res / elem_size;
-      return {};
-    }
-  }
-
-  // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
-  if (type.is_trivially_relocatable() && (!data_ || alloc.can_reallocate())) {
-    auto res = data_ ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
-                     : alloc.allocate(required_bytes, type.element_alignment);
-    if (!res)
-      return reloco::unexpected(res.error());
-    data_ = res->ptr;
-    cap_ = res->size / elem_size;
-  } else {
-    if (size_ > 0 && !can_relocate(operations, type))
-      return reloco::unexpected(error::unsupported_operation);
-    auto res = alloc.allocate(required_bytes, type.element_alignment);
-    if (!res)
-      return reloco::unexpected(res.error());
-
-    void *new_data = res->ptr;
-    if (size_ > 0) {
-      operations->move_range(type, new_data, data_, size_);
-    }
-
-    if (data_)
-      alloc.deallocate(data_, cap_ * elem_size);
-    data_ = new_data;
-    cap_ = res->size / elem_size;
-  }
-  return {};
 }
 
 result<void> unowned_vector_base::try_resize_base(const vector_operations *operations, allocator_ref alloc,
@@ -163,75 +172,78 @@ result<void> unowned_vector_base::try_resize_base(const vector_operations *opera
 RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_operations *operations,
                                                                 allocator_ref alloc, const type_metadata &type,
                                                                 void *inline_storage, std::size_t max_inline) noexcept {
-  if (cap_ <= size_)
-    return {};
-
-  const std::size_t elem_size = type.element_size;
-
-  // Special handling for case where inline storage exists
-  if (inline_storage) {
-    RELOCO_DEBUG_ASSERT(max_inline > 0, "Zero capacity inline storage");
-
-    // If we're already in inline storage world, then no need to do anything
-    if (data_ == inline_storage) {
-      RELOCO_DEBUG_ASSERT(cap_ <= max_inline, "Inline storage with invalid capacity");
+  RELOCO_UNSAFE("Moves the elements into a smaller buffer (or inline storage) and frees the old one, which only this "
+                "container refers to.") {
+    if (cap_ <= size_)
       return {};
+
+    const std::size_t elem_size = type.element_size;
+
+    // Special handling for case where inline storage exists
+    if (inline_storage) {
+      RELOCO_DEBUG_ASSERT(max_inline > 0, "Zero capacity inline storage");
+
+      // If we're already in inline storage world, then no need to do anything
+      if (data_ == inline_storage) {
+        RELOCO_DEBUG_ASSERT(cap_ <= max_inline, "Inline storage with invalid capacity");
+        return {};
+      }
+
+      // We might need to migrate to inline storage
+      if (size_ <= max_inline) {
+        if (size_ > 0 && !can_relocate(operations, type))
+          return reloco::unexpected(error::unsupported_operation);
+        if (size_ > 0) {
+          // Relocates: the heap elements are destroyed as they move, so only the block is left to free.
+          operations->move_range(type, inline_storage, data_, size_);
+        }
+        if (data_) {
+          alloc.deallocate(data_, cap_ * elem_size);
+        }
+        data_ = inline_storage;
+        cap_ = max_inline;
+        return {};
+      }
+    } else {
+      RELOCO_DEBUG_ASSERT(inline_storage == nullptr, "No inline storage, but non-empty inline capacity");
     }
 
-    // We might need to migrate to inline storage
-    if (size_ <= max_inline) {
-      if (size_ > 0 && !can_relocate(operations, type))
-        return reloco::unexpected(error::unsupported_operation);
-      if (size_ > 0) {
-        // Relocates: the heap elements are destroyed as they move, so only the block is left to free.
-        operations->move_range(type, inline_storage, data_, size_);
-      }
+    if (size_ == 0) {
       if (data_) {
         alloc.deallocate(data_, cap_ * elem_size);
+        data_ = nullptr;
+        cap_ = 0;
       }
-      data_ = inline_storage;
-      cap_ = max_inline;
       return {};
     }
-  } else {
-    RELOCO_DEBUG_ASSERT(inline_storage == nullptr, "No inline storage, but non-empty inline capacity");
-  }
 
-  if (size_ == 0) {
-    if (data_) {
+    const std::size_t target_bytes = size_ * elem_size;
+
+    if (type.is_trivially_relocatable() && alloc.can_reallocate()) {
+      auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);
+      if (!res)
+        return reloco::unexpected(res.error());
+      data_ = res->ptr;
+      cap_ = res->size / elem_size;
+    } else {
+      if (!can_relocate(operations, type))
+        return reloco::unexpected(error::unsupported_operation);
+      auto res = alloc.allocate(target_bytes, type.element_alignment);
+      if (!res)
+        return reloco::unexpected(res.error());
+
+      void *new_data = res->ptr;
+
+      // Reuse the operations table's move_range to safely move elements
+      // and destruct old ones without code duplication
+      operations->move_range(type, new_data, data_, size_);
+
       alloc.deallocate(data_, cap_ * elem_size);
-      data_ = nullptr;
-      cap_ = 0;
+      data_ = new_data;
+      cap_ = res->size / elem_size;
     }
     return {};
   }
-
-  const std::size_t target_bytes = size_ * elem_size;
-
-  if (type.is_trivially_relocatable() && alloc.can_reallocate()) {
-    auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);
-    if (!res)
-      return reloco::unexpected(res.error());
-    data_ = res->ptr;
-    cap_ = res->size / elem_size;
-  } else {
-    if (!can_relocate(operations, type))
-      return reloco::unexpected(error::unsupported_operation);
-    auto res = alloc.allocate(target_bytes, type.element_alignment);
-    if (!res)
-      return reloco::unexpected(res.error());
-
-    void *new_data = res->ptr;
-
-    // Reuse the operations table's move_range to safely move elements
-    // and destruct old ones without code duplication
-    operations->move_range(type, new_data, data_, size_);
-
-    alloc.deallocate(data_, cap_ * elem_size);
-    data_ = new_data;
-    cap_ = res->size / elem_size;
-  }
-  return {};
 }
 
 RELOCO_API result<void> unowned_vector_base::try_pop_back_base(const vector_operations *operations,
@@ -265,21 +277,27 @@ RELOCO_API result<void> unowned_vector_base::try_erase_at_base(const vector_oper
   // Shift remaining elements down if any
   const std::size_t move_count = size_ - index - 1;
   if (move_count > 0) {
-    void *dest = byte_data + index * elem_size;
-    const void *src = byte_data + (index + 1) * elem_size;
+    RELOCO_UNSAFE(
+        "Shifts the elements after the erased one down within this vector's buffer and ends the vacated last slot.") {
+      void *dest = byte_data + index * elem_size;
+      const void *src = byte_data + (index + 1) * elem_size;
 
-    if (type.is_trivially_relocatable()) {
-      // GCC (13/14/15) can constant-fold an out-of-range call-site `index`
-      // through inlining, evaluate `index >= size_` as provably-true dead
-      // code too late relative to its -Warray-bounds= pass, and warn on
-      // this never-reached memmove -- see lifetime.hpp for the full
-      // rationale behind this suppression.
-      RELOCO_BEGIN_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
-      std::memmove(dest, src, move_count * elem_size);
-      RELOCO_END_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
-    } else {
-      // Reuse operations->move_range to safely shift non-trivial elements down
-      operations->move_range(type, dest, src, move_count);
+      if (type.is_trivially_relocatable()) {
+        // GCC (13/14/15) can constant-fold an out-of-range call-site `index`
+        // through inlining, evaluate `index >= size_` as provably-true dead
+        // code too late relative to its -Warray-bounds= pass, and warn on
+        // this never-reached memmove -- see lifetime.hpp for the full
+        // rationale behind this suppression.
+        RELOCO_BEGIN_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
+        RELOCO_UNSAFE("Shifts the elements after the erased one down within this vector's buffer and ends the vacated "
+                      "last slot.") {
+          std::memmove(dest, src, move_count * elem_size);
+        }
+        RELOCO_END_SUPPRESS_GCC_BOUNDS_FALSE_POSITIVE;
+      } else {
+        // Reuse operations->move_range to safely shift non-trivial elements down
+        operations->move_range(type, dest, src, move_count);
+      }
     }
   }
 
@@ -297,22 +315,30 @@ RELOCO_API void unowned_vector_base::retain_base(const vector_operations *operat
   std::size_t write = 0;
 
   for (std::size_t read = 0; read < size_; ++read) {
-    void *current_ptr = byte_data + read * elem_size;
+    RELOCO_UNSAFE(
+        "Shifts the elements after the erased one down within this vector's buffer and ends the vacated last slot.") {
+      void *current_ptr = byte_data + read * elem_size;
 
-    if (pred(current_ptr)) {
-      if (write != read) {
-        void *dest_ptr = byte_data + write * elem_size;
-        if (type.is_trivially_relocatable()) {
-          std::memmove(dest_ptr, current_ptr, elem_size);
-        } else {
-          operations->move_range(type, dest_ptr, current_ptr, 1);
+      if (pred(current_ptr)) {
+        if (write != read) {
+          RELOCO_UNSAFE("Shifts the elements after the erased one down within this vector's buffer and ends the "
+                        "vacated last slot.") {
+            void *dest_ptr = byte_data + write * elem_size;
+            if (type.is_trivially_relocatable()) {
+
+              std::memmove(dest_ptr, current_ptr, elem_size);
+
+            } else {
+              operations->move_range(type, dest_ptr, current_ptr, 1);
+            }
+          }
         }
-      }
-      ++write;
-    } else {
-      // Destroy the rejected element
-      if (operations->destroy_range) {
-        operations->destroy_range(type, data_, read, read + 1);
+        ++write;
+      } else {
+        // Destroy the rejected element
+        if (operations->destroy_range) {
+          operations->destroy_range(type, data_, read, read + 1);
+        }
       }
     }
   }
@@ -330,27 +356,34 @@ RELOCO_API void unowned_vector_base::dedup_by_base(const vector_operations *oper
   std::size_t write = 1;
 
   for (std::size_t read = 1; read < size_; ++read) {
-    void *prev_ptr = byte_data + (write - 1) * elem_size;
-    void *curr_ptr = byte_data + read * elem_size;
+    RELOCO_UNSAFE(
+        "Compacts the kept elements toward the front of this vector's buffer; every pointer stays below size().") {
+      void *prev_ptr = byte_data + (write - 1) * elem_size;
+      void *curr_ptr = byte_data + read * elem_size;
 
-    // If adjacent elements match according to the predicate
-    if (same(prev_ptr, curr_ptr)) {
-      if (operations->destroy_range) {
-        operations->destroy_range(type, data_, read, read + 1);
+      // If adjacent elements match according to the predicate
+      if (same(prev_ptr, curr_ptr)) {
+        if (operations->destroy_range) {
+          operations->destroy_range(type, data_, read, read + 1);
+        }
+        continue;
       }
-      continue;
-    }
 
-    // Otherwise, keep it and shift if necessary
-    if (write != read) {
-      void *write_ptr = byte_data + write * elem_size;
-      if (type.is_trivially_relocatable()) {
-        std::memmove(write_ptr, curr_ptr, elem_size);
-      } else {
-        operations->move_range(type, write_ptr, curr_ptr, 1);
+      // Otherwise, keep it and shift if necessary
+      if (write != read) {
+        RELOCO_UNSAFE("write <= read < size_, so both element pointers lie in this vector's buffer") {
+          void *write_ptr = byte_data + write * elem_size;
+          if (type.is_trivially_relocatable()) {
+
+            std::memmove(write_ptr, curr_ptr, elem_size);
+
+          } else {
+            operations->move_range(type, write_ptr, curr_ptr, 1);
+          }
+        }
       }
+      ++write;
     }
-    ++write;
   }
 
   size_ = write;
@@ -406,47 +439,64 @@ RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_o
   // Shift existing elements up to make room at `index`
   const std::size_t move_count = size_ - index;
   if (move_count > 0) {
-    void *dest = byte_data + (index + 1) * elem_size;
-    const void *src = byte_data + index * elem_size;
+    RELOCO_UNSAFE(
+        "Opens a gap inside this vector's buffer (grown first if needed); every pointer stays below capacity().") {
+      void *dest = byte_data + (index + 1) * elem_size;
+      const void *src = byte_data + index * elem_size;
 
-    if (type.is_trivially_relocatable()) {
-      std::memmove(dest, src, move_count * elem_size);
-    } else {
-      // Shift up using operations table move_range_up
-      operations->move_range_up(type, dest, src, move_count);
+      if (type.is_trivially_relocatable()) {
+        RELOCO_UNSAFE(
+            "Opens a gap inside this vector's buffer (grown first if needed); every pointer stays below capacity().") {
+          std::memmove(dest, src, move_count * elem_size);
+        }
+      } else {
+        // Shift up using operations table move_range_up
+        operations->move_range_up(type, dest, src, move_count);
+      }
     }
   }
 
   // Construct the new element in-place using the callback
-  void *dest_ptr = byte_data + index * elem_size;
-  if (auto ctor_res = construct_fn(dest_ptr); !ctor_res) {
-    // Optional rollback shift if construction fails
-    if (move_count > 0) {
-      void *dest = byte_data + index * elem_size;
-      const void *src = byte_data + (index + 1) * elem_size;
-      if (type.is_trivially_relocatable()) {
-        std::memmove(dest, src, move_count * elem_size);
-      } else {
-        operations->move_range(type, dest, src, move_count);
+  RELOCO_UNSAFE(
+      "Opens a gap inside this vector's buffer (grown first if needed); every pointer stays below capacity().") {
+    void *dest_ptr = byte_data + index * elem_size;
+    if (auto ctor_res = construct_fn(dest_ptr); !ctor_res) {
+      // Optional rollback shift if construction fails
+      if (move_count > 0) {
+        RELOCO_UNSAFE(
+            "Opens a gap inside this vector's buffer (grown first if needed); every pointer stays below capacity().") {
+          void *dest = byte_data + index * elem_size;
+          const void *src = byte_data + (index + 1) * elem_size;
+          if (type.is_trivially_relocatable()) {
+            RELOCO_UNSAFE("Opens a gap inside this vector's buffer (grown first if needed); every pointer stays below "
+                          "capacity().") {
+              std::memmove(dest, src, move_count * elem_size);
+            }
+          } else {
+            operations->move_range(type, dest, src, move_count);
+          }
+        }
       }
+      return reloco::unexpected(ctor_res.error());
     }
-    return reloco::unexpected(ctor_res.error());
-  }
 
-  ++size_;
-  return dest_ptr;
+    ++size_;
+    return dest_ptr;
+  }
 }
 
 RELOCO_API void heap_vector_base::destroy_elements(const vector_operations *operations,
                                                    const type_metadata &type) noexcept {
-  if (data_) {
-    if (size_ > 0) {
-      destroy_elements_base(operations, type);
+  RELOCO_UNSAFE("Ends the live elements of this container, once each, within its size.") {
+    if (data_) {
+      if (size_ > 0) {
+        destroy_elements_base(operations, type);
+      }
+      alloc_.deallocate(data_, cap_ * type.element_size);
+      data_ = nullptr;
+      size_ = 0;
+      cap_ = 0;
     }
-    alloc_.deallocate(data_, cap_ * type.element_size);
-    data_ = nullptr;
-    size_ = 0;
-    cap_ = 0;
   }
 }
 
@@ -513,16 +563,18 @@ RELOCO_API void outline_vector_base::destroy_elements(const vector_operations *o
 
 RELOCO_API void mixed_vector_base::destroy_elements(const vector_operations *operations,
                                                     const type_metadata &type) noexcept {
-  if (data_) {
-    if (size_ > 0 && operations && operations->destroy_range) {
-      operations->destroy_range(type, data_, 0, size_);
+  RELOCO_UNSAFE("Ends the live elements of this container, once each, within its size.") {
+    if (data_) {
+      if (size_ > 0 && operations && operations->destroy_range) {
+        operations->destroy_range(type, data_, 0, size_);
+      }
+      if (!is_inline()) {
+        alloc_.deallocate(data_, cap_ * type.element_size);
+      }
+      data_ = inline_storage_;
+      size_ = 0;
+      cap_ = inline_capacity_;
     }
-    if (!is_inline()) {
-      alloc_.deallocate(data_, cap_ * type.element_size);
-    }
-    data_ = inline_storage_;
-    size_ = 0;
-    cap_ = inline_capacity_;
   }
 }
 
@@ -572,128 +624,133 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
                                                              const type_metadata &type, std::size_t new_cap,
                                                              void *inline_storage, std::size_t max_inline,
                                                              std::size_t max_cap) noexcept {
-  if (new_cap <= cap_)
-    return {};
-  if (new_cap > max_cap)
-    return reloco::unexpected(error::capacity_exceeded);
+  RELOCO_UNSAFE("Moves the elements into a larger buffer and frees the old one, which only this container refers to.") {
+    if (new_cap <= cap_)
+      return {};
+    if (new_cap > max_cap)
+      return reloco::unexpected(error::capacity_exceeded);
 
-  const std::size_t elem_size = type.element_size;
-  const std::size_t required_bytes = new_cap * elem_size;
+    const std::size_t elem_size = type.element_size;
+    const std::size_t required_bytes = new_cap * elem_size;
 
-  RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
+    RELOCO_DEBUG_ASSERT(max_inline <= max_cap, "Inline capacity larger than heap capacity");
 
-  // Handle embedded SSO/inline storage promotion
-  if (inline_storage) {
-    RELOCO_DEBUG_ASSERT(max_inline != 0, "Non-empty inline storage with zero capacity");
-    if (data_ == inline_storage) {
-      if (new_cap <= max_inline) {
-        cap_ = max_inline;
+    // Handle embedded SSO/inline storage promotion
+    if (inline_storage) {
+      RELOCO_DEBUG_ASSERT(max_inline != 0, "Non-empty inline storage with zero capacity");
+      if (data_ == inline_storage) {
+        if (new_cap <= max_inline) {
+          cap_ = max_inline;
+          return {};
+        }
+
+        // Promote from inline to heap
+        if (len_ > 0 && !can_relocate(ops, type))
+          return reloco::unexpected(error::unsupported_operation);
+        auto res = alloc.allocate(required_bytes, type.element_alignment);
+        if (!res)
+          return reloco::unexpected(res.error());
+
+        const auto new_data = static_cast<char *>(res->ptr);
+        if (len_ > 0) {
+          // Linearize the ring buffer into [0, len_) during the move
+          const std::size_t first_chunk = std::min(len_, cap_ - head_);
+          ops->move_range(type, new_data, static_cast<char *>(data_) + head_ * elem_size, first_chunk);
+          if (first_chunk < len_) {
+            ops->move_range(type, new_data + first_chunk * elem_size, data_, len_ - first_chunk);
+          }
+        }
+
+        data_ = new_data;
+        cap_ = res->size / elem_size;
+        head_ = 0; // Buffer is now flat
         return {};
       }
+    }
 
-      // Promote from inline to heap
-      if (len_ > 0 && !can_relocate(ops, type))
-        return reloco::unexpected(error::unsupported_operation);
-      auto res = alloc.allocate(required_bytes, type.element_alignment);
-      if (!res)
-        return reloco::unexpected(res.error());
+    // Pinned types can only expand in place while the ring is not wrapped (no shifting required).
+    const bool can_expand_in_place = can_relocate(ops, type) || !(len_ > 0 && head_ + len_ > cap_);
 
-      const auto new_data = static_cast<char *>(res->ptr);
+    // Try zero-cost in-place expansion first
+    if (data_ && can_expand_in_place) {
+      if (auto res = alloc.expand_in_place(data_, cap_ * elem_size, required_bytes); res) {
+        const std::size_t newly_allocated_cap = *res / elem_size;
+
+        // If the buffer was wrapped, expanding it creates a hole in the middle.
+        // We fix this by shifting the head chunk to the right, flush against the new capacity.
+        if (len_ > 0 && head_ + len_ > cap_) {
+          const std::size_t added_cap = newly_allocated_cap - cap_;
+          const std::size_t head_len = cap_ - head_;
+          const auto byte_data = static_cast<char *>(data_);
+
+          // Because we shift to the right, src and dest may overlap, so move_range_up is required.
+          // It's mathematically impossible for this shift to overwrite the tail chunk.
+          ops->move_range_up(type, byte_data + (head_ + added_cap) * elem_size, byte_data + head_ * elem_size,
+                             head_len);
+          head_ += added_cap;
+        }
+
+        cap_ = newly_allocated_cap;
+        return {};
+      }
+    }
+
+    // Fallback: Allocate or Reallocate
+    if (len_ > 0 && !can_relocate(ops, type))
+      return reloco::unexpected(error::unsupported_operation);
+
+    // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
+    const bool in_place_bytes = data_ && type.is_trivially_relocatable() && alloc.can_reallocate();
+    auto res = in_place_bytes ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
+                              : alloc.allocate(required_bytes, type.element_alignment);
+
+    if (!res)
+      return reloco::unexpected(res.error());
+
+    const auto new_data = static_cast<char *>(res->ptr);
+    const std::size_t newly_allocated_cap = res->size / elem_size;
+
+    if (in_place_bytes) {
+      // `reallocate` perfectly preserved the bytes, including the logical wrap-around.
+      // We fix the wrap exactly the same way as `expand_in_place`.
+      if (len_ > 0 && head_ + len_ > cap_) {
+        const std::size_t added_cap = newly_allocated_cap - cap_;
+        const std::size_t head_len = cap_ - head_;
+        ops->move_range_up(type, new_data + (head_ + added_cap) * elem_size, new_data + head_ * elem_size, head_len);
+        head_ += added_cap;
+      }
+    } else {
+      // Standard `allocate` path: linearize the chunks into [0, len_) while moving.
       if (len_ > 0) {
-        // Linearize the ring buffer into [0, len_) during the move
-        const std::size_t first_chunk = std::min(len_, cap_ - head_);
+        std::size_t first_chunk = std::min(len_, cap_ - head_);
         ops->move_range(type, new_data, static_cast<char *>(data_) + head_ * elem_size, first_chunk);
         if (first_chunk < len_) {
           ops->move_range(type, new_data + first_chunk * elem_size, data_, len_ - first_chunk);
         }
       }
-
-      data_ = new_data;
-      cap_ = res->size / elem_size;
+      if (data_)
+        alloc.deallocate(data_, cap_ * elem_size);
       head_ = 0; // Buffer is now flat
-      return {};
     }
+
+    data_ = new_data;
+    cap_ = newly_allocated_cap;
+    return {};
   }
-
-  // Pinned types can only expand in place while the ring is not wrapped (no shifting required).
-  const bool can_expand_in_place = can_relocate(ops, type) || !(len_ > 0 && head_ + len_ > cap_);
-
-  // Try zero-cost in-place expansion first
-  if (data_ && can_expand_in_place) {
-    if (auto res = alloc.expand_in_place(data_, cap_ * elem_size, required_bytes); res) {
-      const std::size_t newly_allocated_cap = *res / elem_size;
-
-      // If the buffer was wrapped, expanding it creates a hole in the middle.
-      // We fix this by shifting the head chunk to the right, flush against the new capacity.
-      if (len_ > 0 && head_ + len_ > cap_) {
-        const std::size_t added_cap = newly_allocated_cap - cap_;
-        const std::size_t head_len = cap_ - head_;
-        const auto byte_data = static_cast<char *>(data_);
-
-        // Because we shift to the right, src and dest may overlap, so move_range_up is required.
-        // It's mathematically impossible for this shift to overwrite the tail chunk.
-        ops->move_range_up(type, byte_data + (head_ + added_cap) * elem_size, byte_data + head_ * elem_size, head_len);
-        head_ += added_cap;
-      }
-
-      cap_ = newly_allocated_cap;
-      return {};
-    }
-  }
-
-  // Fallback: Allocate or Reallocate
-  if (len_ > 0 && !can_relocate(ops, type))
-    return reloco::unexpected(error::unsupported_operation);
-
-  // `reallocate` is optional for an allocator: without it, relocatable elements take the allocate-and-move path.
-  const bool in_place_bytes = data_ && type.is_trivially_relocatable() && alloc.can_reallocate();
-  auto res = in_place_bytes ? alloc.reallocate(data_, cap_ * elem_size, required_bytes, type.element_alignment)
-                            : alloc.allocate(required_bytes, type.element_alignment);
-
-  if (!res)
-    return reloco::unexpected(res.error());
-
-  const auto new_data = static_cast<char *>(res->ptr);
-  const std::size_t newly_allocated_cap = res->size / elem_size;
-
-  if (in_place_bytes) {
-    // `reallocate` perfectly preserved the bytes, including the logical wrap-around.
-    // We fix the wrap exactly the same way as `expand_in_place`.
-    if (len_ > 0 && head_ + len_ > cap_) {
-      const std::size_t added_cap = newly_allocated_cap - cap_;
-      const std::size_t head_len = cap_ - head_;
-      ops->move_range_up(type, new_data + (head_ + added_cap) * elem_size, new_data + head_ * elem_size, head_len);
-      head_ += added_cap;
-    }
-  } else {
-    // Standard `allocate` path: linearize the chunks into [0, len_) while moving.
-    if (len_ > 0) {
-      std::size_t first_chunk = std::min(len_, cap_ - head_);
-      ops->move_range(type, new_data, static_cast<char *>(data_) + head_ * elem_size, first_chunk);
-      if (first_chunk < len_) {
-        ops->move_range(type, new_data + first_chunk * elem_size, data_, len_ - first_chunk);
-      }
-    }
-    if (data_)
-      alloc.deallocate(data_, cap_ * elem_size);
-    head_ = 0; // Buffer is now flat
-  }
-
-  data_ = new_data;
-  cap_ = newly_allocated_cap;
-  return {};
 }
 
 RELOCO_API void heap_deque_base::deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
-  if (data_) {
-    if (len_ > 0) {
-      unowned_deque_base::destroy_elements(ops, type);
+  RELOCO_UNSAFE("Frees the buffer this container owns, once; its elements are already ended.") {
+    if (data_) {
+      if (len_ > 0) {
+        unowned_deque_base::destroy_elements(ops, type);
+      }
+      alloc_.deallocate(data_, cap_ * type.element_size);
+      data_ = nullptr;
+      head_ = 0;
+      len_ = 0;
+      cap_ = 0;
     }
-    alloc_.deallocate(data_, cap_ * type.element_size);
-    data_ = nullptr;
-    head_ = 0;
-    len_ = 0;
-    cap_ = 0;
   }
 }
 
@@ -706,10 +763,16 @@ RELOCO_API void inline_deque_base::move_construct_from_base(const vector_operati
 
     // Linearize the wrapped buffer into the new target starting at index 0
     std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
-    ops->move_range(type, dest, src + other.head_ * elem_size, first_chunk);
+    RELOCO_UNSAFE("first_chunk and len_ - first_chunk elements fit the wrapped source buffer and the new buffer, which "
+                  "holds at least len_ elements") {
+      ops->move_range(type, dest, src + other.head_ * elem_size, first_chunk);
+    }
 
     if (first_chunk < other.len_) {
-      ops->move_range(type, dest + first_chunk * elem_size, src, other.len_ - first_chunk);
+      RELOCO_UNSAFE("first_chunk and len_ - first_chunk elements fit the wrapped source buffer and the new buffer, "
+                    "which holds at least len_ elements") {
+        ops->move_range(type, dest + first_chunk * elem_size, src, other.len_ - first_chunk);
+      }
     }
 
     len_ = other.len_;
@@ -725,17 +788,19 @@ RELOCO_API void inline_deque_base::move_construct_from_base(const vector_operati
 
 RELOCO_API void mixed_deque_base::deallocate_elements(const vector_operations *ops,
                                                       const type_metadata &type) noexcept {
-  if (data_) {
-    if (len_ > 0)
-      unowned_deque_base::destroy_elements(ops, type);
-    if (!is_inline())
-      alloc_.deallocate(data_, cap_ * type.element_size);
+  RELOCO_UNSAFE("Frees the buffer this container owns, once; its elements are already ended.") {
+    if (data_) {
+      if (len_ > 0)
+        unowned_deque_base::destroy_elements(ops, type);
+      if (!is_inline())
+        alloc_.deallocate(data_, cap_ * type.element_size);
 
-    // Restore the inline state baseline
-    data_ = inline_storage_;
-    head_ = 0;
-    len_ = 0;
-    cap_ = inline_capacity_;
+      // Restore the inline state baseline
+      data_ = inline_storage_;
+      head_ = 0;
+      len_ = 0;
+      cap_ = inline_capacity_;
+    }
   }
 }
 
@@ -750,10 +815,14 @@ RELOCO_API void mixed_deque_base::move_construct_from_base(const vector_operatio
       const std::size_t elem_size = type.element_size;
 
       std::size_t first_chunk = std::min(other.len_, other.cap_ - other.head_);
-      ops->move_range(type, dest, src + other.head_ * elem_size, first_chunk);
+      RELOCO_UNSAFE("Relocates the other container's elements into storage this one owns, within the other's size.") {
+        ops->move_range(type, dest, src + other.head_ * elem_size, first_chunk);
+      }
 
       if (first_chunk < other.len_) {
-        ops->move_range(type, dest + first_chunk * elem_size, src, other.len_ - first_chunk);
+        RELOCO_UNSAFE("Relocates the other container's elements into storage this one owns, within the other's size.") {
+          ops->move_range(type, dest + first_chunk * elem_size, src, other.len_ - first_chunk);
+        }
       }
 
       len_ = other.len_;
@@ -785,67 +854,69 @@ RELOCO_API result<void> unowned_deque_base::try_make_contiguous_base(const vecto
                                                                      const type_metadata &type, void *inline_storage,
                                                                      std::size_t max_inline,
                                                                      std::size_t max_cap) noexcept {
-  std::size_t tail = head_ + len_;
-  // Already contiguous (should be caught by the wrapper, but checked for safety)
-  if (tail <= cap_)
-    return {};
+  RELOCO_UNSAFE("Rotates the ring into one contiguous run inside buffers this deque owns, then frees the old one.") {
+    std::size_t tail = head_ + len_;
+    // Already contiguous (should be caught by the wrapper, but checked for safety)
+    if (tail <= cap_)
+      return {};
 
-  if (!can_relocate(ops, type))
-    return reloco::unexpected(error::unsupported_operation);
+    if (!can_relocate(ops, type))
+      return reloco::unexpected(error::unsupported_operation);
 
-  const std::size_t elem_size = type.element_size;
-  char *byte_data = static_cast<char *>(data_);
+    const std::size_t elem_size = type.element_size;
+    char *byte_data = static_cast<char *>(data_);
 
-  // We are wrapped. Break into Chunk 1 (head to cap) and Chunk 2 (0 to tail).
-  std::size_t L1 = cap_ - head_;
-  std::size_t L2 = tail - cap_;
-  std::size_t F = cap_ - len_; // Free space
+    // We are wrapped. Break into Chunk 1 (head to cap) and Chunk 2 (0 to tail).
+    std::size_t L1 = cap_ - head_;
+    std::size_t L2 = tail - cap_;
+    std::size_t F = cap_ - len_; // Free space
 
-  // Right-Shift Strategy: Free space is large enough to absorb Chunk 1
-  if (F >= L1) {
-    // Shift C2 right by L1
-    ops->move_range_up(type, byte_data + L1 * elem_size, byte_data, L2);
-    // Shift C1 left to 0
+    // Right-Shift Strategy: Free space is large enough to absorb Chunk 1
+    if (F >= L1) {
+      // Shift C2 right by L1
+      ops->move_range_up(type, byte_data + L1 * elem_size, byte_data, L2);
+      // Shift C1 left to 0
+      ops->move_range(type, byte_data, byte_data + head_ * elem_size, L1);
+
+      head_ = 0;
+      return {};
+    }
+
+    // Left-Shift Strategy: Free space is large enough to absorb Chunk 2
+    if (F >= L2) {
+      // Shift C1 left by L2
+      ops->move_range(type, byte_data + (head_ - L2) * elem_size, byte_data + head_ * elem_size, L1);
+      // Shift C2 right to the end
+      ops->move_range_up(type, byte_data + (cap_ - L2) * elem_size, byte_data, L2);
+
+      head_ -= L2;
+      return {};
+    }
+
+    // Hard Case (F < L1 && F < L2): Very little free space (or completely full).
+    auto temp_res = alloc.allocate(L2 * elem_size, type.element_alignment);
+
+    if (!temp_res) {
+      // Fallback: forcefully expand capacity by 1, which inherently calls
+      // try_reserve_base and linearizes the array securely during reallocation.
+      // If cap_ == max_cap, this will fail with capacity_exceeded.
+      return try_reserve_base(ops, alloc, type, cap_ + 1, inline_storage, max_inline, max_cap);
+    }
+
+    char *temp = static_cast<char *>(temp_res->ptr);
+
+    // Move Chunk 2 out to temp
+    ops->move_range(type, temp, byte_data, L2);
+    // Move Chunk 1 to index 0 (safe left-shift)
     ops->move_range(type, byte_data, byte_data + head_ * elem_size, L1);
+    // Move Chunk 2 back into the middle
+    ops->move_range(type, byte_data + L1 * elem_size, temp, L2);
+
+    alloc.deallocate(temp_res->ptr, temp_res->size);
 
     head_ = 0;
     return {};
   }
-
-  // Left-Shift Strategy: Free space is large enough to absorb Chunk 2
-  if (F >= L2) {
-    // Shift C1 left by L2
-    ops->move_range(type, byte_data + (head_ - L2) * elem_size, byte_data + head_ * elem_size, L1);
-    // Shift C2 right to the end
-    ops->move_range_up(type, byte_data + (cap_ - L2) * elem_size, byte_data, L2);
-
-    head_ -= L2;
-    return {};
-  }
-
-  // Hard Case (F < L1 && F < L2): Very little free space (or completely full).
-  auto temp_res = alloc.allocate(L2 * elem_size, type.element_alignment);
-
-  if (!temp_res) {
-    // Fallback: forcefully expand capacity by 1, which inherently calls
-    // try_reserve_base and linearizes the array securely during reallocation.
-    // If cap_ == max_cap, this will fail with capacity_exceeded.
-    return try_reserve_base(ops, alloc, type, cap_ + 1, inline_storage, max_inline, max_cap);
-  }
-
-  char *temp = static_cast<char *>(temp_res->ptr);
-
-  // Move Chunk 2 out to temp
-  ops->move_range(type, temp, byte_data, L2);
-  // Move Chunk 1 to index 0 (safe left-shift)
-  ops->move_range(type, byte_data, byte_data + head_ * elem_size, L1);
-  // Move Chunk 2 back into the middle
-  ops->move_range(type, byte_data + L1 * elem_size, temp, L2);
-
-  alloc.deallocate(temp_res->ptr, temp_res->size);
-
-  head_ = 0;
-  return {};
 }
 
 RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *ops, const type_metadata &type,
@@ -879,7 +950,10 @@ RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *op
 
       chunk = std::min({chunk, src_chunk, dest_chunk});
 
-      ops->move_range(type, byte_data + tail * elem_size, byte_data + head_ * elem_size, chunk);
+      RELOCO_UNSAFE("chunk is bounded by the free space, the contiguous source run from head_ and the free run from "
+                    "tail, all inside cap_") {
+        ops->move_range(type, byte_data + tail * elem_size, byte_data + head_ * elem_size, chunk);
+      }
       head_ = (head_ + chunk) % cap_;
       remaining -= chunk;
     }
@@ -902,7 +976,10 @@ RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *op
       std::size_t src_start = (tail == 0) ? cap_ - chunk : tail - chunk;
       std::size_t dest_start = (head_ == 0) ? cap_ - chunk : head_ - chunk;
 
-      ops->move_range(type, byte_data + dest_start * elem_size, byte_data + src_start * elem_size, chunk);
+      RELOCO_UNSAFE(
+          "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+        ops->move_range(type, byte_data + dest_start * elem_size, byte_data + src_start * elem_size, chunk);
+      }
       head_ = dest_start;
       remaining -= chunk;
     }
@@ -940,25 +1017,40 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
       if (src_end <= cap_) {
         if (src_end < cap_) {
           // Completely contiguous shift right
-          ops->move_range_up(type, byte_data + (src_start + 1) * elem_size, byte_data + src_start * elem_size, index);
+          RELOCO_UNSAFE(
+              "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+            ops->move_range_up(type, byte_data + (src_start + 1) * elem_size, byte_data + src_start * elem_size, index);
+          }
         } else {
           // Exactly hits capacity: the last element wraps to 0
-          ops->move_range(type, byte_data, byte_data + (cap_ - 1) * elem_size, 1);
+          RELOCO_UNSAFE(
+              "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+            ops->move_range(type, byte_data, byte_data + (cap_ - 1) * elem_size, 1);
+          }
           if (index > 1) {
-            ops->move_range_up(type, byte_data + (src_start + 1) * elem_size, byte_data + src_start * elem_size,
-                               index - 1);
+            RELOCO_UNSAFE(
+                "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+              ops->move_range_up(type, byte_data + (src_start + 1) * elem_size, byte_data + src_start * elem_size,
+                                 index - 1);
+            }
           }
         }
       } else {
         // Source chunk is physically wrapped across the boundary
         const std::size_t len2 = src_end - cap_;
-        ops->move_range_up(type, byte_data + 1 * elem_size, byte_data, len2);
+        RELOCO_UNSAFE(
+            "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+          ops->move_range_up(type, byte_data + 1 * elem_size, byte_data, len2);
 
-        ops->move_range(type, byte_data, byte_data + (cap_ - 1) * elem_size, 1);
+          ops->move_range(type, byte_data, byte_data + (cap_ - 1) * elem_size, 1);
+        }
 
         const std::size_t len1 = cap_ - head_ - 1;
         if (len1 > 0) {
-          ops->move_range_up(type, byte_data + (head_ + 1) * elem_size, byte_data + head_ * elem_size, len1);
+          RELOCO_UNSAFE(
+              "Rotates the ring's elements inside this deque's buffer; every index is reduced modulo capacity().") {
+            ops->move_range_up(type, byte_data + (head_ + 1) * elem_size, byte_data + head_ * elem_size, len1);
+          }
         }
       }
     }
@@ -976,24 +1068,39 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
       if (src_end <= cap_) {
         if (src_start > 0) {
           // Completely contiguous shift left
-          ops->move_range(type, byte_data + (src_start - 1) * elem_size, byte_data + src_start * elem_size, to_move);
+          RELOCO_UNSAFE("Shifts the elements after the erased one inside this deque's buffer; every index is reduced "
+                        "modulo capacity().") {
+            ops->move_range(type, byte_data + (src_start - 1) * elem_size, byte_data + src_start * elem_size, to_move);
+          }
         } else {
           // Exactly starts at 0: the first element wraps to cap_ - 1
-          ops->move_range(type, byte_data + (cap_ - 1) * elem_size, byte_data, 1);
+          RELOCO_UNSAFE("Shifts the elements after the erased one inside this deque's buffer; every index is reduced "
+                        "modulo capacity().") {
+            ops->move_range(type, byte_data + (cap_ - 1) * elem_size, byte_data, 1);
+          }
           if (to_move > 1) {
-            ops->move_range(type, byte_data, byte_data + 1 * elem_size, to_move - 1);
+            RELOCO_UNSAFE("Shifts the elements after the erased one inside this deque's buffer; every index is reduced "
+                          "modulo capacity().") {
+              ops->move_range(type, byte_data, byte_data + 1 * elem_size, to_move - 1);
+            }
           }
         }
       } else {
         // Source chunk is physically wrapped across the boundary
         const std::size_t len1 = cap_ - src_start;
-        ops->move_range(type, byte_data + (src_start - 1) * elem_size, byte_data + src_start * elem_size, len1);
+        RELOCO_UNSAFE("Shifts the elements after the erased one inside this deque's buffer; every index is reduced "
+                      "modulo capacity().") {
+          ops->move_range(type, byte_data + (src_start - 1) * elem_size, byte_data + src_start * elem_size, len1);
 
-        ops->move_range(type, byte_data + (cap_ - 1) * elem_size, byte_data, 1);
+          ops->move_range(type, byte_data + (cap_ - 1) * elem_size, byte_data, 1);
+        }
 
         const std::size_t len2 = src_end - cap_ - 1;
         if (len2 > 0) {
-          ops->move_range(type, byte_data, byte_data + 1 * elem_size, len2);
+          RELOCO_UNSAFE("Shifts the elements after the erased one inside this deque's buffer; every index is reduced "
+                        "modulo capacity().") {
+            ops->move_range(type, byte_data, byte_data + 1 * elem_size, len2);
+          }
         }
       }
     }
@@ -1002,7 +1109,3 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
   --len_;
   return {};
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-RELOCO_END_UNSAFE_CODE

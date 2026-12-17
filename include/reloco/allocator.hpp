@@ -40,15 +40,6 @@
 #include <type_traits>
 #include <utility>
 
-// The whole allocator interface deals in raw sized/aligned pointers (mem_block,
-// void* ctx recovery, raw allocate/deallocate/reallocate/advise signatures),
-// so it is treated as a single checked boundary, like span.hpp/array.hpp.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: the allocator vtable ABI passes raw addresses (void* context/pointer) across a C-style function
-// table. Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 /**
@@ -256,8 +247,8 @@ public:
    * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
    * making the opt-in to raw memory management explicit and greppable.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block> allocate(std::size_t bytes,
-                                                                      std::size_t alignment) const noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> allocate(
+      std::size_t bytes, std::size_t alignment) const noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->allocate(ctx_.get(), bytes, alignment);
@@ -279,7 +270,9 @@ public:
    * @brief Releases a block previously returned by `allocate`/`reallocate`.
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
-  RELOCO_FREES(0) RELOCO_UNSAFE_BUFFER_USAGE void deallocate(void *ptr, std::size_t bytes) const noexcept {
+  RELOCO_FREES(0)
+  RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
+  void deallocate(void *ptr, std::size_t bytes) const noexcept {
     if (vtbl_)
       vtbl_->deallocate(ctx_.get(), ptr, bytes);
   }
@@ -293,8 +286,8 @@ public:
    * @brief Attempts to grow a block in place, without moving it.
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
-                                                                               std::size_t new_size) const noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned") result<std::size_t> expand_in_place(
+      void *ptr, std::size_t old_size, std::size_t new_size) const noexcept {
     if (!can_expand_in_place())
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->expand_in_place(ctx_.get(), ptr, old_size, new_size);
@@ -310,9 +303,10 @@ public:
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
   RELOCO_FREES(0)
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<mem_block> reallocate(void *ptr, std::size_t old_size,
-                                                                        std::size_t new_size,
-                                                                        std::size_t alignment) const noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass a live block this allocator returned, and use only the returned one afterwards")
+      result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                   std::size_t alignment) const noexcept {
     if (!can_reallocate())
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);
@@ -327,7 +321,8 @@ public:
    * @brief Hints at the intended access pattern for a block.
    * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE void advise(void *ptr, std::size_t bytes, usage_hint hint) const noexcept {
+  RELOCO_UNSAFE("callers pass a live block this allocator returned")
+  void advise(void *ptr, std::size_t bytes, usage_hint hint) const noexcept {
     if (can_advise())
       vtbl_->advise(ctx_.get(), ptr, bytes, hint);
   }
@@ -485,23 +480,27 @@ namespace detail {
 [[nodiscard]] inline result<mem_block> reallocate_bytes(allocator_ref alloc, void *ptr, std::size_t old_size,
                                                         std::size_t new_size, std::size_t alignment) noexcept {
   if (alloc.can_reallocate()) {
-    return alloc.reallocate(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE(
+        "Unsafe by design: the allocator vtable ABI passes raw addresses (void* context/pointer) across a C-style "
+        "function table. Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      return alloc.reallocate(ptr, old_size, new_size, alignment);
+    }
   }
-  auto block = alloc.allocate(new_size, alignment);
-  if (!block) {
+  RELOCO_UNSAFE(
+      "Unsafe by design: the allocator vtable ABI passes raw addresses (void* context/pointer) across a C-style "
+      "function table. Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+    auto block = alloc.allocate(new_size, alignment);
+    if (!block) {
+      return block;
+    }
+    const std::size_t keep = old_size < new_size ? old_size : new_size;
+    // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy between two blocks of at least `keep` bytes.
+    std::memcpy(block->ptr, ptr, keep);
+    alloc.deallocate(ptr, old_size);
     return block;
   }
-  const std::size_t keep = old_size < new_size ? old_size : new_size;
-  // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy between two blocks of at least `keep` bytes.
-  std::memcpy(block->ptr, ptr, keep);
-  alloc.deallocate(ptr, old_size);
-  return block;
 }
 
 } // namespace detail
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-RELOCO_END_UNSAFE_CODE

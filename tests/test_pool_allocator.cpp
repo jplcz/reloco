@@ -10,8 +10,6 @@
 #include <gtest/gtest.h>
 #include <type_traits>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 namespace {
 
@@ -43,45 +41,55 @@ TEST_F(PoolAllocatorTest, CapabilitiesDetectedCorrectly) {
 }
 
 TEST_F(PoolAllocatorTest, BasicAllocationReturnsExactBlockSize) {
-  auto res = ref.allocate(16, 4);
-  ASSERT_TRUE(res.has_value());
-  EXPECT_NE(res->ptr, nullptr);
-  EXPECT_EQ(res->size, block_size);
-  ref.deallocate(res->ptr, res->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto res = ref.allocate(16, 4);
+    ASSERT_TRUE(res.has_value());
+    EXPECT_NE(res->ptr, nullptr);
+    EXPECT_EQ(res->size, block_size);
+    ref.deallocate(res->ptr, res->size);
+  }
 }
 
 TEST_F(PoolAllocatorTest, RejectsRequestLargerThanBlockSize) {
-  auto res = ref.allocate(block_size + 1, 4);
-  ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error(), error::allocation_failed);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto res = ref.allocate(block_size + 1, 4);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error(), error::allocation_failed);
+  }
 }
 
 TEST_F(PoolAllocatorTest, RejectsOveralignedRequest) {
-  auto res = ref.allocate(4, block_align * 2);
-  ASSERT_FALSE(res.has_value());
-  EXPECT_EQ(res.error(), error::allocation_failed);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto res = ref.allocate(4, block_align * 2);
+    ASSERT_FALSE(res.has_value());
+    EXPECT_EQ(res.error(), error::allocation_failed);
+  }
 }
 
 TEST_F(PoolAllocatorTest, AllocatedBlocksAreDistinct) {
-  auto a = ref.allocate(4, 4);
-  auto b = ref.allocate(4, 4);
-  ASSERT_TRUE(a.has_value());
-  ASSERT_TRUE(b.has_value());
-  EXPECT_NE(a->ptr, b->ptr);
-  ref.deallocate(a->ptr, a->size);
-  ref.deallocate(b->ptr, b->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto a = ref.allocate(4, 4);
+    auto b = ref.allocate(4, 4);
+    ASSERT_TRUE(a.has_value());
+    ASSERT_TRUE(b.has_value());
+    EXPECT_NE(a->ptr, b->ptr);
+    ref.deallocate(a->ptr, a->size);
+    ref.deallocate(b->ptr, b->size);
+  }
 }
 
 TEST_F(PoolAllocatorTest, DeallocatedBlockIsReusedByNextAllocation) {
-  auto a = ref.allocate(4, 4);
-  ASSERT_TRUE(a.has_value());
-  void *first_ptr = a->ptr;
-  ref.deallocate(a->ptr, a->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto a = ref.allocate(4, 4);
+    ASSERT_TRUE(a.has_value());
+    void *first_ptr = a->ptr;
+    ref.deallocate(a->ptr, a->size);
 
-  auto b = ref.allocate(4, 4);
-  ASSERT_TRUE(b.has_value());
-  EXPECT_EQ(b->ptr, first_ptr); // LIFO free list reuses the just-freed block.
-  ref.deallocate(b->ptr, b->size);
+    auto b = ref.allocate(4, 4);
+    ASSERT_TRUE(b.has_value());
+    EXPECT_EQ(b->ptr, first_ptr); // LIFO free list reuses the just-freed block.
+    ref.deallocate(b->ptr, b->size);
+  }
 }
 
 TEST_F(PoolAllocatorTest, RefillsAcrossMultipleSlabs) {
@@ -92,32 +100,38 @@ TEST_F(PoolAllocatorTest, RefillsAcrossMultipleSlabs) {
   constexpr int count = 37;
   void *ptrs[count];
   for (int i = 0; i < count; ++i) {
-    auto res = ref.allocate(8, 4);
-    ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
-    ptrs[i] = res->ptr;
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto res = ref.allocate(8, 4);
+      ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
+      ptrs[i] = res->ptr;
+    }
   }
   for (int i = 0; i < count; ++i) {
     for (int j = i + 1; j < count; ++j) {
-      EXPECT_NE(ptrs[i], ptrs[j]);
+      RELOCO_UNSAFE("@@REASON@@") { EXPECT_NE(ptrs[i], ptrs[j]); }
     }
   }
   for (void *p : ptrs) {
-    ref.deallocate(p, block_size);
+    RELOCO_UNSAFE("@@REASON@@") { ref.deallocate(p, block_size); }
   }
 }
 
 TEST_F(PoolAllocatorTest, WorksWithMutexLock) {
   pool_allocator<mutex> mtx_pool(32, 8, heap_ref(), 5 * 32);
-  auto res = mtx_pool.ref().allocate(8, 4);
-  ASSERT_TRUE(res.has_value());
-  mtx_pool.ref().deallocate(res->ptr, res->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto res = mtx_pool.ref().allocate(8, 4);
+    ASSERT_TRUE(res.has_value());
+    mtx_pool.ref().deallocate(res->ptr, res->size);
+  }
 }
 
 TEST_F(PoolAllocatorTest, WorksWithSpinLock) {
   pool_allocator<spin_lock> spin_pool(32, 8, heap_ref(), 5 * 32);
-  auto res = spin_pool.ref().allocate(8, 4);
-  ASSERT_TRUE(res.has_value());
-  spin_pool.ref().deallocate(res->ptr, res->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto res = spin_pool.ref().allocate(8, 4);
+    ASSERT_TRUE(res.has_value());
+    spin_pool.ref().deallocate(res->ptr, res->size);
+  }
 }
 
 TEST(NullMutexTest, IsAlwaysUnlockable) {
@@ -129,5 +143,3 @@ TEST(NullMutexTest, IsAlwaysUnlockable) {
 
 } // namespace
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

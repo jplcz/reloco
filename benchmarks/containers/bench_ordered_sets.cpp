@@ -261,8 +261,10 @@ std::vector<str_entry> make_entries(const std::vector<std::uint32_t> &order) {
   for (const auto id : order) {
     char key[17];
     char value[25];
-    std::snprintf(key, sizeof key, "%016u", id);
-    std::snprintf(value, sizeof value, "value-%018u", id);
+    RELOCO_UNSAFE("snprintf is given the size of each destination array and writes at most that many bytes") {
+      std::snprintf(key, sizeof key, "%016u", id);
+      std::snprintf(value, sizeof value, "value-%018u", id);
+    }
     entries.push_back(str_entry{make_string(key, 16), make_string(value, 24)});
   }
   return entries;

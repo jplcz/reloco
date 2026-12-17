@@ -26,6 +26,7 @@ template <std::size_t Rank>
                                                        const reloco::array<std::size_t, Rank> &strides) noexcept {
   std::size_t total = 0;
   for (std::size_t d = 0; d < Rank; ++d) {
+
     auto term = checked_mul(extents[d] - 1, strides[d]);
     if (!term)
       return reloco::unexpected(term.error());
@@ -48,11 +49,13 @@ template <std::size_t Rank>
                                                   const reloco::array<std::size_t, Rank> &strides) noexcept {
   reloco::array<std::size_t, Rank> order{};
   std::size_t count = 0;
+
   for (std::size_t d = 0; d < Rank; ++d)
     if (extents[d] > 1)
       order[count++] = d;
 
   for (std::size_t i = 1; i < count; ++i) {
+
     const std::size_t key = order[i];
     std::size_t j = i;
     while (j > 0 && strides[order[j - 1]] > strides[key]) {
@@ -64,6 +67,7 @@ template <std::size_t Rank>
 
   std::size_t reach = 0;
   for (std::size_t i = 0; i < count; ++i) {
+
     const std::size_t d = order[i];
     if (strides[d] <= reach)
       return false;

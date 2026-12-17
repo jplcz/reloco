@@ -39,12 +39,13 @@ TEST(TreeMapTest, MaintainsSortedOrderByKey) {
 
   int expected_keys[] = {5, 10, 20, 30};
   std::size_t idx = 0;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   for (auto it = map.begin(); it != map.end(); ++it, ++idx) {
-    EXPECT_EQ(it->first, expected_keys[idx]);
-    EXPECT_EQ(it->second, expected_keys[idx] * 10);
+    RELOCO_UNSAFE("@@REASON@@") {
+      EXPECT_EQ(it->first, expected_keys[idx]);
+      EXPECT_EQ(it->second, expected_keys[idx] * 10);
+    }
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(TreeMapTest, EnforcesUniqueKeys) {

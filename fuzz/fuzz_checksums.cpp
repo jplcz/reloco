@@ -214,7 +214,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   RELOCO_FUZZ_CHECK(sip13 == reference_siphash(1, 3, key.k0, key.k1, payload));
   check_hasher<reloco::siphash13_hasher>(key, payload, cuts, sip13);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 #if defined(RELOCO_FUZZ_HAVE_ZLIB)
   const auto *raw = reinterpret_cast<const Bytef *>(payload.data());
   const auto n = static_cast<uInt>(payload.size());
@@ -225,6 +224,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   RELOCO_FUZZ_CHECK(h64 == XXH64(payload.data(), payload.size(), seed));
   RELOCO_FUZZ_CHECK(h32 == XXH32(payload.data(), payload.size(), seed32));
 #endif
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return 0;
 }

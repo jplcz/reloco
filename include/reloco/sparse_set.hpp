@@ -71,6 +71,7 @@ public:
   [[nodiscard]] bool contains(Index key) const noexcept {
     if (static_cast<std::size_t>(key) >= sparse_.size())
       return false;
+
     const Index slot = sparse_[key];
     return static_cast<std::size_t>(slot) < dense_.size() && dense_[slot] == key;
   }
@@ -86,6 +87,7 @@ public:
   [[nodiscard]] optional<sparse_set_erase_result> erase(Index key) & noexcept {
     if (!contains(key))
       return nullopt;
+
     const size_type to = sparse_[key];
     const size_type from = dense_.size() - 1;
     const Index last = dense_[from];

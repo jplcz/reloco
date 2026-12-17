@@ -82,22 +82,18 @@ RELOCO_FAULT_TAG(mpmc_pop_release);
  * @brief One queue slot: a sequence number and room for one `T`. Exposed so `outline_mpmc_queue` can be given
  * storage. All-zero bytes are a valid empty cell.
  */
-// Raw storage for one element, constructed and destroyed by the queue.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <typename T> struct mpmc_queue_cell {
   /** @brief The cell's sequence minus its index: 0 initially, so zeroed memory is an empty queue. */
   std::atomic<std::size_t> sequence{0};
   alignas(T) std::byte storage[sizeof(T)]{};
 };
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief The queue algorithm over storage owned by a leaf class (`inline_mpmc_queue`, `outline_mpmc_queue`,
  * `heap_mpmc_queue`).
  */
-// The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
 template <typename T> class RELOCO_EXPORT RELOCO_POINTER mpmc_queue {
   static_assert(std::is_nothrow_move_constructible_v<T>, "mpmc_queue elements need a noexcept move constructor");
   static_assert(std::is_nothrow_destructible_v<T>, "mpmc_queue elements need a noexcept destructor");
@@ -127,7 +123,9 @@ public:
     std::size_t pos = enqueue_pos_.load(std::memory_order_relaxed);
     cell_type *c = nullptr;
     for (;;) {
-      c = &cells_[pos & mask_];
+      RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
+        c = &cells_[pos & mask_];
+      }
       const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
       const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
       if (diff == 0) {
@@ -142,7 +140,9 @@ public:
       }
     }
     RELOCO_FAULT_POINT_ARGS(fault::mpmc_push_publish, pos);
-    ::new (static_cast<void *>(c->storage)) T(std::forward<Args>(args)...);
+    RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
+      ::new (static_cast<void *>(c->storage)) T(std::forward<Args>(args)...);
+    }
     c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release);
     return {};
   }
@@ -158,7 +158,9 @@ public:
     std::size_t pos = dequeue_pos_.load(std::memory_order_relaxed);
     cell_type *c = nullptr;
     for (;;) {
-      c = &cells_[pos & mask_];
+      RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
+        c = &cells_[pos & mask_];
+      }
       const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
       const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
       if (diff == 0) {
@@ -233,15 +235,12 @@ private:
   alignas(cache_line_size) cell_type *cells_{nullptr};
   std::size_t mask_{0};
 };
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief An MPMC queue with embedded storage for @p Capacity elements (a power of two, at least 2). Constant-
  * initialized at namespace scope.
  */
-// Hands the base a pointer to the embedded cells.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <typename T, std::size_t Capacity> class inline_mpmc_queue : public mpmc_queue<T> {
   static_assert(Capacity >= 2 && (Capacity & (Capacity - 1)) == 0,
                 "inline_mpmc_queue capacity must be a power of 2, >= 2");
@@ -258,15 +257,12 @@ public:
   inline_mpmc_queue(inline_mpmc_queue &&) = delete;
   inline_mpmc_queue &operator=(inline_mpmc_queue &&) = delete;
 };
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief An MPMC queue over caller-provided cells (static memory, a shared region, a pool). The capacity is the
  * span's size rounded down to a power of two; the cells are reset to empty. The storage must outlive the queue.
  */
-// Resets the caller's cells in place and keeps a pointer to them.
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
 template <typename T> class outline_mpmc_queue : public mpmc_queue<T> {
 public:
   /** @brief Fewer than 2 cells give an unusable queue (capacity 0; every operation fails). */
@@ -274,7 +270,9 @@ public:
       : mpmc_queue<T>(floor_power_of_two(cells.size()) != 0 ? cells.data() : nullptr,
                       floor_power_of_two(cells.size())) {
     for (std::size_t i = 0; i < floor_power_of_two(cells.size()); ++i) {
-      ::new (static_cast<void *>(&cells.data()[i])) mpmc_queue_cell<T>{};
+      RELOCO_UNSAFE("i stays below cells.size(); the cells are constructed once, before the queue is shared") {
+        ::new (static_cast<void *>(&cells.data()[i])) mpmc_queue_cell<T>{};
+      }
     }
   }
   ~outline_mpmc_queue() noexcept { this->destroy_remaining(); }
@@ -297,16 +295,12 @@ private:
     return p;
   }
 };
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief An allocator-backed MPMC queue. Constructed inert; `try_initialize(capacity)` (rounded up to a power of
  * two, at least 2) allocates the cells once, before the queue is shared.
  */
-// Owns the raw cell allocation.
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
 template <typename T> class RELOCO_OWNER heap_mpmc_queue : public mpmc_queue<T> {
 public:
   using size_type = typename mpmc_queue<T>::size_type;
@@ -329,22 +323,26 @@ public:
     if (*capacity > ~size_type{0} / sizeof(mpmc_queue_cell<T>)) {
       return reloco::unexpected(error::integer_overflow);
     }
-    auto block = alloc_.allocate(*capacity * sizeof(mpmc_queue_cell<T>), alignof(mpmc_queue_cell<T>));
-    if (!block) {
-      return reloco::unexpected(block.error());
+    RELOCO_UNSAFE("Owns the raw cell allocation.") {
+      auto block = alloc_.allocate(*capacity * sizeof(mpmc_queue_cell<T>), alignof(mpmc_queue_cell<T>));
+      if (!block) {
+        return reloco::unexpected(block.error());
+      }
+      auto *cells = static_cast<mpmc_queue_cell<T> *>(block->ptr);
+      for (size_type i = 0; i < *capacity; ++i) {
+        ::new (static_cast<void *>(&cells[i])) mpmc_queue_cell<T>{};
+      }
+      this->attach(cells, *capacity);
+      return {};
     }
-    auto *cells = static_cast<mpmc_queue_cell<T> *>(block->ptr);
-    for (size_type i = 0; i < *capacity; ++i) {
-      ::new (static_cast<void *>(&cells[i])) mpmc_queue_cell<T>{};
-    }
-    this->attach(cells, *capacity);
-    return {};
   }
 
   ~heap_mpmc_queue() noexcept {
     if (this->cells() != nullptr) {
       this->destroy_remaining();
-      alloc_.deallocate(this->cells(), this->capacity() * sizeof(mpmc_queue_cell<T>));
+      RELOCO_UNSAFE("Owns the raw cell allocation.") {
+        alloc_.deallocate(this->cells(), this->capacity() * sizeof(mpmc_queue_cell<T>));
+      }
     }
   }
 
@@ -356,7 +354,5 @@ public:
 private:
   allocator_ref alloc_;
 };
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE
 
 } // namespace reloco

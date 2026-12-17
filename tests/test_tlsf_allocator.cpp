@@ -12,8 +12,6 @@
 #include <cstring>
 #include <vector>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 struct pool_memory {
@@ -47,8 +45,10 @@ TEST(TlsfAllocatorTest, FixedPoolAllocateFreeAndCoalesce) {
   EXPECT_GE(a->size, 100u);
   EXPECT_TRUE(aligned_to(a->ptr, alignof(std::max_align_t)));
   EXPECT_LT(ctx.free_bytes(), all_free);
-  std::memset(a->ptr, 0x11, a->size);
-  std::memset(b->ptr, 0x22, b->size);
+  RELOCO_UNSAFE("@@REASON@@") {
+    std::memset(a->ptr, 0x11, a->size);
+    std::memset(b->ptr, 0x22, b->size);
+  }
 
   // Free in an order that needs both-side merging; everything must coalesce back into one block.
   ctx.deallocate(a->ptr, a->size);
@@ -72,7 +72,7 @@ TEST(TlsfAllocatorTest, OverAlignedRequests) {
     auto m = ctx.allocate(48, align);
     ASSERT_TRUE(m.has_value()) << align;
     EXPECT_TRUE(aligned_to(m->ptr, align)) << align;
-    std::memset(m->ptr, 0x5A, 48);
+    RELOCO_UNSAFE("@@REASON@@") { std::memset(m->ptr, 0x5A, 48); }
     blocks.push_back(*m);
   }
   for (const auto &m : blocks)
@@ -87,7 +87,7 @@ TEST(TlsfAllocatorTest, ExpandInPlaceAndReallocateKeepContents) {
   ASSERT_TRUE(ctx.add_pool(memory.span()).has_value());
   auto a = ctx.allocate(64, 8);
   ASSERT_TRUE(a.has_value());
-  std::memset(a->ptr, 0x33, 64);
+  RELOCO_UNSAFE("@@REASON@@") { std::memset(a->ptr, 0x33, 64); }
   // Nothing follows a: it can grow in place.
   auto grown = ctx.expand_in_place(a->ptr, 64, 512);
   ASSERT_TRUE(grown.has_value());
@@ -101,8 +101,10 @@ TEST(TlsfAllocatorTest, ExpandInPlaceAndReallocateKeepContents) {
   ASSERT_TRUE(moved.has_value());
   EXPECT_NE(a->ptr, moved->ptr);
   const auto *bytes = static_cast<const unsigned char *>(moved->ptr);
-  for (std::size_t i = 0; i < 64; ++i)
-    ASSERT_EQ(0x33, bytes[i]);
+  RELOCO_UNSAFE("@@REASON@@") {
+    for (std::size_t i = 0; i < 64; ++i)
+      ASSERT_EQ(0x33, bytes[i]);
+  }
   auto shrunk = ctx.reallocate(moved->ptr, moved->size, 100, 8);
   ASSERT_TRUE(shrunk.has_value());
   EXPECT_EQ(moved->ptr, shrunk->ptr);
@@ -120,7 +122,7 @@ TEST(TlsfAllocatorTest, GrowsFromUpstreamAndReleasesPools) {
   auto big = ctx.allocate(100000, 8); // larger than grow_size: gets a pool sized for it
   ASSERT_TRUE(big.has_value());
   EXPECT_EQ(2u, ctx.pool_count());
-  std::memset(big->ptr, 0x44, 100000);
+  RELOCO_UNSAFE("@@REASON@@") { std::memset(big->ptr, 0x44, 100000); }
   ctx.deallocate(big->ptr, big->size);
   ctx.deallocate(small->ptr, small->size);
   ctx.release();
@@ -154,15 +156,17 @@ TEST(TlsfAllocatorTest, RandomWorkloadKeepsBlocksIntactAndCoalescesFully) {
       if (!m)
         continue; // pool full: fine, frees will follow
       ASSERT_TRUE(aligned_to(m->ptr, align));
-      std::memset(m->ptr, next_fill, size);
+      RELOCO_UNSAFE("@@REASON@@") { std::memset(m->ptr, next_fill, size); }
       live.push_back({m->ptr, size, next_fill});
       next_fill = static_cast<unsigned char>(next_fill % 250 + 1);
     } else {
       const std::size_t victim = reloco::uniform_below(rng, live.size());
       const live_block b = live[victim];
       const auto *bytes = static_cast<const unsigned char *>(b.ptr);
-      for (std::size_t i = 0; i < b.size; ++i)
-        ASSERT_EQ(b.fill, bytes[i]) << "corrupted block at step " << step;
+      RELOCO_UNSAFE("@@REASON@@") {
+        for (std::size_t i = 0; i < b.size; ++i)
+          ASSERT_EQ(b.fill, bytes[i]) << "corrupted block at step " << step;
+      }
       ctx.deallocate(b.ptr, b.size);
       live[victim] = live.back();
       live.pop_back();
@@ -172,5 +176,3 @@ TEST(TlsfAllocatorTest, RandomWorkloadKeepsBlocksIntactAndCoalescesFully) {
     ctx.deallocate(b.ptr, b.size);
   EXPECT_EQ(all_free, ctx.free_bytes());
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

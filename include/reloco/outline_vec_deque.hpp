@@ -60,8 +60,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T>
@@ -93,15 +91,15 @@ public:
    * `effective_alignment_v<T>` (checked via `RELOCO_ASSERT`) and outlive
    * `*this`.
    */
-  // Storage reinterpretation over the buffer; element lifetime tracked by the container.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   constexpr explicit outline_vec_deque(
       span<std::byte> storage RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : base_t(storage.data(), storage.size() / sizeof(T)) {
+    // Storage reinterpretation over the buffer; element lifetime tracked by the container.
+
     RELOCO_ASSERT(reinterpret_cast<std::uintptr_t>(storage.data()) % effective_alignment_v<T> == 0,
                   "outline_vec_deque: storage span is not aligned for T");
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Destructor. Destroys any live elements; never touches the
@@ -171,5 +169,3 @@ template <typename T> struct container_ref_traits<reloco::outline_vec_deque<T>> 
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

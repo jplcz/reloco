@@ -39,8 +39,6 @@
 namespace reloco {
 namespace detail {
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 // Clang 18 crashes (CheckParameterPacksForExpansion) when a variadic member template carries the implicit-object
 // lifetimebound attribute together with a trailing return type; the annotation is only dropped there.
 #if defined(__clang__) && __clang_major__ < 19
@@ -301,9 +299,11 @@ public:
     CharT *buf = self().data();
     const size_type n = self().size();
     size_type w = 0;
-    for (size_type r = 0; r < n; ++r)
-      if (pred(buf[r]))
-        buf[w++] = buf[r];
+    RELOCO_UNSAFE("r and w stay below n, the size of the buffer buf points into") {
+      for (size_type r = 0; r < n; ++r)
+        if (pred(buf[r]))
+          buf[w++] = buf[r];
+    }
     truncate(w);
   }
 
@@ -312,9 +312,11 @@ public:
     CharT *buf = self().data();
     const size_type n = self().size();
     size_type w = 0;
-    for (size_type r = 0; r < n; ++r)
-      if (w == 0 || !TraitsT::eq(buf[w - 1], buf[r]))
-        buf[w++] = buf[r];
+    RELOCO_UNSAFE("r and w stay below n, the size of the buffer buf points into; w - 1 is read only when w > 0") {
+      for (size_type r = 0; r < n; ++r)
+        if (w == 0 || !TraitsT::eq(buf[w - 1], buf[r]))
+          buf[w++] = buf[r];
+    }
     truncate(w);
   }
 
@@ -373,14 +375,18 @@ public:
 
   void make_ascii_uppercase() & noexcept {
     CharT *buf = self().data();
-    for (size_type i = 0; i < self().size(); ++i)
-      buf[i] = ascii_upper(buf[i]);
+    RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
+      for (size_type i = 0; i < self().size(); ++i)
+        buf[i] = ascii_upper(buf[i]);
+    }
   }
 
   void make_ascii_lowercase() & noexcept {
     CharT *buf = self().data();
-    for (size_type i = 0; i < self().size(); ++i)
-      buf[i] = ascii_lower(buf[i]);
+    RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
+      for (size_type i = 0; i < self().size(); ++i)
+        buf[i] = ascii_lower(buf[i]);
+    }
   }
 
   /// Upper-cases the first letter of every whitespace-separated word and lower-cases the rest.
@@ -388,9 +394,11 @@ public:
     CharT *buf = self().data();
     bool start = true;
     for (size_type i = 0; i < self().size(); ++i) {
-      const bool space = view_type::is_ascii_space(buf[i]);
-      buf[i] = start ? ascii_upper(buf[i]) : ascii_lower(buf[i]);
-      start = space;
+      RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
+        const bool space = view_type::is_ascii_space(buf[i]);
+        buf[i] = start ? ascii_upper(buf[i]) : ascii_lower(buf[i]);
+        start = space;
+      }
     }
   }
 
@@ -402,8 +410,10 @@ public:
     if (auto r = self().try_resize(count, ch); !r)
       return r;
     CharT *buf = self().data();
-    for (size_type i = 0; i < old && i < count; ++i)
-      buf[i] = ch;
+    RELOCO_UNSAFE("i stays below old, the current length of the buffer buf points into") {
+      for (size_type i = 0; i < old && i < count; ++i)
+        buf[i] = ch;
+    }
     return {};
   }
 
@@ -479,8 +489,10 @@ public:
       tmp[--pos] = static_cast<CharT>(c);
       mag = static_cast<U>(mag / base);
     } while (mag != 0);
+
     if (negative)
       tmp[--pos] = static_cast<CharT>('-');
+
     return self().try_append(view_type(tmp.data() + pos, tmp.size() - pos));
   }
 
@@ -493,10 +505,12 @@ public:
       return r;
     const char *RELOCO_STATIC_STR digits = upper ? "0123456789ABCDEF" : "0123456789abcdef";
     for (size_type i = 0; i < bytes.size(); ++i) {
-      const reloco::array<CharT, 2> pair{static_cast<CharT>(digits[bytes[i] >> 4]),
-                                         static_cast<CharT>(digits[bytes[i] & 0xF])};
-      if (auto r = self().try_append(view_type(pair.data(), 2)); !r)
-        return rollback(old, r);
+      RELOCO_UNSAFE("digits is a 16-character literal indexed by a 4-bit nibble") {
+        const reloco::array<CharT, 2> pair{static_cast<CharT>(digits[bytes[i] >> 4]),
+                                           static_cast<CharT>(digits[bytes[i] & 0xF])};
+        if (auto r = self().try_append(view_type(pair.data(), 2)); !r)
+          return rollback(old, r);
+      }
     }
     return {};
   }
@@ -509,6 +523,7 @@ public:
     if (auto r = self().try_reserve(old + hex.size() / 2); !r)
       return r;
     for (size_type i = 0; i < hex.size(); i += 2) {
+
       const int hi = hex_value(hex[i]);
       const int lo = hex_value(hex[i + 1]);
       if (hi < 0 || lo < 0)
@@ -537,20 +552,23 @@ public:
       const std::uint32_t b1 = left > 1 ? bytes[i + 1] : 0u;
       const std::uint32_t b2 = left > 2 ? bytes[i + 2] : 0u;
       const std::uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
-      reloco::array<CharT, 4> quad{
-          static_cast<CharT>(alphabet[(triple >> 18) & 63u]), static_cast<CharT>(alphabet[(triple >> 12) & 63u]),
-          static_cast<CharT>(alphabet[(triple >> 6) & 63u]), static_cast<CharT>(alphabet[triple & 63u])};
-      size_type emit = 4;
-      if (left < 3) {
-        emit = left + 1;
-        if (padding)
-          for (size_type k = emit; k < 4; ++k)
-            quad[k] = static_cast<CharT>('=');
+      RELOCO_UNSAFE("alphabet is a 64-character literal indexed by 6-bit groups; k stays below 4, the size of quad") {
+        reloco::array<CharT, 4> quad{
+            static_cast<CharT>(alphabet[(triple >> 18) & 63u]), static_cast<CharT>(alphabet[(triple >> 12) & 63u]),
+            static_cast<CharT>(alphabet[(triple >> 6) & 63u]), static_cast<CharT>(alphabet[triple & 63u])};
+        size_type emit = 4;
+        if (left < 3) {
+          emit = left + 1;
+
+          if (padding)
+            for (size_type k = emit; k < 4; ++k)
+              quad[k] = static_cast<CharT>('=');
+        }
+        const size_type len = padding ? 4 : emit;
+        if (auto r = self().try_append(view_type(quad.data(), len)); !r)
+          return rollback(old, r);
+        i += 3;
       }
-      const size_type len = padding ? 4 : emit;
-      if (auto r = self().try_append(view_type(quad.data(), len)); !r)
-        return rollback(old, r);
-      i += 3;
     }
     return {};
   }
@@ -567,6 +585,7 @@ public:
     std::uint32_t acc = 0;
     unsigned bits = 0;
     for (size_type i = 0; i < text.size(); ++i) {
+
       const int v = base64_value(text[i]);
       if (v < 0)
         return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
@@ -585,6 +604,7 @@ public:
   [[nodiscard]] result<void> try_append_url_encoded(view_type sv) & noexcept {
     const size_type old = self().size();
     for (size_type i = 0; i < sv.size(); ++i) {
+
       const auto c = static_cast<unsigned>(sv[i]) & 0xFFu;
       const bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' ||
                          c == '.' || c == '_' || c == '~';
@@ -599,10 +619,12 @@ public:
   [[nodiscard]] result<void> try_append_url_decoded(view_type sv) & noexcept {
     const size_type old = self().size();
     for (size_type i = 0; i < sv.size(); ++i) {
+
       CharT out = sv[i];
       if (TraitsT::eq(out, static_cast<CharT>('%'))) {
         if (i + 2 >= sv.size())
           return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
+
         const int hi = hex_value(sv[i + 1]);
         const int lo = hex_value(sv[i + 2]);
         if (hi < 0 || lo < 0)
@@ -623,47 +645,51 @@ public:
   [[nodiscard]] result<void> try_append_escaped(view_type sv) & noexcept {
     const size_type old = self().size();
     for (size_type i = 0; i < sv.size(); ++i) {
-      const auto c = static_cast<unsigned>(sv[i]) & 0xFFu;
-      char letter = 0;
-      switch (c) {
-      case '\n':
-        letter = 'n';
-        break;
-      case '\r':
-        letter = 'r';
-        break;
-      case '\t':
-        letter = 't';
-        break;
-      case 0:
-        letter = '0';
-        break;
-      case '\\':
-        letter = '\\';
-        break;
-      case '"':
-        letter = '"';
-        break;
-      case '\'':
-        letter = '\'';
-        break;
-      default:
-        break;
+      RELOCO_UNSAFE("digits is a 16-character literal indexed by a 4-bit nibble") {
+        const auto c = static_cast<unsigned>(sv[i]) & 0xFFu;
+        char letter = 0;
+        switch (c) {
+        case '\n':
+          letter = 'n';
+          break;
+        case '\r':
+          letter = 'r';
+          break;
+        case '\t':
+          letter = 't';
+          break;
+        case 0:
+          letter = '0';
+          break;
+        case '\\':
+          letter = '\\';
+          break;
+        case '"':
+          letter = '"';
+          break;
+        case '\'':
+          letter = '\'';
+          break;
+        default:
+          break;
+        }
+        result<void> r{};
+        if (letter != 0) {
+          const reloco::array<CharT, 2> esc{static_cast<CharT>('\\'), static_cast<CharT>(letter)};
+          r = self().try_append(view_type(esc.data(), 2));
+        } else if (c < 0x20u || c == 0x7Fu) {
+          const char *RELOCO_STATIC_STR digits = "0123456789abcdef";
+
+          const reloco::array<CharT, 4> esc{static_cast<CharT>('\\'), static_cast<CharT>('x'),
+                                            static_cast<CharT>(digits[c >> 4]), static_cast<CharT>(digits[c & 0xF])};
+          r = self().try_append(view_type(esc.data(), 4));
+
+        } else {
+          r = self().try_push_back(sv[i]);
+        }
+        if (!r)
+          return rollback(old, r);
       }
-      result<void> r{};
-      if (letter != 0) {
-        const reloco::array<CharT, 2> esc{static_cast<CharT>('\\'), static_cast<CharT>(letter)};
-        r = self().try_append(view_type(esc.data(), 2));
-      } else if (c < 0x20u || c == 0x7Fu) {
-        const char *RELOCO_STATIC_STR digits = "0123456789abcdef";
-        const reloco::array<CharT, 4> esc{static_cast<CharT>('\\'), static_cast<CharT>('x'),
-                                          static_cast<CharT>(digits[c >> 4]), static_cast<CharT>(digits[c & 0xF])};
-        r = self().try_append(view_type(esc.data(), 4));
-      } else {
-        r = self().try_push_back(sv[i]);
-      }
-      if (!r)
-        return rollback(old, r);
     }
     return {};
   }
@@ -673,10 +699,12 @@ public:
   [[nodiscard]] result<void> try_append_unescaped(view_type sv) & noexcept {
     const size_type old = self().size();
     for (size_type i = 0; i < sv.size(); ++i) {
+
       CharT out = sv[i];
       if (TraitsT::eq(out, static_cast<CharT>('\\'))) {
         if (++i >= sv.size())
           return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
+
         switch (static_cast<unsigned>(sv[i])) {
         case 'n':
           out = static_cast<CharT>('\n');
@@ -690,14 +718,17 @@ public:
         case '0':
           out = static_cast<CharT>('\0');
           break;
+
         case '\\':
         case '"':
         case '\'':
           out = sv[i];
+
           break;
         case 'x': {
           if (i + 2 >= sv.size())
             return rollback(old, result<void>(reloco::unexpected(error::invalid_argument)));
+
           const int hi = hex_value(sv[i + 1]);
           const int lo = hex_value(sv[i + 2]);
           if (hi < 0 || lo < 0)
@@ -742,13 +773,18 @@ public:
       if (u < 0x80u) {
         buf[len++] = static_cast<CharT>(u);
       } else if (u < 0x800u) {
+
         buf[len++] = static_cast<CharT>(0xC0u | (u >> 6));
         buf[len++] = static_cast<CharT>(0x80u | (u & 0x3Fu));
+
       } else if (u < 0x10000u) {
+
         buf[len++] = static_cast<CharT>(0xE0u | (u >> 12));
         buf[len++] = static_cast<CharT>(0x80u | ((u >> 6) & 0x3Fu));
         buf[len++] = static_cast<CharT>(0x80u | (u & 0x3Fu));
+
       } else {
+
         buf[len++] = static_cast<CharT>(0xF0u | (u >> 18));
         buf[len++] = static_cast<CharT>(0x80u | ((u >> 12) & 0x3Fu));
         buf[len++] = static_cast<CharT>(0x80u | ((u >> 6) & 0x3Fu));
@@ -759,6 +795,7 @@ public:
         buf[len++] = static_cast<CharT>(u);
       } else {
         const std::uint32_t v = u - 0x10000u;
+
         buf[len++] = static_cast<CharT>(0xD800u + (v >> 10));
         buf[len++] = static_cast<CharT>(0xDC00u + (v & 0x3FFu));
       }
@@ -902,9 +939,11 @@ private:
 
   result<void> append_percent(unsigned byte) noexcept {
     const char *RELOCO_STATIC_STR digits = "0123456789ABCDEF";
-    const reloco::array<CharT, 3> esc{static_cast<CharT>('%'), static_cast<CharT>(digits[byte >> 4]),
-                                      static_cast<CharT>(digits[byte & 0xF])};
-    return self().try_append(view_type(esc.data(), 3));
+    RELOCO_UNSAFE("digits is a 16-character literal indexed by a 4-bit nibble of byte, which is below 256") {
+      const reloco::array<CharT, 3> esc{static_cast<CharT>('%'), static_cast<CharT>(digits[byte >> 4]),
+                                        static_cast<CharT>(digits[byte & 0xF])};
+      return self().try_append(view_type(esc.data(), 3));
+    }
   }
 
   [[nodiscard]] static int hex_value(CharT c) noexcept {
@@ -944,8 +983,6 @@ private:
 #undef RELOCO_STRING_FORWARD_
 #undef RELOCO_STRING_COMPARE_
 #undef RELOCO_STRING_FORWARD_LIFETIMEBOUND_
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace detail
 } // namespace reloco

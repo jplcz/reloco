@@ -90,8 +90,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 namespace detail {
@@ -214,11 +212,13 @@ public:
    */
   [[nodiscard]] static result<void> try_clone_at(allocator_ref alloc, inline_vector *storage,
                                                  const inline_vector &source) noexcept {
-    auto res = source.try_clone(alloc);
-    if (!res)
-      return reloco::unexpected(res.error());
-    new (storage) inline_vector(std::move(*res));
-    return {};
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      auto res = source.try_clone(alloc);
+      if (!res)
+        return reloco::unexpected(res.error());
+      new (storage) inline_vector(std::move(*res));
+      return {};
+    }
   }
 
   // ---- upgrading to a heap-backed vector<T> ----
@@ -235,6 +235,7 @@ public:
       return reloco::unexpected(vec_res.error());
     vector<T> vec = std::move(*vec_res);
     for (size_type i = 0; i < this->size(); ++i) {
+
       auto clone_res = construction_helpers::try_clone<T>(alloc, (*this)[i]);
       if (!clone_res)
         return reloco::unexpected(clone_res.error());
@@ -264,6 +265,7 @@ public:
     }
     vector<T> vec = std::move(*vec_res);
     for (size_type i = 0; i < this->size(); ++i) {
+
       auto push_res = vec.try_push_back(std::move((*this)[i]));
       if (!push_res) {
         this->clear();
@@ -352,5 +354,3 @@ template <typename T, std::size_t Capacity> struct container_ref_traits<reloco::
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

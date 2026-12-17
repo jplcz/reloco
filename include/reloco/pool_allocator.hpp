@@ -62,15 +62,6 @@
 
 #include <cstddef>
 
-// Raw pointer arithmetic/reinterpret_cast throughout (the intrusive free-
-// list/slab-list links), matching allocator.hpp/heap_allocator.hpp/
-// stack_allocator.hpp's own treatment of the same concern.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: slab/free-list management threads raw addresses through unallocated blocks.
-// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 /**
@@ -203,30 +194,36 @@ private:
   // free_list_. Called with lock_ NOT held; only reacquires it once the
   // (potentially slow/blocking) upstream call has already completed.
   [[nodiscard]] result<void> refill() noexcept {
-    auto slab_res = upstream_.allocate(slab_bytes_, block_alignment_);
-    if (!slab_res)
-      return reloco::unexpected(slab_res.error());
+    RELOCO_UNSAFE("Unsafe by design: slab/free-list management threads raw addresses through unallocated blocks. "
+                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      auto slab_res = upstream_.allocate(slab_bytes_, block_alignment_);
+      if (!slab_res)
+        return reloco::unexpected(slab_res.error());
 
-    auto *base = static_cast<std::byte *>(slab_res->ptr);
+      auto *base = static_cast<std::byte *>(slab_res->ptr);
 
-    lock_.lock();
-    *reinterpret_cast<void **>(static_cast<void *>(base)) = slab_list_;
-    slab_list_ = base;
+      lock_.lock();
+      *reinterpret_cast<void **>(static_cast<void *>(base)) = slab_list_;
+      slab_list_ = base;
 
-    std::byte *block = base + block_size_;
-    for (std::size_t i = 0, n = blocks_per_slab(); i < n; ++i, block += block_size_) {
-      *reinterpret_cast<void **>(static_cast<void *>(block)) = free_list_;
-      free_list_ = block;
+      std::byte *block = base + block_size_;
+      for (std::size_t i = 0, n = blocks_per_slab(); i < n; ++i, block += block_size_) {
+        *reinterpret_cast<void **>(static_cast<void *>(block)) = free_list_;
+        free_list_ = block;
+      }
+      lock_.unlock();
+      return {};
     }
-    lock_.unlock();
-    return {};
   }
 
   void release_all_slabs() noexcept {
     void *slab = slab_list_;
     while (slab != nullptr) {
       void *next = *static_cast<void **>(slab);
-      upstream_.deallocate(slab, slab_bytes_);
+      RELOCO_UNSAFE("Unsafe by design: slab/free-list management threads raw addresses through unallocated blocks. "
+                    "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+        upstream_.deallocate(slab, slab_bytes_);
+      }
       slab = next;
     }
     slab_list_ = nullptr;
@@ -303,7 +300,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-RELOCO_END_UNSAFE_CODE

@@ -71,11 +71,6 @@
   } while (false)
 #endif
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: raw byte writes that must never be optimised away.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 /**
@@ -85,7 +80,8 @@ namespace reloco {
  * is live, writable storage (not a `const` object, not past its lifetime).
  * A null pointer or zero size is a no-op.
  */
-RELOCO_UNSAFE_BUFFER_USAGE inline void secure_wipe(void *ptr, std::size_t bytes) noexcept {
+RELOCO_UNSAFE("callers pass a pointer to at least bytes writable bytes")
+inline void secure_wipe(void *ptr, std::size_t bytes) noexcept {
   if (ptr == nullptr || bytes == 0) {
     return;
   }
@@ -102,11 +98,9 @@ template <typename T> void secure_wipe(T &object) noexcept {
                 "secure_wipe: a const object cannot be wiped (modifying it is undefined behaviour)");
   static_assert(std::is_trivially_copyable_v<T>,
                 "secure_wipe: byte-wise overwrite of a non-trivially-copyable object is undefined behaviour");
-  secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));
+  RELOCO_UNSAFE("Unsafe by design: raw byte writes that must never be optimised away.") {
+    secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));
+  }
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

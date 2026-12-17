@@ -9,8 +9,6 @@
 #include <memory>
 #include <string>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 using namespace reloco;
 
 // --- Helper class to track non-trivial lifecycles ---
@@ -62,10 +60,7 @@ protected:
 // The aliasing asserts are debug-only.
 #if !defined(NDEBUG) || defined(RELOCO_DEBUG)
 namespace {
-// Each overwrites the value with one built from (part of) that same value: the old value is destroyed (or moved
-// out, for replace) before the argument is read. Unsafe on purpose: the borrow rules reject this (the argument
-// borrows `o` while the call changes it); these exercise the debug assertion that catches it at run time.
-RELOCO_BEGIN_UNSAFE_CODE
+
 void emplace_from_own_value() {
   optional<std::string> o(std::string(40, 'x'));
   o.emplace(*o);
@@ -78,7 +73,7 @@ void replace_from_own_value() {
   optional<std::string> o(std::string(40, 'x'));
   (void)o.replace(*o);
 }
-RELOCO_END_UNSAFE_CODE
+
 } // namespace
 
 TEST(OptionalAliasingDeathTest, OverwritingFromTheOwnValueTraps) {
@@ -130,8 +125,10 @@ TEST_F(OptionalTest, ValueStateAndAccessTiers) {
   EXPECT_EQ(res.value().get(), 42);
 
   // Unsafe tier
-  EXPECT_EQ(opt.unsafe_value(), 42);
-  EXPECT_EQ(*opt.unsafe_ptr(), 42);
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(opt.unsafe_value(), 42);
+    EXPECT_EQ(*opt.unsafe_ptr(), 42);
+  }
 }
 
 TEST_F(OptionalTest, OkOrIntegration) {
@@ -186,37 +183,37 @@ TEST_F(OptionalTest, InPlaceConstruction) {
   EXPECT_FLOAT_EQ(opt->b, 3.14f);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(OptionalTest, LifecycleTracking) {
-  {
-    optional<LifetimeTracker> opt1;
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    {
+      optional<LifetimeTracker> opt1;
+      EXPECT_EQ(LifetimeTracker::instances_alive, 0);
+
+      opt1.emplace(42);
+      EXPECT_EQ(LifetimeTracker::instances_alive, 1);
+
+      optional<LifetimeTracker> opt2 = opt1; // Copy
+      EXPECT_EQ(LifetimeTracker::instances_alive, 2);
+
+      opt2.reset();
+      EXPECT_EQ(LifetimeTracker::instances_alive, 1);
+      EXPECT_EQ(LifetimeTracker::destructions, 1);
+
+      opt2 = std::move(opt1); // Move assign full to empty
+      // Rust `Option`-style move semantics: opt1 is left empty (not an
+      // engaged optional wrapping a moved-from value), so opt1's
+      // LifetimeTracker is destroyed as part of the move.
+      EXPECT_EQ(LifetimeTracker::instances_alive, 1);
+      EXPECT_EQ(LifetimeTracker::destructions, 2);
+      EXPECT_EQ(opt2->value, 42);
+      EXPECT_FALSE(opt1.has_value()); // Moved from
+    }
+
+    // Both out of scope
     EXPECT_EQ(LifetimeTracker::instances_alive, 0);
-
-    opt1.emplace(42);
-    EXPECT_EQ(LifetimeTracker::instances_alive, 1);
-
-    optional<LifetimeTracker> opt2 = opt1; // Copy
-    EXPECT_EQ(LifetimeTracker::instances_alive, 2);
-
-    opt2.reset();
-    EXPECT_EQ(LifetimeTracker::instances_alive, 1);
-    EXPECT_EQ(LifetimeTracker::destructions, 1);
-
-    opt2 = std::move(opt1); // Move assign full to empty
-    // Rust `Option`-style move semantics: opt1 is left empty (not an
-    // engaged optional wrapping a moved-from value), so opt1's
-    // LifetimeTracker is destroyed as part of the move.
-    EXPECT_EQ(LifetimeTracker::instances_alive, 1);
-    EXPECT_EQ(LifetimeTracker::destructions, 2);
-    EXPECT_EQ(opt2->value, 42);
-    EXPECT_FALSE(opt1.has_value()); // Moved from
   }
-
-  // Both out of scope
-  EXPECT_EQ(LifetimeTracker::instances_alive, 0);
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST_F(OptionalTest, Swap) {
   optional<int> empty;
@@ -485,8 +482,6 @@ template <> struct reloco::is_trivially_relocatable<TrivialRelocMock> : std::tru
 
 static_assert(is_trivially_relocatable<optional<TrivialRelocMock>>::value,
               "optional<T> must propagate relocatability trait");
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 namespace {
 struct pinned_value {

@@ -162,9 +162,8 @@ TEST(UniquePtrTest, DereferenceOperatorsBorrowTheOwnedValue) {
 TEST(UniquePtrTest, UnsafeGetSkipsTheNullCheck) {
   auto ptr = reloco::unique_ptr<plain_widget>::try_create(5);
   ASSERT_TRUE(ptr);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(ptr->unsafe_get()->value, 5);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(ptr->unsafe_get()->value, 5); }
 }
 
 namespace {

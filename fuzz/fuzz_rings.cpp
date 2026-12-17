@@ -31,9 +31,6 @@ using reloco_fuzz::input;
 
 reloco::allocator<reloco_fuzz::failing_allocator_tag> heap;
 
-// Raw element access against the models.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 template <typename T, typename R> std::vector<T> contents(const R &r) {
   std::vector<T> out;
   auto slices = r.read_slices();
@@ -333,8 +330,6 @@ template <typename T, typename R> void run_on(R &r, input &in, bool growable) {
     RELOCO_FUZZ_CHECK(same(contents<T>(r), m));
   }
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 template <typename T> void run(std::uint8_t kind, input &in) {
   switch (kind % 4U) {

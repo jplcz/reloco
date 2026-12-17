@@ -40,9 +40,6 @@ using ring = reloco::spsc_ring_buffer<value>;
 
 reloco::allocator<reloco_fuzz::failing_allocator_tag> heap;
 
-// Raw element access against the model.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 struct world {
   input *in = nullptr;
   ring *r = nullptr;
@@ -287,8 +284,6 @@ void consumer_op(std::uint8_t choice) {
   }
   w.consuming = false;
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 void run(ring &r, input &in) {
   w = world{};

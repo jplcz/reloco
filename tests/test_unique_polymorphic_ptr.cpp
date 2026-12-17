@@ -94,22 +94,23 @@ TEST(UniquePolymorphicPtrTest, ConvertsFromUniquePtr) {
   EXPECT_EQ(g_destroyed, 1);
 }
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 TEST(UniquePolymorphicPtrTest, AdoptTakesExistingBlock) {
   g_destroyed = 0;
   g_freed_bytes = 0;
   reloco::allocator_ref alloc = reloco::allocator<padded_tag>::ref();
-  auto block = alloc.allocate(sizeof(plain_derived), alignof(plain_derived));
-  ASSERT_TRUE(block);
-  auto *obj = ::new (block->ptr) plain_derived(2);
-  {
-    auto owned = reloco::unique_polymorphic_ptr<plain_base>::adopt(alloc, obj, block->size);
-    EXPECT_TRUE(owned);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto block = alloc.allocate(sizeof(plain_derived), alignof(plain_derived));
+    ASSERT_TRUE(block);
+    auto *obj = ::new (block->ptr) plain_derived(2);
+    {
+
+      auto owned = reloco::unique_polymorphic_ptr<plain_base>::adopt(alloc, obj, block->size);
+      EXPECT_TRUE(owned);
+    }
+    EXPECT_EQ(g_destroyed, 1);
+    EXPECT_EQ(g_freed_bytes, block->size);
   }
-  EXPECT_EQ(g_destroyed, 1);
-  EXPECT_EQ(g_freed_bytes, block->size);
 }
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 TEST(UniquePolymorphicPtrTest, DefaultsToExactBaseAndMoves) {
   auto a = reloco::unique_polymorphic_ptr<plain_base>::try_create();

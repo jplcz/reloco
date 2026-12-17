@@ -88,35 +88,31 @@ template <auto Member> using member_type_t = typename detail::member_pointer_tra
  * passing any other pointer is undefined behavior, exactly like the
  * kernel macro it mirrors.
  */
-// Pointer arithmetic from member to enclosing object; sound only for the member the caller names.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <auto Member>
 [[nodiscard]] constexpr member_owner_t<Member> *owner_from_member(member_type_t<Member> *member) noexcept {
-  using class_type = member_owner_t<Member>;
+  RELOCO_UNSAFE("Pointer arithmetic from member to enclosing object; sound only for the member the caller names.") {
+    using class_type = member_owner_t<Member>;
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const auto offset = reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<class_type *>(8192)->*Member)) - 8192;
-  auto *addr = reinterpret_cast<std::byte *>(member) - offset;
-  return reinterpret_cast<class_type *>(addr);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+    const auto offset = reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<class_type *>(8192)->*Member)) - 8192;
+    auto *addr = reinterpret_cast<std::byte *>(member) - offset;
+    return reinterpret_cast<class_type *>(addr);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief `const`-qualified overload of `owner_from_member<Member>(member)`.
  */
-// Pointer arithmetic from member to enclosing object; sound only for the member the caller names.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <auto Member>
 [[nodiscard]] constexpr const member_owner_t<Member> *owner_from_member(const member_type_t<Member> *member) noexcept {
-  using class_type = member_owner_t<Member>;
+  RELOCO_UNSAFE("Pointer arithmetic from member to enclosing object; sound only for the member the caller names.") {
+    using class_type = member_owner_t<Member>;
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const auto offset = reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<class_type *>(8192)->*Member)) - 8192;
-  const auto *addr = reinterpret_cast<const std::byte *>(member) - offset;
-  return reinterpret_cast<const class_type *>(addr);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+    const auto offset = reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<class_type *>(8192)->*Member)) - 8192;
+    const auto *addr = reinterpret_cast<const std::byte *>(member) - offset;
+    return reinterpret_cast<const class_type *>(addr);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 } // namespace reloco

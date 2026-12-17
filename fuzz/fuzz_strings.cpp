@@ -242,16 +242,14 @@ std::string take_piece(input &in) {
 
 template <typename S> void check_same(const S &s, const std::string &model, unsigned op, bool ok) {
   if (std_of(s.view()) != model) {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     std::fprintf(stderr, "operation %u %s: %zu characters, model %zu\n", op, ok ? "succeeded" : "failed", s.size(),
                  model.size());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
   RELOCO_FUZZ_CHECK(s.size() == model.size());
   RELOCO_FUZZ_CHECK(std_of(s.view()) == model);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   RELOCO_FUZZ_CHECK(s.data()[s.size()] == '\0');
-  RELOCO_END_UNSAFE_BUFFER_USAGE
 }
 
 /** @brief The error a full @p S reports. inline_string uses out_of_bounds (its tests pin it), where error.hpp and the
@@ -468,9 +466,9 @@ template <typename S> void run_strings(input &in) {
     case 17: {
       S hex = traits<S>::make();
       S back = traits<S>::make();
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       const reloco::span<const std::uint8_t> bytes(reinterpret_cast<const std::uint8_t *>(piece.data()), piece.size());
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+
       if (hex.try_append_hex(bytes, (a & 1U) != 0) && back.try_append_from_hex(hex.view())) {
         RELOCO_FUZZ_CHECK(std_of(back.view()) == piece);
       }
@@ -540,20 +538,20 @@ template <typename S> void run_strings(input &in) {
       RELOCO_FUZZ_CHECK(r.error() == expect_error);
     } else {
       if (!may_fail<S>(r.error(), injected)) {
-        RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
         std::fprintf(stderr, "operation %u on %zu characters (model result %zu): ", op % 24U, before.size(),
                      expect.size());
-        RELOCO_END_UNSAFE_BUFFER_USAGE
+
         reloco_fuzz::failed_result(__FILE__, __LINE__, "an operation the model expects to succeed", r.error());
       }
       // Full only when the result would not fit; a growing replace_range from the string itself needs room for the
       // whole argument while it works (documented).
       const bool transient = op % 24U == 6 && alias && model.size() + piece.size() > cap;
       if (cap != npos && r.error() == full_error<S> && expect.size() <= cap && !transient) {
-        RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
         std::fprintf(stderr, "operation %u on %zu characters reported a full string; the result has %zu\n", op % 24U,
                      before.size(), expect.size());
-        RELOCO_END_UNSAFE_BUFFER_USAGE
+
         RELOCO_FUZZ_CHECK(expect.size() > cap);
       }
     }

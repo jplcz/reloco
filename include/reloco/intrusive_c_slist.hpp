@@ -18,19 +18,17 @@ namespace detail {
 /** @brief Accesses an intrusive singly linked-list hook in an object. */
 template <typename T, auto Hook> struct c_slist_hook_access {
   [[nodiscard]] static T *&next(T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return *reinterpret_cast<T **>(&(node->*Hook));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   [[nodiscard]] static T *const &next(const T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return *reinterpret_cast<T *const *>(&(node->*Hook));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 };
 

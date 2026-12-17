@@ -176,7 +176,9 @@ public:
    * without re-declaring it, or in a freestanding/kernel context
    * re-initializing a subsystem from scratch.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE void unsafe_reset() noexcept { state_.store(not_started, std::memory_order_release); }
+  RELOCO_UNSAFE("callers ensure no other thread uses the once meanwhile") void unsafe_reset() noexcept {
+    state_.store(not_started, std::memory_order_release);
+  }
 
 private:
   static constexpr std::uint32_t not_started = 0;

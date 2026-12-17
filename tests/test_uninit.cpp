@@ -2,8 +2,6 @@
 #include <reloco/uninit.hpp>
 #include <string>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 // ============================================================================
@@ -48,16 +46,18 @@ TEST(UninitTest, PrimitiveWriteAndRead) {
   reloco::uninit<int> u; // NOLINT(*-pro-type-member-init)
 
   // Write transitions state to 'unconsumed'
-  std::ignore = u.write(42);
+  RELOCO_UNSAFE("@@REASON@@") {
+    std::ignore = u.write(42);
 
-  EXPECT_EQ(u.get(), 42);
+    EXPECT_EQ(u.get(), 42);
 
-  // Mutate
-  u.get_mut() = 100;
-  EXPECT_EQ(u.get(), 100);
+    // Mutate
+    u.get_mut() = 100;
+    EXPECT_EQ(u.get(), 100);
 
-  // Must destroy to return to 'consumed' state before scope ends
-  u.destroy();
+    // Must destroy to return to 'consumed' state before scope ends
+    u.destroy();
+  }
 }
 
 TEST(UninitTest, ObjectLifetimeIsStrictlyManaged) {
@@ -70,12 +70,14 @@ TEST(UninitTest, ObjectLifetimeIsStrictlyManaged) {
     EXPECT_EQ(LifetimeTracker::constructions, 0);
 
     // In-place construction
-    std::ignore = tracker.write(99);
+    RELOCO_UNSAFE("@@REASON@@") { std::ignore = tracker.write(99); }
     EXPECT_EQ(LifetimeTracker::constructions, 1);
-    EXPECT_EQ(tracker.get().payload, 99);
+    RELOCO_UNSAFE("@@REASON@@") {
+      EXPECT_EQ(tracker.get().payload, 99);
 
-    // Manual destruction (required by uninit)
-    tracker.destroy();
+      // Manual destruction (required by uninit)
+      tracker.destroy();
+    }
     EXPECT_EQ(LifetimeTracker::destructions, 1);
   }
 
@@ -87,14 +89,16 @@ TEST(UninitTest, ExtractMovesValueAndDestroys) {
   LifetimeTracker::reset();
 
   reloco::uninit<LifetimeTracker> u; // NOLINT(*-pro-type-member-init)
-  std::ignore = u.write(77);
+  RELOCO_UNSAFE("@@REASON@@") {
+    std::ignore = u.write(77);
 
-  // Extract should physically move the value out and call destroy() internally
-  LifetimeTracker extracted = u.extract();
+    // Extract should physically move the value out and call destroy() internally
+    LifetimeTracker extracted = u.extract();
 
-  EXPECT_EQ(extracted.payload, 77);
-  EXPECT_EQ(LifetimeTracker::constructions, 2); // 1 original + 1 move
-  EXPECT_EQ(LifetimeTracker::destructions, 1);  // The one inside uninit was destroyed by extract()
+    EXPECT_EQ(extracted.payload, 77);
+    EXPECT_EQ(LifetimeTracker::constructions, 2); // 1 original + 1 move
+    EXPECT_EQ(LifetimeTracker::destructions, 1);
+  } // The one inside uninit was destroyed by extract()
 }
 
 TEST(UninitTest, AssumeInitForHardwareDMA) {
@@ -106,12 +110,14 @@ TEST(UninitTest, AssumeInitForHardwareDMA) {
   *raw_ptr = 0xDEADBEEF;
 
   // Tell the typestate analyzer: "Trust me, the hardware initialized this."
-  const uint32_t *safe_ptr = dma_buffer.assume_init();
+  RELOCO_UNSAFE("@@REASON@@") {
+    const uint32_t *safe_ptr = dma_buffer.assume_init();
 
-  EXPECT_EQ(*safe_ptr, 0xDEADBEEF);
-  EXPECT_EQ(dma_buffer.get(), 0xDEADBEEF);
+    EXPECT_EQ(*safe_ptr, 0xDEADBEEF);
+    EXPECT_EQ(dma_buffer.get(), 0xDEADBEEF);
 
-  dma_buffer.destroy();
+    dma_buffer.destroy();
+  }
 }
 
 // ============================================================================
@@ -145,5 +151,3 @@ void test_typestate_enforcement() {
 }
 
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

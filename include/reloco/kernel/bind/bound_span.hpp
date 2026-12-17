@@ -52,9 +52,8 @@ public:
   /** @brief The element at a proven index; no check in a normal build. */
   [[nodiscard]] constexpr T &operator()(proven_index<Brand> i) const noexcept {
     RELOCO_KERNEL_CHECK(i.value() < storage_.size(), "bound_span: proven index outside the view");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return storage_.unchecked_at(i.value());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   /** @brief Loads the `W` elements of a block as one lane (`lane_traits<T, W>::type`). */
@@ -84,9 +83,8 @@ private:
   [[nodiscard]] constexpr span<T> proven_span(std::size_t first, std::size_t count) const noexcept {
     RELOCO_KERNEL_CHECK(first <= storage_.size() && count <= storage_.size() - first,
                         "bound_span: proven range outside the view");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return storage_.unchecked_subspan(first, count);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   span<T> storage_;
@@ -114,9 +112,8 @@ public:
   /** @brief The entry of a block; no check in a normal build. */
   [[nodiscard]] constexpr T &operator()(const block<B, Brand> &blk) const noexcept {
     RELOCO_KERNEL_CHECK(blk.base() / B < storage_.size(), "block_span: block outside the table");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return storage_.unchecked_at(blk.base() / B);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
 private:

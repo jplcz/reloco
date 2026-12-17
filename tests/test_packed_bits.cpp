@@ -6,8 +6,6 @@
 #include <cstdint>
 #include <gtest/gtest.h>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco::testing {
 
 // --- Define a mock hardware descriptor layout for testing ---
@@ -209,5 +207,3 @@ TEST(PackedBitsTest, TruncatingSetBehavior) {
 }
 
 } // namespace reloco::testing
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -97,12 +97,6 @@
 #include <cstring>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: dispatches to pool allocators by size class over raw block addresses.
-// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 /**
@@ -123,6 +117,7 @@ template <typename Lock, std::size_t... BucketSizes> class RELOCO_OWNER bucket_a
 
   [[nodiscard]] static constexpr bool bucket_sizes_strictly_ascending() noexcept {
     for (std::size_t i = 1; i < bucket_count; ++i) {
+
       if (bucket_sizes[i] <= bucket_sizes[i - 1])
         return false;
     }
@@ -161,8 +156,12 @@ public:
       // (with whatever alignment was requested) rather than reject -- see
       // the file docs. A too-large-alignment-but-in-range request is
       // still rejected by the bucket's own pool below, not retried here.
-      return upstream_.allocate(bytes, alignment);
+      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
+                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+        return upstream_.allocate(bytes, alignment);
+      }
     }
+
     return pools_[idx].try_allocate_block(bytes, alignment);
   }
 
@@ -175,9 +174,13 @@ public:
     if (idx == bucket_count) {
       // Mirrors the allocate() fallback above: this block was handed out
       // directly by upstream_, so free it there too.
-      upstream_.deallocate(ptr, bytes);
+      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
+                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+        upstream_.deallocate(ptr, bytes);
+      }
       return;
     }
+
     pools_[idx].deallocate_block(ptr, bucket_sizes[idx]);
   }
 
@@ -191,7 +194,10 @@ public:
       // old_size as one of our own buckets.
       if (!upstream_.can_expand_in_place())
         return reloco::unexpected(error::allocation_failed);
-      return upstream_.expand_in_place(ptr, old_size, new_size);
+      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
+                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+        return upstream_.expand_in_place(ptr, old_size, new_size);
+      }
     }
 
 #if !RELOCO_ASAN_ENABLED
@@ -202,8 +208,10 @@ public:
     // AddressSanitizer so a sanitizer-instrumented test run keeps
     // exercising try_reallocate_block's real allocate/copy/deallocate
     // path instead of always taking this free shortcut.
+
     if (new_size <= bucket_sizes[idx])
       return new_size;
+
 #endif
     return reloco::unexpected(error::allocation_failed);
   }
@@ -214,8 +222,11 @@ public:
       // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
       // generic copy below still works (deallocate_block releases the old block to upstream_), since
       // reallocate is optional for an allocator.
-      if (upstream_.can_reallocate())
-        return upstream_.reallocate(ptr, old_size, new_size, alignment);
+      RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt "
+                    "from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+        if (upstream_.can_reallocate())
+          return upstream_.reallocate(ptr, old_size, new_size, alignment);
+      }
     }
 
     // Generic allocate/copy/deallocate scheme: route the new size through
@@ -225,7 +236,10 @@ public:
     auto new_block = try_allocate_block(new_size, alignment);
     if (!new_block)
       return new_block;
-    std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
+    RELOCO_UNSAFE("Unsafe by design: dispatches to pool allocators by size class over raw block addresses. Exempt from "
+                  "reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
+    }
     deallocate_block(ptr, old_size);
     return new_block;
   }
@@ -244,6 +258,7 @@ private:
 
     RELOCO_CHECKED [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept {
       RELOCO_ASSERT(idx < bucket_count, "bucket_allocator: bucket index out of range");
+
       return pools[idx];
     }
 
@@ -257,6 +272,7 @@ private:
   // small (a handful of size classes).
   [[nodiscard]] static constexpr std::size_t find_bucket(std::size_t target) noexcept {
     for (std::size_t i = 0; i < bucket_count; ++i) {
+
       if (bucket_sizes[i] >= target)
         return i;
     }
@@ -344,7 +360,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-RELOCO_END_UNSAFE_CODE

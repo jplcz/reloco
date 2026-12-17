@@ -220,11 +220,6 @@
 #include <type_traits>
 #include <utility>
 
-// `allocate_record()`/`deleter()` below (RELOCO_TLS_MODEL_PTHREAD's heap-allocated
-// specialization) call allocator_ref::allocate/deallocate, which are
-// RELOCO_UNSAFE_BUFFER_USAGE-marked -- see allocator.hpp/thread.hpp/unique_ptr.hpp.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 #if (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_THREAD_LOCAL)
@@ -611,5 +606,3 @@ template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { r
 #define RELOCO_TLS_DECLARE(T, Tag) RELOCO_TLS_DECLARE_API(, T, Tag)
 #define RELOCO_TLS_DEFINE(T, Tag) RELOCO_TLS_DEFINE_API(, T, Tag)
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

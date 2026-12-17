@@ -108,9 +108,8 @@ public:
   [[nodiscard]] optional<result<std::size_t>> attempt() noexcept {
     for (;;) {
       ssize_t n = 0;
-      RELOCO_BEGIN_UNSAFE_CODE
+      // read writes at most buf_.size() bytes into buf_
       n = ::read(fd_, buf_.data(), buf_.size());
-      RELOCO_END_UNSAFE_CODE
       if (n >= 0) {
         return result<std::size_t>(to_count(n));
       }
@@ -143,9 +142,8 @@ public:
     while (done_ < buf_.size()) {
       const span<std::byte> rest = buf_.subspan(done_);
       ssize_t n = 0;
-      RELOCO_BEGIN_UNSAFE_CODE
+      // read writes at most rest.size() bytes into rest
       n = ::read(fd_, rest.data(), rest.size());
-      RELOCO_END_UNSAFE_CODE
       if (n == 0) {
         break; // end of file: a short count
       }
@@ -179,18 +177,18 @@ public:
   [[nodiscard]] ssize_t write(span<const std::byte> data) noexcept {
     ssize_t n = 0;
     bool sent = false;
-    RELOCO_BEGIN_UNSAFE_CODE
+    RELOCO_UNSAFE("send and write read at most data.size() bytes from data") {
 #if defined(MSG_NOSIGNAL)
-    if (!plain_) {
-      n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
-      sent = n >= 0 || errno != ENOTSOCK;
-      plain_ = !sent;
-    }
+      if (!plain_) {
+        n = ::send(fd_, data.data(), data.size(), MSG_NOSIGNAL);
+        sent = n >= 0 || errno != ENOTSOCK;
+        plain_ = !sent;
+      }
 #endif
-    if (!sent) {
-      n = ::write(fd_, data.data(), data.size());
+      if (!sent) {
+        n = ::write(fd_, data.data(), data.size());
+      }
     }
-    RELOCO_END_UNSAFE_CODE
     return n;
   }
 
@@ -278,13 +276,13 @@ public:
   [[nodiscard]] optional<result<int>> attempt() noexcept {
     for (;;) {
       int c = -1;
-      RELOCO_BEGIN_UNSAFE_CODE
+      RELOCO_UNSAFE("accept with null address arguments writes nothing") {
 #if defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
-      c = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        c = ::accept4(fd_, nullptr, nullptr, SOCK_NONBLOCK | SOCK_CLOEXEC);
 #else
-      c = ::accept(fd_, nullptr, nullptr);
+        c = ::accept(fd_, nullptr, nullptr);
 #endif
-      RELOCO_END_UNSAFE_CODE
+      }
       if (c >= 0) {
 #if !(defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC))
         if (auto set = detail::posix::make_nonblocking_cloexec(c); !set) {
@@ -323,9 +321,10 @@ public:
     if (!started_) {
       started_ = true;
       int rc = 0;
-      RELOCO_BEGIN_UNSAFE_CODE
+      // addr_ holds a socket address of len_ bytes, one of the families async_connect accepts
+
       rc = ::connect(fd_, reinterpret_cast<const sockaddr *>(&addr_), len_);
-      RELOCO_END_UNSAFE_CODE
+
       if (rc == 0) {
         return result<void>();
       }
@@ -338,9 +337,10 @@ public:
     int err = 0;
     socklen_t len = sizeof(err);
     int rc = 0;
-    RELOCO_BEGIN_UNSAFE_CODE
+    // err and len are live locals of the sizes getsockopt is told
+
     rc = ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len);
-    RELOCO_END_UNSAFE_CODE
+
     if (rc != 0) {
       return result<void>(reloco::unexpected(detail::posix::last_error()));
     }
@@ -369,11 +369,10 @@ template <typename SockAddr> sockaddr_storage to_storage(const SockAddr &addr) n
   static_assert(std::is_trivially_copyable_v<SockAddr> && sizeof(SockAddr) <= sizeof(sockaddr_storage),
                 "io: async_connect takes a sockaddr_in, sockaddr_in6, sockaddr_un or sockaddr_storage");
   sockaddr_storage s{};
-  RELOCO_BEGIN_UNSAFE_CODE
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  std::memcpy(&s, &addr, sizeof(SockAddr)); // sizeof(SockAddr) <= sizeof(s), asserted above
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  RELOCO_END_UNSAFE_CODE
+  RELOCO_UNSAFE("SockAddr is trivially copyable and no larger than sockaddr_storage, as asserted above") {
+
+    std::memcpy(&s, &addr, sizeof(SockAddr)); // sizeof(SockAddr) <= sizeof(s), asserted above
+  }
   return s;
 }
 

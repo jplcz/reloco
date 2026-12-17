@@ -27,9 +27,9 @@ static_assert(slot_count > 0, "io: RELOCO_IO_MAX_SIGNAL_SETS must be at least 1"
  * slot, so `detach` can wait for them before the set (and its descriptor) goes away.
  */
 struct slot_state {
-  RELOCO_BEGIN_UNSAFE_CODE
+
   std::atomic<posix_wakeup *> wake{nullptr};
-  RELOCO_END_UNSAFE_CODE
+
   std::atomic<std::uint64_t> mask{0};
   std::atomic<int> users{0};
   array<std::atomic<std::uint32_t>, max_signal> counts{};
@@ -92,13 +92,13 @@ inline void on_signal(int signo) noexcept {
     // seq_cst pairs with detach(): either detach sees this handler in `users`, or this handler sees `wake` cleared.
     s.users.fetch_add(1, std::memory_order_seq_cst);
     if ((s.mask.load(std::memory_order_seq_cst) & bit(signo)) != 0) {
-      RELOCO_BEGIN_UNSAFE_CODE
+      // a slot points to a live posix_wakeup while users is above zero; release waits for users to drop
+
       posix_wakeup *wake = s.wake.load(std::memory_order_seq_cst);
       if (wake != nullptr) {
         s.counts[index(signo)].fetch_add(1, std::memory_order_release); // count, then wake (see wait_op)
         wake->signal();
       }
-      RELOCO_END_UNSAFE_CODE
     }
     s.users.fetch_sub(1, std::memory_order_seq_cst);
   }
@@ -109,7 +109,7 @@ inline void on_signal(int signo) noexcept {
 [[nodiscard]] inline result<void> install(registry &reg, int signo) noexcept {
   struct ::sigaction sa{};
   sa.sa_handler = &on_signal;
-  sa.sa_flags = SA_RESTART; // interrupted system calls elsewhere in the program go on
+  sa.sa_flags = SA_RESTART;       // interrupted system calls elsewhere in the program go on
   (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
   if (::sigaction(signo, &sa, &reg.previous[index(signo)]) != 0) {
     return reloco::unexpected(detail::posix::last_error());
@@ -145,12 +145,12 @@ inline bool remove_locked(registry &reg, std::size_t slot, int signo) noexcept {
 RELOCO_API result<std::size_t> attach(posix_wakeup &wake) noexcept {
   impl::registry &reg = the_registry();
   for (std::size_t i = 0; i < impl::slot_count; ++i) {
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the wakeup stays alive until release clears the slot and waits out its users
+
     posix_wakeup *expected = nullptr;
     if (reg.slots[i].wake.compare_exchange_strong(expected, &wake, std::memory_order_seq_cst)) {
       return i;
     }
-    RELOCO_END_UNSAFE_CODE
   }
   return reloco::unexpected(error::capacity_exceeded);
 }

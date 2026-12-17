@@ -9,8 +9,6 @@
 
 using namespace reloco;
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 // Offsets past the end (or large enough to wrap `offset + size`) must be rejected, not read out of bounds.
 TEST(RingBufferTest, PeekWithHugeOffsetIsRejected) {
@@ -271,7 +269,7 @@ TEST_F(RingBufferCodecTest, ClearsBufferOnCorruptEviction) {
   ASSERT_TRUE(stream.try_write(span<const char>("ABCD", 4)));
 
   // Manually corrupt the magic bytes in memory
-  stream.try_at(0).value()[0] = 0x00;
+  RELOCO_UNSAFE("@@REASON@@") { stream.try_at(0).value()[0] = 0x00; }
 
   // Write Packet 2 which forces an eviction check
   TestHeader pkt2{0x1337BEEF, sizeof(TestHeader) + 20};
@@ -489,7 +487,7 @@ TEST(RingBufferTest, AllocateAndCommit) {
   EXPECT_EQ(write_buf.size(), 17);
 
   // Write 5 bytes directly into the span and commit it
-  std::memcpy(write_buf.data(), "ABCDE", 5);
+  RELOCO_UNSAFE("@@REASON@@") { std::memcpy(write_buf.data(), "ABCDE", 5); }
   stream.commit(5);
 
   EXPECT_EQ(stream.size(), 10); // 5 old bytes + 5 new bytes
@@ -520,7 +518,7 @@ TEST(RingBufferTest, AllocateAndCommit) {
     EXPECT_GE(chunk.size(), 12);
   }
 
-  std::memcpy(chunk.data(), "FRAGMENT_FIX", 12);
+  RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk.data(), "FRAGMENT_FIX", 12); }
   stream.commit(12);
 
   EXPECT_EQ(stream.size(), 30);
@@ -545,8 +543,10 @@ TEST(RingBufferTest, AllocateSlicesScatterGather) {
   EXPECT_EQ(s2.size(), 7);
 
   // Write directly into the allocated memory
-  std::memcpy(s1.data(), "12345678", 8);
-  std::memcpy(s2.data(), "90ABCDE", 7);
+  RELOCO_UNSAFE("@@REASON@@") {
+    std::memcpy(s1.data(), "12345678", 8);
+    std::memcpy(s2.data(), "90ABCDE", 7);
+  }
 
   // Commit the total number of bytes written
   stream.commit(15);
@@ -636,7 +636,7 @@ TEST(RingBufferTest, RaiiWriteTransaction) {
 
     auto chunk1 = tx.chunk1();
     ASSERT_GE(chunk1.size(), 10);
-    std::memcpy(chunk1.data(), "ROLLBACK_!", 10);
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk1.data(), "ROLLBACK_!", 10); }
 
     // Notice we DO NOT call tx.commit() here!
     // The transaction falls out of scope, safely abandoning the written bytes.
@@ -649,7 +649,7 @@ TEST(RingBufferTest, RaiiWriteTransaction) {
     auto tx = stream.begin_write(10);
     auto chunk1 = tx.chunk1();
     ASSERT_GE(chunk1.size(), 10);
-    std::memcpy(chunk1.data(), "SUCCESS!!!", 10);
+    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk1.data(), "SUCCESS!!!", 10); }
     tx.commit(10);
   }
 
@@ -744,8 +744,6 @@ TEST(RingBufferTest, LengthPrefixedFraming) {
   // Advance the buffer
   stream.consume(frame2->size());
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 // ---------------------------------------------------------
 // Heap Ring Buffer Smoke Test
@@ -842,12 +840,11 @@ TEST(RingBufferSmokeTest, OutlineBufferCrossCastsAndWraps) {
   std::string_view msg = "12345678";
   ASSERT_TRUE(buf.try_write(span<const char>(msg.data(), msg.size())));
 
-  // Verify it actually mutated the underlying external memory!
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
   char *raw_bytes = reinterpret_cast<char *>(raw_storage.data());
-  EXPECT_EQ(raw_bytes[0], '1');
-  EXPECT_EQ(raw_bytes[7], '8');
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(raw_bytes[0], '1');
+    EXPECT_EQ(raw_bytes[7], '8');
+  }
 }
 
 // ---------------------------------------------------------

@@ -222,7 +222,10 @@ public:
    * `read_guard`/`write_guard` live at the same time, racing this access
    * against it.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure no other thread accesses the value meanwhile")
+      T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    return value_;
+  }
 
 private:
   T value_;

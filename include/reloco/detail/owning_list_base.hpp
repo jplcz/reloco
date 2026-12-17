@@ -185,9 +185,9 @@ public:
       if (!node) {
         return reloco::unexpected(node.error());
       }
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       auto cloned = construction_helpers::try_clone_at(alloc, (*node)->value_ptr(), value);
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+
       if (!cloned) {
         out.free_node(*node);
         return reloco::unexpected(cloned.error());
@@ -261,23 +261,27 @@ public:
 
   // ---- explicitly-unsafe tier ----
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE reference unsafe_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
+      unsafe_front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "reloco list container is empty");
     return queue_.front()->value();
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_reference unsafe_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") const_reference
+      unsafe_front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "reloco list container is empty");
     return queue_.front()->value();
   }
   auto unsafe_front() const && = delete;
 
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE reference unsafe_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
+      unsafe_back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "reloco list container is empty");
     return queue_.back()->value();
   }
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_reference unsafe_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") const_reference
+      unsafe_back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "reloco list container is empty");
     return queue_.back()->value();
   }
@@ -807,20 +811,24 @@ private:
   }
 
   [[nodiscard]] result<node_type *> alloc_node() noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    auto block = alloc_.allocate(sizeof(node_type), alignof(node_type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
-    if (!block) {
-      return reloco::unexpected(block.error());
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+
+      auto block = alloc_.allocate(sizeof(node_type), alignof(node_type));
+
+      if (!block) {
+        return reloco::unexpected(block.error());
+      }
+      return ::new (block->ptr) node_type();
     }
-    return ::new (block->ptr) node_type();
   }
 
   void free_node(node_type *node) noexcept {
-    std::destroy_at(node);
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    alloc_.deallocate(node, sizeof(node_type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      std::destroy_at(node);
+
+      alloc_.deallocate(node, sizeof(node_type));
+    }
   }
 
   void destroy_node(node_type *node) noexcept {
@@ -833,10 +841,10 @@ private:
     if (!node) {
       return node;
     }
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     auto constructed =
         construction_helpers::try_construct<T>(alloc_, (*node)->value_ptr(), std::forward<Args>(args)...);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     if (!constructed) {
       free_node(*node);
       return reloco::unexpected(constructed.error());

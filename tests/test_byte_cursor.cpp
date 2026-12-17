@@ -178,9 +178,10 @@ TEST(ByteReaderTest, UnsafeReadAfterCheck) {
   reloco::array<std::byte, 16> store{};
   reloco::byte_reader r(bytes_of({0, 0, 1, 0}, store));
   ASSERT_GE(r.remaining(), 4U);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ((r.unsafe_read<std::uint32_t, byte_order::big>()), 256U);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("the test checked that four bytes remain before reading") {
+    EXPECT_EQ((r.unsafe_read<std::uint32_t, byte_order::big>()), 256U);
+  }
 }
 
 TEST(ByteWriterTest, WritesAndReadsBack) {

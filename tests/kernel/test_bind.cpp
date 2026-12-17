@@ -10,8 +10,6 @@
 #include <numeric>
 #include <vector>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 namespace kernel = reloco::kernel;
@@ -144,7 +142,7 @@ TEST(KernelBindTest, WindowsGiveSubspans) {
   for (auto w : k.windows(3)) {
     auto s = src.subspan(w);
     ASSERT_EQ(s.size(), 3U);
-    EXPECT_EQ(s.unsafe_at(0), in[n]);
+    RELOCO_UNSAFE("each window has at least one element, so index 0 is in range") { EXPECT_EQ(s.unsafe_at(0), in[n]); }
     ++n;
   }
   EXPECT_EQ(n, 3U);
@@ -253,5 +251,3 @@ TEST(KernelBindDeathTest, IndexFromALargerRunIsCaughtWhenChecked) {
 #endif
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

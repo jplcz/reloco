@@ -117,9 +117,11 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
 
   static result<void> wait(backend_type &b, const optional<reloco::instant> &deadline) noexcept {
     const int timeout = detail::posix::timeout_ms(reloco::instant::now(), deadline);
-    RELOCO_BEGIN_UNSAFE_CODE
+    // events has MaxEvents entries, the count epoll_wait is given; each event carries the watch pointer modify stored,
+    // alive while it is registered
+
     const int n = ::epoll_wait(b.epoll_fd, b.events.data(), static_cast<int>(MaxEvents), timeout);
-    RELOCO_END_UNSAFE_CODE
+
     if (n < 0) {
       if (errno == EINTR) {
         return {}; // a signal: the reactor looks again
@@ -128,9 +130,10 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     }
     for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
       const epoll_event &ev = b.events[i];
-      RELOCO_BEGIN_UNSAFE_CODE
+      // ev.data.ptr is null or the watch_base modify stored; a watch stays registered until it is removed
+
       auto *watch = static_cast<watch_base *>(ev.data.ptr);
-      RELOCO_END_UNSAFE_CODE
+
       if (watch == nullptr) {
         b.wakeup.drain();
       } else {
@@ -147,9 +150,10 @@ private:
   static result<void> control(backend_type &b, int op, Watch &w, interest what, trigger how) noexcept {
     epoll_event ev{};
     ev.events = to_epoll(what, how);
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the pointer is only handed back to wait() while w stays registered
+
     ev.data.ptr = static_cast<watch_base *>(std::addressof(w));
-    RELOCO_END_UNSAFE_CODE
+
     if (::epoll_ctl(b.epoll_fd, op, w.platform_data().fd, &ev) != 0) {
       const error e = detail::posix::last_error();
       if (op == EPOLL_CTL_ADD) {

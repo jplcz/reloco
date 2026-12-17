@@ -29,27 +29,24 @@ template <typename T> struct c_tailq_hook_layout {
 /** @brief Accesses an intrusive BSD-style tail-queue hook in an object. */
 template <typename T, auto Hook> struct c_tailq_hook_access {
   [[nodiscard]] static T *&next(T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return reinterpret_cast<c_tailq_hook_layout<T> *>(&(node->*Hook))->next;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   [[nodiscard]] static T *const &next(const T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return reinterpret_cast<const c_tailq_hook_layout<T> *>(&(node->*Hook))->next;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   [[nodiscard]] static T **&prev(T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return reinterpret_cast<c_tailq_hook_layout<T> *>(&(node->*Hook))->prev;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 };
 
@@ -175,11 +172,10 @@ public:
       return nullptr;
     }
     using hook_type = member_type_t<Hook>;
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // `last_ptr_` addresses the last node's `next` slot, which is the first member of its hook.
     // NOLINTNEXTLINE(reloco-banned-construct)
     return owner_from_member<Hook>(reinterpret_cast<hook_type *>(last_ptr_));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a caller-owned node, not storage of the list itself.

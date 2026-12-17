@@ -53,7 +53,7 @@ void bad_c_str_of_temporary() {
 }
 
 // case: good temporary_used_in_full_expression run
-void good_temporary_used_in_full_expression() { sink(toy::str(40).c_str()[0]); }
+void good_temporary_used_in_full_expression() { sink(*toy::str(40).c_str()); }
 
 // case: bad view_of_vector_in_inner_scope run
 void bad_view_of_vector_in_inner_scope() {

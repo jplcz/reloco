@@ -211,6 +211,7 @@ private:
   void advance() noexcept {
     RELOCO_ASSERT(m_cur != nullptr, "reloco::intrusive_hash_iterator: incrementing an end() iterator");
     m_cur = (m_cur->*Hook).next;
+
     while (m_cur == nullptr && ++m_index < m_buckets.size())
       m_cur = m_buckets[m_index];
   }
@@ -524,6 +525,7 @@ public:
     span<T *> old_buckets = buckets_;
     buckets_ = new_buckets;
     for (size_type i = 0; i < old_buckets.size(); ++i) {
+
       T *cur = old_buckets[i];
       while (cur != nullptr) {
         const KeyOf keyOf{};
@@ -544,6 +546,7 @@ public:
    */
   void clear() noexcept {
     for (size_type i = 0; i < buckets_.size(); ++i) {
+
       T *cur = buckets_[i];
       while (cur != nullptr) {
         T *next = hook_of(*cur).next;
@@ -591,12 +594,14 @@ private:
   // empty, matching `end()`).
   [[nodiscard]] iterator first_iterator() const noexcept {
     size_type idx = 0;
+
     while (idx < buckets_.size() && buckets_[idx] == nullptr)
       ++idx;
     return iterator(buckets_, idx, idx < buckets_.size() ? buckets_[idx] : nullptr);
   }
 
   void link_at(size_type idx, T &node) noexcept {
+
     T *first = buckets_[idx];
     {
       auto &hook = hook_of(node);
@@ -626,10 +631,12 @@ private:
     size_type idx = Hash{}(key) % buckets_.size();
     const KeyOf keyOf{};
     const KeyEqual keyEqual{};
+
     for (T *cur = buckets_[idx]; cur != nullptr; cur = hook_of(*cur).next) {
       if (keyEqual(keyOf(*cur), key))
         return cur;
     }
+
     return nullptr;
   }
 

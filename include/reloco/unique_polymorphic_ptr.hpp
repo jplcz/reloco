@@ -37,8 +37,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -57,16 +55,19 @@ public:
       typename Derived = Base, typename... Args,
       typename = std::enable_if_t<std::is_convertible_v<Derived *, Base *> && is_try_constructible_v<Derived, Args...>>>
   [[nodiscard]] static result<unique_polymorphic_ptr> try_allocate(allocator_ref alloc, Args &&...args) noexcept {
-    auto block = alloc.allocate(sizeof(Derived), alignof(Derived));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *storage = static_cast<Derived *>(block->ptr);
-    auto ctor_res = construction_helpers::try_construct<Derived>(alloc, storage, std::forward<Args>(args)...);
-    if (!ctor_res) {
-      alloc.deallocate(block->ptr, block->size);
-      return reloco::unexpected(ctor_res.error());
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      auto block = alloc.allocate(sizeof(Derived), alignof(Derived));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *storage = static_cast<Derived *>(block->ptr);
+      auto ctor_res = construction_helpers::try_construct<Derived>(alloc, storage, std::forward<Args>(args)...);
+      if (!ctor_res) {
+        alloc.deallocate(block->ptr, block->size);
+        return reloco::unexpected(ctor_res.error());
+      }
+      return unique_polymorphic_ptr(storage, storage, block->size, destroy_as<Derived>, alloc);
     }
-    return unique_polymorphic_ptr(storage, storage, block->size, destroy_as<Derived>, alloc);
   }
 
   /** @brief Same as `try_allocate`, using `default_allocator()`. */
@@ -85,8 +86,9 @@ public:
    * @param bytes `mem_block::size` the allocator returned for that block.
    */
   template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived *, Base *>>>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE static unique_polymorphic_ptr adopt(allocator_ref alloc, Derived *obj,
-                                                                               std::size_t bytes) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an object constructed at the start of a block from alloc, owned by nobody "
+                              "else") static unique_polymorphic_ptr
+      adopt(allocator_ref alloc, Derived *obj, std::size_t bytes) noexcept {
     return unique_polymorphic_ptr(obj, obj, bytes, destroy_as<Derived>, alloc);
   }
 
@@ -147,17 +149,20 @@ public:
    * @brief Unchecked raw access (debug-assert only); see
    * `unique_ptr::unsafe_get`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE Base *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") Base *unsafe_get() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "unique_polymorphic_ptr: access of null pointer");
     return ptr_;
   }
 
   /** @brief Destroys the owned object and frees its block. */
   void reset() noexcept {
-    if (ptr_) {
-      destroy_(self_);
-      alloc_.deallocate(self_, size_);
-      ptr_ = nullptr;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (ptr_) {
+        destroy_(self_);
+        alloc_.deallocate(self_, size_);
+        ptr_ = nullptr;
+      }
     }
   }
 
@@ -179,5 +184,3 @@ private:
 template <typename Base> struct is_trivially_relocatable<unique_polymorphic_ptr<Base>> : std::true_type {};
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

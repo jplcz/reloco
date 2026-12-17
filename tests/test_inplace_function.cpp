@@ -5,8 +5,6 @@
 #include "reloco/inplace_function.hpp"
 #include <gtest/gtest.h>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 namespace {
 
@@ -95,7 +93,7 @@ TEST_F(InplaceFunctionTest, UnsafeInvoke) {
 
   if (f) {
     // Unsafe tier requires the explicit boundary macro
-    EXPECT_EQ(f.unsafe_invoke(), 99);
+    RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(f.unsafe_invoke(), 99); }
   }
 }
 
@@ -122,28 +120,28 @@ TEST_F(InplaceFunctionTest, LifecycleTrackingAndDestruction) {
   EXPECT_EQ(LifetimeTracker::destructions, 3); // Original, Temporary Lambda, Stored Lambda
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(InplaceFunctionTest, MoveSemantics) {
-  inplace_function<int()> f1 = [t = LifetimeTracker(10)]() { return t.value; };
-  EXPECT_EQ(LifetimeTracker::instances_alive, 1);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    inplace_function<int()> f1 = [t = LifetimeTracker(10)]() { return t.value; };
+    EXPECT_EQ(LifetimeTracker::instances_alive, 1);
 
-  // Move-construct f2 from f1
-  inplace_function<int()> f2 = std::move(f1);
+    // Move-construct f2 from f1
+    inplace_function<int()> f2 = std::move(f1);
 
-  // f1 should now be empty (unknown typestate initially, checked dynamically)
-  EXPECT_FALSE(f1.has_value());
-  EXPECT_TRUE(f2.has_value());
+    // f1 should now be empty (unknown typestate initially, checked dynamically)
+    EXPECT_FALSE(f1.has_value());
+    EXPECT_TRUE(f2.has_value());
 
-  // The tracker was moved, so the total alive instances should still be exactly 1
-  // (unless it's trivially relocatable, but LifetimeTracker isn't).
-  EXPECT_EQ(LifetimeTracker::instances_alive, 1);
+    // The tracker was moved, so the total alive instances should still be exactly 1
+    // (unless it's trivially relocatable, but LifetimeTracker isn't).
+    EXPECT_EQ(LifetimeTracker::instances_alive, 1);
 
-  if (f2) {
-    EXPECT_EQ(f2(), 10);
+    if (f2) {
+      EXPECT_EQ(f2(), 10);
+    }
   }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST_F(InplaceFunctionTest, Swap) {
   inplace_function<int()> f1 = []() { return 1; };
@@ -185,5 +183,3 @@ TEST_F(InplaceFunctionTest, CapacityAndReassignment) {
 
 } // namespace
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

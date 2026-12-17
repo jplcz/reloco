@@ -179,9 +179,8 @@ TEST(FunctionTest, TryCallReportsContainerEmptyOnEmptyFunction) {
 TEST(FunctionTest, UnsafeCallSkipsTheEmptyCheck) {
   auto fn = reloco::function<int(int)>::try_create(&plain_add_one);
   ASSERT_TRUE(fn);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(fn->unsafe_call(4), 5);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(fn->unsafe_call(4), 5); }
 }
 
 // function's own operator() is const, but the wrapped callable may still

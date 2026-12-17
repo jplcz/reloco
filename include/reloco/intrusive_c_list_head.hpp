@@ -12,10 +12,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: intrusive list links are raw node pointers embedded in the owners; the checked list API is the
-// public surface.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 namespace detail {
@@ -31,30 +27,32 @@ struct c_list_head_node {
 /** @brief Accesses a Linux-style list-head hook in an object. */
 template <typename T, auto Hook> struct c_linux_hook_access {
   [[nodiscard]] static c_list_head_node *get(T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return reinterpret_cast<c_list_head_node *>(&(node->*Hook));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   [[nodiscard]] static const c_list_head_node *get(const T *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return reinterpret_cast<const c_list_head_node *>(&(node->*Hook));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   // C++ equivalent of recovering the owner from a member pointer
   [[nodiscard]] static T *container(c_list_head_node *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     std::byte *addr = reinterpret_cast<std::byte *>(node);
-    return reinterpret_cast<T *>(addr - offset());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Unsafe by design: intrusive list links are raw node pointers embedded in the owners; the checked "
+                  "list API is the public surface.") {
+      return reinterpret_cast<T *>(addr - offset());
+    }
   }
 
   [[nodiscard]] static const T *container(const c_list_head_node *node) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     const std::byte *addr = reinterpret_cast<const std::byte *>(node);
-    return reinterpret_cast<const T *>(addr - offset());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Unsafe by design: intrusive list links are raw node pointers embedded in the owners; the checked "
+                  "list API is the public surface.") {
+      return reinterpret_cast<const T *>(addr - offset());
+    }
   }
 
 private:
@@ -377,5 +375,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE

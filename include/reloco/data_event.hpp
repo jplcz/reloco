@@ -89,10 +89,9 @@ struct RELOCO_POINTER data_event {
   [[nodiscard]] constexpr std::uint64_t as_uint64() const noexcept { return value; }
   /** @brief The text of a `text` event that is not `encoded`, or of a `number_text`. */
   [[nodiscard]] string_view text() const noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes of UTF-8 text viewed as characters
     return string_view(reinterpret_cast<const char *>(raw.data()), raw.size());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
   /** @brief The bytes of a `bytes` event that is not `encoded`. */
   [[nodiscard]] constexpr span<const std::byte> bytes() const noexcept { return raw; }

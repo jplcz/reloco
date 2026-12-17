@@ -27,13 +27,13 @@ template <std::size_t... P> [[nodiscard]] constexpr bool is_permutation_of_dimen
   constexpr std::size_t n = sizeof...(P);
   const reloco::array<std::size_t, n> p{P...};
   reloco::array<bool, n> seen{};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (std::size_t i = 0; i < n; ++i) {
     if (p.unchecked_at(i) >= n || seen.unchecked_at(p.unchecked_at(i))) // p[i] < n is checked first
       return false;
     seen.unchecked_at(p.unchecked_at(i)) = true;
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return true;
 }
 
@@ -53,12 +53,12 @@ template <std::size_t... P, class T, std::size_t R, class S>
   const reloco::array<std::size_t, R> order{P...};
   reloco::array<std::size_t, R> ext{};
   reloco::array<std::size_t, R> str{};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (std::size_t d = 0; d < R; ++d) { // order[d] < R was proven at compile time
     ext.unchecked_at(d) = v.extent(order.unchecked_at(d));
     str.unchecked_at(d) = v.stride(order.unchecked_at(d));
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return detail::tensor_access::make(v.storage(), shape<R>(ext), dynamic_strides<R>(str));
 }
 
@@ -75,7 +75,7 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   reloco::array<std::size_t, R - 1> ext{};
   reloco::array<std::size_t, R - 1> str{};
   std::size_t out = 0;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (std::size_t d = 0; d < R; ++d) {
     if (d == A || d == B)
       continue;
@@ -87,7 +87,7 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   // steps the stride is never multiplied by anything but zero, so 0 avoids an overflowing sum in an empty parent.
   ext.unchecked_at(R - 2) = n;
   str.unchecked_at(R - 2) = n < 2 ? 0 : v.stride(A) + v.stride(B);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return detail::tensor_access::make(v.storage(), shape<R - 1>(ext), dynamic_strides<R - 1>(str));
 }
 

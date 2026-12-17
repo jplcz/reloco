@@ -59,10 +59,10 @@ struct manual_platform {
 
   /** @brief A watch's hook into a source: the wait-queue entry. */
   struct RELOCO_POINTER watch_data {
-    RELOCO_BEGIN_UNSAFE_CODE
+
     // NOLINTNEXTLINE(reloco-pointer-annotation)
     watch_data *next{nullptr};
-    RELOCO_END_UNSAFE_CODE
+
     value_ptr<watch_base> watch{};
     value_ptr<manual_source> source{};
     interest wanted{};
@@ -124,11 +124,12 @@ public:
   [[nodiscard]] io_events state() const noexcept { return state_; }
   [[nodiscard]] std::size_t hooked() const noexcept {
     std::size_t n = 0;
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the watch list links only registered watches, each unlinked before it is destroyed
+
     for (const manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
       ++n;
     }
-    RELOCO_END_UNSAFE_CODE
+
     return n;
   }
 
@@ -136,16 +137,15 @@ private:
   friend struct manual_platform;
 
   void wake(io_events events) noexcept {
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the watch list links only registered watches, each unlinked before it is destroyed
+
     for (manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
       if (io_events::filter(events, e->wanted).any_of(events)) {
         e->watch->notify(events);
       }
     }
-    RELOCO_END_UNSAFE_CODE
   }
 
-  RELOCO_BEGIN_UNSAFE_CODE
   void hook(manual_platform::watch_data &entry) noexcept {
     entry.next = first_;
     first_ = &entry;
@@ -161,7 +161,7 @@ private:
   }
   // NOLINTNEXTLINE(reloco-pointer-annotation)
   manual_platform::watch_data *first_{nullptr};
-  RELOCO_END_UNSAFE_CODE
+
   io_events state_{};
 };
 

@@ -55,12 +55,6 @@
 #include <memory>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses.
-// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 struct RELOCO_EXPORT arena_allocator_tag {};
@@ -155,10 +149,16 @@ public:
 
 private:
   [[nodiscard]] static std::byte *payload(detail::arena_block *block) noexcept {
-    return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block);
+    RELOCO_UNSAFE("Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses. "
+                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block);
+    }
   }
   [[nodiscard]] static std::byte *block_end(detail::arena_block *block) noexcept {
-    return reinterpret_cast<std::byte *>(block) + block->size;
+    RELOCO_UNSAFE("Unsafe by design: bump allocation through raw blocks requires pointer arithmetic on raw addresses. "
+                  "Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.") {
+      return reinterpret_cast<std::byte *>(block) + block->size;
+    }
   }
   RELOCO_FREES(0) void free_block(detail::arena_block *block) noexcept;
   void enter(detail::arena_block *block) const noexcept;
@@ -200,7 +200,3 @@ using arena_allocator = allocator<arena_allocator_tag>;
 #endif
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -40,10 +40,10 @@ template <class T, std::size_t R>
   if (extents.empty()) // an empty view reaches nothing, so the storage and offset are irrelevant
     return tensor_access::make(parent_storage, extents, dynamic_strides<R>(str));
   RELOCO_KERNEL_CHECK(offset < parent_storage.size(), "projection: offset outside the parent storage");
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   // The caller checked every index against the parent's shape, so offset < parent_storage.size().
   const span<T> rebased = parent_storage.unchecked_subspan(offset, parent_storage.size() - offset);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return tensor_access::make(rebased, extents, dynamic_strides<R>(str));
 }
 
@@ -66,6 +66,7 @@ template <std::size_t D, class T, std::size_t R, class S>
   reloco::array<std::size_t, R> ext{};
   reloco::array<std::size_t, R> str{};
   for (std::size_t d = 0; d < R; ++d) {
+
     ext[d] = d == D ? count : v.extent(d);
     str[d] = v.stride(d);
   }
@@ -90,8 +91,10 @@ template <std::size_t D, class T, std::size_t R, class S>
   for (std::size_t d = 0; d < R; ++d) {
     if (d == D)
       continue;
+
     ext[out] = v.extent(d);
     str[out] = v.stride(d);
+
     ++out;
   }
   return detail::make_projection<T, R - 1>(v.storage(), index * v.stride(D), ext, str);
@@ -125,11 +128,13 @@ template <class T, std::size_t R, class S>
   std::size_t offset = 0;
   for (std::size_t d = 0; d < R; ++d) {
     const std::size_t total = v.extent(d);
+
     if (origin[d] > total || extents[d] > total - origin[d])
       return reloco::unexpected(error::out_of_bounds);
     ext[d] = extents[d];
     str[d] = v.stride(d);
-    offset += origin[d] * v.stride(d); // for a non-empty block each term is below the parent's reach
+    offset += origin[d] * v.stride(d);
+    // for a non-empty block each term is below the parent's reach
   }
   return detail::make_projection<T, R>(v.storage(), offset, ext, str);
 }

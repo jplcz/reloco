@@ -83,9 +83,9 @@ TEST(GuardedMutexTest, GuardReleasesLockOnDestruction) {
 
 TEST(GuardedMutexTest, UnsafeGetMutBypassesLocking) {
   reloco::guarded_mutex<int> m(1);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  m.unsafe_get_mut() = 9;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { m.unsafe_get_mut() = 9; }
+
   EXPECT_EQ(*m.lock(), 9);
 }
 

@@ -8,13 +8,6 @@
 #include <algorithm>
 #include <cstring>
 
-// This file compares raw byte contents with std::search/std::memcmp, which
-// clang flags as -Wunsafe-buffer-usage-in-libc-call; treated as a single
-// checked boundary like reloco/bytes.hpp's tests do. std::search is used
-// instead of the non-portable (GNU/BSD-only) memmem() so this also builds
-// with MSVC.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 TEST(ObfuscatedStringTest, DecryptsToOriginalPlaintext) {
@@ -38,7 +31,12 @@ TEST(ObfuscatedStringTest, CiphertextDoesNotContainPlaintext) {
   static constexpr auto obf = reloco::obfuscated_string("super-secret-marker", UINT64_C(0x1234567890abcdef));
   const auto *raw = reinterpret_cast<const char *>(&obf);
   static constexpr char needle[] = "super-secret-marker";
-  EXPECT_EQ(std::search(raw, raw + sizeof(obf), needle, needle + 20), raw + sizeof(obf));
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::search/std::memcmp, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp's tests do. "
+      "std::search is used instead of the non-portable (GNU/BSD-only) memmem() so this also builds with MSVC.") {
+    EXPECT_EQ(std::search(raw, raw + sizeof(obf), needle, needle + 20), raw + sizeof(obf));
+  }
 }
 
 TEST(ObfuscatedStringTest, SameLiteralAtDifferentCallSitesUsesIndependentKeys) {
@@ -51,9 +49,12 @@ TEST(ObfuscatedStringTest, SameLiteralAtDifferentCallSitesUsesIndependentKeys) {
 TEST(ObfuscatedStringTest, DifferentSeedsProduceDifferentCiphertext) {
   static constexpr auto obf_a = reloco::obfuscated_string("same-plaintext", UINT64_C(0x1111111111111111));
   static constexpr auto obf_b = reloco::obfuscated_string("same-plaintext", UINT64_C(0x2222222222222222));
-  EXPECT_NE(std::memcmp(&obf_a, &obf_b, sizeof(obf_a)), 0);
+  RELOCO_UNSAFE(
+      "This file compares raw byte contents with std::search/std::memcmp, which clang flags as "
+      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp's tests do. "
+      "std::search is used instead of the non-portable (GNU/BSD-only) memmem() so this also builds with MSVC.") {
+    EXPECT_NE(std::memcmp(&obf_a, &obf_b, sizeof(obf_a)), 0);
+  }
 }
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

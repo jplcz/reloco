@@ -80,8 +80,7 @@ template <typename T> struct cow_traits {
  * silently alias (unsound once the borrowed source is gone). Use
  * `try_clone()` for an explicit, fallible deep copy.
  */
-// Placement storage for the owned value; the owned_ flag tracks whether it is constructed.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <typename T> class RELOCO_OWNER cow {
 public:
   using value_type = T;
@@ -206,7 +205,9 @@ private:
   const T *owned_ptr() const && = delete;
 
   void construct_owned(T &&value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-    new (static_cast<void *>(&storage_)) T(std::move(value));
+    RELOCO_UNSAFE("Placement storage for the owned value; the owned_ flag tracks whether it is constructed.") {
+      new (static_cast<void *>(&storage_)) T(std::move(value));
+    }
     owned_ = true;
     ptr_ = nullptr;
   }
@@ -227,6 +228,5 @@ private:
   bool owned_{false};
   allocator_ref alloc_{};
 };
-RELOCO_END_UNSAFE_CODE
 
 } // namespace reloco

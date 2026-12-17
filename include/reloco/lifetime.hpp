@@ -377,6 +377,21 @@
  * @brief Closes a block opened by RELOCO_BEGIN_SAFE_CODE.
  */
 /**
+ * @def RELOCO_UNSAFE
+ * @brief Marks unsafe code, as Rust's `unsafe`: `RELOCO_UNSAFE("why this is sound") { ... }` on a block, or
+ * `RELOCO_UNSAFE("what callers must ensure") void f();` on a function (whose calls are then unsafe code too).
+ *
+ * Inside, reloco-tidy allows what no check can prove sound: raw allocation and release, calls to unsafe
+ * functions, pointer arithmetic, subscripts through a pointer, the C library's raw memory functions. The reason is
+ * required (reloco-tidy reports an empty one). Keep the block as small as the operation it vouches for.
+ */
+#if defined(__clang__)
+#define RELOCO_UNSAFE(reason) [[clang::annotate("reloco_unsafe", reason)]]
+#else
+#define RELOCO_UNSAFE(reason)
+#endif
+
+/**
  * @def RELOCO_BEGIN_UNSAFE_CODE
  * @brief Opts a block out of the reloco-tidy safety checks (for deliberate low-level code
  * or vendored code inside an otherwise checked file). Prefer the unsafe_* tier and

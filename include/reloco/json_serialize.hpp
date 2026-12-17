@@ -218,9 +218,6 @@
     return RELOCO_JSON_FOR_EACH(RELOCO_JSON_ENUMERATOR_CALL, __VA_ARGS__);                                             \
   }
 
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -233,7 +230,9 @@ public:
 
   /** @brief The path; empty when the failure was at the top. */
   [[nodiscard]] string_view view() const & noexcept RELOCO_LIFETIMEBOUND {
-    return string_view(buf_.data() + start_, capacity - start_);
+    RELOCO_UNSAFE("start_ never exceeds capacity, the size of buf_") {
+      return string_view(buf_.data() + start_, capacity - start_);
+    }
   }
   [[nodiscard]] constexpr bool empty() const noexcept { return start_ == capacity; }
   [[nodiscard]] constexpr bool truncated() const noexcept { return truncated_; }
@@ -974,7 +973,9 @@ template <typename Rep, unsigned F> [[nodiscard]] string_view fx_format(Rep raw,
   if (negative && mag != 0) {
     buf[--at] = '-';
   }
-  return string_view(buf.data() + at, buf.size() - at);
+  RELOCO_UNSAFE("at never exceeds buf.size(): the digits were written backwards from the end of buf") {
+    return string_view(buf.data() + at, buf.size() - at);
+  }
 }
 
 template <typename T> [[nodiscard]] result<void> fixed_from_event(const data_event &e, T &out) noexcept {
@@ -1996,6 +1997,3 @@ template <typename T>
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE

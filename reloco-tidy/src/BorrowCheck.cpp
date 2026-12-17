@@ -57,8 +57,12 @@ bool prefix(const Place &a, const Place &b) {
   return true;
 }
 
+// Two places overlap when one contains the other. Behind a reference or pointer (`*data`, a parameter's referent)
+// the path is not followed, so two places behind the same one overlap: the whole referent, as Rust's `*data`.
 bool overlap(const Place &a, const Place &b) {
-  return a.root == b.root && !a.deref && !b.deref && (prefix(a, b) || prefix(b, a));
+  if (a.root != b.root || a.deref != b.deref)
+    return false;
+  return a.deref || prefix(a, b) || prefix(b, a);
 }
 
 class Analysis {
@@ -261,10 +265,8 @@ private:
   }
 
   void conflicts(const Op &op, const State &s, const llvm::BitVector &live) {
-    if (op.place.deref) {
-      conflictsThrough(op, s, live);
-      return;
-    }
+    if (op.place.deref)
+      conflictsThrough(op, s, live); // what the reference or pointer was bound to, then its own referent below
     for (unsigned l : live.set_bits()) {
       if (s.moved.test(l))
         continue; // its borrows moved on with its value
@@ -331,6 +333,7 @@ void BorrowCheck::registerMatchers(MatchFinder *finder) {
 }
 
 void BorrowCheck::check(const MatchFinder::MatchResult &result) {
+  regions_->collect(*result.Context);
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
   if (!fn || !fn->hasBody() || fn->isDependentContext() || fn->isTemplateInstantiation())
     return;

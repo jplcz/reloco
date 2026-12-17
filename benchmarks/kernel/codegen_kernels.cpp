@@ -11,16 +11,16 @@
 
 #include <cstddef>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace k = reloco::kernel;
 
 extern "C" {
 
 // Plain pointers: the reference for what the loop should cost.
 void scale_raw(int *out, const int *in, std::size_t n) {
-  for (std::size_t i = 0; i < n; ++i)
-    out[i] = in[i] * 3;
+  RELOCO_UNSAFE("the baseline kernel: callers pass out and in with at least n elements each") {
+    for (std::size_t i = 0; i < n; ++i)
+      out[i] = in[i] * 3;
+  }
 }
 
 // span::operator[] checks every access.
@@ -33,8 +33,10 @@ void scale_checked(reloco::span<int> out, reloco::span<const int> in) {
 void scale_unchecked(reloco::span<int> out, reloco::span<const int> in) {
   if (out.size() < in.size())
     return;
-  for (std::size_t i = 0; i < in.size(); ++i)
-    out.unchecked_at(i) = in.unchecked_at(i) * 3;
+  RELOCO_UNSAFE("i stays below in.size(), and the benchmark gives out at least as many elements as in") {
+    for (std::size_t i = 0; i < in.size(); ++i)
+      out.unchecked_at(i) = in.unchecked_at(i) * 3;
+  }
 }
 
 // The kernel framework: bind once, loop over proven indexes.
@@ -53,5 +55,3 @@ void scale_algo(reloco::span<int> out, reloco::span<const int> in) {
   (void)k::try_transform(out, in, [](int x) { return x * 3; });
 }
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

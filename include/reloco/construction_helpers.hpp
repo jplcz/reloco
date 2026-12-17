@@ -38,8 +38,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 struct RELOCO_EXPORT construction_helpers {
@@ -71,11 +69,10 @@ struct RELOCO_EXPORT construction_helpers {
    * @param args Arguments forwarded to whichever tier is selected.
    */
   template <typename T, typename... Args>
-  RELOCO_UNSAFE_BUFFER_USAGE static std::enable_if_t<
-      has_try_construct_v<T, Args...> || has_try_allocate_v<T, Args...> || has_try_create_v<T, Args...> ||
-          std::is_constructible_v<T, Args...>,
-      result<void>>
-  try_construct(allocator_ref alloc, T *storage, Args &&...args) noexcept;
+  RELOCO_UNSAFE("callers pass uninitialized storage of at least sizeof(T) bytes, aligned for T")
+  static std::enable_if_t<has_try_construct_v<T, Args...> || has_try_allocate_v<T, Args...> ||
+                              has_try_create_v<T, Args...> || std::is_constructible_v<T, Args...>,
+                          result<void>> try_construct(allocator_ref alloc, T *storage, Args &&...args) noexcept;
 
   /**
    * @brief High-level factory that produces a value of type `T` fallibly.
@@ -129,8 +126,8 @@ struct RELOCO_EXPORT construction_helpers {
                                          has_try_allocate_v<T, const T &> || has_try_create_v<T, const T &> ||
                                          std::is_copy_constructible_v<T>) &&
                                         std::is_nothrow_move_constructible_v<T>>>
-  RELOCO_UNSAFE_BUFFER_USAGE static result<void> try_clone_at(allocator_ref alloc, T *storage,
-                                                              const T &source) noexcept;
+  RELOCO_UNSAFE("callers pass uninitialized storage of at least sizeof(T) bytes, aligned for T")
+  static result<void> try_clone_at(allocator_ref alloc, T *storage, const T &source) noexcept;
 };
 
 template <typename T, typename... Args>
@@ -327,5 +324,3 @@ struct is_try_clone_atable<T, std::void_t<decltype(construction_helpers::try_clo
 template <typename T> inline constexpr bool is_try_clone_atable_v = is_try_clone_atable<T>::value;
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

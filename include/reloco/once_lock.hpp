@@ -142,20 +142,23 @@ public:
    * actually known).
    */
   [[nodiscard]] result<void> try_set(T value) noexcept {
-    for (;;) {
-      std::uint32_t expected = empty;
-      if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel, std::memory_order_acquire))
-        break;
-      if (expected == ready)
-        return reloco::unexpected(error::already_exists);
-      // expected == initializing: wait for the racing call to settle, then retry the claim.
-      futex_wait(state_, initializing);
-    }
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      for (;;) {
+        std::uint32_t expected = empty;
+        if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel,
+                                           std::memory_order_acquire))
+          break;
+        if (expected == ready)
+          return reloco::unexpected(error::already_exists);
+        // expected == initializing: wait for the racing call to settle, then retry the claim.
+        futex_wait(state_, initializing);
+      }
 
-    ::new (static_cast<void *>(ptr())) T(std::move(value));
-    state_.store(ready, std::memory_order_release);
-    futex_wake_all(state_);
-    return {};
+      ::new (static_cast<void *>(ptr())) T(std::move(value));
+      state_.store(ready, std::memory_order_release);
+      futex_wake_all(state_);
+      return {};
+    }
   }
 
   /**
@@ -169,31 +172,34 @@ public:
    * `OnceLock::get_or_try_init`.
    */
   template <typename F> [[nodiscard]] result<T *> get_or_try_init(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
-    if (state_.load(std::memory_order_acquire) == ready)
-      return ptr();
-
-    for (;;) {
-      std::uint32_t expected = empty;
-      if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel, std::memory_order_acquire))
-        break;
-      if (expected == ready)
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (state_.load(std::memory_order_acquire) == ready)
         return ptr();
-      // expected == initializing: wait for the racing call to settle, then retry the claim.
-      futex_wait(state_, initializing);
-    }
 
-    result<T> init_result = f();
+      for (;;) {
+        std::uint32_t expected = empty;
+        if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel,
+                                           std::memory_order_acquire))
+          break;
+        if (expected == ready)
+          return ptr();
+        // expected == initializing: wait for the racing call to settle, then retry the claim.
+        futex_wait(state_, initializing);
+      }
 
-    if (!init_result) {
-      state_.store(empty, std::memory_order_release);
+      result<T> init_result = f();
+
+      if (!init_result) {
+        state_.store(empty, std::memory_order_release);
+        futex_wake_all(state_);
+        return reloco::unexpected(init_result.error());
+      }
+
+      ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
+      state_.store(ready, std::memory_order_release);
       futex_wake_all(state_);
-      return reloco::unexpected(init_result.error());
+      return ptr();
     }
-
-    ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
-    state_.store(ready, std::memory_order_release);
-    futex_wake_all(state_);
-    return ptr();
   }
 
   /**

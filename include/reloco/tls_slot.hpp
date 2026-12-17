@@ -134,28 +134,30 @@ private:
   [[nodiscard]] T &object() & noexcept RELOCO_LIFETIMEBOUND { return *std::launder(reinterpret_cast<T *>(storage_)); }
 
   template <typename Access, typename F> [[nodiscard]] auto try_with_impl(init_fn init, F &&f) & noexcept {
-    using R = std::invoke_result_t<F, Access &>;
-    static_assert(detail::tls_slot_result_is_owned_v<R>,
-                  "tls_slot: the closure must not return a reference or pointer");
-    using out_t = result<R>;
-    if (state_ == state_initializing) {
-      return out_t(reloco::unexpected(error::busy));
-    }
-    if (state_ == state_empty) {
-      state_ = state_initializing;
-      auto built = init();
-      if (!built.has_value()) {
-        state_ = state_empty;
-        return out_t(reloco::unexpected(built.error()));
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      using R = std::invoke_result_t<F, Access &>;
+      static_assert(detail::tls_slot_result_is_owned_v<R>,
+                    "tls_slot: the closure must not return a reference or pointer");
+      using out_t = result<R>;
+      if (state_ == state_initializing) {
+        return out_t(reloco::unexpected(error::busy));
       }
-      ::new (static_cast<void *>(storage_)) T(std::move(built.value()));
-      state_ = state_ready;
-    }
-    if constexpr (std::is_void_v<R>) {
-      std::forward<F>(f)(static_cast<Access &>(object()));
-      return out_t();
-    } else {
-      return out_t(std::forward<F>(f)(static_cast<Access &>(object())));
+      if (state_ == state_empty) {
+        state_ = state_initializing;
+        auto built = init();
+        if (!built.has_value()) {
+          state_ = state_empty;
+          return out_t(reloco::unexpected(built.error()));
+        }
+        ::new (static_cast<void *>(storage_)) T(std::move(built.value()));
+        state_ = state_ready;
+      }
+      if constexpr (std::is_void_v<R>) {
+        std::forward<F>(f)(static_cast<Access &>(object()));
+        return out_t();
+      } else {
+        return out_t(std::forward<F>(f)(static_cast<Access &>(object())));
+      }
     }
   }
 

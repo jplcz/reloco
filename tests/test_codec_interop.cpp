@@ -28,15 +28,16 @@ namespace {
 
 using buffer = std::vector<unsigned char>;
 
-// Unsafe-buffer region: the reference libraries take raw pointers.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 reloco::span<const std::byte> in_span(const buffer &b, std::size_t n) {
   return {reinterpret_cast<const std::byte *>(b.data()), n};
 }
 reloco::span<std::byte> out_span(buffer &b) { return {reinterpret_cast<std::byte *>(b.data()), b.size()}; }
 
-bool same(const buffer &a, const buffer &b, std::size_t n) { return n == 0 || std::memcmp(a.data(), b.data(), n) == 0; }
+bool same(const buffer &a, const buffer &b, std::size_t n) {
+  RELOCO_UNSAFE("Unsafe-buffer region: the reference libraries take raw pointers.") {
+    return n == 0 || std::memcmp(a.data(), b.data(), n) == 0;
+  }
+}
 
 /** @brief Test inputs from random to highly redundant. */
 buffer sample(std::mt19937 &rng, int t, std::size_t n) {
@@ -46,8 +47,10 @@ buffer sample(std::mt19937 &rng, int t, std::size_t n) {
     case 0:
       d[i] = static_cast<unsigned char>(rng());
       break;
-    case 1:
-      d[i] = static_cast<unsigned char>("abcdefgh"[rng() % (1U + static_cast<unsigned>(t) % 8U)]);
+      RELOCO_UNSAFE("Unsafe-buffer region: the reference libraries take raw pointers.") {
+      case 1:
+        d[i] = static_cast<unsigned char>("abcdefgh"[rng() % (1U + static_cast<unsigned>(t) % 8U)]);
+      }
       break;
     case 2:
       d[i] = static_cast<unsigned char>(i / 300);
@@ -214,14 +217,16 @@ TEST_F(CodecInteropTest, Lz4LegacyStreamOfLiblz4Blocks) {
   for (std::size_t at = 0; at < n; at += std::size_t{8} << 20U) {
     const std::size_t chunk = n - at < (std::size_t{8} << 20U) ? n - at : std::size_t{8} << 20U;
     buffer block(static_cast<std::size_t>(LZ4_compressBound(static_cast<int>(chunk))));
-    const int size =
-        LZ4_compress_default(reinterpret_cast<const char *>(data.data() + at), reinterpret_cast<char *>(block.data()),
-                             static_cast<int>(chunk), static_cast<int>(block.size()));
-    ASSERT_GT(size, 0);
-    for (unsigned b = 0; b < 4; ++b) {
-      stream.push_back(static_cast<unsigned char>(static_cast<unsigned>(size) >> (8U * b)));
+    RELOCO_UNSAFE("Unsafe-buffer region: the reference libraries take raw pointers.") {
+      const int size =
+          LZ4_compress_default(reinterpret_cast<const char *>(data.data() + at), reinterpret_cast<char *>(block.data()),
+                               static_cast<int>(chunk), static_cast<int>(block.size()));
+      ASSERT_GT(size, 0);
+      for (unsigned b = 0; b < 4; ++b) {
+        stream.push_back(static_cast<unsigned char>(static_cast<unsigned>(size) >> (8U * b)));
+      }
+      std::copy(block.begin(), block.begin() + size, std::back_inserter(stream));
     }
-    std::copy(block.begin(), block.begin() + size, std::back_inserter(stream));
   }
   const std::size_t stream_size = stream.size();
   for (unsigned b = 0; b < 4; ++b) {
@@ -235,7 +240,5 @@ TEST_F(CodecInteropTest, Lz4LegacyStreamOfLiblz4Blocks) {
   ASSERT_TRUE(same(out, data, n));
 }
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace

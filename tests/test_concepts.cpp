@@ -59,7 +59,7 @@ struct clonable_at_widget {
   int value;
   static reloco::result<void> try_clone_at(reloco::allocator_ref, clonable_at_widget *storage,
                                            const clonable_at_widget &source) noexcept {
-    new (storage) clonable_at_widget{source.value};
+    RELOCO_UNSAFE("@@REASON@@") { new (storage) clonable_at_widget{source.value}; }
     return {};
   }
 };

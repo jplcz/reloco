@@ -41,43 +41,43 @@ TEST(CheckedValueTest, OperatorArrowBorrowsMemberOfHeldValue) {
   EXPECT_EQ(value->size(), 5u);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, MoveConstructionTransfersValueAndPoisonsSource) {
-  checked_value<std::string> a(std::string("payload"));
-  checked_value<std::string> b(std::move(a));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    checked_value<std::string> a(std::string("payload"));
+    checked_value<std::string> b(std::move(a));
 
-  EXPECT_EQ(b.get(), "payload");
-  EXPECT_TRUE(a.is_moved_from());
+    EXPECT_EQ(b.get(), "payload");
+    EXPECT_TRUE(a.is_moved_from());
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, MoveAssignmentTransfersValueAndPoisonsSource) {
-  checked_value<int> a(1);
-  checked_value<int> b(2);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    checked_value<int> a(1);
+    checked_value<int> b(2);
 
-  b = std::move(a);
+    b = std::move(a);
 
-  EXPECT_EQ(b.get(), 1);
-  EXPECT_TRUE(a.is_moved_from());
+    EXPECT_EQ(b.get(), 1);
+    EXPECT_TRUE(a.is_moved_from());
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
-  checked_value<int> a(1);
-  checked_value<int> b(std::move(a));
-  ASSERT_TRUE(a.is_moved_from());
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    checked_value<int> a(1);
+    checked_value<int> b(std::move(a));
+    ASSERT_TRUE(a.is_moved_from());
 
-  a = checked_value<int>(99);
+    a = checked_value<int>(99);
 
-  EXPECT_FALSE(a.is_moved_from());
-  EXPECT_EQ(a.get(), 99);
+    EXPECT_FALSE(a.is_moved_from());
+    EXPECT_EQ(a.get(), 99);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(CheckedValueTest, TakeMovesValueOutAndPoisonsWrapper) {
   checked_value<std::string> value(std::string("owned"));
@@ -102,10 +102,10 @@ TEST(CheckedValueTest, CloneProducesAnIndependentCopy) {
 TEST(CheckedValueTest, UnsafeGetSkipsTheCheckedMovedFromGuard) {
   checked_value<int> value(41);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(value.unsafe_get(), 41);
-  value.unsafe_get() = 42;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("value was never moved from") {
+    EXPECT_EQ(value.unsafe_get(), 41);
+    value.unsafe_get() = 42;
+  }
 
   EXPECT_EQ(value.get(), 42);
 }
@@ -148,17 +148,17 @@ TEST(CheckedValuePointerTest, ConstructsFromNullPointer) {
   EXPECT_EQ(p.get(), nullptr);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(CheckedValuePointerTest, MoveTransfersPointerAndNullsSource) {
-  widget w;
-  checked_value<widget *> a(&w);
-  checked_value<widget *> b(std::move(a));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    widget w;
+    checked_value<widget *> a(&w);
+    checked_value<widget *> b(std::move(a));
 
-  EXPECT_TRUE(a.is_moved_from());
-  EXPECT_EQ(b.get(), &w);
+    EXPECT_TRUE(a.is_moved_from());
+    EXPECT_EQ(b.get(), &w);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(CheckedValuePointerTest, TakeNullsSourceAndPoisonsWrapper) {
   widget w;
@@ -184,19 +184,17 @@ TEST(CheckedValuePointerTest, UnsafeGetSkipsTheCheckedMovedFromGuard) {
   widget w;
   checked_value<widget *> p(&w);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(p.unsafe_get(), &w);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") { EXPECT_EQ(p.unsafe_get(), &w); }
 }
 
 TEST(CheckedValuePointerTest, UnsafeDerefSkipsTheCheckedMovedFromAndNullGuards) {
   widget w;
   checked_value<widget *> p(&w);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(p.unsafe_deref().x, 7);
-  p.unsafe_deref().x = 9;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") {
+    EXPECT_EQ(p.unsafe_deref().x, 7);
+    p.unsafe_deref().x = 9;
+  }
 
   EXPECT_EQ(w.x, 9);
 }

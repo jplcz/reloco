@@ -69,8 +69,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T, std::size_t Capacity>
@@ -165,11 +163,13 @@ public:
    */
   [[nodiscard]] static result<void> try_clone_at(allocator_ref alloc, inline_vec_deque *storage,
                                                  const inline_vec_deque &source) noexcept {
-    auto res = source.try_clone(alloc);
-    if (!res)
-      return reloco::unexpected(res.error());
-    new (storage) inline_vec_deque(std::move(*res));
-    return {};
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      auto res = source.try_clone(alloc);
+      if (!res)
+        return reloco::unexpected(res.error());
+      new (storage) inline_vec_deque(std::move(*res));
+      return {};
+    }
   }
 
   // ---- upgrading to a heap-backed vec_deque<T> ----
@@ -186,6 +186,7 @@ public:
       return reloco::unexpected(deque_res.error());
     vec_deque<T> deque = std::move(*deque_res);
     for (size_type i = 0; i < this->size(); ++i) {
+
       auto clone_res = construction_helpers::try_clone<T>(alloc, (*this)[i]);
       if (!clone_res)
         return reloco::unexpected(clone_res.error());
@@ -295,5 +296,3 @@ template <typename T, std::size_t Capacity> struct container_ref_traits<reloco::
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

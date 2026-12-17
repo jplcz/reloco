@@ -81,8 +81,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class RELOCO_OWNER vector : public detail::typed_vector_base<T, detail::heap_vector_base> {
@@ -233,17 +231,20 @@ public:
    * argument must be convertible to `T`.
    */
   template <typename... Args> [[nodiscard]] static result<vector> try_of(Args &&...values) noexcept {
-    static_assert((std::is_convertible_v<Args, T> && ...), "every argument must convert to the element type");
-    auto vec = try_create(sizeof...(Args));
-    if (!vec) {
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      static_assert((std::is_convertible_v<Args, T> && ...), "every argument must convert to the element type");
+      auto vec = try_create(sizeof...(Args));
+      if (!vec) {
+        return vec;
+      }
+      // Capacity for every element is already reserved, so construct each one straight into the raw storage (no
+      // temporaries, no per-element capacity checks) and publish the size once at the end.
+      [[maybe_unused]] T *slot = static_cast<T *>(vec->data_);
+      ((::new (static_cast<void *>(slot++)) T(std::forward<Args>(values))), ...);
+      vec->size_ = sizeof...(Args);
       return vec;
     }
-    // Capacity for every element is already reserved, so construct each one straight into the raw storage (no
-    // temporaries, no per-element capacity checks) and publish the size once at the end.
-    [[maybe_unused]] T *slot = static_cast<T *>(vec->data_);
-    ((::new (static_cast<void *>(slot++)) T(std::forward<Args>(values))), ...);
-    vec->size_ = sizeof...(Args);
-    return vec;
   }
 
   /**
@@ -294,11 +295,13 @@ public:
    * @brief Fallible deep copy directly into uninitialized storage.
    */
   [[nodiscard]] static result<void> try_clone_at(allocator_ref alloc, vector *storage, const vector &source) noexcept {
-    auto res = source.try_clone(alloc);
-    if (!res)
-      return reloco::unexpected(res.error());
-    new (storage) vector(std::move(*res));
-    return {};
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      auto res = source.try_clone(alloc);
+      if (!res)
+        return reloco::unexpected(res.error());
+      new (storage) vector(std::move(*res));
+      return {};
+    }
   }
 
   /**
@@ -365,5 +368,3 @@ template <typename T> struct container_ref_traits<reloco::vector<T>> {
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

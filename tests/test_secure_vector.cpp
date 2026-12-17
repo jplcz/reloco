@@ -36,9 +36,11 @@ void *spy_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept { ret
 void spy_aligned_free(void *ptr) noexcept { _aligned_free(ptr); }
 #else
 void *spy_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept {
-  return std::aligned_alloc(alignment, bytes);
+  RELOCO_UNSAFE("@@REASON@@") { return std::aligned_alloc(alignment, bytes); }
 }
-void spy_aligned_free(void *ptr) noexcept { std::free(ptr); }
+void spy_aligned_free(void *ptr) noexcept {
+  RELOCO_UNSAFE("@@REASON@@") { std::free(ptr); }
+}
 #endif
 
 } // namespace
@@ -63,14 +65,16 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
   }
 
   static void deallocate(reloco::value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     const auto *raw = static_cast<const unsigned char *>(ptr);
     bool zero = true;
     for (std::size_t i = 0; i < bytes; ++i) {
-      if (raw[i] != 0)
-        zero = false;
+      RELOCO_UNSAFE("@@REASON@@") {
+        if (raw[i] != 0)
+          zero = false;
+      }
     }
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     ++ctx->frees;
     if (!zero)
       ++ctx->frees_not_zero;
@@ -98,9 +102,9 @@ TEST(SecureWipeTest, ZeroesABuffer) {
   unsigned char buf[16];
   for (auto &b : buf)
     b = 0xA5;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  reloco::secure_wipe(buf, sizeof(buf));
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { reloco::secure_wipe(buf, sizeof(buf)); }
+
   for (auto b : buf)
     EXPECT_EQ(b, 0);
 }
@@ -119,10 +123,12 @@ TEST(SecureWipeTest, ZeroesATrivialObjectAndAnArray) {
 
 TEST(SecureWipeTest, NullAndEmptyAreNoOps) {
   unsigned char buf[4] = {1, 2, 3, 4};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  reloco::secure_wipe(nullptr, 8);
-  reloco::secure_wipe(buf, 0);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    reloco::secure_wipe(nullptr, 8);
+    reloco::secure_wipe(buf, 0);
+  }
+
   const reloco::span<const unsigned char> kept(buf);
   EXPECT_EQ(kept[0], 1);
   EXPECT_EQ(kept[3], 4);
@@ -204,81 +210,77 @@ TEST_F(spy_fixture, ShrinkToFitWipesTheOldBlock) {
   EXPECT_EQ(ctx.frees_not_zero, 0u);
 }
 
-// Reads the vacated bytes through a pointer taken before the removal: proves they were wiped.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(spy_fixture, PopBackWipesTheVacatedSlot) {
-  secure_vector<std::uint8_t> v(alloc);
-  ASSERT_TRUE(v.try_push_back(0x11));
-  ASSERT_TRUE(v.try_push_back(0x22));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const std::uint8_t *raw = v.unsafe_data();
-  v.pop_back();
-  EXPECT_EQ(raw[1], 0);
-  EXPECT_EQ(raw[0], 0x11);
-  ASSERT_TRUE(v.try_pop_back());
-  EXPECT_EQ(raw[0], 0);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  EXPECT_TRUE(v.empty());
-  EXPECT_EQ(v.try_pop_back().error(), error::container_empty);
-}
-RELOCO_END_UNSAFE_CODE
+  RELOCO_UNSAFE("Reads the vacated bytes through a pointer taken before the removal: proves they were wiped.") {
+    secure_vector<std::uint8_t> v(alloc);
+    ASSERT_TRUE(v.try_push_back(0x11));
+    ASSERT_TRUE(v.try_push_back(0x22));
 
-// Reads the cleared bytes through a pointer taken before clear(): proves they were wiped.
-RELOCO_BEGIN_UNSAFE_CODE
+    const std::uint8_t *raw = v.unsafe_data();
+    v.pop_back();
+    EXPECT_EQ(raw[1], 0);
+    EXPECT_EQ(raw[0], 0x11);
+    ASSERT_TRUE(v.try_pop_back());
+    EXPECT_EQ(raw[0], 0);
+
+    EXPECT_TRUE(v.empty());
+    EXPECT_EQ(v.try_pop_back().error(), error::container_empty);
+  }
+}
+
 TEST_F(spy_fixture, ClearWipesTheLiveElementsAndKeepsTheBlock) {
-  secure_vector<std::uint8_t> v(alloc);
-  for (int i = 0; i < 6; ++i)
-    ASSERT_TRUE(v.try_push_back(0x77));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const std::uint8_t *raw = v.unsafe_data();
-  const auto cap = v.capacity();
-  v.clear();
-  for (std::size_t i = 0; i < 6; ++i)
-    EXPECT_EQ(raw[i], 0) << i;
-  EXPECT_EQ(v.capacity(), cap);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  EXPECT_TRUE(v.empty());
-}
-RELOCO_END_UNSAFE_CODE
+  RELOCO_UNSAFE("Reads the cleared bytes through a pointer taken before clear(): proves they were wiped.") {
+    secure_vector<std::uint8_t> v(alloc);
+    for (int i = 0; i < 6; ++i)
+      ASSERT_TRUE(v.try_push_back(0x77));
 
-// Reads the wiped bytes through a pointer taken before wipe(): proves they were wiped.
-RELOCO_BEGIN_UNSAFE_CODE
+    const std::uint8_t *raw = v.unsafe_data();
+    const auto cap = v.capacity();
+    v.clear();
+    for (std::size_t i = 0; i < 6; ++i)
+      EXPECT_EQ(raw[i], 0) << i;
+    EXPECT_EQ(v.capacity(), cap);
+
+    EXPECT_TRUE(v.empty());
+  }
+}
+
 TEST_F(spy_fixture, WipeErasesTheSpareCapacityToo) {
-  secure_vector<std::uint8_t> v(alloc);
-  ASSERT_TRUE(v.try_reserve(32));
-  for (int i = 0; i < 20; ++i)
-    ASSERT_TRUE(v.try_push_back(0x33));
-  ASSERT_TRUE(v.try_resize(4));  // slots 4..19 wiped by the shrink
-  ASSERT_TRUE(v.try_resize(20)); // default-constructs the new elements
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const std::uint8_t *raw = v.unsafe_data();
-  v.wipe();
-  for (std::size_t i = 0; i < v.capacity(); ++i)
-    EXPECT_EQ(raw[i], 0) << i;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  EXPECT_TRUE(v.empty());
-  EXPECT_GT(v.capacity(), 0u);
-}
-RELOCO_END_UNSAFE_CODE
+  RELOCO_UNSAFE("Reads the wiped bytes through a pointer taken before wipe(): proves they were wiped.") {
+    secure_vector<std::uint8_t> v(alloc);
+    ASSERT_TRUE(v.try_reserve(32));
+    for (int i = 0; i < 20; ++i)
+      ASSERT_TRUE(v.try_push_back(0x33));
+    ASSERT_TRUE(v.try_resize(4));  // slots 4..19 wiped by the shrink
+    ASSERT_TRUE(v.try_resize(20)); // default-constructs the new elements
 
-// Reads the vacated tail through a pointer taken before the erase: proves it was wiped.
-RELOCO_BEGIN_UNSAFE_CODE
-TEST_F(spy_fixture, EraseAtShiftsAndWipesTheVacatedTail) {
-  secure_vector<std::uint8_t> v(alloc);
-  for (const std::uint8_t b : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}})
-    ASSERT_TRUE(v.try_push_back(b));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const std::uint8_t *raw = v.unsafe_data();
-  ASSERT_TRUE(v.try_erase_at(1));
-  EXPECT_EQ(v.size(), 3u);
-  EXPECT_EQ(raw[0], 1);
-  EXPECT_EQ(raw[1], 3);
-  EXPECT_EQ(raw[2], 4);
-  EXPECT_EQ(raw[3], 0); // the stale duplicate of the last element is gone
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(v.try_erase_at(9).error(), error::out_of_bounds);
+    const std::uint8_t *raw = v.unsafe_data();
+    v.wipe();
+    for (std::size_t i = 0; i < v.capacity(); ++i)
+      EXPECT_EQ(raw[i], 0) << i;
+
+    EXPECT_TRUE(v.empty());
+    EXPECT_GT(v.capacity(), 0u);
+  }
 }
-RELOCO_END_UNSAFE_CODE
+
+TEST_F(spy_fixture, EraseAtShiftsAndWipesTheVacatedTail) {
+  RELOCO_UNSAFE("Reads the vacated tail through a pointer taken before the erase: proves it was wiped.") {
+    secure_vector<std::uint8_t> v(alloc);
+    for (const std::uint8_t b : {std::uint8_t{1}, std::uint8_t{2}, std::uint8_t{3}, std::uint8_t{4}})
+      ASSERT_TRUE(v.try_push_back(b));
+
+    const std::uint8_t *raw = v.unsafe_data();
+    ASSERT_TRUE(v.try_erase_at(1));
+    EXPECT_EQ(v.size(), 3u);
+    EXPECT_EQ(raw[0], 1);
+    EXPECT_EQ(raw[1], 3);
+    EXPECT_EQ(raw[2], 4);
+    EXPECT_EQ(raw[3], 0); // the stale duplicate of the last element is gone
+
+    EXPECT_EQ(v.try_erase_at(9).error(), error::out_of_bounds);
+  }
+}
 
 TEST_F(spy_fixture, InsertAtShiftsUpAndGrowsSafely) {
   secure_vector<std::uint8_t> v(alloc);
@@ -293,26 +295,25 @@ TEST_F(spy_fixture, InsertAtShiftsUpAndGrowsSafely) {
   EXPECT_EQ(ctx.frees_not_zero, 0u);
 }
 
-// Reads the dropped slots through a pointer taken before the shrink: proves they were wiped.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(spy_fixture, ResizeShrinkWipesAndGrowthKeepsTheContents) {
-  secure_vector<std::uint8_t> v(alloc);
-  ASSERT_TRUE(v.try_resize(8, 0x44));
-  ASSERT_EQ(v.size(), 8u);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const std::uint8_t *raw = v.unsafe_data();
-  ASSERT_TRUE(v.try_resize(3));
-  for (std::size_t i = 3; i < 8; ++i)
-    EXPECT_EQ(raw[i], 0) << i;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  for (std::size_t i = 0; i < 3; ++i)
-    EXPECT_EQ(v[i], 0x44);
-  ASSERT_TRUE(v.try_resize(500, 0x55)); // grows by relocation
-  EXPECT_EQ(v[2], 0x44);
-  EXPECT_EQ(v[499], 0x55);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  RELOCO_UNSAFE("Reads the dropped slots through a pointer taken before the shrink: proves they were wiped.") {
+    secure_vector<std::uint8_t> v(alloc);
+    ASSERT_TRUE(v.try_resize(8, 0x44));
+    ASSERT_EQ(v.size(), 8u);
+
+    const std::uint8_t *raw = v.unsafe_data();
+    ASSERT_TRUE(v.try_resize(3));
+    for (std::size_t i = 3; i < 8; ++i)
+      EXPECT_EQ(raw[i], 0) << i;
+
+    for (std::size_t i = 0; i < 3; ++i)
+      EXPECT_EQ(v[i], 0x44);
+    ASSERT_TRUE(v.try_resize(500, 0x55)); // grows by relocation
+    EXPECT_EQ(v[2], 0x44);
+    EXPECT_EQ(v[499], 0x55);
+    EXPECT_EQ(ctx.frees_not_zero, 0u);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST_F(spy_fixture, PushingAnElementOfTheSameBufferSurvivesGrowth) {
   secure_vector<std::uint8_t> v(alloc);
@@ -323,36 +324,36 @@ TEST_F(spy_fixture, PushingAnElementOfTheSameBufferSurvivesGrowth) {
   EXPECT_EQ(v.back(), 0x66);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(spy_fixture, MoveAssignmentWipesTheReplacedBuffer) {
-  secure_vector<std::uint8_t> a(alloc);
-  secure_vector<std::uint8_t> b(alloc);
-  for (int i = 0; i < 8; ++i)
-    ASSERT_TRUE(a.try_push_back(0x12));
-  ASSERT_TRUE(b.try_push_back(0x34));
-  const auto before = ctx.frees;
-  a = std::move(b);
-  EXPECT_EQ(ctx.frees, before + 1);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
-  EXPECT_EQ(a.size(), 1u);
-  EXPECT_EQ(a[0], 0x34);
-  EXPECT_EQ(b.size(), 0u);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    secure_vector<std::uint8_t> a(alloc);
+    secure_vector<std::uint8_t> b(alloc);
+    for (int i = 0; i < 8; ++i)
+      ASSERT_TRUE(a.try_push_back(0x12));
+    ASSERT_TRUE(b.try_push_back(0x34));
+    const auto before = ctx.frees;
+    a = std::move(b);
+    EXPECT_EQ(ctx.frees, before + 1);
+    EXPECT_EQ(ctx.frees_not_zero, 0u);
+    EXPECT_EQ(a.size(), 1u);
+    EXPECT_EQ(a[0], 0x34);
+    EXPECT_EQ(b.size(), 0u);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST_F(spy_fixture, MoveConstructionTransfersOwnershipWithoutFreeing) {
-  secure_vector<std::uint8_t> a(alloc);
-  ASSERT_TRUE(a.try_push_back(0x12));
-  const auto before = ctx.frees;
-  secure_vector<std::uint8_t> b(std::move(a));
-  EXPECT_EQ(ctx.frees, before);
-  EXPECT_EQ(b.size(), 1u);
-  EXPECT_EQ(a.capacity(), 0u);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    secure_vector<std::uint8_t> a(alloc);
+    ASSERT_TRUE(a.try_push_back(0x12));
+    const auto before = ctx.frees;
+    secure_vector<std::uint8_t> b(std::move(a));
+    EXPECT_EQ(ctx.frees, before);
+    EXPECT_EQ(b.size(), 1u);
+    EXPECT_EQ(a.capacity(), 0u);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST_F(spy_fixture, CloneIsIndependentAndAlsoWiped) {
   {
@@ -407,11 +408,12 @@ TEST_F(spy_fixture, CheckedAndFallibleAccessors) {
   auto second = v.try_at(1);
   ASSERT_TRUE(second);
   EXPECT_EQ(second->get(), 8);
-  EXPECT_EQ(v.data()[0], 7);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(v.unsafe_at(1), 8);
-  EXPECT_EQ(v.unsafe_data()[0], 7);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(v.data()[0], 7);
+
+    EXPECT_EQ(v.unsafe_at(1), 8);
+    EXPECT_EQ(v.unsafe_data()[0], 7);
+  }
 
   int sum = 0;
   for (auto x : v)

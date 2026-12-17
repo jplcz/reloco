@@ -98,12 +98,6 @@
 #include <cstdint>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be
-// wiped; the public API exposes only checked accessors.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 namespace security {
@@ -131,7 +125,10 @@ namespace detail {
 [[nodiscard]] constexpr uint64_t obfuscation_fnv1a(const char *str, size_t len, uint64_t seed) noexcept {
   uint64_t hash = seed ^ UINT64_C(0xcbf29ce484222325);
   for (size_t i = 0; i < len; ++i) {
-    hash ^= static_cast<unsigned char>(str[i]);
+    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
+                  "exposes only checked accessors.") {
+      hash ^= static_cast<unsigned char>(str[i]);
+    }
     hash *= UINT64_C(0x100000001b3);
   }
   return hash;
@@ -183,8 +180,11 @@ public:
 
   ~obfuscated_decrypted_view() noexcept {
     volatile char *raw = plain_;
-    for (size_t i = 0; i < N; ++i)
-      raw[i] = '\0';
+    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
+                  "exposes only checked accessors.") {
+      for (size_t i = 0; i < N; ++i)
+        raw[i] = '\0';
+    }
   }
 
   /** @brief NUL-terminated pointer to the decoded plaintext. */
@@ -248,8 +248,11 @@ public:
     // or elide, forcing a genuine runtime load-XOR-visit every time.
     const volatile uint8_t *ciphertext = data_;
     const size_t n = size();
-    for (size_t i = 0; i < n; ++i)
-      visit(static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(seed_, i)));
+    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
+                  "exposes only checked accessors.") {
+      for (size_t i = 0; i < n; ++i)
+        visit(static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(seed_, i)));
+    }
   }
 };
 
@@ -277,9 +280,12 @@ public:
    * `RELOCO_OBFUSCATED_STR`.
    */
   constexpr obfuscated_string(const char (&str)[N], uint64_t seed) noexcept : seed_(seed) {
-    for (size_t i = 0; i < N; ++i)
-      data_[i] =
-          static_cast<uint8_t>(static_cast<unsigned char>(str[i]) ^ security::detail::obfuscation_key_byte(seed, i));
+    RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
+                  "exposes only checked accessors.") {
+      for (size_t i = 0; i < N; ++i)
+        data_[i] =
+            static_cast<uint8_t>(static_cast<unsigned char>(str[i]) ^ security::detail::obfuscation_key_byte(seed, i));
+    }
   }
 
   /** @brief Decodes this literal into a freshly wiped stack buffer. */
@@ -337,15 +343,16 @@ inline obfuscated_decrypted_view<N>::obfuscated_decrypted_view(const obfuscated_
   // genuine runtime load-XOR-store sequence every time, regardless of
   // optimization level.
   const volatile uint8_t *ciphertext = src.data_;
-  for (size_t i = 0; i < N; ++i)
-    plain_[i] = static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(src.seed_, i));
+  RELOCO_UNSAFE("Unsafe by design: decrypts into raw/volatile buffers so the plaintext can be wiped; the public API "
+                "exposes only checked accessors.") {
+    for (size_t i = 0; i < N; ++i)
+      plain_[i] = static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(src.seed_, i));
+  }
 }
 
 template <size_t N> obfuscated_string(const char (&)[N], uint64_t) -> obfuscated_string<N>;
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 /**
  * @def RELOCO_DETAIL_OBFUSCATED_SEED()
@@ -399,5 +406,3 @@ RELOCO_END_UNSAFE_BUFFER_USAGE
       ::reloco::obfuscated_string(str_literal, RELOCO_DETAIL_OBFUSCATED_SEED());                                       \
   } /* namespace */                                                                                                    \
   const ::reloco::obfuscated_string_ref name(reloco_obfuscated_storage_##name##_)
-
-RELOCO_END_UNSAFE_CODE

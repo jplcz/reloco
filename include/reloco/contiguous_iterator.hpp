@@ -4,8 +4,6 @@
 #include "lifetime.hpp"
 #include "rvalue_safety.hpp"
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -148,7 +146,7 @@ public:
     policy_.assert_deref(current_ + n);
     // assert_deref(current_ + n) above validates the offset against the policy bounds.
     // NOLINTNEXTLINE(reloco-signed-index)
-    return current_[n];
+    RELOCO_UNSAFE("the bounds policy checked that n stays within the range before indexing") { return current_[n]; }
   }
 
   constexpr contiguous_iterator &operator++() & noexcept {
@@ -214,9 +212,13 @@ public:
   constexpr contiguous_iterator &operator-=(difference_type n) & noexcept { return *this += -n; }
   [[nodiscard]] constexpr contiguous_iterator operator-(difference_type n) const noexcept { return *this + (-n); }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr pointer unsafe_current() const & noexcept { return current_; }
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure the iterator points at an element") constexpr pointer
+      unsafe_current() const & noexcept {
+    return current_;
+  }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr pointer unsafe_current() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure the iterator points at an element") constexpr pointer
+      unsafe_current() const && = delete;
   [[nodiscard]] constexpr const BoundsPolicy &policy() const & noexcept { return policy_; }
 
   [[nodiscard]] constexpr const BoundsPolicy &policy() const && = delete;
@@ -369,5 +371,3 @@ template <typename T, typename P>
   RELOCO_GENERATE_CONTIGUOUS_ITERATOR_BOILERPLATE()
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

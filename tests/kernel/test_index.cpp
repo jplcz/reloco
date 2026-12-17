@@ -12,10 +12,6 @@
 #include <limits>
 #include <type_traits>
 
-// EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags; see
-// tests/test_boost_intrusive_safety.cpp for the same pattern.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 namespace kernel = reloco::kernel;
@@ -103,8 +99,16 @@ template <std::size_t B> void expect_blocks_cover_exactly_once(std::size_t n) {
   for (auto blk : chunks) {
     ++block_count;
     ASSERT_LE(blk.base() + B, n) << "n=" << n;
-    blk.for_each_lane([&](auto i) { ++seen[i.value()]; });
+    blk.for_each_lane([&](auto i) {
+      // EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags; see
+      // tests/test_boost_intrusive_safety.cpp for the same pattern.
+
+      ++seen[i.value()];
+    });
   }
+  // EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags; see
+  // tests/test_boost_intrusive_safety.cpp for the same pattern.
+
   for (auto i : chunks.tail())
     ++seen[i.value()];
 
@@ -251,5 +255,3 @@ TEST(KernelIndexTest, SubBlocksSplitABlockInOrder) {
 }
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

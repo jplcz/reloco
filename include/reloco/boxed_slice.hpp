@@ -43,8 +43,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class RELOCO_OWNER boxed_slice {
@@ -85,28 +83,31 @@ public:
    * `boxed_slice` for `count == 0` without allocating.
    */
   [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc, size_type count) noexcept {
-    static_assert(std::is_default_constructible_v<T>,
-                  "try_allocate(alloc, count) requires T to be default-constructible; "
-                  "use try_allocate(alloc, count, value) instead.");
-    if (count == 0)
-      return boxed_slice();
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      static_assert(std::is_default_constructible_v<T>,
+                    "try_allocate(alloc, count) requires T to be default-constructible; "
+                    "use try_allocate(alloc, count, value) instead.");
+      if (count == 0)
+        return boxed_slice();
 
-    auto block = alloc.allocate(count * sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *ptr = static_cast<T *>(block->ptr);
+      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *ptr = static_cast<T *>(block->ptr);
 
-    size_type constructed = 0;
-    for (; constructed < count; ++constructed) {
-      auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed);
-      if (!ctor_res) {
-        for (size_type i = 0; i < constructed; ++i)
-          ptr[i].~T();
-        alloc.deallocate(ptr, count * sizeof(T));
-        return reloco::unexpected(ctor_res.error());
+      size_type constructed = 0;
+      for (; constructed < count; ++constructed) {
+        auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed);
+        if (!ctor_res) {
+          for (size_type i = 0; i < constructed; ++i)
+            ptr[i].~T();
+          alloc.deallocate(ptr, count * sizeof(T));
+          return reloco::unexpected(ctor_res.error());
+        }
       }
+      return boxed_slice(ptr, count, alloc);
     }
-    return boxed_slice(ptr, count, alloc);
   }
 
   /**
@@ -114,25 +115,28 @@ public:
    * @p value into each one, using @p alloc explicitly.
    */
   [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc, size_type count, const T &value) noexcept {
-    if (count == 0)
-      return boxed_slice();
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      if (count == 0)
+        return boxed_slice();
 
-    auto block = alloc.allocate(count * sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *ptr = static_cast<T *>(block->ptr);
+      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *ptr = static_cast<T *>(block->ptr);
 
-    size_type constructed = 0;
-    for (; constructed < count; ++constructed) {
-      auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed, value);
-      if (!ctor_res) {
-        for (size_type i = 0; i < constructed; ++i)
-          ptr[i].~T();
-        alloc.deallocate(ptr, count * sizeof(T));
-        return reloco::unexpected(ctor_res.error());
+      size_type constructed = 0;
+      for (; constructed < count; ++constructed) {
+        auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed, value);
+        if (!ctor_res) {
+          for (size_type i = 0; i < constructed; ++i)
+            ptr[i].~T();
+          alloc.deallocate(ptr, count * sizeof(T));
+          return reloco::unexpected(ctor_res.error());
+        }
       }
+      return boxed_slice(ptr, count, alloc);
     }
-    return boxed_slice(ptr, count, alloc);
   }
 
   /**
@@ -140,25 +144,28 @@ public:
    * empty (null) slice without allocating.
    */
   [[nodiscard]] static result<boxed_slice> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
-    if (items.empty())
-      return boxed_slice();
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      if (items.empty())
+        return boxed_slice();
 
-    auto block = alloc.allocate(items.size() * sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *ptr = static_cast<T *>(block->ptr);
+      auto block = alloc.allocate(items.size() * sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *ptr = static_cast<T *>(block->ptr);
 
-    size_type constructed = 0;
-    for (; constructed < items.size(); ++constructed) {
-      auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed, items[constructed]);
-      if (!ctor_res) {
-        for (size_type i = 0; i < constructed; ++i)
-          ptr[i].~T();
-        alloc.deallocate(ptr, items.size() * sizeof(T));
-        return reloco::unexpected(ctor_res.error());
+      size_type constructed = 0;
+      for (; constructed < items.size(); ++constructed) {
+        auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr + constructed, items[constructed]);
+        if (!ctor_res) {
+          for (size_type i = 0; i < constructed; ++i)
+            ptr[i].~T();
+          alloc.deallocate(ptr, items.size() * sizeof(T));
+          return reloco::unexpected(ctor_res.error());
+        }
       }
+      return boxed_slice(ptr, items.size(), alloc);
     }
-    return boxed_slice(ptr, items.size(), alloc);
   }
 
   /** @brief `try_allocate_from` using the default allocator. */
@@ -184,21 +191,24 @@ public:
    */
   template <typename Base>
   [[nodiscard]] static result<boxed_slice> try_from_vector(detail::typed_vector_base<T, Base> &&v) noexcept {
-    static_assert(std::is_move_constructible_v<T>, "try_from_vector requires T to be move-constructible");
-    const size_type count = v.size();
-    if (count == 0)
-      return boxed_slice();
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      static_assert(std::is_move_constructible_v<T>, "try_from_vector requires T to be move-constructible");
+      const size_type count = v.size();
+      if (count == 0)
+        return boxed_slice();
 
-    allocator_ref alloc = v.get_allocator();
-    auto block = alloc.allocate(count * sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *ptr = static_cast<T *>(block->ptr);
+      allocator_ref alloc = v.get_allocator();
+      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *ptr = static_cast<T *>(block->ptr);
 
-    for (size_type i = 0; i < count; ++i)
-      new (static_cast<void *>(ptr + i)) T(std::move(v[i]));
+      for (size_type i = 0; i < count; ++i)
+        new (static_cast<void *>(ptr + i)) T(std::move(v[i]));
 
-    return boxed_slice(ptr, count, alloc);
+      return boxed_slice(ptr, count, alloc);
+    }
   }
 
   [[nodiscard]] constexpr size_type size() const noexcept { return size_; }
@@ -214,12 +224,16 @@ public:
 
   RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "boxed_slice index out of bounds");
-    return ptr_[index];
+    RELOCO_UNSAFE("operator[] checks index < size_ before indexing ptr_, which holds size_ elements") {
+      return ptr_[index];
+    }
   }
 
   RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "boxed_slice index out of bounds");
-    return ptr_[index];
+    RELOCO_UNSAFE("operator[] checks index < size_ before indexing ptr_, which holds size_ elements") {
+      return ptr_[index];
+    }
   }
 
   [[nodiscard]] const T &operator[](size_type index) const && = delete;
@@ -227,47 +241,50 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(ptr_[index]);
+    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return std::ref(ptr_[index]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::cref(ptr_[index]);
+    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return std::cref(ptr_[index]); }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
     return ptr_[index];
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
     return ptr_[index];
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const && =
+      delete;
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "boxed_slice is empty");
-    return ptr_[0];
+    RELOCO_UNSAFE("the slice was checked not to be empty, so ptr_[0] exists") { return ptr_[0]; }
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "boxed_slice is empty");
-    return ptr_[0];
+    RELOCO_UNSAFE("the slice was checked not to be empty, so ptr_[0] exists") { return ptr_[0]; }
   }
 
   [[nodiscard]] const T &front() const && = delete;
 
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "boxed_slice is empty");
-    return ptr_[size_ - 1];
+    RELOCO_UNSAFE("the slice was checked not to be empty, so ptr_[size_ - 1] exists") { return ptr_[size_ - 1]; }
   }
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "boxed_slice is empty");
-    return ptr_[size_ - 1];
+    RELOCO_UNSAFE("the slice was checked not to be empty, so ptr_[size_ - 1] exists") { return ptr_[size_ - 1]; }
   }
 
   [[nodiscard]] const T &back() const && = delete;
@@ -281,13 +298,15 @@ private:
   boxed_slice(T *ptr, size_type size, allocator_ref alloc) noexcept : ptr_(ptr), size_(size), alloc_(alloc) {}
 
   void destroy() noexcept {
-    if (ptr_) {
-      if constexpr (!std::is_trivially_destructible_v<T>)
-        for (size_type i = 0; i < size_; ++i)
-          ptr_[i].~T();
-      alloc_.deallocate(ptr_, size_ * sizeof(T));
-      ptr_ = nullptr;
-      size_ = 0;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (ptr_) {
+        if constexpr (!std::is_trivially_destructible_v<T>)
+          for (size_type i = 0; i < size_; ++i)
+            ptr_[i].~T();
+        alloc_.deallocate(ptr_, size_ * sizeof(T));
+        ptr_ = nullptr;
+        size_ = 0;
+      }
     }
   }
 
@@ -317,5 +336,3 @@ struct try_from_traits<boxed_slice<T>, V, std::enable_if_t<detail::is_vector_of<
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

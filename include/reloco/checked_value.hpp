@@ -108,13 +108,15 @@ public:
    * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
    * making the opt-out to the unsafe tier explicit and greppable at each use.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_get() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr T &unsafe_get() & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
 
   /** @brief Read-only counterpart of @ref unsafe_get. */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr const T &unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr const T &unsafe_get() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
@@ -316,12 +318,12 @@ public:
    * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
    * making the opt-out to the unsafe tier explicit and greppable at each use.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T *unsafe_get() const & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr T *unsafe_get() const & noexcept {
     RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T *unsafe_get() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr T *unsafe_get() const && = delete;
 
   /**
    * @brief Dereferences the pointee without the always-on moved-from/null
@@ -336,13 +338,15 @@ public:
    * Marked `RELOCO_UNSAFE_BUFFER_USAGE`, same call-site requirement as
    * @ref unsafe_get.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_deref() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from and is not null") constexpr T &unsafe_deref()
+      const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_DEBUG_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
     return *value_;
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_deref() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers ensure it was not moved from and is not null") constexpr T &unsafe_deref() const && = delete;
 
   /** @brief Explicit, Rust-`Clone`-style copy of the pointer value itself. */
   [[nodiscard]] constexpr checked_value clone() const noexcept RELOCO_CALLABLE_WHEN("unconsumed") {

@@ -40,9 +40,8 @@ TEST(CollectionViewTest, ReadOnlyViewOverRelocoArrayReportsSizeAndAccess) {
   EXPECT_EQ(cv.at(0), 1);
   EXPECT_EQ(cv.at(2), 3);
   ASSERT_TRUE(cv.data() != nullptr);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(cv.data()[1], 2);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("the viewed array holds three elements, so index 1 is in range") { EXPECT_EQ(cv.data()[1], 2); }
 }
 
 TEST(CollectionViewTest, DefaultConstructedViewIsEmptyAndUnbound) {
@@ -97,9 +96,8 @@ TEST(CollectionViewTest, ReadOnlyViewOverStdArrayReportsSizeAndAccess) {
   EXPECT_TRUE(cv.is_random_access());
   EXPECT_TRUE(cv.supports_direct_access());
   EXPECT_EQ(cv.at(1), 5);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(cv.data()[2], 6);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(cv.data()[2], 6); }
 }
 
 TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughAt) {
@@ -123,15 +121,15 @@ TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughData) {
   mutable_collection_view<int> mcv(a);
 
   ASSERT_TRUE(mcv.data() != nullptr);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  mcv.data()[2] = 42;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { mcv.data()[2] = 42; }
+
   EXPECT_EQ(a[2], 42);
 
   auto data_result = mcv.try_data();
   ASSERT_TRUE(data_result.has_value());
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE(*data_result)[0] = 7;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("@@REASON@@") { (*data_result)[0] = 7; }
+
   EXPECT_EQ(a[0], 7);
 }
 
@@ -165,9 +163,9 @@ TEST(CollectionViewTest, MutableViewOverStdArrayMutatesThroughAt) {
 
   mcv.at(0) = 50;
   EXPECT_EQ(a[0], 50);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  mcv.data()[1] = 60;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { mcv.data()[1] = 60; }
+
   EXPECT_EQ(a[1], 60);
 }
 

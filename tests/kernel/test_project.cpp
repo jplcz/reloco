@@ -11,8 +11,6 @@
 #include <random>
 #include <vector>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 namespace kernel = reloco::kernel;
@@ -160,5 +158,3 @@ TEST(KernelProjectTest, ProjectionsOfRandomLayoutsStayInsideAndMatchTheParent) {
 }
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

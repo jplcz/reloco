@@ -21,8 +21,6 @@
 #include <iterator>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco::detail {
 
 template <typename It, typename Compare> void insertion_sort_range(It first, It last, Compare &comp) noexcept {
@@ -105,5 +103,3 @@ template <typename It, typename Compare> void stable_sort_no_alloc(It first, It 
 }
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

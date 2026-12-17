@@ -87,24 +87,24 @@ TEST(InlineVectorTest, TryCreateFromCopiesAndRespectsCapacity) {
   EXPECT_EQ((*v)[2], 3);
 }
 
-// Assigns a span of the vector's own storage to it on purpose: the vector must copy before it overwrites.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, TryAppendSpanFailsAtomicallyWhenFull) {
-  inline_vector<int, 3> v;
-  const int src[] = {1, 2, 3, 4};
-  ASSERT_TRUE(v.try_push_back(9));
-  EXPECT_FALSE(v.try_append(reloco::span<const int>(src, 3)));
-  EXPECT_EQ(v.size(), 1u); // unchanged
-  ASSERT_TRUE(v.try_append(reloco::span<const int>(src, 2)));
-  EXPECT_EQ(v.size(), 3u);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  ASSERT_TRUE(v.try_assign(reloco::span<const int>(v.data() + 1, 2)));
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_EQ(v.size(), 2u);
-  EXPECT_EQ(v[0], 1);
-  EXPECT_EQ(v[1], 2);
+  RELOCO_UNSAFE(
+      "Assigns a span of the vector's own storage to it on purpose: the vector must copy before it overwrites.") {
+    inline_vector<int, 3> v;
+    const int src[] = {1, 2, 3, 4};
+    ASSERT_TRUE(v.try_push_back(9));
+    EXPECT_FALSE(v.try_append(reloco::span<const int>(src, 3)));
+    EXPECT_EQ(v.size(), 1u); // unchanged
+    ASSERT_TRUE(v.try_append(reloco::span<const int>(src, 2)));
+    EXPECT_EQ(v.size(), 3u);
+
+    ASSERT_TRUE(v.try_assign(reloco::span<const int>(v.data() + 1, 2)));
+
+    ASSERT_EQ(v.size(), 2u);
+    EXPECT_EQ(v[0], 1);
+    EXPECT_EQ(v[1], 2);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(InlineVectorTest, DefaultConstructedIsEmpty) {
   inline_vector<int, 4> v;
@@ -161,7 +161,7 @@ TEST(InlineVectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(InlineVectorTest, ClearDestroysElementsAndResetsSize) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   inline_vector<move_only, 4> v;
   ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
@@ -172,7 +172,6 @@ TEST(InlineVectorTest, ClearDestroysElementsAndResetsSize) {
   EXPECT_TRUE(destroyed[0]);
   EXPECT_TRUE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(InlineVectorTest, TryInsertAtShiftsElementsRight) {
@@ -254,7 +253,7 @@ TEST(InlineVectorTest, TryEraseAtOutOfBoundsFails) {
 }
 
 TEST(InlineVectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[3] = {false, false, false};
   inline_vector<move_only, 4> v;
   ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
@@ -263,7 +262,7 @@ TEST(InlineVectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
 
   ASSERT_TRUE(v.try_erase_at(0));
   EXPECT_TRUE(destroyed[0]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+
   ASSERT_EQ(v.size(), 2u);
   EXPECT_EQ(v[0].value, 2);
   EXPECT_EQ(v[1].value, 3);
@@ -309,10 +308,11 @@ TEST(InlineVectorTest, TryDataFailsOnEmpty) {
 TEST(InlineVectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   inline_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(7));
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  EXPECT_EQ(v.unsafe_at(0), 7);
-  EXPECT_EQ(*v.unsafe_data(), 7);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(v.unsafe_at(0), 7);
+    EXPECT_EQ(*v.unsafe_data(), 7);
+  }
 }
 
 TEST(InlineVectorTest, IteratesInOrder) {
@@ -343,56 +343,55 @@ TEST(InlineVectorTest, ReverseIteratesInOrder) {
   EXPECT_EQ(expected, 0);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
-  inline_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    inline_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
 
-  inline_vector<int, 4> moved(std::move(v));
-  EXPECT_EQ(moved.size(), 2u);
-  EXPECT_EQ(moved[0], 1);
-  EXPECT_EQ(moved[1], 2);
-  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+    inline_vector<int, 4> moved(std::move(v));
+    EXPECT_EQ(moved.size(), 2u);
+    EXPECT_EQ(moved[0], 1);
+    EXPECT_EQ(moved[1], 2);
+    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
-  bool destroyed[2] = {false, false};
-  inline_vector<move_only, 4> v;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    bool destroyed[2] = {false, false};
+    inline_vector<move_only, 4> v;
 
-  inline_vector<move_only, 4> moved(std::move(v));
-  EXPECT_EQ(moved.size(), 2u);
-  EXPECT_EQ(moved[0].value, 1);
-  EXPECT_EQ(moved[1].value, 2);
-  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+
+    inline_vector<move_only, 4> moved(std::move(v));
+    EXPECT_EQ(moved.size(), 2u);
+    EXPECT_EQ(moved[0].value, 1);
+    EXPECT_EQ(moved[1].value, 2);
+    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(InlineVectorTest, MoveAssignmentReleasesPreviousElements) {
-  inline_vector<int, 4> a;
-  ASSERT_TRUE(a.try_push_back(1));
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    inline_vector<int, 4> a;
+    ASSERT_TRUE(a.try_push_back(1));
 
-  inline_vector<int, 4> b;
-  ASSERT_TRUE(b.try_push_back(2));
-  ASSERT_TRUE(b.try_push_back(3));
+    inline_vector<int, 4> b;
+    ASSERT_TRUE(b.try_push_back(2));
+    ASSERT_TRUE(b.try_push_back(3));
 
-  a = std::move(b);
-  EXPECT_EQ(a.size(), 2u);
-  EXPECT_EQ(a[0], 2);
-  EXPECT_EQ(a[1], 3);
-  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
+    a = std::move(b);
+    EXPECT_EQ(a.size(), 2u);
+    EXPECT_EQ(a[0], 2);
+    EXPECT_EQ(a[1], 3);
+    EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 TEST(InlineVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
   inline_vector<int, 4> v;
@@ -546,7 +545,7 @@ TEST(InlineVectorTest, TryResizeFailsWithCapacityExceeded) {
 }
 
 TEST(InlineVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   bool destroyed[4] = {false, false, false, false};
   inline_vector<move_only, 4> v;
   ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
@@ -560,5 +559,4 @@ TEST(InlineVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
   EXPECT_FALSE(destroyed[1]);
   EXPECT_TRUE(destroyed[2]);
   EXPECT_TRUE(destroyed[3]);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }

@@ -53,11 +53,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: type-erased callable storage holds untyped pointers by construction.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 template <typename Sig> class function;
@@ -103,15 +98,19 @@ public:
       f.storage_.func_ptr = reinterpret_cast<void *>(static_cast<R (*)(Args...)>(func));
       f.vtable_ = &c_pointer_vtable_factory<decayed_f>::instance;
     } else if constexpr (sizeof(decayed_f) <= soo_capacity && alignof(decayed_f) <= alignof(std::max_align_t)) {
-      new (&f.storage_.buffer) decayed_f(std::forward<F>(func));
+      RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+        new (&f.storage_.buffer) decayed_f(std::forward<F>(func));
+      }
       f.vtable_ = &object_vtable_factory<decayed_f>::soo_instance;
     } else {
-      auto block = alloc.allocate(sizeof(decayed_f), alignof(decayed_f));
-      if (!block)
-        return reloco::unexpected(block.error());
-      new (block->ptr) decayed_f(std::forward<F>(func));
-      f.storage_.heap_ptr = block->ptr;
-      f.vtable_ = &object_vtable_factory<decayed_f>::heap_instance;
+      RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+        auto block = alloc.allocate(sizeof(decayed_f), alignof(decayed_f));
+        if (!block)
+          return reloco::unexpected(block.error());
+        new (block->ptr) decayed_f(std::forward<F>(func));
+        f.storage_.heap_ptr = block->ptr;
+        f.vtable_ = &object_vtable_factory<decayed_f>::heap_instance;
+      }
     }
     return f;
   }
@@ -170,7 +169,7 @@ public:
    * out under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only
    * once non-empty has already been established via `operator bool()`.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE R unsafe_call(Args... args) const {
+  RELOCO_UNSAFE("callers ensure it is not empty") R unsafe_call(Args... args) const {
     RELOCO_DEBUG_ASSERT(vtable_ != nullptr, "function: call to an empty function");
     return vtable_->invoke(&storage_, std::forward<Args>(args)...);
   }
@@ -276,7 +275,9 @@ private:
         },
         [](storage *s, allocator_ref) noexcept { reinterpret_cast<F *>(static_cast<void *>(s->buffer))->~F(); },
         [](storage *src, storage *dest) noexcept {
-          new (dest->buffer) F(std::move(*reinterpret_cast<F *>(static_cast<void *>(src->buffer))));
+          RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+            new (dest->buffer) F(std::move(*reinterpret_cast<F *>(static_cast<void *>(src->buffer))));
+          }
           reinterpret_cast<F *>(static_cast<void *>(src->buffer))->~F();
         },
         [](const storage *, allocator_ref) noexcept -> result<void *> {
@@ -288,7 +289,9 @@ private:
         },
         [](const storage *src, storage *dest) noexcept {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
-            new (dest->buffer) F(*reinterpret_cast<const F *>(static_cast<const void *>(src->buffer)));
+            RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+              new (dest->buffer) F(*reinterpret_cast<const F *>(static_cast<const void *>(src->buffer)));
+            }
           } else {
             RELOCO_ASSERT(false, "function: copy_soo called on a non-copyable captured type");
           }
@@ -299,7 +302,9 @@ private:
         [](storage *s, Args... args) -> R { return (*static_cast<F *>(s->heap_ptr))(std::forward<Args>(args)...); },
         [](storage *s, allocator_ref alloc) noexcept {
           static_cast<F *>(s->heap_ptr)->~F();
-          alloc.deallocate(s->heap_ptr, sizeof(F));
+          RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+            alloc.deallocate(s->heap_ptr, sizeof(F));
+          }
         },
         [](storage *src, storage *dest) noexcept {
           dest->heap_ptr = src->heap_ptr;
@@ -308,10 +313,12 @@ private:
         [](const storage *s, allocator_ref alloc) noexcept -> result<void *> {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
             const F &original = *static_cast<const F *>(s->heap_ptr);
-            auto block = alloc.allocate(sizeof(F), alignof(F));
-            if (!block)
-              return reloco::unexpected(block.error());
-            return result<void *>(new (block->ptr) F(original));
+            RELOCO_UNSAFE("Unsafe by design: type-erased callable storage holds untyped pointers by construction.") {
+              auto block = alloc.allocate(sizeof(F), alignof(F));
+              if (!block)
+                return reloco::unexpected(block.error());
+              return result<void *>(new (block->ptr) F(original));
+            }
           } else {
             return reloco::unexpected(error::unsupported_operation);
           }
@@ -361,7 +368,3 @@ template <typename R, typename... Args> struct is_send<function<R(Args...)>> : s
 template <typename R, typename... Args> struct is_sync<function<R(Args...)>> : std::false_type {};
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

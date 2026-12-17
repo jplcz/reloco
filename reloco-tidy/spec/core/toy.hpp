@@ -48,10 +48,27 @@ public:
     data_ = nullptr;
     size_ = cap_ = 0;
   }
+  // A position in the vector: dereferenced and advanced, never offset by hand (a slice iterator).
+  class iter {
+  public:
+    explicit iter(T *p) : p_(p) {}
+    T &operator*() const { return *p_; }
+    iter &operator++() {
+      ++p_;
+      return *this;
+    }
+    bool operator==(const iter &o) const { return p_ == o.p_; }
+    bool operator!=(const iter &o) const { return p_ != o.p_; }
+
+  private:
+    T *p_;
+  };
   T &operator[](std::size_t i) { return data_[i]; }
   const T &operator[](std::size_t i) const { return data_[i]; }
-  T *begin() { return data_; }
-  T *end() { return data_ + size_; }
+  T *data() { return data_; }
+  const T *data() const { return data_; }
+  iter begin() { return iter(data_); }
+  iter end() { return iter(data_ + size_); }
   std::size_t size() const { return size_; }
 
 private:
@@ -65,7 +82,7 @@ template <typename T> class span {
 public:
   span() = default;
   span(T *p, std::size_t n) : p_(p), n_(n) {}
-  explicit span(vec<T> &v) : p_(v.begin()), n_(v.size()) {}
+  explicit span(vec<T> &v) : p_(v.data()), n_(v.size()) {}
   T &operator[](std::size_t i) const { return p_[i]; }
   std::size_t size() const { return n_; }
 

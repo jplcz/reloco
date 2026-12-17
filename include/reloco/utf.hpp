@@ -92,10 +92,12 @@ struct utf16_encoded {
 /** @brief Decodes the UTF-16 code point of @p text starting at @p pos (which must be inside @p text). */
 template <typename U, std::enable_if_t<is_utf16_unit_v<U>, int> = 0>
 [[nodiscard]] constexpr utf_decoded decode_utf16(span<U> text, std::size_t pos) noexcept {
+
   const auto hi = static_cast<std::uint32_t>(static_cast<std::uint16_t>(text[pos]));
   if (hi < 0xD800u || hi > 0xDFFFu)
     return utf_decoded{static_cast<char32_t>(hi), 1, true};
   if (hi <= 0xDBFFu && pos + 1 < text.size()) {
+
     const auto lo = static_cast<std::uint32_t>(static_cast<std::uint16_t>(text[pos + 1]));
     if (lo >= 0xDC00u && lo <= 0xDFFFu)
       return utf_decoded{static_cast<char32_t>(0x10000u + ((hi - 0xD800u) << 10) + (lo - 0xDC00u)), 2, true};
@@ -240,8 +242,10 @@ template <typename U, std::enable_if_t<is_utf16_unit_v<U> && !std::is_const_v<U>
     const utf16_encoded e = encode_utf16(cp);
     if (out.size() - w < e.length)
       return reloco::unexpected(error::out_of_bounds);
+
     for (std::size_t k = 0; k < e.length; ++k)
       out[w++] = static_cast<U>(e.units[k]);
+
     i += d.length;
   }
   return w;

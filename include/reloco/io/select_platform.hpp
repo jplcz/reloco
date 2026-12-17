@@ -85,8 +85,9 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
   static result<void> wait(backend_type &b, const optional<reloco::instant> &deadline) noexcept {
     const std::size_t n = b.table.size();
     int max_fd = b.wakeup.fd();
-    RELOCO_BEGIN_UNSAFE_CODE // the FD_* macros index into the sets
-        RELOCO_BEGIN_UNSAFE_BUFFER_USAGE FD_ZERO(&b.read_set);
+    // the FD_* macros index into the sets
+
+    FD_ZERO(&b.read_set);
     FD_ZERO(&b.write_set);
     FD_ZERO(&b.except_set);
     FD_SET(b.wakeup.fd(), &b.read_set);
@@ -106,8 +107,6 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
       }
       max_fd = e.fd > max_fd ? e.fd : max_fd;
     }
-    RELOCO_END_UNSAFE_BUFFER_USAGE
-    RELOCO_END_UNSAFE_CODE
 
     timeval tv{};
     const optional<duration> left = detail::posix::remaining(reloco::instant::now(), deadline);
@@ -117,9 +116,10 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
       tv.tv_sec = static_cast<decltype(tv.tv_sec)>(micros / 1'000'000U);
       tv.tv_usec = static_cast<decltype(tv.tv_usec)>(micros % 1'000'000U);
     }
-    RELOCO_BEGIN_UNSAFE_CODE
+    // the fd sets hold only descriptors below FD_SETSIZE, and max_fd is the largest of them
+
     const int rc = ::select(max_fd + 1, &b.read_set, &b.write_set, &b.except_set, left.has_value() ? &tv : nullptr);
-    RELOCO_END_UNSAFE_CODE
+
     if (rc < 0) {
       if (errno == EINTR) {
         return {};
@@ -129,8 +129,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     if (rc == 0) {
       return {};
     }
-    RELOCO_BEGIN_UNSAFE_CODE
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     if (FD_ISSET(b.wakeup.fd(), &b.read_set)) {
       b.wakeup.drain();
     }
@@ -151,8 +150,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
       }
       b.table.deliver(i, r);
     }
-    RELOCO_END_UNSAFE_BUFFER_USAGE
-    RELOCO_END_UNSAFE_CODE
+
     return {};
   }
 

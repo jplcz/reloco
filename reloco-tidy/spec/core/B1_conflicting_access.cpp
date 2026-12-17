@@ -75,7 +75,7 @@ void bad_pointer_then_clear() {
 // case: bad iterator_loop_push run
 void bad_iterator_loop_push() {
   toy::vec<int> v = b1::numbers(4);
-  for (int *it = v.begin(); it != v.end(); ++it)
+  for (auto it = v.begin(); it != v.end(); ++it)
     if (*it == 3)
       v.push(9); // expect: reloco-borrow
 }
@@ -127,7 +127,7 @@ void bad_c_str_then_reassign() {
   toy::str s(40);
   const char *p = s.c_str();
   s = toy::str(80, 'y'); // expect: reloco-borrow
-  sink(p[0]);
+  sink(*p);
 }
 
 // case: good borrow_reassigned_to_new_target run
@@ -168,7 +168,7 @@ void bad_write_through_alias_while_borrowed() {
 void good_write_through_iterator_of_alias() {
   toy::vec<int> v = b1::numbers(4);
   toy::vec<int> &m = v;
-  for (int *it = m.begin(); it != m.end(); ++it)
+  for (auto it = m.begin(); it != m.end(); ++it)
     *it += 1; // writes an element through a borrow derived from `m`; nothing is invalidated
   sink(static_cast<long>(m.size()));
 }
@@ -176,7 +176,7 @@ void good_write_through_iterator_of_alias() {
 // case: good iterator_loop_writes run
 void good_iterator_loop_writes() {
   toy::vec<int> v = b1::numbers(4);
-  for (int *it = v.begin(); it != v.end(); ++it)
+  for (auto it = v.begin(); it != v.end(); ++it)
     *it = static_cast<int>(v.size()); // reads `v` while `it` is alive
   sink(v[0]);
 }
@@ -242,8 +242,8 @@ namespace b1 {
 struct explicit_table {
   toy::vec<int> data = numbers(4);
   void fill(int seed) {
-    int *end = data.end();
-    for (int *it = data.begin(); it != end; ++it)
+    auto end = data.end();
+    for (auto it = data.begin(); it != end; ++it)
       *it = seed++; // expect: reloco-borrow
   }
 };
@@ -338,4 +338,28 @@ void bad_pointer_across_self_replacement() {
   const int *p = r.first();
   r.renew(); // expect: reloco-borrow
   sink(*p);
+}
+
+// case: bad iterator_of_parameter_across_push run
+// The referent of a reference parameter is a place like any other (Rust: `*data` behind `data: &mut Vec<i32>`).
+void bad_iterator_of_parameter_across_push_impl(toy::vec<int> &data) {
+  auto it = data.begin();
+  data.push(3); // expect: reloco-borrow
+  *it = 1;
+}
+void bad_iterator_of_parameter_across_push() {
+  toy::vec<int> v = b1::numbers(1);
+  bad_iterator_of_parameter_across_push_impl(v);
+}
+
+// case: good parameter_iterator_ends_before_push run
+void good_parameter_iterator_ends_before_push_impl(toy::vec<int> &data) {
+  auto it = data.begin();
+  *it = 1;
+  data.push(3);
+}
+void good_parameter_iterator_ends_before_push() {
+  toy::vec<int> v = b1::numbers(1);
+  good_parameter_iterator_ends_before_push_impl(v);
+  sink(v[0]);
 }

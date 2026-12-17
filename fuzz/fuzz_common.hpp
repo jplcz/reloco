@@ -41,15 +41,10 @@
 
 namespace reloco_fuzz {
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 [[noreturn]] inline void failed_result(const char *file, int line, const char *expr, reloco::error e) noexcept {
   std::fprintf(stderr, "%s:%d: fuzz invariant failed: %s gave %s\n", file, line, expr, reloco::error_name(e));
   std::abort();
 }
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-// The harnesses talk to C-style fuzzer input and to reference libraries that take raw pointers.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
 /** @brief Consumes control bytes from the front of the input, leaving the rest as the payload. */
 class input {
@@ -103,7 +98,5 @@ inline reloco::span<const std::byte> in_span(const std::vector<std::byte> &b, st
 
 /** @brief Whether the first @p n bytes of @p a and @p b are equal. */
 inline bool same(const void *a, const void *b, std::size_t n) noexcept { return n == 0 || std::memcmp(a, b, n) == 0; }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace reloco_fuzz

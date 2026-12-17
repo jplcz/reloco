@@ -57,11 +57,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: type-erased intrusive tree nodes are linked by raw pointers; the safe, typed facade is the public
-// map/set containers. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the checked
-// public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 // ---------------------------------------------------------------------------
@@ -463,10 +458,9 @@ public:
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
     auto ctor_res = construction_helpers::try_construct<T>(
         alloc_, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(value));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     if (!ctor_res) {
       node_base::deallocate_node(alloc_, node, metadata_for<T>);
       return reloco::unexpected(ctor_res.error());
@@ -772,10 +766,10 @@ private:
     if (!node_res)
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     auto ctor_res = construction_helpers::try_construct<T>(
         alloc, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(*value_copy));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     if (!ctor_res) {
       node_base::deallocate_node(alloc, node, metadata_for<T>);
       return reloco::unexpected(ctor_res.error());
@@ -907,5 +901,3 @@ private:
 #endif
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

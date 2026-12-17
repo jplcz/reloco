@@ -40,18 +40,18 @@ public:
   [[nodiscard]] constexpr T *get() const noexcept RELOCO_LIFETIMEBOUND { return m_ptr.get(); }
 
   // RELOCO_CHECKED: never null by construction (see below), so no runtime check is needed.
+  // value_ref only asserts; nothing proves the referent outlives it: reading through it is unsafe, as dereferencing
+  // a raw pointer is (Rust's *const T). Prefer a plain reference, span, unique_ptr or rc.
+  RELOCO_UNSAFE("callers ensure the referent is still alive")
   RELOCO_CHECKED [[nodiscard]] constexpr T &operator*() const noexcept RELOCO_LIFETIMEBOUND {
-    // Bypass value_ptr's checked null-guard: a value_ref is only ever
-    // constructed from a valid lvalue and never becomes null afterward, so
-    // the check is provably redundant here and would be pure overhead. This
-    // is exactly the verified use RELOCO_BEGIN/END_UNSAFE_BUFFER_USAGE
-    // exists for.
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return m_ptr.unsafe_deref();
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
-  RELOCO_CHECKED [[nodiscard]] constexpr T *operator->() const noexcept RELOCO_LIFETIMEBOUND { return m_ptr.get(); }
+  RELOCO_UNSAFE("callers ensure the referent is still alive")
+  RELOCO_CHECKED [[nodiscard]] constexpr T *operator->() const noexcept RELOCO_LIFETIMEBOUND {
+    return m_ptr.get();
+  }
 
   /**
    * @brief Returns the nullable pointer representation of this borrow.

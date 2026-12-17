@@ -112,10 +112,10 @@ TEST(ValuePtr, UnsafeDerefSkipsTheCheckedNullGuard) {
   int value = 5;
   reloco::value_ptr<int> ptr(&value);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(ptr.unsafe_deref(), 5);
-  ptr.unsafe_deref() = 6;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(ptr.unsafe_deref(), 5);
+    ptr.unsafe_deref() = 6;
+  }
 
   EXPECT_EQ(value, 6);
 }

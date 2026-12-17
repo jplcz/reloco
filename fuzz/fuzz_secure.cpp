@@ -44,10 +44,9 @@ void check_vacated(const reloco::secure_vector<secret> &v, std::size_t from, std
     return;
   }
   RELOCO_FUZZ_CHECK(to <= v.capacity());
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   // unsafe_data(): data() asserts on an empty vector, and emptying it is one of the cases checked here.
   RELOCO_FUZZ_CHECK(reloco_fuzz::all_zero(v.unsafe_data() + from, (to - from) * sizeof(secret)));
-  RELOCO_END_UNSAFE_BUFFER_USAGE
 }
 
 bool memory_error(error e) { return e == error::allocation_failed; }

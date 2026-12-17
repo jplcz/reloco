@@ -15,8 +15,6 @@ set(JPLCZ_RELOCO_DEVELOPMENT_DEFAULT ${JPLCZ_RELOCO_IS_TOP_LEVEL})
 
 option(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS
     "Enable comprehensive GCC and Clang warnings" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
-option(JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE
-    "Enable Clang unsafe buffer usage diagnostics" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
 option(JPLCZ_RELOCO_ENABLE_WERROR
     "Enable build with -Werror" ${JPLCZ_RELOCO_DEVELOPMENT_DEFAULT})
 option(JPLCZ_RELOCO_BUILD_TESTS
@@ -110,7 +108,7 @@ consumer. See include/reloco/detail/porting/*.template.hpp and \
 include/reloco/detail/porting/README.md for the exact shape each file \
 must have.")
 
-if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS OR JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE OR
+if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS OR
    JPLCZ_RELOCO_BUILD_HEADER_CHECKS OR JPLCZ_RELOCO_BUILD_TESTS)
     include(CheckCXXCompilerFlag)
 
@@ -133,8 +131,6 @@ if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS OR JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAG
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WDANGLING_FIELD)
         check_cxx_compiler_flag("-Wreturn-stack-address"
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WRETURN_STACK_ADDRESS)
-        check_cxx_compiler_flag("-Wunsafe-buffer-usage"
-            JPLCZ_RELOCO_COMPILER_SUPPORTS_WUNSAFE_BUFFER_USAGE)
         check_cxx_compiler_flag("-Wconsumed"
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WCONSUMED)
         check_cxx_compiler_flag("-Wlifetime-safety"
@@ -276,18 +272,6 @@ set_target_properties(jplcz_reloco_shared_export PROPERTIES EXPORT_NAME reloco-s
 add_library(jplcz_reloco::reloco-shared-export ALIAS jplcz_reloco_shared_export)
 
 add_library(jplcz_reloco_warnings INTERFACE)
-if(JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE AND
-   NOT JPLCZ_RELOCO_COMPILER_SUPPORTS_WUNSAFE_BUFFER_USAGE)
-    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-        message(FATAL_ERROR
-            "JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE requires a compiler that supports "
-            "-Wunsafe-buffer-usage")
-    else()
-        # Enabled by default only for Clang; silently skip on other compilers
-        # that lack -Wunsafe-buffer-usage instead of failing the build.
-        set(JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE OFF)
-    endif()
-endif()
 
 if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS)
     target_compile_options(jplcz_reloco_warnings INTERFACE
@@ -348,14 +332,6 @@ if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS)
     )
 endif()
 
-if(JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE)
-    target_compile_options(jplcz_reloco_warnings INTERFACE
-        -Wunsafe-buffer-usage
-        $<$<NOT:$<BOOL:${JPLCZ_RELOCO_ENABLE_WERROR}>>:
-            -Wno-error=unsafe-buffer-usage
-        >
-    )
-endif()
 
 function(jplcz_reloco_enable_warnings TARGET)
     target_link_libraries(${TARGET} PRIVATE jplcz_reloco_warnings)

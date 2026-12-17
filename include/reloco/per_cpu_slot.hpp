@@ -68,9 +68,11 @@ public:
 
   /** @brief Builds the object with `make`; a second call is a no-op (CPU bring-up may be retried). */
   void init(init_fn make) & noexcept {
-    if (ready_ == 0) {
-      ::new (static_cast<void *>(storage_)) T(make());
-      ready_ = 1;
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (ready_ == 0) {
+        ::new (static_cast<void *>(storage_)) T(make());
+        ready_ = 1;
+      }
     }
   }
 

@@ -32,6 +32,7 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   reloco::array<std::size_t, R> str{};
   for (std::size_t d = 0; d < R; ++d) {
     const std::size_t src = d == A ? B : (d == B ? A : d);
+
     ext[d] = v.extent(src);
     str[d] = v.stride(src);
   }

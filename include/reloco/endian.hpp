@@ -27,8 +27,6 @@
 #include <cstdint>
 #include <type_traits>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /** @brief Byte order of a multi-byte integer in memory or on the wire. */
@@ -111,7 +109,8 @@ template <byte_order Order, std::size_t Size> constexpr std::size_t wire_shift(s
  * `bytes.size() >= sizeof(T)` (prefer `try_load`).
  */
 template <typename T, byte_order Order>
-[[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T unsafe_load(span<const std::byte> bytes) noexcept {
+[[nodiscard]] RELOCO_UNSAFE("callers pass at least sizeof(T) bytes") T
+    unsafe_load(span<const std::byte> bytes) noexcept {
   static_assert(is_wire_integer_v<T>, "unsafe_load requires an integer or enum type");
   RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_load: not enough bytes");
   using U = typename detail::wire_unsigned<T>::type;
@@ -128,7 +127,8 @@ template <typename T, byte_order Order>
  * `Order`. Debug-only size check (prefer `try_store`).
  */
 template <byte_order Order, typename T>
-RELOCO_UNSAFE_BUFFER_USAGE void unsafe_store(span<std::byte> bytes, T value) noexcept {
+RELOCO_UNSAFE("callers pass at least sizeof(T) bytes")
+void unsafe_store(span<std::byte> bytes, T value) noexcept {
   static_assert(is_wire_integer_v<T>, "unsafe_store requires an integer or enum type");
   RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_store: not enough room");
   using U = typename detail::wire_unsigned<T>::type;
@@ -155,5 +155,3 @@ template <byte_order Order, typename T> [[nodiscard]] result<void> try_store(spa
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

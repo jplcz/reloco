@@ -164,9 +164,11 @@ protected:
   }
 
   template <typename... Args> void construct(Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
-    detail::unpoison_memory_region(std::addressof(value_), sizeof(T));
-    new (std::addressof(value_)) T(std::forward<Args>(args)...);
-    has_value_ = true;
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      detail::unpoison_memory_region(std::addressof(value_), sizeof(T));
+      new (std::addressof(value_)) T(std::forward<Args>(args)...);
+      has_value_ = true;
+    }
   }
 
   // discriminated by the engaged flag; storage for the active alternative only, never type-punned.
@@ -718,29 +720,31 @@ public:
     return emplace(std::forward<U>(value));
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_value() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") T &unsafe_value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
     return value_;
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_value() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T &unsafe_value() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
     return value_;
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_value() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T &unsafe_value() const && = delete;
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_ptr() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") T *unsafe_ptr() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
     return std::addressof(value_);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T *unsafe_ptr() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
     return std::addressof(value_);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_ptr() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T *unsafe_ptr() const && = delete;
 
   /**
    * @brief Replaces any value with one constructed in place from @p args.
@@ -786,10 +790,8 @@ private:
       if (!has_value_)
         return false;
       const std::less<const void *> lt{};
-      // One past the value is a valid address to compare against.
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       return !lt(std::addressof(arg), std::addressof(value_)) && lt(std::addressof(arg), std::addressof(value_) + 1);
-      RELOCO_END_UNSAFE_BUFFER_USAGE
     }
   }
 
@@ -809,10 +811,8 @@ template <typename T> [[nodiscard]] constexpr bool operator==(const optional<T> 
     return false;
   if (!lhs.has_value())
     return true;
-  // Safely bypass bounds checks internally since we already checked has_value()
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   return lhs.unsafe_value() == rhs.unsafe_value();
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 template <typename T> [[nodiscard]] constexpr bool operator!=(const optional<T> &lhs, const optional<T> &rhs) noexcept {
@@ -837,9 +837,8 @@ template <typename T> [[nodiscard]] constexpr bool operator!=(nullopt_t, const o
 
 template <typename T, typename U>
 [[nodiscard]] constexpr bool operator==(const optional<T> &opt, const U &value) noexcept {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   return opt.has_value() ? opt.unsafe_value() == value : false;
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 template <typename T, typename U>

@@ -86,11 +86,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: open-addressing table indexes raw slot storage via type-erased pointers; the safe facade is the
-// public flat_* containers. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the
-// checked public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 /**
@@ -118,9 +113,13 @@ public:
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   flat_hash_const_iterator &operator++() noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    ++slot_;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
+    RELOCO_UNSAFE("Unsafe by design: open-addressing table indexes raw slot storage via type-erased pointers; the safe "
+                  "facade is the public flat_* containers. Exempt from reloco-tidy memory-safety rules; everything "
+                  "here is reached only through the checked public API.") {
+      ++slot_;
+    }
+
     skip_empty();
     return *this;
   }
@@ -141,12 +140,15 @@ public:
 
 private:
   void skip_empty() noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     if (slot_ == end_)
       return;
-    while (slot_ != end_ && !slot_->has_value())
-      ++slot_;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Unsafe by design: open-addressing table indexes raw slot storage via type-erased pointers; the safe "
+                  "facade is the public flat_* containers. Exempt from reloco-tidy memory-safety rules; everything "
+                  "here is reached only through the checked public API.") {
+      while (slot_ != end_ && !slot_->has_value())
+        ++slot_;
+    }
   }
 
   const optional<T> *slot_ = nullptr;
@@ -290,6 +292,7 @@ public:
       return reloco::unexpected(reserve_res.error());
 
     size_type index = probe_for_insert(key);
+
     T &placed = slots_[index].emplace(std::move(value));
     ++size_;
     return std::ref(placed);
@@ -303,6 +306,7 @@ public:
     size_type index = find_slot(key);
     if (index == npos)
       return reloco::unexpected(error::not_found);
+
     return std::cref(*slots_[index]);
   }
 
@@ -324,6 +328,7 @@ public:
     size_type index = find_slot(key);
     if (index == npos)
       return reloco::unexpected(error::not_found);
+
     value_type value(std::move(*slots_[index]));
     erase_slot(index);
     return value;
@@ -332,16 +337,14 @@ public:
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
     if (capacity() == 0)
       return const_iterator();
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return const_iterator(slots_.data(), slots_.data() + slots_.size());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
     if (capacity() == 0)
       return const_iterator();
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return const_iterator(slots_.data() + slots_.size(), slots_.data() + slots_.size());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return end(); }
@@ -369,12 +372,14 @@ public:
     if (capacity() == 0)
       return;
     for (size_type index = 0; index < capacity();) {
+
       if (slots_[index].has_value() && !pred(std::as_const(*slots_[index]))) {
         erase_slot(index);
         // A backward-shifted element may now occupy `index`; re-examine
         // it instead of advancing.
         continue;
       }
+
       ++index;
     }
   }
@@ -440,10 +445,12 @@ private:
     const KeyOf key_of{};
     size_type index = hash_(key) & mask_;
     for (size_type probes = 0; probes <= mask_; ++probes) {
+
       if (!slots_[index].has_value())
         return npos;
       if (eq_(key_of(*slots_[index]), key))
         return index;
+
       index = (index + 1) & mask_;
     }
     return npos;
@@ -451,8 +458,10 @@ private:
 
   [[nodiscard]] size_type probe_for_insert(const key_type &key) const noexcept {
     size_type index = hash_(key) & mask_;
+
     while (slots_[index].has_value())
       index = (index + 1) & mask_;
+
     return index;
   }
 
@@ -478,6 +487,7 @@ private:
       if (!slot.has_value())
         continue;
       size_type index = hash_(key_of(*slot)) & new_mask;
+
       while (new_slots[index].has_value())
         index = (index + 1) & new_mask;
       new_slots[index].emplace(std::move(*slot));
@@ -500,11 +510,14 @@ private:
    */
   void erase_slot(size_type hole) noexcept {
     const KeyOf key_of{};
+
     slots_[hole].reset();
+
     --size_;
     size_type scan = hole;
     for (;;) {
       scan = (scan + 1) & mask_;
+
       if (!slots_[scan].has_value())
         break;
       size_type ideal = hash_(key_of(*slots_[scan])) & mask_;
@@ -528,5 +541,3 @@ private:
 };
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

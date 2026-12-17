@@ -39,11 +39,12 @@ struct test_pipe {
   int wr{-1};
   test_pipe() {
     int fds[2] = {-1, -1}; // NOLINT
-    RELOCO_BEGIN_UNSAFE_CODE
+    // pipe writes exactly two ints, the size of fds
     EXPECT_EQ(::pipe(fds), 0);
     rd = fds[0];
     wr = fds[1];
-    RELOCO_END_UNSAFE_CODE(void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
+
+    (void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
     (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
   }
   ~test_pipe() {

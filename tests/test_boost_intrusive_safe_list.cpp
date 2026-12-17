@@ -92,36 +92,39 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayRelinksBetweenTwoSafeLists) {
 }
 
 TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
-  auto *finished = new task(1, false, /*ticks=*/1);
-  auto *pending = new task(2, false, /*ticks=*/5);
-  task_list queue;
-  queue.push_back(*finished);
-  queue.push_back(*pending);
+  RELOCO_UNSAFE("the queue holds both tasks; extract_if deletes the finished one once and the test deletes the pending "
+                "one once at the end") {
+    auto *finished = new task(1, false, /*ticks=*/1);
+    auto *pending = new task(2, false, /*ticks=*/5);
+    task_list queue;
+    queue.push_back(*finished);
+    queue.push_back(*pending);
 
-  queue.extract_if([](task &t) { return t.tick(); }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
-    tx.release_to(reloco::boost_intrusive::default_delete_disposer<task>());
-  });
+    queue.extract_if([](task &t) { return t.tick(); }).for_each([&](auto &&tx_obj) {
+      auto &tx = tx_obj.as_known();
+      tx.release_to(reloco::boost_intrusive::default_delete_disposer<task>());
+    });
 
-  ASSERT_EQ(queue.size(), 1u);
-  EXPECT_EQ(&queue.front(), pending);
-  queue.erase(queue.iterator_to(*pending));
-  delete pending;
+    ASSERT_EQ(queue.size(), 1u);
+    EXPECT_EQ(&queue.front(), pending);
+    queue.erase(queue.iterator_to(*pending));
+    delete pending;
+  }
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes) {
-  task t1(9), t2(10);
-  task_list source;
-  source.push_back(t1);
-  source.push_back(t2);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    task t1(9), t2(10);
+    task_list source;
+    source.push_back(t1);
+    source.push_back(t2);
 
-  task_list moved(static_cast<task_list &&>(source));
-  EXPECT_TRUE(source.empty());
-  EXPECT_EQ(moved.size(), 2u);
+    task_list moved(static_cast<task_list &&>(source));
+    EXPECT_TRUE(source.empty());
+    EXPECT_EQ(moved.size(), 2u);
 
-  moved.erase(moved.iterator_to(t1));
-  moved.erase(moved.iterator_to(t2));
+    moved.erase(moved.iterator_to(t1));
+    moved.erase(moved.iterator_to(t2));
+  }
 }
-RELOCO_END_UNSAFE_CODE

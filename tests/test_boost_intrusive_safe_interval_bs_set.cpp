@@ -306,38 +306,41 @@ TEST(BoostIntrusiveSafeIntervalBsSetTest, ForEachGapStopsEarlyWhenVisitorReturns
 
 TEST(BoostIntrusiveSafeIntervalBsSetTest, MergeAdjacentCoalescesChainedContiguousFreeRegions) {
   auto vmas = make_vma_set();
-  auto *f1 = new vma(0x1000, 0x2000, /*free=*/true);
-  auto *f2 = new vma(0x2000, 0x3000, /*free=*/true);
-  auto *f3 = new vma(0x3000, 0x4000, /*free=*/true);
-  auto *busy = new vma(0x4000, 0x5000, /*free=*/false);
-  ASSERT_TRUE(vmas.insert_sorted(*f1));
-  ASSERT_TRUE(vmas.insert_sorted(*f2));
-  ASSERT_TRUE(vmas.insert_sorted(*f3));
-  ASSERT_TRUE(vmas.insert_sorted(*busy));
+  RELOCO_UNSAFE(
+      "each node is allocated with new and disposed once, by merge_adjacent's disposer or at the end of the test") {
+    auto *f1 = new vma(0x1000, 0x2000, /*free=*/true);
+    auto *f2 = new vma(0x2000, 0x3000, /*free=*/true);
+    auto *f3 = new vma(0x3000, 0x4000, /*free=*/true);
+    auto *busy = new vma(0x4000, 0x5000, /*free=*/false);
+    ASSERT_TRUE(vmas.insert_sorted(*f1));
+    ASSERT_TRUE(vmas.insert_sorted(*f2));
+    ASSERT_TRUE(vmas.insert_sorted(*f3));
+    ASSERT_TRUE(vmas.insert_sorted(*busy));
 
-  int disposed = 0;
-  vmas.merge_adjacent([](const vma &x, const vma &y) { return x.is_free && y.is_free && x.end == y.start; },
-                      [](vma &x, const vma &y) { x.end = y.end; },
-                      [&](vma *y) {
-                        ++disposed;
-                        delete y;
-                      });
+    int disposed = 0;
+    vmas.merge_adjacent([](const vma &x, const vma &y) { return x.is_free && y.is_free && x.end == y.start; },
+                        [](vma &x, const vma &y) { x.end = y.end; },
+                        [&](vma *y) {
+                          ++disposed;
+                          delete y;
+                        });
 
-  EXPECT_EQ(disposed, 2);
-  ASSERT_EQ(vmas.size(), 2u);
-  auto it = vmas.begin();
-  EXPECT_EQ(it->start, 0x1000u);
-  EXPECT_EQ(it->end, 0x4000u);
-  EXPECT_TRUE(it->is_free);
-  ++it;
-  EXPECT_EQ(it->start, 0x4000u);
-  EXPECT_EQ(it->end, 0x5000u);
-  EXPECT_FALSE(it->is_free);
+    EXPECT_EQ(disposed, 2);
+    ASSERT_EQ(vmas.size(), 2u);
+    auto it = vmas.begin();
+    EXPECT_EQ(it->start, 0x1000u);
+    EXPECT_EQ(it->end, 0x4000u);
+    EXPECT_TRUE(it->is_free);
+    ++it;
+    EXPECT_EQ(it->start, 0x4000u);
+    EXPECT_EQ(it->end, 0x5000u);
+    EXPECT_FALSE(it->is_free);
 
-  vmas.erase(vmas.iterator_to(*f1));
-  vmas.erase(vmas.iterator_to(*busy));
-  delete f1;
-  delete busy;
+    vmas.erase(vmas.iterator_to(*f1));
+    vmas.erase(vmas.iterator_to(*busy));
+    delete f1;
+    delete busy;
+  }
 }
 
 TEST(BoostIntrusiveSafeIntervalBsSetTest, MergeAdjacentLeavesNonMergeableNeighborsIntact) {

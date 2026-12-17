@@ -28,16 +28,18 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<allocate_only_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-    if (p == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("@@REASON@@") {
+      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+      if (p == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      ++outstanding;
+      return reloco::mem_block{p, bytes};
     }
-    ++outstanding;
-    return reloco::mem_block{p, bytes};
   }
   static void deallocate(void *p, std::size_t) noexcept {
     --outstanding;
-    std::free(p);
+    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
   }
 };
 

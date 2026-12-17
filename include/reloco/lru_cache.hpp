@@ -244,7 +244,9 @@ public:
     auto cloned = try_create(capacity_, alloc);
     if (!cloned)
       return reloco::unexpected(cloned.error());
+
     for (size_type idx = tail_; idx != npos; idx = nodes_[idx].value().prev) {
+
       const node &n = nodes_[idx].value();
       auto key_copy = construction_helpers::try_clone(alloc, n.key);
       if (!key_copy)
@@ -256,6 +258,7 @@ public:
       if (!put_res)
         return reloco::unexpected(put_res.error());
     }
+
     return std::move(*cloned);
   }
 
@@ -375,6 +378,7 @@ public:
       return reloco::unexpected(found.error());
     size_type idx = found->second;
     list_unlink(idx);
+
     Mapped value(std::move(nodes_[idx].value().value));
     nodes_[idx].reset();
     std::ignore = free_.try_push_back(idx);
@@ -384,6 +388,7 @@ public:
   /** @brief Drops every entry. `capacity()` is unchanged. */
   void clear() noexcept {
     for (size_type idx = head_; idx != npos;) {
+
       size_type next = nodes_[idx].value().next;
       nodes_[idx].reset();
       idx = next;
@@ -402,6 +407,7 @@ public:
 
 private:
   void list_unlink(size_type idx) noexcept {
+
     const size_type prev = nodes_[idx].value().prev;
     const size_type next = nodes_[idx].value().next;
     if (prev != npos)
@@ -418,6 +424,7 @@ private:
   }
 
   void list_push_front(size_type idx) noexcept {
+
     node &n = nodes_[idx].value();
     n.prev = npos;
     n.next = head_;

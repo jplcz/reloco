@@ -35,8 +35,6 @@
 #include <cstdint>
 #include <type_traits>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 namespace detail {
@@ -142,7 +140,8 @@ public:
    * @brief Reads without a bounds check beyond a debug assertion. The caller
    * must have verified `remaining() >= sizeof(T)`.
    */
-  template <typename T, byte_order Order> [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T unsafe_read() noexcept {
+  template <typename T, byte_order Order>
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure enough bytes remain") T unsafe_read() noexcept {
     RELOCO_DEBUG_ASSERT(remaining() >= sizeof(T), "byte_reader::unsafe_read: not enough bytes");
     const T value = unsafe_load<T, Order>(tail(0, sizeof(T)));
     pos_ += sizeof(T);
@@ -166,12 +165,14 @@ public:
 
   /** @brief Copies the next `out.size()` bytes into `out` and consumes them. */
   [[nodiscard]] result<void> try_read_into(span<std::byte> out) noexcept {
-    if (out.size() > remaining())
-      return reloco::unexpected(error::out_of_bounds);
-    for (std::size_t i = 0; i < out.size(); ++i)
-      out.unsafe_at(i) = data_.unsafe_at(pos_ + i);
-    pos_ += out.size();
-    return {};
+    RELOCO_UNSAFE("Every index is below pos_ + count <= data_.size(), checked above.") {
+      if (out.size() > remaining())
+        return reloco::unexpected(error::out_of_bounds);
+      for (std::size_t i = 0; i < out.size(); ++i)
+        out.unsafe_at(i) = data_.unsafe_at(pos_ + i);
+      pos_ += out.size();
+      return {};
+    }
   }
 
   /**
@@ -192,65 +193,73 @@ public:
    * if it does not occur. With `std::byte{0}` this reads C strings.
    */
   [[nodiscard]] result<span<const std::byte>> try_read_until(std::byte delimiter) noexcept {
-    for (std::size_t i = pos_; i < data_.size(); ++i) {
-      if (data_.unsafe_at(i) == delimiter) {
-        const span<const std::byte> found(data_.data() + pos_, i - pos_);
-        pos_ = i + 1;
-        return found;
+    RELOCO_UNSAFE("Every index is below data_.size(): the loop condition checks it.") {
+      for (std::size_t i = pos_; i < data_.size(); ++i) {
+        if (data_.unsafe_at(i) == delimiter) {
+          const span<const std::byte> found(data_.data() + pos_, i - pos_);
+          pos_ = i + 1;
+          return found;
+        }
       }
+      return reloco::unexpected(error::not_found);
     }
-    return reloco::unexpected(error::not_found);
   }
 
   /** @brief Reads an unsigned LEB128 (varint) value of at most 64 bits. */
   [[nodiscard]] result<std::uint64_t> try_read_uleb128() noexcept {
-    std::size_t cursor = pos_;
-    std::uint64_t value = 0;
-    for (unsigned shift = 0;; shift += 7) {
-      if (cursor >= data_.size())
-        return reloco::unexpected(error::out_of_bounds);
-      const auto byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
-      const std::uint64_t payload = byte & 0x7FU;
-      // The 10th byte may only carry the single remaining bit.
-      if (shift >= 64 || (shift == 63 && payload > 1))
-        return reloco::unexpected(error::integer_overflow);
-      value |= payload << shift;
-      if ((byte & 0x80U) == 0)
-        break;
+    RELOCO_UNSAFE("Every index is below data_.size(): the loop condition checks it.") {
+      std::size_t cursor = pos_;
+      std::uint64_t value = 0;
+      for (unsigned shift = 0;; shift += 7) {
+        if (cursor >= data_.size())
+          return reloco::unexpected(error::out_of_bounds);
+        const auto byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
+        const std::uint64_t payload = byte & 0x7FU;
+        // The 10th byte may only carry the single remaining bit.
+        if (shift >= 64 || (shift == 63 && payload > 1))
+          return reloco::unexpected(error::integer_overflow);
+        value |= payload << shift;
+        if ((byte & 0x80U) == 0)
+          break;
+      }
+      pos_ = cursor;
+      return value;
     }
-    pos_ = cursor;
-    return value;
   }
 
   /** @brief Reads a signed LEB128 value of at most 64 bits. */
   [[nodiscard]] result<std::int64_t> try_read_sleb128() noexcept {
-    std::size_t cursor = pos_;
-    std::uint64_t value = 0;
-    unsigned shift = 0;
-    std::uint64_t byte = 0;
-    do {
-      if (cursor >= data_.size())
-        return reloco::unexpected(error::out_of_bounds);
-      if (shift >= 64)
-        return reloco::unexpected(error::integer_overflow);
-      byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
-      const std::uint64_t payload = byte & 0x7FU;
-      // The 10th byte holds the sign bit and must be a plain sign extension (0x00 or 0x7F).
-      if (shift == 63 && payload != 0 && payload != 0x7FU)
-        return reloco::unexpected(error::integer_overflow);
-      value |= payload << shift;
-      shift += 7;
-    } while ((byte & 0x80U) != 0);
-    if (shift < 64 && (byte & 0x40U) != 0)
-      value |= ~std::uint64_t{0} << shift;
-    pos_ = cursor;
-    // NOLINTNEXTLINE(reloco-narrowing-flow): two's-complement reinterpretation of the decoded bits.
-    return static_cast<std::int64_t>(value);
+    RELOCO_UNSAFE("Every index is below data_.size(): the loop condition checks it.") {
+      std::size_t cursor = pos_;
+      std::uint64_t value = 0;
+      unsigned shift = 0;
+      std::uint64_t byte = 0;
+      do {
+        if (cursor >= data_.size())
+          return reloco::unexpected(error::out_of_bounds);
+        if (shift >= 64)
+          return reloco::unexpected(error::integer_overflow);
+        byte = static_cast<std::uint64_t>(std::to_integer<unsigned>(data_.unsafe_at(cursor++)));
+        const std::uint64_t payload = byte & 0x7FU;
+        // The 10th byte holds the sign bit and must be a plain sign extension (0x00 or 0x7F).
+        if (shift == 63 && payload != 0 && payload != 0x7FU)
+          return reloco::unexpected(error::integer_overflow);
+        value |= payload << shift;
+        shift += 7;
+      } while ((byte & 0x80U) != 0);
+      if (shift < 64 && (byte & 0x40U) != 0)
+        value |= ~std::uint64_t{0} << shift;
+      pos_ = cursor;
+      // NOLINTNEXTLINE(reloco-narrowing-flow): two's-complement reinterpretation of the decoded bits.
+      return static_cast<std::int64_t>(value);
+    }
   }
 
 private:
   [[nodiscard]] span<const std::byte> tail(std::size_t skip, std::size_t count) const noexcept {
-    return span<const std::byte>(data_.data() + pos_ + skip, count);
+    RELOCO_UNSAFE("callers checked that skip + count bytes remain after pos_") {
+      return span<const std::byte>(data_.data() + pos_ + skip, count);
+    }
   }
 
   span<const std::byte> data_;
@@ -291,7 +300,9 @@ public:
     static_assert(is_wire_integer_v<T>, "byte_writer writes integers and enums only");
     if (remaining() < sizeof(T))
       return reloco::unexpected(error::out_of_bounds);
-    unsafe_store<Order>(span<std::byte>(data_.data() + pos_, sizeof(T)), value);
+    RELOCO_UNSAFE("sizeof(T) bytes were checked to remain after pos_") {
+      unsafe_store<Order>(span<std::byte>(data_.data() + pos_, sizeof(T)), value);
+    }
     pos_ += sizeof(T);
     return {};
   }
@@ -316,22 +327,26 @@ public:
 
   /** @brief Appends a copy of `bytes`. */
   [[nodiscard]] result<void> try_write_bytes(span<const std::byte> bytes) noexcept {
-    if (bytes.size() > remaining())
-      return reloco::unexpected(error::out_of_bounds);
-    for (std::size_t i = 0; i < bytes.size(); ++i)
-      data_.unsafe_at(pos_ + i) = bytes.unsafe_at(i);
-    pos_ += bytes.size();
-    return {};
+    RELOCO_UNSAFE("Every index is below pos_ + count <= data_.size(), checked above.") {
+      if (bytes.size() > remaining())
+        return reloco::unexpected(error::out_of_bounds);
+      for (std::size_t i = 0; i < bytes.size(); ++i)
+        data_.unsafe_at(pos_ + i) = bytes.unsafe_at(i);
+      pos_ += bytes.size();
+      return {};
+    }
   }
 
   /** @brief Appends `count` copies of `value`. */
   [[nodiscard]] result<void> try_fill(std::byte value, std::size_t count) noexcept {
-    if (count > remaining())
-      return reloco::unexpected(error::out_of_bounds);
-    for (std::size_t i = 0; i < count; ++i)
-      data_.unsafe_at(pos_ + i) = value;
-    pos_ += count;
-    return {};
+    RELOCO_UNSAFE("Every index is below pos_ + count <= data_.size(), checked above.") {
+      if (count > remaining())
+        return reloco::unexpected(error::out_of_bounds);
+      for (std::size_t i = 0; i < count; ++i)
+        data_.unsafe_at(pos_ + i) = value;
+      pos_ += count;
+      return {};
+    }
   }
 
   /** @brief Appends `count` zero bytes. */
@@ -362,7 +377,9 @@ public:
     static_assert(is_wire_integer_v<T>, "byte_writer writes integers and enums only");
     if (offset > pos_ || pos_ - offset < sizeof(T))
       return reloco::unexpected(error::out_of_bounds);
-    unsafe_store<Order>(span<std::byte>(data_.data() + offset, sizeof(T)), value);
+    RELOCO_UNSAFE("offset + sizeof(T) was checked to lie within the written bytes") {
+      unsafe_store<Order>(span<std::byte>(data_.data() + offset, sizeof(T)), value);
+    }
     return {};
   }
 
@@ -404,5 +421,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

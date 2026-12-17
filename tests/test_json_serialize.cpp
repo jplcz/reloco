@@ -201,16 +201,18 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
       --budget;
     }
     // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-    if (p == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("@@REASON@@") {
+      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+      if (p == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      ++outstanding;
+      return reloco::mem_block{p, bytes};
     }
-    ++outstanding;
-    return reloco::mem_block{p, bytes};
   }
   static void deallocate(void *p, std::size_t) noexcept {
     --outstanding;
-    std::free(p);
+    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
   }
   static reloco::result<reloco::mem_block> reallocate(void *p, std::size_t, std::size_t bytes, std::size_t) noexcept {
     if (budget == 0) {
@@ -219,11 +221,13 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
     if (budget > 0) {
       --budget;
     }
-    void *q = std::realloc(p, bytes); // only small alignments are used here
-    if (q == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("@@REASON@@") {
+      void *q = std::realloc(p, bytes); // only small alignments are used here
+      if (q == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      return reloco::mem_block{q, bytes};
     }
-    return reloco::mem_block{q, bytes};
   }
 };
 
@@ -234,23 +238,27 @@ template <int N> struct reloco::allocator_traits<counted_tag<N>> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
     // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-    if (p == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("@@REASON@@") {
+      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+      if (p == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      ++counted_live<N>;
+      return reloco::mem_block{p, bytes};
     }
-    ++counted_live<N>;
-    return reloco::mem_block{p, bytes};
   }
   static void deallocate(void *p, std::size_t) noexcept {
     --counted_live<N>;
-    std::free(p);
+    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
   }
   static reloco::result<reloco::mem_block> reallocate(void *p, std::size_t, std::size_t bytes, std::size_t) noexcept {
-    void *q = std::realloc(p, bytes);
-    if (q == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("@@REASON@@") {
+      void *q = std::realloc(p, bytes);
+      if (q == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      return reloco::mem_block{q, bytes};
     }
-    return reloco::mem_block{q, bytes};
   }
 };
 

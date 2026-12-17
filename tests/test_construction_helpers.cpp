@@ -73,7 +73,7 @@ struct clonable_at_widget {
   int value;
   static reloco::result<void> try_clone_at(reloco::allocator_ref, clonable_at_widget *storage,
                                            const clonable_at_widget &source) noexcept {
-    new (storage) clonable_at_widget{source.value};
+    RELOCO_UNSAFE("@@REASON@@") { new (storage) clonable_at_widget{source.value}; }
     return {};
   }
 };
@@ -89,53 +89,61 @@ struct plain_clonable_widget {
 TEST(ConstructionHelpersTest, TryConstructUsesInPlaceFallibleTier) {
   alignas(constructible_widget) unsigned char storage[sizeof(constructible_widget)];
   auto *ptr = reinterpret_cast<constructible_widget *>(storage);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_construct(heap(), ptr, 5);
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 5);
 
-  auto failed = construction_helpers::try_construct(heap(), ptr, -1);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_FALSE(failed);
-  EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_construct(heap(), ptr, 5);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 5);
+
+    auto failed = construction_helpers::try_construct(heap(), ptr, -1);
+
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  }
 }
 
 TEST(ConstructionHelpersTest, TryConstructUsesAllocateTier) {
   alignas(allocating_widget) unsigned char storage[sizeof(allocating_widget)];
   auto *ptr = reinterpret_cast<allocating_widget *>(storage);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_construct(heap(), ptr, 6);
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 6);
 
-  auto failed = construction_helpers::try_construct(heap(), ptr, -1);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_FALSE(failed);
-  EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_construct(heap(), ptr, 6);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 6);
+
+    auto failed = construction_helpers::try_construct(heap(), ptr, -1);
+
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  }
 }
 
 TEST(ConstructionHelpersTest, TryConstructUsesCreateTier) {
   alignas(creatable_widget) unsigned char storage[sizeof(creatable_widget)];
   auto *ptr = reinterpret_cast<creatable_widget *>(storage);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_construct(heap(), ptr, 7);
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 7);
 
-  auto failed = construction_helpers::try_construct(heap(), ptr, -1);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_FALSE(failed);
-  EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_construct(heap(), ptr, 7);
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 7);
+
+    auto failed = construction_helpers::try_construct(heap(), ptr, -1);
+
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), reloco::error::invalid_argument);
+  }
 }
 
 TEST(ConstructionHelpersTest, TryConstructUsesNothrowFallbackTier) {
   alignas(plain_widget) unsigned char storage[sizeof(plain_widget)];
   auto *ptr = reinterpret_cast<plain_widget *>(storage);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_construct(heap(), ptr, 8);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 8);
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_construct(heap(), ptr, 8);
+
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 8);
+  }
 }
 
 TEST(ConstructionHelpersTest, TryAllocateUsesAllocateTier) {
@@ -209,20 +217,24 @@ TEST(ConstructionHelpersTest, TryCloneAtUsesDirectTier) {
   alignas(clonable_at_widget) unsigned char storage[sizeof(clonable_at_widget)];
   auto *ptr = reinterpret_cast<clonable_at_widget *>(storage);
   clonable_at_widget source{18};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_clone_at(heap(), ptr, source);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 18);
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_clone_at(heap(), ptr, source);
+
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 18);
+  }
 }
 
 TEST(ConstructionHelpersTest, TryCloneAtUsesFallbackTier) {
   alignas(plain_clonable_widget) unsigned char storage[sizeof(plain_clonable_widget)];
   auto *ptr = reinterpret_cast<plain_clonable_widget *>(storage);
   plain_clonable_widget source{19};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto ok = construction_helpers::try_clone_at(heap(), ptr, source);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ptr->value, 19);
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto ok = construction_helpers::try_clone_at(heap(), ptr, source);
+
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ptr->value, 19);
+  }
 }

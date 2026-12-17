@@ -19,26 +19,32 @@
 namespace detail {
 
 struct json_impl {
+
   [[nodiscard]] static result<json_node *> new_node(allocator_ref a, json_block *parent, string_view key,
                                                     json &&v) noexcept {
-    auto mem = a.allocate(sizeof(json_node) + key.size(), alignof(json_node));
-    if (!mem) {
-      return reloco::unexpected(mem.error());
+    RELOCO_UNSAFE(
+        "Allocates a node and constructs it, with its key right after it, inside the block it was sized for.") {
+      auto mem = a.allocate(sizeof(json_node) + key.size(), alignof(json_node));
+      if (!mem) {
+        return reloco::unexpected(mem.error());
+      }
+      auto *n = ::new (mem->ptr) json_node(parent, key, std::move(v));
+      auto *k = reinterpret_cast<char *>(n + 1);
+      for (std::size_t i = 0; i < key.size(); ++i) {
+        k[i] = key[i];
+      }
+      return n;
     }
-    auto *n = ::new (mem->ptr) json_node(parent, key, std::move(v));
-    auto *k = reinterpret_cast<char *>(n + 1);
-    for (std::size_t i = 0; i < key.size(); ++i) {
-      k[i] = key[i];
-    }
-    return n;
   }
 
   /** @brief Frees @p n, whose value must have no entries (so this does not recurse). */
   static void free_node(json_node *n) noexcept {
-    const allocator_ref a = n->parent->owner->alloc_;
-    const std::size_t bytes = sizeof(json_node) + n->key_size;
-    n->~json_node();
-    a.deallocate(n, bytes);
+    RELOCO_UNSAFE("Ends and frees a node with no entries, once, after it is unlinked.") {
+      const allocator_ref a = n->parent->owner->alloc_;
+      const std::size_t bytes = sizeof(json_node) + n->key_size;
+      n->~json_node();
+      a.deallocate(n, bytes);
+    }
   }
 
   [[nodiscard]] static bool has_entries(const json &j) noexcept {
@@ -47,32 +53,35 @@ struct json_impl {
 
   /** @brief Frees the block @p root and everything under it, deepest first. */
   static void destroy_block(json_block *root) noexcept {
-    json_block *b = root;
-    json_node *n = root->first;
-    for (;;) {
-      if (n == nullptr) {
-        if (b == root) {
-          break;
+    RELOCO_UNSAFE(
+        "Frees a block and everything under it, deepest first; each node is freed once, after it is unlinked.") {
+      json_block *b = root;
+      json_node *n = root->first;
+      for (;;) {
+        if (n == nullptr) {
+          if (b == root) {
+            break;
+          }
+          json *owner = b->owner;
+          json_node *up = owner->home_;
+          owner->alloc_.deallocate(b, sizeof(json_block));
+          owner->block_ = nullptr;
+          b = up->parent;
+          n = up->next;
+          free_node(up);
+          continue;
         }
-        json *owner = b->owner;
-        json_node *up = owner->home_;
-        owner->alloc_.deallocate(b, sizeof(json_block));
-        owner->block_ = nullptr;
-        b = up->parent;
-        n = up->next;
-        free_node(up);
-        continue;
+        if (has_entries(n->value)) {
+          b = n->value.block_;
+          n = b->first;
+          continue;
+        }
+        json_node *next = n->next;
+        free_node(n);
+        n = next;
       }
-      if (has_entries(n->value)) {
-        b = n->value.block_;
-        n = b->first;
-        continue;
-      }
-      json_node *next = n->next;
-      free_node(n);
-      n = next;
+      root->owner->alloc_.deallocate(root, sizeof(json_block));
     }
-    root->owner->alloc_.deallocate(root, sizeof(json_block));
   }
 
   /** @brief The array or object value that holds the entry @p j. */
@@ -163,8 +172,10 @@ struct json_impl {
         return false;
       }
       for (std::size_t i = 0; i < a.size_; ++i) {
-        if (a.data_[i] != b.data_[i]) {
-          return false;
+        RELOCO_UNSAFE("i stays below the size both values were checked to share") {
+          if (a.data_[i] != b.data_[i]) {
+            return false;
+          }
         }
       }
       return true;
@@ -256,21 +267,27 @@ struct json_impl {
     scratch_buffer(const scratch_buffer &) = delete;
     scratch_buffer &operator=(const scratch_buffer &) = delete;
     ~scratch_buffer() { reset(); }
+
     void reset() noexcept {
-      if (data != nullptr) {
-        alloc.deallocate(data, size);
-        data = nullptr;
+      RELOCO_UNSAFE("Frees the scratch buffer this guard owns, once.") {
+        if (data != nullptr) {
+          alloc.deallocate(data, size);
+          data = nullptr;
+        }
       }
     }
+
     [[nodiscard]] result<span<char>> try_allocate(std::size_t n) noexcept {
-      reset();
-      auto mem = alloc.allocate(n, 1);
-      if (!mem) {
-        return reloco::unexpected(mem.error());
+      RELOCO_UNSAFE("Allocates the scratch buffer this guard will own and free.") {
+        reset();
+        auto mem = alloc.allocate(n, 1);
+        if (!mem) {
+          return reloco::unexpected(mem.error());
+        }
+        data = static_cast<char *>(mem->ptr);
+        size = n;
+        return span<char>(data, n);
       }
-      data = static_cast<char *>(mem->ptr);
-      size = n;
-      return span<char>(data, n);
     }
   };
 
@@ -304,135 +321,138 @@ struct json_impl {
   template <typename Reader, typename Decode>
   static result<json> build(Reader &r, allocator_ref a, json_float_parser parse_float, json_cbor_tags tags,
                             Decode &decode, const data_event *first) noexcept {
-    json root(a);
-    bool have_root = false;
-    json *cur = nullptr;
-    bool expect_key = false;
-    string_view key;
-    scratch_buffer key_storage(a);
-    for (;;) {
-      result<data_event> e = first != nullptr ? result<data_event>(*first) : r.next();
-      first = nullptr;
-      if (!e) {
-        return reloco::unexpected(e.error());
-      }
-      switch (e->kind) {
-      case data_kind::end:
-        return reloco::unexpected(error::bad_message); // no value
-      case data_kind::tag:
-        if (tags == json_cbor_tags::error) {
+    RELOCO_UNSAFE(
+        "Allocates the text and byte buffers of the values it builds, each owned by its value from then on.") {
+      json root(a);
+      bool have_root = false;
+      json *cur = nullptr;
+      bool expect_key = false;
+      string_view key;
+      scratch_buffer key_storage(a);
+      for (;;) {
+        result<data_event> e = first != nullptr ? result<data_event>(*first) : r.next();
+        first = nullptr;
+        if (!e) {
+          return reloco::unexpected(e.error());
+        }
+        switch (e->kind) {
+        case data_kind::end:
+          return reloco::unexpected(error::bad_message); // no value
+        case data_kind::tag:
+          if (tags == json_cbor_tags::error) {
+            return reloco::unexpected(error::unsupported_operation);
+          }
+          continue;
+        case data_kind::simple:
           return reloco::unexpected(error::unsupported_operation);
+        case data_kind::end_array:
+        case data_kind::end_object:
+          if (cur == nullptr) {
+            return reloco::unexpected(error::bad_message); // an end with nothing open
+          }
+          if (cur == &root) {
+            return root;
+          }
+          cur = container_of(*cur);
+          expect_key = cur != nullptr && cur->is_object();
+          continue;
+        default:
+          break;
         }
-        continue;
-      case data_kind::simple:
-        return reloco::unexpected(error::unsupported_operation);
-      case data_kind::end_array:
-      case data_kind::end_object:
-        if (cur == nullptr) {
-          return reloco::unexpected(error::bad_message); // an end with nothing open
+        if (expect_key) {
+          if (e->kind != data_kind::text) {
+            return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
+          }
+          if (e->encoded && e->value != 0) {
+            auto buf = key_storage.try_allocate(static_cast<std::size_t>(e->value));
+            if (!buf) {
+              return reloco::unexpected(buf.error());
+            }
+            if (auto d = decode(*e, buf->as_writable_bytes()); !d) {
+              return reloco::unexpected(d.error());
+            }
+            key = string_view(buf->data(), buf->size());
+          } else {
+            key = e->encoded ? string_view() : e->text();
+          }
+          expect_key = false;
+          continue;
         }
-        if (cur == &root) {
+        json v(a);
+        switch (e->kind) {
+        case data_kind::null:
+        case data_kind::undefined:
+          break;
+        case data_kind::boolean:
+          v.type_ = json_type::boolean;
+          v.word_ = e->boolean ? 1 : 0;
+          break;
+        case data_kind::integer:
+          v.type_ = json_type::number_integer;
+          v.word_ = e->value;
+          break;
+        case data_kind::unsigned_integer:
+          v.type_ = json_type::number_unsigned;
+          v.word_ = e->value;
+          break;
+        case data_kind::float_bits:
+          v.type_ = json_type::number_float;
+          v.word_ = e->value;
+          break;
+        case data_kind::number_text: {
+          auto bits = parse_number(e->text(), a, parse_float);
+          if (!bits) {
+            return reloco::unexpected(bits.error());
+          }
+          v.type_ = json_type::number_float;
+          v.word_ = *bits;
+          break;
+        }
+        case data_kind::text:
+        case data_kind::bytes: {
+          v.type_ = e->kind == data_kind::text ? json_type::text : json_type::binary;
+          const auto len = static_cast<std::size_t>(e->value);
+          if (len != 0) {
+            auto mem = a.allocate(len, 1);
+            if (!mem) {
+              return reloco::unexpected(mem.error());
+            }
+            v.data_ = static_cast<std::byte *>(mem->ptr);
+            v.size_ = len;
+            if (auto d = decode(*e, span<std::byte>(v.data_, len)); !d) {
+              return reloco::unexpected(d.error());
+            }
+          }
+          break;
+        }
+        case data_kind::begin_array:
+          v.type_ = json_type::array;
+          break;
+        case data_kind::begin_object:
+          v.type_ = json_type::object;
+          break;
+        default:
+          return reloco::unexpected(error::bad_message);
+        }
+        json *target = nullptr;
+        if (!have_root) {
+          root = std::move(v);
+          have_root = true;
+          target = &root;
+        } else {
+          auto n = cur->append(cur->is_object() ? key : string_view(), std::move(v)); // array entries have no key
+          if (!n) {
+            return reloco::unexpected(n.error());
+          }
+          target = &(*n)->value;
+          expect_key = cur->is_object();
+        }
+        if (target->is_structured()) {
+          cur = target;
+          expect_key = target->is_object();
+        } else if (target == &root) {
           return root;
         }
-        cur = container_of(*cur);
-        expect_key = cur != nullptr && cur->is_object();
-        continue;
-      default:
-        break;
-      }
-      if (expect_key) {
-        if (e->kind != data_kind::text) {
-          return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
-        }
-        if (e->encoded && e->value != 0) {
-          auto buf = key_storage.try_allocate(static_cast<std::size_t>(e->value));
-          if (!buf) {
-            return reloco::unexpected(buf.error());
-          }
-          if (auto d = decode(*e, buf->as_writable_bytes()); !d) {
-            return reloco::unexpected(d.error());
-          }
-          key = string_view(buf->data(), buf->size());
-        } else {
-          key = e->encoded ? string_view() : e->text();
-        }
-        expect_key = false;
-        continue;
-      }
-      json v(a);
-      switch (e->kind) {
-      case data_kind::null:
-      case data_kind::undefined:
-        break;
-      case data_kind::boolean:
-        v.type_ = json_type::boolean;
-        v.word_ = e->boolean ? 1 : 0;
-        break;
-      case data_kind::integer:
-        v.type_ = json_type::number_integer;
-        v.word_ = e->value;
-        break;
-      case data_kind::unsigned_integer:
-        v.type_ = json_type::number_unsigned;
-        v.word_ = e->value;
-        break;
-      case data_kind::float_bits:
-        v.type_ = json_type::number_float;
-        v.word_ = e->value;
-        break;
-      case data_kind::number_text: {
-        auto bits = parse_number(e->text(), a, parse_float);
-        if (!bits) {
-          return reloco::unexpected(bits.error());
-        }
-        v.type_ = json_type::number_float;
-        v.word_ = *bits;
-        break;
-      }
-      case data_kind::text:
-      case data_kind::bytes: {
-        v.type_ = e->kind == data_kind::text ? json_type::text : json_type::binary;
-        const auto len = static_cast<std::size_t>(e->value);
-        if (len != 0) {
-          auto mem = a.allocate(len, 1);
-          if (!mem) {
-            return reloco::unexpected(mem.error());
-          }
-          v.data_ = static_cast<std::byte *>(mem->ptr);
-          v.size_ = len;
-          if (auto d = decode(*e, span<std::byte>(v.data_, len)); !d) {
-            return reloco::unexpected(d.error());
-          }
-        }
-        break;
-      }
-      case data_kind::begin_array:
-        v.type_ = json_type::array;
-        break;
-      case data_kind::begin_object:
-        v.type_ = json_type::object;
-        break;
-      default:
-        return reloco::unexpected(error::bad_message);
-      }
-      json *target = nullptr;
-      if (!have_root) {
-        root = std::move(v);
-        have_root = true;
-        target = &root;
-      } else {
-        auto n = cur->append(cur->is_object() ? key : string_view(), std::move(v)); // array entries have no key
-        if (!n) {
-          return reloco::unexpected(n.error());
-        }
-        target = &(*n)->value;
-        expect_key = cur->is_object();
-      }
-      if (target->is_structured()) {
-        cur = target;
-        expect_key = target->is_object();
-      } else if (target == &root) {
-        return root;
       }
     }
   }
@@ -452,44 +472,48 @@ RELOCO_API result<json> json::try_string(string_view s, allocator_ref alloc) noe
 }
 
 RELOCO_API result<json> json::try_binary(span<const std::byte> b, allocator_ref alloc) noexcept {
-  json j(alloc);
-  j.type_ = json_type::binary;
-  if (!b.empty()) {
-    auto mem = alloc.allocate(b.size(), 1);
-    if (!mem) {
-      return reloco::unexpected(mem.error());
+  RELOCO_UNSAFE("Allocates the byte buffer the new value owns and fills it before returning the value.") {
+    json j(alloc);
+    j.type_ = json_type::binary;
+    if (!b.empty()) {
+      auto mem = alloc.allocate(b.size(), 1);
+      if (!mem) {
+        return reloco::unexpected(mem.error());
+      }
+      j.data_ = static_cast<std::byte *>(mem->ptr);
+      j.size_ = b.size();
+      for (std::size_t i = 0; i < b.size(); ++i) {
+        j.data_[i] = b[i];
+      }
     }
-    j.data_ = static_cast<std::byte *>(mem->ptr);
-    j.size_ = b.size();
-    for (std::size_t i = 0; i < b.size(); ++i) {
-      j.data_[i] = b[i];
-    }
+    return j;
   }
-  return j;
 }
 
 RELOCO_API void json::release() noexcept {
-  switch (type_) {
-  case json_type::text:
-  case json_type::binary:
-    if (data_ != nullptr) {
-      alloc_.deallocate(data_, size_);
+  RELOCO_UNSAFE("Frees what this value owns, once; the value is left empty.") {
+    switch (type_) {
+    case json_type::text:
+    case json_type::binary:
+      if (data_ != nullptr) {
+        alloc_.deallocate(data_, size_);
+      }
+      break;
+    case json_type::array:
+    case json_type::object:
+      if (block_ != nullptr) {
+        detail::json_impl::destroy_block(block_);
+      }
+      break;
+    default:
+      break;
     }
-    break;
-  case json_type::array:
-  case json_type::object:
-    if (block_ != nullptr) {
-      detail::json_impl::destroy_block(block_);
-    }
-    break;
-  default:
-    break;
+    type_ = json_type::null;
+    word_ = 0;
+    data_ = nullptr;
+    size_ = 0;
+    block_ = nullptr;
   }
-  type_ = json_type::null;
-  word_ = 0;
-  data_ = nullptr;
-  size_ = 0;
-  block_ = nullptr;
 }
 
 RELOCO_API result<json> json::try_clone(allocator_ref alloc) const noexcept {
@@ -597,26 +621,28 @@ RELOCO_API detail::json_node *json::node_at(std::size_t index) const noexcept {
 }
 
 RELOCO_API result<detail::json_node *> json::append(string_view key, json &&v) noexcept {
-  if (auto r = detail::json_impl::adopt(*this, v); !r) {
-    return reloco::unexpected(r.error());
-  }
-  if (block_ == nullptr) {
-    auto mem = alloc_.allocate(sizeof(detail::json_block), alignof(detail::json_block));
-    if (!mem) {
-      return reloco::unexpected(mem.error());
+  RELOCO_UNSAFE("Allocates this value's entry block on first use; the block is owned by the value from then on.") {
+    if (auto r = detail::json_impl::adopt(*this, v); !r) {
+      return reloco::unexpected(r.error());
     }
-    block_ = ::new (mem->ptr) detail::json_block{};
-    block_->owner = this;
-  }
-  auto n = detail::json_impl::new_node(alloc_, block_, key, std::move(v));
-  if (!n) {
+    if (block_ == nullptr) {
+      auto mem = alloc_.allocate(sizeof(detail::json_block), alignof(detail::json_block));
+      if (!mem) {
+        return reloco::unexpected(mem.error());
+      }
+      block_ = ::new (mem->ptr) detail::json_block{};
+      block_->owner = this;
+    }
+    auto n = detail::json_impl::new_node(alloc_, block_, key, std::move(v));
+    if (!n) {
+      return n;
+    }
+    (*n)->prev = block_->last;
+    (block_->last != nullptr ? block_->last->next : block_->first) = *n;
+    block_->last = *n;
+    ++block_->size;
     return n;
   }
-  (*n)->prev = block_->last;
-  (block_->last != nullptr ? block_->last->next : block_->first) = *n;
-  block_->last = *n;
-  ++block_->size;
-  return n;
 }
 
 RELOCO_API bool json::contains(string_view key) const noexcept { return find(key) != nullptr; }

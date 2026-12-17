@@ -174,7 +174,7 @@ namespace detail {
     RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
     // The window is non-empty (w >= 1) and its start is below in.size(), the bound extent of `dst`.
     auto slot = dst.subspan(win);
-    slot.unchecked_at(0) = sum;
+    RELOCO_UNSAFE("slot is a one-element window of out, so index 0 is in range") { slot.unchecked_at(0) = sum; }
     RELOCO_END_UNSAFE_BUFFER_USAGE
   }
   return {};

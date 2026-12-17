@@ -83,11 +83,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: type-erased storage holds untyped pointers by construction.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 /**
@@ -316,19 +311,23 @@ public:
    * out under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only
    * once `is<T>()` has already been established.
    */
-  template <typename T> [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T>
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it holds a T") T &unsafe_get() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
     return *static_cast<T *>(vtable_->data(&storage_));
   }
 
   /** @brief `const`-qualified overload of @ref unsafe_get. */
   template <typename T>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it holds a T") const T &unsafe_get() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
     return *static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)));
   }
 
-  template <typename T> RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] const T &unsafe_get() const && = delete;
+  template <typename T>
+  RELOCO_UNSAFE("callers ensure it holds a T")
+  [[nodiscard]] const T &unsafe_get() const && = delete;
 
 private:
   union storage {
@@ -357,15 +356,19 @@ private:
     a.alloc_ = alloc;
 
     if constexpr (sizeof(T) <= soo_capacity && alignof(T) <= alignof(std::max_align_t)) {
-      new (&a.storage_.buffer) T(std::forward<Args>(args)...);
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+        new (&a.storage_.buffer) T(std::forward<Args>(args)...);
+      }
       a.vtable_ = &object_vtable_factory<T>::soo_instance;
     } else {
-      auto block = alloc.allocate(sizeof(T), alignof(T));
-      if (!block)
-        return reloco::unexpected(block.error());
-      new (block->ptr) T(std::forward<Args>(args)...);
-      a.storage_.heap_ptr = block->ptr;
-      a.vtable_ = &object_vtable_factory<T>::heap_instance;
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+        auto block = alloc.allocate(sizeof(T), alignof(T));
+        if (!block)
+          return reloco::unexpected(block.error());
+        new (block->ptr) T(std::forward<Args>(args)...);
+        a.storage_.heap_ptr = block->ptr;
+        a.vtable_ = &object_vtable_factory<T>::heap_instance;
+      }
     }
     return a;
   }
@@ -386,7 +389,9 @@ private:
         reloco::type_id::of<T>(),
         [](storage *s, allocator_ref) noexcept { reinterpret_cast<T *>(s->buffer)->~T(); },
         [](storage *src, storage *dest) noexcept {
-          new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer)));
+          RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+            new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer)));
+          }
           reinterpret_cast<T *>(src->buffer)->~T();
         },
         [](const storage *src, storage *dest, allocator_ref alloc) noexcept -> result<void> {
@@ -404,7 +409,9 @@ private:
         reloco::type_id::of<T>(),
         [](storage *s, allocator_ref alloc) noexcept {
           static_cast<T *>(s->heap_ptr)->~T();
-          alloc.deallocate(s->heap_ptr, sizeof(T));
+          RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+            alloc.deallocate(s->heap_ptr, sizeof(T));
+          }
         },
         [](storage *src, storage *dest) noexcept {
           dest->heap_ptr = src->heap_ptr;
@@ -412,17 +419,21 @@ private:
         },
         [](const storage *src, storage *dest, allocator_ref alloc) noexcept -> result<void> {
           if constexpr (cloneable) {
-            auto block = alloc.allocate(sizeof(T), alignof(T));
-            if (!block)
-              return reloco::unexpected(block.error());
-            auto res = construction_helpers::try_clone_at<T>(alloc, static_cast<T *>(block->ptr),
-                                                             *static_cast<const T *>(src->heap_ptr));
-            if (!res) {
-              alloc.deallocate(block->ptr, sizeof(T));
-              return reloco::unexpected(res.error());
+            RELOCO_UNSAFE("Unsafe by design: type-erased storage holds untyped pointers by construction.") {
+              auto block = alloc.allocate(sizeof(T), alignof(T));
+              if (!block)
+                return reloco::unexpected(block.error());
+              auto res = construction_helpers::try_clone_at<T>(alloc, static_cast<T *>(block->ptr),
+                                                               *static_cast<const T *>(src->heap_ptr));
+              if (!res) {
+
+                alloc.deallocate(block->ptr, sizeof(T));
+
+                return reloco::unexpected(res.error());
+              }
+              dest->heap_ptr = block->ptr;
+              return {};
             }
-            dest->heap_ptr = block->ptr;
-            return {};
           } else {
             return reloco::unexpected(error::unsupported_operation);
           }
@@ -448,7 +459,3 @@ private:
 template <> struct is_trivially_relocatable<any> : std::false_type {};
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -59,31 +59,35 @@ public:
   /** @brief Stores `value`; fails with `error::already_exists` if the cell is
    * already set. */
   [[nodiscard]] result<void> try_set(T value) noexcept {
-    if (state_ == ready)
-      return reloco::unexpected(error::already_exists);
-    RELOCO_ASSERT(state_ == empty, "once_cell::try_set: called while the cell is being initialized");
-    ::new (static_cast<void *>(ptr())) T(std::move(value));
-    state_ = ready;
-    return {};
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (state_ == ready)
+        return reloco::unexpected(error::already_exists);
+      RELOCO_ASSERT(state_ == empty, "once_cell::try_set: called while the cell is being initialized");
+      ::new (static_cast<void *>(ptr())) T(std::move(value));
+      state_ = ready;
+      return {};
+    }
   }
 
   /** @brief Returns the value, running the fallible initializer `f`
    * (returning `result<T>`) if the cell is empty. A failed initializer
    * leaves the cell empty so it can be retried. */
   template <typename F> [[nodiscard]] result<T *> get_or_try_init(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
-    if (state_ == ready)
-      return ptr();
-    RELOCO_ASSERT(state_ == empty, "once_cell::get_or_try_init: re-entrant initialization of the same cell");
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (state_ == ready)
+        return ptr();
+      RELOCO_ASSERT(state_ == empty, "once_cell::get_or_try_init: re-entrant initialization of the same cell");
 
-    state_ = initializing;
-    result<T> init_result = f();
-    if (!init_result) {
-      state_ = empty;
-      return reloco::unexpected(init_result.error());
+      state_ = initializing;
+      result<T> init_result = f();
+      if (!init_result) {
+        state_ = empty;
+        return reloco::unexpected(init_result.error());
+      }
+      ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
+      state_ = ready;
+      return ptr();
     }
-    ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
-    state_ = ready;
-    return ptr();
   }
 
   /** @brief Returns the value, running the infallible initializer `f`

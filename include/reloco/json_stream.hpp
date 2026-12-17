@@ -94,7 +94,7 @@ using json_float_formatter = std::size_t (*)(std::uint64_t bits, span<char> out)
 using json_float_parser = result<std::uint64_t> (*)(string_view text, span<char> scratch) noexcept;
 
 #ifdef RELOCO_ENABLE_FLOAT
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
 inline std::size_t json_format_double(std::uint64_t bits, span<char> out) noexcept {
   if ((bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) {
     return 0; // NaN or infinity
@@ -135,7 +135,6 @@ inline result<std::uint64_t> json_parse_double(string_view text, span<char> scra
   }
   return bits;
 }
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 inline constexpr json_float_formatter json_default_float_formatter = &json_format_double;
 inline constexpr json_float_parser json_default_float_parser = &json_parse_double;

@@ -7,8 +7,6 @@
 #include <new>
 #include <reloco/lifetime.hpp>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /*
@@ -48,8 +46,9 @@ public:
    * @post The memory is now initialized ('unconsumed').
    */
   template <typename... Args>
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] T &write(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN(consumed) RELOCO_SET_TYPESTATE(unconsumed) {
+  RELOCO_UNSAFE("callers ensure the slot is not initialized")
+  [[nodiscard]] T &write(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(consumed)
+      RELOCO_SET_TYPESTATE(unconsumed) {
     return *(new (&m_storage) T(std::forward<Args>(args)...));
   }
 
@@ -58,8 +57,9 @@ public:
    * @pre The memory must be uninitialized ('consumed').
    * @post The memory is now considered initialized ('unconsumed').
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] T *assume_init() & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN(consumed) RELOCO_SET_TYPESTATE(unconsumed) {
+  RELOCO_UNSAFE("callers ensure the memory holds an initialized T")
+  [[nodiscard]] T *assume_init() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(consumed)
+      RELOCO_SET_TYPESTATE(unconsumed) {
     return std::launder(reinterpret_cast<T *>(&m_storage));
   }
 
@@ -68,7 +68,8 @@ public:
    * @pre The memory must be initialized ('unconsumed').
    * @post The memory is uninitialized ('consumed').
    */
-  RELOCO_UNSAFE_BUFFER_USAGE void destroy() noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
+  RELOCO_UNSAFE("callers ensure the slot is initialized")
+  void destroy() noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
     std::launder(reinterpret_cast<T *>(&m_storage))->~T();
   }
 
@@ -76,19 +77,19 @@ public:
    * @brief Safe read-only access to the initialized memory.
    * @pre The memory MUST be initialized ('unconsumed').
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN(unconsumed) {
+  RELOCO_UNSAFE("callers ensure the slot is initialized")
+  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     return *std::launder(reinterpret_cast<const T *>(&m_storage));
   }
 
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] const T &get() const && = delete;
+  RELOCO_UNSAFE("callers ensure the slot is initialized") [[nodiscard]] const T &get() const && = delete;
 
   /**
    * @brief Safe mutable access to the initialized memory.
    * @pre The memory MUST be initialized ('unconsumed').
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND
-      RELOCO_CALLABLE_WHEN(unconsumed) {
+  RELOCO_UNSAFE("callers ensure the slot is initialized")
+  [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     return *std::launder(reinterpret_cast<T *>(&m_storage));
   }
 
@@ -97,8 +98,8 @@ public:
    * @pre The memory MUST be initialized ('unconsumed').
    * @post The memory is returned to the uninitialized ('consumed') state.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] T extract() noexcept RELOCO_CALLABLE_WHEN(unconsumed)
-      RELOCO_SET_TYPESTATE(consumed) {
+  RELOCO_UNSAFE("callers ensure the slot is initialized")
+  [[nodiscard]] T extract() noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
     T val = std::move(get_mut());
     destroy(); // Optional depending on if T is trivially destructible, but good practice.
     return val;
@@ -110,5 +111,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

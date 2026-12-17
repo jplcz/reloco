@@ -64,11 +64,6 @@
 #include <iterator>
 #include <type_traits>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: volatile byte access so masking/wiping is never optimised away.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 namespace security {
 
@@ -258,12 +253,16 @@ public:
 
   [[nodiscard]] uint8_t read_byte(size_t offset) const noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    return obfuscated_data_[offset] ^ security::get_byte_mask(this->get_nonce(), offset);
+    RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
+      return obfuscated_data_[offset] ^ security::get_byte_mask(this->get_nonce(), offset);
+    }
   }
 
   void write_byte(size_t offset, uint8_t val) noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset);
+    RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
+      obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset);
+    }
   }
 
   // ---- Operator Overloads ----
@@ -298,7 +297,9 @@ public:
   void wipe() noexcept {
     volatile uint8_t *raw = obfuscated_data_;
     for (size_t i = 0; i < Size; ++i) {
-      raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(this->get_nonce(), i));
+      RELOCO_UNSAFE("Unsafe by design: volatile byte access so masking/wiping is never optimised away.") {
+        raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(this->get_nonce(), i));
+      }
     }
   }
 
@@ -349,6 +350,7 @@ private:
     RELOCO_CHECKED [[nodiscard]] reference operator*() const noexcept {
       RELOCO_ASSERT(region_ != nullptr, "Dereferencing an uninitialized masked_byte_region iterator");
       RELOCO_ASSERT(idx_ < Size, "Out-of-bounds masked_byte_region iterator dereference (likely dereferenced end())");
+
       return (*region_)[idx_];
     }
 
@@ -407,7 +409,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
-RELOCO_END_UNSAFE_CODE

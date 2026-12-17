@@ -192,6 +192,24 @@ private:
         p->path.push_back(fd);
       return p;
     }
+    // An element a borrowing object hands out (`*it`, `it->x` on an iterator class, `view[i]`): the place behind
+    // that object, as `*p` is behind a pointer.
+    if (const auto *call = llvm::dyn_cast<CallExpr>(e); call && e->isLValue()) {
+      const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+      const Expr *obj = nullptr;
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call))
+        obj = mc->getImplicitObjectArgument();
+      else if (llvm::isa<CXXOperatorCallExpr>(call) && md && call->getNumArgs() > 0)
+        obj = call->getArg(0);
+      if (md && obj && facts_.carrier(obj->getType().getNonReferenceType()) &&
+          facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows) // only what it borrows, not itself
+        if (auto inner = placeOf(obj); inner && !inner->deref && inner->path.empty()) {
+          Place p;
+          p.root = inner->root;
+          p.deref = true;
+          return p;
+        }
+    }
     if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
       auto inner = pointerRoot(u->getSubExpr());
       if (!inner)
@@ -247,9 +265,12 @@ private:
       return;
     }
     if (auto p = placeOf(e)) {
-      if (p->deref)
-        out.push_back({Source::copy, p->root}); // a reborrow: what the reference or pointer refers to
-      else
+      if (p->deref) {
+        // A reborrow (Rust: `&mut *data`): it carries what the reference or pointer refers to, and is a loan of the
+        // referent itself, so using that referent conflicts with it even when nothing here owns it (a parameter).
+        out.push_back({Source::copy, p->root});
+        out.push_back({Source::loan, newLoan(*p, e->getBeginLoc())});
+      } else
         out.push_back({Source::loan, newLoan(*p, e->getBeginLoc())});
       return;
     }

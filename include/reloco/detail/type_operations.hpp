@@ -57,11 +57,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: runtime type-operation tables call construct/relocate/destroy through type-erased pointers; callers
-// use typed wrappers. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the checked
-// public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 /**
@@ -95,30 +90,42 @@ struct RELOCO_EXPORT type_operations {
  * through `construction_helpers` entirely.
  */
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 struct RELOCO_EXPORT trivial_type_operations {
   static result<void> clone_one(const type_metadata &type, allocator_ref, void *dest, const void *src) noexcept {
-    std::memcpy(dest, src, type.element_size);
+    RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through type-erased "
+                  "pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; everything here "
+                  "is reached only through the checked public API.") {
+      std::memcpy(dest, src, type.element_size);
+    }
     return {};
   } // namespace reloco::detail
 
   static result<void> copy_construct_one(const type_metadata &type, allocator_ref, void *dest,
                                          const void *value_ptr) noexcept {
     if (!value_ptr) {
-      std::memset(dest, 0, type.element_size);
+      RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
+                    "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
+                    "everything here is reached only through the checked public API.") {
+        std::memset(dest, 0, type.element_size);
+      }
     } else {
-      std::memcpy(dest, value_ptr, type.element_size);
+      RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
+                    "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
+                    "everything here is reached only through the checked public API.") {
+        std::memcpy(dest, value_ptr, type.element_size);
+      }
     }
     return {};
   }
 
   static void relocate_one(const type_metadata &type, void *to, const void *from) noexcept {
-    std::memcpy(to, from, type.element_size);
+    RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through type-erased "
+                  "pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; everything here "
+                  "is reached only through the checked public API.") {
+      std::memcpy(to, from, type.element_size);
+    }
   }
 };
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 inline constexpr type_operations operations_for_trivial_element = {
     nullptr,
@@ -137,8 +144,6 @@ inline constexpr type_operations operations_for_trivial_element = {
 template <typename T>
 constexpr inline bool has_trivial_type_ops =
     std::is_trivially_destructible_v<T> && is_trivially_relocatable_v<T> && std::is_trivially_copyable_v<T>;
-
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
 template <typename T, typename = void> struct destroy_one_resolver {
   static constexpr auto get() noexcept {
@@ -204,7 +209,11 @@ template <typename T> struct relocate_one_resolver {
       return [](const type_metadata &, void *to, const void *from) noexcept {
         T *d = static_cast<T *>(to);
         T *s = const_cast<T *>(static_cast<const T *>(from));
-        new (d) T(std::move(*s));
+        RELOCO_UNSAFE("Unsafe by design: runtime type-operation tables call construct/relocate/destroy through "
+                      "type-erased pointers; callers use typed wrappers. Exempt from reloco-tidy memory-safety rules; "
+                      "everything here is reached only through the checked public API.") {
+          new (d) T(std::move(*s));
+        }
         if constexpr (!std::is_trivially_destructible_v<T>) {
           s->~T();
         }
@@ -246,12 +255,8 @@ template <typename T> inline constexpr const type_operations *get_type_operation
   return type_operations_maker<T>::make();
 }
 
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "type_operations.ipp"
 #endif
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

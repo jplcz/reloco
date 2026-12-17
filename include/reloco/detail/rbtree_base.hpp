@@ -28,8 +28,6 @@
 
 #include "tree_base.hpp"
 
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 /// Small structural helpers kept inline (header-visible) so the compiler can fold them into the hot insert/erase
@@ -121,5 +119,3 @@ template <typename T, typename Compare, typename KeyOf> using rbtree_base = tree
 #endif
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

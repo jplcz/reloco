@@ -132,8 +132,6 @@
 #include <memory>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -384,5 +382,3 @@ template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noe
 #define RELOCO_ATOMIC_SINGLETON_DECLARE(T) RELOCO_ATOMIC_SINGLETON_DECLARE_API(, T)
 #define RELOCO_ATOMIC_SINGLETON_DEFINE(T) RELOCO_ATOMIC_SINGLETON_DEFINE_API(, T)
 #endif
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

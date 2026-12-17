@@ -21,10 +21,6 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-// Unsafe by design: adapts the futex(2) syscall, which takes raw addresses.
-// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 namespace detail {
@@ -35,6 +31,8 @@ namespace detail {
 // share std::uint32_t's object representation and alignment, so
 // reinterpret_cast-ing its address is well-defined here specifically.
 inline std::uint32_t *raw_addr(const futex_word &word) noexcept {
+  // Reinterprets the futex word as the 32-bit address the syscall takes; the word is properly aligned.
+
   return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word));
 }
 
@@ -78,5 +76,3 @@ RELOCO_API void futex_wake_all(futex_word &word) noexcept {
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE

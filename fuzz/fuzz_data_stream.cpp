@@ -141,9 +141,9 @@ template <typename Writer> void write_all(Writer &w, const std::vector<token> &t
       w.string(text);
       break;
     case data_kind::bytes:
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       w.bytes(reloco::span<const std::byte>(reinterpret_cast<const std::byte *>(t.text.data()), t.text.size()));
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+
       break;
     case data_kind::begin_array:
       if constexpr (std::is_same_v<Writer, reloco::cbor_writer>) {

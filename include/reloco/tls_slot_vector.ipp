@@ -21,7 +21,7 @@ RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noe
   RELOCO_ASSERT(index < RELOCO_TLS_MAX_SLOTS,
                 "reloco::tls_slot_table::register_slot: RELOCO_TLS_MAX_SLOTS exceeded -- define a bigger "
                 "RELOCO_TLS_MAX_SLOTS before including <reloco/tls_slot_vector.hpp>");
-  destroy_fns_[index] = destroy;
+  RELOCO_UNSAFE("index was checked to be below the table's capacity above") { destroy_fns_[index] = destroy; }
   // Release-store publishes destroy_fns_[index] (and every earlier
   // slot's, transitively) to any thread that subsequently observes the
   // new slot_count() via an acquire load below.
@@ -34,7 +34,7 @@ RELOCO_API std::size_t tls_slot_table::slot_count() noexcept { return count_.loa
 
 RELOCO_API tls_destroy_fn tls_slot_table::destroy_for(std::size_t index) noexcept {
   RELOCO_ASSERT(index < slot_count(), "reloco::tls_slot_table::destroy_for: index out of range");
-  return destroy_fns_[index];
+  RELOCO_UNSAFE("index was checked to be below the table's capacity above") { return destroy_fns_[index]; }
 }
 
 } // namespace detail

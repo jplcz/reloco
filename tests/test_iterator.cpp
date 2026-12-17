@@ -14,8 +14,6 @@
 
 using namespace reloco;
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 TEST(IteratorTest, BasicRangeForOverBorrowedItems) {
   std::vector<int> v{1, 2, 3, 4, 5};
   int sum = 0;
@@ -700,5 +698,3 @@ TEST(IteratorTest, FindMapTryCollectAndExtend) {
   ASSERT_TRUE(built.has_value());
   EXPECT_EQ(built.value().size(), 4u);
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

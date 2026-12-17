@@ -86,13 +86,12 @@ void good_stored_borrow_dropped_by_reassignment() {
 namespace a2 {
 // A list of borrowed strings: splicing moves the other list's borrows in; it does not borrow the other list.
 struct shelf {
-  const toy::str *items[4] = {};
-  int n = 0;
-  void put(const toy::str &s) { items[n++] = &s; }
+  toy::vec<const toy::str *> items;
+  void put(const toy::str &s) { items.push(&s); }
   void take_all(shelf &from) {
-    for (int i = 0; i < from.n; ++i)
-      items[n++] = from.items[i];
-    from.n = 0;
+    for (std::size_t i = 0; i < from.items.size(); ++i)
+      items.push(from.items[i]);
+    from.items.clear();
   }
 };
 } // namespace a2
@@ -248,4 +247,15 @@ void bad_peeked_buffer_outlives_its_owner() {
     view.look_into(src); // expect: reloco-borrow @dies
   }
   sink(*view.at); // expect: reloco-borrow @dies
+}
+
+// case: bad borrow_pushed_into_owning_vector run
+// What an owning container's buffer holds is part of the container: a pointer stored there is stored in it.
+void bad_borrow_pushed_into_owning_vector() {
+  toy::vec<const int *> v;
+  {
+    const int x = 1;
+    v.push(&x); // expect: reloco-borrow
+  }
+  sink(*v[0]);
 }

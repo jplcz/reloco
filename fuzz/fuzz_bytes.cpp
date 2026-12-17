@@ -26,9 +26,6 @@
 
 namespace {
 
-// Raw byte copies and comparisons against the models.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 using reloco::allocator_ref;
 using reloco::error;
 using reloco_fuzz::alloc_state;
@@ -262,8 +259,6 @@ void run(allocator_ref alloc, input &in) {
     }
   }
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 } // namespace
 

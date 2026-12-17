@@ -128,6 +128,7 @@ public:
     const auto owned = owners_.try_push_back(index);
     RELOCO_ASSERT(owned.has_value(), "slot_map: reserved owner push failed");
     (void)owned;
+
     slot &s = slots_[index];
     s.generation += 1; // even (free) -> odd (live)
     s.link = static_cast<std::uint32_t>(live);
@@ -161,6 +162,7 @@ public:
     const auto pos = live_position(key);
     if (!pos)
       return nullopt;
+
     optional<T> out(std::move(values_[*pos]));
     erase_at(*pos);
     return out;
@@ -213,6 +215,7 @@ private:
   [[nodiscard]] optional<size_type> live_position(slot_key key) const noexcept {
     if (key.index >= slots_.size() || (key.generation & 1U) == 0)
       return nullopt;
+
     const slot &s = slots_[key.index];
     if (s.generation != key.generation)
       return nullopt;
@@ -220,6 +223,7 @@ private:
   }
 
   void release_slot(std::uint32_t index) noexcept {
+
     slot &s = slots_[index];
     if (s.generation == UINT32_MAX) {
       // The next generation would wrap to 0 and could revive stale keys: retire the slot for good.
@@ -240,8 +244,10 @@ private:
     RELOCO_ASSERT(moved_value.has_value() && moved_owner.has_value(), "slot_map: swap_remove of a live position");
     (void)moved_value;
     (void)moved_owner;
+
     if (pos != last)
-      slots_[owners_[pos]].link = static_cast<std::uint32_t>(pos & UINT32_MAX); // pos < size() <= max_size
+      slots_[owners_[pos]].link = static_cast<std::uint32_t>(pos & UINT32_MAX);
+    // pos < size() <= max_size
   }
 
   vector<T> values_;

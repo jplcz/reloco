@@ -150,15 +150,6 @@
 #include "detail/abi_check.hpp"
 RELOCO_DETAIL_ABI_CHECK(RELOCO_DETAIL_ABI_CAT(tls_max_slots_, RELOCO_TLS_MAX_SLOTS));
 
-// allocate_slots()/allocate_value()/etc. below call allocator_ref::allocate/
-// deallocate, which are RELOCO_UNSAFE_BUFFER_USAGE-marked -- see
-// allocator.hpp/tls_provider.hpp/keyed_intrusive_registry.hpp.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
-// Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked accessors are
-// public.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 namespace detail {
@@ -230,7 +221,10 @@ private:
   static void destroy(void *ptr, allocator_ref alloc) noexcept {
     auto *p = static_cast<T *>(ptr);
     p->~T();
-    alloc.deallocate(p, sizeof(T));
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      alloc.deallocate(p, sizeof(T));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
@@ -298,10 +292,16 @@ public:
     if (slots == nullptr)
       return;
     for (std::size_t i = 0; i < capacity; ++i) {
-      if (slots[i] != nullptr)
-        detail::tls_slot_table::destroy_for(i)(slots[i], alloc_);
+      RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the "
+                    "checked accessors are public.") {
+        if (slots[i] != nullptr)
+          detail::tls_slot_table::destroy_for(i)(slots[i], alloc_);
+      }
     }
-    alloc_.deallocate(slots, capacity * sizeof(void *));
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      alloc_.deallocate(slots, capacity * sizeof(void *));
+    }
   }
 
   /**
@@ -337,13 +337,16 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_find() & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     lock_.lock();
-    if (index >= capacity_ || slots_[index] == nullptr) {
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (index >= capacity_ || slots_[index] == nullptr) {
+        lock_.unlock();
+        return reloco::unexpected(error::not_found);
+      }
+      T &value = *static_cast<T *>(slots_[index]);
       lock_.unlock();
-      return reloco::unexpected(error::not_found);
+      return std::ref(value);
     }
-    T &value = *static_cast<T *>(slots_[index]);
-    lock_.unlock();
-    return std::ref(value);
   }
 
   /**
@@ -359,10 +362,14 @@ public:
       return reloco::unexpected(grown.error());
 
     lock_.lock();
-    if (slots_[index] != nullptr) {
-      T &value = *static_cast<T *>(slots_[index]);
-      lock_.unlock();
-      return std::ref(value);
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (slots_[index] != nullptr) {
+
+        T &value = *static_cast<T *>(slots_[index]);
+        lock_.unlock();
+        return std::ref(value);
+      }
     }
     lock_.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
 
@@ -372,16 +379,20 @@ public:
     T *p = *created;
 
     lock_.lock();
-    if (slots_[index] != nullptr) {
-      // Another caller reaching this same tls_slot_vector (only possible
-      // under a real Lock -- see the class docs) raced in and created
-      // one first; discard ours.
-      T &value = *static_cast<T *>(slots_[index]);
-      lock_.unlock();
-      destroy_value(p);
-      return std::ref(value);
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (slots_[index] != nullptr) {
+        // Another caller reaching this same tls_slot_vector (only possible
+        // under a real Lock -- see the class docs) raced in and created
+        // one first; discard ours.
+
+        T &value = *static_cast<T *>(slots_[index]);
+        lock_.unlock();
+        destroy_value(p);
+        return std::ref(value);
+      }
+      slots_[index] = p;
     }
-    slots_[index] = p;
     lock_.unlock();
     return std::ref(*p);
   }
@@ -394,10 +405,15 @@ public:
       return reloco::unexpected(grown.error());
 
     lock_.lock();
-    if (slots_[index] != nullptr) {
-      *static_cast<T *>(slots_[index]) = std::move(value);
-      lock_.unlock();
-      return {};
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (slots_[index] != nullptr) {
+
+        *static_cast<T *>(slots_[index]) = std::move(value);
+
+        lock_.unlock();
+        return {};
+      }
     }
     lock_.unlock();
 
@@ -407,13 +423,18 @@ public:
     T *p = *created;
 
     lock_.lock();
-    if (slots_[index] != nullptr) {
-      *static_cast<T *>(slots_[index]) = std::move(*p);
-      lock_.unlock();
-      destroy_value(p);
-      return {};
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (slots_[index] != nullptr) {
+
+        *static_cast<T *>(slots_[index]) = std::move(*p);
+
+        lock_.unlock();
+        destroy_value(p);
+        return {};
+      }
+      slots_[index] = p;
     }
-    slots_[index] = p;
     lock_.unlock();
     return {};
   }
@@ -423,15 +444,18 @@ public:
   template <typename T, typename Tag> [[nodiscard]] result<void> erase() & noexcept {
     std::size_t index = tls_slot_index<T, Tag>::get();
     lock_.lock();
-    if (index >= capacity_ || slots_[index] == nullptr) {
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      if (index >= capacity_ || slots_[index] == nullptr) {
+        lock_.unlock();
+        return reloco::unexpected(error::not_found);
+      }
+      void *p = slots_[index];
+      slots_[index] = nullptr;
       lock_.unlock();
-      return reloco::unexpected(error::not_found);
+      destroy_value(static_cast<T *>(p));
+      return {};
     }
-    void *p = slots_[index];
-    slots_[index] = nullptr;
-    lock_.unlock();
-    destroy_value(static_cast<T *>(p));
-    return {};
   }
 
   allocator_ref allocator() const && = delete;
@@ -468,46 +492,57 @@ private:
       needed = index + 1;
     std::size_t new_capacity = growth_.next_bucket_count(old_capacity, needed, /*elements_per_bucket=*/1,
                                                          /*min_buckets=*/1, /*max_buckets=*/RELOCO_TLS_MAX_SLOTS);
-    auto block = alloc_.allocate(new_capacity * sizeof(void *), alignof(void *));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *new_slots = static_cast<void **>(block->ptr);
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      auto block = alloc_.allocate(new_capacity * sizeof(void *), alignof(void *));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *new_slots = static_cast<void **>(block->ptr);
 
-    lock_.lock();
-    if (index < capacity_) {
-      // Another caller reaching this same tls_slot_vector (only possible
-      // under a real Lock) already grew far enough while we were
-      // allocating unlocked; discard ours.
+      lock_.lock();
+      if (index < capacity_) {
+        // Another caller reaching this same tls_slot_vector (only possible
+        // under a real Lock) already grew far enough while we were
+        // allocating unlocked; discard ours.
+        lock_.unlock();
+
+        alloc_.deallocate(new_slots, new_capacity * sizeof(void *));
+
+        return {};
+      }
+      for (std::size_t i = 0; i < capacity_; ++i)
+        new_slots[i] = slots_[i];
+      for (std::size_t i = capacity_; i < new_capacity; ++i)
+        new_slots[i] = nullptr;
+      void **old_slots = slots_;
+      std::size_t old_slots_capacity = capacity_;
+      slots_ = new_slots;
+      capacity_ = new_capacity;
       lock_.unlock();
-      alloc_.deallocate(new_slots, new_capacity * sizeof(void *));
+
+      if (old_slots != nullptr)
+        alloc_.deallocate(old_slots, old_slots_capacity * sizeof(void *));
       return {};
     }
-    for (std::size_t i = 0; i < capacity_; ++i)
-      new_slots[i] = slots_[i];
-    for (std::size_t i = capacity_; i < new_capacity; ++i)
-      new_slots[i] = nullptr;
-    void **old_slots = slots_;
-    std::size_t old_slots_capacity = capacity_;
-    slots_ = new_slots;
-    capacity_ = new_capacity;
-    lock_.unlock();
-
-    if (old_slots != nullptr)
-      alloc_.deallocate(old_slots, old_slots_capacity * sizeof(void *));
-    return {};
   }
 
   template <typename T> [[nodiscard]] result<T *> allocate_value(T value) noexcept {
-    auto block = alloc_.allocate(sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    return ::new (block->ptr) T(std::move(value));
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      auto block = alloc_.allocate(sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      return ::new (block->ptr) T(std::move(value));
+    }
   }
 
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   template <typename T> void destroy_value(T *p) noexcept {
     p->~T();
-    alloc_.deallocate(p, sizeof(T));
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      alloc_.deallocate(p, sizeof(T));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
@@ -625,7 +660,10 @@ public:
     allocator_ref alloc = vec->allocator();
     vec->clear();
     vec->~slot_vector();
-    alloc.deallocate(vec, sizeof(slot_vector));
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      alloc.deallocate(vec, sizeof(slot_vector));
+    }
     tls_local_state_traits<Tag>::set(nullptr);
   }
 
@@ -638,12 +676,15 @@ private:
     slot_vector *vec = current();
     if (vec != nullptr)
       return vec;
-    auto block = alloc.allocate(sizeof(slot_vector), alignof(slot_vector));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *created = ::new (block->ptr) slot_vector(alloc);
-    tls_local_state_traits<Tag>::set(created);
-    return created;
+    RELOCO_UNSAFE("Unsafe by design: slot tables are raw per-thread storage addressed by the TLS key; only the checked "
+                  "accessors are public.") {
+      auto block = alloc.allocate(sizeof(slot_vector), alignof(slot_vector));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *created = ::new (block->ptr) slot_vector(alloc);
+      tls_local_state_traits<Tag>::set(created);
+      return created;
+    }
   }
 };
 
@@ -688,7 +729,3 @@ private:
 #define RELOCO_TLS_SLOT_INDEX_DECLARE(T, Tag) RELOCO_TLS_SLOT_INDEX_DECLARE_API(, T, Tag)
 #define RELOCO_TLS_SLOT_INDEX_DEFINE(T, Tag) RELOCO_TLS_SLOT_INDEX_DEFINE_API(, T, Tag)
 #endif
-
-RELOCO_END_UNSAFE_CODE
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

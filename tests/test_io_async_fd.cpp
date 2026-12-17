@@ -193,8 +193,10 @@ int listening_socket(sockaddr_in &addr) {
 TYPED_TEST(IoAsyncFdTest, ReadSomeWaitsForData) {
   std::string buf(16, '\0');
   result<std::size_t> got = reloco::unexpected(error::invalid_state);
+
   ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
                         [&got](result<std::size_t> &&v) noexcept { got = std::move(v); }));
+
   (void)this->r.poll();
   (void)this->r.poll();
   EXPECT_FALSE(got.has_value()); // suspended: nothing to read
@@ -208,9 +210,11 @@ TYPED_TEST(IoAsyncFdTest, ReadSomeWaitsForData) {
 TYPED_TEST(IoAsyncFdTest, ReadAllGathersPieces) {
   std::string buf(12, '\0');
   std::size_t got = 0;
+
   ASSERT_TRUE(io::spawn(this->r, read_all_into(this->r, this->fds[0], buf),
                         [&got](result<std::size_t> &&v) noexcept { got = v ? v.value() : 999; }));
   ASSERT_TRUE(io::spawn(this->r, write_in_pieces(this->r, this->fds[1], "abcdefghijkl")));
+
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(got, 12U);
   EXPECT_EQ(buf, "abcdefghijkl");
@@ -221,8 +225,10 @@ TYPED_TEST(IoAsyncFdTest, ReadAllStopsShortAtEndOfFile) {
   this->close_peer();
   std::string buf(10, '\0');
   std::size_t got = 0;
+
   ASSERT_TRUE(io::spawn(this->r, read_all_into(this->r, this->fds[0], buf),
                         [&got](result<std::size_t> &&v) noexcept { got = v ? v.value() : 999; }));
+
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(got, 5U);
 }
@@ -231,10 +237,12 @@ TYPED_TEST(IoAsyncFdTest, WriteAllLargerThanTheSocketBuffer) {
   const std::string data(4U << 20U, 'x'); // far more than a socket buffer holds
   std::size_t written = 0;
   std::size_t received = 0;
+
   ASSERT_TRUE(io::spawn(this->r, write_all(this->r, this->fds[1], data),
                         [&written](result<std::size_t> &&v) noexcept { written = v ? v.value() : 0; }));
   ASSERT_TRUE(io::spawn(this->r, drain(this->r, this->fds[0], data.size()),
                         [&received](result<std::size_t> &&v) noexcept { received = v ? v.value() : 0; }));
+
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(written, data.size());
   EXPECT_EQ(received, data.size());
@@ -244,8 +252,10 @@ TYPED_TEST(IoAsyncFdTest, WriteToAClosedPeerIsBrokenPipe) {
   this->close_peer();
   const std::string data(1U << 20U, 'y');
   error got = error::invalid_state;
+
   ASSERT_TRUE(io::spawn(this->r, write_all(this->r, this->fds[0], data),
                         [&got](result<std::size_t> &&v) noexcept { got = v ? error{} : v.error(); }));
+
   EXPECT_TRUE(this->r.run()); // MSG_NOSIGNAL: no SIGPIPE
   EXPECT_EQ(got, error::broken_pipe);
 }
@@ -254,8 +264,10 @@ TYPED_TEST(IoAsyncFdTest, CancelEndsAPendingReadAndLosesNothing) {
   typename TestFixture::reactor::cancel_signal stop(this->r);
   std::string buf(16, '\0');
   error got = error::invalid_state;
+
   ASSERT_TRUE(io::spawn(this->r, read_until_stopped(this->r, this->fds[0], buf, stop),
                         [&got](result<std::size_t> &&v) noexcept { got = v ? error{} : v.error(); }));
+
   (void)this->r.poll();
   stop.emit();
   EXPECT_TRUE(this->r.run());
@@ -263,8 +275,10 @@ TYPED_TEST(IoAsyncFdTest, CancelEndsAPendingReadAndLosesNothing) {
   // The descriptor is untouched: data written now is read by the next operation.
   ASSERT_EQ(::write(this->fds[1], "after", 5), 5);
   std::size_t n = 0;
+
   ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
                         [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
+
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(n, 5U);
   EXPECT_EQ(buf.substr(0, 5), "after");
@@ -273,8 +287,10 @@ TYPED_TEST(IoAsyncFdTest, CancelEndsAPendingReadAndLosesNothing) {
 TYPED_TEST(IoAsyncFdTest, WithTimeoutEndsAReadThatNeverCompletes) {
   std::string buf(16, '\0');
   error got = error::invalid_state;
+
   ASSERT_TRUE(io::spawn(this->r, read_with_timeout(this->r, this->fds[0], buf, duration::from_millis(20)),
                         [&got](result<std::size_t> &&v) noexcept { got = v ? error{} : v.error(); }));
+
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(got, error::timed_out);
 }
@@ -283,8 +299,10 @@ TYPED_TEST(IoAsyncFdTest, WithTimeoutLetsAFastReadThrough) {
   ASSERT_EQ(::write(this->fds[1], "quick", 5), 5);
   std::string buf(16, '\0');
   std::size_t n = 0;
+
   ASSERT_TRUE(io::spawn(this->r, read_with_timeout(this->r, this->fds[0], buf, duration::from_secs(10)),
                         [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
+
   EXPECT_TRUE(this->r.run()); // returns at once: the timer went with the awaiter
   EXPECT_EQ(n, 5U);
 }

@@ -43,8 +43,6 @@ reloco::allocator<reloco_fuzz::failing_allocator_tag> upstream;
 constexpr std::size_t max_live = 64;
 constexpr std::size_t pool_bytes = 64 * 1024;
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 struct live_block {
   std::byte *ptr = nullptr;
   std::size_t size = 0; ///< As the allocator reported it: usable, and what deallocate is given.
@@ -192,8 +190,6 @@ void run(allocator_ref a, input &in, bool check_coalescing) {
   }
 }
 
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
 alignas(256) std::byte pool_memory[pool_bytes];
 alignas(256) std::byte stack_memory[pool_bytes];
 
@@ -247,9 +243,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     default: {
       reloco::deferred_allocator deferred;
       RELOCO_FUZZ_CHECK(!deferred.is_bound());
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       RELOCO_FUZZ_CHECK(!deferred.ref().allocate(16, 8).has_value()); // nothing to forward to yet
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+
       RELOCO_FUZZ_CHECK_OK(deferred.try_bind(upstream.ref()));
       RELOCO_FUZZ_CHECK(deferred.is_bound() && !deferred.try_bind(upstream.ref()).has_value()); // bound once
       run(deferred.ref(), in, false);

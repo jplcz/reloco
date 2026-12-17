@@ -7,10 +7,6 @@
  * from thread.hpp itself, guarded on RELOCO_SHARED_PROVIDE_DEFINITIONS
  * (see reloco/detail/compat.hpp). Never included directly. */
 
-// Unsafe by design: adapts the pthread C API, whose entry points take and return raw pointers.
-// Exempt from reloco-tidy memory-safety rules; callers see the typed, checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace detail {
 
 // Applies box->name to the calling (i.e. the just-spawned) thread itself,
@@ -19,15 +15,17 @@ namespace detail {
 // pthread_setname_np only ever names the *calling* thread, so naming from
 // the parent right after pthread_create is not a portable option here.
 inline void apply_thread_name(const thread_entry_box *box) noexcept {
-  if (box->name.empty())
-    return;
+  RELOCO_UNSAFE("Passes a NUL-terminated copy of the name, within the platform's length limit, to the C API.") {
+    if (box->name.empty())
+      return;
 #if defined(__APPLE__) || defined(__MACH__)
-  pthread_setname_np(box->name.unsafe_c_str());
+    pthread_setname_np(box->name.unsafe_c_str());
 #elif defined(__FreeBSD__)
-  pthread_set_name_np(pthread_self(), box->name.unsafe_c_str());
+    pthread_set_name_np(pthread_self(), box->name.unsafe_c_str());
 #elif defined(__linux__)
-  pthread_setname_np(pthread_self(), box->name.unsafe_c_str());
+    pthread_setname_np(pthread_self(), box->name.unsafe_c_str());
 #endif
+  }
 }
 
 // pthread_create's required `void *(*)(void *)` signature: unboxes and
@@ -35,73 +33,84 @@ inline void apply_thread_name(const thread_entry_box *box) noexcept {
 // thread is responsible for its own cleanup since nothing else observes
 // this pointer again.
 RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
+
 inline void *thread_trampoline(void *arg) noexcept {
-  auto *box = static_cast<thread_entry_box *>(arg);
-  allocator_ref alloc = box->alloc;
-  apply_thread_name(box);
-  box->entry();
-  box->~thread_entry_box();
-  alloc.deallocate(box, sizeof(thread_entry_box));
-  return nullptr;
+  RELOCO_UNSAFE(
+      "Takes back the start record the spawning thread allocated and passed through the C API, and frees it once.") {
+    auto *box = static_cast<thread_entry_box *>(arg);
+    allocator_ref alloc = box->alloc;
+    apply_thread_name(box);
+    box->entry();
+    box->~thread_entry_box();
+    alloc.deallocate(box, sizeof(thread_entry_box));
+    return nullptr;
+  }
 }
+
 RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
 } // namespace detail
 
 RELOCO_API result<thread> thread::try_spawn(function<void()> &&entry, allocator_ref alloc) noexcept {
-  auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
-  if (!block)
-    return reloco::unexpected(block.error());
-  auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, inline_string<15>()};
+  RELOCO_UNSAFE(
+      "Allocates the start record and hands it to the new thread, which frees it; a failed spawn frees it here.") {
+    auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
+    if (!block)
+      return reloco::unexpected(block.error());
+    auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, inline_string<15>()};
 
-  pthread_t handle;
-  int rc = pthread_create(&handle, nullptr, &detail::thread_trampoline, box);
-  if (rc != 0) {
-    box->~thread_entry_box();
-    alloc.deallocate(block->ptr, block->size);
-    return reloco::unexpected(error::resource_exhausted);
+    pthread_t handle;
+    int rc = pthread_create(&handle, nullptr, &detail::thread_trampoline, box);
+    if (rc != 0) {
+      box->~thread_entry_box();
+      alloc.deallocate(block->ptr, block->size);
+      return reloco::unexpected(error::resource_exhausted);
+    }
+
+    thread t;
+    t.handle_ = handle;
+    t.joinable_ = true;
+    return t;
   }
-
-  thread t;
-  t.handle_ = handle;
-  t.joinable_ = true;
-  return t;
 }
 
 RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allocator_ref alloc,
                                                   optional<std::size_t> stack_size, inline_string<15> name) noexcept {
-  auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
-  if (!block)
-    return reloco::unexpected(block.error());
-  auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, name};
+  RELOCO_UNSAFE(
+      "Allocates the start record and hands it to the new thread, which frees it; a failed spawn frees it here.") {
+    auto block = alloc.allocate(sizeof(detail::thread_entry_box), alignof(detail::thread_entry_box));
+    if (!block)
+      return reloco::unexpected(block.error());
+    auto *box = new (block->ptr) detail::thread_entry_box{std::move(entry), alloc, name};
 
-  pthread_attr_t attr;
-  pthread_attr_t *attr_ptr = nullptr;
-  if (stack_size.has_value()) {
-    pthread_attr_init(&attr);
-    if (pthread_attr_setstacksize(&attr, *stack_size) != 0) {
+    pthread_attr_t attr;
+    pthread_attr_t *attr_ptr = nullptr;
+    if (stack_size.has_value()) {
+      pthread_attr_init(&attr);
+      if (pthread_attr_setstacksize(&attr, *stack_size) != 0) {
+        pthread_attr_destroy(&attr);
+        box->~thread_entry_box();
+        alloc.deallocate(block->ptr, block->size);
+        return reloco::unexpected(error::invalid_argument);
+      }
+      attr_ptr = &attr;
+    }
+
+    pthread_t handle;
+    int rc = pthread_create(&handle, attr_ptr, &detail::thread_trampoline, box);
+    if (attr_ptr != nullptr)
       pthread_attr_destroy(&attr);
+    if (rc != 0) {
       box->~thread_entry_box();
       alloc.deallocate(block->ptr, block->size);
-      return reloco::unexpected(error::invalid_argument);
+      return reloco::unexpected(error::resource_exhausted);
     }
-    attr_ptr = &attr;
-  }
 
-  pthread_t handle;
-  int rc = pthread_create(&handle, attr_ptr, &detail::thread_trampoline, box);
-  if (attr_ptr != nullptr)
-    pthread_attr_destroy(&attr);
-  if (rc != 0) {
-    box->~thread_entry_box();
-    alloc.deallocate(block->ptr, block->size);
-    return reloco::unexpected(error::resource_exhausted);
+    thread t;
+    t.handle_ = handle;
+    t.joinable_ = true;
+    return t;
   }
-
-  thread t;
-  t.handle_ = handle;
-  t.joinable_ = true;
-  return t;
 }
 
 RELOCO_API void thread::join() & noexcept {
@@ -115,5 +124,3 @@ RELOCO_API void thread::detach() & noexcept {
   pthread_detach(handle_);
   joinable_ = false;
 }
-
-RELOCO_END_UNSAFE_CODE

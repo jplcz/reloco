@@ -47,26 +47,24 @@ public:
   /** @brief Extent of dimension `d`; asserts `d < Rank`. */
   RELOCO_CHECKED [[nodiscard]] constexpr std::size_t operator[](std::size_t d) const noexcept {
     RELOCO_ASSERT(d < Rank, "shape: dimension out of range");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return extents_.unchecked_at(d); // d was just asserted
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   /** @brief Extent of dimension `D`, with the range verified at compile time (no run-time check). */
   template <std::size_t D> [[nodiscard]] constexpr std::size_t get() const noexcept {
     static_assert(D < Rank, "shape dimension out of range");
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     return extents_.unchecked_at(D);
-    RELOCO_END_UNSAFE_BUFFER_USAGE
   }
 
   /** @brief `true` if any extent is zero, i.e. the tensor has no elements. */
   [[nodiscard]] constexpr bool empty() const noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     for (std::size_t d = 0; d < Rank; ++d) // d < Rank by the loop bound
       if (extents_.unchecked_at(d) == 0)
         return true;
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     return false;
   }
 
@@ -75,14 +73,14 @@ public:
     if (empty())
       return std::size_t{0};
     std::size_t total = 1;
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     for (std::size_t d = 0; d < Rank; ++d) { // d < Rank by the loop bound
       auto next = checked_mul(total, extents_.unchecked_at(d));
       if (!next)
         return reloco::unexpected(next.error());
       total = *next;
     }
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     return total;
   }
 

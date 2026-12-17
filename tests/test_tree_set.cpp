@@ -36,11 +36,10 @@ TEST(TreeSetTest, MaintainsSortedOrder) {
 
   int expected[] = {5, 10, 20, 30};
   std::size_t idx = 0;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   for (auto it = set.begin(); it != set.end(); ++it, ++idx) {
-    EXPECT_EQ(*it, expected[idx]);
+    RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(*it, expected[idx]); }
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(TreeSetTest, EnforcesUniqueness) {

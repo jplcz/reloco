@@ -10,8 +10,6 @@
 #include <random>
 #include <vector>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 namespace ke = kernel_examples;
@@ -124,5 +122,3 @@ TEST(KernelExamplesTest, MovingSumKnownValues) {
 }
 
 } // namespace
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

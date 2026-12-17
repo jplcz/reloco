@@ -57,11 +57,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: shared storage helpers address elements through raw pointers; the safe facade is the public flat_*
-// containers. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the checked public
-// API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 /**
@@ -305,6 +300,7 @@ public:
 
   template <typename Fn> void for_each(Fn &&fn) const {
     for (size_type i = 0; i < data_.size(); ++i) {
+
       fn(data_[i]);
     }
   }
@@ -323,6 +319,7 @@ private:
     if (index >= data_.size()) {
       return reloco::unexpected(error::container_empty);
     }
+
     value_type taken(std::move(data_[index]));
     if (auto res = data_.try_erase_at(index); !res) {
       return reloco::unexpected(res.error());
@@ -347,5 +344,3 @@ private:
 };
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

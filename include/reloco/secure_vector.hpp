@@ -64,8 +64,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class RELOCO_OWNER secure_vector {
@@ -164,12 +162,14 @@ public:
   /** @brief Fallible deep copy directly into uninitialized storage. */
   [[nodiscard]] static result<void> try_clone_at(allocator_ref alloc, secure_vector *storage,
                                                  const secure_vector &source) noexcept {
-    auto res = source.try_clone(alloc);
-    if (!res) {
-      return reloco::unexpected(res.error());
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      auto res = source.try_clone(alloc);
+      if (!res) {
+        return reloco::unexpected(res.error());
+      }
+      new (storage) secure_vector(std::move(*res));
+      return {};
     }
-    new (storage) secure_vector(std::move(*res));
-    return {};
   }
 
   /**
@@ -332,17 +332,21 @@ public:
   // Element access: explicitly unsafe tier (debug-only checks)
   // -------------------------------------------------------------------------
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
+      RELOCO_LIFETIMEBOUND {
     return data_.unsafe_at(index);
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
+      RELOCO_LIFETIMEBOUND {
     return data_.unsafe_at(index);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     return data_.unsafe_data();
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     return data_.unsafe_data();
   }
 
@@ -360,11 +364,13 @@ public:
 private:
   /** Wipes @p count element slots starting at slot @p from; the slots must lie inside the capacity. */
   void wipe_range(size_type from, size_type count) noexcept {
-    if (count == 0 || data_.capacity() == 0) {
-      return;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (count == 0 || data_.capacity() == 0) {
+        return;
+      }
+      RELOCO_DEBUG_ASSERT(from + count <= data_.capacity(), "secure_vector wipe range past capacity");
+      secure_wipe(static_cast<void *>(data_.unsafe_data() + from), count * sizeof(T));
     }
-    RELOCO_DEBUG_ASSERT(from + count <= data_.capacity(), "secure_vector wipe range past capacity");
-    secure_wipe(static_cast<void *>(data_.unsafe_data() + from), count * sizeof(T));
   }
 
   /** Wipes the whole block, spare capacity included. */
@@ -487,5 +493,3 @@ template <typename T> struct container_ref_traits<reloco::secure_vector<T>> {
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

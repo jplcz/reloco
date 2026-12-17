@@ -169,27 +169,27 @@ TEST(CSlistTest, Clear) {
   EXPECT_EQ(n2.link.next, nullptr);
 }
 
-// Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code never reads.
-RELOCO_BEGIN_UNSAFE_CODE
 TEST(CSlistTest, MoveConstructAndAssign) {
-  test_list list1;
-  test_node n1(1);
-  list1.push_front(n1);
+  RELOCO_UNSAFE("Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which "
+                "safe code never reads.") {
+    test_list list1;
+    test_node n1(1);
+    list1.push_front(n1);
 
-  // Move constructor
-  test_list list2(std::move(list1));
-  EXPECT_TRUE(list1.empty()); // NOLINT(bugprone-use-after-move)
-  EXPECT_FALSE(list2.empty());
-  EXPECT_EQ(list2.front(), &n1);
+    // Move constructor
+    test_list list2(std::move(list1));
+    EXPECT_TRUE(list1.empty()); // NOLINT(bugprone-use-after-move)
+    EXPECT_FALSE(list2.empty());
+    EXPECT_EQ(list2.front(), &n1);
 
-  // Move assignment
-  test_list list3;
-  list3 = std::move(list2);
-  EXPECT_TRUE(list2.empty()); // NOLINT(bugprone-use-after-move)
-  EXPECT_FALSE(list3.empty());
-  EXPECT_EQ(list3.front(), &n1);
+    // Move assignment
+    test_list list3;
+    list3 = std::move(list2);
+    EXPECT_TRUE(list2.empty()); // NOLINT(bugprone-use-after-move)
+    EXPECT_FALSE(list3.empty());
+    EXPECT_EQ(list3.front(), &n1);
+  }
 }
-RELOCO_END_UNSAFE_CODE
 
 std::vector<int> splice_values(const test_list &list) {
   std::vector<int> out;

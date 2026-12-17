@@ -91,11 +91,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus runtime type
-// metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety rules; everything here is
-// reached only through the checked public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco {
 
 namespace detail {
@@ -180,8 +175,6 @@ inline constexpr vector_operations operations_for_trivial = {
 [[nodiscard]] inline bool can_relocate(const vector_operations *operations, const type_metadata &type) noexcept {
   return type.is_trivially_relocatable() || (operations->move_range && operations->move_range_up);
 }
-
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 
 // The four non-trivial range resolvers below all loop over
 // `get_type_operations_for<T>()`'s single-element function pointers rather
@@ -746,8 +739,12 @@ public:
     const T *source = offset == not_aliased ? items.data() : this->data() + offset;
     for (std::size_t i = 0; i < items.size(); ++i) {
       // Reserved above, so this cannot fail to allocate; `source` stays valid because the storage no longer moves.
-      if (auto res = try_push_back(source[i]); !res) {
-        return res;
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
+                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
+                    "memory-safety rules; everything here is reached only through the checked public API.") {
+        if (auto res = try_push_back(source[i]); !res) {
+          return res;
+        }
       }
     }
     return {};
@@ -876,8 +873,12 @@ public:
     }
     T *items = static_cast<T *>(this->data_);
     for (size_type i = 0; i < count; ++i) {
-      if (auto pushed = out.try_push_back(std::move(items[first + i])); !pushed) {
-        return reloco::unexpected(pushed.error());
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
+                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
+                    "memory-safety rules; everything here is reached only through the checked public API.") {
+        if (auto pushed = out.try_push_back(std::move(items[first + i])); !pushed) {
+          return reloco::unexpected(pushed.error());
+        }
       }
     }
     std::ignore = try_erase_range(first, count);
@@ -914,7 +915,11 @@ public:
     T *items = static_cast<T *>(this->data_);
     if (index + 1 != this->size()) {
       using std::swap;
-      swap(items[index], items[this->size() - 1]);
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
+                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
+                    "memory-safety rules; everything here is reached only through the checked public API.") {
+        swap(items[index], items[this->size() - 1]);
+      }
     }
     return try_pop_back();
   }
@@ -985,7 +990,11 @@ public:
     this->size_ = count;
 #if !defined(NDEBUG) || defined(RELOCO_DEBUG)
     if (count > old_size) {
-      std::memset(static_cast<T *>(this->data_) + old_size, 0xA5, (count - old_size) * sizeof(T));
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
+                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
+                    "memory-safety rules; everything here is reached only through the checked public API.") {
+        std::memset(static_cast<T *>(this->data_) + old_size, 0xA5, (count - old_size) * sizeof(T));
+      }
     }
 #endif
     return {};
@@ -1175,7 +1184,11 @@ public:
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&built](void *dest) noexcept -> result<void> {
       static_assert(std::is_nothrow_move_constructible_v<T>, "reloco requires noexcept move-construction.");
-      new (dest) T(std::move(*built));
+      RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* "
+                    "plus runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy "
+                    "memory-safety rules; everything here is reached only through the checked public API.") {
+        new (dest) T(std::move(*built));
+      }
       return {};
     };
 
@@ -1196,76 +1209,114 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(static_cast<T *>(this->data_)[index]);
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return std::ref(static_cast<T *>(this->data_)[index]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::cref(static_cast<const T *>(this->data_)[index]);
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return std::cref(static_cast<const T *>(this->data_)[index]);
+    }
   }
 
   RELOCO_CHECKED [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->size_, "inline_vector index out of bounds");
-    return static_cast<T *>(this->data_)[index];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<T *>(this->data_)[index];
+    }
   }
 
   RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < this->size_, "inline_vector index out of bounds");
-    return static_cast<const T *>(this->data_)[index];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<const T *>(this->data_)[index];
+    }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
     return static_cast<T *>(this->data_)[index];
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
     return static_cast<const T *>(this->data_)[index];
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    return static_cast<T *>(this->data_)[0];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<T *>(this->data_)[0];
+    }
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-    return static_cast<const T *>(this->data_)[0];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<const T *>(this->data_)[0];
+    }
   }
 
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
+
     return static_cast<T *>(this->data_)[this->size_ - 1];
   }
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
+
     return static_cast<const T *>(this->data_)[this->size_ - 1];
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    return std::ref(static_cast<T *>(this->data_)[0]);
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return std::ref(static_cast<T *>(this->data_)[0]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    return std::cref(static_cast<const T *>(this->data_)[0]);
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return std::cref(static_cast<const T *>(this->data_)[0]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
+
     return std::ref(static_cast<T *>(this->data_)[this->size_ - 1]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
+
     return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
   }
 
@@ -1291,14 +1342,14 @@ public:
     return static_cast<const T *>(this->data_);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE
-  RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<T *>(this->data_);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE
-  RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>) const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<const T *>(this->data_);
   }
@@ -1683,7 +1734,11 @@ public:
     std::size_t physical_index = this->head_ + logical_index;
     if (physical_index >= this->cap_)
       physical_index -= this->cap_;
-    return static_cast<T *>(this->data_)[physical_index];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<T *>(this->data_)[physical_index];
+    }
   }
 
   RELOCO_CHECKED [[nodiscard]] const T &operator[](size_type logical_index) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1691,28 +1746,36 @@ public:
     std::size_t physical_index = this->head_ + logical_index;
     if (physical_index >= this->cap_)
       physical_index -= this->cap_;
-    return static_cast<const T *>(this->data_)[physical_index];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<const T *>(this->data_)[physical_index];
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
+
     return std::ref((*this)[index]);
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
+
     return std::cref((*this)[index]);
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "deque is empty");
+
     return static_cast<T *>(this->data_)[this->head_];
   }
 
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(this->len_ > 0, "deque is empty");
+
     return static_cast<const T *>(this->data_)[this->head_];
   }
 
@@ -1721,7 +1784,11 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    return static_cast<T *>(this->data_)[tail];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<T *>(this->data_)[tail];
+    }
   }
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -1729,7 +1796,11 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    return static_cast<const T *>(this->data_)[tail];
+    RELOCO_UNSAFE("Unsafe by design: type-erased storage: elements are addressed as raw bytes through void*/byte* plus "
+                  "runtime type metadata; the safe, typed facade is vector<T>. Exempt from reloco-tidy memory-safety "
+                  "rules; everything here is reached only through the checked public API.") {
+      return static_cast<const T *>(this->data_)[tail];
+    }
   }
 
   /**
@@ -1931,6 +2002,7 @@ public:
       return reloco::unexpected(pushed.error());
     }
     this->rotate_right(index);
+
     return std::ref((*this)[index]);
   }
 
@@ -1954,8 +2026,10 @@ public:
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
     const size_type last = this->len_ - 1;
+
     if (index != last)
       std::swap((*this)[index], (*this)[last]);
+
     return try_pop_back();
   }
 
@@ -1968,8 +2042,10 @@ public:
   [[nodiscard]] result<void> try_swap_remove_front(size_type index) & noexcept {
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
+
     if (index != 0)
       std::swap((*this)[index], (*this)[0]);
+
     return try_pop_front();
   }
 
@@ -2022,8 +2098,6 @@ private:
   }
 };
 
-RELOCO_END_UNSAFE_BUFFER_USAGE
-
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "vector_base.ipp"
 #endif
@@ -2031,5 +2105,3 @@ RELOCO_END_UNSAFE_BUFFER_USAGE
 } // namespace detail
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_CODE

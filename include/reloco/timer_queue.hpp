@@ -56,6 +56,7 @@ public:
   [[nodiscard]] optional<std::uint64_t> next_deadline() const noexcept {
     optional<std::uint64_t> best;
     for (std::size_t i = 0; i < N; ++i) {
+
       if (entries_[i].used && (!best.has_value() || entries_[i].deadline < *best)) {
         best.emplace(entries_[i].deadline);
       }
@@ -69,6 +70,7 @@ public:
    */
   [[nodiscard]] result<void> try_register(std::uint64_t deadline, const waker &w) noexcept {
     for (std::size_t i = 0; i < N; ++i) {
+
       if (!entries_[i].used) {
         entries_[i] = entry{deadline, w, true};
         ++count_;
@@ -88,7 +90,9 @@ public:
     }
     std::size_t woken = 0;
     for (std::size_t i = 0; i < N; ++i) {
+
       if (entries_[i].used && entries_[i].deadline <= now_) {
+
         const waker w = entries_[i].w;
         entries_[i].used = false;
         --count_;

@@ -233,7 +233,9 @@ template <typename T, typename Rng> constexpr void shuffle(span<T> items, Rng &r
     const auto j = static_cast<std::size_t>(uniform_below(rng, i));
     if (j != i - 1) { // swapping an element with itself would self-move-assign it
       using std::swap;
-      swap(items[i - 1], items[j]); // NOLINT(reloco-aliased-arguments): j != i - 1, checked above
+
+      swap(items[i - 1], items[j]);
+      // NOLINT(reloco-aliased-arguments): j != i - 1, checked above
     }
   }
 }

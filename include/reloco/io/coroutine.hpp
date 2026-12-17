@@ -553,6 +553,8 @@ public:
   bool await_suspend(std::coroutine_handle<> parent) noexcept {
     state_.join.start(parent, N);
     for (std::size_t i = 0; i < N; ++i) {
+      // i stays below the number of tasks, the size of tasks_
+
       if (!detail::when_any_child(state_, std::move(tasks_[i]), i).started) {
         state_.join.arrive();
       }

@@ -36,16 +36,18 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
       --budget;
     }
     // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-    if (p == nullptr) {
-      return reloco::unexpected(reloco::error::allocation_failed);
+    RELOCO_UNSAFE("the counting allocator returns malloc blocks, freed by its deallocate") {
+      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+      if (p == nullptr) {
+        return reloco::unexpected(reloco::error::allocation_failed);
+      }
+      ++outstanding;
+      return reloco::mem_block{p, bytes};
     }
-    ++outstanding;
-    return reloco::mem_block{p, bytes};
   }
   static void deallocate(void *p, std::size_t) noexcept {
     --outstanding;
-    std::free(p);
+    RELOCO_UNSAFE("the values pass back only blocks the counting allocator returned, each once") { std::free(p); }
   }
 };
 

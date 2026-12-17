@@ -59,8 +59,6 @@ RELOCO_FAULT_TAG(spsc_consumer_acquire);
 RELOCO_FAULT_TAG(spsc_consumer_release);
 } // namespace fault
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 /**
  * @brief The core, allocation-free algorithmic engine for the lock-free queue.
  */
@@ -105,7 +103,9 @@ public:
    * @note Marked unsafe so it's not executed without explicit approval
    */
   template <typename U, typename... Args>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE result<U *> try_emplace(Args &&...args) & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers do not use the returned pointer after the slot is committed or the buffer is destroyed")
+      result<U *> try_emplace(Args &&...args) & noexcept {
     static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
     static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
 
@@ -177,27 +177,26 @@ public:
     write_idx_.store(w + count, std::memory_order_release);
   }
 
-  // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   [[nodiscard]] result<void> try_write(span<const T> data) & noexcept {
-    if (data.empty())
-      return {}; // nothing to copy: the slices (and the data) may be null, which memcpy must not be given
-    auto [s1, s2] = write_slices(data.size()); // Request exact size!
-    if (s1.size() + s2.size() < data.size()) {
-      return reloco::unexpected(error::capacity_exceeded);
+    RELOCO_UNSAFE("Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.") {
+      if (data.empty())
+        return {}; // nothing to copy: the slices (and the data) may be null, which memcpy must not be given
+      auto [s1, s2] = write_slices(data.size()); // Request exact size!
+      if (s1.size() + s2.size() < data.size()) {
+        return reloco::unexpected(error::capacity_exceeded);
+      }
+
+      size_type s1_write = std::min(s1.size(), data.size());
+      std::memcpy(s1.data(), data.data(), s1_write * sizeof(T));
+
+      if (s1_write < data.size()) {
+        std::memcpy(s2.data(), data.data() + s1_write, (data.size() - s1_write) * sizeof(T));
+      }
+
+      commit(data.size());
+      return {};
     }
-
-    size_type s1_write = std::min(s1.size(), data.size());
-    std::memcpy(s1.data(), data.data(), s1_write * sizeof(T));
-
-    if (s1_write < data.size()) {
-      std::memcpy(s2.data(), data.data() + s1_write, (data.size() - s1_write) * sizeof(T));
-    }
-
-    commit(data.size());
-    return {};
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Single-element push (Rust: `push`). Fails if queue is full.
@@ -214,14 +213,14 @@ public:
   /**
    * @brief Writes a trivially copyable struct zero-copy.
    */
-  // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] result<void> try_write_object(const U &obj) & noexcept {
+    // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
+
     static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
     static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
     return try_write(span<const T>(reinterpret_cast<const T *>(&obj), sizeof(U) / sizeof(T)));
   }
-  RELOCO_END_UNSAFE_CODE
 
   // ---- RAII Zero-Copy Write Transaction (Typestate Protected) ----
 
@@ -323,28 +322,27 @@ public:
     read_idx_.store(r + count, std::memory_order_release);
   }
 
-  // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-  RELOCO_BEGIN_UNSAFE_CODE
   size_type read(span<T> dest) & noexcept {
-    if (dest.empty())
-      return 0; // nothing to copy into: the destination may be null, which memcpy must not be given
-    auto [s1, s2] = read_slices(dest.size()); // Request exact size!
-    if (s1.empty())
-      return 0;
+    RELOCO_UNSAFE("Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.") {
+      if (dest.empty())
+        return 0; // nothing to copy into: the destination may be null, which memcpy must not be given
+      auto [s1, s2] = read_slices(dest.size()); // Request exact size!
+      if (s1.empty())
+        return 0;
 
-    size_type total_read = std::min(dest.size(), s1.size() + s2.size());
-    size_type s1_read = std::min(s1.size(), total_read);
+      size_type total_read = std::min(dest.size(), s1.size() + s2.size());
+      size_type s1_read = std::min(s1.size(), total_read);
 
-    std::memcpy(dest.data(), s1.data(), s1_read * sizeof(T));
+      std::memcpy(dest.data(), s1.data(), s1_read * sizeof(T));
 
-    if (s1_read < total_read) {
-      std::memcpy(dest.data() + s1_read, s2.data(), (total_read - s1_read) * sizeof(T));
+      if (s1_read < total_read) {
+        std::memcpy(dest.data() + s1_read, s2.data(), (total_read - s1_read) * sizeof(T));
+      }
+
+      consume(total_read);
+      return total_read;
     }
-
-    consume(total_read);
-    return total_read;
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Single-element pop (Rust: `pop`). Fails if queue is empty.
@@ -353,6 +351,7 @@ public:
     auto [s1, s2] = read_slices(1);
     if (s1.empty())
       return reloco::unexpected(error::container_empty);
+
     T val = s1[0];
     consume(1);
     return val;
@@ -361,71 +360,71 @@ public:
   /**
    * @brief Safely reads a trivially copyable object, consuming it.
    */
-  // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] result<U> try_read_object() & noexcept {
-    static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
-    static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
+    RELOCO_UNSAFE("Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.") {
+      static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
+      static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
 
-    const std::size_t req_elems = sizeof(U) / sizeof(T);
-    auto [s1, s2] = read_slices(req_elems); // Force cache refresh!
+      const std::size_t req_elems = sizeof(U) / sizeof(T);
+      auto [s1, s2] = read_slices(req_elems); // Force cache refresh!
 
-    if (s1.size() + s2.size() < req_elems) {
-      return reloco::unexpected(error::out_of_bounds);
+      if (s1.size() + s2.size() < req_elems) {
+        return reloco::unexpected(error::out_of_bounds);
+      }
+
+      U obj;
+      char *dest = reinterpret_cast<char *>(&obj);
+      size_type s1_read = std::min(s1.size(), req_elems);
+
+      std::memcpy(dest, s1.data(), s1_read * sizeof(T));
+      if (s1_read < req_elems) {
+        std::memcpy(dest + (s1_read * sizeof(T)), s2.data(), (req_elems - s1_read) * sizeof(T));
+      }
+
+      consume(req_elems);
+      return obj;
     }
-
-    U obj;
-    char *dest = reinterpret_cast<char *>(&obj);
-    size_type s1_read = std::min(s1.size(), req_elems);
-
-    std::memcpy(dest, s1.data(), s1_read * sizeof(T));
-    if (s1_read < req_elems) {
-      std::memcpy(dest + (s1_read * sizeof(T)), s2.data(), (req_elems - s1_read) * sizeof(T));
-    }
-
-    consume(req_elems);
-    return obj;
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Safely reads a struct WITHOUT consuming it.
    * Perfect for checking packet headers safely over the wrap boundary.
    */
-  // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-  RELOCO_BEGIN_UNSAFE_CODE
+
   template <typename U> [[nodiscard]] result<U> try_peek_object(size_type offset = 0) & noexcept {
-    static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
-    static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
+    RELOCO_UNSAFE("Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.") {
+      static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
+      static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
 
-    const std::size_t req_elems = sizeof(U) / sizeof(T);
-    // Saturated: a huge offset must not wrap around to a small request (and then pass the check below).
-    const std::size_t wanted =
-        offset > static_cast<std::size_t>(-1) - req_elems ? static_cast<std::size_t>(-1) : offset + req_elems;
-    auto [s1, s2] = read_slices(wanted); // Ensure data is present!
+      const std::size_t req_elems = sizeof(U) / sizeof(T);
+      // Saturated: a huge offset must not wrap around to a small request (and then pass the check below).
+      const std::size_t wanted =
+          offset > static_cast<std::size_t>(-1) - req_elems ? static_cast<std::size_t>(-1) : offset + req_elems;
+      auto [s1, s2] = read_slices(wanted); // Ensure data is present!
 
-    const std::size_t total_avail = s1.size() + s2.size();
-    if (req_elems > total_avail || offset > total_avail - req_elems) {
-      return reloco::unexpected(error::out_of_bounds);
-    }
-
-    U obj;
-    char *dest = reinterpret_cast<char *>(&obj);
-
-    if (offset < s1.size()) {
-      size_type s1_avail = s1.size() - offset;
-      size_type s1_read = std::min(s1_avail, req_elems);
-
-      std::memcpy(dest, s1.data() + offset, s1_read * sizeof(T));
-      if (s1_read < req_elems) {
-        std::memcpy(dest + (s1_read * sizeof(T)), s2.data(), (req_elems - s1_read) * sizeof(T));
+      const std::size_t total_avail = s1.size() + s2.size();
+      if (req_elems > total_avail || offset > total_avail - req_elems) {
+        return reloco::unexpected(error::out_of_bounds);
       }
-    } else {
-      std::memcpy(dest, s2.data() + (offset - s1.size()), req_elems * sizeof(T));
+
+      U obj;
+      char *dest = reinterpret_cast<char *>(&obj);
+
+      if (offset < s1.size()) {
+        size_type s1_avail = s1.size() - offset;
+        size_type s1_read = std::min(s1_avail, req_elems);
+
+        std::memcpy(dest, s1.data() + offset, s1_read * sizeof(T));
+        if (s1_read < req_elems) {
+          std::memcpy(dest + (s1_read * sizeof(T)), s2.data(), (req_elems - s1_read) * sizeof(T));
+        }
+      } else {
+        std::memcpy(dest, s2.data() + (offset - s1.size()), req_elems * sizeof(T));
+      }
+      return obj;
     }
-    return obj;
   }
-  RELOCO_END_UNSAFE_CODE
 
   /**
    * @brief Decodes a structured frame atomically from the lock-free queue.
@@ -570,8 +569,7 @@ public:
  * @brief An SPSC queue allocated entirely on the stack (zero-allocation).
  * The requested capacity MUST be a power of 2, enforced at compile time.
  */
-// Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <typename T, std::size_t Capacity> class inline_spsc_ring_buffer : public spsc_ring_buffer<T> {
   static_assert((Capacity >= 2) && ((Capacity & (Capacity - 1)) == 0), "Inline SPSC capacity must be a power of 2");
 
@@ -588,20 +586,20 @@ public:
   inline_spsc_ring_buffer(inline_spsc_ring_buffer &&) = delete;
   inline_spsc_ring_buffer &operator=(inline_spsc_ring_buffer &&) = delete;
 };
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief An SPSC queue mapped over raw, unowned external memory (e.g. DMA, IPC).
  * Automatically rounds the byte length DOWN to the nearest power of 2 for safety.
  */
-// Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-RELOCO_BEGIN_UNSAFE_CODE
+
 template <typename T> class outline_spsc_ring_buffer : public spsc_ring_buffer<T> {
 public:
   template <typename U>
   constexpr explicit outline_spsc_ring_buffer(span<U> memory) noexcept
       : spsc_ring_buffer<T>(const_cast<T *>(reinterpret_cast<const T *>(memory.data())),
                             spsc_ring_buffer<T>::round_down_power_of_2((memory.size() * sizeof(U)) / sizeof(T))) {
+    // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
+
     static_assert(!std::is_const_v<U>, "Requires a mutable span for writing");
   }
 
@@ -611,7 +609,6 @@ public:
   outline_spsc_ring_buffer(outline_spsc_ring_buffer &&) = delete;
   outline_spsc_ring_buffer &operator=(outline_spsc_ring_buffer &&) = delete;
 };
-RELOCO_END_UNSAFE_CODE
 
 /**
  * @brief An SPSC queue dynamically allocated on the heap.
@@ -642,30 +639,35 @@ public:
    * @return error::invalid_argument if already initialized, or allocation error.
    */
   [[nodiscard]] result<void> try_initialize(size_type requested_capacity) noexcept {
-    if (this->data_ != nullptr) {
-      return reloco::unexpected(error::invalid_argument); // Prevent double initialization
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      if (this->data_ != nullptr) {
+        return reloco::unexpected(error::invalid_argument); // Prevent double initialization
+      }
+
+      size_type cap = this->round_up_power_of_2(std::max<size_type>(requested_capacity, 2));
+
+      auto res = alloc_.allocate(cap * sizeof(T), alignof(T));
+      if (!res) {
+        return reloco::unexpected(res.error());
+      }
+
+      // Safely write the immutable state
+      this->data_ = static_cast<T *>(res->ptr);
+      this->cap_ = cap;
+      this->mask_ = cap - 1;
+
+      return {};
     }
-
-    size_type cap = this->round_up_power_of_2(std::max<size_type>(requested_capacity, 2));
-
-    auto res = alloc_.allocate(cap * sizeof(T), alignof(T));
-    if (!res) {
-      return reloco::unexpected(res.error());
-    }
-
-    // Safely write the immutable state
-    this->data_ = static_cast<T *>(res->ptr);
-    this->cap_ = cap;
-    this->mask_ = cap - 1;
-
-    return {};
   }
 
   // ---- Lifecycle ----
 
   ~heap_spsc_ring_buffer() noexcept {
-    if (this->data_) {
-      alloc_.deallocate(this->data_, this->cap_ * sizeof(T));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (this->data_) {
+        alloc_.deallocate(this->data_, this->cap_ * sizeof(T));
+      }
     }
   }
 
@@ -676,5 +678,4 @@ public:
   heap_spsc_ring_buffer &operator=(heap_spsc_ring_buffer &&) = delete;
 };
 
-RELOCO_END_UNSAFE_BUFFER_USAGE
 } // namespace reloco

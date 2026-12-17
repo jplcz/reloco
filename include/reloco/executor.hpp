@@ -77,9 +77,13 @@ public:
       return reloco::unexpected(t.take().error());
     }
     for (std::size_t i = 0; i < N; ++i) {
+      // i stays below N, the number of slots
+
       if (!slots_[i].coro.has_value()) {
+
         slots_[i].coro.emplace(std::move(t));
         slots_[i].ready.store(true, std::memory_order_release);
+
         ++active_;
         return i;
       }
@@ -107,6 +111,8 @@ public:
     while (progressed) {
       progressed = false;
       for (std::size_t i = 0; i < N; ++i) {
+        // i stays below N, the number of slots
+
         slot &s = slots_[i];
         if (!s.coro.has_value() || !s.ready.exchange(false, std::memory_order_acquire)) {
           continue;

@@ -53,8 +53,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -80,16 +78,19 @@ public:
    */
   template <typename... Args, typename = std::enable_if_t<is_try_constructible_v<T, Args...>>>
   [[nodiscard]] static result<unique_ptr> try_allocate(allocator_ref alloc, Args &&...args) noexcept {
-    auto block = alloc.allocate(sizeof(T), alignof(T));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *storage = static_cast<T *>(block->ptr);
-    auto ctor_res = construction_helpers::try_construct<T>(alloc, storage, std::forward<Args>(args)...);
-    if (!ctor_res) {
-      alloc.deallocate(block->ptr, block->size);
-      return reloco::unexpected(ctor_res.error());
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      auto block = alloc.allocate(sizeof(T), alignof(T));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *storage = static_cast<T *>(block->ptr);
+      auto ctor_res = construction_helpers::try_construct<T>(alloc, storage, std::forward<Args>(args)...);
+      if (!ctor_res) {
+        alloc.deallocate(block->ptr, block->size);
+        return reloco::unexpected(ctor_res.error());
+      }
+      return unique_ptr(storage, alloc);
     }
-    return unique_ptr(storage, alloc);
   }
 
   /**
@@ -154,7 +155,7 @@ public:
    * making the opt-out to the unsafe tier explicit and greppable at each
    * use.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "unique_ptr: access of null unique_ptr");
     return ptr_;
   }
@@ -164,10 +165,12 @@ public:
    * this wrapper to the null state.
    */
   void reset() noexcept {
-    if (ptr_) {
-      ptr_->~T();
-      alloc_.deallocate(ptr_, sizeof(T));
-      ptr_ = nullptr;
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      if (ptr_) {
+        ptr_->~T();
+        alloc_.deallocate(ptr_, sizeof(T));
+        ptr_ = nullptr;
+      }
     }
   }
 
@@ -190,5 +193,3 @@ private:
 template <typename T> struct is_trivially_relocatable<unique_ptr<T>> : std::true_type {};
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

@@ -75,19 +75,21 @@ TEST(SpanTest, CastToSmallerByteLikeUnits) {
 TEST(SpanTest, UnsafeCastToNonByteUnitsAndTryCastUp) {
   std::uint64_t big[] = {0x0000000200000001ull};
   reloco::span<std::uint64_t> b(big);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  auto halves = b.unsafe_cast_to<std::uint32_t>();
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  ASSERT_EQ(halves.size(), 2u);
 
-  alignas(4) unsigned char raw[8] = {1, 0, 0, 0, 2, 0, 0, 0};
-  reloco::span<const unsigned char> bytes(raw, 8);
-  auto ints = bytes.try_cast_to<const std::uint32_t>();
-  ASSERT_TRUE(ints);
-  ASSERT_EQ(ints->size(), 2u);
-  EXPECT_EQ((*ints)[1], 2u);
-  EXPECT_FALSE(bytes.subspan(0, 7).try_cast_to<const std::uint32_t>()); // not a multiple of 4
-  EXPECT_FALSE(bytes.subspan(1, 4).try_cast_to<const std::uint32_t>()); // misaligned
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto halves = b.unsafe_cast_to<std::uint32_t>();
+
+    ASSERT_EQ(halves.size(), 2u);
+
+    alignas(4) unsigned char raw[8] = {1, 0, 0, 0, 2, 0, 0, 0};
+    reloco::span<const unsigned char> bytes(raw, 8);
+    auto ints = bytes.try_cast_to<const std::uint32_t>();
+    ASSERT_TRUE(ints);
+    ASSERT_EQ(ints->size(), 2u);
+    EXPECT_EQ((*ints)[1], 2u);
+    EXPECT_FALSE(bytes.subspan(0, 7).try_cast_to<const std::uint32_t>()); // not a multiple of 4
+    EXPECT_FALSE(bytes.subspan(1, 4).try_cast_to<const std::uint32_t>());
+  } // misaligned
 }
 
 TEST(SpanTest, FromEmptyRelocoContainerDoesNotTripDataAssert) {
@@ -125,11 +127,7 @@ TEST(SpanTest, ArrayDeductionAndIterators) {
   EXPECT_EQ(s.size(), 4u);
   EXPECT_EQ(*s.begin(), 10);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
   EXPECT_EQ(*(s.end() - 1), 40);
-
-  RELOCO_END_UNSAFE_BUFFER_USAGE
 
   size_t count = 0;
   for (int n : s) {
@@ -146,11 +144,12 @@ TEST(SpanTest, ArrayDeductionAndIterators) {
 TEST(SpanTest, UncheckedAtReadsAndWritesWithoutChecks) {
   int values[] = {10, 20, 30, 40};
   reloco::span<int> view(values);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  view.unchecked_at(3) = 41;
-  EXPECT_EQ(view.unchecked_at(3), 41);
-  EXPECT_EQ(view.unchecked_at(0), 10);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    view.unchecked_at(3) = 41;
+    EXPECT_EQ(view.unchecked_at(3), 41);
+    EXPECT_EQ(view.unchecked_at(0), 10);
+  }
 }
 
 TEST(SpanTest, ProvidesCheckedAndFallibleAccess) {
@@ -159,9 +158,9 @@ TEST(SpanTest, ProvidesCheckedAndFallibleAccess) {
 
   EXPECT_EQ(view.front(), 10);
   EXPECT_EQ(view.back(), 40);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(view.unsafe_at(2), 30);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(view.unsafe_at(2), 30); }
+
   EXPECT_EQ(*view.rbegin(), 40);
 
   ASSERT_TRUE(view.try_at(1).has_value());
@@ -184,7 +183,7 @@ TEST(SpanTest, ProvidesCheckedAndFallibleAccess) {
 }
 
 TEST(SpanTest, ProvidesCheckedAndFallibleSubviews) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   uint32_t values[] = {0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00};
   reloco::span<uint32_t> view(values);
 
@@ -211,7 +210,6 @@ TEST(SpanTest, ProvidesCheckedAndFallibleSubviews) {
   reloco::span<const uint32_t> const_view = view;
   EXPECT_EQ(const_view.data(), values);
   EXPECT_EQ(const_view.size_bytes(), sizeof(values));
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(SpanTest, Contains) {

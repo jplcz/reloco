@@ -111,7 +111,9 @@ struct skipping {
 inline skipping make_skipping(cursor c, int step) { return skipping{c, step}; }
 inline skipping cursor::skip(int step) const { return skipping{*this, step}; }
 inline skipping cursor::skip_by_copy(int step) const { return make_skipping(*this, step); }
-inline cursor walk(const toy::vec<int> &v) { return cursor{&v[0], &v[0] + v.size()}; }
+inline cursor walk(const toy::vec<int> &v) {
+  RULES_UNSAFE("one past the last element of v is a valid end pointer") { return cursor{v.data(), v.data() + v.size()}; }
+}
 } // namespace a1
 
 // case: good adaptor_copies_temporary_iterator run

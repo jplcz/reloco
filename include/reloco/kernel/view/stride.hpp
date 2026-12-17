@@ -91,6 +91,7 @@ public:
 private:
   template <std::size_t I, class Marker, std::size_t K>
   [[nodiscard]] static constexpr std::size_t leaf_value(const reloco::array<std::size_t, K> &values) noexcept {
+
     if constexpr (is_dynamic_stride_v<Marker>)
       return values[dynamic_before<I, S...>()];
     else

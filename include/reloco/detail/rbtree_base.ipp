@@ -7,9 +7,6 @@
 // by `rbtree_base.hpp` (header-only build) or by the one translation unit
 // building a shared library -- see `reloco_extern.hpp`.
 
-// Unsafe by design: red-black rebalancing relinks raw node pointers; reached only through the checked public API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 // Colour/rotation helpers (`rb_detail`) live inline in `rbtree_base.hpp`.
 
 RELOCO_API void rb_insert_fixup(node_header *&root, node_header *node) noexcept {
@@ -160,5 +157,3 @@ RELOCO_API void rb_unlink(node_header *&root, node_header *node) noexcept {
   if (child)
     child->set_aux(black);
 }
-
-RELOCO_END_UNSAFE_CODE

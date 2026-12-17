@@ -59,8 +59,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class intrusive_ptr;
@@ -244,7 +242,8 @@ public:
    * The caller must own exactly one reference to `*ptr` and must not release
    * it itself afterwards.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE static intrusive_ptr unsafe_adopt(T *ptr) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up") static intrusive_ptr
+      unsafe_adopt(T *ptr) noexcept {
     return intrusive_ptr(ptr);
   }
 
@@ -252,7 +251,8 @@ public:
    * @brief Creates a new owning reference to `*ptr`, adding one to the
    * count. `ptr` must point at a live object (or be null).
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE static intrusive_ptr unsafe_retain(T *ptr) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a pointer to a live object") static intrusive_ptr
+      unsafe_retain(T *ptr) noexcept {
     intrusive_ptr result(ptr);
     result.retain();
     return result;
@@ -279,7 +279,7 @@ public:
    * @brief Returns the raw pointer with only a `RELOCO_DEBUG_ASSERT` null
    * check (compiled out under `NDEBUG`). Use once non-null is established.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "intrusive_ptr: access of null intrusive_ptr");
     return ptr_;
   }
@@ -310,7 +310,10 @@ public:
    * raw pointer; the caller now owns that reference (hand it back with
    * `unsafe_adopt`, e.g. when passing ownership through a C API).
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_release() & noexcept { return std::exchange(ptr_, nullptr); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers adopt or release the returned reference exactly once") T *unsafe_release() & noexcept {
+    return std::exchange(ptr_, nullptr);
+  }
 
 private:
   constexpr explicit intrusive_ptr(T *ptr) noexcept : ptr_(ptr) {}
@@ -435,11 +438,13 @@ private:
   // Runs on the last release: `T` is the most-derived type the factory
   // allocated, so the right destructor and size are used even through a base pointer.
   template <typename T> static void destroy_impl(const intrusive_ref_counted &self) noexcept {
-    const allocator_ref alloc = self.alloc_;
-    // NOLINTNEXTLINE(reloco-banned-construct): allocated mutable, seen const only via the release hook.
-    T *obj = const_cast<T *>(static_cast<const T *>(&self));
-    obj->~T();
-    alloc.deallocate(obj, sizeof(T));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      const allocator_ref alloc = self.alloc_;
+      // NOLINTNEXTLINE(reloco-banned-construct): allocated mutable, seen const only via the release hook.
+      T *obj = const_cast<T *>(static_cast<const T *>(&self));
+      obj->~T();
+      alloc.deallocate(obj, sizeof(T));
+    }
   }
 
   template <typename T> void bind_allocation(allocator_ref alloc) noexcept {
@@ -468,24 +473,27 @@ private:
  */
 template <typename T, typename... Args>
 [[nodiscard]] result<intrusive_ptr<T>> try_allocate_intrusive(allocator_ref alloc, Args &&...args) noexcept {
-  static_assert(std::is_base_of_v<detail::intrusive_ref_counted_tag, T>,
-                "try_allocate_intrusive: T must derive from intrusive_ref_counted<...>; types with a custom "
-                "intrusive_ptr_traits manage their own storage");
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    static_assert(std::is_base_of_v<detail::intrusive_ref_counted_tag, T>,
+                  "try_allocate_intrusive: T must derive from intrusive_ref_counted<...>; types with a custom "
+                  "intrusive_ptr_traits manage their own storage");
 
-  auto block = alloc.allocate(sizeof(T), alignof(T));
-  if (!block)
-    return reloco::unexpected(block.error());
-  auto *raw_ptr = static_cast<T *>(block->ptr);
+    auto block = alloc.allocate(sizeof(T), alignof(T));
+    if (!block)
+      return reloco::unexpected(block.error());
+    auto *raw_ptr = static_cast<T *>(block->ptr);
 
-  auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
-  if (!ctor_res) {
-    alloc.deallocate(block->ptr, block->size);
-    return reloco::unexpected(ctor_res.error());
+    auto ctor_res = construction_helpers::try_construct<T>(alloc, raw_ptr, std::forward<Args>(args)...);
+    if (!ctor_res) {
+      alloc.deallocate(block->ptr, block->size);
+      return reloco::unexpected(ctor_res.error());
+    }
+
+    raw_ptr->template bind_allocation<T>(alloc);
+    auto owner = intrusive_ptr<T>::unsafe_retain(raw_ptr);
+    return owner;
   }
-
-  raw_ptr->template bind_allocation<T>(alloc);
-  auto owner = intrusive_ptr<T>::unsafe_retain(raw_ptr);
-  return owner;
 }
 
 /** @brief `try_allocate_intrusive` using the process-wide default allocator
@@ -538,5 +546,3 @@ template <typename T> struct hash<reloco::intrusive_ptr<T>> {
 };
 
 } // namespace std
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

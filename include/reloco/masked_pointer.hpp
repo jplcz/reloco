@@ -95,8 +95,6 @@
 #include <ptrauth.h>
 #endif
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 namespace security {
 
@@ -423,5 +421,3 @@ void swap(masked_pointer<T, AuthPolicy> &lhs, masked_pointer<T, AuthPolicy> &rhs
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

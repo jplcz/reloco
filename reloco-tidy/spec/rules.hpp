@@ -8,6 +8,9 @@
 
 #include <cstddef>
 
+// RELOCO_UNSAFE("reason"): an unsafe block or function, spelled the way reloco's lifetime.hpp spells it.
+#define RULES_UNSAFE(reason) [[clang::annotate("reloco_unsafe", reason)]]
+
 namespace rules {
 inline volatile long sunk = 0;
 inline void sink(long v) noexcept { sunk = sunk + v; }

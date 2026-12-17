@@ -39,11 +39,6 @@
 #include <type_traits>
 #include <utility>
 
-// Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their uninitialized
-// storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through their checked API.
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco::detail {
 
 /** @brief Default minimum degree: nodes of about 256 bytes of elements, between 3 and 32 (capacity 5 to 63). */
@@ -93,8 +88,10 @@ public:
   btree_const_iterator &operator++() noexcept {
     RELOCO_ASSERT(node_ != nullptr, "incrementing a B-tree end() iterator");
     if (!node_->leaf) {
+
       const node *n = static_cast<const internal *>(node_)->children[index_ + 1];
       while (!n->leaf) {
+
         n = static_cast<const internal *>(n)->children[0];
       }
       node_ = n;
@@ -122,6 +119,7 @@ public:
       RELOCO_ASSERT(root_ != nullptr, "decrementing end() of an empty B-tree");
       const node *n = root_;
       while (!n->leaf) {
+
         n = static_cast<const internal *>(n)->children[n->count];
       }
       node_ = n;
@@ -129,8 +127,10 @@ public:
       return *this;
     }
     if (!node_->leaf) {
+
       const node *n = static_cast<const internal *>(node_)->children[index_];
       while (!n->leaf) {
+
         n = static_cast<const internal *>(n)->children[n->count];
       }
       node_ = n;
@@ -501,7 +501,11 @@ public:
         value_type moved = other.remove_at(first, 0);
         node *n = mutable_node(existing.node_);
         slot(n, existing.index_)->~T();
-        ::new (static_cast<void *>(slot(n, existing.index_))) T(std::move(moved));
+        RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
+                      "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
+                      "their checked API.") {
+          ::new (static_cast<void *>(slot(n, existing.index_))) T(std::move(moved));
+        }
         continue;
       }
       auto plan = prepare_insert(key_of(*slot(first, 0)));
@@ -568,10 +572,13 @@ private:
   }
   static node *child_of(node *n, std::size_t i) noexcept { return static_cast<internal *>(n)->children[i]; }
   static const node *child_of(const node *n, std::size_t i) noexcept {
+
     return static_cast<const internal *>(n)->children[i];
   }
   static void set_child(node *n, std::size_t i, node *c) noexcept {
+
     static_cast<internal *>(n)->children[i] = c;
+
     c->parent = n;
     c->parent_index = static_cast<std::uint16_t>(i);
   }
@@ -584,7 +591,11 @@ private:
 
   /** @brief Moves element @p sj of @p src into empty slot @p dj of @p dst. */
   static void move_element(node *dst, std::size_t dj, node *src, std::size_t sj) noexcept {
-    ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj)));
+    RELOCO_UNSAFE(
+        "Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their uninitialized "
+        "storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through their checked API.") {
+      ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj)));
+    }
     slot(src, sj)->~T();
   }
 
@@ -631,22 +642,34 @@ private:
 
   result<node *> allocate_node(bool leaf) noexcept {
     const std::size_t bytes = leaf ? sizeof(node) : sizeof(internal);
-    auto block = alloc_.allocate(bytes, leaf ? alignof(node) : alignof(internal));
-    if (!block) {
-      return reloco::unexpected(block.error());
+    RELOCO_UNSAFE(
+        "Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their uninitialized "
+        "storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through their checked API.") {
+      auto block = alloc_.allocate(bytes, leaf ? alignof(node) : alignof(internal));
+      if (!block) {
+        return reloco::unexpected(block.error());
+      }
+      node *n = leaf ? ::new (block->ptr) node : static_cast<node *>(::new (block->ptr) internal);
+      n->leaf = leaf;
+      return n;
     }
-    node *n = leaf ? ::new (block->ptr) node : static_cast<node *>(::new (block->ptr) internal);
-    n->leaf = leaf;
-    return n;
   }
 
   void free_node(node *n) noexcept {
     if (n->leaf) {
       n->~node();
-      alloc_.deallocate(n, sizeof(node));
+      RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
+                    "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
+                    "their checked API.") {
+        alloc_.deallocate(n, sizeof(node));
+      }
     } else {
       static_cast<internal *>(n)->~internal();
-      alloc_.deallocate(n, sizeof(internal));
+      RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
+                    "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
+                    "their checked API.") {
+        alloc_.deallocate(n, sizeof(internal));
+      }
     }
   }
 
@@ -761,7 +784,11 @@ private:
         for (std::size_t j = n->count; j > i; --j) {
           move_element(n, j, n, j - 1U);
         }
-        ::new (static_cast<void *>(slot(n, i))) T(std::move(value));
+        RELOCO_UNSAFE("Unsafe by design: nodes are raw allocations linked by raw pointers, and elements live in their "
+                      "uninitialized storage; the safe, typed facade is `btree_map`/`btree_set`, reached only through "
+                      "their checked API.") {
+          ::new (static_cast<void *>(slot(n, i))) T(std::move(value));
+        }
         ++n->count;
         ++size_;
         RELOCO_ASSERT(plan.spare_leaves == nullptr && plan.spare_internals == nullptr,
@@ -922,6 +949,3 @@ private:
 };
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE

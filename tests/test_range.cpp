@@ -124,14 +124,13 @@ TEST(RangeTest, VectorDrain) {
 TEST(RangeTest, VectorSplice) {
   auto v = numbers(5);
   const int longer[] = {7, 8, 9};
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
+
   ASSERT_TRUE(v.try_splice(reloco::range(1, 3), reloco::span<const int>(longer, 3)));
   EXPECT_TRUE(equals(v, {0, 7, 8, 9, 3, 4}));
   ASSERT_TRUE(v.try_splice(reloco::range(1, 4), reloco::span<const int>(longer, 1)));
   EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
   EXPECT_FALSE(v.try_splice(reloco::range(2, 9), reloco::span<const int>(longer, 1)));
   EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
 }
 
 TEST(RangeTest, SpanCopyWithin) {

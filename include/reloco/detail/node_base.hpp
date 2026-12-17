@@ -53,11 +53,6 @@
 #include <cstdint>
 #include <new>
 
-// Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers never escape the
-// public API. Exempt from reloco-tidy memory-safety rules; everything here is reached only through the checked public
-// API.
-RELOCO_BEGIN_UNSAFE_CODE
-
 namespace reloco::detail {
 
 /**
@@ -139,36 +134,48 @@ public:
   /// @brief The payload storage belonging to @p node -- uninitialized
   /// bytes until the caller constructs a `T` there via `type_operations`.
   [[nodiscard]] static void *payload_of(header *node, const type_metadata &type) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // codeql[cpp/suspicious-pointer-scaling] - False positive: payload_offset is intentionally in bytes
-    return std::launder(reinterpret_cast<std::byte *>(node) + payload_offset(type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      return std::launder(reinterpret_cast<std::byte *>(node) + payload_offset(type));
+    }
   }
 
   /// @brief `const`-qualified overload of `payload_of(header *, const type_metadata &)`.
   [[nodiscard]] static const void *payload_of(const header *node, const type_metadata &type) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     // codeql[cpp/suspicious-pointer-scaling] - False positive: payload_offset is intentionally in bytes
-    return std::launder(reinterpret_cast<const std::byte *>(node) + payload_offset(type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      return std::launder(reinterpret_cast<const std::byte *>(node) + payload_offset(type));
+    }
   }
 
   /// @brief Recovers the node header from a pointer to its payload, i.e.
   /// the inverse of `payload_of()`: `header_of(payload_of(node, type),
   /// type) == node`.
   [[nodiscard]] static header *header_of(void *payload, const type_metadata &type) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    return std::launder(
-        reinterpret_cast<header *>(static_cast<void *>(static_cast<std::byte *>(payload) - payload_offset(type))));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      return std::launder(
+          reinterpret_cast<header *>(static_cast<void *>(static_cast<std::byte *>(payload) - payload_offset(type))));
+    }
   }
 
   /// @brief `const`-qualified overload of `header_of(void *, const type_metadata &)`.
   [[nodiscard]] static const header *header_of(const void *payload, const type_metadata &type) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    return std::launder(reinterpret_cast<const header *>(
-        static_cast<const void *>(static_cast<const std::byte *>(payload) - payload_offset(type))));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      return std::launder(reinterpret_cast<const header *>(
+          static_cast<const void *>(static_cast<const std::byte *>(payload) - payload_offset(type))));
+    }
   }
 
   /**
@@ -179,12 +186,16 @@ public:
    * `clone_one` at `payload_of(*result, type)`.
    */
   [[nodiscard]] static result<header *> try_allocate_node(allocator_ref alloc, const type_metadata &type) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    auto block = alloc.allocate(node_size(type), node_alignment(type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
-    if (!block)
-      return reloco::unexpected(block.error());
-    return ::new (block->ptr) header();
+
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      auto block = alloc.allocate(node_size(type), node_alignment(type));
+
+      if (!block)
+        return reloco::unexpected(block.error());
+      return ::new (block->ptr) header();
+    }
   }
 
   /**
@@ -196,13 +207,14 @@ public:
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   static void deallocate_node(allocator_ref alloc, header *node, const type_metadata &type) noexcept {
     node->~header();
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-    alloc.deallocate(node, node_size(type));
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
+    RELOCO_UNSAFE("Unsafe by design: node allocation hands out raw storage that the typed containers wrap; pointers "
+                  "never escape the public API. Exempt from reloco-tidy memory-safety rules; everything here is "
+                  "reached only through the checked public API.") {
+      alloc.deallocate(node, node_size(type));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 };
 
 } // namespace reloco::detail
-
-RELOCO_END_UNSAFE_CODE

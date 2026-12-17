@@ -30,8 +30,6 @@
 
 namespace reloco {
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 template <std::size_t Capacity, typename CharT = char, typename TraitsT = std::char_traits<CharT>>
 class RELOCO_OWNER basic_inline_string
     : public detail::string_ops_base<basic_inline_string<Capacity, CharT, TraitsT>, CharT, TraitsT> {
@@ -54,7 +52,9 @@ public:
 
   RELOCO_BLOCK_RVALUE_ACCESS(CharT);
 
-  constexpr basic_inline_string() noexcept { data_[0] = CharT(); }
+  constexpr basic_inline_string() noexcept {
+    RELOCO_UNSAFE("data_ holds Capacity + 1 characters, so index 0 exists") { data_[0] = CharT(); }
+  }
 
   // Trivial copy and move semantics (behaves like array)
   constexpr basic_inline_string(const basic_inline_string &) noexcept = default;
@@ -105,7 +105,10 @@ public:
   [[nodiscard]] result<void> try_assign(view_type sv) & noexcept {
     if (sv.empty()) {
       size_ = 0;
-      data_[0] = CharT();
+      RELOCO_UNSAFE(
+          "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+        data_[0] = CharT();
+      }
       return {};
     }
 
@@ -117,7 +120,10 @@ public:
     // TraitsT::move handles both non-overlapping and overlapping memory (aliases)
     TraitsT::move(data_, sv.data(), sv.size());
     size_ = new_size;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
@@ -134,7 +140,10 @@ public:
     // They are disjoint regions, so copy/move works without temporary buffers.
     TraitsT::copy(data_ + size_, sv.data(), sv.size());
     size_ += sv.size();
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
@@ -143,14 +152,20 @@ public:
   void pop_back() & noexcept {
     RELOCO_ASSERT(!empty(), "pop_back() called on empty string");
     --size_;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
   }
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
     if (empty())
       return reloco::unexpected(error::container_empty);
     --size_;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
@@ -176,7 +191,10 @@ public:
     }
 
     size_ += sv.size();
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
@@ -187,7 +205,10 @@ public:
       return;
     TraitsT::move(data_ + pos, data_ + pos + actual, size_ - pos - actual);
     size_ -= actual;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
   }
 
   [[nodiscard]] result<void> try_erase(size_type pos = 0, size_type count = npos) & noexcept {
@@ -198,7 +219,10 @@ public:
       return {};
     TraitsT::move(data_ + pos, data_ + pos + actual, size_ - pos - actual);
     size_ -= actual;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
@@ -211,109 +235,119 @@ public:
     }
 
     size_ = count;
-    data_[size_] = CharT();
+    RELOCO_UNSAFE(
+        "data_ holds Capacity + 1 characters and size_ never exceeds Capacity, so the terminator slot exists") {
+      data_[size_] = CharT();
+    }
     return {};
   }
 
   RELOCO_REINITIALIZES void clear() & noexcept {
     size_ = 0;
-    data_[0] = CharT();
+    RELOCO_UNSAFE("data_ holds Capacity + 1 characters, so index 0 exists") { data_[0] = CharT(); }
   }
 
   RELOCO_CHECKED [[nodiscard]] reference operator[](size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
   RELOCO_CHECKED [[nodiscard]] const_reference operator[](size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
   [[nodiscard]] reference at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
   [[nodiscard]] const_reference at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(data_[pos]);
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return std::ref(data_[pos]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>>
   try_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::cref(data_[pos]);
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return std::cref(data_[pos]); }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE reference unsafe_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") reference
+      unsafe_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
     return data_[pos];
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_reference
-  unsafe_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const_reference
+      unsafe_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
     return data_[pos];
   }
 
   [[nodiscard]] reference front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "front() called on empty string");
-    return data_[0];
+    RELOCO_UNSAFE("the string was checked not to be empty") { return data_[0]; }
   }
 
   [[nodiscard]] const_reference front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "front() called on empty string");
-    return data_[0];
+    RELOCO_UNSAFE("the string was checked not to be empty") { return data_[0]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::ref(data_[0]);
+    RELOCO_UNSAFE("the string was checked not to be empty") { return std::ref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::cref(data_[0]);
+    RELOCO_UNSAFE("the string was checked not to be empty") { return std::cref(data_[0]); }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE reference unsafe_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
+      unsafe_front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty string");
     return data_[0];
   }
 
   [[nodiscard]] reference back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty string");
-    return data_[size_ - 1];
+    RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") { return data_[size_ - 1]; }
   }
 
   [[nodiscard]] const_reference back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty string");
-    return data_[size_ - 1];
+    RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") { return data_[size_ - 1]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<CharT>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::ref(data_[size_ - 1]);
+    RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") {
+      return std::ref(data_[size_ - 1]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::cref(data_[size_ - 1]);
+    RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") {
+      return std::cref(data_[size_ - 1]);
+    }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE reference unsafe_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
+      unsafe_back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty string");
     return data_[size_ - 1];
   }
@@ -328,11 +362,13 @@ public:
    * no bounds tracking of its own -- the caller must not read past the null
    * terminator or outlive `*this`.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_pointer unsafe_c_str() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers do not use the pointer after the string changes or is destroyed") const_pointer
+      unsafe_c_str() const & noexcept RELOCO_LIFETIMEBOUND {
     return data_;
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_pointer unsafe_c_str() const && = delete;
+  [[nodiscard]] RELOCO_UNSAFE("callers do not use the pointer after the string changes or is destroyed") const_pointer
+      unsafe_c_str() const && = delete;
 
   /**
    * @brief Copies the contents into a new string type @p Other (e.g. `string`, `sso_string<N>`,
@@ -414,8 +450,6 @@ private:
   CharT data_[Capacity + 1]{};
   size_type size_{0};
 };
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 template <std::size_t Capacity> using inline_string = basic_inline_string<Capacity, char>;
 template <std::size_t Capacity> using inline_wstring = basic_inline_string<Capacity, wchar_t>;

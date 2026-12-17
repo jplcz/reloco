@@ -33,8 +33,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename Signature, size_t Capacity = 32> class inplace_function; // Primary template undefined
@@ -95,14 +93,16 @@ public:
                 std::enable_if_t<!std::is_same_v<Decayed, inplace_function> && std::is_invocable_r_v<R, F &&, Args...>>>
   // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::function: implicit from any callable.
   inplace_function(F &&f) noexcept(std::is_nothrow_constructible_v<Decayed, F &&>) RELOCO_RETURN_TYPESTATE(unconsumed) {
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
 
-    static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds inplace_function Capacity. "
-                                               "Increase Capacity or capture fewer variables by value.");
+      static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds inplace_function Capacity. "
+                                                 "Increase Capacity or capture fewer variables by value.");
 
-    static_assert(alignof(Decayed) <= alignof(std::max_align_t), "Functor alignment exceeds std::max_align_t.");
+      static_assert(alignof(Decayed) <= alignof(std::max_align_t), "Functor alignment exceeds std::max_align_t.");
 
-    new (storage_) Decayed(std::forward<F>(f));
-    vptr_ = &vtable_for<Decayed>;
+      new (storage_) Decayed(std::forward<F>(f));
+      vptr_ = &vtable_for<Decayed>;
+    }
   }
 
   inplace_function(const inplace_function &) = delete;
@@ -144,14 +144,16 @@ public:
                 std::enable_if_t<!std::is_same_v<Decayed, inplace_function> && std::is_invocable_r_v<R, F &&, Args...>>>
   inplace_function &operator=(F &&f) & noexcept(std::is_nothrow_constructible_v<Decayed, F &&>)
       RELOCO_SET_TYPESTATE(unconsumed) {
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
 
-    static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds Capacity.");
-    static_assert(alignof(Decayed) <= alignof(std::max_align_t), "Functor over-aligned.");
+      static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds Capacity.");
+      static_assert(alignof(Decayed) <= alignof(std::max_align_t), "Functor over-aligned.");
 
-    reset();
-    new (storage_) Decayed(std::forward<F>(f));
-    vptr_ = &vtable_for<Decayed>;
-    return *this;
+      reset();
+      new (storage_) Decayed(std::forward<F>(f));
+      vptr_ = &vtable_for<Decayed>;
+      return *this;
+    }
   }
 
   [[nodiscard]] constexpr bool has_value() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) { return vptr_ != nullptr; }
@@ -171,7 +173,8 @@ public:
   /**
    * @brief Unsafe tier: Bypasses the empty check for hot paths.
    */
-  RELOCO_UNSAFE_BUFFER_USAGE R unsafe_invoke(Args... args) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  RELOCO_UNSAFE("callers ensure it is not empty")
+  R unsafe_invoke(Args... args) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_DEBUG_ASSERT(vptr_ != nullptr, "inplace_function: unsafe_invoke while empty");
     return vptr_->invoke(storage_, std::forward<Args>(args)...);
   }
@@ -223,5 +226,3 @@ void swap(inplace_function<Signature, Capacity> &lhs, inplace_function<Signature
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

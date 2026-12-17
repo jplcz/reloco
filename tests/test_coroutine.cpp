@@ -310,20 +310,22 @@ TEST_F(CoroutineTest, ExecutorRunsTaskAndResumesAfterWake) {
 TEST_F(CoroutineTest, ExecutorRejectsSpawnWhenFull) {
   reloco::static_executor<1> ex;
   int steps = 0;
-  auto first = ex.try_spawn([](int *n) -> task<void> {
-    ++*n;
-    co_return;
-  }(&steps));
-  ASSERT_TRUE(first.has_value());
-  auto second = ex.try_spawn([](int *n) -> task<void> {
-    ++*n;
-    co_return;
-  }(&steps));
-  ASSERT_FALSE(second.has_value());
-  EXPECT_EQ(second.error(), error::capacity_exceeded);
-  ex.run_until_idle();
-  EXPECT_EQ(steps, 1);
-  EXPECT_TRUE(ex.try_spawn([]() -> task<void> { co_return; }()).has_value()); // slot reused after completion
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto first = ex.try_spawn([](int *n) -> task<void> {
+      ++*n;
+      co_return;
+    }(&steps));
+    ASSERT_TRUE(first.has_value());
+    auto second = ex.try_spawn([](int *n) -> task<void> {
+      ++*n;
+      co_return;
+    }(&steps));
+    ASSERT_FALSE(second.has_value());
+    EXPECT_EQ(second.error(), error::capacity_exceeded);
+    ex.run_until_idle();
+    EXPECT_EQ(steps, 1);
+    EXPECT_TRUE(ex.try_spawn([]() -> task<void> { co_return; }()).has_value());
+  } // slot reused after completion
 }
 
 TEST_F(CoroutineTest, TimerQueueWakesDueSleepersOnly) {

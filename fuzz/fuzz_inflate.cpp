@@ -46,8 +46,6 @@ reloco::result<reloco::inflate_result> decode(container c, reloco::span<const st
 
 #if defined(RELOCO_FUZZ_HAVE_ZLIB)
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 int window_bits(container c, int bits) noexcept {
   switch (c) {
   case container::raw:
@@ -139,8 +137,6 @@ void round_trip(input &in) {
   RELOCO_FUZZ_CHECK(r->produced == plain.size());
   RELOCO_FUZZ_CHECK(reloco_fuzz::same(out.data(), plain.data(), plain.size()));
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
 
 #endif
 

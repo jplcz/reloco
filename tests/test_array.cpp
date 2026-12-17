@@ -71,12 +71,15 @@ TEST(ArrayTest, SupportsAggregateAccessAndStructuredBindings) {
 TEST(ArrayTest, UncheckedAtReadsAndWritesWithoutChecks) {
   reloco::array<int, 3> values{1, 2, 3};
   const auto &const_values = values;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  values.unchecked_at(2) = 30;
-  EXPECT_EQ(const_values.unchecked_at(2), 30);
-  EXPECT_EQ(values.unchecked_at(0), 1);
-  RELOCO_END_UNSAFE_BUFFER_USAGE
-  static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unchecked_at(0)), int &>);
+
+  RELOCO_UNSAFE(
+      "indexes 0 and 2 are below the array's size of 3; the zero-size case is only named in an unevaluated decltype") {
+    values.unchecked_at(2) = 30;
+    EXPECT_EQ(const_values.unchecked_at(2), 30);
+    EXPECT_EQ(values.unchecked_at(0), 1);
+
+    static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unchecked_at(0)), int &>);
+  }
 }
 
 TEST(ArrayTest, ProvidesSpanSubviewsAndMapping) {
@@ -116,7 +119,9 @@ TEST(ArrayTest, SupportsFillSwapComparisonAndZeroSize) {
   EXPECT_FALSE(empty.try_at(0).has_value());
   EXPECT_FALSE(empty.try_front().has_value());
   EXPECT_FALSE(empty.try_back().has_value());
-  static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unsafe_at(0)), int &>);
+  RELOCO_UNSAFE("the zero-size array is only named in an unevaluated decltype") {
+    static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unsafe_at(0)), int &>);
+  }
 
   const auto mapped = empty.map([](int value) noexcept { return static_cast<long>(value); });
   static_assert(std::is_same_v<decltype(mapped), const reloco::array<long, 0>>);

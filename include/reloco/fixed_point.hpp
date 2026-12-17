@@ -296,6 +296,7 @@ public:
 
     constexpr std::size_t taylor_terms = 16;
     array<fixed_point, taylor_terms> coefficients;
+
     coefficients[0] = from_int(1);
     for (std::size_t n = 1; n < taylor_terms; ++n)
       // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
@@ -322,6 +323,7 @@ template <typename Rep, unsigned FracBits>
   using fp = fixed_point<Rep, FracBits>;
   if (coefficients.empty())
     return fp();
+
   fp result = coefficients[coefficients.size() - 1];
   for (std::size_t i = coefficients.size() - 1; i > 0; --i)
     result = result * x + coefficients[i - 1];

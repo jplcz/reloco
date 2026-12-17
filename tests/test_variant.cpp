@@ -12,8 +12,6 @@
 
 using namespace reloco;
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 TEST(VariantTest, IsBehavesLikeHoldsAlternative) {
   variant<int, std::string> v(42);
 
@@ -165,11 +163,11 @@ TEST(VariantTest, TryGetMutableReferenceCanModifyActiveAlternative) {
 TEST(VariantTest, UnsafeGetReturnsActiveAlternative) {
   variant<int, std::string> v(9);
 
-  EXPECT_EQ(v.unsafe_get<int>(), 9);
-  EXPECT_EQ(std::as_const(v).unsafe_get<int>(), 9);
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(v.unsafe_get<int>(), 9);
+    EXPECT_EQ(std::as_const(v).unsafe_get<int>(), 9);
 
-  v.unsafe_get<int>() = 11;
+    v.unsafe_get<int>() = 11;
+  }
   EXPECT_EQ(std::get<int>(v), 11);
 }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

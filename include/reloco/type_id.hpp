@@ -181,12 +181,12 @@ namespace detail {
 /** @brief FNV-1a 64 of a registered `type_id` name; never 0 (0 means "no name identity"). */
 [[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *RELOCO_STATIC_STR name) noexcept {
   std::uint64_t h = UINT64_C(0xcbf29ce484222325);
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (; *name != '\0'; ++name) {
     h ^= static_cast<unsigned char>(*name);
     h *= UINT64_C(0x100000001b3);
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return h != 0 ? h : 1;
 }
 
@@ -216,13 +216,11 @@ struct type_id_ident {
 /** @brief Compares two registered names (only reached when their keys already match). */
 [[nodiscard]] constexpr bool type_id_names_equal(const char *RELOCO_STATIC_STR a,
                                                  const char *RELOCO_STATIC_STR b) noexcept {
-  // No pointer-equality shortcut: whether two equal literals share storage is unspecified, so that comparison is
-  // not a constant expression.
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (; *a != '\0' && *a == *b; ++a, ++b) {
   }
   const bool equal = *a == *b;
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return equal;
 }
 
@@ -384,11 +382,11 @@ public:
         return quals_ < other.quals_;
       const char *a = ident_;
       const char *b = other.ident_;
-      RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
       for (; *a != '\0' && *a == *b; ++a, ++b) {
       }
       const bool less = static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
-      RELOCO_END_UNSAFE_BUFFER_USAGE
+
       return less;
     }
     return std::less<const void *>{}(tag_, other.tag_);

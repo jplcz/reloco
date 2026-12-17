@@ -251,7 +251,10 @@ public:
    */
   [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) { return std::move(value_); }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure no other thread accesses the value meanwhile")
+      T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    return value_;
+  }
 
 private:
   friend class condvar;

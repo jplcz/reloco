@@ -183,7 +183,9 @@ public:
    * different alternative is active is undefined behavior, exactly like
    * `optional<T>::unsafe_value()`.
    */
-  template <typename T> [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_get() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T>
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure the requested alternative is active") T &unsafe_get() & noexcept
+      RELOCO_LIFETIMEBOUND {
     auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this));
     RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
     return *value;
@@ -191,13 +193,16 @@ public:
 
   /** @copydoc unsafe_get() & */
   template <typename T>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure the requested alternative is active") const T &unsafe_get()
+      const & noexcept RELOCO_LIFETIMEBOUND {
     const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this));
     RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
     return *value;
   }
 
-  template <typename T> RELOCO_UNSAFE_BUFFER_USAGE [[nodiscard]] const T &unsafe_get() const && = delete;
+  template <typename T>
+  RELOCO_UNSAFE("callers ensure the requested alternative is active")
+  [[nodiscard]] const T &unsafe_get() const && = delete;
 
   /**
    * @brief Rust `match`-expression equivalent: dispatches to whichever

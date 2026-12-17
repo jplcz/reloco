@@ -130,23 +130,23 @@ TEST_F(SpscRingBufferTest, StructIoAndEmplacement) {
   Point p1{100, 200};
   ASSERT_TRUE(buf.try_write_object(p1).has_value());
 
-  // Emplace directly into the ring buffer zero-copy
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE;
-  auto p2_res = buf.try_emplace<Point>(300u, 400u);
-  RELOCO_END_UNSAFE_BUFFER_USAGE;
-  ASSERT_TRUE(p2_res.has_value());
-  EXPECT_EQ(p2_res.value()->x, 300);
+  RELOCO_UNSAFE("the emplaced Point is read only before the slot is committed and consumed") {
+    auto p2_res = buf.try_emplace<Point>(300u, 400u);
 
-  // Read them back
-  auto r1 = buf.try_read_object<Point>();
-  ASSERT_TRUE(r1.has_value());
-  EXPECT_EQ(r1->x, 100);
-  EXPECT_EQ(r1->y, 200);
+    ASSERT_TRUE(p2_res.has_value());
+    EXPECT_EQ(p2_res.value()->x, 300);
 
-  auto r2 = buf.try_read_object<Point>();
-  ASSERT_TRUE(r2.has_value());
-  EXPECT_EQ(r2->x, 300);
-  EXPECT_EQ(r2->y, 400);
+    // Read them back
+    auto r1 = buf.try_read_object<Point>();
+    ASSERT_TRUE(r1.has_value());
+    EXPECT_EQ(r1->x, 100);
+    EXPECT_EQ(r1->y, 200);
+
+    auto r2 = buf.try_read_object<Point>();
+    ASSERT_TRUE(r2.has_value());
+    EXPECT_EQ(r2->x, 300);
+    EXPECT_EQ(r2->y, 400);
+  }
 }
 
 TEST_F(SpscRingBufferTest, TransactionRollback) {

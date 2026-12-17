@@ -72,9 +72,6 @@
 #include <type_traits>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_CODE
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /** @brief The type of a `json` value. */
@@ -520,7 +517,10 @@ struct json_node {
     value.home_ = this;
   }
   [[nodiscard]] string_view key() const noexcept {
-    return string_view(reinterpret_cast<const char *>(this + 1), key_size);
+    RELOCO_UNSAFE(
+        "the node's key is stored right after it, key_size bytes long, in the block new_node sized for both") {
+      return string_view(reinterpret_cast<const char *>(this + 1), key_size);
+    }
   }
 };
 
@@ -768,8 +768,5 @@ inline string_view json::value(string_view key, string_view fallback) const & no
 #endif
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE
-RELOCO_END_UNSAFE_CODE
 
 #include "json_serialize.hpp"

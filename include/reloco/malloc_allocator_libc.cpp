@@ -139,8 +139,6 @@
 #include <cerrno>
 #endif
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace {
 
 // A plain, non-static helper rather than inlining RELOCO_MALLOC_ALLOCATOR
@@ -315,5 +313,3 @@ void operator delete[](void *ptr, std::align_val_t) noexcept { heap().free(ptr);
 void operator delete(void *ptr, std::size_t, std::align_val_t) noexcept { heap().free(ptr); }
 
 void operator delete[](void *ptr, std::size_t, std::align_val_t) noexcept { heap().free(ptr); }
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

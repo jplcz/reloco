@@ -135,10 +135,6 @@
 #include <new>
 #include <utility>
 
-// allocate_node()/erase() below call allocator_ref::allocate/deallocate,
-// which are RELOCO_UNSAFE_BUFFER_USAGE-marked -- see allocator.hpp/tls_provider.hpp.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -404,19 +400,26 @@ private:
   }
 
   [[nodiscard]] static result<node *> allocate_node(const OwnerKey &owner, allocator_ref alloc, T value) noexcept {
-    auto block = alloc.allocate(sizeof(node), alignof(node));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *n = ::new (block->ptr) node{{}, owner, alloc, std::move(value)};
-    return n;
+    RELOCO_UNSAFE(
+        "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+      auto block = alloc.allocate(sizeof(node), alignof(node));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *n = ::new (block->ptr) node{{}, owner, alloc, std::move(value)};
+      return n;
+    }
   }
 
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
+
   static void destroy_node(node &n) noexcept {
-    allocator_ref alloc = n.alloc;
-    n.~node();
-    alloc.deallocate(&n, sizeof(node));
+    RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
+      allocator_ref alloc = n.alloc;
+      n.~node();
+      alloc.deallocate(&n, sizeof(node));
+    }
   }
+
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
   RELOCO_NO_UNIQUE_ADDRESS Lock lock_{};
@@ -424,5 +427,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

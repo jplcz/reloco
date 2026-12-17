@@ -67,12 +67,14 @@ TEST(NodeBaseTest, PayloadIsUsableStorageForConstructingT) {
   auto node = node_base::try_allocate_node(heap(), type);
   ASSERT_TRUE(node);
 
-  auto *str = ::new (node_base::payload_of(*node, type)) std::string("hello node_base");
-  EXPECT_EQ(*str, "hello node_base");
-  EXPECT_EQ(node_base::header_of(str, type), *node);
+  RELOCO_UNSAFE("@@REASON@@") {
+    auto *str = ::new (node_base::payload_of(*node, type)) std::string("hello node_base");
+    EXPECT_EQ(*str, "hello node_base");
+    EXPECT_EQ(node_base::header_of(str, type), *node);
 
-  str->~basic_string();
-  node_base::deallocate_node(heap(), *node, type);
+    str->~basic_string();
+    node_base::deallocate_node(heap(), *node, type);
+  }
 }
 
 TEST(NodeBaseTest, OverAlignedPayloadStaysAligned) {

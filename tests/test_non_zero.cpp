@@ -24,29 +24,35 @@ TEST(NonZeroTest, TryCreateFailsForZero) {
 }
 
 TEST(NonZeroTest, UnsafeCreateWrapsTheValue) {
-  const auto nz = non_zero<int>::unsafe_create(7);
-  EXPECT_EQ(nz.get(), 7);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const auto nz = non_zero<int>::unsafe_create(7);
+    EXPECT_EQ(nz.get(), 7);
+  }
 }
 
 TEST(NonZeroTest, ImplicitConversionToUnderlyingType) {
-  const auto nz = non_zero<int>::unsafe_create(5);
-  const int value = nz;
-  EXPECT_EQ(value, 5);
-  EXPECT_EQ(nz + 1, 6);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const auto nz = non_zero<int>::unsafe_create(5);
+    const int value = nz;
+    EXPECT_EQ(value, 5);
+    EXPECT_EQ(nz + 1, 6);
+  }
 }
 
 TEST(NonZeroTest, Comparisons) {
-  const auto a = non_zero<int>::unsafe_create(3);
-  const auto b = non_zero<int>::unsafe_create(3);
-  const auto c = non_zero<int>::unsafe_create(5);
+  RELOCO_UNSAFE("@@REASON@@") {
+    const auto a = non_zero<int>::unsafe_create(3);
+    const auto b = non_zero<int>::unsafe_create(3);
+    const auto c = non_zero<int>::unsafe_create(5);
 
-  EXPECT_TRUE(a == b);
-  EXPECT_FALSE(a == c);
-  EXPECT_TRUE(a != c);
-  EXPECT_TRUE(a < c);
-  EXPECT_TRUE(c > a);
-  EXPECT_TRUE(a <= b);
-  EXPECT_TRUE(a >= b);
+    EXPECT_TRUE(a == b);
+    EXPECT_FALSE(a == c);
+    EXPECT_TRUE(a != c);
+    EXPECT_TRUE(a < c);
+    EXPECT_TRUE(c > a);
+    EXPECT_TRUE(a <= b);
+    EXPECT_TRUE(a >= b);
+  }
 }
 
 TEST(NonZeroTest, WorksWithDifferentIntegralTypes) {
@@ -58,6 +64,8 @@ TEST(NonZeroTest, WorksWithDifferentIntegralTypes) {
 }
 
 TEST(NonZeroTest, IsConstexprConstructible) {
-  constexpr auto nz = non_zero<int>::unsafe_create(9);
-  static_assert(nz.get() == 9, "non_zero<T>::get() must be usable in a constant expression");
+  RELOCO_UNSAFE("@@REASON@@") {
+    constexpr auto nz = non_zero<int>::unsafe_create(9);
+    static_assert(nz.get() == 9, "non_zero<T>::get() must be usable in a constant expression");
+  }
 }

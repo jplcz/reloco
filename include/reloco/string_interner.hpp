@@ -89,9 +89,7 @@ public:
       if (!block)
         return reloco::unexpected(block.error());
       copy = *block;
-      RELOCO_BEGIN_UNSAFE_CODE // the arena just gave copy text.size() bytes
-          stored = unsafe_store(copy, text);
-      RELOCO_END_UNSAFE_CODE
+      RELOCO_UNSAFE("the arena just gave copy text.size() bytes") { stored = unsafe_store(copy, text); }
     }
     // On any failure below, give the copy back: it is the arena's newest allocation, so the space is reused.
     if (auto pushed = strings_.try_push_back(stored); !pushed) {
@@ -142,10 +140,10 @@ public:
 private:
   // Copies @p text into @p block, which has room for it, and views the copy.
   [[nodiscard]] static string_view unsafe_store(mem_block block, string_view text) noexcept {
-    RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
     std::memcpy(block.ptr, text.data(), text.size());
     const string_view stored(static_cast<const char *>(block.ptr), text.size());
-    RELOCO_END_UNSAFE_BUFFER_USAGE
+
     return stored;
   }
 

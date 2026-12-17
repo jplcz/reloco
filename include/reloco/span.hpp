@@ -31,10 +31,6 @@
 #include <type_traits>
 #include <utility>
 
-// This class is the checked boundary around the raw pointer arithmetic needed
-// to implement a C++17-compatible contiguous view.
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 template <typename T> class vector; // complete type needed only where try_to_vector() is called (include vector.hpp)
@@ -171,7 +167,10 @@ public:
     }
 
     constexpr iterator &operator++() & noexcept {
-      ++m_ptr;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        ++m_ptr;
+      }
       --m_remaining_windows;
       return *this;
     }
@@ -268,8 +267,11 @@ public:
         return 0;
       }
       std::size_t n = 1;
-      while (n < m_remaining && (*m_same)(m_ptr[n - 1], m_ptr[n])) {
-        ++n;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        while (n < m_remaining && (*m_same)(m_ptr[n - 1], m_ptr[n])) {
+          ++n;
+        }
       }
       return n;
     }
@@ -436,14 +438,20 @@ public:
       }
       if constexpr (Reverse) {
         for (std::size_t i = m_hi; i > m_lo; --i) {
-          if (m_owner->m_pred(m_owner->m_ptr[i - 1])) {
-            return piece{i, m_hi, m_lo, i - 1, false};
+          RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                        "C++17-compatible contiguous view.") {
+            if (m_owner->m_pred(m_owner->m_ptr[i - 1])) {
+              return piece{i, m_hi, m_lo, i - 1, false};
+            }
           }
         }
       } else {
         for (std::size_t i = m_lo; i < m_hi; ++i) {
-          if (m_owner->m_pred(m_owner->m_ptr[i])) {
-            return piece{m_lo, i, i + 1, m_hi, false};
+          RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                        "C++17-compatible contiguous view.") {
+            if (m_owner->m_pred(m_owner->m_ptr[i])) {
+              return piece{m_lo, i, i + 1, m_hi, false};
+            }
           }
         }
       }
@@ -662,8 +670,8 @@ public:
   /**
    * @brief Creates a subspan with debug-only precondition checks.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr span<T>
-  unsafe_subspan(std::size_t offset, std::size_t count = static_cast<std::size_t>(-1)) const & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a range within the span") constexpr span<T> unsafe_subspan(
+      std::size_t offset, std::size_t count = static_cast<std::size_t>(-1)) const & noexcept {
     RELOCO_DEBUG_ASSERT(offset <= m_size, "subspan offset exceeds span size");
     const std::size_t rem = m_size - offset;
     const std::size_t actual_count = count == static_cast<std::size_t>(-1) ? rem : count;
@@ -675,8 +683,8 @@ public:
    * @brief Subspan `[offset, offset + count)` with no check at all, in any build mode; see `unchecked_at`.
    * @details For loops whose range was proven once, outside the loop. An out-of-range request is undefined behavior.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr span<T> unchecked_subspan(std::size_t offset,
-                                                                               std::size_t count) const & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a range within the span") constexpr span<T> unchecked_subspan(
+      std::size_t offset, std::size_t count) const & noexcept {
     return span<T>(pointer_at(offset), count);
   }
 
@@ -735,8 +743,11 @@ public:
    */
   [[nodiscard]] constexpr bool contains(const T &value) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (m_ptr[i] == value)
-        return true;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (m_ptr[i] == value)
+          return true;
+      }
     }
     return false;
   }
@@ -776,33 +787,35 @@ public:
    */
   template <typename KeyFn>
   [[nodiscard]] result<void> sort_by_cached_key(KeyFn key, allocator_ref alloc = default_allocator()) const & noexcept {
-    using key_t = std::decay_t<std::invoke_result_t<KeyFn &, const T &>>;
-    using entry_t = std::pair<key_t, std::size_t>;
-    if (m_size < 2)
+    RELOCO_UNSAFE("The scratch block is constructed, used and destroyed here; nothing outlives the call.") {
+      using key_t = std::decay_t<std::invoke_result_t<KeyFn &, const T &>>;
+      using entry_t = std::pair<key_t, std::size_t>;
+      if (m_size < 2)
+        return {};
+      if (m_size > static_cast<std::size_t>(-1) / sizeof(entry_t))
+        return reloco::unexpected(error::allocation_failed);
+      const std::size_t bytes = m_size * sizeof(entry_t);
+      auto block = alloc.allocate(bytes, alignof(entry_t));
+      if (!block)
+        return reloco::unexpected(block.error());
+      auto *entries = static_cast<entry_t *>(block.value().ptr);
+      for (std::size_t i = 0; i < m_size; ++i)
+        new (&entries[i]) entry_t(key(m_ptr[i]), i);
+      detail::stable_sort_no_alloc(entries, entries + m_size,
+                                   [](const entry_t &a, const entry_t &b) { return a.first < b.first; });
+      // Apply the permutation in place; `index < i` means that slot was already swapped away.
+      for (std::size_t i = 0; i < m_size; ++i) {
+        std::size_t index = entries[i].second;
+        while (index < i)
+          index = entries[index].second;
+        entries[i].second = index;
+        std::swap(m_ptr[i], m_ptr[index]);
+      }
+      for (std::size_t i = 0; i < m_size; ++i)
+        entries[i].~entry_t();
+      alloc.deallocate(block.value().ptr, bytes);
       return {};
-    if (m_size > static_cast<std::size_t>(-1) / sizeof(entry_t))
-      return reloco::unexpected(error::allocation_failed);
-    const std::size_t bytes = m_size * sizeof(entry_t);
-    auto block = alloc.allocate(bytes, alignof(entry_t));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *entries = static_cast<entry_t *>(block.value().ptr);
-    for (std::size_t i = 0; i < m_size; ++i)
-      new (&entries[i]) entry_t(key(m_ptr[i]), i);
-    detail::stable_sort_no_alloc(entries, entries + m_size,
-                                 [](const entry_t &a, const entry_t &b) { return a.first < b.first; });
-    // Apply the permutation in place; `index < i` means that slot was already swapped away.
-    for (std::size_t i = 0; i < m_size; ++i) {
-      std::size_t index = entries[i].second;
-      while (index < i)
-        index = entries[index].second;
-      entries[i].second = index;
-      std::swap(m_ptr[i], m_ptr[index]);
     }
-    for (std::size_t i = 0; i < m_size; ++i)
-      entries[i].~entry_t();
-    alloc.deallocate(block.value().ptr, bytes);
-    return {};
   }
 
   /**
@@ -844,13 +857,19 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      if (less(m_ptr[mid], value))
-        lo = mid + 1;
-      else
-        hi = mid;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (less(m_ptr[mid], value))
+          lo = mid + 1;
+        else
+          hi = mid;
+      }
     }
-    if (lo < m_size && !less(value, m_ptr[lo]) && !less(m_ptr[lo], value))
-      return optional<std::size_t>(lo);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      if (lo < m_size && !less(value, m_ptr[lo]) && !less(m_ptr[lo], value))
+        return optional<std::size_t>(lo);
+    }
     return optional<std::size_t>(nullopt);
   }
 
@@ -864,14 +883,20 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      if (key(m_ptr[mid]) < wanted) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (key(m_ptr[mid]) < wanted) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
       }
     }
-    if (lo < m_size && !(wanted < key(m_ptr[lo]))) {
-      return optional<std::size_t>(lo);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      if (lo < m_size && !(wanted < key(m_ptr[lo]))) {
+        return optional<std::size_t>(lo);
+      }
     }
     return optional<std::size_t>(nullopt);
   }
@@ -894,7 +919,9 @@ public:
   /**
    * @brief Returns the data pointer with a debug-only non-empty check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers ensure it is not empty and do not keep the pointer past the next change") constexpr T *unsafe_data()
+      const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "span has no data");
     return m_ptr;
   }
@@ -923,7 +950,10 @@ public:
    */
   RELOCO_CHECKED [[nodiscard]] constexpr T &operator[](std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(idx < m_size, "span index out of bounds");
-    return m_ptr[idx];
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return m_ptr[idx];
+    }
   }
 
   /**
@@ -932,14 +962,17 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     if (idx >= m_size)
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(m_ptr[idx]);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::ref(m_ptr[idx]);
+    }
   }
 
   /**
    * @brief Accesses an element with a debug-only bounds check.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &
-  unsafe_at(std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(
+      std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(idx < m_size, "span index out of bounds");
     return m_ptr[idx];
   }
@@ -951,8 +984,8 @@ public:
    * range in release builds, this call never emits a check or an assumption. An out-of-range @p idx is undefined
    * behavior.
    */
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &
-  unchecked_at(std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unchecked_at(
+      std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     return m_ptr[idx];
   }
 
@@ -965,7 +998,10 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::ref(m_ptr[m_size - 1]);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::ref(m_ptr[m_size - 1]);
+    }
   }
 
   [[nodiscard]] constexpr T &front() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -975,17 +1011,22 @@ public:
 
   [[nodiscard]] constexpr T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty span");
-    return m_ptr[m_size - 1];
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return m_ptr[m_size - 1];
+    }
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty span");
     return *m_ptr;
   }
 
   T &unsafe_front() const && = delete;
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr T &unsafe_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_back() const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty span");
     return m_ptr[m_size - 1];
   }
@@ -1014,12 +1055,14 @@ public:
     return span<T>(pointer_at(m_size - count), count);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr span<T> unsafe_first(std::size_t count) const & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr span<T> unsafe_first(
+      std::size_t count) const & noexcept {
     RELOCO_DEBUG_ASSERT(count <= m_size, "first count exceeds span size");
     return span<T>(m_ptr, count);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE constexpr span<T> unsafe_last(std::size_t count) const & noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr span<T> unsafe_last(
+      std::size_t count) const & noexcept {
     RELOCO_DEBUG_ASSERT(count <= m_size, "last count exceeds span size");
     return span<T>(pointer_at(m_size - count), count);
   }
@@ -1053,7 +1096,8 @@ public:
    * aliasing (e.g. `uint64_t` as `uint32_t`), so it is a deliberate opt-in.
    */
   template <typename U>
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE span<U> unsafe_cast_to() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure every value read through the result is a valid U and aliasing is allowed")
+      span<U> unsafe_cast_to() const & noexcept RELOCO_LIFETIMEBOUND {
     using From = std::remove_cv_t<T>;
     using To = std::remove_cv_t<U>;
     static_assert(!std::is_const_v<T> || std::is_const_v<U>, "cast_to cannot drop const");
@@ -1127,8 +1171,11 @@ public:
    */
   template <typename Pred> [[nodiscard]] optional<std::size_t> position_if(Pred &&pred) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (pred(m_ptr[i]))
-        return i;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (pred(m_ptr[i]))
+          return i;
+      }
     }
     return nullopt;
   }
@@ -1146,8 +1193,11 @@ public:
     if (auto r = out->try_reserve(m_size); !r)
       return reloco::unexpected(r.error());
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (auto r = out->try_push_back(fn(m_ptr[i])); !r)
-        return reloco::unexpected(r.error());
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (auto r = out->try_push_back(fn(m_ptr[i])); !r)
+          return reloco::unexpected(r.error());
+      }
     }
     return out;
   }
@@ -1173,14 +1223,20 @@ public:
   /** @brief Rust `split_last`: the last element and everything before it. The span must not be empty. */
   [[nodiscard]] constexpr std::pair<T &, span<T>> split_last() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "split_last() called on empty span");
-    return {m_ptr[m_size - 1], span<T>(m_ptr, m_size - 1)};
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return {m_ptr[m_size - 1], span<T>(m_ptr, m_size - 1)};
+    }
   }
 
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, span<T>>>
   try_split_last() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(m_ptr[m_size - 1]), span<T>(m_ptr, m_size - 1));
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(m_ptr[m_size - 1]), span<T>(m_ptr, m_size - 1));
+    }
   }
 
   /** @brief Rust `take_first(n)`: returns the first @p count elements and removes them from this span. */
@@ -1287,10 +1343,13 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      if (pred(m_ptr[mid]))
-        lo = mid + 1;
-      else
-        hi = mid;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (pred(m_ptr[mid]))
+          lo = mid + 1;
+        else
+          hi = mid;
+      }
     }
     return lo;
   }
@@ -1313,8 +1372,11 @@ public:
   /** @brief Index of the last element for which `pred(element)` is true, or `nullopt`. */
   template <typename Pred> [[nodiscard]] optional<std::size_t> rposition_if(Pred &&pred) const noexcept {
     for (std::size_t i = m_size; i > 0; --i) {
-      if (pred(m_ptr[i - 1]))
-        return i - 1;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (pred(m_ptr[i - 1]))
+          return i - 1;
+      }
     }
     return nullopt;
   }
@@ -1328,8 +1390,11 @@ public:
   template <typename Pred>
   [[nodiscard]] result<std::reference_wrapper<T>> try_find_if(Pred &&pred) const & noexcept RELOCO_LIFETIMEBOUND {
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (pred(m_ptr[i]))
-        return std::ref(m_ptr[i]);
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (pred(m_ptr[i]))
+          return std::ref(m_ptr[i]);
+      }
     }
     return reloco::unexpected(error::not_found);
   }
@@ -1340,8 +1405,11 @@ public:
   /** @brief `true` if `pred(element)` holds for every element (vacuously `true` when empty). */
   template <typename Pred> [[nodiscard]] bool all(Pred &&pred) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (!pred(m_ptr[i]))
-        return false;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (!pred(m_ptr[i]))
+          return false;
+      }
     }
     return true;
   }
@@ -1350,8 +1418,11 @@ public:
   template <typename Pred> [[nodiscard]] std::size_t count_if(Pred &&pred) const noexcept {
     std::size_t n = 0;
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (pred(m_ptr[i]))
-        ++n;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (pred(m_ptr[i]))
+          ++n;
+      }
     }
     return n;
   }
@@ -1368,10 +1439,16 @@ public:
       return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      if (!less(m_ptr[i], m_ptr[best]))
-        best = i;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (!less(m_ptr[i], m_ptr[best]))
+          best = i;
+      }
     }
-    return std::ref(m_ptr[best]);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::ref(m_ptr[best]);
+    }
   }
 
   /** @brief Rust `min_by`: the first minimal element under the strict weak order @p less, or `container_empty`. */
@@ -1381,10 +1458,16 @@ public:
       return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      if (less(m_ptr[i], m_ptr[best]))
-        best = i;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (less(m_ptr[i], m_ptr[best]))
+          best = i;
+      }
     }
-    return std::ref(m_ptr[best]);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::ref(m_ptr[best]);
+    }
   }
 
   /** @brief Rust `max_by_key`: the last element with the largest `key(element)` (compared with `<`). */
@@ -1417,12 +1500,18 @@ public:
     std::size_t lo = 0;
     std::size_t hi = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      if (m_ptr[i] < m_ptr[lo])
-        lo = i;
-      if (!(m_ptr[i] < m_ptr[hi]))
-        hi = i;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (m_ptr[i] < m_ptr[lo])
+          lo = i;
+        if (!(m_ptr[i] < m_ptr[hi]))
+          hi = i;
+      }
     }
-    return std::pair<std::reference_wrapper<T>, std::reference_wrapper<T>>(std::ref(m_ptr[lo]), std::ref(m_ptr[hi]));
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return std::pair<std::reference_wrapper<T>, std::reference_wrapper<T>>(std::ref(m_ptr[lo]), std::ref(m_ptr[hi]));
+    }
   }
 
   /** @brief `true` if the elements are in non-descending order by `operator<`. */
@@ -1433,8 +1522,11 @@ public:
   /** @brief `true` if no element is ordered before its predecessor under @p less. */
   template <typename Less> [[nodiscard]] bool is_sorted_by(Less less) const noexcept {
     for (std::size_t i = 1; i < m_size; ++i) {
-      if (less(m_ptr[i], m_ptr[i - 1]))
-        return false;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (less(m_ptr[i], m_ptr[i - 1]))
+          return false;
+      }
     }
     return true;
   }
@@ -1457,7 +1549,10 @@ public:
     static_assert(!std::is_const_v<T>, "select_nth_unstable requires a non-const span");
     RELOCO_ASSERT(nth < m_size, "select_nth_unstable index exceeds span size");
     std::nth_element(m_ptr, m_ptr + nth, m_ptr + m_size, less);
-    return {span<T>(m_ptr, nth), m_ptr[nth], span<T>(pointer_at(nth + 1), m_size - nth - 1)};
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      return {span<T>(m_ptr, nth), m_ptr[nth], span<T>(pointer_at(nth + 1), m_size - nth - 1)};
+    }
   }
 
   [[nodiscard]] result<std::tuple<span<T>, std::reference_wrapper<T>, span<T>>>
@@ -1515,7 +1610,10 @@ public:
   template <typename F> void fill_with(F &&fn) const & noexcept {
     static_assert(!std::is_const_v<T>, "fill_with requires a non-const span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      m_ptr[i] = fn();
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        m_ptr[i] = fn();
+      }
     }
   }
 
@@ -1524,7 +1622,10 @@ public:
     static_assert(!std::is_const_v<T>, "swap_at requires a non-const span");
     RELOCO_ASSERT(a < m_size && b < m_size, "swap_at index out of bounds");
     using std::swap;
-    swap(m_ptr[a], m_ptr[b]);
+    RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                  "C++17-compatible contiguous view.") {
+      swap(m_ptr[a], m_ptr[b]);
+    }
   }
 
   [[nodiscard]] result<void> try_swap_at(std::size_t a, std::size_t b) const & noexcept {
@@ -1625,14 +1726,20 @@ public:
   /** @brief Calls `fn(element)` for every element, in order. */
   template <typename F> void for_each(F &&fn) const & noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      fn(m_ptr[i]);
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        fn(m_ptr[i]);
+      }
     }
   }
 
   /** @brief Rust `fold`: `acc = fn(std::move(acc), element)` over all elements; returns the final accumulator. */
   template <typename Acc, typename F> [[nodiscard]] Acc fold(Acc init, F &&fn) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      init = fn(std::move(init), m_ptr[i]);
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        init = fn(std::move(init), m_ptr[i]);
+      }
     }
     return init;
   }
@@ -1648,10 +1755,13 @@ public:
   [[nodiscard]] int compare(const_view other) const noexcept {
     const std::size_t common = m_size < other.size() ? m_size : other.size();
     for (std::size_t i = 0; i < common; ++i) {
-      if (m_ptr[i] < other.data()[i])
-        return -1;
-      if (other.data()[i] < m_ptr[i])
-        return 1;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (m_ptr[i] < other.data()[i])
+          return -1;
+        if (other.data()[i] < m_ptr[i])
+          return 1;
+      }
     }
     if (m_size == other.size())
       return 0;
@@ -1664,8 +1774,11 @@ public:
   [[nodiscard]] bool is_ascii() const noexcept {
     static_assert(is_byte_like_v<T>, "is_ascii requires a byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (static_cast<unsigned char>(m_ptr[i]) >= 0x80)
-        return false;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (static_cast<unsigned char>(m_ptr[i]) >= 0x80)
+          return false;
+      }
     }
     return true;
   }
@@ -1676,8 +1789,12 @@ public:
     if (other.size() != m_size)
       return false;
     for (std::size_t i = 0; i < m_size; ++i) {
-      if (ascii_lower(static_cast<unsigned char>(m_ptr[i])) != ascii_lower(static_cast<unsigned char>(other.data()[i])))
-        return false;
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        if (ascii_lower(static_cast<unsigned char>(m_ptr[i])) !=
+            ascii_lower(static_cast<unsigned char>(other.data()[i])))
+          return false;
+      }
     }
     return true;
   }
@@ -1686,9 +1803,12 @@ public:
   void make_ascii_uppercase() const & noexcept {
     static_assert(is_byte_like_v<T> && !std::is_const_v<T>, "make_ascii_uppercase requires a non-const byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      const unsigned char c = static_cast<unsigned char>(m_ptr[i]);
-      if (c >= 'a' && c <= 'z')
-        m_ptr[i] = static_cast<std::remove_cv_t<T>>(static_cast<unsigned char>(c - ('a' - 'A')));
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        const unsigned char c = static_cast<unsigned char>(m_ptr[i]);
+        if (c >= 'a' && c <= 'z')
+          m_ptr[i] = static_cast<std::remove_cv_t<T>>(static_cast<unsigned char>(c - ('a' - 'A')));
+      }
     }
   }
 
@@ -1696,7 +1816,10 @@ public:
   void make_ascii_lowercase() const & noexcept {
     static_assert(is_byte_like_v<T> && !std::is_const_v<T>, "make_ascii_lowercase requires a non-const byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      m_ptr[i] = static_cast<std::remove_cv_t<T>>(ascii_lower(static_cast<unsigned char>(m_ptr[i])));
+      RELOCO_UNSAFE("This class is the checked boundary around the raw pointer arithmetic needed to implement a "
+                    "C++17-compatible contiguous view.") {
+        m_ptr[i] = static_cast<std::remove_cv_t<T>>(ascii_lower(static_cast<unsigned char>(m_ptr[i])));
+      }
     }
   }
 
@@ -1720,5 +1843,3 @@ template <typename T, std::size_t N> constexpr span<const T> array<T, N>::as_spa
 }
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

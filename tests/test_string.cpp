@@ -41,9 +41,10 @@ TEST(StringTest, AssigningEmptyKeepsTheStringTerminated) {
   ASSERT_TRUE(s);
   ASSERT_TRUE(s->try_assign(""));
   EXPECT_TRUE(s->empty());
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_STREQ(s->unsafe_c_str(), ""); // was "abc": the old characters stayed unterminated
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_STREQ(s->unsafe_c_str(), "");
+  } // was "abc": the old characters stayed unterminated
 }
 
 TEST(StringTest, InsertGrowsOnlyWhenFull) {
@@ -233,12 +234,12 @@ TEST(StringTest, ElementAccessTiers) {
   ASSERT_FALSE(at_bad);
   EXPECT_EQ(at_bad.error(), error::out_of_bounds);
 
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  EXPECT_EQ(s->unsafe_at(2), 'z');
-  EXPECT_EQ(s->unsafe_front(), 'x');
-  EXPECT_EQ(s->unsafe_back(), 'z');
-  EXPECT_STREQ(s->unsafe_c_str(), "xyz");
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("@@REASON@@") {
+    EXPECT_EQ(s->unsafe_at(2), 'z');
+    EXPECT_EQ(s->unsafe_front(), 'x');
+    EXPECT_EQ(s->unsafe_back(), 'z');
+    EXPECT_STREQ(s->unsafe_c_str(), "xyz");
+  }
 }
 
 TEST(StringTest, IterationVisitsEachCharacter) {

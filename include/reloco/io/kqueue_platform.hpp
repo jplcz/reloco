@@ -52,8 +52,6 @@ namespace reloco::io {
 
 namespace detail::kq {
 
-// `kevent::udata` is `void *` almost everywhere, `intptr_t` on NetBSD before 10.
-RELOCO_BEGIN_UNSAFE_CODE
 template <typename U> [[nodiscard]] inline U to_udata(watch_base *w) noexcept {
   if constexpr (std::is_pointer_v<U>) {
     return static_cast<U>(w);
@@ -68,9 +66,7 @@ template <typename U> [[nodiscard]] inline watch_base *from_udata(U u) noexcept 
     return reinterpret_cast<watch_base *>(u); // NOLINT(*-reinterpret-cast)
   }
 }
-RELOCO_END_UNSAFE_CODE
 
-RELOCO_BEGIN_UNSAFE_CODE
 /** @brief `EV_SET`, with each value cast to its field's type (they differ: NetBSD widens filter and flags). */
 [[nodiscard]] inline struct ::kevent make_event(std::uintptr_t ident, int filter, unsigned flags, unsigned fflags,
                                                 watch_base *watch) noexcept {
@@ -85,7 +81,6 @@ RELOCO_BEGIN_UNSAFE_CODE
   ev.udata = to_udata<decltype(ev.udata)>(watch);
   return ev;
 }
-RELOCO_END_UNSAFE_CODE
 
 /** @brief A file descriptor as a kevent ident. Watches only take open descriptors, which are never negative. */
 [[nodiscard]] inline std::uintptr_t fd_ident(int fd) noexcept {
@@ -203,10 +198,10 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
       ts.tv_sec = static_cast<decltype(ts.tv_sec)>(nanos / 1'000'000'000U);
       ts.tv_nsec = static_cast<decltype(ts.tv_nsec)>(nanos % 1'000'000'000U);
     }
-    RELOCO_BEGIN_UNSAFE_CODE
+
     const int n =
         ::kevent(b.kq, nullptr, 0, b.events.data(), static_cast<int>(MaxEvents), left.has_value() ? &ts : nullptr);
-    RELOCO_END_UNSAFE_CODE
+
     if (n < 0) {
       if (errno == EINTR) {
         return {};
@@ -246,11 +241,11 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
 private:
   static int apply(backend_type &b, const struct ::kevent &change) noexcept {
     int rc = 0;
-    RELOCO_BEGIN_UNSAFE_CODE
+
     do {
       rc = ::kevent(b.kq, &change, 1, nullptr, 0, nullptr);
     } while (rc < 0 && errno == EINTR);
-    RELOCO_END_UNSAFE_CODE
+
     return rc;
   }
 
@@ -273,10 +268,10 @@ private:
         flags |= EV_DISPATCH;
       }
     }
-    RELOCO_BEGIN_UNSAFE_CODE
+
     const struct ::kevent ev =
         detail::kq::make_event(detail::kq::fd_ident(d.fd), filter, flags, fflags, static_cast<watch_base *>(&w));
-    RELOCO_END_UNSAFE_CODE
+
     if (apply(b, ev) != 0 && (want || errno != ENOENT)) {
       return reloco::unexpected(detail::posix::last_error());
     }

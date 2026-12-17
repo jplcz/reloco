@@ -15,8 +15,6 @@
 #include <new>
 #include <utility>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-
 namespace reloco {
 
 /**
@@ -75,14 +73,16 @@ public:
 
   template <typename... Args>
   [[nodiscard]] result<T *> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
-    if (size_ >= capacity())
-      return reloco::unexpected(error::capacity_exceeded);
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      if (size_ >= capacity())
+        return reloco::unexpected(error::capacity_exceeded);
 
-    // Re-construct element in place
-    data_.unsafe_at(size_).~T();
-    T *ptr = new (&data_.unsafe_at(size_)) T(std::forward<Args>(args)...);
-    size_++;
-    return ptr;
+      // Re-construct element in place
+      data_.unsafe_at(size_).~T();
+      T *ptr = new (&data_.unsafe_at(size_)) T(std::forward<Args>(args)...);
+      size_++;
+      return ptr;
+    }
   }
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {
@@ -182,20 +182,24 @@ public:
 
   // ---- explicitly-unsafe tier: RELOCO_UNSAFE_BUFFER_USAGE, RELOCO_DEBUG_ASSERT only ----
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "external_vector index out of bounds");
     return data_.unsafe_at(index);
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "external_vector index out of bounds");
     return data_.unsafe_at(index);
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "external_vector has no data");
     return data_.unsafe_data();
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
+      const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "external_vector has no data");
     return data_.unsafe_data();
   }
@@ -206,5 +210,3 @@ private:
 };
 
 } // namespace reloco
-
-RELOCO_END_UNSAFE_BUFFER_USAGE

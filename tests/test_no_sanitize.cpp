@@ -15,11 +15,11 @@ namespace {
 // The access must be in the attributed function itself: a helper it calls (span::operator[]) is instrumented.
 RELOCO_NO_SANITIZE_ADDRESS unsigned sum_bytes(const unsigned char *p, std::size_t n) noexcept {
   unsigned sum = 0;
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+
   for (std::size_t i = 0; i < n; ++i) {
-    sum += p[i];
+    RELOCO_UNSAFE("@@REASON@@") { sum += p[i]; }
   }
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+
   return sum;
 }
 

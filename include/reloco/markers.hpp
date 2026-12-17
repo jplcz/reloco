@@ -37,16 +37,22 @@ template <typename T> class RELOCO_OWNER manually_drop {
 public:
   template <typename... Args, typename = std::enable_if_t<std::is_constructible_v<T, Args &&...>>>
   explicit manually_drop(Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args &&...>) {
-    ::new (static_cast<void *>(&slot_.value)) T(std::forward<Args>(args)...);
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      ::new (static_cast<void *>(&slot_.value)) T(std::forward<Args>(args)...);
+    }
   }
 
   manually_drop(const manually_drop &other) noexcept(std::is_nothrow_copy_constructible_v<T>) {
-    static_assert(std::is_copy_constructible_v<T>, "manually_drop<T> copy requires a copyable T");
-    ::new (static_cast<void *>(&slot_.value)) T(other.get());
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      static_assert(std::is_copy_constructible_v<T>, "manually_drop<T> copy requires a copyable T");
+      ::new (static_cast<void *>(&slot_.value)) T(other.get());
+    }
   }
 
   manually_drop(manually_drop &&other) noexcept(std::is_nothrow_move_constructible_v<T>) {
-    ::new (static_cast<void *>(&slot_.value)) T(std::move(other.get()));
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      ::new (static_cast<void *>(&slot_.value)) T(std::move(other.get()));
+    }
   }
 
   manually_drop &operator=(const manually_drop &other) noexcept(std::is_nothrow_copy_assignable_v<T>) {
