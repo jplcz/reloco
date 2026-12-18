@@ -93,11 +93,16 @@ bool staticElement(const Expr *e) {
 // The object with static storage duration an array or object expression names.
 bool staticObject(const Expr *x, int depth) {
   x = x->IgnoreParenImpCasts();
+  if (const auto *sub = llvm::dyn_cast<SubstNonTypeTemplateParmExpr>(x))
+    x = sub->getReplacement()->IgnoreParenImpCasts();
   if (llvm::isa<StringLiteral, PredefinedExpr>(x))
     return true;
   if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(x))
     return depth < 16 && staticObject(co->getTrueExpr(), depth + 1) && staticObject(co->getFalseExpr(), depth + 1);
   const auto *dre = llvm::dyn_cast<DeclRefExpr>(x);
+  // A reference template parameter: the language requires its argument to have static storage duration.
+  if (const auto *tp = dre ? llvm::dyn_cast<NonTypeTemplateParmDecl>(dre->getDecl()) : nullptr)
+    return tp->getType()->isReferenceType();
   const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
   return vd && vd->hasGlobalStorage() && !vd->getType()->isReferenceType();
 }
@@ -128,8 +133,12 @@ bool isStaticValue(const Expr *e, int depth) {
   if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e))
     return isStaticValue(co->getTrueExpr(), depth + 1) && isStaticValue(co->getFalseExpr(), depth + 1);
   if (const auto *call = llvm::dyn_cast<CallExpr>(e))
-    if (const FunctionDecl *fd = call->getDirectCallee())
+    if (const FunctionDecl *fd = call->getDirectCallee()) {
+      // std::addressof(x) is &x without the overloaded operator.
+      if (fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == "addressof" && call->getNumArgs() == 1)
+        return staticObject(call->getArg(0), depth);
       return isStaticString(fd->getReturnType()) || staticResult(fd);
+    }
   if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_AddrOf)
     return staticObject(u->getSubExpr(), depth);
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {

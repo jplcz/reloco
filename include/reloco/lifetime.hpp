@@ -351,8 +351,8 @@
 
 /**
  * @def RELOCO_STATIC_STR
- * @brief Declares that a `const char *` has static storage duration (a string literal, or storage that lives
- * for the whole program), so it can never dangle. `reloco-no-raw-pointer` accepts such a pointer; any other
+ * @brief Declares that a `const char *` (or any pointer: `static_ref` marks its own) has static storage duration
+ * (a string literal, or storage that lives for the whole program), so it can never dangle. `reloco-no-raw-pointer` accepts such a pointer; any other
  * `const char *` must be a `reloco::string_view`. `reloco-static-string` verifies that every value returned or
  * passed through a RELOCO_STATIC_STR declaration really is static. Place it after the `*`:
  * `const char *RELOCO_STATIC_STR name() const noexcept;`. Compiles to nothing for GCC/MSVC.

@@ -41,7 +41,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 4 good | 10 of 10 |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
-| [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 4 good | 8 of 8 |
+| [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
 | [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 8 bad, 5 good | 13 of 13 |
@@ -580,7 +580,7 @@ All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_func
 
 ### C11: Static string
 
-A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. It carries no borrow, so it may outlive anything; in exchange, every value that enters one must be static: a string literal, __func__, a null pointer, the address of an object with static storage, or another static string.
+A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. It carries no borrow, so it may outlive anything; in exchange, every value that enters one must be static: a string literal, __func__, a null pointer, the address of an object with static storage (a reference template argument has it), or another static string.
 
 - **Rust:** &'static str: "borrowed value does not live long enough ... argument requires that `s` is borrowed for `'static`".
 - **Prevents:** a name or message pointer that outlives the buffer it was taken from.
@@ -620,7 +620,7 @@ void good_literals_and_static_objects() {
 }
 ```
 
-All cases: bad: `buffer_passed_as_static_string`, `local_array_returned_as_static_string`, `assigned_from_plain_pointer`, `template_returns_plain_pointer_as_static`; good: `literals_and_static_objects`, `static_string_outlives_its_holder`, `unsafe_code_vouches_for_its_value`, `template_container_of_static_strings`.
+All cases: bad: `buffer_passed_as_static_string`, `local_array_returned_as_static_string`, `assigned_from_plain_pointer`, `template_returns_plain_pointer_as_static`, `address_of_a_local_is_not_static`; good: `literals_and_static_objects`, `static_string_outlives_its_holder`, `unsafe_code_vouches_for_its_value`, `template_container_of_static_strings`, `reference_template_argument_is_static`.
 
 <a id="core-c12-unsafe-blocks"></a>
 

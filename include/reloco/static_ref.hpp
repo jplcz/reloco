@@ -48,11 +48,11 @@ public:
   [[nodiscard]] friend constexpr bool operator!=(static_ref a, static_ref b) noexcept { return !(a == b); }
 
 private:
-  constexpr explicit static_ref(T *object RELOCO_LIFETIMEBOUND) noexcept : object_(object) {}
+  constexpr explicit static_ref(T *RELOCO_STATIC_STR object) noexcept : object_(object) {}
 
   template <typename> friend class static_ptr;
 
-  T *object_;
+  T *RELOCO_STATIC_STR object_;
 };
 
 /**
@@ -91,7 +91,7 @@ public:
   [[nodiscard]] friend constexpr bool operator!=(static_ptr a, static_ptr b) noexcept { return !(a == b); }
 
 private:
-  T *object_ = nullptr;
+  T *RELOCO_STATIC_STR object_ = nullptr;
 };
 
 } // namespace reloco

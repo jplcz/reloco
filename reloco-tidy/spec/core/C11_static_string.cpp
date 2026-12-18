@@ -4,8 +4,8 @@
 
 // Rule C11: a pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program.
 // It carries no borrow, so it may outlive anything; in exchange, every value that enters one must be static: a
-// string literal, __func__, a null pointer, the address of an object with static storage, or another static
-// string.
+// string literal, __func__, a null pointer, the address of an object with static storage (a reference template
+// argument has it), or another static string.
 //
 // Rust:      &'static str: "borrowed value does not live long enough ... argument requires that `s` is borrowed
 //            for `'static`".
@@ -14,6 +14,7 @@
 
 #include "rules.hpp"
 
+#include <memory>
 #include <string>
 
 using rules::sink;
@@ -121,3 +122,39 @@ void good_template_container_of_static_strings() {
 // case: bad template_returns_plain_pointer_as_static
 template <class P> const char *C11_STATIC c11_as_static(P p) { return p; } // expect: reloco-static-string
 void bad_template_returns_plain_pointer_as_static(const char *p) { sink(c11_as_static(p) != nullptr); }
+
+// case: good reference_template_argument_is_static
+// A pointer to a reference template argument is static: the language requires the argument to have static storage,
+// which is how a static reference to a table is made (reloco::static_ref<T>::of<table>()).
+namespace c11_table {
+struct ops {
+  int version = 1;
+};
+inline constexpr ops table{};
+template <typename T> class static_ref {
+public:
+  template <T &Object> static constexpr static_ref of() { return static_ref(std::addressof(Object)); }
+  T &get() const {
+    RULES_UNSAFE("made only from a reference template argument") { return *object_; }
+  }
+
+private:
+  constexpr explicit static_ref(T *C11_STATIC object) : object_(object) {}
+  T *C11_STATIC object_;
+};
+struct holder { // holds a static reference: it borrows nothing
+  static_ref<const ops> o;
+};
+} // namespace c11_table
+c11_table::holder good_reference_template_argument_is_static() {
+  const c11_table::holder h{c11_table::static_ref<const c11_table::ops>::of<c11_table::table>()};
+  sink(h.o.get().version);
+  return h;
+}
+
+// case: bad address_of_a_local_is_not_static
+void bad_address_of_a_local_is_not_static() {
+  const int local = 3;
+  const int *C11_STATIC p = std::addressof(local); // expect: reloco-static-string
+  RULES_UNSAFE("p points at local, alive here") { sink(*p); }
+}
