@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/latch.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/semaphore.hpp>
 
 #include <atomic>
@@ -24,14 +25,17 @@ TEST(SemaphoreTest, TryAcquireTakesAvailableUnits) {
 TEST(SemaphoreTest, AcquireSleepsUntilRelease) {
   reloco::semaphore sem(0);
   std::atomic<bool> acquired{false};
-  std::thread waiter([&sem, &acquired]() noexcept {
-    sem.acquire();
-    acquired.store(true);
+  auto scoped = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto waiter = s.spawn([&sem, &acquired]() noexcept {
+      sem.acquire();
+      acquired.store(true);
+    });
+    ASSERT_TRUE(waiter.has_value());
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_FALSE(acquired.load());
+    sem.release();
   });
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  EXPECT_FALSE(acquired.load());
-  sem.release();
-  waiter.join();
+  ASSERT_TRUE(scoped.has_value());
   EXPECT_TRUE(acquired.load());
   EXPECT_EQ(0u, sem.available());
 }
@@ -43,22 +47,27 @@ TEST(SemaphoreTest, BoundsConcurrency) {
   reloco::semaphore sem(kSlots);
   std::atomic<int> inside{0};
   std::atomic<int> peak{0};
-  std::vector<std::thread> threads;
-  for (int t = 0; t < kThreads; ++t) {
-    threads.emplace_back([&sem, &inside, &peak]() noexcept {
-      for (int i = 0; i < kRounds; ++i) {
-        sem.acquire();
-        const int now = inside.fetch_add(1) + 1;
-        int seen = peak.load();
-        while (now > seen && !peak.compare_exchange_weak(seen, now)) {
-        }
-        inside.fetch_sub(1);
-        sem.release();
+  auto scoped = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int t = 0; t < kThreads; ++t) {
+      {
+        auto h = s.spawn([&sem, &inside, &peak]() noexcept {
+          for (int i = 0; i < kRounds; ++i) {
+            sem.acquire();
+            const int now = inside.fetch_add(1) + 1;
+            int seen = peak.load();
+            while (now > seen && !peak.compare_exchange_weak(seen, now)) {
+            }
+            inside.fetch_sub(1);
+            sem.release();
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &thread : threads)
-    thread.join();
+    }
+  });
+  ASSERT_TRUE(scoped.has_value());
   EXPECT_LE(peak.load(), kSlots);
   EXPECT_EQ(static_cast<std::uint32_t>(kSlots), sem.available());
 }
@@ -67,15 +76,19 @@ TEST(SemaphoreTest, ReleaseManyWakesEveryWaiter) {
   static constexpr int kThreads = 6;
   reloco::semaphore sem(0);
   std::atomic<int> done{0};
-  std::vector<std::thread> threads;
-  for (int t = 0; t < kThreads; ++t)
-    threads.emplace_back([&sem, &done]() noexcept {
-      sem.acquire();
-      done.fetch_add(1);
-    });
-  sem.release(kThreads);
-  for (auto &thread : threads)
-    thread.join();
+  auto scoped = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int t = 0; t < kThreads; ++t) {
+      auto h = s.spawn([&sem, &done]() noexcept {
+        sem.acquire();
+        done.fetch_add(1);
+      });
+      ASSERT_TRUE(h.has_value());
+      threads.push_back(std::move(*h));
+    }
+    sem.release(kThreads);
+  });
+  ASSERT_TRUE(scoped.has_value());
   EXPECT_EQ(kThreads, done.load());
 }
 
@@ -84,12 +97,15 @@ TEST(SemaphoreTest, TryAcquireForTimesOutAndSucceeds) {
   reloco::semaphore sem(0);
   EXPECT_FALSE(sem.try_acquire_for(reloco::duration::from_millis(10)));
   EXPECT_FALSE(sem.try_acquire_for(reloco::duration()));
-  std::thread releaser([&sem]() noexcept {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    sem.release();
+  auto scoped = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto releaser = s.spawn([&sem]() noexcept {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      sem.release();
+    });
+    ASSERT_TRUE(releaser.has_value());
+    EXPECT_TRUE(sem.try_acquire_for(reloco::duration::from_millis(5000)));
   });
-  EXPECT_TRUE(sem.try_acquire_for(reloco::duration::from_millis(5000)));
-  releaser.join();
+  ASSERT_TRUE(scoped.has_value());
 }
 #endif
 
@@ -114,16 +130,20 @@ TEST(LatchTest, WaitersWakeOnLastArrival) {
   reloco::latch start(kThreads);
   reloco::latch finish(1);
   std::atomic<int> passed{0};
-  std::vector<std::thread> threads;
-  for (int t = 0; t < kThreads; ++t)
-    threads.emplace_back([&start, &finish, &passed]() noexcept {
-      start.arrive_and_wait();
-      passed.fetch_add(1);
-      finish.wait();
-    });
-  finish.count_down();
-  for (auto &thread : threads)
-    thread.join();
+  auto scoped = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int t = 0; t < kThreads; ++t) {
+      auto h = s.spawn([&start, &finish, &passed]() noexcept {
+        start.arrive_and_wait();
+        passed.fetch_add(1);
+        finish.wait();
+      });
+      ASSERT_TRUE(h.has_value());
+      threads.push_back(std::move(*h));
+    }
+    finish.count_down();
+  });
+  ASSERT_TRUE(scoped.has_value());
   EXPECT_EQ(kThreads, passed.load());
 }
 

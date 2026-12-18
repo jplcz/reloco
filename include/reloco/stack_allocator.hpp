@@ -92,4 +92,9 @@ using stack_allocator = allocator<stack_allocator_tag>;
 #include "stack_allocator.ipp"
 #endif
 
+/** @brief Not Sync: its offset changes through shared access with no lock. Its `ref()` is unsafe. */
+template <>
+struct RELOCO_UNSAFE("a negative impl: it states what the derivation finds, for the C++ trait too")
+    is_sync<stack_allocator_context> : std::false_type {};
+
 } // namespace reloco

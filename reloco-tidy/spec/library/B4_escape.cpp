@@ -78,7 +78,9 @@ void good_returned_lambda_owns_copy() { sink(b4_lambda_ok::make_reader()()); }
 namespace b4_arena {
 inline reloco::vector<int> make_numbers() noexcept {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  reloco::vector<int> v(arena.ref()); // expect: reloco-borrow
+  reloco::allocator_ref a;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); } // expect: reloco-borrow
+  reloco::vector<int> v(a);
   for (int i = 0; i < 8; ++i)
     (void)v.try_push_back(i);
   return v;
@@ -100,7 +102,9 @@ inline reloco::vector<int> make_numbers(reloco::allocator_ref a RELOCO_LIFETIMEB
 } // namespace b4_arena_ok
 void good_container_from_callers_allocator() {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  auto v = b4_arena_ok::make_numbers(arena.ref());
+  reloco::allocator_ref a;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); }
+  auto v = b4_arena_ok::make_numbers(a);
   sink(v[0]);
 }
 
@@ -108,7 +112,9 @@ void good_container_from_callers_allocator() {
 namespace b4_fill {
 inline void fill(std::optional<reloco::vector<int>> &out) noexcept {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  out.emplace(arena.ref()); // expect: reloco-borrow
+  reloco::allocator_ref a;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); } // expect: reloco-borrow
+  out.emplace(a);
   for (int i = 0; i < 8; ++i)
     (void)out.value().try_push_back(i);
 }

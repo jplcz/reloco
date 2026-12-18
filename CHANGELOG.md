@@ -4,6 +4,10 @@
 
 ### Added
 
+- `unsafe_cell<T>` (`unsafe_cell.hpp`), Rust's `UnsafeCell`: the primitive of interior mutability. Shared access (`get()`) is an unsafe function; exclusive access (`get_mut()`, `into_inner()`) is safe. It is never `Sync`. `guarded_mutex` and `rw_lock` keep their values in one.
+- `spsc_ring_buffer::split()` hands out a producer and a consumer handle (`spsc_producer`, `spsc_consumer`), each Send when the elements are, so the two ends of a ring go to two threads (Rust's `split` on a channel).
+- `io_completion::poster()` and `basic_reactor::stopper()`: handles that can only post a completion or stop a reactor. They are Send and Sync under either threading policy, so another thread can wake or stop a single-threaded reactor without sharing it.
+- `allocator_ref::unsynchronized(tag, context)`, an unsafe function: a handle to an allocator context that is not Sync.
 - `fuzz/`: libFuzzer harnesses, each checking its subject against a model or a reference implementation:
   - Compression and encodings: inflate (against zlib), LZ4 (against liblz4), base64, hex and UTF transcoding,
     `byte_reader`.
@@ -63,6 +67,17 @@
   - a borrow that escapes the function (through the result, an out-parameter or a global) must outlive the call;
   - a destructor uses the borrows its type holds (the drop check);
   - a constructor must initialize every member and base that would otherwise be indeterminate.
+- **Breaking:** a `mutable` field is unsafe code, as Rust's `UnsafeCell` is: mark it `RELOCO_UNSAFE("why changes through const are sound")`. A field of a std or C synchronization primitive (an atomic, a mutex, a condition variable, `pthread_mutex_t`) needs no mark. Other state changed through `const` lives in `cell`, `ref_cell`, a lock or an `unsafe_cell`.
+- **Breaking:** reloco-tidy checks Send and Sync where values cross threads (`reloco-send-sync`), deriving both from the fields as Rust does. A specialization of `is_send` or `is_sync` that can be true is an unsafe impl and needs `RELOCO_UNSAFE("why it holds")`. `function` and `function_ref` are no longer `Send`: the callable they erase may hold anything, as `Box<dyn Fn()>` may.
+- **Breaking:** `spawn` and `thread_builder::spawn` require `F: Send + 'static` (`RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_STATIC`), which reloco-tidy checks: a thread that borrows from the caller runs in a `scope`. `thread::try_spawn` and `try_spawn_named` are unsafe functions. Rust dropped join-on-destruction for the same reason: a handle can be leaked.
+- **Breaking:** `mutex`, `recursive_mutex`, `shared_mutex`, `error_checking_mutex`, `condition_variable`, `condvar`, `guarded_mutex`, `rw_lock`, `semaphore`, `latch` and `barrier` lock, wait and signal through `const` members, as Rust's `&self`. `guarded_mutex`, `rw_lock` and `guarded_seqlock` declare Send and Sync as Rust's `Mutex` and `RwLock` do.
+- **Breaking:** `io` callbacks receive their own handle (`const io_watch &`, `const io_completion &`, `const io_timer &`, `const io_cancel_slot &`), so they need not borrow it. Callbacks that take no handle still work.
+- **Breaking:** `allocator_ref` is Send and Sync, so a container is Send when its elements are, and it is built only from a Sync allocator context (reloco-tidy checks the constructor's argument). The `ref()` of an unsynchronized allocator (`arena_allocator`, `tlsf_allocator`, `stack_allocator`, and `malloc_allocator`, `pool_allocator` and `bucket_allocator` with `null_mutex`) is an unsafe function: callers keep the handle and what they build from it on the allocator's thread. A locked allocator's context is Sync when its `Lock` is, and `null_mutex` is not Sync.
+- **Breaking:** `mpmc_queue` pushes and pops through `const` members, as Rust's `ArrayQueue` does (`&self`). The queues are Send and Sync when their elements are Send.
+- **Breaking:** the `io` handles (watches, timers, completions, strands, cancel and timeout signals) are Send and Sync only on a `multi_threaded` reactor.
+- **Breaking:** `cancellation_token` is Send and Sync exactly when `cancellation_source` is Sync.
+- reloco-tidy treats `emplace` on a container of `std::thread` or `std::jthread` as a thread boundary, as it treats `std::thread`'s constructor: the callable must be Send and `'static`.
+- reloco-tidy matches a declared `is_send`/`is_sync` partial specialization against nested template arguments as the compiler deduces them, and evaluates helper traits in its condition once the file instantiates them.
 - `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
 - `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
 - **Breaking:** `io` objects share their reactor as Rust's `&self` does. Watches, timers, completions, signals and cancel signals take a `const` reactor (and strand, and cancel signal), and their operations are `const`. So are the reactor's own operations, except `open`, `close` and assignment.
@@ -76,6 +91,8 @@
 
 ### Fixed
 
+- `join_handle::detach()` no longer frees the result slot while the thread still writes to it: the thread and the handle share it.
+- A `thread_scope` thread destroys its closure before the scope learns that the thread is done, so nothing the closure owns outlives `scope()`.
 - `json_reader` and `cbor_reader`: an error is final, as documented. A failure after the reader had moved on (a key read, its colon missing) let the next `next()` resume mid-document.
 - Containers no longer require the allocator's optional `reallocate`: `vector` and `vec_deque` of trivially relocatable elements, `string`, `sso_string` and `ring_buffer` could not grow (or shrink) past their first capacity on an allocator without it (`error::unsupported_operation`), and neither could `json::to_cbor`/`dump` with such an allocator. `bucket_allocator` likewise copies a large block when its upstream cannot reallocate it.
 - `sso_vector` (and `sso_flat_map`, `sso_flat_set`, built on it): moving elements from the inline buffer to the heap, or back in `shrink_to_fit`, destroyed them a second time when they were not trivially relocatable.

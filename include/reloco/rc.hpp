@@ -697,7 +697,7 @@ protected:
 
 private:
   // set once by rc construction (enable_rc_from_this protocol) on a const-qualified object.
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE("set once, by the rc that takes ownership of the object, before any other reference to it exists")
   mutable weak_rc<T> weak_this_;
 
   template <typename Tp, typename... Args>

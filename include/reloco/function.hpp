@@ -379,6 +379,8 @@ private:
   // lambda), which does not violate function's own const-correctness --
   // its identity/vtable/allocator never change via a const operator()/
   // try_call, only the wrapped callable's internal state may.
+  RELOCO_UNSAFE(
+      "function is not Sync: one thread calls it at a time, and its vtable and allocator never change through const")
   mutable storage storage_{};
   const vtable *vtable_{nullptr};
   allocator_ref alloc_{};
@@ -403,14 +405,13 @@ template <typename R, typename... Args> struct is_trivially_relocatable<function
  * threads through a shared `const function &` is a data race whenever the
  * captured callable has any mutable state (a mutable lambda, a plain
  * counter, ...), which the type-erased `Sig` gives no way to rule out.
- * Never `Sync`, regardless of `Sig`. `is_send` is explicitly kept at
- * `true`: moving the whole `function` to another thread and calling it
- * only from there is fine as long as the (erased) captured callable
- * itself is `Send`, which -- like `vector<T>`'s own element type -- this
- * trait has no way to check automatically (see this file's top-level
- * caveat in `send_sync.hpp`).
+ * Never `Sync`, regardless of `Sig`. Not `Send` either, as Rust's
+ * `Box<dyn Fn()>` is not: the erased callable may hold anything (an `rc`,
+ * a raw pointer), and its type no longer says. A thread is handed the
+ * callable itself (`spawn`, `thread_scope::spawn`), whose captures
+ * reloco-tidy checks.
  */
-template <typename R, typename... Args> struct is_send<function<R(Args...)>> : std::true_type {};
+template <typename R, typename... Args> struct is_send<function<R(Args...)>> : std::false_type {};
 /** @copydoc is_send<function<R(Args...)>> */
 template <typename R, typename... Args> struct is_sync<function<R(Args...)>> : std::false_type {};
 

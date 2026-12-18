@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <reloco/backoff.hpp>
 #include <reloco/random.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/token_bucket.hpp>
 
 #include <atomic>
@@ -40,9 +41,12 @@ TEST(BackoffTest, BurstDoublesUpToCapAndResets) {
 
 TEST(BackoffTest, SpinUntilWaitsForPredicate) {
   std::atomic<bool> flag{false};
-  std::thread setter([&flag]() noexcept { flag.store(true, std::memory_order_release); });
-  reloco::backoff::spin_until([&flag]() noexcept { return flag.load(std::memory_order_acquire); });
-  setter.join();
+  auto setter_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto setter = s.spawn([&flag]() noexcept { flag.store(true, std::memory_order_release); });
+    ASSERT_TRUE(setter.has_value());
+    reloco::backoff::spin_until([&flag]() noexcept { return flag.load(std::memory_order_acquire); });
+  });
+  ASSERT_TRUE(setter_scope.has_value());
   EXPECT_TRUE(flag.load());
 }
 

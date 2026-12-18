@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/mpmc_queue.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -177,40 +178,48 @@ TEST_F(MpmcQueueTest, ManyProducersManyConsumers) {
   std::atomic<std::uint32_t> popped{0};
   std::vector<std::vector<std::uint8_t>> seen(producers, std::vector<std::uint8_t>(per_producer, 0));
   std::atomic<bool> order_ok{true};
-  std::vector<std::thread> threads;
-  for (unsigned p = 0; p < producers; ++p) {
-    threads.emplace_back([&q, p]() {
-      for (std::uint32_t i = 0; i < per_producer; ++i) {
-        const std::uint64_t value = (std::uint64_t{p} << 32) | i;
-        while (!q.try_push(value)) {
-          std::this_thread::yield();
-        }
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (unsigned p = 0; p < producers; ++p) {
+      {
+        auto h = s.spawn([&q, p]() noexcept {
+          for (std::uint32_t i = 0; i < per_producer; ++i) {
+            const std::uint64_t value = (std::uint64_t{p} << 32) | i;
+            while (!q.try_push(value)) {
+              std::this_thread::yield();
+            }
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-    });
-  }
-  for (unsigned c = 0; c < consumers; ++c) {
-    threads.emplace_back([&q, &popped, &seen, &order_ok]() {
-      std::vector<std::int64_t> last(producers, -1);
-      while (popped.load(std::memory_order_relaxed) < producers * per_producer) {
-        auto v = q.try_pop();
-        if (!v) {
-          std::this_thread::yield();
-          continue;
-        }
-        const auto p = static_cast<std::size_t>(*v >> 32);
-        const auto i = static_cast<std::uint32_t>(*v);
-        if (static_cast<std::int64_t>(i) <= last[p]) {
-          order_ok.store(false);
-        }
-        last[p] = i;
-        seen[p][i] = static_cast<std::uint8_t>(seen[p][i] + 1); // each index is popped by one thread only
-        popped.fetch_add(1, std::memory_order_relaxed);
+    }
+    for (unsigned c = 0; c < consumers; ++c) {
+      {
+        auto h = s.spawn([&q, &popped, &seen, &order_ok]() noexcept {
+          std::vector<std::int64_t> last(producers, -1);
+          while (popped.load(std::memory_order_relaxed) < producers * per_producer) {
+            auto v = q.try_pop();
+            if (!v) {
+              std::this_thread::yield();
+              continue;
+            }
+            const auto p = static_cast<std::size_t>(*v >> 32);
+            const auto i = static_cast<std::uint32_t>(*v);
+            if (static_cast<std::int64_t>(i) <= last[p]) {
+              order_ok.store(false);
+            }
+            last[p] = i;
+            seen[p][i] = static_cast<std::uint8_t>(seen[p][i] + 1); // each index is popped by one thread only
+            popped.fetch_add(1, std::memory_order_relaxed);
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_TRUE(order_ok.load());
   for (unsigned p = 0; p < producers; ++p) {
     for (std::uint32_t i = 0; i < per_producer; ++i) {

@@ -15,8 +15,12 @@
  *   `const T &` (i.e. is `T` sound to put behind something like
  *   `guarded_mutex<T>`/`shared_ptr<T>` and touch concurrently)?
  *
- * Rust derives both automatically per-field at compile time; C++ has no
- * equivalent reflection, so both traits follow the same manually-curated
+ * reloco-tidy derives both from the fields, as Rust does, and checks them
+ * where values cross threads (rules T1 and T2 in docs/reloco-tidy-rules.md);
+ * a specialization here is a declared impl that replaces its derivation,
+ * and one that can be true is an unsafe impl: mark it RELOCO_UNSAFE("why
+ * it holds"), as Rust's `unsafe impl Send`. For the compile-time traits
+ * below, C++ has no equivalent reflection, so both traits follow the same manually-curated
  * customization-point shape `relocatable.hpp`'s `is_trivially_relocatable`
  * already established: default to the safe-looking case (here, `true` --
  * an ordinary value type with no hidden non-atomic shared state is fine to
@@ -99,6 +103,7 @@
  */
 
 #include "detail/compat.hpp"
+#include "lifetime.hpp"
 
 #include <type_traits>
 
@@ -171,9 +176,9 @@ template <template <typename> class Trait, typename T> consteval bool compose_se
  * unsound.
  */
 #if RELOCO_HAS_REFLECTION
-template <typename T> struct is_send : std::bool_constant<detail::compose_send_sync<is_send, T>()> {
+template <typename T> struct RELOCO_UNSAFE("a true specialization promises that moving the object to another thread, and using it only there, is sound") is_send : std::bool_constant<detail::compose_send_sync<is_send, T>()> {
 #else
-template <typename T> struct is_send : std::true_type {
+template <typename T> struct RELOCO_UNSAFE("a true specialization promises that moving the object to another thread, and using it only there, is sound") is_send : std::true_type {
 #endif
   static_assert(!std::is_base_of_v<detail::requires_explicit_send_sync, T>,
                 "T privately inherits detail::requires_explicit_send_sync but has no "
@@ -195,9 +200,9 @@ template <typename T> inline constexpr bool is_send_v = is_send<T>::value;
  * mutate unsynchronized shared state.
  */
 #if RELOCO_HAS_REFLECTION
-template <typename T> struct is_sync : std::bool_constant<detail::compose_send_sync<is_sync, T>()> {
+template <typename T> struct RELOCO_UNSAFE("a true specialization promises that sharing the object between threads by reference is sound: every change through shared access is synchronized") is_sync : std::bool_constant<detail::compose_send_sync<is_sync, T>()> {
 #else
-template <typename T> struct is_sync : std::true_type {
+template <typename T> struct RELOCO_UNSAFE("a true specialization promises that sharing the object between threads by reference is sound: every change through shared access is synchronized") is_sync : std::true_type {
 #endif
   static_assert(!std::is_base_of_v<detail::requires_explicit_send_sync, T>,
                 "T privately inherits detail::requires_explicit_send_sync but has no "

@@ -116,19 +116,25 @@ public:
   }
 
 private:
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>,
+                                      "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the cell is ready") {
       return std::addressof(storage_.value_);
     }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the cell is ready") {
       return std::addressof(storage_.value_);
     }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
   // NOLINTNEXTLINE(reloco-banned-low-level)
   union storage_type {
@@ -148,7 +154,9 @@ private:
 };
 
 /** @brief A `once_cell<T>` moves between threads exactly when its `T` does. */
-template <typename T> struct is_send<once_cell<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it owns its T and nothing else; moved to another thread, only that thread reaches the T")
+    is_send<once_cell<T>> : is_send<T> {};
 
 /** @brief Unsynchronized interior mutability: never `Sync`. */
 template <typename T> struct is_sync<once_cell<T>> : std::false_type {};

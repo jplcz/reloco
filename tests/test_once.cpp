@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <reloco/error.hpp>
 #include <reloco/once.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/send_sync.hpp>
 #include <reloco/thread.hpp>
 
@@ -73,16 +74,19 @@ TEST(OnceTest, ConcurrentCallOnceFromMultipleThreadsRunsTheClosureExactlyOnce) {
 
   auto worker = [&]() noexcept -> void { flag.call_once([&] { calls.fetch_add(1, std::memory_order_relaxed); }); };
 
-  auto h1 = reloco::spawn(worker);
-  auto h2 = reloco::spawn(worker);
-  auto h3 = reloco::spawn(worker);
-  ASSERT_TRUE(h1);
-  ASSERT_TRUE(h2);
-  ASSERT_TRUE(h3);
+  auto h1_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto h1 = s.spawn(worker);
+    auto h2 = s.spawn(worker);
+    auto h3 = s.spawn(worker);
+    ASSERT_TRUE(h1);
+    ASSERT_TRUE(h2);
+    ASSERT_TRUE(h3);
 
-  std::move(*h1).join();
-  std::move(*h2).join();
-  std::move(*h3).join();
+    std::move(*h1).join();
+    std::move(*h2).join();
+    std::move(*h3).join();
+  });
+  ASSERT_TRUE(h1_scope.has_value());
 
   EXPECT_EQ(calls.load(), 1);
   EXPECT_TRUE(flag.is_completed());

@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/park.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 
 #include <cstdint>
@@ -102,9 +103,12 @@ TEST(SLOT_OWNERSHIP_SUITE, SlotIndexIsTheOwners) {
 TEST(SLOT_OWNERSHIP_SUITE, OtherThreadSeesItsOwnSlot) {
   ASSERT_TRUE(value_slot::set(5).has_value());
   std::int32_t seen_by_owner = -2;
-  auto worker = reloco::spawn([&seen_by_owner]() noexcept { seen_by_owner = slot_ownership::owner_value(); });
-  ASSERT_TRUE(worker.has_value());
-  std::move(*worker).join();
+  auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto worker = s.spawn([&seen_by_owner]() noexcept { seen_by_owner = slot_ownership::owner_value(); });
+    ASSERT_TRUE(worker.has_value());
+    std::move(*worker).join();
+  });
+  ASSERT_TRUE(worker_scope.has_value());
   EXPECT_EQ(0, seen_by_owner);
   EXPECT_EQ(5, slot_ownership::owner_value());
 }

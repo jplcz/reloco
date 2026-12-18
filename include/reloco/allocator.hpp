@@ -33,6 +33,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "value_ptr.hpp"
 #include "value_ref.hpp"
 #include <cstddef>
@@ -196,6 +197,11 @@ struct has_stateless_allocator_advise<
  * Packs a context pointer and a vtable pointer into two words: no virtual
  * base class, no RTTI, and no allocation of its own. The bound context (for
  * stateful tags) must outlive every `allocator_ref` built from it.
+ *
+ * The handle is Send and Sync, so a container that holds one is Send when its elements are: it is built only from
+ * a context that is Sync (reloco-tidy checks the constructor's argument). An unsynchronized context (an arena, a
+ * TLSF pool, a `null_mutex` lock) gives one only through the unsafe `unsynchronized()`, whose callers keep the
+ * handle and everything built from it on the context's thread.
  */
 class RELOCO_EXPORT RELOCO_POINTER allocator_ref {
 public:
@@ -231,11 +237,28 @@ public:
             std::enable_if_t<!std::is_void_v<typename Traits::context_type> &&
                                  std::is_convertible_v<Context *, typename Traits::context_type *>,
                              int> = 0>
-  constexpr allocator_ref(Tag, Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+  constexpr allocator_ref(
+      Tag, Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_REQUIRE_SYNC) noexcept
       : ctx_(&ctx), vtbl_(&s_vtbl<Tag>) {}
 
   template <typename Tag, typename Context, std::enable_if_t<!std::is_lvalue_reference_v<Context>, int> = 0>
   constexpr allocator_ref(Tag, Context &&) = delete;
+
+  /**
+   * @brief A handle for an unsynchronized (not Sync) context. The handle itself is still Send and Sync, so nothing
+   * stops a container built from it from moving to another thread: the caller does.
+   */
+  template <typename Tag, typename Context, typename Traits = allocator_traits<Tag>,
+            std::enable_if_t<!std::is_void_v<typename Traits::context_type> &&
+                                 std::is_convertible_v<Context *, typename Traits::context_type *>,
+                             int> = 0>
+  [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on the context's thread: "
+                              "the context is not synchronized") static constexpr allocator_ref
+      unsynchronized(Tag, Context &ctx RELOCO_LIFETIMEBOUND) noexcept {
+    return allocator_ref(unsynchronized_t{}, Tag{}, ctx);
+  }
+  template <typename Tag, typename Context, std::enable_if_t<!std::is_lvalue_reference_v<Context>, int> = 0>
+  static constexpr allocator_ref unsynchronized(Tag, Context &&) = delete;
 
   /**
    * @brief Allocates a block of at least `bytes` size, aligned to
@@ -430,6 +453,12 @@ private:
     }
   }
 
+  struct unsynchronized_t {};
+  template <typename Tag, typename Context>
+  constexpr allocator_ref(unsynchronized_t, Tag,
+                          Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : ctx_(&ctx), vtbl_(&s_vtbl<Tag>) {}
+
   template <typename Tag>
   static constexpr vtable s_vtbl{&allocate_entry<Tag>, expand_in_place_entry<Tag>(), reallocate_entry<Tag>(),
                                  &deallocate_entry<Tag>, advise_entry<Tag>()};
@@ -465,7 +494,20 @@ public:
     return value_ref<const context_type>(context_);
   }
 
-  [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND { return allocator_ref(Tag{}, context_); }
+  /** @brief A handle to the context, which is Sync. */
+  template <typename C = context_type, std::enable_if_t<is_sync_v<C>, int> = 0>
+  [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND {
+    return allocator_ref(Tag{}, context_);
+  }
+  /** @brief A handle to the context, which is not Sync (see `allocator_ref::unsynchronized`). */
+  template <typename C = context_type, std::enable_if_t<!is_sync_v<C>, int> = 0>
+  [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on this allocator's "
+                              "thread: the context is not synchronized") constexpr allocator_ref
+      ref() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("this function is itself unsafe, with the same contract") {
+      return allocator_ref::unsynchronized(Tag{}, context_);
+    }
+  }
 
   value_ref<context_type> context() && = delete;
   value_ref<const context_type> context() const && = delete;
@@ -511,5 +553,12 @@ namespace detail {
 }
 
 } // namespace detail
+
+template <>
+struct RELOCO_UNSAFE("built only from Sync contexts, or through unsynchronized(), whose callers keep it on the "
+                     "context's thread; it holds no state of its own") is_send<allocator_ref> : std::true_type {};
+template <>
+struct RELOCO_UNSAFE("built only from Sync contexts, or through unsynchronized(), whose callers keep it on the "
+                     "context's thread; it holds no state of its own") is_sync<allocator_ref> : std::true_type {};
 
 } // namespace reloco

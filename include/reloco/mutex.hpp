@@ -204,17 +204,17 @@ public:
   mutex(const mutex &) = delete;
   mutex &operator=(const mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() & noexcept RELOCO_RELEASE();
+  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
-  [[nodiscard]] RELOCO_API bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true);
+  [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  pthread_mutex_t handle_ = {};
+  mutable pthread_mutex_t handle_ = {};
 };
 
 /**
@@ -233,17 +233,17 @@ public:
   recursive_mutex(const recursive_mutex &) = delete;
   recursive_mutex &operator=(const recursive_mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() & noexcept RELOCO_RELEASE();
+  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
-  [[nodiscard]] RELOCO_API bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true);
+  [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  pthread_mutex_t handle_ = {};
+  mutable pthread_mutex_t handle_ = {};
 };
 
 /**
@@ -260,23 +260,23 @@ public:
   shared_mutex(const shared_mutex &) = delete;
   shared_mutex &operator=(const shared_mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() & noexcept RELOCO_RELEASE();
+  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
-  [[nodiscard]] RELOCO_API bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true);
+  [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() & noexcept RELOCO_ACQUIRE_SHARED();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() const & noexcept RELOCO_ACQUIRE_SHARED();
 
-  RELOCO_API void unlock_shared() & noexcept RELOCO_RELEASE_SHARED();
+  RELOCO_API void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED();
 
-  [[nodiscard]] RELOCO_API bool try_lock_shared() & noexcept RELOCO_TRY_ACQUIRE_SHARED(true);
+  [[nodiscard]] RELOCO_API bool try_lock_shared() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true);
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  pthread_rwlock_t handle_ = PTHREAD_RWLOCK_INITIALIZER;
+  mutable pthread_rwlock_t handle_ = PTHREAD_RWLOCK_INITIALIZER;
 };
 
 /**
@@ -301,10 +301,10 @@ public:
   condition_variable(const condition_variable &) = delete;
   condition_variable &operator=(const condition_variable &) = delete;
 
-  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) & noexcept;
+  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) const & noexcept;
 
   template <typename Predicate>
-  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
+  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
     RELOCO_UNSAFE("@@REASON@@") {
@@ -324,7 +324,7 @@ public:
    */
   template <typename Predicate>
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
-                                                         Predicate pred) & noexcept {
+                                                         Predicate pred) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
 
@@ -349,7 +349,8 @@ public:
    * @p timeout elapses. Returns `false` only if @p timeout definitely
    * elapsed (the caller must still re-check its own condition on `true`).
    */
-  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker,
+                                                         duration timeout) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
 
@@ -363,15 +364,15 @@ public:
     }
   }
 
-  RELOCO_API void notify_one() & noexcept;
+  RELOCO_API void notify_one() const & noexcept;
 
-  RELOCO_API void notify_all() & noexcept;
+  RELOCO_API void notify_all() const & noexcept;
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &cond_; }
 
 private:
-  pthread_cond_t cond_{};
+  mutable pthread_cond_t cond_{};
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
@@ -424,16 +425,16 @@ public:
   mutex(const mutex &) = delete;
   mutex &operator=(const mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
-  [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
+  [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  std::mutex handle_;
+  mutable std::mutex handle_;
 };
 
 /**
@@ -448,16 +449,16 @@ public:
   recursive_mutex(const recursive_mutex &) = delete;
   recursive_mutex &operator=(const recursive_mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
-  [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
+  [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  std::recursive_mutex handle_;
+  mutable std::recursive_mutex handle_;
 };
 
 /**
@@ -472,22 +473,24 @@ public:
   shared_mutex(const shared_mutex &) = delete;
   shared_mutex &operator=(const shared_mutex &) = delete;
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock() & noexcept RELOCO_ACQUIRE();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
-  [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
+  [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
-  RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() & noexcept RELOCO_ACQUIRE_SHARED();
+  RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() const & noexcept RELOCO_ACQUIRE_SHARED();
 
-  void unlock_shared() & noexcept RELOCO_RELEASE_SHARED() { handle_.unlock_shared(); }
+  void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED() { handle_.unlock_shared(); }
 
-  [[nodiscard]] bool try_lock_shared() & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) { return handle_.try_lock_shared(); }
+  [[nodiscard]] bool try_lock_shared() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) {
+    return handle_.try_lock_shared();
+  }
 
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
-  std::shared_mutex handle_;
+  mutable std::shared_mutex handle_;
 };
 
 /**
@@ -514,10 +517,10 @@ public:
   condition_variable(const condition_variable &) = delete;
   condition_variable &operator=(const condition_variable &) = delete;
 
-  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) & noexcept;
+  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> wait(unique_lock<mutex> &locker) const & noexcept;
 
   template <typename Predicate>
-  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) & noexcept {
+  RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so
@@ -539,7 +542,7 @@ public:
    */
   template <typename Predicate>
   [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout,
-                                                         Predicate pred) & noexcept {
+                                                         Predicate pred) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
     // Adopts the reloco mutex's native std::mutex handle so
@@ -564,7 +567,8 @@ public:
    * @p timeout elapses. Returns `false` only if @p timeout definitely
    * elapsed (the caller must still re-check its own condition on `true`).
    */
-  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker, duration timeout) & noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP result<bool> wait_for(unique_lock<mutex> &locker,
+                                                         duration timeout) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
     std::unique_lock<std::mutex> native_lock(*locker.mutex()->native_handle(), std::adopt_lock);
@@ -574,14 +578,14 @@ public:
     return notified;
   }
 
-  RELOCO_API void notify_one() & noexcept;
+  RELOCO_API void notify_one() const & noexcept;
 
-  RELOCO_API void notify_all() & noexcept;
+  RELOCO_API void notify_all() const & noexcept;
 
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &cv_; }
 
 private:
-  std::condition_variable cv_;
+  mutable std::condition_variable cv_;
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
@@ -619,11 +623,11 @@ public:
   error_checking_mutex(const error_checking_mutex &) = delete;
   error_checking_mutex &operator=(const error_checking_mutex &) = delete;
 
-  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> lock() & noexcept RELOCO_ACQUIRE();
+  [[nodiscard]] RELOCO_MIGHT_SLEEP RELOCO_API result<void> lock() const & noexcept RELOCO_ACQUIRE();
 
-  [[nodiscard]] RELOCO_API result<void> unlock() & noexcept RELOCO_RELEASE();
+  [[nodiscard]] RELOCO_API result<void> unlock() const & noexcept RELOCO_RELEASE();
 
-  [[nodiscard]] RELOCO_API bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true);
+  [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return mutex_.native_handle(); }
@@ -634,7 +638,7 @@ private:
   // it's set/compared). Marker kept short so clang-format never wraps the
   // declaration onto its own line and silently separates it from the
   // marker comment below.
-  std::atomic<std::thread::id> owner_{}; // std-interop-ok
+  mutable std::atomic<std::thread::id> owner_{}; // std-interop-ok
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

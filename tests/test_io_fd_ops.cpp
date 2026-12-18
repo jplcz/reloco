@@ -12,6 +12,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/scope.hpp>
 
 #include <array>
 #include <atomic>
@@ -340,13 +341,17 @@ namespace {
 using mt_reactor = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
 
 void run_pool(const mt_reactor &r, int threads) {
-  std::vector<std::thread> pool;
-  for (int i = 0; i < threads; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : pool) {
-    t.join();
-  }
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < threads; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(pool_scope.has_value());
 }
 
 // Reads a stream to its end with one read_some_operation, restarting from each handler. After `stop` is emitted it

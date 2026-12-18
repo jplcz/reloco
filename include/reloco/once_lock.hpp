@@ -257,19 +257,25 @@ private:
     return s;
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>,
+                                      "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the lock is ready") {
       return std::addressof(storage_.value_);
     }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("only the address is taken; callers use it only while state_ says the lock is ready") {
       return std::addressof(storage_.value_);
     }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
   // See `fallible_singleton::storage_type` for why this union needs its
   // own no-op destructor: `T` may be non-trivially destructible, and a
@@ -299,12 +305,17 @@ private:
  * @brief `is_send<once_lock<T>>` forwards to `is_send<T>` -- see the
  * file-level documentation above.
  */
-template <typename T> struct is_send<once_lock<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it owns its T and an atomic state; moved to another thread, only that thread reaches the T")
+    is_send<once_lock<T>> : is_send<T> {};
 
 /**
  * @brief `is_sync<once_lock<T>>` requires both `is_send<T>` and
  * `is_sync<T>` -- see the file-level documentation above.
  */
-template <typename T> struct is_sync<once_lock<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("the T is written once, published by the atomic state with release/acquire, and then only shared: "
+                     "any thread may initialize it (T is Send) and all read it (T is Sync)")
+    is_sync<once_lock<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
 
 } // namespace reloco

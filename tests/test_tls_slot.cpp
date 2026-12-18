@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include <gtest/gtest.h>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/tls_provider.hpp>
 #include <reloco/tls_slot.hpp>
@@ -167,12 +168,15 @@ TEST(TlsSlotTest, ABlockOfCellsIsZeroValidAndPerThread) {
   EXPECT_FALSE(block.state.is_ready());
   ASSERT_TRUE(block.state.try_with(&make_ok, [](const tracked &) { return 0; }).has_value());
   bool other_thread_ready = true;
-  auto handle = reloco::spawn([&]() noexcept {
-    auto theirs = reloco::tls_provider<module_block, module_tag>::get();
-    other_thread_ready = theirs.has_value() && theirs->get().state.is_ready();
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([&]() noexcept {
+      auto theirs = reloco::tls_provider<module_block, module_tag>::get();
+      other_thread_ready = theirs.has_value() && theirs->get().state.is_ready();
+    });
+    ASSERT_TRUE(handle.has_value());
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
   EXPECT_FALSE(other_thread_ready);
   block.state.destroy();
 }

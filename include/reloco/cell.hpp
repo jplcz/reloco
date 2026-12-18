@@ -106,8 +106,9 @@ public:
   }
 
 private:
-  // Interior mutability is the purpose of `cell` (Rust `Cell`): single-threaded, never lent out by reference.
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  // Interior mutability is the purpose of `cell` (Rust's Cell, which wraps an UnsafeCell); it stays copyable.
+  RELOCO_UNSAFE(
+      "cell is not Sync, and every access moves or copies the whole value: no reference to it is ever lent out")
   mutable T value_;
 };
 
@@ -265,11 +266,11 @@ public:
   [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
 private:
-  // Interior mutability is the purpose of `ref_cell` (Rust `RefCell`): the runtime borrow flag is the guard.
-  // NOLINTBEGIN(reloco-mutable-member)
+  // Interior mutability is the purpose of `ref_cell` (Rust's RefCell, which wraps UnsafeCells).
+  RELOCO_UNSAFE("ref_cell is not Sync; a reference to the value is lent only by a guard the borrow count admitted")
   mutable T value_;
+  RELOCO_UNSAFE("ref_cell is not Sync, so one thread at a time counts borrows")
   mutable std::ptrdiff_t borrow_state_;
-  // NOLINTEND(reloco-mutable-member)
 };
 
 /**
@@ -279,7 +280,9 @@ private:
  * no synchronization at all, matching Rust's `Cell<T>` (never `Sync`,
  * regardless of `T`).
  */
-template <typename T> struct is_send<cell<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it owns its T and nothing else; moved to another thread, only that thread reaches the T")
+    is_send<cell<T>> : is_send<T> {};
 
 /** @brief See the file-level documentation above: `cell<T>`'s unsynchronized
  * interior mutability makes it never `Sync`, regardless of `T`. */
@@ -287,7 +290,9 @@ template <typename T> struct is_sync<cell<T>> : std::false_type {};
 
 /** @brief Same rationale as `is_send<cell<T>>`: `ref_cell<T>`'s runtime
  * borrow flag is a plain, unsynchronized `std::ptrdiff_t`. */
-template <typename T> struct is_send<ref_cell<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("it owns its T and a plain borrow flag; moved to another thread, only that thread reaches either")
+    is_send<ref_cell<T>> : is_send<T> {};
 
 /** @brief Same rationale as `is_sync<cell<T>>`: `ref_cell<T>`'s borrow
  * flag has no synchronization, so it is never `Sync`, regardless of `T`. */

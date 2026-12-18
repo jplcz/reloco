@@ -84,6 +84,9 @@ public:
 
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
+  // The body writes the variable (or what it refers to): assigns, increments, calls a mutating member, passes it on
+  // by non-const reference.
+  bool bodyWrites(const clang::Stmt *body, const clang::ValueDecl *v) { return writesVia(body, v, 0); }
 
   // The clang hints a declaration carries (on any redeclaration). Where no body is visible they are the function's
   // signature, as an extern declaration's is in Rust; elsewhere reloco-annotation checks them against the body.
@@ -106,6 +109,12 @@ public:
   // RELOCO_FREES(i...) ([[clang::annotate("reloco_frees", i...)]]): whether it names parameter i; nullopt
   // when the declaration states nothing.
   static std::optional<bool> declaredFrees(const clang::FunctionDecl *fd, unsigned i);
+  // What a thread boundary requires of the argument bound to parameter `i` (Rust's spawn<F: Send + 'static>):
+  // RELOCO_REQUIRE_SEND, RELOCO_REQUIRE_SYNC (its referent) and RELOCO_REQUIRE_STATIC (it borrows nothing that
+  // dies before the program ends) on the parameter. std::thread's and std::jthread's constructors and std::async
+  // require Send and 'static of every argument.
+  enum class Requires { send, sync, staticLifetime };
+  static bool paramRequires(const clang::FunctionDecl *fd, unsigned i, Requires what);
   // `body` passes a value flowing from `o` to code the analyzer cannot see (an indirect call, no definition).
   bool reachesOpaque(const clang::Stmt *body, const Origin &o);
 

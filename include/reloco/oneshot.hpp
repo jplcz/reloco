@@ -217,9 +217,13 @@ template <typename T>
   return std::pair<oneshot_sender<T>, oneshot_receiver<T>>(std::move(tx), std::move(rx));
 }
 
-template <typename T> struct is_send<oneshot_sender<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("the shared slot is handed over through its atomic state, and the T it sends is Send")
+    is_send<oneshot_sender<T>> : is_send<T> {};
 template <typename T> struct is_sync<oneshot_sender<T>> : std::false_type {};
-template <typename T> struct is_send<oneshot_receiver<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("the shared slot is handed over through its atomic state, and the T it receives is Send")
+    is_send<oneshot_receiver<T>> : is_send<T> {};
 template <typename T> struct is_sync<oneshot_receiver<T>> : std::false_type {};
 
 } // namespace reloco

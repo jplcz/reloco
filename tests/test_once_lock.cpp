@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 #include <reloco/error.hpp>
 #include <reloco/once_lock.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/send_sync.hpp>
 #include <reloco/thread.hpp>
 
@@ -148,16 +149,19 @@ TEST(OnceLockTest, ConcurrentGetOrTryInitFromMultipleThreadsRunsInitializerExact
     return result ? **result : -1;
   };
 
-  auto h1 = reloco::spawn(worker);
-  auto h2 = reloco::spawn(worker);
-  auto h3 = reloco::spawn(worker);
-  ASSERT_TRUE(h1);
-  ASSERT_TRUE(h2);
-  ASSERT_TRUE(h3);
+  auto h1_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto h1 = s.spawn(worker);
+    auto h2 = s.spawn(worker);
+    auto h3 = s.spawn(worker);
+    ASSERT_TRUE(h1);
+    ASSERT_TRUE(h2);
+    ASSERT_TRUE(h3);
 
-  EXPECT_EQ(std::move(*h1).join(), 123);
-  EXPECT_EQ(std::move(*h2).join(), 123);
-  EXPECT_EQ(std::move(*h3).join(), 123);
+    EXPECT_EQ(std::move(*h1).join(), 123);
+    EXPECT_EQ(std::move(*h2).join(), 123);
+    EXPECT_EQ(std::move(*h3).join(), 123);
+  });
+  ASSERT_TRUE(h1_scope.has_value());
   EXPECT_EQ(init_calls.load(), 1);
 }
 

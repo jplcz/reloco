@@ -11,15 +11,15 @@
  * compat.hpp), before RELOCO_DETAIL_MUTEX_LOCKING_CALL is #undef-ed. Never
  * included directly. */
 
-RELOCO_API void mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
+RELOCO_API void mutex::lock() const & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void recursive_mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
+RELOCO_API void recursive_mutex::lock() const & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void shared_mutex::lock() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
+RELOCO_API void shared_mutex::lock() const & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock)}
 
-RELOCO_API void shared_mutex::lock_shared() & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock_shared)}
+RELOCO_API void shared_mutex::lock_shared() const & noexcept {RELOCO_DETAIL_MUTEX_LOCKING_CALL(lock_shared)}
 
-RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & noexcept {
+RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) const & noexcept {
   if (!locker.owns_lock())
     return reloco::unexpected(error::not_locked);
   std::unique_lock<std::mutex> native_lock(*locker.mutex()->native_handle(), std::adopt_lock);
@@ -28,6 +28,6 @@ RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & n
   return {};
 }
 
-RELOCO_API void condition_variable::notify_one() & noexcept { cv_.notify_one(); }
+RELOCO_API void condition_variable::notify_one() const & noexcept { cv_.notify_one(); }
 
-RELOCO_API void condition_variable::notify_all() & noexcept { cv_.notify_all(); }
+RELOCO_API void condition_variable::notify_all() const & noexcept { cv_.notify_all(); }

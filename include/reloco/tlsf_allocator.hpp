@@ -192,10 +192,20 @@ private:
 
   optional<allocator_ref> upstream_;
   std::size_t grow_size_ = 0;
+  RELOCO_UNSAFE(
+      "the context is not Sync: one thread at a time allocates, and no reference to its bookkeeping leaves a call")
   mutable std::uint64_t fl_bitmap_ = 0;
+  RELOCO_UNSAFE(
+      "the context is not Sync: one thread at a time allocates, and no reference to its bookkeeping leaves a call")
   mutable array<std::uint32_t, fl_count> sl_bitmap_{};
+  RELOCO_UNSAFE(
+      "the context is not Sync: one thread at a time allocates, and no reference to its bookkeeping leaves a call")
   mutable array<array<detail::tlsf_block *, sl_count>, fl_count> heads_{};
+  RELOCO_UNSAFE(
+      "the context is not Sync: one thread at a time allocates, and no reference to its bookkeeping leaves a call")
   mutable detail::tlsf_pool *pools_ = nullptr;
+  RELOCO_UNSAFE(
+      "the context is not Sync: one thread at a time allocates, and no reference to its bookkeeping leaves a call")
   mutable std::size_t free_bytes_ = 0;
 };
 
@@ -227,5 +237,10 @@ using tlsf_allocator = allocator<tlsf_allocator_tag>;
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "tlsf_allocator.ipp"
 #endif
+
+/** @brief Not Sync: its free lists changes through shared access with no lock. Its `ref()` is unsafe. */
+template <>
+struct RELOCO_UNSAFE("a negative impl: it states what the derivation finds, for the C++ trait too")
+    is_sync<tlsf_allocator_context> : std::false_type {};
 
 } // namespace reloco

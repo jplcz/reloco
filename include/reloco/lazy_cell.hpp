@@ -53,15 +53,19 @@ public:
   [[nodiscard]] const T *get_if_initialized() const && = delete;
 
 private:
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE(
+      "lazy_cell is not Sync; f_ runs once, inside cell_'s get_or_init, before any reference to the value exists")
   mutable F f_;
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE(
+      "lazy_cell is not Sync; once_cell refuses a second initialization, and lends only shared references after it")
   mutable once_cell<T> cell_;
 };
 
 template <typename F> lazy_cell(F) -> lazy_cell<std::invoke_result_t<F &>, F>;
 
-template <typename T, typename F> struct is_send<lazy_cell<T, F>> : std::bool_constant<is_send_v<T> && is_send_v<F>> {};
+template <typename T, typename F>
+struct RELOCO_UNSAFE("it owns its T and its F; moved to another thread, only that thread reaches them")
+    is_send<lazy_cell<T, F>> : std::bool_constant<is_send_v<T> && is_send_v<F>> {};
 
 template <typename T, typename F> struct is_sync<lazy_cell<T, F>> : std::false_type {};
 

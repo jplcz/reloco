@@ -33,6 +33,7 @@
 #include "mutex.hpp"
 #include "send_sync.hpp"
 #include "tuple.hpp"
+#include "unsafe_cell.hpp"
 
 #include <cstddef>
 #include <type_traits>
@@ -147,19 +148,19 @@ public:
 
     [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
     }
 
     [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_; }
+      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_.get(); }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -167,7 +168,7 @@ public:
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_; }
+      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
     }
 
     [[nodiscard]] T &get_mut() const && = delete;
@@ -187,7 +188,7 @@ public:
     map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
       RELOCO_UNSAFE("@@REASON@@") {
-        U &projected = std::forward<F>(f)(cell_->value_);
+        U &projected = std::forward<F>(f)(cell_->value_.get());
         mapped_guard<U> result(&cell_->mutex_, &projected);
         cell_ = nullptr;
         return result;
@@ -197,8 +198,8 @@ public:
   private:
     friend class guarded_mutex;
     friend class condvar;
-    explicit guard(guarded_mutex *cell) noexcept : cell_(cell) {}
-    guarded_mutex *cell_;
+    explicit guard(const guarded_mutex *cell) noexcept : cell_(cell) {}
+    const guarded_mutex *cell_;
   };
 
   guarded_mutex() noexcept(std::is_nothrow_default_constructible_v<T>) : value_() {}
@@ -207,7 +208,7 @@ public:
   /** @brief Constructs `T` in place from `args...`, with a default-constructed mutex. */
   template <typename... Args, typename = std::enable_if_t<std::is_constructible_v<T, Args...>>>
   explicit guarded_mutex(std::in_place_t, Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
-      : value_(std::forward<Args>(args)...) {}
+      : value_(std::in_place, std::forward<Args>(args)...) {}
 
   /**
    * @brief Constructs `T` from the elements of `value_args` and the mutex from the elements of `mutex_args`
@@ -227,7 +228,7 @@ public:
    * @brief Blocks until the lock is acquired, then returns a `guard`
    * granting exclusive access to the protected value.
    */
-  [[nodiscard]] guard lock() & noexcept RELOCO_ACQUIRE() {
+  [[nodiscard]] guard lock() const & noexcept RELOCO_ACQUIRE() {
     mutex_.lock();
     return guard(this);
   }
@@ -237,7 +238,7 @@ public:
    * `error::busy` if it is already held elsewhere, matching Rust's
    * `Mutex::try_lock() -> Result<MutexGuard<T>, TryLockError<...>>`.
    */
-  [[nodiscard]] result<guard> try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) {
+  [[nodiscard]] result<guard> try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
       return reloco::unexpected(error::busy);
     return guard(this);
@@ -257,11 +258,13 @@ public:
    * `Mutex::into_inner`). Safe without locking because an rvalue mutex
    * cannot be locked by anyone else.
    */
-  [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) { return std::move(value_); }
+  [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) {
+    return std::move(value_).into_inner();
+  }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure no other thread accesses the value meanwhile")
       T &unsafe_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    return value_;
+    return value_.get_mut();
   }
 
 private:
@@ -271,10 +274,25 @@ private:
   guarded_mutex(tuple<VArgs...> &&vt, std::index_sequence<VI...>, tuple<MArgs...> &&mt,
                 std::index_sequence<MI...>) noexcept(std::is_nothrow_constructible_v<T, VArgs...> &&
                                                      std::is_nothrow_constructible_v<MutexT, MArgs...>)
-      : value_(std::move(vt).template get<VI>()...), mutex_(std::move(mt).template get<MI>()...) {}
+      : value_(std::in_place, std::move(vt).template get<VI>()...), mutex_(std::move(mt).template get<MI>()...) {}
 
-  T value_;
-  MutexT mutex_;
+  // Changed through shared access only under the lock, which the guards hold (Rust's Mutex<T> holds an
+  // UnsafeCell<T>).
+  unsafe_cell<T> value_;
+  RELOCO_UNSAFE("a lock: the guards lock and unlock it through shared access, and its own operations synchronize")
+  mutable MutexT mutex_;
 };
+
+/** @brief Moves to another thread with its value and its lock (Rust's `impl<T: Send> Send for Mutex<T>`). */
+template <typename T, typename MutexT>
+struct RELOCO_UNSAFE("it owns its value and its lock; moved to another thread, only that thread reaches them")
+    is_send<guarded_mutex<T, MutexT>> : std::bool_constant<is_send_v<T> && is_send_v<MutexT>> {};
+
+/** @brief Shared between threads when its value may move between them: only the thread holding the lock reaches
+ * the value (Rust's `unsafe impl<T: Send> Sync for Mutex<T>`). */
+template <typename T, typename MutexT>
+struct RELOCO_UNSAFE("the value is reached only through a guard, which holds the lock: one thread at a time, and the "
+                     "value may be used by any of them because it is Send")
+    is_sync<guarded_mutex<T, MutexT>> : std::bool_constant<is_send_v<T> && is_sync_v<MutexT>> {};
 
 } // namespace reloco

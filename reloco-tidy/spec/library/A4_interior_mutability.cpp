@@ -3,8 +3,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Rule A4: a class may be used through shared borrows while it changes only if every change goes through state that
-// cannot invalidate a borrow anyone holds: atomics, members a lock guards, `mutable` members that hand out no
-// references, or other interior-mutable members. Such a class is interior-mutable: calling its non-const members
+// cannot invalidate a borrow anyone holds: atomics, members a lock guards, cells that hand out no references
+// (reloco::cell), or other interior-mutable members. A plain `mutable` member is unsafe code (rule C19). Such a class is interior-mutable: calling its non-const members
 // does not conflict with borrows of the object.
 //
 // Rust:      &self methods may mutate only through UnsafeCell (Cell, RefCell, Mutex, atomics); everything else needs
@@ -12,13 +12,14 @@
 // Prevents:  a reference into the object dangling after a member the analyzer treated as harmless changed the
 //            storage it refers into.
 // Derived:   from the member bodies: the writes each non-const member makes, through which members, and what the
-//            const members hand out. `mutable` members are interior mutability C++ already spells.
+//            const members hand out. A `mutable` member is Rust's UnsafeCell: unsafe unless it synchronizes itself.
 // Hint:      RELOCO_INTERIOR_MUTABLE states the claim; the analyzer must prove it, and treats the class as an
 //            ordinary one where it cannot. Code in an unsafe region or the unsafe tier may make the claim without
 //            proof (Rust's `unsafe impl`).
 
 #include "rules.hpp"
 
+#include <reloco/cell.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/unique_lock.hpp>
@@ -82,7 +83,7 @@ public:
 
 private:
   void helper() noexcept { ++n_; }
-  mutable reloco::mutex lock_;
+  reloco::mutex lock_; // its API is const: no `mutable` needed
   long n_ = 0;
 };
 } // namespace a4_lock
@@ -98,14 +99,14 @@ class word {
 public:
   explicit word(std::string s) : text_(std::move(s)) {}
   std::size_t length() const noexcept {
-    if (cached_ == 0)
-      cached_ = text_.size(); // `mutable` scalar: nothing can be borrowed from it
-    return cached_;
+    if (cached_.get() == 0)
+      cached_.set(text_.size()); // a cell moves the value in and out: nothing can be borrowed from it
+    return cached_.get();
   }
 
 private:
   std::string text_;
-  mutable std::size_t cached_ = 0;
+  reloco::cell<std::size_t> cached_{0};
 };
 } // namespace a4_mutable
 void good_mutable_cache() {
@@ -125,7 +126,7 @@ public:
   }
 
 private:
-  mutable std::vector<std::string> items_{std::string(40, 'x')};
+  mutable std::vector<std::string> items_{std::string(40, 'x')}; // expect: reloco-unsafe
 };
 } // namespace a4_lent
 void bad_mutable_container_lent() {

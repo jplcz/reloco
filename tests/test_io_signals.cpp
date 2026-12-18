@@ -4,9 +4,11 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/cell.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/signals.hpp>
+#include <reloco/scope.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -62,7 +64,7 @@ TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
 TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
   std::vector<int> seen;
-  bool inline_call = true;
+  reloco::cell<bool> inline_call(true); // shared with the callback the set keeps (Rust's Cell)
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
   ASSERT_TRUE(sigs.add(SIGUSR2));
@@ -70,12 +72,12 @@ TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
   ASSERT_EQ(::raise(SIGUSR2), 0);
   ASSERT_EQ(::raise(SIGUSR1), 0); // raise() delivers before it returns: three occurrences
   for (int i = 0; i < 3; ++i) {
-    inline_call = true;
+    inline_call.set(true);
     sigs.async_wait([&seen, &inline_call](result<int> signo) noexcept {
-      EXPECT_FALSE(inline_call); // never inside async_wait, even with signals pending
+      EXPECT_FALSE(inline_call.get()); // never inside async_wait, even with signals pending
       seen.push_back(signo.value_or(-1));
     });
-    inline_call = false;
+    inline_call.set(false);
     EXPECT_TRUE(r.run());
   }
   ASSERT_EQ(seen.size(), 3U);
@@ -227,21 +229,25 @@ TEST(IoSignalsThreads, SignalsFromAnotherThreadOnAPool) {
     }
   } w{sigs, got};
   w.next();
-  std::vector<std::thread> pool;
-  for (int i = 0; i < 3; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  // One signal at a time: the kernel merges a standard signal sent again while still pending.
-  for (int i = 0; i < rounds; ++i) {
-    const int before = got.load();
-    (void)::kill(::getpid(), SIGUSR1);
-    while (got.load() == before) {
-      std::this_thread::yield();
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 3; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
     }
-  }
-  for (auto &t : pool) {
-    t.join(); // the last handler starts no wait: run() returns
-  }
+    // One signal at a time: the kernel merges a standard signal sent again while still pending.
+    for (int i = 0; i < rounds; ++i) {
+      const int before = got.load();
+      (void)::kill(::getpid(), SIGUSR1);
+      while (got.load() == before) {
+        std::this_thread::yield();
+      }
+    }
+  });
+  ASSERT_TRUE(pool_scope.has_value());
   EXPECT_EQ(got.load(), rounds);
 }
 

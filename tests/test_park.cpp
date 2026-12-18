@@ -4,8 +4,10 @@
 
 #include <gtest/gtest.h>
 #include <reloco/duration.hpp>
+#include <reloco/guarded_mutex.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/park.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 
 #include <atomic>
@@ -20,33 +22,33 @@ TEST(ParkTest, ParkReturnsImmediatelyWhenTokenAlreadyAvailable) {
 
 TEST(ParkTest, ThreadHandleUnparkWakesTheOwningThread) {
   std::atomic<bool> got_handle{false};
-  reloco::optional<reloco::thread_handle> worker_handle;
-  reloco::mutex handle_mutex;
+  // Written by the worker, read here: inside the lock that guards it, as Rust's Mutex<Option<Thread>>.
+  reloco::guarded_mutex<reloco::optional<reloco::thread_handle>> worker_handle;
   std::atomic<bool> woke{false};
 
-  auto worker = reloco::spawn([&]() noexcept {
+  auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto worker = s.spawn([&]() noexcept {
+      worker_handle.lock()->emplace(reloco::this_thread::current());
+      got_handle.store(true, std::memory_order_release);
+      reloco::this_thread::park();
+      woke.store(true, std::memory_order_release);
+    });
+    ASSERT_TRUE(worker.has_value());
+
+    while (!got_handle.load(std::memory_order_acquire))
+      reloco::this_thread::yield();
+
+    reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
+
     {
-      reloco::unique_lock<reloco::mutex> lock(handle_mutex);
-      worker_handle.emplace(reloco::this_thread::current());
+      auto handle = worker_handle.lock();
+      ASSERT_TRUE(handle->has_value());
+      RELOCO_UNSAFE("handle holds a value: checked above") { (*handle)->unpark(); }
     }
-    got_handle.store(true, std::memory_order_release);
-    reloco::this_thread::park();
-    woke.store(true, std::memory_order_release);
+
+    std::move(*worker).join();
   });
-  ASSERT_TRUE(worker.has_value());
-
-  while (!got_handle.load(std::memory_order_acquire))
-    reloco::this_thread::yield();
-
-  reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
-
-  {
-    reloco::unique_lock<reloco::mutex> lock(handle_mutex);
-    ASSERT_TRUE(worker_handle.has_value());
-    worker_handle->unpark();
-  }
-
-  std::move(*worker).join();
+  ASSERT_TRUE(worker_scope.has_value());
   EXPECT_TRUE(woke.load(std::memory_order_acquire));
 }
 

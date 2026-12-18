@@ -138,10 +138,25 @@ public:
 private:
   // Payload is TSA-guarded to ensure WRITERS never access it without the mutex.
   // Readers bypass this statically via NO_THREAD_SAFETY_ANALYSIS.
+  RELOCO_UNSAFE("written only under mutex_ with seq_ odd; readers copy it and keep the copy only if seq_ was even and "
+                "unchanged around the read")
   mutable T payload_ RELOCO_GUARDED_BY(this);
 
   mutable std::atomic<uint32_t> seq_{0};
+  RELOCO_UNSAFE("a lock: the guards lock and unlock it through shared access, and its own operations synchronize")
   mutable MutexT mutex_;
 };
+
+/** @brief Moves to another thread with its value and its lock. */
+template <typename T, typename MutexT>
+struct RELOCO_UNSAFE("it owns its value and its lock; moved to another thread, only that thread reaches them")
+    is_send<guarded_seqlock<T, MutexT>> : std::bool_constant<is_send_v<T> && is_send_v<MutexT>> {};
+
+/** @brief Shared between threads when its value may move between them: writers hold the lock, and readers copy
+ * the trivially copyable value, keeping the copy only when no write overlapped it. */
+template <typename T, typename MutexT>
+struct RELOCO_UNSAFE("writers change the value only under the lock; readers keep a copy only when the sequence "
+                     "shows no write overlapped it, and the copy is theirs: T is Send")
+    is_sync<guarded_seqlock<T, MutexT>> : std::bool_constant<is_send_v<T> && is_sync_v<MutexT>> {};
 
 } // namespace reloco

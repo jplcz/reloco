@@ -5,6 +5,7 @@
 #include <atomic>
 #include <chrono>
 #include <gtest/gtest.h>
+#include <reloco/scope.hpp>
 #include <reloco/wait_group.hpp>
 
 #include <thread>
@@ -25,11 +26,14 @@ TEST(WaitGroupTest, WaitBlocksUntilEveryCloneIsDropped) {
   std::atomic<bool> worker_done{false};
   {
     reloco::wait_group clone = *wg;
-    std::thread worker([clone = std::move(clone), &worker_done]() mutable {
-      worker_done.store(true, std::memory_order_release);
-      // clone destroyed here, releasing its outstanding unit
+    auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      auto worker = s.spawn([clone = std::move(clone), &worker_done]() mutable noexcept {
+        worker_done.store(true, std::memory_order_release);
+        // clone destroyed here, releasing its outstanding unit
+      });
+      ASSERT_TRUE(worker.has_value());
     });
-    worker.join();
+    ASSERT_TRUE(worker_scope.has_value());
   }
 
   std::move(*wg).wait();
@@ -42,17 +46,22 @@ TEST(WaitGroupTest, WaitBlocksUntilAllClonesAcrossMultipleThreadsAreDropped) {
   ASSERT_TRUE(wg);
 
   std::atomic<int> completed{0};
-  std::vector<std::thread> threads;
-  for (int i = 0; i < kWorkers; ++i) {
-    reloco::wait_group clone = *wg;
-    threads.emplace_back(
-        [clone = std::move(clone), &completed]() mutable { completed.fetch_add(1, std::memory_order_relaxed); });
-  }
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < kWorkers; ++i) {
+      reloco::wait_group clone = *wg;
+      {
+        auto h = s.spawn([clone = std::move(clone), &completed]() mutable noexcept {
+          completed.fetch_add(1, std::memory_order_relaxed);
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
+      }
+    }
 
-  std::move(*wg).wait();
-
-  for (auto &t : threads)
-    t.join();
+    std::move(*wg).wait();
+  });
+  ASSERT_TRUE(threads_scope.has_value());
 
   EXPECT_EQ(completed.load(), kWorkers);
 }
@@ -67,23 +76,25 @@ TEST(WaitGroupTest, CopyIncrementsOutstandingCount) {
   reloco::wait_group clone2 = clone1;
 
   std::atomic<bool> waited{false};
-  std::thread waiter([w = std::move(wg), &waited]() mutable {
-    std::move(w).wait();
-    waited.store(true, std::memory_order_release);
+  auto waiter_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto waiter = s.spawn([w = std::move(wg), &waited]() mutable noexcept {
+      std::move(w).wait();
+      waited.store(true, std::memory_order_release);
+    });
+    ASSERT_TRUE(waiter.has_value());
+
+    // Best-effort: gives the waiter a chance to actually block on the two
+    // still-outstanding clones below before we check it hasn't finished yet.
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    EXPECT_FALSE(waited.load(std::memory_order_acquire));
+
+    {
+      reloco::wait_group drop1 = std::move(clone1);
+      reloco::wait_group drop2 = std::move(clone2);
+      (void)drop1;
+      (void)drop2;
+    } // drop1/drop2 destroyed here, releasing the remaining outstanding units.
   });
-
-  // Best-effort: gives the waiter a chance to actually block on the two
-  // still-outstanding clones below before we check it hasn't finished yet.
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  EXPECT_FALSE(waited.load(std::memory_order_acquire));
-
-  {
-    reloco::wait_group drop1 = std::move(clone1);
-    reloco::wait_group drop2 = std::move(clone2);
-    (void)drop1;
-    (void)drop2;
-  } // drop1/drop2 destroyed here, releasing the remaining outstanding units.
-
-  waiter.join();
+  ASSERT_TRUE(waiter_scope.has_value());
   EXPECT_TRUE(waited.load(std::memory_order_acquire));
 }

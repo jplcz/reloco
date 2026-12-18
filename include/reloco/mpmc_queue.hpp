@@ -52,6 +52,7 @@
 #include "expected.hpp"
 #include "fault_injection.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "span.hpp"
 #include <atomic>
 #include <cstddef>
@@ -96,6 +97,7 @@ template <typename T> struct mpmc_queue_cell {
  */
 
 template <typename T> class RELOCO_EXPORT RELOCO_POINTER mpmc_queue {
+  // Pushes and pops are const: any number of threads share the queue, as Rust's ArrayQueue (&self).
   static_assert(std::is_nothrow_move_constructible_v<T>, "mpmc_queue elements need a noexcept move constructor");
   static_assert(std::is_nothrow_destructible_v<T>, "mpmc_queue elements need a noexcept destructor");
 
@@ -113,10 +115,10 @@ public:
    * @brief Appends @p value. `error::capacity_exceeded` if the queue is full (or the next cell is still being
    * emptied by a consumer); `error::invalid_argument` if a heap queue was never initialized.
    */
-  [[nodiscard]] result<void> try_push(T value) noexcept { return try_emplace(std::move(value)); }
+  [[nodiscard]] result<void> try_push(T value) const noexcept { return try_emplace(std::move(value)); }
 
   /** @brief Constructs an element in place at the back; errors as `try_push`. */
-  template <typename... Args> [[nodiscard]] result<void> try_emplace(Args &&...args) noexcept {
+  template <typename... Args> [[nodiscard]] result<void> try_emplace(Args &&...args) const noexcept {
     static_assert(std::is_nothrow_constructible_v<T, Args...>, "try_emplace needs a noexcept constructor");
     if (cells_ == nullptr) {
       return reloco::unexpected(error::invalid_argument);
@@ -154,7 +156,7 @@ public:
    * @brief Removes the front element. `error::container_empty` if the queue is empty (or its front element is
    * still being written by a producer); `error::invalid_argument` if a heap queue was never initialized.
    */
-  [[nodiscard]] result<T> try_pop() noexcept {
+  [[nodiscard]] result<T> try_pop() const noexcept {
     if (cells_ == nullptr) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -237,8 +239,8 @@ protected:
   [[nodiscard]] cell_type *cells() const noexcept { return cells_; }
 
 private:
-  alignas(cache_line_size) std::atomic<std::size_t> enqueue_pos_{0};
-  alignas(cache_line_size) std::atomic<std::size_t> dequeue_pos_{0};
+  alignas(cache_line_size) mutable std::atomic<std::size_t> enqueue_pos_{0};
+  alignas(cache_line_size) mutable std::atomic<std::size_t> dequeue_pos_{0};
   alignas(cache_line_size) cell_type *cells_{nullptr};
   std::size_t mask_{0};
 };
@@ -253,7 +255,10 @@ template <typename T, std::size_t Capacity> class inline_mpmc_queue : public mpm
                 "inline_mpmc_queue capacity must be a power of 2, >= 2");
 
   // The base only stores this array's address, which is valid before the member is initialized.
-  RELOCO_UNSAFE("indexed only by a position masked below Capacity") mpmc_queue_cell<T> storage_[Capacity] {};
+  // Mutable: pushes and pops are const (shared, as Rust's ArrayQueue::push takes &self) and write the cells.
+  RELOCO_UNSAFE("indexed only by a position masked below Capacity; each cell's sequence hands it to one thread at a "
+                "time")
+  mutable mpmc_queue_cell<T> storage_[Capacity] {};
 
 public:
   constexpr inline_mpmc_queue() noexcept : mpmc_queue<T>(storage_, Capacity) {}
@@ -361,5 +366,32 @@ public:
 private:
   allocator_ref alloc_;
 };
+
+/** @brief The queues move elements between threads, and every cell is handed to one thread at a time by its
+ * sequence number: Send and Sync when the elements are Send (Rust's ArrayQueue). */
+template <typename T>
+struct RELOCO_UNSAFE("each cell belongs to one thread at a time, handed over by its sequence's acquire/release")
+    is_send<mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("each cell belongs to one thread at a time, handed over by its sequence's acquire/release")
+    is_sync<mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
+template <typename T, std::size_t Capacity>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are inline")
+    is_send<inline_mpmc_queue<T, Capacity>> : std::bool_constant<is_send_v<T>> {};
+template <typename T, std::size_t Capacity>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are inline")
+    is_sync<inline_mpmc_queue<T, Capacity>> : std::bool_constant<is_send_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are borrowed, which the borrow rules track")
+    is_send<outline_mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are borrowed, which the borrow rules track")
+    is_sync<outline_mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are owned, and the allocator handle is Send and Sync")
+    is_send<heap_mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("as mpmc_queue; the cells are owned, and the allocator handle is Send and Sync")
+    is_sync<heap_mpmc_queue<T>> : std::bool_constant<is_send_v<T>> {};
 
 } // namespace reloco

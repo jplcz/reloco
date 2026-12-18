@@ -7,6 +7,7 @@
 #include <reloco/default_allocator.hpp>
 #include <reloco/fallible_singleton.hpp>
 #include <reloco/heap_allocator.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -114,22 +115,27 @@ TEST(AtomicFallibleSingletonTest, ConcurrentFirstCallsConstructExactlyOnce) {
   using singleton = reloco::atomic_fallible_singleton<constructing_widget>;
   constructing_widget::construct_calls = 0;
 
-  std::vector<std::thread> threads;
   std::atomic<constructing_widget *> seen{nullptr};
   std::atomic<bool> mismatch{false};
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
 
-  for (int i = 0; i < 16; ++i) {
-    threads.emplace_back([&]() {
-      auto res = singleton::instance();
-      if (!res)
-        return;
-      auto *expected = seen.exchange(*res);
-      if (expected != nullptr && expected != *res)
-        mismatch.store(true);
-    });
-  }
-  for (auto &t : threads)
-    t.join();
+    for (int i = 0; i < 16; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept {
+          auto res = singleton::instance();
+          if (!res)
+            return;
+          auto *expected = seen.exchange(*res);
+          if (expected != nullptr && expected != *res)
+            mismatch.store(true);
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
 
   EXPECT_FALSE(mismatch.load());
   EXPECT_EQ(constructing_widget::construct_calls, 1);

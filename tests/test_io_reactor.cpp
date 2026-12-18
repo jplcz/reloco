@@ -4,8 +4,10 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/cell.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/reactor.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <cstddef>
@@ -193,9 +195,9 @@ TEST_F(IoReactorTest, CompletionsCoalesceAndCanBeTakenBack) {
   // Re-posting from its own callback runs it again later, not recursively.
   int left = 3;
   reactor::completion again(r);
-  again.on_run([&again, &left]() noexcept {
+  again.on_run([&left](const reactor::completion &self) noexcept {
     if (--left > 0) {
-      again.post();
+      self.post();
     }
   });
   again.post();
@@ -250,28 +252,19 @@ TEST_F(IoReactorTest, TimersFireInDeadlineThenStartOrder) {
 TEST_F(IoReactorTest, PeriodicTimersDoNotDriftAndCountOverruns) {
   std::vector<std::uint64_t> overruns;
   std::vector<duration> at;
-  // The callback cancels its own timer: the record reaches the timer through a pointer set once the callback is in
-  // place, and holds nothing that runs code when destroyed, so it may outlive the timer it points to.
-  struct record {
-    const reactor *r;
-    const reactor::timer *t;
-    reloco::instant start;
-    std::vector<std::uint64_t> *overruns;
-    std::vector<duration> *at;
-  };
-  record rec{&r, nullptr, r.now(), &overruns, &at};
+  // The callback cancels its own timer, which it is handed.
+  const reloco::instant start = r.now();
   reactor::timer t;
-  t.on_expiry([&rec]() noexcept {
-    rec.overruns->push_back(rec.t->overruns());
-    rec.at->push_back(rec.r->now() - rec.start);
-    if (rec.at->size() == 2) {
-      manual_platform::advance(rec.r->backend(), duration::from_millis(35)); // a slow callback
+  t.on_expiry([this, &start, &overruns, &at](const reactor::timer &self) noexcept {
+    overruns.push_back(self.overruns());
+    at.push_back(r.now() - start);
+    if (at.size() == 2) {
+      manual_platform::advance(r.backend(), duration::from_millis(35)); // a slow callback
     }
-    if (rec.at->size() == 4) {
-      (void)rec.t->cancel();
+    if (at.size() == 4) {
+      (void)self.cancel();
     }
   });
-  rec.t = &t;
   t.start_periodic(r, duration::from_millis(10));
   ASSERT_EQ(ran(r.run()), 4U);
   EXPECT_EQ(at, (std::vector<duration>{duration::from_millis(10), duration::from_millis(20), duration::from_millis(55),
@@ -305,9 +298,9 @@ TEST_F(IoReactorTest, NotifyWakesAWaitingReactor) {
   manual_source rx;
   int runs = 0;
   reactor::watch w;
-  w.on_ready([&runs, &w](io_events) noexcept {
+  w.on_ready([&runs](const reactor::watch &self, io_events) noexcept {
     ++runs;
-    (void)w.cancel();
+    (void)self.cancel();
   });
   ASSERT_TRUE(w.arm(r, &rx, readable));
   // The reactor has nothing to do and sleeps; the "interrupt handler" makes the source ready.
@@ -363,18 +356,22 @@ TEST_F(IoReactorTest, PostFromAnotherThread) {
   reactor::completion c(r);
   c.on_run([&runs]() noexcept { runs.fetch_add(1); });
   std::atomic<bool> done{false};
-  std::thread poster([&c, &done] {
-    for (int i = 0; i < posts; ++i) {
-      while (!c.post()) {
-        std::this_thread::yield(); // still queued from the last post
+  const auto p = c.poster(); // the part of the completion another thread may use
+  auto poster_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto poster = s.spawn([&p, &done]() noexcept {
+      for (int i = 0; i < posts; ++i) {
+        while (!p.post()) {
+          std::this_thread::yield(); // still queued from the last post
+        }
       }
+      done.store(true);
+    });
+    ASSERT_TRUE(poster.has_value());
+    while (!done.load() || r.outstanding_work() != 0) {
+      (void)r.poll();
     }
-    done.store(true);
   });
-  while (!done.load() || r.outstanding_work() != 0) {
-    (void)r.poll();
-  }
-  poster.join();
+  ASSERT_TRUE(poster_scope.has_value());
   EXPECT_EQ(runs.load(), posts);
 }
 
@@ -455,11 +452,12 @@ TEST_F(IoReactorTest, CancelSlotCancelsAnOperation) {
   reactor::timer deadline;
   reactor::watch w;
   reactor::cancel_slot stop_read;
+  // Each callback is set before another one borrows its object.
+  deadline.on_expiry([&timed_out]() noexcept { timed_out.emit(); });
   w.on_ready([&what, &deadline](io_events) noexcept {
     what = "read";
     (void)deadline.cancel();
   });
-  deadline.on_expiry([&timed_out]() noexcept { timed_out.emit(); });
   stop_read.on_cancel([&what, &w]() noexcept {
     what = "timeout";
     (void)w.cancel();
@@ -488,22 +486,23 @@ TEST_F(IoReactorTest, TimeoutSignalEmitsWhenTimeRunsOut) {
   manual_source rx;
   reactor::timeout_signal timeout(r);
   // Declared before the object whose callback captures it: the callback must not outlive it.
-  bool cancelled = false;
+  // Shared with the callback, which the slot keeps: a cell, changed through shared access (Rust's Cell).
+  reloco::cell<bool> cancelled(false);
   reactor::cancel_slot slot;
-  slot.on_cancel([&cancelled]() noexcept { cancelled = true; });
+  slot.on_cancel([&cancelled]() noexcept { cancelled.set(true); });
   slot.connect(timeout.signal());
   timeout.start_after(duration::from_secs(3));
   EXPECT_EQ(ran(r.run()), 2U); // the timer, then the slot
-  EXPECT_TRUE(cancelled);
+  EXPECT_TRUE(cancelled.get());
   EXPECT_TRUE(timeout.expired());
   // Restart: cleared and armed again; stopping in time means no emit.
-  cancelled = false;
+  cancelled.set(false);
   timeout.start_after(duration::from_secs(3));
   EXPECT_FALSE(timeout.expired());
   EXPECT_FALSE(timeout.signal().emitted());
   timeout.stop();
   EXPECT_EQ(ran(r.run()), 0U);
-  EXPECT_FALSE(cancelled);
+  EXPECT_FALSE(cancelled.get());
   (void)slot.disconnect();
 }
 
@@ -558,8 +557,8 @@ TEST_F(IoReactorTest, CancelDuringPollKeepsNewReadinessForTheNextPass) {
   reactor::watch d; // before b, whose callback uses it
   reactor::watch b;
   a.on_ready([&a_runs](io_events) noexcept { ++a_runs; });
+  d.on_ready([&d_runs](io_events) noexcept { ++d_runs; }); // before b's callback borrows d
   b.on_ready([&d](io_events) noexcept { (void)d.cancel(); });
-  d.on_ready([&d_runs](io_events) noexcept { ++d_runs; });
   ASSERT_TRUE(a.arm(r, &sa, readable));
   ASSERT_TRUE(b.arm(r, &sb, readable));
   ASSERT_TRUE(d.arm(r, &sd, readable));

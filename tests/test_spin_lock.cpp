@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/guarded_mutex.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/spin_lock.hpp>
 
 #include <thread>
@@ -39,18 +40,23 @@ TEST(SpinLockTest, TryLockFailsWhileHeld) {
 TEST(SpinLockTest, MutualExclusionAcrossThreads) {
   reloco::spin_lock lock;
   int counter = 0;
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 8; ++i) {
-    threads.emplace_back([&]() {
-      for (int j = 0; j < 1000; ++j) {
-        lock.lock();
-        ++counter;
-        lock.unlock();
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept {
+          for (int j = 0; j < 1000; ++j) {
+            lock.lock();
+            ++counter;
+            lock.unlock();
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &t : threads)
-    t.join();
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_EQ(counter, 8000);
 }
 

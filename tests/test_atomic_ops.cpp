@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/atomic_ops.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <cstdint>
@@ -49,11 +50,15 @@ TEST(AtomicOpsTest, FetchMinLeavesValueUnchangedWhenNotSmaller) {
 
 TEST(AtomicOpsTest, FetchMaxIsAtomicAcrossThreads) {
   std::atomic<int> a{0};
-  std::vector<std::thread> threads;
-  for (int i = 1; i <= 8; ++i)
-    threads.emplace_back([&a, i] { fetch_max(a, i * 100); });
-  for (auto &t : threads)
-    t.join();
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 1; i <= 8; ++i) {
+      auto h = s.spawn([&a, i]() noexcept { fetch_max(a, i * 100); });
+      ASSERT_TRUE(h.has_value());
+      threads.push_back(std::move(*h));
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_EQ(a.load(), 800);
 }
 
@@ -102,13 +107,17 @@ TEST(AtomicOpsTest, FetchUpdateHonorsExplicitMemoryOrders) {
 
 TEST(AtomicOpsTest, FetchUpdateIsAtomicAcrossThreads) {
   std::atomic<int> a{0};
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 8; ++i)
-    threads.emplace_back([&a] {
-      for (int j = 0; j < 1000; ++j)
-        (void)fetch_update(a, [](int current) { return optional<int>(current + 1); });
-    });
-  for (auto &t : threads)
-    t.join();
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      auto h = s.spawn([&a]() noexcept {
+        for (int j = 0; j < 1000; ++j)
+          (void)fetch_update(a, [](int current) { return optional<int>(current + 1); });
+      });
+      ASSERT_TRUE(h.has_value());
+      threads.push_back(std::move(*h));
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_EQ(a.load(), 8000);
 }

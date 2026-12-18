@@ -66,6 +66,8 @@ public:
     resultLocal_ = addLocal(exitLocal("the result"));
     outLocal_ = addLocal(exitLocal("what a parameter refers to"));
     globalLocal_ = addLocal(exitLocal("a global"));
+    staticLocal_ = addLocal(exitLocal("a thread, which may outlive it"));
+    body_.locals[staticLocal_].staticOnly = true;
     struct RangeFors : RecursiveASTVisitor<RangeFors> {
       Lowerer *l;
       bool VisitCXXForRangeStmt(CXXForRangeStmt *f) {
@@ -162,6 +164,33 @@ private:
     return id;
   }
 
+  // A variable as a place: a local, or in a closure's body a variable the closure captured, which is a member of
+  // the closure object (`this`), behind a reference when captured by reference (Rust's closure environment).
+  std::optional<Place> varPlace(const ValueDecl *d) {
+    if (auto id = varLocal(d)) {
+      Place p;
+      p.root = *id;
+      p.deref = d->getType()->isReferenceType();
+      return p;
+    }
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
+    if (!md || !md->getParent()->isLambda() || !d)
+      return std::nullopt;
+    if (!captureFieldsBuilt_) {
+      captureFieldsBuilt_ = true;
+      FieldDecl *thisField = nullptr;
+      md->getParent()->getCaptureFields(captureFields_, thisField);
+    }
+    auto it = captureFields_.find(d);
+    if (it == captureFields_.end())
+      return std::nullopt;
+    Place p;
+    p.root = thisLocal_;
+    p.path.push_back(it->second);
+    p.deref = it->second->getType()->isReferenceType();
+    return p;
+  }
+
   // The temporary an expression materialises, keyed by its CXXBindTemporaryExpr when it has one.
   std::optional<LocalId> tempLocal(const Expr *e) {
     const Expr *key = nullptr;
@@ -210,15 +239,8 @@ private:
         return std::nullopt;
       }
     }
-    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
-      auto id = varLocal(dre->getDecl());
-      if (!id)
-        return std::nullopt;
-      Place p;
-      p.root = *id;
-      p.deref = dre->getDecl()->getType()->isReferenceType();
-      return p;
-    }
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
+      return varPlace(dre->getDecl());
     if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
       const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
       if (!fd)
@@ -231,13 +253,7 @@ private:
           p.path.push_back(fd);
           return p;
         }
-        auto inner = pointerRoot(me->getBase());
-        if (!inner)
-          return std::nullopt;
-        Place p;
-        p.root = *inner;
-        p.deref = true;
-        return p;
+        return derefPlace(me->getBase());
       }
       auto p = placeOf(me->getBase());
       if (p && !p->deref)
@@ -262,15 +278,8 @@ private:
           return p;
         }
     }
-    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
-      auto inner = pointerRoot(u->getSubExpr());
-      if (!inner)
-        return std::nullopt;
-      Place p;
-      p.root = *inner;
-      p.deref = true;
-      return p;
-    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref)
+      return derefPlace(u->getSubExpr());
     if (llvm::isa<MaterializeTemporaryExpr>(e) || llvm::isa<CXXBindTemporaryExpr>(e)) {
       if (auto id = tempLocal(e)) {
         Place p;
@@ -282,6 +291,22 @@ private:
   }
 
   // The local a pointer-valued expression is read from: `p`, `s.ptr`.
+  // The place a pointer points to: what its local points to, or, for a pointer a closure captured by copy, what
+  // that capture points to (the enclosing function's variable, as for a capture by reference).
+  std::optional<Place> derefPlace(const Expr *e) {
+    e = e->IgnoreParens();
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e); ic && ic->getCastKind() == CK_LValueToRValue)
+      if (auto p = placeOf(ic->getSubExpr())) {
+        Place d;
+        d.root = p->root;
+        d.deref = true;
+        if (!p->deref && !p->path.empty() && llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
+          d.path.push_back(p->path.front());
+        return d;
+      }
+    return std::nullopt;
+  }
+
   std::optional<LocalId> pointerRoot(const Expr *e) {
     e = e->IgnoreParens();
     if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e); ic && ic->getCastKind() == CK_LValueToRValue)
@@ -392,13 +417,12 @@ private:
         if (!c.capturesVariable())
           continue;
         if (c.getCaptureKind() == LCK_ByRef) {
-          if (auto id = varLocal(c.getCapturedVar())) {
-            Place p;
-            p.root = *id;
-            if (c.getCapturedVar()->getType()->isReferenceType())
-              out.push_back({Source::copy, *id});
-            else
-              out.push_back({Source::loan, newLoan(p, c.getLocation(), /*weak=*/true)});
+          if (auto p = varPlace(c.getCapturedVar())) {
+            // Of a reference (or of what an enclosing closure captured by reference): a reborrow of what it refers
+            // to, as `&*r`, which carries what the reference does.
+            if (p->deref)
+              out.push_back({Source::copy, p->root});
+            out.push_back({Source::loan, newLoan(*p, c.getLocation(), /*weak=*/true)});
           }
         } else if (ie) {
           value(ie, out);
@@ -606,6 +630,25 @@ private:
     }
     if (obj)
       effects.push_back({obj, objAccess});
+    // Handed to a thread (Rust's F: 'static): what the argument carries must live as long as the program.
+    {
+      unsigned j = 0;
+      for (const Expr *a : range) {
+        const unsigned idx = j++;
+        if (idx < skip || idx - skip >= fd->getNumParams() ||
+            !Facts::paramRequires(fd, idx - skip, Facts::Requires::staticLifetime))
+          continue;
+        Sources src;
+        argument(fd->getParamDecl(idx - skip)->getType(), a, false, src);
+        if (src.empty())
+          continue;
+        Op op{Op::assignPartial};
+        op.local = staticLocal_;
+        op.sources = std::move(src);
+        op.loc = a->getBeginLoc();
+        emit(std::move(op));
+      }
+    }
     llvm::SmallVector<LocalId, 4> held;
     if (!effects.empty())
       for (auto [p, a] : others) {
@@ -887,6 +930,7 @@ private:
     Op op{Op::assignPartial};
     op.local = target ? *target : p->root;
     op.sources = std::move(src);
+    op.strong = true;
     op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
     emit(std::move(op));
   }
@@ -923,10 +967,12 @@ private:
   std::unique_ptr<CFG> cfg_;
   std::vector<Op> *ops_ = nullptr;
   LocalId thisLocal_ = 0;
-  LocalId resultLocal_ = 0, outLocal_ = 0, globalLocal_ = 0;
+  LocalId resultLocal_ = 0, outLocal_ = 0, globalLocal_ = 0, staticLocal_ = 0;
   llvm::DenseMap<const ValueDecl *, LocalId> varLocal_;
   llvm::DenseMap<const Expr *, LocalId> tempLocal_;
   llvm::DenseMap<LocalId, const LambdaExpr *> closures_;
+  llvm::DenseMap<const ValueDecl *, FieldDecl *> captureFields_;
+  bool captureFieldsBuilt_ = false;
   llvm::DenseMap<const Stmt *, llvm::SmallVector<LocalId, 2>> fullExprEnd_;
   llvm::DenseMap<const ValueDecl *, llvm::SmallVector<LocalId, 2>> extended_;
   llvm::DenseSet<const CXXBindTemporaryExpr *> withDtor_;

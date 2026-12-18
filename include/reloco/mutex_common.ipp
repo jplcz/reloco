@@ -11,7 +11,7 @@
  * itself, guarded on RELOCO_SHARED_PROVIDE_DEFINITIONS (see
  * reloco/detail/compat.hpp). Never included directly. */
 
-RELOCO_API result<void> error_checking_mutex::lock() & noexcept {
+RELOCO_API result<void> error_checking_mutex::lock() const & noexcept {
   const auto self = std::this_thread::get_id();
   if (owner_.load(std::memory_order_relaxed) == self)
     return reloco::unexpected(error::deadlock);
@@ -20,7 +20,7 @@ RELOCO_API result<void> error_checking_mutex::lock() & noexcept {
   return {};
 }
 
-RELOCO_API result<void> error_checking_mutex::unlock() & noexcept {
+RELOCO_API result<void> error_checking_mutex::unlock() const & noexcept {
   if (owner_.load(std::memory_order_acquire) != std::this_thread::get_id())
     return reloco::unexpected(error::invalid_owner);
   owner_.store(std::thread::id{}, std::memory_order_relaxed);
@@ -28,7 +28,7 @@ RELOCO_API result<void> error_checking_mutex::unlock() & noexcept {
   return {};
 }
 
-RELOCO_API bool error_checking_mutex::try_lock() & noexcept {
+RELOCO_API bool error_checking_mutex::try_lock() const & noexcept {
   const auto self = std::this_thread::get_id();
   if (owner_.load(std::memory_order_relaxed) == self)
     return false;

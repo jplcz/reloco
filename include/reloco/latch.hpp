@@ -44,7 +44,7 @@ public:
   latch &operator=(const latch &) = delete;
 
   /** @brief Subtracts @p n (default 1); the arrival that reaches zero wakes every waiter. */
-  void count_down(std::uint32_t n = 1) & noexcept {
+  void count_down(std::uint32_t n = 1) const & noexcept {
     if (n == 0)
       return;
     const std::uint32_t previous = count_.fetch_sub(n, std::memory_order_acq_rel);
@@ -67,13 +67,13 @@ public:
   }
 
   /** @brief `count_down(n)`, then `wait()`. */
-  RELOCO_MIGHT_SLEEP void arrive_and_wait(std::uint32_t n = 1) & noexcept {
+  RELOCO_MIGHT_SLEEP void arrive_and_wait(std::uint32_t n = 1) const & noexcept {
     count_down(n);
     wait();
   }
 
 private:
-  futex_word count_{0};
+  mutable futex_word count_{0};
 };
 
 } // namespace reloco

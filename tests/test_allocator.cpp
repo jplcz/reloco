@@ -26,6 +26,11 @@ struct arena_allocator_tag {};
 
 } // namespace
 
+// Its offset changes through shared access with no lock: not Sync, so allocator_ref takes it only unsafely.
+template <>
+struct RELOCO_UNSAFE("a negative impl: it states what the derivation finds, for the C++ trait too")
+    reloco::is_sync<arena_allocator_context> : std::false_type {};
+
 template <> struct reloco::allocator_traits<arena_allocator_tag> {
   using context_type = arena_allocator_context;
 
@@ -88,7 +93,8 @@ TEST(AllocatorTest, HeapBackendAllocatesReallocatesAndDeallocates) {
 TEST(AllocatorTest, StatefulArenaBackendViaOwningWrapper) {
   alignas(64) std::byte storage[256];
   reloco::allocator<arena_allocator_tag> arena{arena_allocator_context{storage, sizeof(storage)}};
-  reloco::allocator_ref ref = arena.ref();
+  reloco::allocator_ref ref;
+  RELOCO_UNSAFE("ref and the arena stay on this thread") { ref = arena.ref(); }
 
   RELOCO_UNSAFE("the test frees each block it allocates once, through the same allocator, with the size it was given") {
     auto a1 = ref.allocate(16, 8);
@@ -109,7 +115,10 @@ TEST(AllocatorTest, StatefulArenaBackendViaOwningWrapper) {
 TEST(AllocatorTest, StatefulBackendCanBindACallerOwnedContextDirectly) {
   alignas(64) std::byte storage[256];
   arena_allocator_context ctx{storage, sizeof(storage)};
-  reloco::allocator_ref ref{arena_allocator_tag{}, ctx};
+  reloco::allocator_ref ref;
+  RELOCO_UNSAFE("ref and ctx stay on this thread") {
+    ref = reloco::allocator_ref::unsynchronized(arena_allocator_tag{}, ctx);
+  }
 
   RELOCO_UNSAFE("the test frees each block it allocates once, through the same allocator, with the size it was given") {
     auto a = ref.allocate(8, 8);

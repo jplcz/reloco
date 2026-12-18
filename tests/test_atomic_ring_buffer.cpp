@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/atomic_ring_buffer.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/string_view.hpp>
 #include <thread>
 
@@ -255,38 +256,45 @@ TEST(SpscConcurrencyTest, ProducerConsumerPingPong) {
   ASSERT_TRUE(queue.try_initialize(65536).has_value());
 
   std::atomic<bool> producer_done{false};
-  constexpr int TARGET = 1'000'000;
+  static constexpr int TARGET = 1'000'000;
 
-  std::thread producer([&]() {
-    for (int i = 0; i < TARGET; ++i) {
-      // Spin-wait until there is space
-      while (!queue.try_push(i).has_value()) {
-        std::this_thread::yield();
-      }
-    }
-    producer_done.store(true, std::memory_order_release);
-  });
+  // One side per thread: split() hands out the producer and the consumer, each borrowing the ring.
+  auto sides = queue.split();
+  auto tx = std::move(sides.first);
+  auto rx = std::move(sides.second);
 
-  std::thread consumer([&]() {
-    int expected = 0;
-    while (true) {
-      auto val = queue.try_pop();
-      if (val.has_value()) {
-        EXPECT_EQ(*val, expected);
-        expected++;
-      } else {
-        if (producer_done.load(std::memory_order_acquire)) {
-          // Try one last time in case of a race
-          if (!queue.try_pop().has_value()) {
-            break;
-          }
+  auto pair_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto producer = s.spawn([&tx, &producer_done]() noexcept {
+      for (int i = 0; i < TARGET; ++i) {
+        // Spin-wait until there is space
+        while (!tx.try_push(i).has_value()) {
+          std::this_thread::yield();
         }
-        std::this_thread::yield();
       }
-    }
-    EXPECT_EQ(expected, TARGET);
-  });
+      producer_done.store(true, std::memory_order_release);
+    });
 
-  producer.join();
-  consumer.join();
+    auto consumer = s.spawn([&rx, &producer_done]() noexcept {
+      int expected = 0;
+      while (true) {
+        auto val = rx.try_pop();
+        if (val.has_value()) {
+          EXPECT_EQ(*val, expected);
+          expected++;
+        } else {
+          if (producer_done.load(std::memory_order_acquire)) {
+            // Try one last time in case of a race
+            if (!rx.try_pop().has_value()) {
+              break;
+            }
+          }
+          std::this_thread::yield();
+        }
+      }
+      EXPECT_EQ(expected, TARGET);
+    });
+    ASSERT_TRUE(producer.has_value());
+    ASSERT_TRUE(consumer.has_value());
+  });
+  ASSERT_TRUE(pair_scope.has_value());
 }

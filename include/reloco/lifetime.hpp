@@ -238,6 +238,33 @@
 #endif
 
 /**
+ * @def RELOCO_KEEPS_BORROWS
+ * @brief Marks a member function's parameter whose borrows the object keeps until it is destroyed, though the
+ * argument itself is moved somewhere the analyzer cannot follow (a thread the object waits for): what the argument
+ * borrows must outlive the object, as Rust's `Scope::spawn<F: 'scope>`. Unlike `lifetime_capture_by(this)` it says
+ * nothing about the argument itself (a temporary closure may die at once). reloco-borrow honors it; it can only
+ * make the analysis stricter. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_KEEPS_BORROWS [[clang::annotate("reloco_keeps_borrows")]]
+#else
+#define RELOCO_KEEPS_BORROWS
+#endif
+
+/**
+ * @def RELOCO_REQUIRE_STATIC
+ * @brief Marks a parameter whose argument may outlive every scope of the caller (handed to a thread that is not
+ * joined before the caller returns, stored for the rest of the program): it must borrow nothing that dies before
+ * the program ends (Rust's `'static` bound, as in `thread::spawn<F: Send + 'static>`). reloco-borrow reports a
+ * borrow of a local or of what a parameter refers to flowing into it. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_REQUIRE_STATIC [[clang::annotate("reloco_require_static")]]
+#else
+#define RELOCO_REQUIRE_STATIC
+#endif
+
+/**
  * @def RELOCO_REQUIRE_SYNC
  * @brief Marks a reference/pointer parameter whose referent is shared between threads and must be Sync
  * (`void share(const T &v RELOCO_REQUIRE_SYNC);`). Compiles to nothing for GCC/MSVC.

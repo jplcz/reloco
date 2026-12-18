@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 #include <reloco/call_location.hpp>
 #include <reloco/mutex.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/unique_lock.hpp>
+#include <reloco/unsafe_cell.hpp>
 
 #include <atomic>
 #include <thread>
@@ -145,42 +147,59 @@ TEST(UniqueLockTest, FreeSwapFunctionExchangesOwnedMutexes) {
   EXPECT_EQ(lk2.mutex(), &m1);
 }
 
-TEST(UniqueLockTest, MutualExclusionAcrossThreads) {
+namespace {
+// A counter its own lock guards, as Rust's Mutex<i32> is built: the value in an unsafe_cell, and an unsafe impl Sync.
+struct locked_counter {
+  void bump() const noexcept {
+    reloco::unique_lock<const reloco::mutex> lk(m); // reloco's mutex locks through shared access
+    RELOCO_UNSAFE("lk holds m: no other thread reaches n until it is released") { ++n.get(); }
+  }
   reloco::mutex m;
-  int counter = 0;
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 8; ++i) {
-    threads.emplace_back([&]() {
-      for (int j = 0; j < 1000; ++j) {
-        reloco::unique_lock<reloco::mutex> lk(m);
-        ++counter;
-      }
-    });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
-  EXPECT_EQ(counter, 8000);
+  reloco::unsafe_cell<int> n{0};
+};
+} // namespace
+
+template <>
+struct RELOCO_UNSAFE("n changes only in bump(), under m") reloco::is_sync<locked_counter> : std::true_type {};
+
+TEST(UniqueLockTest, MutualExclusionAcrossThreads) {
+  locked_counter counter;
+  auto scoped = reloco::scope([&counter](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> running; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      auto h = s.spawn([&counter]() noexcept {
+        for (int j = 0; j < 1000; ++j)
+          counter.bump();
+      });
+      ASSERT_TRUE(h.has_value());
+      running.push_back(std::move(*h));
+    }
+  });
+  ASSERT_TRUE(scoped.has_value());
+  EXPECT_EQ(std::move(counter.n).into_inner(), 8000);
 }
 
 TEST(UniqueLockTest, WorksAsConditionVariableLocker) {
   reloco::mutex m;
   reloco::condition_variable cv;
-  bool ready = false;
+  // Changed under m, but shared with the waiter's predicate while the scope runs: an atomic, as Rust requires.
+  std::atomic<bool> ready{false};
 
-  std::thread waiter([&]() {
-    reloco::unique_lock<reloco::mutex> lk(m);
-    auto result = cv.wait(lk, [&]() { return ready; });
-    EXPECT_TRUE(result.has_value());
+  auto scoped = reloco::scope([&m, &cv, &ready](reloco::thread_scope &s) noexcept {
+    auto waiter = s.spawn([&m, &cv, &ready]() noexcept {
+      reloco::unique_lock<reloco::mutex> lk(m);
+      auto result = cv.wait(lk, [&ready]() { return ready.load(std::memory_order_relaxed); });
+      EXPECT_TRUE(result.has_value());
+    });
+    ASSERT_TRUE(waiter.has_value());
+    {
+      reloco::unique_lock<reloco::mutex> lk(m);
+      ready.store(true, std::memory_order_relaxed);
+    }
+    cv.notify_one();
   });
-
-  {
-    reloco::unique_lock<reloco::mutex> lk(m);
-    ready = true;
-  }
-  cv.notify_one();
-  waiter.join();
-  EXPECT_TRUE(ready);
+  ASSERT_TRUE(scoped.has_value());
+  EXPECT_TRUE(ready.load(std::memory_order_relaxed));
 }
 
 TEST(UniqueLockTest, ExplicitDebugAndReleaseLocationOverloadsBothWork) {

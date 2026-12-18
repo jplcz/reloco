@@ -687,7 +687,7 @@ protected:
 
 private:
   // set once by shared_ptr construction (enable_shared_from_this protocol).
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE("set once, by the shared_ptr that takes ownership of the object, before any other thread can reach it")
   mutable weak_ptr<T> weak_this_;
 
   template <typename Tp, typename... Args>
@@ -939,17 +939,25 @@ struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and a
  * always safe to transfer/share, but the `T` it protects is reachable
  * concurrently through any live clone.
  */
-template <typename T> struct is_send<shared_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("the count is atomic, and every clone reaches the same T, which is Send and Sync")
+    is_send<shared_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
 
 /** @brief Same rationale/bound as `is_send<shared_ptr<T>>`. */
-template <typename T> struct is_sync<shared_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("the count is atomic, and every clone reaches the same T, which is Send and Sync")
+    is_sync<shared_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
 
 /** @brief Same rationale/bound as `is_send<shared_ptr<T>>`: `weak_ptr<T>`
  * shares `shared_ptr<T>`'s atomic control block. */
-template <typename T> struct is_send<weak_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("the count is atomic, and every clone it upgrades to reaches the same T, which is Send and Sync")
+    is_send<weak_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
 
 /** @brief Same rationale/bound as `is_sync<shared_ptr<T>>`. */
-template <typename T> struct is_sync<weak_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("the count is atomic, and every clone it upgrades to reaches the same T, which is Send and Sync")
+    is_sync<weak_ptr<T>> : std::bool_constant<is_send_v<T> && is_sync_v<T>> {};
 
 /** @brief Creates a `weak_ptr` observing `p` (Rust `Rc::downgrade`). */
 template <typename T> [[nodiscard]] weak_ptr<T> downgrade(const shared_ptr<T> &p) noexcept { return weak_ptr<T>(p); }

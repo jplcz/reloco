@@ -54,7 +54,7 @@ public:
   semaphore &operator=(const semaphore &) = delete;
 
   /** @brief Takes one unit if one is available, without blocking. */
-  [[nodiscard]] bool try_acquire() & noexcept {
+  [[nodiscard]] bool try_acquire() const & noexcept {
     std::uint32_t current = count_.load(std::memory_order_relaxed);
     while (current != 0) {
       if (count_.compare_exchange_weak(current, current - 1, std::memory_order_acquire, std::memory_order_relaxed))
@@ -64,7 +64,7 @@ public:
   }
 
   /** @brief Takes one unit, sleeping until one is available. */
-  RELOCO_MIGHT_SLEEP void acquire() & noexcept {
+  RELOCO_MIGHT_SLEEP void acquire() const & noexcept {
     while (!try_acquire()) {
       // Announce the sleep before checking the count again inside futex_wait (which only sleeps while the count is
       // still 0); release() adds to the count before reading waiters_. Both sides are sequentially consistent, so
@@ -78,7 +78,7 @@ public:
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
   /** @brief Takes one unit, sleeping at most @p timeout for one to become available. `false` if none did. */
-  [[nodiscard]] RELOCO_MIGHT_SLEEP bool try_acquire_for(duration timeout) & noexcept {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP bool try_acquire_for(duration timeout) const & noexcept {
     const instant start = instant::now();
     while (!try_acquire()) {
       const duration waited = start.elapsed();
@@ -94,7 +94,7 @@ public:
 #endif
 
   /** @brief Adds @p n units (default 1) and wakes sleepers. The count must stay within `max_count`. */
-  void release(std::uint32_t n = 1) & noexcept {
+  void release(std::uint32_t n = 1) const & noexcept {
     if (n == 0)
       return;
     const std::uint32_t previous = count_.fetch_add(n, std::memory_order_seq_cst);
@@ -112,8 +112,8 @@ public:
   [[nodiscard]] std::uint32_t available() const noexcept { return count_.load(std::memory_order_relaxed); }
 
 private:
-  futex_word count_{0};
-  std::atomic<std::uint32_t> waiters_{0};
+  mutable futex_word count_{0};
+  mutable std::atomic<std::uint32_t> waiters_{0};
 };
 
 } // namespace reloco

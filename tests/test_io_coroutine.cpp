@@ -7,6 +7,7 @@
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/platform.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <chrono>
@@ -240,13 +241,17 @@ TEST(IoCoroutineThreads, ManyTasksOnAThreadPool) {
   for (int i = 0; i < tasks; ++i) {
     ASSERT_TRUE(io::spawn(r, hop_around(r, total), [&finished](result<void> &&) noexcept { finished.fetch_add(1); }));
   }
-  std::vector<std::thread> pool;
-  for (int i = 0; i < 4; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : pool) {
-    t.join(); // every run() returns once all tasks have ended
-  }
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 4; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(pool_scope.has_value());
   EXPECT_EQ(finished.load(), tasks);
   EXPECT_EQ(total.load(), tasks * pool_steps);
 }
@@ -260,15 +265,22 @@ TEST(IoCoroutineThreads, CancelFromAnotherThread) {
   for (int i = 0; i < tasks; ++i) {
     ASSERT_TRUE(io::spawn(r, sleep_forever(r, stop, cancelled)));
   }
-  std::vector<std::thread> pool;
-  for (int i = 0; i < 3; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  std::this_thread::sleep_for(std::chrono::milliseconds(20));
-  std::thread([&stop] { stop.emit(); }).join();
-  for (auto &t : pool) {
-    t.join();
-  }
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 3; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    {
+      auto canceller = s.spawn([&stop]() noexcept { stop.emit(); });
+      ASSERT_TRUE(canceller.has_value());
+    } // a dropped handle joins
+  });
+  ASSERT_TRUE(pool_scope.has_value());
   EXPECT_EQ(cancelled.load(), tasks);
 }
 
@@ -413,13 +425,17 @@ TEST(IoCoroutineThreads, ScheduleOnAStrandSerializes) {
   for (int i = 0; i < tasks; ++i) {
     ASSERT_TRUE(io::spawn(r, count_on_strand(r, s, c)));
   }
-  std::vector<std::thread> pool;
-  for (int i = 0; i < 4; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : pool) {
-    t.join();
-  }
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 4; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(pool_scope.has_value());
   EXPECT_FALSE(c.overlapped);
   EXPECT_EQ(c.value, tasks * 200);
 }

@@ -90,7 +90,9 @@ void bad_allocator_handle_in_owner() {
   std::optional<a2_alloc::numbers> keep;
   {
     reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-    keep.emplace(arena.ref()); // expect: reloco-borrow-check @dies
+    reloco::allocator_ref a;
+    RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); }
+    keep.emplace(a); // expect: reloco-borrow-check @dies
     keep->fill();
   }
   sink(keep->v_[0]); // expect: reloco-borrow-check @dies
@@ -109,7 +111,9 @@ struct numbers {
 } // namespace a2_alloc_ok
 void good_allocator_handle_in_owner_hinted() {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  a2_alloc_ok::numbers n(arena.ref());
+  reloco::allocator_ref a;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); }
+  a2_alloc_ok::numbers n(a);
   n.fill();
   sink(n.v_[0]);
 }

@@ -10,17 +10,16 @@
  * frame, guaranteeing every such thread has finished running before
  * `scope()` itself returns.
  *
- * `thread.hpp`'s `spawn(F, allocator_ref)` requires `F: Send + 'static`
- * (documented, not statically enforced -- reloco has no lifetime tracking,
- * so nothing actually stops a captured reference from outliving the
- * spawned thread if the caller gets it wrong). `scope()` closes that gap
+ * `thread.hpp`'s `spawn(F, allocator_ref)` requires `F: Send + 'static`,
+ * which reloco-tidy checks at each call. `scope()` lets threads borrow
  * exactly the way Rust does it: `scope(body)` calls `body(thread_scope&)`,
  * and every `thread_scope::spawn()` call made from inside `body` is
  * guaranteed to have fully returned by the time `scope()` itself returns
  * -- so a stack local captured by reference from the enclosing frame is
- * provably still alive for the whole lifetime of every spawned closure,
- * without reloco needing to prove it via any borrow-checker-like
- * machinery. `F` (and everything it captures) passed to
+ * still alive for the whole lifetime of every spawned closure. The scope
+ * keeps what it spawns borrows (`RELOCO_KEEPS_BORROWS`), so reloco-tidy
+ * reports a closure borrowing a local of `body` itself, which dies before
+ * the scope ends. `F` (and everything it captures) passed to
  * `thread_scope::spawn` therefore only needs to be `Send`, not `'static`
  * -- exactly like Rust's own `Scope::spawn` bound (`F: Send + 'scope`,
  * not `F: Send + 'static`).
@@ -164,7 +163,8 @@ public:
    * `*this` is guaranteed to have finished before `scope()` returns.
    */
   template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
-  [[nodiscard]] result<scoped_join_handle<R>> spawn(F &&f, allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] result<scoped_join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_KEEPS_BORROWS,
+                                                    allocator_ref alloc = default_allocator()) noexcept {
     static_assert(is_send_v<std::decay_t<F>>,
                   "thread_scope::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) will "
                   "run on another thread");
@@ -176,7 +176,7 @@ public:
 
     auto data = shared_ptr<detail::scope_data>(
         data_); // explicit shared_ptr copy: keeps scope_data alive for the wrapped closure below.
-    auto wrapped = [captured_f = std::forward<F>(f), keep_alive = std::move(data)]() noexcept -> R {
+    auto wrapped = [captured_f = std::forward<F>(f), keep_alive = std::move(data)]() mutable noexcept -> R {
       // Runs on the spawned thread, right after captured_f() returns (in
       // either branch below): decrements the shared completion counter
       // and wakes up a `~thread_scope()` blocked waiting on it.
@@ -190,10 +190,20 @@ public:
         }
       } guard{keep_alive};
 
-      return captured_f();
+      // f is consumed here (Rust's FnOnce), so it and what it captured are destroyed before guard tells the scope
+      // the thread is done: a capture's destructor may use what f borrows, which dies once scope() returns.
+      auto consumed = std::move(captured_f);
+      return consumed();
     };
 
-    auto handle = reloco::spawn(std::move(wrapped), alloc);
+    // The scope keeps what f borrows until it ends (RELOCO_KEEPS_BORROWS), and scope() does not return before f
+    // ran and was destroyed: what f borrows outlives it, as Rust's Scope::spawn<F: Send + 'scope>.
+    auto handle = [&]() noexcept {
+      RELOCO_UNSAFE("wrapped runs f, which is Send (RELOCO_REQUIRE_SEND), and the scope outlives the thread: "
+                    "~thread_scope waits for the counter this thread decrements") {
+        return detail::spawn_unchecked<decltype(wrapped), R>(std::move(wrapped), alloc, {}, nullptr);
+      }
+    }();
     if (!handle) {
       if (data_->running_count.fetch_sub(1, std::memory_order_acq_rel) == 1)
         futex_wake_all(data_->running_count);
@@ -229,10 +239,16 @@ template <typename F, typename R> [[nodiscard]] result<R> scope(F &&body, alloca
  * moved back to the joining thread by `join()`), matching
  * `join_handle<R>`'s own specialization.
  */
-template <typename R> struct is_send<scoped_join_handle<R>> : is_send<R> {};
+template <typename R>
+struct RELOCO_UNSAFE(
+    "its R is moved to the thread that joins, so R is Send; the thread handle itself may be joined from any thread")
+    is_send<scoped_join_handle<R>> : is_send<R> {};
 
 /** @brief `scoped_join_handle<R>` is always `Sync`, regardless of `R`,
  * matching `join_handle<R>`'s own specialization. */
-template <typename R> struct is_sync<scoped_join_handle<R>> : std::true_type {};
+template <typename R>
+struct RELOCO_UNSAFE(
+    "through shared access it only answers queries about the thread (its id); join() takes it by value")
+    is_sync<scoped_join_handle<R>> : std::true_type {};
 
 } // namespace reloco

@@ -159,9 +159,12 @@ private:
 
   allocator_ref upstream_;
   std::size_t block_size_;
+  RELOCO_UNSAFE("the arena is not Sync: one thread at a time allocates, and no reference to its cursor leaves a call")
   mutable detail::arena_block *head_ = nullptr; ///< Newest block; `prev` links to older ones.
-  mutable std::byte *cursor_ = nullptr;         ///< Next free byte in `head_`.
-  mutable std::byte *limit_ = nullptr;          ///< End of `head_`.
+  RELOCO_UNSAFE("the arena is not Sync: one thread at a time allocates, and no reference to its cursor leaves a call")
+  mutable std::byte *cursor_ = nullptr; ///< Next free byte in `head_`.
+  RELOCO_UNSAFE("the arena is not Sync: one thread at a time allocates, and no reference to its cursor leaves a call")
+  mutable std::byte *limit_ = nullptr; ///< End of `head_`.
 };
 
 template <> struct allocator_traits<arena_allocator_tag> {
@@ -192,5 +195,10 @@ using arena_allocator = allocator<arena_allocator_tag>;
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "arena_allocator.ipp"
 #endif
+
+/** @brief Not Sync: its bump pointer changes through shared access with no lock. Its `ref()` is unsafe. */
+template <>
+struct RELOCO_UNSAFE("a negative impl: it states what the derivation finds, for the C++ trait too")
+    is_sync<arena_allocator_context> : std::false_type {};
 
 } // namespace reloco

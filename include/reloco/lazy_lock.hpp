@@ -118,11 +118,9 @@ public:
   [[nodiscard]] const T *get() const && = delete;
 
 private:
-  // the initialiser runs at most once, inside the once_lock, on a logically const object.
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE("f_ runs at most once, inside cell_'s get_or_init, which excludes every other thread while it runs")
   mutable F f_;
-  // once_lock is the synchronisation primitive that makes lazy init safe through const.
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE("once_lock synchronizes its own initialization, and lends only shared references after it")
   mutable once_lock<T> cell_;
 };
 
@@ -135,13 +133,17 @@ template <typename F> lazy_lock(F) -> lazy_lock<std::invoke_result_t<F &>, F>;
  * @brief `is_send<lazy_lock<T, F>>` requires both `is_send<T>` and
  * `is_send<F>` -- see the file-level documentation above.
  */
-template <typename T, typename F> struct is_send<lazy_lock<T, F>> : std::bool_constant<is_send_v<T> && is_send_v<F>> {};
+template <typename T, typename F>
+struct RELOCO_UNSAFE("it owns its T and its F; moved to another thread, only that thread reaches them")
+    is_send<lazy_lock<T, F>> : std::bool_constant<is_send_v<T> && is_send_v<F>> {};
 
 /**
  * @brief `is_sync<lazy_lock<T, F>>` requires `is_send<T>`, `is_sync<T>`,
  * and `is_send<F>` -- see the file-level documentation above.
  */
 template <typename T, typename F>
-struct is_sync<lazy_lock<T, F>> : std::bool_constant<is_send_v<T> && is_sync_v<T> && is_send_v<F>> {};
+struct RELOCO_UNSAFE("F runs once, under the once_lock's synchronization, on whichever thread gets there first (so F "
+                     "is Send); afterwards every thread shares the T (so T is Send and Sync)")
+    is_sync<lazy_lock<T, F>> : std::bool_constant<is_send_v<T> && is_sync_v<T> && is_send_v<F>> {};
 
 } // namespace reloco

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <gtest/gtest.h>
 #include <reloco/lazy_lock.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/send_sync.hpp>
 
 #include <string>
@@ -47,12 +48,17 @@ TEST(LazyLockTest, ConcurrentDereferenceFromMultipleThreadsRunsTheClosureExactly
     return 123;
   });
 
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 8; ++i) {
-    threads.emplace_back([&] { EXPECT_EQ(*value, 123); });
-  }
-  for (auto &t : threads)
-    t.join();
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept { EXPECT_EQ(*value, 123); });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
 
   EXPECT_EQ(calls.load(), 1);
 }

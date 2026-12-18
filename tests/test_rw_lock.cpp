@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/rw_lock.hpp>
+#include <reloco/scope.hpp>
 
 #include <atomic>
 #include <string>
@@ -145,36 +146,47 @@ TEST(RwLockTest, MoveConstructingWriteGuardTransfersOwnership) {
 
 TEST(RwLockTest, MutualExclusionOfWritersAcrossThreads) {
   reloco::rw_lock<int> counter(0);
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 8; ++i) {
-    threads.emplace_back([&]() {
-      for (int j = 0; j < 1000; ++j) {
-        auto g = counter.write();
-        ++*g;
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept {
+          for (int j = 0; j < 1000; ++j) {
+            auto g = counter.write();
+            ++*g;
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_EQ(*counter.read(), 8000);
 }
 
 TEST(RwLockTest, ReadersObserveWriterResultsAcrossThreads) {
   reloco::rw_lock<int> value(0);
-  std::thread writer([&]() {
-    auto g = value.write();
-    *g = 42;
+  auto writer_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto writer = s.spawn([&]() noexcept {
+      auto g = value.write();
+      *g = 42;
+    });
+    ASSERT_TRUE(writer.has_value());
   });
-  writer.join();
+  ASSERT_TRUE(writer_scope.has_value());
 
-  std::vector<std::thread> readers;
   std::atomic<int> observed{0};
-  for (int i = 0; i < 8; ++i) {
-    readers.emplace_back([&]() { observed.fetch_add(*value.read(), std::memory_order_relaxed); });
-  }
-  for (auto &t : readers) {
-    t.join();
-  }
+  auto readers_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> readers; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 8; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept { observed.fetch_add(*value.read(), std::memory_order_relaxed); });
+        ASSERT_TRUE(h.has_value());
+        readers.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(readers_scope.has_value());
   EXPECT_EQ(observed.load(std::memory_order_relaxed), 42 * 8);
 }

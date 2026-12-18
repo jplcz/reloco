@@ -9,6 +9,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/scope.hpp>
 
 #if RELOCO_IO_HAS_POSIX
 
@@ -271,20 +272,28 @@ TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
     r.stop();
   });
   stop_timer.start_after(r, duration::from_secs(20));
-  std::thread poster([&c, &runs, &r] {
-    for (int i = 0; i < rounds; ++i) {
-      // One post at a time, each only after the previous one ran: the reactor is usually asleep in the kernel.
-      while (!c.post()) {
-        std::this_thread::yield();
+  // Other threads only post: the reactor is single-threaded, and its completions' posters are its Sync part.
+  typename TestFixture::reactor::completion stop_c(r);
+  stop_c.on_run([&r]() noexcept { r.stop(); });
+  const auto post_run = c.poster();
+  const auto post_stop = stop_c.poster();
+  auto poster_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto poster = s.spawn([&post_run, &post_stop, &runs]() noexcept {
+      for (int i = 0; i < rounds; ++i) {
+        // One post at a time, each only after the previous one ran: the reactor is usually asleep in the kernel.
+        while (!post_run.post()) {
+          std::this_thread::yield();
+        }
+        while (runs.load(std::memory_order_acquire) <= i) {
+          std::this_thread::yield();
+        }
       }
-      while (runs.load(std::memory_order_acquire) <= i) {
-        std::this_thread::yield();
-      }
-    }
-    r.stop();
+      (void)post_stop.post();
+    });
+    ASSERT_TRUE(poster.has_value());
+    (void)r.run();
   });
-  (void)r.run();
-  poster.join();
+  ASSERT_TRUE(poster_scope.has_value());
   EXPECT_FALSE(timed_out);
   EXPECT_EQ(runs.load(), rounds);
   (void)stop_timer.cancel();
@@ -293,12 +302,16 @@ TYPED_TEST(IoPlatformTest, PostFromAnotherThreadWakesRun) {
 TYPED_TEST(IoPlatformTest, StopFromAnotherThread) {
   auto &r = this->reactor_;
   typename TestFixture::reactor::work_guard guard(r);
-  std::thread stopper([&r] {
-    std::this_thread::sleep_for(std::chrono::milliseconds(10));
-    r.stop();
+  const auto stop = r.stopper(); // the part of the reactor another thread may use
+  auto stopper_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto stopper = s.spawn([&stop]() noexcept {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      stop.stop();
+    });
+    ASSERT_TRUE(stopper.has_value());
+    EXPECT_EQ(ran(r.run()), 0U); // blocks until stopped
   });
-  EXPECT_EQ(ran(r.run()), 0U); // blocks until stopped
-  stopper.join();
+  ASSERT_TRUE(stopper_scope.has_value());
   EXPECT_TRUE(r.stopped());
 }
 

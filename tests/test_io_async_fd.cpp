@@ -10,6 +10,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/scope.hpp>
 
 #include <array>
 #include <chrono>
@@ -413,13 +414,17 @@ task<std::size_t> read_across_a_cancel(const mt_reactor &re, int fd, std::size_t
 }
 
 void run_pool(const mt_reactor &r, int threads) {
-  std::vector<std::thread> pool;
-  for (int i = 0; i < threads; ++i) {
-    pool.emplace_back([&r] { EXPECT_TRUE(r.run()); });
-  }
-  for (auto &t : pool) {
-    t.join();
-  }
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < threads; ++i) {
+      {
+        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        ASSERT_TRUE(h.has_value());
+        pool.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(pool_scope.has_value());
 }
 
 } // namespace
@@ -459,12 +464,15 @@ TEST(IoAsyncFdThreads, CancellingReadsLosesNoData) {
                           [&received](result<std::size_t> &&v) noexcept { received += v ? v.value() : 0; }));
     ASSERT_TRUE(io::spawn(r, write_buffer(r, pairs.back()->fds[1], data)));
   }
-  std::thread canceller([&stop] {
-    std::this_thread::sleep_for(std::chrono::milliseconds(2));
-    stop.emit(); // lands in the middle of the transfers
+  auto canceller_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto canceller = s.spawn([&stop]() noexcept {
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      stop.emit(); // lands in the middle of the transfers
+    });
+    ASSERT_TRUE(canceller.has_value());
+    run_pool(r, 4);
   });
-  run_pool(r, 4);
-  canceller.join();
+  ASSERT_TRUE(canceller_scope.has_value());
   EXPECT_EQ(received.load(), streams * data.size());
   int hit = 0;
   for (const auto &c : cancelled) {

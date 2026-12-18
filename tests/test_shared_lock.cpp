@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 #include <reloco/call_location.hpp>
 #include <reloco/mutex.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/shared_lock.hpp>
 
 #include <atomic>
@@ -139,22 +140,26 @@ TEST(SharedLockTest, FreeSwapFunctionExchangesOwnedMutexes) {
 
 TEST(SharedLockTest, ReadersAcrossThreadsDoNotBlockEachOther) {
   reloco::shared_mutex m;
-  std::vector<std::thread> threads;
   std::atomic<int> concurrent{0};
   std::atomic<int> max_concurrent{0};
-  for (int i = 0; i < 4; ++i) {
-    threads.emplace_back([&]() {
-      reloco::shared_lock<reloco::shared_mutex> lk(m);
-      int now = concurrent.fetch_add(1, std::memory_order_relaxed) + 1;
-      int prev = max_concurrent.load(std::memory_order_relaxed);
-      while (now > prev && !max_concurrent.compare_exchange_weak(prev, now, std::memory_order_relaxed)) {
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 4; ++i) {
+      {
+        auto h = s.spawn([&]() noexcept {
+          reloco::shared_lock<reloco::shared_mutex> lk(m);
+          int now = concurrent.fetch_add(1, std::memory_order_relaxed) + 1;
+          int prev = max_concurrent.load(std::memory_order_relaxed);
+          while (now > prev && !max_concurrent.compare_exchange_weak(prev, now, std::memory_order_relaxed)) {
+          }
+          concurrent.fetch_sub(1, std::memory_order_relaxed);
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-      concurrent.fetch_sub(1, std::memory_order_relaxed);
-    });
-  }
-  for (auto &t : threads) {
-    t.join();
-  }
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_GE(max_concurrent.load(std::memory_order_relaxed), 1);
 }
 

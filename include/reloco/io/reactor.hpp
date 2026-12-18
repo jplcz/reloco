@@ -97,6 +97,7 @@
 #include "../intrusive_rbtree.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
+#include "../send_sync.hpp"
 #include "../value_ptr.hpp"
 #include "events.hpp"
 
@@ -123,6 +124,8 @@ template <typename Platform, typename Threading = single_threaded> class basic_r
 template <typename Reactor> class io_watch;
 template <typename Reactor> class io_timer;
 template <typename Reactor> class io_completion;
+template <typename Reactor> class io_poster;
+template <typename Reactor> class io_stopper;
 template <typename Reactor> class io_strand;
 template <typename Reactor> class io_cancel_signal;
 template <typename Reactor> class io_cancel_slot;
@@ -209,9 +212,15 @@ protected:
 private:
   template <typename, typename> friend class reloco::io::basic_reactor;
   // NOLINTBEGIN(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
+                "which runs on one thread)")
   mutable ready_node *head_{nullptr};
+  RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
+                "which runs on one thread)")
   mutable ready_node *tail_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
+                "which runs on one thread)")
   mutable bool busy_{false};
 };
 
@@ -261,13 +270,27 @@ private:
 
   // NOLINTBEGIN(reloco-pointer-annotation)
   const node_ops *ops_;
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable ready_node *incoming_next_{nullptr};
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable ready_node *prev_{nullptr};
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable ready_node *next_{nullptr};
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable frame_base *frame_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable place place_{place::none};
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable bool running_{false};
+  RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
+                "lock on a single-threaded reactor, which runs on one thread)")
   mutable bool deferred_{false}; // became ready again while running: queued again when the callback returns
 };
 
@@ -363,6 +386,7 @@ protected:
   ~watch_base() = default;
 
   // Set when first armed and kept: notify() may race with nothing but its own source, which detach() quiesces.
+  RELOCO_UNSAFE("bound at the first arm, under the reactor's lock; read under it afterwards")
   mutable value_ptr<detail::reactor_core> core_{};
 };
 
@@ -389,6 +413,7 @@ private:
   template <typename> friend class io_watch;
   template <typename> friend class io_timer;
   template <typename> friend class io_completion;
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_;
 };
 
@@ -401,7 +426,7 @@ template <typename Reactor> class io_watch final : public watch_base {
 public:
   using platform_type = typename Reactor::platform_type;
   using source_type = typename platform_type::source_type;
-  using handler_type = inplace_function<void(io_events), RELOCO_IO_HANDLER_CAPACITY>;
+  using handler_type = inplace_function<void(const io_watch &, io_events), RELOCO_IO_HANDLER_CAPACITY>;
 
   io_watch() noexcept : watch_base(ops) {}
   ~io_watch() {
@@ -414,8 +439,17 @@ public:
   io_watch(io_watch &&) = delete;
   io_watch &operator=(io_watch &&) = delete;
 
-  /** @brief The callback, run with the events that occurred (within the interest, plus `error` and `hangup`). */
-  template <typename F> void on_ready(F &&f) noexcept { handler_ = std::forward<F>(f); }
+  /**
+   * @brief The callback, run with the events that occurred (within the interest, plus `error` and `hangup`). It may
+   * take the watch first (`f(const io_watch &self, io_events)`): a callback reaches its own watch through it, as it
+   * cannot borrow the watch that holds it (Rust's borrow rules).
+   */
+  template <typename F> void on_ready(F &&f) noexcept {
+    if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_watch &, io_events>)
+      handler_ = std::forward<F>(f);
+    else
+      handler_ = [g = std::forward<F>(f)](const io_watch &, io_events ev) mutable noexcept { g(ev); };
+  }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before arming. */
   void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
@@ -491,7 +525,7 @@ private:
   static void invoke(detail::ready_node &node) noexcept {
     RELOCO_UNSAFE("@@REASON@@") {
       auto &self = static_cast<io_watch &>(node);
-      self.handler_(self.events_);
+      self.handler_(self, self.events_);
     }
   }
   static void finish(detail::ready_node &node) noexcept {
@@ -504,13 +538,28 @@ private:
   }
   static constexpr node_ops ops{&io_watch::prepare, &io_watch::invoke, &io_watch::finish};
 
+  RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
+                "callback protocol")
   mutable handler_type handler_{};
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_{}; // bound at the first arm
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable typename platform_type::watch_data data_{};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable interest interest_{};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable io_events events_{};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable trigger trigger_{trigger::level};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable bool attached_{false};
+  RELOCO_UNSAFE("the watch's registration: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable bool armed_{false};
 };
 
@@ -523,7 +572,7 @@ private:
  */
 template <typename Reactor> class io_completion final : public detail::ready_node {
 public:
-  using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
+  using handler_type = inplace_function<void(const io_completion &), RELOCO_IO_HANDLER_CAPACITY>;
 
   explicit io_completion(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
       : ready_node(ops), reactor_(std::addressof(reactor)) {}
@@ -541,8 +590,16 @@ public:
   io_completion(io_completion &&) = delete;
   io_completion &operator=(io_completion &&) = delete;
 
-  /** @brief The callback. Set it before the first `post`. */
-  template <typename F> void on_run(F &&f) noexcept { handler_ = std::forward<F>(f); }
+  /**
+   * @brief The callback. Set it before the first `post`. It may take the completion (`f(const io_completion &self)`)
+   * to post itself again: it cannot borrow the completion that holds it (Rust's borrow rules).
+   */
+  template <typename F> void on_run(F &&f) noexcept {
+    if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_completion &>)
+      handler_ = std::forward<F>(f);
+    else
+      handler_ = [g = std::forward<F>(f)](const io_completion &) mutable noexcept { g(); };
+  }
 
   /** @brief Queues the completion and wakes the reactor. Lock-free; any context, including interrupt handlers.
    * @return False if it was already queued. */
@@ -562,6 +619,10 @@ public:
     }
   }
 
+  /** @brief A handle that can only post this completion (Rust's `mio::Waker`), for other threads: Send and Sync
+   * under either threading policy, as `post()` is lock-free. It borrows the completion. */
+  [[nodiscard]] io_poster<Reactor> poster() const & noexcept RELOCO_LIFETIMEBOUND { return io_poster<Reactor>(*this); }
+
   /** @brief Takes back a post that has not run yet. @return Whether a post was taken back. */
   bool cancel() const noexcept {
     RELOCO_UNSAFE("@@REASON@@") { return reactor_->cancel_completion(mut_as<io_completion>()); }
@@ -575,13 +636,35 @@ private:
     return true;
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_completion &>(node).handler_(); }
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_completion &>(node);
+      self.handler_(self);
+    }
   }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_completion::prepare, &io_completion::invoke, &io_completion::finish};
 
+  RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
+                "callback protocol")
   mutable handler_type handler_{};
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_;
+};
+
+/** @brief Posts an `io_completion` from any thread (see `io_completion::poster()`). */
+template <typename Reactor> class RELOCO_POINTER io_poster {
+public:
+  /** @brief Queues the completion and wakes the reactor (see `io_completion::post()`). */
+  bool post() const noexcept {
+    RELOCO_UNSAFE("completion_ is the completion poster() borrowed, which outlives this handle") {
+      return completion_->post();
+    }
+  }
+
+private:
+  friend class io_completion<Reactor>;
+  explicit io_poster(const io_completion<Reactor> &c) noexcept : completion_(&c) {}
+  const io_completion<Reactor> *completion_;
 };
 
 // ---- timer ------------------------------------------------------------------------------------------------------
@@ -589,7 +672,7 @@ private:
 /** @brief A one-shot or periodic timer on a reactor's clock. */
 template <typename Reactor> class io_timer final : public detail::ready_node {
 public:
-  using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
+  using handler_type = inplace_function<void(const io_timer &), RELOCO_IO_HANDLER_CAPACITY>;
 
   io_timer() noexcept : ready_node(ops) {}
   ~io_timer() {
@@ -600,7 +683,16 @@ public:
   io_timer(const io_timer &) = delete;
   io_timer &operator=(const io_timer &) = delete;
 
-  template <typename F> void on_expiry(F &&f) noexcept { handler_ = std::forward<F>(f); }
+  /**
+   * @brief The callback. It may take the timer (`f(const io_timer &self)`) to cancel or restart it: it cannot borrow
+   * the timer that holds it (Rust's borrow rules).
+   */
+  template <typename F> void on_expiry(F &&f) noexcept {
+    if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_timer &>)
+      handler_ = std::forward<F>(f);
+    else
+      handler_ = [g = std::forward<F>(f)](const io_timer &) mutable noexcept { g(); };
+  }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before starting. */
   void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
@@ -665,20 +757,40 @@ private:
     }
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_timer &>(node).handler_(); }
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_timer &>(node);
+      self.handler_(self);
+    }
   }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_timer::prepare, &io_timer::invoke, &io_timer::finish};
 
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable intrusive_rbtree_hook<io_timer> hook_{};
+  RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
+                "callback protocol")
   mutable handler_type handler_{};
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_{}; // bound at the first start
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable reloco::instant deadline_{};
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable duration period_{};
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::uint64_t sequence_{0};
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::uint64_t queued_overruns_{0}; // under the lock, for the expiry waiting to run
-  mutable std::uint64_t overruns_{0};        // for the running callback
-  mutable bool pending_{false};              // in the timer tree
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::uint64_t overruns_{0}; // for the running callback
+  RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable bool pending_{false}; // in the timer tree
 };
 
 // ---- cancellation -----------------------------------------------------------------------------------------------
@@ -744,9 +856,12 @@ private:
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_cancel_signal::prepare, &io_cancel_signal::invoke, &io_cancel_signal::finish};
 
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_;
 
   // NOLINTBEGIN(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the connected slots: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable io_cancel_slot<Reactor> *first_{nullptr}; // connected slots, under the reactor's lock
   // NOLINTEND(reloco-pointer-annotation)
 
@@ -760,7 +875,7 @@ private:
  */
 template <typename Reactor> class io_cancel_slot final : public detail::ready_node {
 public:
-  using handler_type = inplace_function<void(), RELOCO_IO_HANDLER_CAPACITY>;
+  using handler_type = inplace_function<void(const io_cancel_slot &), RELOCO_IO_HANDLER_CAPACITY>;
 
   io_cancel_slot() noexcept : ready_node(ops) {}
   ~io_cancel_slot() {
@@ -771,8 +886,16 @@ public:
   io_cancel_slot(const io_cancel_slot &) = delete;
   io_cancel_slot &operator=(const io_cancel_slot &) = delete;
 
-  /** @brief The callback. Set it before connecting. */
-  template <typename F> void on_cancel(F &&f) noexcept { handler_ = std::forward<F>(f); }
+  /**
+   * @brief The callback. Set it before connecting. It may take the slot (`f(const io_cancel_slot &self)`) to
+   * disconnect it: it cannot borrow the slot that holds it (Rust's borrow rules).
+   */
+  template <typename F> void on_cancel(F &&f) noexcept {
+    if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_cancel_slot &>)
+      handler_ = std::forward<F>(f);
+    else
+      handler_ = [g = std::forward<F>(f)](const io_cancel_slot &) mutable noexcept { g(); };
+  }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before connecting. */
   void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { strand_ = &s; }
@@ -802,20 +925,33 @@ private:
     RELOCO_UNSAFE("@@REASON@@") { return static_cast<io_cancel_slot &>(node).connected_; }
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_cancel_slot &>(node).handler_(); }
+    RELOCO_UNSAFE("@@REASON@@") {
+      auto &self = static_cast<io_cancel_slot &>(node);
+      self.handler_(self);
+    }
   }
   static void finish(detail::ready_node &) noexcept {}
   static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish};
 
+  RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
+                "callback protocol")
   mutable handler_type handler_{};
-  mutable value_ptr<const Reactor> reactor_{};            // set at the first connect; kept for the destructor
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
+  mutable value_ptr<const Reactor> reactor_{}; // set at the first connect; kept for the destructor
+  RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<io_cancel_signal<Reactor>> signal_{}; // the signal connected to; used only while connected
 
   // NOLINTBEGIN(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable io_cancel_slot *slot_prev_{nullptr};
+  RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable io_cancel_slot *slot_next_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
 
+  RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable bool connected_{false};
 };
 
@@ -979,6 +1115,11 @@ public:
     if (open_) {
       Platform::interrupt(backend_);
     }
+  }
+  /** @brief A handle that can only `stop()` this reactor, for other threads: Send and Sync under either threading
+   * policy, as `stop()` works in any context. It borrows the reactor. */
+  [[nodiscard]] io_stopper<basic_reactor> stopper() const & noexcept RELOCO_LIFETIMEBOUND {
+    return io_stopper<basic_reactor>(*this);
   }
   /** @brief Clears a `stop`. */
   void restart() const noexcept { stopped_.store(false, std::memory_order_release); }
@@ -1752,31 +1893,170 @@ private:
     }
   }
 
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable typename Platform::backend_type backend_{};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable detail::reactor_core core_{&basic_reactor::interrupt_thunk, this};
+  RELOCO_UNSAFE(
+      "the reactor's lock or condition: its own operations synchronize, and every const member function uses it")
   mutable mutex_type lock_{};
+  RELOCO_UNSAFE(
+      "the reactor's lock or condition: its own operations synchronize, and every const member function uses it")
   mutable condition_type idle_cv_{}; // threads with nothing to do while another is in the platform's wait
+  RELOCO_UNSAFE(
+      "the reactor's lock or condition: its own operations synchronize, and every const member function uses it")
   mutable condition_type done_cv_{}; // a callback returned, or a wait ended: for settle() and quiescing
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable timer_tree timers_;
 
   // NOLINTBEGIN(reloco-pointer-annotation)
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable node *head_{nullptr};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable node *tail_{nullptr};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable node *held_head_{nullptr}; // see append_held()
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable node *held_tail_{nullptr};
   // NOLINTEND(reloco-pointer-annotation)
 
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::size_t local_size_{0};
-  mutable std::size_t fanned_out_{0};      // slots a signal queued during the current poll() pass
-  mutable std::size_t running_{0};         // callbacks running now
-  mutable std::size_t idle_{0};            // threads waiting on idle_cv_
-  mutable std::size_t waiters_{0};         // threads waiting on done_cv_
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::size_t fanned_out_{0}; // slots a signal queued during the current poll() pass
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::size_t running_{0}; // callbacks running now
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::size_t idle_{0}; // threads waiting on idle_cv_
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable std::size_t waiters_{0}; // threads waiting on done_cv_
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::size_t control_pending_{0}; // control_scope objects open: nobody enters Platform::wait
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::uint64_t timer_sequence_{0};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable std::uint64_t wait_cycle_{0};
   mutable std::atomic<bool> stopped_{false};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
   mutable bool polling_{false}; // a thread is in Platform::wait
   bool open_{false};
 };
 
+/** @brief Stops a reactor from any thread (see `basic_reactor::stopper()`). */
+template <typename Reactor> class RELOCO_POINTER io_stopper {
+public:
+  /** @brief Makes every `run*` of the reactor return (see `basic_reactor::stop()`). */
+  void stop() const noexcept {
+    RELOCO_UNSAFE("reactor_ is the reactor stopper() borrowed, which outlives this handle") { reactor_->stop(); }
+  }
+
+private:
+  friend Reactor;
+  explicit io_stopper(const Reactor &r) noexcept : reactor_(&r) {}
+  const Reactor *reactor_;
+};
+
 } // namespace reloco::io
+
+namespace reloco {
+
+/** @brief A multi-threaded reactor and its objects are shared between the threads that run it; a single-threaded
+ * one stays on its thread (neither Send nor Sync). */
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::basic_reactor<Platform, io::multi_threaded>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::basic_reactor<Platform, io::multi_threaded>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_watch<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_watch<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_timer<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_timer<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_completion<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_completion<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_strand<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_strand<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_cancel_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_cancel_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_cancel_slot<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_cancel_slot<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_send<io::io_timeout_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+    is_sync<io::io_timeout_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+
+template <typename Reactor>
+struct RELOCO_UNSAFE("it only posts, and post() is lock-free and documented safe in any context")
+    is_send<io::io_poster<Reactor>> : std::true_type {};
+template <typename Reactor>
+struct RELOCO_UNSAFE("it only posts, and post() is lock-free and documented safe in any context")
+    is_sync<io::io_poster<Reactor>> : std::true_type {};
+
+template <typename Reactor>
+struct RELOCO_UNSAFE(
+    "it only stops the reactor, which stop() does with an atomic store and an interrupt, in any context")
+    is_send<io::io_stopper<Reactor>> : std::true_type {};
+template <typename Reactor>
+struct RELOCO_UNSAFE(
+    "it only stops the reactor, which stop() does with an atomic store and an interrupt, in any context")
+    is_sync<io::io_stopper<Reactor>> : std::true_type {};
+
+} // namespace reloco

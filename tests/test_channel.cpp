@@ -7,6 +7,7 @@
 #include <reloco/channel.hpp>
 #include <reloco/duration.hpp>
 #include <reloco/park.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/send_sync.hpp>
 #include <reloco/thread.hpp>
 #include <vector>
@@ -328,22 +329,26 @@ TEST(SyncChannelTest, SendFailsWithInvalidStateAfterReceiverDropped) {
 TEST(SyncChannelTest, SendUnblocksWithInvalidStateWhenReceiverDroppedWhileWaiting) {
   auto ends = reloco::sync_channel<int>(1);
   ASSERT_TRUE(ends);
-  auto [tx1, rx] = std::move(*ends);
+  auto tx1 = std::move(ends->first); // the threads below capture them: no structured bindings in C++17
+  auto rx = std::move(ends->second);
 
   ASSERT_TRUE(tx1.send(1)); // Fills the only slot.
 
   reloco::result<void> send_result = reloco::unexpected(reloco::error::not_initialized);
-  auto handle = reloco::spawn([tx = std::move(tx1), &send_result]() mutable noexcept {
-    send_result = tx.send(2); // Blocks for room that will never come.
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([tx = std::move(tx1), &send_result]() mutable noexcept {
+      send_result = tx.send(2); // Blocks for room that will never come.
+    });
+    ASSERT_TRUE(handle);
+
+    reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
+    {
+      auto dropped = std::move(rx);
+    } // Wakes the blocked send() above with invalid_state.
+
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle);
-
-  reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
-  {
-    auto dropped = std::move(rx);
-  } // Wakes the blocked send() above with invalid_state.
-
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
   ASSERT_FALSE(send_result);
   EXPECT_EQ(send_result.error(), reloco::error::invalid_state);
 }
@@ -351,33 +356,38 @@ TEST(SyncChannelTest, SendUnblocksWithInvalidStateWhenReceiverDroppedWhileWaitin
 TEST(SyncChannelTest, RendezvousSendBlocksUntilConsumed) {
   auto ends = reloco::sync_channel<int>(0);
   ASSERT_TRUE(ends);
-  auto [tx1, rx] = std::move(*ends);
+  auto tx1 = std::move(ends->first); // the threads below capture them: no structured bindings in C++17
+  auto rx = std::move(ends->second);
 
   std::atomic<bool> send_returned{false};
-  auto handle = reloco::spawn([tx = std::move(tx1), &send_returned]() mutable noexcept {
-    static_cast<void>(tx.send(7));
-    send_returned.store(true, std::memory_order_release);
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([tx = std::move(tx1), &send_returned]() mutable noexcept {
+      static_cast<void>(tx.send(7));
+      send_returned.store(true, std::memory_order_release);
+    });
+    ASSERT_TRUE(handle);
+
+    // Give send() a chance to run: it must still be blocked (nothing has
+    // called recv() yet), since a rendezvous channel only unblocks send()
+    // once the value has actually been received.
+    reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
+    EXPECT_FALSE(send_returned.load(std::memory_order_acquire));
+
+    auto value = rx.recv();
+    ASSERT_TRUE(value);
+    EXPECT_EQ(*value, 7);
+
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle);
-
-  // Give send() a chance to run: it must still be blocked (nothing has
-  // called recv() yet), since a rendezvous channel only unblocks send()
-  // once the value has actually been received.
-  reloco::this_thread::sleep_for(reloco::duration::from_millis(20));
-  EXPECT_FALSE(send_returned.load(std::memory_order_acquire));
-
-  auto value = rx.recv();
-  ASSERT_TRUE(value);
-  EXPECT_EQ(*value, 7);
-
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
   EXPECT_TRUE(send_returned.load(std::memory_order_acquire));
 }
 
 TEST(SyncChannelTest, RendezvousTrySendSucceedsOnlyWhenReceiverIsWaiting) {
   auto ends = reloco::sync_channel<int>(0);
   ASSERT_TRUE(ends);
-  auto [tx, rx1] = std::move(*ends);
+  auto tx = std::move(ends->first); // the threads below capture them: no structured bindings in C++17
+  auto rx1 = std::move(ends->second);
 
   auto too_early = tx.try_send(1);
   ASSERT_FALSE(too_early);
@@ -385,19 +395,22 @@ TEST(SyncChannelTest, RendezvousTrySendSucceedsOnlyWhenReceiverIsWaiting) {
 
   int received_value = 0;
   bool received_ok = false;
-  auto handle = reloco::spawn([rx = std::move(rx1), &received_value, &received_ok]() mutable noexcept {
-    auto value = rx.recv();
-    received_ok = static_cast<bool>(value);
-    if (value)
-      received_value = *value;
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([rx = std::move(rx1), &received_value, &received_ok]() mutable noexcept {
+      auto value = rx.recv();
+      received_ok = static_cast<bool>(value);
+      if (value)
+        received_value = *value;
+    });
+    ASSERT_TRUE(handle);
+    reloco::this_thread::sleep_for(reloco::duration::from_millis(20)); // Let recv() park.
+
+    auto sent = tx.try_send(2);
+    ASSERT_TRUE(sent);
+
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle);
-  reloco::this_thread::sleep_for(reloco::duration::from_millis(20)); // Let recv() park.
-
-  auto sent = tx.try_send(2);
-  ASSERT_TRUE(sent);
-
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
   ASSERT_TRUE(received_ok);
   EXPECT_EQ(received_value, 2);
 }

@@ -16,6 +16,7 @@
 #include <cstdlib>
 #include <new>
 #include <utility>
+#include <vector>
 
 namespace toy {
 
@@ -378,5 +379,30 @@ private:
   std::size_t size_ = 0;
   std::size_t cap_ = 0;
 };
+
+// Threads that all finish before thread_scope returns (Rust's std::thread::scope): what they borrow need only
+// outlive the scope. The toy runs each when the scope ends, as threads it joins there would have. Its one
+// declaration is the bound a thread boundary states, as Rust's spawn<F: Send> does: RELOCO_REQUIRE_SEND.
+class scope {
+public:
+  template <typename F> void spawn(F &&f [[clang::annotate("reloco_require_send")]]) const {
+    tasks_.push_back(fn<void()>(std::forward<F>(f)));
+  }
+
+private:
+  template <typename F> friend void thread_scope(F &&body);
+  void join() const {
+    for (const fn<void()> &t : tasks_)
+      t();
+  }
+  RULES_UNSAFE("spawn() appends from the scope body, one thread; the tasks run after the body returns")
+  mutable std::vector<fn<void()>> tasks_;
+};
+
+template <typename F> void thread_scope(F &&body) {
+  const scope s;
+  std::forward<F>(body)(s);
+  s.join();
+}
 
 } // namespace toy

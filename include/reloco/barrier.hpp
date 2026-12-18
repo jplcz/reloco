@@ -69,7 +69,7 @@ public:
    * "leader"), matching Rust's `BarrierWaitResult::is_leader()`; every
    * other thread in the same wave observes `false`.
    */
-  [[nodiscard]] bool wait() & noexcept {
+  [[nodiscard]] bool wait() const & noexcept {
     const std::uint32_t generation = generation_.load(std::memory_order_acquire);
     if (arrived_.fetch_add(1, std::memory_order_acq_rel) + 1 == threshold_) {
       // Last arrival in this wave: become the leader, reset for the next
@@ -89,8 +89,8 @@ public:
 
 private:
   std::size_t threshold_ = 0;
-  std::atomic<std::size_t> arrived_ = 0;
-  futex_word generation_ = 0;
+  mutable std::atomic<std::size_t> arrived_ = 0;
+  mutable futex_word generation_ = 0;
 };
 
 } // namespace reloco

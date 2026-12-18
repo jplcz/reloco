@@ -399,6 +399,44 @@ bool Facts::hinted(const FunctionDecl *fd) {
   return false;
 }
 
+bool Facts::paramRequires(const FunctionDecl *fd, unsigned i, Requires what) {
+  if (!fd || i >= fd->getNumParams())
+    return false;
+  // std::thread, std::jthread and std::async run what they are given on another thread, which may outlive the
+  // caller: Send and 'static, as Rust's std::thread::spawn.
+  if (what != Requires::sync) {
+    if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(fd)) {
+      const CXXRecordDecl *rd = ctor->getParent();
+      if (rd->isInStdNamespace() && rd->getIdentifier() && (rd->getName() == "thread" || rd->getName() == "jthread") &&
+          !ctor->isCopyOrMoveConstructor() && ctor->getNumParams() > 0)
+        return true;
+    } else if (fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == "async") {
+      return true;
+    } else if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+               md && md->getIdentifier() && md->getName().starts_with("emplace") && md->getParent()->isInStdNamespace()) {
+      // A std container of threads constructs a thread from what emplace is given (vector<thread>::emplace_back).
+      if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+          spec && spec->getTemplateArgs().size() > 0 && spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type)
+        if (const CXXRecordDecl *el = spec->getTemplateArgs()[0].getAsType()->getAsCXXRecordDecl();
+            el && el->isInStdNamespace() && el->getIdentifier() &&
+            (el->getName() == "thread" || el->getName() == "jthread"))
+          return true;
+    }
+  }
+  const char *tag = what == Requires::send   ? "reloco_require_send"
+                    : what == Requires::sync ? "reloco_require_sync"
+                                             : "reloco_require_static";
+  const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
+  for (const FunctionDecl *f : {fd, pattern})
+    if (f && i < f->getNumParams())
+      for (const FunctionDecl *r : f->redecls())
+        if (i < r->getNumParams())
+          for (const auto *a : r->getParamDecl(i)->specific_attrs<AnnotateAttr>())
+            if (a->getAnnotation() == tag)
+              return true;
+  return false;
+}
+
 std::optional<bool> Facts::declaredFrees(const FunctionDecl *fd, unsigned i) {
   std::optional<bool> result;
   auto read = [&](const FunctionDecl *d) {
@@ -863,6 +901,9 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         const Expr *obj = strip(mc->getImplicitObjectArgument());
         if (obj && (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj)))
           raise(facts->memberResult(mc->getMethodDecl()));
+        else if (obj && (static_cast<int>(facts->memberResult(mc->getMethodDecl())) &
+                         static_cast<int>(ResultFrom::object)) != 0)
+          classify(obj); // a reference into an object reached otherwise (through a pointer member): trace that
         return;
       }
       if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
@@ -886,6 +927,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           const Expr *obj = strip(oc->getArg(0));
           if (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj))
             raise(facts->memberResult(om));
+          else if ((static_cast<int>(facts->memberResult(om)) & static_cast<int>(ResultFrom::object)) != 0)
+            classify(obj);
           return;
         }
       // Anything else (free functions, locals, adaptors): a reference into the object, or a copy of it that
@@ -1278,6 +1321,14 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
       return false;
   if (md->getParent()->isLambda())
     return false;
+  // Declared RELOCO_KEEPS_BORROWS: the object keeps what the argument borrows (handed to a thread the object waits
+  // for, as a scope's). A declaration that adds a borrow can only make the analysis stricter.
+  if (!itself)
+    for (const FunctionDecl *f : {fd, static_cast<const FunctionDecl *>(fd->getTemplateInstantiationPattern())})
+      if (f && i < f->getNumParams())
+        for (const auto *a : f->getParamDecl(i)->specific_attrs<AnnotateAttr>())
+          if (a->getAnnotation() == "reloco_keeps_borrows")
+            return true;
   const FunctionDecl *def = definitionOf(fd);
   if (!def) // its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst
     return hinted(fd) ? paramCapturedByThis(fd, i) : !md->isConst();

@@ -35,11 +35,14 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "fault_injection.hpp"
+#include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "span.hpp"
 #include <atomic>
 #include <cstring>
 #include <new>
 #include <type_traits>
+#include <utility>
 
 namespace reloco {
 
@@ -58,6 +61,9 @@ RELOCO_FAULT_TAG(spsc_consumer_acquire);
 /** @brief The consumer is about to release consumed elements. */
 RELOCO_FAULT_TAG(spsc_consumer_release);
 } // namespace fault
+
+template <typename T> class spsc_producer;
+template <typename T> class spsc_consumer;
 
 /**
  * @brief The core, allocation-free algorithmic engine for the lock-free queue.
@@ -140,6 +146,13 @@ public:
   }
 
   [[nodiscard]] size_type capacity() const noexcept { return cap_; }
+
+  /**
+   * @brief Splits the ring into its two sides, for two threads (Rust's `rtrb::RingBuffer::split`): the producer
+   * pushes, the consumer pops, and each may move to its own thread. Both borrow the ring exclusively, so no third
+   * party can push or pop while they live, and there is one producer and one consumer by construction.
+   */
+  [[nodiscard]] std::pair<spsc_producer<T>, spsc_consumer<T>> split() & noexcept RELOCO_LIFETIMEBOUND;
 
   // =========================================================================
   // PRODUCER API (Only call from the Writer Thread)
@@ -568,6 +581,116 @@ public:
     return dropped;
   }
 };
+
+/**
+ * @brief The producer side of a split `spsc_ring_buffer` (see `split()`). Send when `T` is, never Sync: one thread
+ * pushes at a time.
+ */
+template <typename T> class RELOCO_POINTER spsc_producer {
+public:
+  using size_type = typename spsc_ring_buffer<T>::size_type;
+  using write_tx = typename spsc_ring_buffer<T>::write_tx;
+
+  spsc_producer(spsc_producer &&) noexcept = default;
+  spsc_producer &operator=(spsc_producer &&) noexcept = default;
+  spsc_producer(const spsc_producer &) = delete;
+  spsc_producer &operator=(const spsc_producer &) = delete;
+  ~spsc_producer() = default;
+
+  [[nodiscard]] size_type capacity() const noexcept { return ring().capacity(); }
+  [[nodiscard]] std::pair<span<T>, span<T>> write_slices(size_type min_space = 1) & noexcept RELOCO_LIFETIMEBOUND {
+    return ring().write_slices(min_space);
+  }
+  void commit(size_type count) & noexcept { ring().commit(count); }
+  [[nodiscard]] result<void> try_write(span<const T> data) & noexcept { return ring().try_write(data); }
+  [[nodiscard]] result<void> try_push(T value) & noexcept { return ring().try_push(std::move(value)); }
+  [[nodiscard]] write_tx begin_write(size_type min_space = 1) & noexcept RELOCO_LIFETIMEBOUND {
+    return ring().begin_write(min_space);
+  }
+  template <typename Func> void write_with(Func &&func) & noexcept(noexcept(func(span<T>{}, span<T>{}))) {
+    ring().write_with(std::forward<Func>(func));
+  }
+
+private:
+  friend class spsc_ring_buffer<T>;
+  explicit spsc_producer(spsc_ring_buffer<T> &ring) noexcept : ring_(&ring) {}
+
+  spsc_ring_buffer<T> &ring() const noexcept {
+    RELOCO_UNSAFE("ring_ is the ring split() borrowed exclusively, which outlives this handle; only this handle "
+                  "uses the producer's fields, and the consumer's only through their atomics") {
+      return *ring_;
+    }
+  }
+
+  spsc_ring_buffer<T> *ring_;
+};
+
+/**
+ * @brief The consumer side of a split `spsc_ring_buffer` (see `split()`). Send when `T` is, never Sync: one thread
+ * pops at a time.
+ */
+template <typename T> class RELOCO_POINTER spsc_consumer {
+public:
+  using size_type = typename spsc_ring_buffer<T>::size_type;
+  using read_tx = typename spsc_ring_buffer<T>::read_tx;
+
+  spsc_consumer(spsc_consumer &&) noexcept = default;
+  spsc_consumer &operator=(spsc_consumer &&) noexcept = default;
+  spsc_consumer(const spsc_consumer &) = delete;
+  spsc_consumer &operator=(const spsc_consumer &) = delete;
+  ~spsc_consumer() = default;
+
+  [[nodiscard]] size_type capacity() const noexcept { return ring().capacity(); }
+  [[nodiscard]] std::pair<span<const T>, span<const T>>
+  read_slices(size_type min_elements = 1) & noexcept RELOCO_LIFETIMEBOUND {
+    return ring().read_slices(min_elements);
+  }
+  void consume(size_type count) & noexcept { ring().consume(count); }
+  size_type read(span<T> dest) & noexcept { return ring().read(dest); }
+  [[nodiscard]] result<T> try_pop() & noexcept { return ring().try_pop(); }
+  template <typename Header, typename Validator, typename Processor>
+  [[nodiscard]] result<bool> try_consume_frame(Validator &&validator, Processor &&processor) & noexcept {
+    return ring().template try_consume_frame<Header>(std::forward<Validator>(validator),
+                                                     std::forward<Processor>(processor));
+  }
+  [[nodiscard]] read_tx begin_read(size_type min_elements = 1) & noexcept RELOCO_LIFETIMEBOUND {
+    return ring().begin_read(min_elements);
+  }
+  template <typename Func> void read_with(Func &&func) & noexcept(noexcept(func(span<const T>{}, span<const T>{}))) {
+    ring().read_with(std::forward<Func>(func));
+  }
+  template <typename Predicate> size_type consume_while(Predicate &&pred) & noexcept {
+    return ring().consume_while(std::forward<Predicate>(pred));
+  }
+
+private:
+  friend class spsc_ring_buffer<T>;
+  explicit spsc_consumer(spsc_ring_buffer<T> &ring) noexcept : ring_(&ring) {}
+
+  spsc_ring_buffer<T> &ring() const noexcept {
+    RELOCO_UNSAFE("ring_ is the ring split() borrowed exclusively, which outlives this handle; only this handle "
+                  "uses the consumer's fields, and the producer's only through their atomics") {
+      return *ring_;
+    }
+  }
+
+  spsc_ring_buffer<T> *ring_;
+};
+
+template <typename T> std::pair<spsc_producer<T>, spsc_consumer<T>> spsc_ring_buffer<T>::split() & noexcept {
+  return {spsc_producer<T>(*this), spsc_consumer<T>(*this)};
+}
+
+template <typename T>
+struct RELOCO_UNSAFE("it pushes into a ring only it produces for; the elements it hands over are Send")
+    is_send<spsc_producer<T>> : is_send<T> {};
+/** @brief One thread pushes at a time. */
+template <typename T> struct is_sync<spsc_producer<T>> : std::false_type {};
+template <typename T>
+struct RELOCO_UNSAFE("it pops from a ring only it consumes from; the elements it takes are Send")
+    is_send<spsc_consumer<T>> : is_send<T> {};
+/** @brief One thread pops at a time. */
+template <typename T> struct is_sync<spsc_consumer<T>> : std::false_type {};
 
 /**
  * @brief An SPSC queue allocated entirely on the stack (zero-allocation).

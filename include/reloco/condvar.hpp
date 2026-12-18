@@ -79,14 +79,14 @@ public:
    * @brief Wakes one waiting thread, if any. Requires a live guard: notifying must happen with the mutex held
    * (some backends, e.g. the FreeBSD kernel, panic otherwise), so unlike Rust the call cannot be made without one.
    */
-  template <typename Guard> void notify_one(const Guard &g) & noexcept {
+  template <typename Guard> void notify_one(const Guard &g) const & noexcept {
     check_guard<Guard>();
     RELOCO_ASSERT(is_live(g), "condvar::notify_one: guard used after being moved from");
     cv_.notify_one();
   }
 
   /** @brief Wakes every waiting thread. Requires a live guard, like `notify_one`. */
-  template <typename Guard> void notify_all(const Guard &g) & noexcept {
+  template <typename Guard> void notify_all(const Guard &g) const & noexcept {
     check_guard<Guard>();
     RELOCO_ASSERT(is_live(g), "condvar::notify_all: guard used after being moved from");
     cv_.notify_all();
@@ -96,7 +96,7 @@ public:
    * @brief Releases the lock, sleeps until notified (or spuriously woken), and returns the re-acquired guard.
    */
   template <typename Guard>
-  [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait(Guard g) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait(Guard g) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
     RELOCO_UNSAFE("@@REASON@@") {
@@ -113,7 +113,8 @@ public:
    * `pred` always runs with the lock held and may modify the value.
    */
   template <typename Guard, typename Pred>
-  [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait_while(Guard g, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+  [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait_while(Guard g,
+                                                    Pred pred) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
     RELOCO_UNSAFE("@@REASON@@") {
@@ -131,7 +132,7 @@ public:
    */
   template <typename Guard>
   [[nodiscard]] RELOCO_MIGHT_SLEEP wait_timeout_result<Guard>
-  wait_timeout(Guard g, duration timeout) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+  wait_timeout(Guard g, duration timeout) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
     RELOCO_UNSAFE("@@REASON@@") {
@@ -149,7 +150,7 @@ public:
    */
   template <typename Guard, typename Pred>
   [[nodiscard]] RELOCO_MIGHT_SLEEP wait_timeout_result<Guard>
-  wait_timeout_while(Guard g, duration timeout, Pred pred) & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
+  wait_timeout_while(Guard g, duration timeout, Pred pred) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
     RELOCO_UNSAFE("@@REASON@@") {
@@ -181,7 +182,7 @@ private:
     // NOLINTBEGIN(reloco-no-raw-pointer, reloco-lock-alias): a short-lived record of the lock the wait was handed.
     mutex *lock;
     typename Guard::value_type *value;
-    typename Guard::cell_type *cell;
+    const typename Guard::cell_type *cell;
     // NOLINTEND(reloco-no-raw-pointer, reloco-lock-alias)
 
     Guard make() const noexcept {
@@ -207,7 +208,7 @@ private:
       // NOLINTBEGIN(reloco-lock-alias): the guard's lock is handed to the wait and rebuilt afterwards.
       auto *cell = g.cell_;
       g.cell_ = nullptr;
-      RELOCO_UNSAFE("@@REASON@@") { return taken<Guard>{&cell->mutex_, &cell->value_, cell}; }
+      RELOCO_UNSAFE("@@REASON@@") { return taken<Guard>{&cell->mutex_, &cell->value_.get(), cell}; }
       // NOLINTEND(reloco-lock-alias)
     }
   }

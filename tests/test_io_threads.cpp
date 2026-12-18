@@ -8,6 +8,8 @@
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/scope.hpp>
+#include <reloco/shared_ptr.hpp>
 
 #if RELOCO_IO_HAS_POSIX
 
@@ -72,15 +74,16 @@ template <typename Platform> class IoThreadsTest : public ::testing::Test {
 protected:
   using reactor = reloco::io::basic_reactor<Platform, multi_threaded>;
 
-  void SetUp() override { ASSERT_TRUE(r.open()); }
+  void SetUp() override { ASSERT_TRUE(opened_); }
   void TearDown() override { stop_threads(); }
 
   /** Starts `thread_count` threads in run(), kept alive by a work guard until stop_threads(). */
   void start_threads() {
     guard.emplace(r);
     for (int i = 0; i < thread_count; ++i) {
-      threads.emplace_back([this] {
-        auto n = r.run();
+      // Each thread shares ownership of the reactor (Rust's Arc): it borrows nothing from the fixture.
+      threads.emplace_back([shared = shared_]() noexcept {
+        auto n = deref(shared).run();
         EXPECT_TRUE(n.has_value());
       });
     }
@@ -110,7 +113,23 @@ protected:
     return true;
   }
 
-  reactor r;
+  static reloco::shared_ptr<reactor> make_reactor() {
+    auto made = reloco::try_allocate_shared<reactor>(reloco::default_allocator());
+    RELOCO_ASSERT(made.has_value(), "io threads test: out of memory");
+    return std::move(*made);
+  }
+  static const reactor &deref(const reloco::shared_ptr<reactor> &p) noexcept {
+    RELOCO_UNSAFE("p is not null: make_reactor asserts it") { return *p; }
+  }
+
+  // Opened before it is shared: open() needs the reactor alone.
+  static bool open(reloco::shared_ptr<reactor> &p) noexcept {
+    RELOCO_UNSAFE("p is not null: make_reactor asserts it") { return (*p).open().has_value(); }
+  }
+
+  reloco::shared_ptr<reactor> shared_ = make_reactor();
+  bool opened_ = open(shared_);
+  const reactor &r = deref(shared_);
   std::optional<typename reactor::work_guard> guard;
   std::vector<std::thread> threads;
 };
@@ -165,22 +184,26 @@ TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
     cs.back()->on_run([&runs]() noexcept { runs.fetch_add(1); });
   }
   std::atomic<int> posted{0};
-  std::vector<std::thread> posters;
-  for (int p = 0; p < 4; ++p) {
-    posters.emplace_back([&cs, &posted, p] {
-      for (int k = 0; k < rounds; ++k) {
-        for (int i = p; i < completions; i += 4) {
+  auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
+    for (int p = 0; p < 4; ++p) {
+      {
+        auto h = s.spawn([&cs, &posted, p]() noexcept {
+          for (int k = 0; k < rounds; ++k) {
+            for (int i = p; i < completions; i += 4) {
 
-          if (cs[static_cast<std::size_t>(i)]->post()) {
-            posted.fetch_add(1);
+              if (cs[static_cast<std::size_t>(i)]->post()) {
+                posted.fetch_add(1);
+              }
+            }
           }
-        }
+        });
+        ASSERT_TRUE(h.has_value());
+        posters.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &t : posters) {
-    t.join();
-  }
+    }
+  });
+  ASSERT_TRUE(posters_scope.has_value());
   // Coalescing: each successful post runs exactly once.
   EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
   EXPECT_EQ(runs.load(), posted.load());
@@ -199,17 +222,21 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
     d.leave();
     runs.fetch_add(1);
   });
-  std::vector<std::thread> posters;
-  for (int p = 0; p < 4; ++p) {
-    posters.emplace_back([&c] {
-      for (int k = 0; k < 2000; ++k) {
-        (void)c.post(); // also while it runs: queued again behind itself
+  auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
+    for (int p = 0; p < 4; ++p) {
+      {
+        auto h = s.spawn([&c]() noexcept {
+          for (int k = 0; k < 2000; ++k) {
+            (void)c.post(); // also while it runs: queued again behind itself
+          }
+        });
+        ASSERT_TRUE(h.has_value());
+        posters.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &t : posters) {
-    t.join();
-  }
+    }
+  });
+  ASSERT_TRUE(posters_scope.has_value());
   // A level-triggered watch on a readable pipe is reported over and over, by whichever thread is free.
   test_pipe p;
   p.put();
@@ -259,21 +286,25 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
   });
   t.start_periodic(this->r, duration::from_micros(200));
   std::atomic<int> posted{0};
-  std::vector<std::thread> posters;
-  for (int p = 0; p < 4; ++p) {
-    posters.emplace_back([&cs, &posted] {
-      for (int k = 0; k < 1000; ++k) {
-        for (auto &c : cs) {
-          if (c->post()) {
-            posted.fetch_add(1);
+  auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
+    for (int p = 0; p < 4; ++p) {
+      {
+        auto h = s.spawn([&cs, &posted]() noexcept {
+          for (int k = 0; k < 1000; ++k) {
+            for (auto &c : cs) {
+              if (c->post()) {
+                posted.fetch_add(1);
+              }
+            }
           }
-        }
+        });
+        ASSERT_TRUE(h.has_value());
+        posters.push_back(std::move(*h));
       }
-    });
-  }
-  for (auto &th : posters) {
-    th.join();
-  }
+    }
+  });
+  ASSERT_TRUE(posters_scope.has_value());
   EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
   (void)t.cancel();
   this->stop_threads();
@@ -383,18 +414,22 @@ TYPED_TEST(IoThreadsTest, AllThreadsReturnWhenOutOfWork) {
     });
     cs.back()->post();
   }
-  std::vector<std::thread> ts;
   std::atomic<std::size_t> total{0};
-  for (int i = 0; i < thread_count; ++i) {
-    ts.emplace_back([this, &total] {
-      auto n = this->r.run(); // no guard: returns once everything ran
-      ASSERT_TRUE(n.has_value());
-      total.fetch_add(*n);
-    });
-  }
-  for (auto &t : ts) {
-    t.join();
-  }
+  auto ts_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> ts; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < thread_count; ++i) {
+      {
+        auto h = s.spawn([&r = this->r, &total]() noexcept {
+          auto n = r.run(); // no guard: returns once everything ran
+          ASSERT_TRUE(n.has_value());
+          total.fetch_add(*n);
+        });
+        ASSERT_TRUE(h.has_value());
+        ts.push_back(std::move(*h));
+      }
+    }
+  });
+  ASSERT_TRUE(ts_scope.has_value());
   EXPECT_EQ(runs.load(), 32);
   EXPECT_EQ(total.load(), 32U);
 }

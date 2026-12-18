@@ -14,7 +14,9 @@
 
 #include <gtest/gtest.h>
 #include <reloco/fault_injection.hpp>
+#include <reloco/guarded_mutex.hpp>
 #include <reloco/instant.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 
 #include <atomic>
@@ -46,18 +48,14 @@ TEST(SO_TEST_SUITE, RecordSlotIsShared) {
 
 TEST(SO_TEST_SUITE, SlotStaysPerThread) {
   a_set_record(11);
-  std::int64_t seen = -2;
-  int *seen_pointer = nullptr;
   int marker = 0;
   a_set_pointer(&marker);
-  auto worker = reloco::spawn([&seen, &seen_pointer]() noexcept {
-    seen = b_get_record();
-    seen_pointer = b_get_pointer();
-  });
+  // The worker borrows nothing: it hands back what it saw.
+  auto worker = reloco::spawn([]() noexcept { return std::make_pair(b_get_record(), b_get_pointer() == nullptr); });
   ASSERT_TRUE(worker.has_value());
-  std::move(*worker).join();
+  const auto [seen, pointer_is_null] = std::move(*worker).join();
   EXPECT_EQ(1, seen); // the record's default, not this thread's 11
-  EXPECT_EQ(nullptr, seen_pointer);
+  EXPECT_TRUE(pointer_is_null);
   a_set_pointer(nullptr);
 }
 
@@ -85,24 +83,36 @@ TEST(SO_TEST_SUITE, MaskedPointerCrossesModules) {
 }
 
 TEST(SO_TEST_SUITE, UnparkThroughOneModuleWakesParkInAnother) {
-  reloco::optional<reloco::thread_handle> handle;
+  // Written by the worker, read here: inside the lock that guards it, as Rust's Mutex<Option<Thread>>.
+  reloco::guarded_mutex<reloco::optional<reloco::thread_handle>> handle;
   std::atomic<bool> ready{false};
   std::atomic<bool> woke_in_time{false};
-  auto worker = reloco::spawn([&]() noexcept {
-    a_current_thread(&handle);
-    ready.store(true, std::memory_order_release);
-    // Woken by the unpark below long before the timeout, unless plugin b
-    // parks on a different parker than the handle plugin a handed out. The
-    // unpark may also land first; then the pending token returns at once.
-    const auto start = reloco::instant::now();
-    (void)b_park_for(5000);
-    woke_in_time.store(reloco::instant::now() - start < reloco::duration::from_millis(4000), std::memory_order_release);
+  auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto worker = s.spawn([&]() noexcept {
+      {
+        auto g = handle.lock();
+        a_current_thread(&*g);
+      }
+      ready.store(true, std::memory_order_release);
+      // Woken by the unpark below long before the timeout, unless plugin b
+      // parks on a different parker than the handle plugin a handed out. The
+      // unpark may also land first; then the pending token returns at once.
+      const auto start = reloco::instant::now();
+      (void)b_park_for(5000);
+      woke_in_time.store(reloco::instant::now() - start < reloco::duration::from_millis(4000),
+                         std::memory_order_release);
+    });
+    ASSERT_TRUE(worker.has_value());
+    while (!ready.load(std::memory_order_acquire))
+      reloco::this_thread::yield();
+    {
+      auto g = handle.lock();
+      ASSERT_TRUE(g->has_value());
+      RELOCO_UNSAFE("g holds a value: checked above") { (*g)->unpark(); }
+    }
+    std::move(*worker).join();
   });
-  ASSERT_TRUE(worker.has_value());
-  while (!ready.load(std::memory_order_acquire))
-    reloco::this_thread::yield();
-  handle->unpark();
-  std::move(*worker).join();
+  ASSERT_TRUE(worker_scope.has_value());
   EXPECT_TRUE(woke_in_time.load(std::memory_order_acquire));
 }
 

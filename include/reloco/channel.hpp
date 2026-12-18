@@ -652,18 +652,30 @@ template <typename T>
 /** @brief `sender<T>` is `Send` exactly when `T` is (a clone may be handed
  * to another thread, which then sends `T` values across); always `Sync`
  * when `T` is `Send` too -- every access is fully mutex-guarded. */
-template <typename T> struct is_send<sender<T>> : is_send<T> {};
-template <typename T> struct is_sync<sender<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("the shared state is reached only under its mutex, and the T values it sends are Send")
+    is_send<sender<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE(
+    "every operation through a shared sender locks the channel's mutex, and the T values it sends are Send")
+    is_sync<sender<T>> : is_send<T> {};
 
 /** @brief `sync_sender<T>` matches `sender<T>`'s own `is_send`/`is_sync`
  * specializations exactly, for the same reasons. */
-template <typename T> struct is_send<sync_sender<T>> : is_send<T> {};
-template <typename T> struct is_sync<sync_sender<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("the shared state is reached only under its mutex, and the T values it sends are Send")
+    is_send<sync_sender<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE(
+    "every operation through a shared sync_sender locks the channel's mutex, and the T values it sends are Send")
+    is_sync<sync_sender<T>> : is_send<T> {};
 
 /** @brief `receiver<T>` is `Send` exactly when `T` is; never `Sync` --
  * matching Rust's single-consumer API contract (see the file-level docs
  * above for why this is a deliberate API choice, not a soundness one). */
-template <typename T> struct is_send<receiver<T>> : is_send<T> {};
+template <typename T>
+struct RELOCO_UNSAFE("the shared state is reached only under its mutex, and the T values it receives are Send")
+    is_send<receiver<T>> : is_send<T> {};
 template <typename T> struct is_sync<receiver<T>> : std::false_type {};
 
 } // namespace reloco

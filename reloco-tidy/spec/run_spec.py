@@ -28,7 +28,7 @@ from pathlib import Path
 
 # The memory-safety checks run on every rule file, and any diagnostic of theirs on an unmarked line of a case counts
 # against it. A file that specifies another check names it in a `// checks: a,b` line, which replaces the default.
-MEMORY_CHECKS = "reloco-borrow,reloco-static-string,reloco-uninit,reloco-unsafe"
+MEMORY_CHECKS = "reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe"
 CHECKS_LINE = re.compile(r"^// checks: (?P<checks>[\w,-]+)\s*$", re.M)
 
 

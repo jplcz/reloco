@@ -30,6 +30,9 @@ struct Local {
   // What outlives the function (rule B4): its result, what its parameters refer to, a global. The exit block uses
   // it after every local and by-value parameter died, so a loan of one of those it holds escapes the function.
   bool escapes = false;
+  // What lives as long as the program (Rust's 'static): a thread a value is handed to. Only a loan of a global may
+  // flow into it.
+  bool staticOnly = false;
   std::string name() const;
 };
 
@@ -76,6 +79,9 @@ struct Op {
   AccessKind access = AccessKind::write;
   Sources sources;
   clang::SourceLocation loc;
+  // The value is kept where code the analyzer does not see may call it (stored into an object, handed past the
+  // function): a closure's by-reference captures are borrows from now on, not only when this function calls it.
+  bool strong = false;
 };
 
 struct Block {

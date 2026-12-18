@@ -224,13 +224,12 @@ public:
  * interior mutability (see `function.hpp`), calling the same
  * `function_ref` concurrently from multiple threads is a data race
  * whenever the borrowed callable has any mutable state. Never `Sync`,
- * regardless of `Sig`. `is_send` is explicitly kept at `true`: a
- * `function_ref` is just two pointers, so moving it to another thread is
- * always fine -- whether the *referenced* callable itself is safe to keep
- * calling from that other thread is on the caller, exactly like any other
- * borrowed reference.
+ * regardless of `Sig`. Not `Send` either: it is a reference to a callable
+ * whose type it erased (Rust's `&dyn FnMut()`), and calling it on another
+ * thread is sound only when that callable is Send, which nothing here can
+ * check.
  */
-template <typename R, typename... Args> struct is_send<function_ref<R(Args...)>> : std::true_type {};
+template <typename R, typename... Args> struct is_send<function_ref<R(Args...)>> : std::false_type {};
 /** @copydoc is_send<function_ref<R(Args...)>> */
 template <typename R, typename... Args> struct is_sync<function_ref<R(Args...)>> : std::false_type {};
 

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/default_allocator.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/spin_lock.hpp>
 #include <reloco/tls_slot_vector.hpp>
 
@@ -204,26 +205,31 @@ TEST(TlsLocalSlotsTest, TryFindMissingFailsBeforeAnyCreate) {
 
 TEST(TlsLocalSlotsTest, DistinctThreadsGetIndependentValues) {
   std::atomic<int> failures{0};
-  std::vector<std::thread> threads;
-  for (int i = 0; i < 16; ++i) {
-    threads.emplace_back([i, &failures] {
-      auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), i);
-      if (!created || created->get() != i) {
-        ++failures;
-        return;
+  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    for (int i = 0; i < 16; ++i) {
+      {
+        auto h = s.spawn([i, &failures]() noexcept {
+          auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), i);
+          if (!created || created->get() != i) {
+            ++failures;
+            return;
+          }
+          auto found = local_slots::try_find<int, int_tag>();
+          if (!found || found->get() != i) {
+            ++failures;
+            return;
+          }
+          local_slots::clear_current();
+          if (local_slots::try_find<int, int_tag>().has_value())
+            ++failures;
+        });
+        ASSERT_TRUE(h.has_value());
+        threads.push_back(std::move(*h));
       }
-      auto found = local_slots::try_find<int, int_tag>();
-      if (!found || found->get() != i) {
-        ++failures;
-        return;
-      }
-      local_slots::clear_current();
-      if (local_slots::try_find<int, int_tag>().has_value())
-        ++failures;
-    });
-  }
-  for (auto &t : threads)
-    t.join();
+    }
+  });
+  ASSERT_TRUE(threads_scope.has_value());
   EXPECT_EQ(failures.load(), 0);
 }
 

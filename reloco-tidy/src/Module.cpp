@@ -4,6 +4,7 @@
 
 #include "AnnotationCheck.h"
 #include "BorrowCheck.h"
+#include "SendSyncCheck.h"
 #include "StaticString.h"
 #include "UninitCheck.h"
 #include "UnsafeCheck.h"
@@ -21,6 +22,7 @@ public:
   void addCheckFactories(clang::tidy::ClangTidyCheckFactories &f) override {
     f.registerCheck<AnnotationCheck>("reloco-annotation");
     f.registerCheck<BorrowCheck>("reloco-borrow");
+    f.registerCheck<SendSyncCheck>("reloco-send-sync");
     f.registerCheck<StaticStringCheck>("reloco-static-string");
     f.registerCheck<UninitCheck>("reloco-uninit");
     f.registerCheck<UnsafeCheck>("reloco-unsafe");

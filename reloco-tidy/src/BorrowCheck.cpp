@@ -62,6 +62,11 @@ bool prefix(const Place &a, const Place &b) {
 bool overlap(const Place &a, const Place &b) {
   if (a.root != b.root || a.deref != b.deref)
     return false;
+  // Two captures of a closure are two variables of the enclosing function: what they refer to is distinct.
+  if (a.deref && !a.path.empty() && !b.path.empty() && a.path.front() != b.path.front() &&
+      llvm::cast<clang::CXXRecordDecl>(a.path.front()->getParent())->isLambda() &&
+      llvm::cast<clang::CXXRecordDecl>(b.path.front()->getParent())->isLambda())
+    return false;
   return a.deref || prefix(a, b) || prefix(b, a);
 }
 
@@ -200,13 +205,15 @@ private:
     case Op::dropUse:
       break;
     case Op::assign:
-      s.holds[op.local] = resolve(op.sources, s);
+      s.holds[op.local] = strengthen(op, resolve(op.sources, s));
       s.from[op.local].reset();
       derive(op, s);
       s.moved.reset(op.local);
       break;
     case Op::assignPartial: {
-      LoanSet add = resolve(op.sources, s);
+      LoanSet add = strengthen(op, resolve(op.sources, s));
+      if (liveAfter && body_.locals[op.local].staticOnly)
+        notStatic(op, add);
       s.holds[op.local].insert(add.begin(), add.end());
       derive(op, s);
       break;
@@ -225,6 +232,16 @@ private:
       s.moved.reset(op.local);
       break;
     }
+  }
+
+  // Kept where unseen code may call it: a closure's weak loans become the borrows they stand for.
+  LoanSet strengthen(const Op &op, LoanSet loans) const {
+    if (!op.strong && !body_.locals[op.local].escapes)
+      return loans;
+    LoanSet out;
+    for (LoanId l : loans)
+      out.insert(body_.loans[l].weak ? body_.loans[l].strongTwin : l);
+    return out;
   }
 
   static void derive(const Op &op, State &s) {
@@ -314,6 +331,22 @@ private:
         if (op.loc.isValid())
           check_.diag(op.loc, "destroyed here", DiagnosticIDs::Note);
       }
+    }
+  }
+
+  // Loans handed to what lives as long as the program: only a global's may be (Rust's 'static bound).
+  template <typename Set> void notStatic(const Op &op, const Set &loans) {
+    for (LoanId id : loans) {
+      const Loan &loan = body_.loans[id];
+      const Local &root = body_.locals[loan.place.root];
+      if (const auto *vd = llvm::dyn_cast_or_null<VarDecl>(root.decl); vd && vd->hasGlobalStorage())
+        continue;
+      if (!reported_.insert(loan.origin.getRawEncoding()).second)
+        continue;
+      check_.diag(loan.origin, "'%0' does not live long enough: it is handed to %1, so it must live as long as the "
+                               "program (borrow it in a thread_scope instead, which joins its threads first)")
+          << root.name() << body_.locals[op.local].name();
+      check_.diag(op.loc, "handed over here", DiagnosticIDs::Note);
     }
   }
 

@@ -478,7 +478,8 @@ private:
   }
 
   // the count is mutated through const `intrusive_ptr<const T>` references.
-  // NOLINTNEXTLINE(reloco-mutable-member)
+  RELOCO_UNSAFE("only add_ref and release change it, by the Counter's own operations; a non-atomic Counter is not "
+                "Sync, and intrusive_ptr is Send only with an atomic one")
   mutable Counter count_;
   allocator_ref alloc_;
   destroy_fn destroy_{nullptr};
@@ -561,12 +562,16 @@ struct RELOCO_UNSAFE("it holds pointers to memory it owns or shares, sizes and a
  * `shared_ptr<T>`: every live clone reaches the same `T` concurrently.
  */
 template <typename T>
-struct is_send<intrusive_ptr<T>>
+struct RELOCO_UNSAFE(
+    "only with an atomic count (thread_safe), and every clone reaches the same T, which is Send and Sync")
+    is_send<intrusive_ptr<T>>
     : std::bool_constant<detail::intrusive_thread_safe<std::remove_cv_t<T>>::value && is_send_v<T> && is_sync_v<T>> {};
 
 /** @brief Same rationale/bound as `is_send<intrusive_ptr<T>>`. */
 template <typename T>
-struct is_sync<intrusive_ptr<T>>
+struct RELOCO_UNSAFE(
+    "only with an atomic count (thread_safe), and every clone reaches the same T, which is Send and Sync")
+    is_sync<intrusive_ptr<T>>
     : std::bool_constant<detail::intrusive_thread_safe<std::remove_cv_t<T>>::value && is_send_v<T> && is_sync_v<T>> {};
 
 } // namespace reloco

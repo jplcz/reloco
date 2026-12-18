@@ -53,6 +53,7 @@ public:
   [[nodiscard]] bool is_locked() const noexcept { return mtx_owned(&handle_) != 0; }
 
 private:
+  RELOCO_UNSAFE("the kernel's spin lock: its own operations synchronize, and every const member function uses it")
   mutable struct mtx handle_{};
 };
 

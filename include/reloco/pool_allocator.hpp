@@ -59,6 +59,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 
 #include <cstddef>
 
@@ -79,6 +80,11 @@ struct null_mutex {
 
   [[nodiscard]] bool try_lock() noexcept { return true; }
 };
+
+/** @brief `null_mutex` excludes nothing, so what it guards is not Sync: neither is the lock, as a lock. */
+template <>
+struct RELOCO_UNSAFE("a negative impl: it states less than the derivation, which sees an empty, Sync struct")
+    is_sync<null_mutex> : std::false_type {};
 
 namespace detail {
 
@@ -287,8 +293,20 @@ public:
   pool_allocator(pool_allocator &&) = delete;
   pool_allocator &operator=(pool_allocator &&) = delete;
 
+  /** @brief A handle to the context, which is Sync: `Lock` is a real lock. */
+  template <typename L = Lock, std::enable_if_t<is_sync_v<L>, int> = 0>
   [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND {
     return allocator_ref(pool_allocator_tag<Lock>{}, context_);
+  }
+  /** @brief A handle to the context, which is not Sync: `Lock` excludes nothing (see
+   * `allocator_ref::unsynchronized`). */
+  template <typename L = Lock, std::enable_if_t<!is_sync_v<L>, int> = 0>
+  [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on this allocator's "
+                              "thread: the lock excludes nothing") constexpr allocator_ref
+      ref() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("this function is itself unsafe, with the same contract") {
+      return allocator_ref::unsynchronized(pool_allocator_tag<Lock>{}, context_);
+    }
   }
 
   allocator_ref ref() && = delete;
@@ -296,5 +314,9 @@ public:
 private:
   pool_allocator_context<Lock> context_;
 };
+
+template <typename Lock>
+struct RELOCO_UNSAFE("every change to its free list happens under its Lock, so it is Sync when the Lock is")
+    is_sync<pool_allocator_context<Lock>> : std::bool_constant<is_sync_v<Lock>> {};
 
 } // namespace reloco

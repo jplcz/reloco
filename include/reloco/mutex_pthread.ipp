@@ -12,18 +12,18 @@ RELOCO_API mutex::~mutex() noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_mutex_destroy(&handle_); }
 }
 
-RELOCO_API void mutex::lock() & noexcept {
+RELOCO_API void mutex::lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_mutex_lock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_mutex_lock failed");
   }
 }
 
-RELOCO_API void mutex::unlock() & noexcept {
+RELOCO_API void mutex::unlock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(pthread_mutex_unlock(&handle_) == 0, "pthread_mutex_unlock failed"); }
 }
 
-RELOCO_API bool mutex::try_lock() & noexcept {
+RELOCO_API bool mutex::try_lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { return pthread_mutex_trylock(&handle_) == 0; }
 }
 
@@ -41,21 +41,21 @@ RELOCO_API recursive_mutex::~recursive_mutex() noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_mutex_destroy(&handle_); }
 }
 
-RELOCO_API void recursive_mutex::lock() & noexcept {
+RELOCO_API void recursive_mutex::lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_mutex_lock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_mutex_lock failed");
   }
 }
 
-RELOCO_API void recursive_mutex::unlock() & noexcept {
+RELOCO_API void recursive_mutex::unlock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_mutex_unlock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_mutex_unlock failed");
   }
 }
 
-RELOCO_API bool recursive_mutex::try_lock() & noexcept {
+RELOCO_API bool recursive_mutex::try_lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { return pthread_mutex_trylock(&handle_) == 0; }
 }
 
@@ -63,39 +63,39 @@ RELOCO_API shared_mutex::~shared_mutex() noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_rwlock_destroy(&handle_); }
 }
 
-RELOCO_API void shared_mutex::lock() & noexcept {
+RELOCO_API void shared_mutex::lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_rwlock_wrlock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_rwlock_wrlock failed");
   }
 }
 
-RELOCO_API void shared_mutex::unlock() & noexcept {
+RELOCO_API void shared_mutex::unlock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_rwlock_unlock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_rwlock_unlock failed");
   }
 }
 
-RELOCO_API bool shared_mutex::try_lock() & noexcept {
+RELOCO_API bool shared_mutex::try_lock() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { return pthread_rwlock_trywrlock(&handle_) == 0; }
 }
 
-RELOCO_API void shared_mutex::lock_shared() & noexcept {
+RELOCO_API void shared_mutex::lock_shared() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_rwlock_rdlock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_rwlock_rdlock failed");
   }
 }
 
-RELOCO_API void shared_mutex::unlock_shared() & noexcept {
+RELOCO_API void shared_mutex::unlock_shared() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") {
     const int r = pthread_rwlock_unlock(&handle_);
     RELOCO_ASSERT(r == 0, "pthread_rwlock_unlock failed");
   }
 }
 
-RELOCO_API bool shared_mutex::try_lock_shared() & noexcept {
+RELOCO_API bool shared_mutex::try_lock_shared() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { return pthread_rwlock_tryrdlock(&handle_) == 0; }
 }
 
@@ -117,17 +117,17 @@ RELOCO_API condition_variable::~condition_variable() noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_cond_destroy(&cond_); }
 }
 
-RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) & noexcept {
+RELOCO_API result<void> condition_variable::wait(unique_lock<mutex> &locker) const & noexcept {
   if (!locker.owns_lock())
     return reloco::unexpected(error::not_locked);
   RELOCO_UNSAFE("@@REASON@@") { pthread_cond_wait(&cond_, locker.mutex()->native_handle()); }
   return {};
 }
 
-RELOCO_API void condition_variable::notify_one() & noexcept {
+RELOCO_API void condition_variable::notify_one() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_cond_signal(&cond_); }
 }
 
-RELOCO_API void condition_variable::notify_all() & noexcept {
+RELOCO_API void condition_variable::notify_all() const & noexcept {
   RELOCO_UNSAFE("@@REASON@@") { pthread_cond_broadcast(&cond_); }
 }

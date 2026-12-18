@@ -6,6 +6,7 @@
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/intrusive_ptr.hpp>
+#include <reloco/scope.hpp>
 
 #include <functional>
 #include <thread>
@@ -257,17 +258,22 @@ TEST(IntrusivePtrTest, ConcurrentCopiesAreAtomic) {
   widget::live_count = 0;
   {
     auto p = reloco::try_create_intrusive<widget>(1).value();
-    std::vector<std::thread> threads;
-    for (int t = 0; t < 4; ++t) {
-      threads.emplace_back([p] {
-        for (int i = 0; i < 10000; ++i) {
-          auto copy = p;
-          (void)copy;
+    auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+      for (int t = 0; t < 4; ++t) {
+        {
+          auto h = s.spawn([p]() noexcept {
+            for (int i = 0; i < 10000; ++i) {
+              auto copy = p;
+              (void)copy;
+            }
+          });
+          ASSERT_TRUE(h.has_value());
+          threads.push_back(std::move(*h));
         }
-      });
-    }
-    for (auto &th : threads)
-      th.join();
+      }
+    });
+    ASSERT_TRUE(threads_scope.has_value());
     EXPECT_EQ(p.use_count(), 1U);
   }
   EXPECT_EQ(widget::live_count, 0);

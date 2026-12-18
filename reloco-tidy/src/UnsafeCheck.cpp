@@ -5,6 +5,7 @@
 #include "UnsafeCheck.h"
 
 #include "Facts.h"
+#include "SendSync.h"
 
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
@@ -781,6 +782,7 @@ void UnsafeCheck::registerMatchers(MatchFinder *finder) {
                      this);
   finder->addMatcher(varDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
+  finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("mutablefield"), this);
   // Every RELOCO_UNSAFE mark gives its reason.
   finder->addMatcher(decl(unless(isInstantiated())).bind("marked"), this);
   finder->addMatcher(stmt(unless(isInTemplateInstantiation()), attributedStmt()).bind("block"), this);
@@ -868,6 +870,21 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       return;
     diag(at, "a class declared Sync (RELOCO_SYNC) outside unsafe code: sharing it between threads is a promise no "
              "check can prove; mark it RELOCO_UNSAFE(\"why every change is synchronized\")");
+    return;
+  }
+  if (const auto *fd = result.Nodes.getNodeAs<FieldDecl>("mutablefield")) {
+    // Rust's UnsafeCell: a value changed through shared access, which no check follows. A primitive that
+    // synchronizes itself (std::atomic, std::mutex) is sound to change so.
+    const SourceLocation at = fd->getLocation();
+    if (!fd->isMutable() || at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
+        regions_->contains(sm, at) || unsafeMark(fd) || inUnsafeTier(fd) ||
+        SendSync::selfSynchronizing(fd->getType()) || fd->getParent()->isLambda())
+      return;
+    if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 6U}).second)
+      return;
+    diag(at, "a mutable field outside unsafe code: it changes through shared (const) access, which nothing checks; "
+             "hold the value in a cell, ref_cell, once_cell or a lock (their APIs are const: no mutable needed), or "
+             "in an unsafe_cell, or mark the field RELOCO_UNSAFE(\"why changes through const are sound\")");
     return;
   }
   if (const auto *dd = result.Nodes.getNodeAs<DeclaratorDecl>("arraydecl")) {

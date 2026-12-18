@@ -36,6 +36,7 @@
 #include "event.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "value_ptr.hpp"
 
 namespace reloco {
@@ -115,5 +116,14 @@ private:
 inline cancellation_token cancellation_source::token() & noexcept {
   return cancellation_token(value_ptr<cancellation_source>(this));
 }
+
+/** @brief A token is a shared borrow of its source (Rust's `&T`): it moves to and is shared with other threads when
+ * the source is Sync. */
+template <>
+struct RELOCO_UNSAFE("a token only reads its source through const members, and the source's event is Sync")
+    is_send<cancellation_token> : std::bool_constant<is_sync_v<cancellation_source>> {};
+template <>
+struct RELOCO_UNSAFE("a token only reads its source through const members, and the source's event is Sync")
+    is_sync<cancellation_token> : std::bool_constant<is_sync_v<cancellation_source>> {};
 
 } // namespace reloco

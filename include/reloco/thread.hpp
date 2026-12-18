@@ -107,6 +107,7 @@
 #include "lifetime.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
+#include "shared_ptr.hpp"
 #include "unique_ptr.hpp"
 
 #include <new>
@@ -215,8 +216,9 @@ public:
    * `pthread_create`'s `void *` argument, freed by the spawned thread
    * itself once `entry` has run.
    */
-  [[nodiscard]] static RELOCO_API result<thread> try_spawn(function<void()> &&entry,
-                                                           allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an entry that is Send and borrows nothing that dies before the thread is "
+                              "joined: it runs on a new thread") static RELOCO_API
+      result<thread> try_spawn(function<void()> &&entry, allocator_ref alloc = default_allocator()) noexcept;
 
   /**
    * @brief Like `try_spawn`, but additionally applies @p stack_size (via
@@ -228,9 +230,10 @@ public:
    * not part of the minimal custom-backend surface (see this file's
    * top-level docs).
    */
-  [[nodiscard]] static RELOCO_API result<thread> try_spawn_named(function<void()> &&entry, allocator_ref alloc,
-                                                                 optional<std::size_t> stack_size,
-                                                                 inline_string<15> name) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an entry that is Send and borrows nothing that dies before the thread is "
+                              "joined: it runs on a new thread") static RELOCO_API
+      result<thread> try_spawn_named(function<void()> &&entry, allocator_ref alloc, optional<std::size_t> stack_size,
+                                     inline_string<15> name) noexcept;
 
   [[nodiscard]] bool joinable() const noexcept { return joinable_; }
 
@@ -334,8 +337,9 @@ public:
    * storage); accepted only to keep the same signature as the `PTHREAD`
    * backend, so `spawn`/`join_handle<R>` need no backend-specific code.
    */
-  [[nodiscard]] static RELOCO_API result<thread> try_spawn(function<void()> &&entry,
-                                                           allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an entry that is Send and borrows nothing that dies before the thread is "
+                              "joined: it runs on a new thread") static RELOCO_API
+      result<thread> try_spawn(function<void()> &&entry, allocator_ref alloc = default_allocator()) noexcept;
 
   /**
    * @brief Like `try_spawn`, but additionally applies @p stack_size and
@@ -348,9 +352,10 @@ public:
    * silently skipped where it is not. Backs `thread_builder`; not part of
    * the minimal custom-backend surface (see this file's top-level docs).
    */
-  [[nodiscard]] static RELOCO_API result<thread> try_spawn_named(function<void()> &&entry, allocator_ref alloc,
-                                                                 optional<std::size_t> stack_size,
-                                                                 inline_string<15> name) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an entry that is Send and borrows nothing that dies before the thread is "
+                              "joined: it runs on a new thread") static RELOCO_API
+      result<thread> try_spawn_named(function<void()> &&entry, allocator_ref alloc, optional<std::size_t> stack_size,
+                                     inline_string<15> name) noexcept;
 
   [[nodiscard]] bool joinable() const noexcept { return handle_.joinable(); }
 
@@ -400,19 +405,19 @@ inline void yield() noexcept { std::this_thread::yield(); }
 #endif // !RELOCO_THREAD_BACKEND_CUSTOM
 
 namespace reloco {
-namespace detail {
-
-template <typename R> struct thread_result_slot {
-  optional<R> value;
-};
-
-} // namespace detail
-
 template <typename R> class join_handle;
 
 template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
-[[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND,
+[[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
                                            allocator_ref alloc = default_allocator()) noexcept;
+
+namespace detail {
+template <typename R> struct thread_result_slot;
+template <typename F, typename R>
+[[nodiscard]] RELOCO_UNSAFE("callers pass an f that is Send, and keep what it borrows alive until the thread finishes")
+    result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std::size_t> stack_size,
+                                           const inline_string<15> *name) noexcept;
+} // namespace detail
 
 /**
  * @brief Owned handle to a spawned thread's eventual result, matching
@@ -467,11 +472,14 @@ public:
   }
 
 private:
-  template <typename F, typename R2> friend result<join_handle<R2>> spawn(F &&, allocator_ref) noexcept;
-  friend class thread_builder;
+  template <typename F, typename R2>
+  friend result<join_handle<R2>> detail::spawn_unchecked(F &&, allocator_ref, optional<std::size_t>,
+                                                         const inline_string<15> *) noexcept;
 
   thread thread_;
-  unique_ptr<detail::thread_result_slot<R>> slot_;
+  // Shared with the thread, which writes the result into it: a detached thread keeps it alive (Rust's
+  // Arc<Packet<T>>).
+  shared_ptr<detail::thread_result_slot<R>> slot_;
 };
 
 /** @brief `void`-returning specialization: no result slot to retrieve. */
@@ -506,52 +514,57 @@ public:
   }
 
 private:
-  template <typename F, typename R2> friend result<join_handle<R2>> spawn(F &&, allocator_ref) noexcept;
-  friend class thread_builder;
+  template <typename F, typename R2>
+  friend result<join_handle<R2>> detail::spawn_unchecked(F &&, allocator_ref, optional<std::size_t>,
+                                                         const inline_string<15> *) noexcept;
 
   thread thread_;
 };
 
-/**
- * @brief Spawns `f` on a new OS thread, matching Rust's
- * `std::thread::spawn`. `F` (and everything it captures) must be
- * `is_send_v` (see `send_sync.hpp`); if `F`'s return type `R` is not
- * `void`, `R` must be `is_send_v` too, since `join_handle<R>::join()`
- * moves it back to the joining thread. Both are checked with
- * `static_assert` -- matching Rust's `F: Send + 'static, F::Output: Send`
- * bound on `thread::spawn` (reloco has no lifetime tracking to enforce the
- * `'static` half; do not capture a reference to a value that might not
- * outlive the spawned thread).
- */
-template <typename F, typename R>
-[[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND, allocator_ref alloc) noexcept {
-  static_assert(is_send_v<std::decay_t<F>>,
-                "reloco::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) will run on "
-                "another thread");
-  static_assert(is_send_v<R>,
-                "reloco::spawn: F's return type must be Send -- it is moved back to the joining thread by join()");
+namespace detail {
 
+/** @brief Where a spawned thread leaves its result for `join()`. */
+template <typename R> struct thread_result_slot {
+  optional<R> value;
+};
+
+// Spawns `f` with no check of what it borrows (Rust's spawn_unchecked): `spawn` checks that it borrows nothing,
+// `thread_scope::spawn` that its scope outlives it. A non-empty `name` or `stack_size` goes to try_spawn_named.
+template <typename F, typename R>
+result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std::size_t> stack_size,
+                                       const inline_string<15> *name) noexcept {
+  auto start = [&](function<void()> &&entry) noexcept -> result<thread> {
+    RELOCO_UNSAFE("entry runs f, which this function's callers ensure is Send and outlived by what it borrows") {
+#if !defined(RELOCO_THREAD_BACKEND_CUSTOM)
+      if (name || stack_size)
+        return thread::try_spawn_named(std::move(entry), alloc, stack_size, name ? *name : inline_string<15>());
+#endif
+      return thread::try_spawn(std::move(entry), alloc);
+    }
+  };
   if constexpr (std::is_void_v<R>) {
     auto entry = function<void()>::try_allocate(alloc, std::forward<F>(f));
     if (!entry)
       return reloco::unexpected(entry.error());
-    auto spawned = thread::try_spawn(std::move(*entry), alloc);
+    auto spawned = start(std::move(*entry));
     if (!spawned)
       return reloco::unexpected(spawned.error());
     join_handle<void> handle;
     handle.thread_ = std::move(*spawned);
     return handle;
   } else {
-    auto slot = unique_ptr<detail::thread_result_slot<R>>::try_allocate(alloc);
+    auto slot = try_allocate_shared<thread_result_slot<R>>(alloc);
     if (!slot)
       return reloco::unexpected(slot.error());
-    auto *raw_slot = slot->get();
-    auto entry = function<void()>::try_allocate(alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { raw_slot->value.emplace(captured_f()); }
+    auto entry = function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
+      RELOCO_UNSAFE("out is not null: try_allocate_shared made it; only this thread writes it, and join() reads it "
+                    "after joining") {
+        out->value.emplace(captured_f());
+      }
     });
     if (!entry)
       return reloco::unexpected(entry.error());
-    auto spawned = thread::try_spawn(std::move(*entry), alloc);
+    auto spawned = start(std::move(*entry));
     if (!spawned)
       return reloco::unexpected(spawned.error());
     join_handle<R> handle;
@@ -561,17 +574,49 @@ template <typename F, typename R>
   }
 }
 
+} // namespace detail
+
+/**
+ * @brief Spawns `f` on a new OS thread, matching Rust's
+ * `std::thread::spawn`: `F` must be Send and borrow nothing that dies
+ * before the program ends (`F: Send + 'static`), which reloco-tidy checks
+ * at the call (`RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_STATIC`). A
+ * `join_handle` that joins when destroyed does not make borrowing sound:
+ * the handle can be leaked. Threads that borrow from the caller's frame
+ * run in a `scope` (`scope.hpp`), which joins them before it returns.
+ * `F`'s result `R` is moved back to the joining thread by `join()`.
+ */
+template <typename F, typename R>
+[[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
+                                           allocator_ref alloc) noexcept {
+  static_assert(is_send_v<std::decay_t<F>>,
+                "reloco::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) will run on "
+                "another thread");
+  static_assert(is_send_v<R>,
+                "reloco::spawn: F's return type must be Send -- it is moved back to the joining thread by join()");
+  RELOCO_UNSAFE("f is Send and borrows nothing that dies: RELOCO_REQUIRE_SEND and RELOCO_REQUIRE_STATIC check it "
+                "at this call") {
+    return detail::spawn_unchecked<F, R>(std::forward<F>(f), alloc, {}, nullptr);
+  }
+}
+
 /**
  * @brief `join_handle<R>` is `Send` exactly when `R` is (it is moved back
  * to the joining thread by `join()`), matching Rust's `impl<T: Send> Send
  * for JoinHandle<T>`.
  */
-template <typename R> struct is_send<join_handle<R>> : is_send<R> {};
+template <typename R>
+struct RELOCO_UNSAFE(
+    "its R is moved to the thread that joins, so R is Send; the thread handle itself may be joined from any thread")
+    is_send<join_handle<R>> : is_send<R> {};
 
 /** @brief `join_handle<R>` is always `Sync`, regardless of `R` -- its own
  * queries (`joinable()`/`get_id()`) never touch `R` -- matching Rust's
  * `impl<T> Sync for JoinHandle<T>`. */
-template <typename R> struct is_sync<join_handle<R>> : std::true_type {};
+template <typename R>
+struct RELOCO_UNSAFE(
+    "through shared access it only answers queries about the thread (its id); join() takes it by value")
+    is_sync<join_handle<R>> : std::true_type {};
 
 #if !defined(RELOCO_THREAD_BACKEND_CUSTOM)
 
@@ -635,44 +680,18 @@ public:
    * the free `spawn()` function (see its docs); consumes `*this`.
    */
   template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
-  [[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND,
+  [[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
                                              allocator_ref alloc = default_allocator()) && noexcept {
     static_assert(is_send_v<std::decay_t<F>>,
                   "thread_builder::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) "
                   "will run on another thread");
     static_assert(is_send_v<R>, "thread_builder::spawn: F's return type must be Send -- it is moved back to the "
                                 "joining thread by join()");
-
     if (name_error_)
       return reloco::unexpected(error::capacity_exceeded);
-
-    if constexpr (std::is_void_v<R>) {
-      auto entry = function<void()>::try_allocate(alloc, std::forward<F>(f));
-      if (!entry)
-        return reloco::unexpected(entry.error());
-      auto spawned = thread::try_spawn_named(std::move(*entry), alloc, stack_size_, name_);
-      if (!spawned)
-        return reloco::unexpected(spawned.error());
-      join_handle<void> handle;
-      handle.thread_ = std::move(*spawned);
-      return handle;
-    } else {
-      auto slot = unique_ptr<detail::thread_result_slot<R>>::try_allocate(alloc);
-      if (!slot)
-        return reloco::unexpected(slot.error());
-      auto *raw_slot = slot->get();
-      auto entry = function<void()>::try_allocate(alloc, [raw_slot, captured_f = std::forward<F>(f)]() noexcept {
-        RELOCO_UNSAFE("@@REASON@@") { raw_slot->value.emplace(captured_f()); }
-      });
-      if (!entry)
-        return reloco::unexpected(entry.error());
-      auto spawned = thread::try_spawn_named(std::move(*entry), alloc, stack_size_, name_);
-      if (!spawned)
-        return reloco::unexpected(spawned.error());
-      join_handle<R> handle;
-      handle.thread_ = std::move(*spawned);
-      handle.slot_ = std::move(*slot);
-      return handle;
+    RELOCO_UNSAFE("f is Send and borrows nothing that dies: RELOCO_REQUIRE_SEND and RELOCO_REQUIRE_STATIC check "
+                  "it at this call") {
+      return detail::spawn_unchecked<F, R>(std::forward<F>(f), alloc, stack_size_, &name_);
     }
   }
 

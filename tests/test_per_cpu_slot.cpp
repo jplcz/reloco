@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/per_cpu_slot.hpp>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 
 #include <algorithm>
@@ -85,9 +86,12 @@ TEST(PerCpuProviderTest, ThreadLocalModelGivesEachThreadItsOwnBlock) {
   using provider = reloco::per_cpu_provider<std::uint64_t, tag>;
   provider::get() = 11;
   std::uint64_t other = 99;
-  auto handle = reloco::spawn([&]() noexcept { other = provider::get(); });
-  ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([&]() noexcept { other = provider::get(); });
+    ASSERT_TRUE(handle.has_value());
+    std::move(*handle).join();
+  });
+  ASSERT_TRUE(handle_scope.has_value());
   EXPECT_EQ(other, 0u);
   EXPECT_EQ(provider::get(), 11u);
 }

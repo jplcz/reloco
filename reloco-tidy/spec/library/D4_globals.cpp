@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 // Rule D4: a mutable object with static storage is reached by every thread, so it must be Sync: an atomic, a lock,
-// or state guarded by one.
+// or state guarded by one. Any other is touched only in unsafe code, at each use.
 //
-// Rust:      static mut is unsafe to touch; a plain static must be Sync.
+// Rust:      static mut is unsafe to touch, at each use; a plain static must be Sync.
 // Prevents:  data races on global state.
 // Derived:   the type of the static (D1).
 
@@ -20,17 +20,17 @@ using rules::sink;
 
 // case: bad plain_global_from_two_threads run tsan
 namespace d4 {
-inline long plain_total = 0; // expect: reloco-mutable-global
+inline long plain_total = 0;
 inline std::atomic<long> atomic_total{0};
 } // namespace d4
 
 void bad_plain_global_from_two_threads() {
   auto h = reloco::spawn([]() noexcept {
     for (int i = 0; i < 1000; ++i)
-      ++d4::plain_total;
+      ++d4::plain_total; // expect: reloco-unsafe
   });
   for (int i = 0; i < 1000; ++i)
-    ++d4::plain_total;
+    ++d4::plain_total; // expect: reloco-unsafe
   std::move(*h).join();
 }
 

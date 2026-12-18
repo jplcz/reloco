@@ -2,10 +2,12 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include <array>
 #include <atomic>
 #include <gtest/gtest.h>
 #include <reloco/rc.hpp>
 #include <reloco/send_sync.hpp>
+#include <reloco/shared_ptr.hpp>
 #include <reloco/thread.hpp>
 
 #if defined(__linux__)
@@ -27,12 +29,16 @@ struct not_send {};
 template <> struct reloco::is_send<not_send> : std::false_type {};
 
 TEST(ThreadTest, SpawnJoinRoundTripVoid) {
-  std::atomic<bool> ran{false};
-  auto handle = reloco::spawn([&ran]() noexcept { ran.store(true, std::memory_order_relaxed); });
+  // spawn borrows nothing (F: 'static): what the thread changes is shared ownership, as Rust's Arc.
+  auto ran = reloco::try_allocate_shared<std::atomic<bool>>(reloco::default_allocator(), false);
+  ASSERT_TRUE(ran.has_value());
+  auto handle = reloco::spawn([flag = *ran]() noexcept {
+    RELOCO_UNSAFE("flag is not null: try_allocate_shared made it") { flag->store(true, std::memory_order_relaxed); }
+  });
   ASSERT_TRUE(handle.has_value());
   EXPECT_TRUE(handle->joinable());
   std::move(*handle).join();
-  EXPECT_TRUE(ran.load(std::memory_order_relaxed));
+  RELOCO_UNSAFE("ran is not null: checked above") { EXPECT_TRUE((*ran)->load(std::memory_order_relaxed)); }
 }
 
 TEST(ThreadTest, SpawnJoinRoundTripValue) {
@@ -58,11 +64,10 @@ TEST(ThreadTest, DetachLeavesThreadRunning) {
 
 TEST(ThreadTest, ThreadIdDiffersBetweenCallerAndSpawnedThread) {
   reloco::thread_id caller_id = reloco::this_thread::get_id();
-  reloco::thread_id spawned_id;
-  auto handle = reloco::spawn([&spawned_id]() noexcept { spawned_id = reloco::this_thread::get_id(); });
+  auto handle = reloco::spawn([]() noexcept { return reloco::this_thread::get_id(); });
   ASSERT_TRUE(handle.has_value());
   reloco::thread_id handle_id = handle->get_id();
-  std::move(*handle).join();
+  const reloco::thread_id spawned_id = std::move(*handle).join();
   EXPECT_NE(spawned_id, caller_id);
   EXPECT_EQ(spawned_id, handle_id);
 }
@@ -96,17 +101,14 @@ TEST(ThreadBuilderTest, SpawnWithoutNameOrStackSizeBehavesLikePlainSpawn) {
 }
 
 TEST(ThreadBuilderTest, StackSizeIsAcceptedAndThreadStillRuns) {
-  std::atomic<bool> ran{false};
-  auto handle = reloco::thread_builder().stack_size(1 << 20).spawn(
-      [&ran]() noexcept { ran.store(true, std::memory_order_relaxed); });
+  auto handle = reloco::thread_builder().stack_size(1 << 20).spawn([]() noexcept { return true; });
 #if defined(RELOCO_THREAD_BACKEND_STD)
   // std::thread has no portable stack-size knob at all.
   ASSERT_FALSE(handle.has_value());
   EXPECT_EQ(handle.error(), reloco::error::unsupported_operation);
 #else
   ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
-  EXPECT_TRUE(ran.load(std::memory_order_relaxed));
+  EXPECT_TRUE(std::move(*handle).join());
 #endif
 }
 
@@ -119,11 +121,13 @@ TEST(ThreadBuilderTest, OversizedNameIsReportedAsCapacityExceeded) {
 #if defined(__linux__)
 TEST(ThreadBuilderTest, NameIsAppliedToTheSpawnedThreadOnLinux) {
 
-  char observed[16] = {};
-  auto handle =
-      reloco::thread_builder().name("reloco-wrk").spawn([&observed]() noexcept { prctl(PR_GET_NAME, observed); });
+  auto handle = reloco::thread_builder().name("reloco-wrk").spawn([]() noexcept {
+    std::array<char, 16> observed{};
+    RELOCO_UNSAFE("PR_GET_NAME writes at most 16 bytes, the size of observed") { prctl(PR_GET_NAME, observed.data()); }
+    return observed;
+  });
   ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
-  EXPECT_STREQ(observed, "reloco-wrk");
+  const std::array<char, 16> observed = std::move(*handle).join();
+  EXPECT_STREQ(observed.data(), "reloco-wrk");
 }
 #endif

@@ -13,6 +13,7 @@
 // unless overridden).
 
 #include <gtest/gtest.h>
+#include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/tls_provider.hpp>
 
@@ -112,12 +113,15 @@ TEST(TLS_PROVIDER_MODEL_SUITE, SingleModelSharesOneGlobalInstanceAcrossEveryThre
   ASSERT_TRUE(provider::set(100).has_value());
 
   std::atomic<int> other_thread_initial{-1};
-  auto handle = reloco::spawn([&]() noexcept {
-    other_thread_initial.store(get_value<provider>(), std::memory_order_relaxed);
-    ASSERT_TRUE(provider::set(999).has_value());
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([&]() noexcept {
+      other_thread_initial.store(get_value<provider>(), std::memory_order_relaxed);
+      ASSERT_TRUE(provider::set(999).has_value());
+    });
+    ASSERT_TRUE(handle.has_value());
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
 
   EXPECT_EQ(other_thread_initial.load(), 100); // shared with the main thread's earlier set()
   EXPECT_EQ(get_value<provider>(), 999);       // the worker thread's set() is visible here too
@@ -134,13 +138,16 @@ TEST(TLS_PROVIDER_MODEL_SUITE, EachThreadObservesItsOwnValue) {
   std::atomic<int> other_thread_initial{-1};
   std::atomic<int> other_thread_after_set{-1};
 
-  auto handle = reloco::spawn([&]() noexcept {
-    other_thread_initial.store(get_value<provider>(), std::memory_order_relaxed);
-    ASSERT_TRUE(provider::set(999).has_value());
-    other_thread_after_set.store(get_value<provider>(), std::memory_order_relaxed);
+  auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto handle = s.spawn([&]() noexcept {
+      other_thread_initial.store(get_value<provider>(), std::memory_order_relaxed);
+      ASSERT_TRUE(provider::set(999).has_value());
+      other_thread_after_set.store(get_value<provider>(), std::memory_order_relaxed);
+    });
+    ASSERT_TRUE(handle.has_value());
+    std::move(*handle).join();
   });
-  ASSERT_TRUE(handle.has_value());
-  std::move(*handle).join();
+  ASSERT_TRUE(handle_scope.has_value());
 
   EXPECT_EQ(other_thread_initial.load(), 0); // fresh thread, not the main thread's 100
   EXPECT_EQ(other_thread_after_set.load(), 999);

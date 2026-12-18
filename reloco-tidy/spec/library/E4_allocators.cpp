@@ -17,6 +17,7 @@
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/vector.hpp>
 
+#include <mutex>
 #include <utility>
 
 using rules::sink;
@@ -24,7 +25,8 @@ using rules::sink;
 // case: bad free_into_another_allocator run
 void bad_free_into_another_allocator() {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  reloco::allocator_ref from = arena.ref();
+  reloco::allocator_ref from;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { from = arena.ref(); }
   reloco::allocator_ref to = reloco::default_allocator();
   auto block = from.allocate(64, 8); // expect: reloco-unsafe-call-scope
   to.deallocate(block->ptr, 64);     // expect: reloco-unsafe-call-scope
@@ -33,7 +35,9 @@ void bad_free_into_another_allocator() {
 // case: good move_assign_across_allocators run
 void good_move_assign_across_allocators() {
   reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-  reloco::vector<int> a(arena.ref());
+  reloco::allocator_ref ar;
+  RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { ar = arena.ref(); }
+  reloco::vector<int> a(ar);
   for (int i = 0; i < 8; ++i)
     (void)a.try_push_back(i);
   reloco::vector<int> b;
@@ -46,7 +50,7 @@ void good_move_assign_across_allocators() {
 
 // case: good swap_across_allocators run
 void good_swap_across_allocators() {
-  reloco::malloc_allocator<> heap{reloco::default_allocator(), 64 * 1024};
+  reloco::malloc_allocator<std::mutex> heap{reloco::default_allocator(), 64 * 1024}; // locked: Sync, safe ref()
   reloco::vector<int> a(heap.ref());
   (void)a.try_push_back(1);
   {
