@@ -12,7 +12,7 @@
     "RELOCO_KERNEL requires RELOCO_KERNEL_PANIC(expression, file, line, message) to be defined before the first inclusion of assert.hpp. Implement it against the target's panic/log facility, e.g. a printf-like kernel panic function, or, in the worst case, a sequence of raw string writes."
 #endif
 
-#if !defined(RELOCO_KERNEL) && !defined(RELOCO_DISABLE_ASSERT_STDIO)
+#if RELOCO_HAS_STDIO && !defined(RELOCO_DISABLE_ASSERT_STDIO)
 #include <cstdio>
 #endif
 
@@ -25,7 +25,7 @@ using assert_handler_t = void (*)(const char *expression, const char *file, int 
 namespace detail {
 
 inline void default_assert_handler(const char *expr, const char *file, int line, const char *msg) {
-#if defined(RELOCO_DISABLE_ASSERT_STDIO)
+#if !RELOCO_HAS_STDIO || defined(RELOCO_DISABLE_ASSERT_STDIO)
   (void)expr;
   (void)file;
   (void)line;

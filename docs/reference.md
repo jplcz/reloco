@@ -93,6 +93,7 @@ where, not a tutorial.
 | `container_ref.hpp` | `mutable_container_ref<T, Key = void>`, `container_ref_traits<Container>` | Type-erased handle for structurally mutating (growing/inserting/erasing) an adapted sequence or associative container |
 | `container_ref_std.hpp` | `container_ref_traits<std::vector<T>>`, `container_ref_traits<std::map<Key, Value>>` | Opt-in `container_ref_traits` adapters for `std::vector`/`std::map` |
 | `fmt.hpp` | `sink`, `Display<T>`, `Debug<T>`, `has_display_v<T>`, `has_debug_v<T>` | Type-erased output sink plus opt-in `Display`/`Debug` customization points, matching Rust's `std::fmt::Display`/`std::fmt::Debug`; reloco never specializes either for its own types |
+| `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |
 | `value_ref.hpp` | `value_ref<T>` | Non-null, non-owning reference wrapper that rejects binding to prvalue temporaries |
 | `checked_value.hpp` | `checked_value<T>` | Move-only wrapper with Rust-like use-after-move checks |

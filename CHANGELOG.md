@@ -18,6 +18,9 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - reloco-tidy rules B13 (nested lifetimes), T3 (sleeping in atomic context) and T4 (Send across coroutine
   suspensions).
 - `sink::to<&T::write>(object)` (`fmt.hpp`).
+- `c_file.hpp` (with `RELOCO_HAS_STDIO`): `c_file`, a borrowed C stdio stream (`out()`/`err()` safe, `from_raw`
+  unsafe), and `owned_c_file`, which opens and closes one.
+- `RELOCO_DISABLE_STDIO` turns off everything that uses C stdio (`RELOCO_HAS_STDIO`).
 - Owning lists: `cursor_front()`, a cursor that edits through one borrow (Rust's `CursorMut`).
 - `flat_map`/`flat_set` and their inline and SSO forms: `lower_bound`, `upper_bound`, `try_pop_first`,
   `try_pop_last`, `retain`.

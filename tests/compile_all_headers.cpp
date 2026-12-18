@@ -22,6 +22,7 @@
 #include <reloco/bucket_growth.hpp>
 #include <reloco/byte_cursor.hpp>
 #include <reloco/bytes.hpp>
+#include <reloco/c_file.hpp>
 #include <reloco/call_location.hpp>
 #include <reloco/cancellation.hpp>
 #include <reloco/channel.hpp>

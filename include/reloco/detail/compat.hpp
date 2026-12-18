@@ -44,6 +44,16 @@
 #define RELOCO_HAS_REFLECTION 0
 #endif
 
+/**
+ * @brief `1` when reloco may use C stdio (`<cstdio>`): not in a `RELOCO_KERNEL` build, and not with
+ * `RELOCO_DISABLE_STDIO` defined. `c_file.hpp` is empty without it, and assertions print nothing.
+ */
+#if defined(RELOCO_KERNEL) || defined(RELOCO_DISABLE_STDIO)
+#define RELOCO_HAS_STDIO 0
+#else
+#define RELOCO_HAS_STDIO 1
+#endif
+
 #if defined(__has_cpp_attribute)
 #define RELOCO_HAS_CPP_ATTRIBUTE(attribute) __has_cpp_attribute(attribute)
 #else
