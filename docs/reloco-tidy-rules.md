@@ -39,21 +39,22 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
 | [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 4 good | 7 of 7 |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
+| [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 3 good | 8 of 8 |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 4 good | 13 of 13 |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 4 good | 8 of 8 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
 | [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 8 bad, 5 good | 13 of 13 |
 | [C15](#core-c15-uninitialized) | A variable is initialized before it is used, on every path. | uninit, unsafe | 12 bad, 9 good | 21 of 21 |
-| [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 3 bad, 4 good | 7 of 7 |
+| [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 8 bad, 7 good | 15 of 15 |
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good | 9 of 9 |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 8 bad, 3 good | 11 of 11 |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 3 good | 6 of 6 |
-| [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 12 bad, 19 good | 31 of 31 |
+| [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 15 bad, 21 good | 36 of 36 |
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good | 5 of 5 |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 7 bad, 4 good | 11 of 11 |
-| [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 4 bad, 4 good | 8 of 8 |
-| [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 9 good | 27 of 27 |
+| [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 7 bad, 6 good | 13 of 13 |
+| [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 19 bad, 10 good | 29 of 29 |
 | [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 5 bad, 4 good | 9 of 9 |
 | [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 10 good | 18 of 18 |
 | [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
@@ -66,7 +67,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
-| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 5 good | 10 of 10 |
+| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 5 good | 9 of 9 |
 | [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 6 good | 11 of 11 |
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
@@ -493,6 +494,48 @@ void good_write_one_part_while_reading_another() {
 
 All cases: bad: `change_the_borrowed_part_while_it_is_read`, `part_outlives_what_it_borrows`, `two_views_of_one_part`; good: `write_one_part_while_reading_another`, `parts_of_a_copy_keep_their_borrows`.
 
+<a id="core-b13-nested-lifetimes"></a>
+
+### B13: Nested lifetimes
+
+A borrow has depth. A view of a table borrows the table; an element copied out of the table carries only what the element borrows. A result built from such copies outlives the table, but not what its elements refer to; a result that refers into the table (the view itself, a reference to an element) borrows the table. Using a borrow of the table also uses what the table holds (the table must not outlive its own borrows).
+
+- **Rust:** fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>: the result names the elements' lifetime, not the table's; and &'t [Op<'s>] requires 's: 't.
+- **Prevents:** a result read out of a table's elements outliving the strings they refer to; false alarms when the table dies before such a result.
+- **Derived:** how deep below each argument (and below a member function's object) the result's borrows sit: a copy of a value read through a view or pointer goes one level down, a reference or a copy of the view stays at the table.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Spec:** `reloco-tidy/spec/core/B13_nested_lifetimes.cpp`
+
+Reported (`element_copy_outlives_its_source`):
+
+```cpp
+void bad_element_copy_outlives_its_source() {
+  std::string_view spelling;
+  {
+    const std::string plus = "+";
+    const std::array<b13::op, 1> ops{{{plus, 10}}}; // expect: reloco-borrow
+    spelling = b13::first_text(ops);
+  }
+  sink(static_cast<int>(spelling.size()));
+}
+```
+
+Accepted (`element_copy_outlives_the_table`):
+
+```cpp
+void good_element_copy_outlives_the_table() {
+  const std::string plus = "+";
+  std::string_view spelling;
+  {
+    const std::array<b13::op, 1> ops{{{plus, 10}}};
+    spelling = b13::first_text(ops);
+  }
+  sink(static_cast<int>(spelling.size()));
+}
+```
+
+All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, `member_result_is_the_view`, `table_outlives_what_it_holds`, `element_written_through_an_accessor`; good: `element_copy_outlives_the_table`, `member_result_copies_an_element`, `copied_out_of_a_written_view`.
+
 ## Core rules: Unsafe operations
 
 <a id="core-c10-raw-allocation"></a>
@@ -738,7 +781,9 @@ All cases: bad: `read_before_assignment`, `assigned_on_one_path`, `assigned_in_a
 
 A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). One that only says no (std::false_type) promises nothing. A class declared Sync (RELOCO_SYNC) promises that every change to it is synchronized, and is marked the same way.
 
-- **Rust:** unsafe trait / unsafe impl (Send, Sync, GlobalAlloc); negative impls (impl !Send) are safe.
+reloco::is_from_bytes (every bit pattern is a value, zerocopy's FromBytes) is such a trait whose specializations are derived, as #[derive(FromBytes)] is: one for a class whose bases and fields are all from bytes needs no mark.
+
+- **Rust:** unsafe trait / unsafe impl (Send, Sync, GlobalAlloc); negative impls (impl !Send) are safe; #[derive(FromBytes)] checks every field.
 - **Prevents:** memory errors in code that trusts the promise: relocating an object by copying its bytes when it refers to its own address, sharing an object between threads when its changes race.
 - **Declared:** [[clang::annotate("reloco_unsafe", "reason")]] (RELOCO_UNSAFE("reason")) on the class.
 - **Checks:** `reloco-unsafe`
@@ -765,7 +810,7 @@ struct RULES_UNSAFE("handle holds only a pointer to memory it does not own, neve
 void good_marked_specialization() { sink(c16::relocatable_v<c16::handle> ? 1 : 0); }
 ```
 
-All cases: bad: `unmarked_specialization`, `conditional_specialization`, `sync_without_reason`; good: `marked_specialization`, `negative_specialization`, `specialization_of_a_safe_trait`, `sync_with_reason`.
+All cases: bad: `unmarked_specialization`, `conditional_specialization`, `sync_without_reason`, `from_bytes_with_a_bool_field`, `from_bytes_with_a_pointer_field`, `from_bytes_with_an_undeclared_class_field`, `from_bytes_forwarded_for_another_type`, `from_bytes_macro_on_a_pointer_holder`; good: `marked_specialization`, `negative_specialization`, `specialization_of_a_safe_trait`, `sync_with_reason`, `from_bytes_derived_from_fields`, `from_bytes_unsafe_impl`, `from_bytes_declared_by_macro`.
 
 <a id="core-c17-invalid-values"></a>
 
@@ -918,7 +963,7 @@ Accepted (`result_refers_to_marked_parameter`):
 const int &d1_first_marked(const d1::vec &v [[clang::lifetimebound]]) { return v[0]; }
 ```
 
-All cases: bad: `result_refers_to_unmarked_parameter`, `marked_parameter_never_returned`, `view_by_value_returned_unmarked`, `member_result_refers_to_object_unmarked`, `stored_argument_unmarked`, `constructor_keeps_unmarked_argument`, `borrowing_class_not_marked_pointer`, `pointer_mark_on_class_that_borrows_nothing`, `owning_class_not_marked_owner`, `generic_class_keeps_reference_unmarked`, `generic_view_of_t_kept_unmarked`, `forwarded_reference_returned_unmarked`; good: `result_refers_to_marked_parameter`, `view_by_value_returned_marked`, `template_marked_over_its_instantiations`, `member_result_marked_and_assignment_unmarked`, `copies_and_moves_take_no_hint`, `stored_argument_marked`, `inline_storage_may_be_marked_owner`, `owning_class_marked_owner`, `generic_value_copied_needs_no_hint`, `view_subview_borrows_what_the_view_borrows`, `unsafe_raw_result_carries_no_lifetime`, `forwarded_value_needs_no_hint`, `owner_taken_by_value_needs_no_hint`, `call_through_borrowed_pointer_borrows_its_target`, `pointer_to_object_kept_through_a_wrapper`, `copy_of_the_object_does_not_borrow_it`, `item_of_a_borrowed_range_is_not_the_adaptor`, `definition_later_in_the_same_file_is_seen`, `value_moved_out_needs_no_hint`.
+All cases: bad: `result_refers_to_unmarked_parameter`, `marked_parameter_never_returned`, `view_by_value_returned_unmarked`, `member_result_refers_to_object_unmarked`, `stored_argument_unmarked`, `constructor_keeps_unmarked_argument`, `borrowing_class_not_marked_pointer`, `pointer_mark_on_class_that_borrows_nothing`, `owning_class_not_marked_owner`, `generic_class_keeps_reference_unmarked`, `generic_view_of_t_kept_unmarked`, `forwarded_reference_returned_unmarked`, `iterator_from_find_keeps_the_input`, `element_copy_marked_lifetimebound`, `reference_into_the_table_needs_the_hint`; good: `result_refers_to_marked_parameter`, `view_by_value_returned_marked`, `template_marked_over_its_instantiations`, `member_result_marked_and_assignment_unmarked`, `copies_and_moves_take_no_hint`, `stored_argument_marked`, `inline_storage_may_be_marked_owner`, `owning_class_marked_owner`, `generic_value_copied_needs_no_hint`, `view_subview_borrows_what_the_view_borrows`, `unsafe_raw_result_carries_no_lifetime`, `forwarded_value_needs_no_hint`, `owner_taken_by_value_needs_no_hint`, `call_through_borrowed_pointer_borrows_its_target`, `pointer_to_object_kept_through_a_wrapper`, `copy_of_the_object_does_not_borrow_it`, `item_of_a_borrowed_range_is_not_the_adaptor`, `definition_later_in_the_same_file_is_seen`, `value_moved_out_needs_no_hint`, `output_iterator_from_copy_keeps_nothing_of_the_input`, `element_copy_needs_no_hint`.
 
 <a id="core-d2-shared-owner"></a>
 
@@ -1004,6 +1049,7 @@ Named lifetimes say what a signature borrows where clang's lifetimebound cannot:
 
 - RELOCO_LT(a) on a field: the field holds the borrow named `a`.
 - RELOCO_LT_RETURN(a) on a function: its result borrows `a`; RELOCO_LT_THIS(a) names the object itself.
+- RELOCO_LT_INNER(a) on a parameter: what its referents borrow (an element of a table it views) is `a`, so the result may outlive the table itself (Rust's `&'t [Op<'a>] -> Error<'a>`, rule B13).
 - The object itself and parameters are said by lifetimebound, which clang reads too.
 
 Required:  on a declaration whose definition is in another file (a library's source): its callers see only the declaration. Elsewhere the body is seen and the borrow derived; a name the body contradicts is reported. Honored:   a written name binds callers, as a Rust signature does: it can only add a borrow.
@@ -1043,7 +1089,7 @@ private:
 } // namespace d4
 ```
 
-All cases: bad: `unseen_result_borrows_input_unnamed`, `named_result_outlives_its_input`, `named_return_misses_the_object`, `field_name_no_result_uses`; good: `unseen_result_borrows_named_input`, `named_result_outlives_its_reader`, `result_borrows_input_and_object`, `elided_borrow_of_the_object_overstates`.
+All cases: bad: `unseen_result_borrows_input_unnamed`, `named_result_outlives_its_input`, `named_return_misses_the_object`, `field_name_no_result_uses`, `unseen_inner_flow_unnamed`, `named_inner_result_outlives_its_source`, `inner_name_the_body_contradicts`; good: `unseen_result_borrows_named_input`, `named_result_outlives_its_reader`, `result_borrows_input_and_object`, `elided_borrow_of_the_object_overstates`, `unseen_inner_flow_named`, `named_inner_result_outlives_its_table`.
 
 ## Core rules: Standard library
 
@@ -1087,7 +1133,7 @@ void good_copy_of_element_survives_push_back() {
 }
 ```
 
-All cases: bad: `element_reference_then_push_back`, `iterator_then_push_back`, `view_of_temporary_string`, `view_outlives_string`, `string_mutated_while_viewed`, `span_outlives_vector`, `vector_of_views_outlives_string`, `unique_get_then_reset`, `map_value_reference_then_erase`, `optional_value_then_reset`, `shared_get_then_reset`, `function_outlives_captured_local`, `reference_wrapper_outlives_target`, `max_of_temporary`, `map_subscript_inserts_while_borrowed`, `pair_of_view_outlives_string`, `lock_outlives_mutex`, `forwarded_to_writing_constructor`; good: `copy_of_element_survives_push_back`, `read_while_element_borrowed`, `view_copied_out_of_short_lived_view`, `vector_of_views_within_string_scope`, `shared_copy_outlives_reset_of_original`, `weak_observer_outlives_reset`, `container_built_from_range_does_not_borrow_it`, `owner_of_bytes_does_not_borrow_source_range`, `forwarded_to_shared_constructor`.
+All cases: bad: `element_reference_then_push_back`, `iterator_then_push_back`, `view_of_temporary_string`, `view_outlives_string`, `string_mutated_while_viewed`, `span_outlives_vector`, `vector_of_views_outlives_string`, `unique_get_then_reset`, `map_value_reference_then_erase`, `optional_value_then_reset`, `shared_get_then_reset`, `function_outlives_captured_local`, `reference_wrapper_outlives_target`, `max_of_temporary`, `map_subscript_inserts_while_borrowed`, `pair_of_view_outlives_string`, `lock_outlives_mutex`, `forwarded_to_writing_constructor`, `find_result_is_the_input_iterator`; good: `copy_of_element_survives_push_back`, `read_while_element_borrowed`, `view_copied_out_of_short_lived_view`, `vector_of_views_within_string_scope`, `shared_copy_outlives_reset_of_original`, `weak_observer_outlives_reset`, `container_built_from_range_does_not_borrow_it`, `owner_of_bytes_does_not_borrow_source_range`, `forwarded_to_shared_constructor`, `copy_result_is_the_output_iterator`.
 
 <a id="core-s2-std-unchecked"></a>
 
