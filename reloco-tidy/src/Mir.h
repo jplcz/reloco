@@ -90,6 +90,10 @@ struct Op {
   // The value is kept where code the analyzer does not see may call it (stored into an object, handed past the
   // function): a closure's by-reference captures are borrows from now on, not only when this function calls it.
   bool strong = false;
+  // Raw pointers handed to an unsafe function (an allocator's deallocate): they carry no lifetime in Rust, so what
+  // they borrow of the object itself is not kept by it (the object cannot borrow from itself). Their other loans
+  // are kept, as an owner adopting a block keeps borrowing the heap it came from.
+  bool noSelf = false;
 };
 
 struct Block {

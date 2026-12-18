@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Mir.h"
+#include "Unsafe.h"
 
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -1069,18 +1070,24 @@ private:
     auto target = escapeTarget(obj, p);
     if (!target && (!p || p->deref))
       return;
-    Sources src;
+    Sources src, raw;
+    const bool unsafeFn = inUnsafeTier(md);
     for (unsigned i = 0; i < args.size() && i < md->getNumParams(); ++i)
-      if (facts_.storesParam(md, i))
-        argument(md->getParamDecl(i)->getType(), args[i], facts_.storesParam(md, i, true), src);
-    if (src.empty())
-      return;
-    Op op{Op::assignPartial};
-    op.local = target ? *target : p->root;
-    op.sources = std::move(src);
-    op.strong = true;
-    op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
-    emit(std::move(op));
+      if (facts_.storesParam(md, i)) {
+        const QualType pt = md->getParamDecl(i)->getType();
+        argument(pt, args[i], facts_.storesParam(md, i, true), unsafeFn && rawHandle(pt) ? raw : src);
+      }
+    for (Sources *s : {&src, &raw}) {
+      if (s->empty())
+        continue;
+      Op op{Op::assignPartial};
+      op.local = target ? *target : p->root;
+      op.sources = std::move(*s);
+      op.strong = true;
+      op.noSelf = s == &raw;
+      op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
+      emit(std::move(op));
+    }
   }
 
   // Calling a closure does to its by-reference captures what its body does.

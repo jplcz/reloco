@@ -114,8 +114,8 @@ void good_unsafe_tier_function() {
 }
 
 // case: good raw_pointer_handed_back_keeps_nothing run
-// A raw pointer in an unsafe function's signature carries no lifetime, as `*mut T` in Rust: a pool that lists a
-// cell it handed out (an allocator's deallocate) does not borrow from itself.
+// A raw pointer handed to an unsafe function carries no lifetime, as Allocator::deallocate's `NonNull<u8>` in
+// Rust: a pool that lists a cell it handed out does not borrow from itself.
 namespace c10 {
 struct pool {
   std::array<int, 2> cells{};

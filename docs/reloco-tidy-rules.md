@@ -39,8 +39,8 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
 | [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 4 good | 7 of 7 |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
-| [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 3 good | 8 of 8 |
-| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 4 good | 13 of 13 |
+| [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 4 good | 10 of 10 |
+| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 4 good | 8 of 8 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
@@ -534,7 +534,7 @@ void good_element_copy_outlives_the_table() {
 }
 ```
 
-All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, `member_result_is_the_view`, `table_outlives_what_it_holds`, `element_written_through_an_accessor`; good: `element_copy_outlives_the_table`, `member_result_copies_an_element`, `copied_out_of_a_written_view`.
+All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, `member_result_is_the_view`, `table_outlives_what_it_holds`, `element_written_through_a_view`, `element_written_through_an_accessor`; good: `element_copy_outlives_the_table`, `member_result_copies_an_element`, `copied_out_of_a_written_view`, `view_writes_what_outlives_the_table`.
 
 ## Core rules: Unsafe operations
 
@@ -573,7 +573,7 @@ void good_through_owner_types() {
 }
 ```
 
-All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`, `raw_new_in_coroutine_body`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`, `coroutine_frame_is_not_code`.
+All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`, `raw_new_in_coroutine_body`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`, `raw_pointer_handed_back_keeps_nothing`, `coroutine_frame_is_not_code`.
 
 <a id="core-c11-static-string"></a>
 

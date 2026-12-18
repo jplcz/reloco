@@ -124,13 +124,13 @@ TEST(CondvarTest, MappedGuardWaitWhileSeesNarrowedValue) {
     auto producer = s.spawn([&]() noexcept {
       std::this_thread::sleep_for(10ms);
       {
-        auto g = state.lock().map([](queue_state &s) -> int & { return s.ready; });
+        auto g = state.lock().map([](queue_state &q) -> int & { return q.ready; });
         *g = 3;
         cv.notify_all(g);
       }
     });
     ASSERT_TRUE(producer.has_value());
-    auto g = state.lock().map([](queue_state &s) -> int & { return s.ready; });
+    auto g = state.lock().map([](queue_state &q) -> int & { return q.ready; });
     auto woken = cv.wait_while(std::move(g), [](int &ready) { return ready == 0; });
     EXPECT_EQ(*woken, 3);
   });

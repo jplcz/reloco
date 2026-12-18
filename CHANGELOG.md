@@ -2,150 +2,115 @@
 
 ## Unreleased
 
+reloco now follows Rust's memory-safety model. reloco-tidy v2 replaces v1: it checks borrows, unsafe code, Send/Sync
+and atomic context, and the library was brought in line with it. Every rule, with the Rust rule it follows and
+examples, is in `docs/reloco-tidy-rules.md`.
+
 ### Added
 
-- `static_ref<T>` and `static_ptr<T>` (`static_ref.hpp`), Rust's `&'static T` and `Option<&'static T>`: a reference to an object with static storage duration, made only from one (`static_ref<const vtable>::of<s_vtbl<Tag>>()`), so a type-erased handle can keep its table without a raw pointer. `static_ptr` checks that it is not empty when read.
-- `reloco::from_ref(x)` (Rust's `slice::from_ref`/`from_mut`), `reloco::bytes_of_mut(x)` (zerocopy's `as_mut_bytes`) and `reloco::read_from_prefix<T>(bytes)` (zerocopy's `read_from_prefix`, any alignment): safe ways to fill or read a `T` from bytes, for `is_from_bytes_v<T>` types.
-- reloco-tidy rule B13 (`reloco-borrow`), Rust's nested lifetimes (`fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>`): the analyzer derives how deep below an argument (or a member function's object) a result's borrows sit. A value copied out of a table a view refers to carries only what the element borrows, so it may outlive the table; a reference into the table, or the view itself, borrows the table.
-- `RELOCO_LT_INNER(a)` (`lifetime.hpp`): on a parameter, with `RELOCO_LT_RETURN(a)`, says the result carries what the argument's referents borrow, not the argument. reloco-tidy requires it where the definition is in another file and reports it where the body contradicts it.
-- `sink::to<&T::write>(object)` and `sink::to<&write>(object)` (`fmt.hpp`): a sink writing to an object, built without the raw context pointer.
-- `is_from_bytes<T>` / `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (`from_bytes.hpp`), zerocopy's `FromBytes`: types for which every bit pattern is a value. Arithmetic types other than `bool`, `std::byte`, scoped enums and `array`s of such types qualify; a class opts in with the macro, and reloco-tidy checks that its bases and fields qualify.
-- `unsafe_cell<T>` (`unsafe_cell.hpp`), Rust's `UnsafeCell`: the primitive of interior mutability. Shared access (`get()`) is an unsafe function; exclusive access (`get_mut()`, `into_inner()`) is safe. It is never `Sync`. `guarded_mutex` and `rw_lock` keep their values in one.
-- `spsc_ring_buffer::split()` hands out a producer and a consumer handle (`spsc_producer`, `spsc_consumer`), each Send when the elements are, so the two ends of a ring go to two threads (Rust's `split` on a channel).
-- `io_completion::poster()` and `basic_reactor::stopper()`: handles that can only post a completion or stop a reactor. They are Send and Sync under either threading policy, so another thread can wake or stop a single-threaded reactor without sharing it.
-- `allocator_ref::unsynchronized(tag, context)`, an unsafe function: a handle to an allocator context that is not Sync.
-- `fuzz/`: libFuzzer harnesses, each checking its subject against a model or a reference implementation:
-  - Compression and encodings: inflate (against zlib), LZ4 (against liblz4), base64, hex and UTF transcoding,
-    `byte_reader`.
-  - Data formats: the CBOR and JSON readers and writers, the `json` value (with and without `RELOCO_ENABLE_FLOAT`),
-    `json_serialize` reads into described structs.
-  - Containers: maps, sets, vectors and deques, inline and outline forms included (against `std::map`, `std::set`,
-    `std::deque`); `secure_vector`, checking that vacated and freed memory is wiped; strings and string views; the
-    owning linked lists; heap, LRU cache, slot map, sparse sets, Bloom filter, string interner; the intrusive
-    red-black tree, splay tree and hash table, checking their structure from the hooks.
-  - Ownership: `shared_ptr`/`weak_ptr` and `rc`/`weak_rc` against a reference-count model; `unique_ptr`,
-    `unique_polymorphic_ptr`, `intrusive_ptr`, `boxed_slice`, `any`, `function`, `cow`, `inplace_function` and
-    `optional`; `bytes`/`bytes_mut`.
-  - Ring buffers: `ring_buffer` in all its storage forms, against `std::deque`.
-  - Lock-free queues under simulated concurrency: `mpmc_queue` and `spsc_ring_buffer` run other threads' operations
-    at fault points inside each operation, one interleaving per input.
-  - The `sys/queue.h`-style intrusive lists `c_list`, `c_slist`, `c_stailq` and `c_tailq`.
-  - Allocators: TLSF, pool, bucket, arena, stack, `malloc_allocator`, the process heap and `deferred_allocator`.
-  - Numbers and hashes: parsing, checked and wrapping integer arithmetic, `wide_int` and `fixed_point` (against the
-    compiler's overflow builtins and `__int128`); the checksums and hashes (against zlib, libxxhash and the SipHash
-    reference).
-  - Time and I/O: `token_bucket` and `timer_queue` on simulated time; the I/O reactor on `manual_platform`.
-
-  Allocation failures are injected wherever an operation allocates. `JPLCZ_RELOCO_BUILD_FUZZERS` builds the
-  harnesses; without libFuzzer (GCC) they only replay inputs. Each seed corpus runs as a CTest test.
-  `scripts/run-fuzzers.sh` and the `Fuzz` workflow fuzz them; `scripts/fuzz-coverage.sh` reports corpus coverage.
-  See `docs/fuzzing.md`.
-- `flat_map`, `flat_set`, `inline_flat_map`/`_set` and `sso_flat_map`/`_set`: `lower_bound`, `upper_bound`, `try_pop_first`, `try_pop_last` and `retain` (for maps, `retain(pred(key, mapped&))`), as `tree_map`/`btree_map` have.
-- `weak_rc` and `weak_ptr` are `RELOCO_OWNER` instead of `RELOCO_POINTER`: they hold their own weak count and do not dangle when the strong pointer goes away, so they no longer count as borrowing it.
-- `inflate`'s decoder keeps its bit reader in a member of its own, apart from the workspace with the code tables, so reading bits while a table is borrowed is a disjoint borrow.
-- Owning lists (`list`, `slist`, `stailq`, `tailq`, `circular_list`): `cursor_front()` returns a cursor that holds the list, like Rust's `LinkedList::CursorMut`. It moves over the elements (`move_next`, `move_prev`), inserts beside the current one (`try_insert_after`, `try_insert_before`) and removes elements (`try_remove_current`, or `try_remove_next` on the singly linked lists). Passing an iterator back to `erase` or `try_insert` mutates the list while the iterator still borrows it; a cursor makes every edit through the one borrow.
-- `lifetime.hpp`: `RELOCO_SHARED_OWNER` marks a class whose copies share one owned object (`rc`, `shared_ptr`, `intrusive_ptr` and their weak forms). `RELOCO_FREES(i)` declares that a function frees what parameter `i` points to (`heap_allocator`, `allocator_ref::deallocate` and `reallocate`), for callers that see only the declaration.
-- `ref_cell::try_borrow_mut()` and `borrow_mut()` are `const`, like Rust's `RefCell`: an overlapping borrow is refused at run time, so asking for one is not a change to the cell.
-- **Breaking:** `flatten()`/`flat_map()` over ranges held by value (the containers a `flat_map` function returns) yield the elements by value, moved out, instead of `std::reference_wrapper`s into a range the adaptor destroys when it moves on. An item kept across a later `next()` used to dangle (a heap-use-after-free under ASan). Flattening ranges that live elsewhere (`iter(vv).flatten()`) or views held by value (`span<std::string>`) still yields references.
-- Intrusive containers (`c_list`, `c_slist`, `c_stailq`, `c_tailq`, `c_list_head`, `intrusive_rbtree`, `intrusive_splay_tree`, `intrusive_hash_table`) mark the node they link `RELOCO_LIFETIME_CAPTURE_BY_THIS`.
-- `json` (`try_at`, `try_set`, `try_push_back`), `lru_cache` (`try_get`, `try_peek`, `try_peek_mut`) and `tls_slot_vector` (`try_find`, `get_or_create`) mark their lookups `RELOCO_LIFETIMEBOUND`; `json_reader` and `cbor_reader` label their input `RELOCO_LT(input)` and their events `RELOCO_LT_RETURN(input)`, so an event borrows the input text rather than the reader.
-- `lru_cache::try_put` takes the error out of a failed index insert before unwinding the node.
-- Library fixes: `shuffle` no longer swaps an element with itself, which self-move-assigned it. `lru_cache`, `intrusive_hash_table`, `channel`, `c_slist`, `c_stailq` and the poll/select `fd_table` were restructured so their borrows no longer overlap. The owning lists' internal node lookups now return links (`node_type *`) rather than borrows of the list.
-- `mpmc_queue` and `spsc_ring_buffer` have fault points (`reloco::fault::mpmc_*`, `reloco::fault::spsc_*`) where a thread could be preempted, so a single-threaded test can run other threads' operations there. Without `RELOCO_ENABLE_FAULT_INJECTION` they compile to nothing.
-- `reloco-atomic-context` in reloco-tidy v2 (rule T3): a call that may sleep (`RELOCO_MIGHT_SLEEP`, or reaching one through visible bodies) while atomic context may be held, and a `RELOCO_ATOMIC_ONLY` call where it may not be, are reported, as Rust for Linux's klint does. It tracks the least and greatest atomic depth over every path, so a guard taken on one branch only, or a spinlock entered in one loop iteration and left in the next, is caught.
-- `RELOCO_REQUIRE_SEND_IF(cond)` (`lifetime.hpp`): `RELOCO_REQUIRE_SEND` where a constant holds, for templates that cross threads only in some instantiations, as a Rust impl bounds `where F: Send`.
-- **Breaking:** callbacks of a `multi_threaded` io reactor must be Send, as Rust's multi-threaded runtimes require: `on_ready`, `on_expiry`, `on_run`, `on_cancel`, the `async_*` functions and `signal_set::async_wait` state it (`io::handlers_cross_threads<Reactor>`), and `reloco-send-sync` reports a callback that captures a `cell`, an `rc` or a raw pointer. Single-threaded reactors are unchanged. `fd_operation`, `signal_set` and the coroutine awaiters of a multi-threaded reactor are declared Send and Sync, like its other objects.
-- reloco-tidy rule T4 (`reloco-send-sync`): what a coroutine holds across a suspension that may resume it on another thread must be Send, as Rust requires of a future polled by a multi-threaded runtime. A suspension moves the coroutine when its awaiter's `await_suspend` takes the handle with `RELOCO_REQUIRE_SEND`/`_IF`, or when it awaits a task whose coroutine may finish on another thread (derived from that body). The check covers parameters, the object of a member or lambda coroutine, locals in scope and the statement's temporaries; a task given to a thread boundary is Send when its coroutine's parameters are.
-- `RELOCO_MAY_MIGRATE`, `RELOCO_MAY_MIGRATE_IF(cond)` and `RELOCO_STAYS_ON_THREAD` (`lifetime.hpp`): where a coroutine finishes, declared for callers that cannot see its body, or required of a task parameter. reloco-tidy checks the definition and every caller against them.
-- **Breaking:** the io reactor's coroutine awaiters (`wait_ready`, `sleep_for`/`sleep_until`, `schedule`, the timeouts and the `async_fd` operations) take their handle with `RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)`, so a coroutine that holds something not Send across them on a `multi_threaded` reactor is reported. `io::spawn` requires a Send task and `done` on a `multi_threaded` reactor, and a task that finishes on the reactor's thread on a `single_threaded` one; `static_executor::try_spawn`/`block_on` and `poll_task` require such a task too (`RELOCO_STAYS_ON_THREAD`).
-- `basic_reactor::work_guard` is now an alias of `io::io_work_guard<Reactor>`, like the reactor's other objects, so a multi-threaded reactor's guard is declared Send and Sync.
-- `docs/reloco-tidy-rules.md`: every reloco-tidy rule with the Rust rule it follows, what it prevents and a reported and an accepted example, generated from the rule spec by `reloco-tidy/spec/gen_rules.py`.
+- `RELOCO_UNSAFE("reason")`: unsafe blocks and functions (Rust's `unsafe { }` / `unsafe fn`); the reason is required.
+- `unsafe_cell<T>` (Rust's `UnsafeCell`).
+- `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
+  `read_from_prefix<T>`.
+- `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`).
+- `lifetime.hpp`: `RELOCO_SHARED_OWNER`, `RELOCO_FREES(i)`, `RELOCO_LT_INNER`, `RELOCO_REQUIRE_SEND_IF`,
+  `RELOCO_MAY_MIGRATE`/`_IF` and `RELOCO_STAYS_ON_THREAD`.
+- reloco-tidy rules B13 (nested lifetimes), T3 (sleeping in atomic context) and T4 (Send across coroutine
+  suspensions).
+- `sink::to<&T::write>(object)` (`fmt.hpp`).
+- Owning lists: `cursor_front()`, a cursor that edits through one borrow (Rust's `CursorMut`).
+- `flat_map`/`flat_set` and their inline and SSO forms: `lower_bound`, `upper_bound`, `try_pop_first`,
+  `try_pop_last`, `retain`.
+- `spsc_ring_buffer::split()`: Send producer and consumer handles.
+- `io_completion::poster()` and `basic_reactor::stopper()`: Send + Sync handles that wake or stop a reactor.
+- `allocator_ref::unsynchronized(tag, context)` (unsafe).
+- Fault points in `mpmc_queue` and `spsc_ring_buffer` (`RELOCO_ENABLE_FAULT_INJECTION`).
+- `fuzz/`: libFuzzer harnesses checked against models and reference implementations, with allocation-failure
+  injection. See `docs/fuzzing.md`.
 
 ### Changed
 
-- **Breaking:** `io::manual_platform`'s idle hook is lent for one call, `manual_platform::with_idle(backend, hook, body)`, instead of being stored in `backend_type::on_idle`. A hook kept in the reactor could not borrow what the test builds from that reactor (a completion, a work guard) without outliving it; lent for the call, as Rust lends a closure to `thread::scope`, it may.
-- **Breaking:** `span::as_writable_bytes()` and a writable `span::cast_to<U>()` require `is_from_bytes_v<T>`: any bytes may be stored through such a view, so a `span<bool>` or a span of pointers could be given values they cannot hold (zerocopy's `as_mut_bytes` requires `FromBytes`).
-- **Breaking:** `span::try_cast_to<U>` requires `is_from_bytes_v<U>` (it accepted any trivially copyable type, `bool` and pointers included).
-- **Breaking:** unsafe code is marked one way, `RELOCO_UNSAFE("reason")`, on a block or on a function (Rust's `unsafe { }` and `unsafe fn`); the reason is required. Dereferencing a raw pointer (`*p`, `p->x`), and calling a C function that takes one, are unsafe operations, as in Rust: raw pointers belong behind owner and view types (`unique_ptr`, `rc`, `intrusive_ptr`, `span`). Unsafe code is borrow-checked like any other.
-- **Breaking:** `value_ptr` and `value_ref` assert but cannot prove their target is alive, so their `operator*` and `operator->` are unsafe functions.
-- **Breaking:** a raw `unlock()`/`unlock_shared()` on `mutex`, `recursive_mutex`, `shared_mutex`, `spin_lock`, `io::posix_sync::mutex` and the kernel porting locks is an unsafe function, as `RawMutex::unlock` is in Rust's `lock_api`: releasing a lock the thread does not hold is undefined behaviour. Locking stays safe; safe code releases through `unique_lock`/`shared_lock`/`guarded_mutex`. `error_checking_mutex::unlock()` checks the owner and stays safe.
-- **Breaking:** a coroutine task gets its waker from its promise, as a Rust future gets its `Context`. `task::resume(const waker &)` passes it to the task and every task it awaits; awaitables read it with `reloco::current_waker(handle)` in `await_suspend`. `sleep_until(queue, deadline)` no longer takes a waker, and `timer_queue`'s operations are `const` (its state is in cells), so sleeping tasks and the code advancing the clock share it.
-- **Breaking:** `once_cell`/`once_lock` `get()`/`get_mut()` are now `try_get()`/`try_get_mut()`, returning `result<std::reference_wrapper<...>>` (`error::not_initialized`); `get_or_try_init` returns the same. `lazy_cell`/`lazy_lock` `get()` returns a reference, `lazy_cell::get_if_initialized()` is `try_get_if_initialized()`, and `deferred_allocator_context::bound()` is `try_bound()`.
-- **Breaking:** `RELOCO_ASSERT` always checks, as Rust's `assert!` does, because unsafe code cites it as the reason it is sound. `RELOCO_DISABLE_ASSERT` now drops only the message and the handler, and a failed check traps. With `RELOCO_DISABLE_ASSERT`, the asserts used to become `__builtin_unreachable()` promises, and so did `RELOCO_DEBUG_ASSERT` under `NDEBUG`. A false promise was undefined behaviour. `RELOCO_DEBUG_ASSERT` now compiles to nothing in release builds.
-- **Breaking:** signed overflow, out-of-range shifts, division by zero and out-of-range float-to-int conversions trap, as Rust panics on them. `jplcz_reloco` passes UBSan in trap mode for these checks to every target linking it. This works on GCC and Clang and needs no runtime library. The new `JPLCZ_RELOCO_TRAP_UB` option, on by default, turns it off.
-- **Breaking:** the constructors that adopt a raw pointer are unsafe functions, as Rust's `Box::from_raw` is: `unique_ptr(T *, allocator_ref)`, `shared_ptr(control block, T *)`, `rc(control block, T *)` and the separate `shared_ptr` control block. They are private, so this changes only code that befriends them. `inplace_function::unsafe_invoke()`, which skips the empty check, is now an unsafe function too.
-- `outline_vector`, `outline_vec_deque` and `keyed_intrusive_registry` are `RELOCO_OWNER` instead of `RELOCO_POINTER`: they own their elements and destroy them, so a reference into one dies with the container. The storage they borrow is carried by their constructor's lifetime hint. `bytes` drops `RELOCO_POINTER` (it shares its buffer, as Rust's `Bytes` does, rather than borrowing it) and `join_handle<void>` drops `RELOCO_OWNER` (it owns no memory).
-- Lifetime hints corrected where the code did not match them: `try_clone(alloc)` of `btree_set`, `flat_hash_set`, `flat_set`, `map`, `set` and `tree_set`, `cow`'s borrowing constructor and `external_vector`'s constructor now borrow what they keep; the allocators' `allocate`/`reallocate` context parameter, `tuple::get() &&` and the string search functions that return a position, count or `bool` (`find`, `contains`, `starts_with`, ...) no longer claim a borrow.
-- **Breaking:** the promise-attribute macros take the reason the promise holds, as Rust 2024's unsafe attributes do: `RELOCO_ASSUME_ALIGNED(alignment, reason)`, `RELOCO_RETURNS_NONNULL(reason)`, `RELOCO_ATTR_ALLOC_SIZE(pos, reason)`, `RELOCO_ATTR_ALLOC_SIZE2(pos1, pos2, reason)` and `RELOCO_ATTR_ALLOC_ALIGN(pos, reason)`. `RELOCO_UNSAFE_ATTR(reason)` gives the reason for a promise attribute written directly.
-- **Breaking:** `reloco::is_trivially_relocatable` is an unsafe trait: a specialization that can be true promises that copying the object's bytes moves it. Mark it `template <> struct RELOCO_UNSAFE("why it holds") reloco::is_trivially_relocatable<T> : std::true_type {};`. A class declared Sync (`RELOCO_SYNC`) needs `RELOCO_UNSAFE("why every change is synchronized")` the same way.
-- **Breaking:** `try_resize_for_overwrite`, `try_append_for_overwrite` and the `try_allocate_for_overwrite`/`try_create_for_overwrite` factories are unsafe functions: their new elements are uninitialized until the caller writes them.
-- **Breaking:** reloco-tidy reports more unsafe operations outside unsafe code, each following Rust:
-  - converting a value to an enum without a fixed underlying type, unless it is a constant the enum holds;
-  - `std::bit_cast` to a type some bit patterns of which are not values (`bool`, such an enum, a pointer, or a class holding one);
-  - optimizer promises: `[[assume]]`, `__builtin_assume`, `__builtin_unreachable`, `std::unreachable`, `std::assume_aligned`, and promise attributes without a reason;
-  - inline assembly, `setjmp`/`longjmp` and `va_arg`.
+Breaking, unsafe code:
 
-  Its borrow checker also follows Rust more closely:
-  - a borrow that escapes the function (through the result, an out-parameter or a global) must outlive the call;
-  - a destructor uses the borrows its type holds (the drop check);
-  - a constructor must initialize every member and base that would otherwise be indeterminate.
-- **Breaking:** a `mutable` field is unsafe code, as Rust's `UnsafeCell` is: mark it `RELOCO_UNSAFE("why changes through const are sound")`. A field of a std or C synchronization primitive (an atomic, a mutex, a condition variable, `pthread_mutex_t`) needs no mark. Other state changed through `const` lives in `cell`, `ref_cell`, a lock or an `unsafe_cell`.
-- **Breaking:** reloco-tidy checks Send and Sync where values cross threads (`reloco-send-sync`), deriving both from the fields as Rust does. A specialization of `is_send` or `is_sync` that can be true is an unsafe impl and needs `RELOCO_UNSAFE("why it holds")`. `function` and `function_ref` are no longer `Send`: the callable they erase may hold anything, as `Box<dyn Fn()>` may.
-- **Breaking:** `spawn` and `thread_builder::spawn` require `F: Send + 'static` (`RELOCO_REQUIRE_SEND`, `RELOCO_REQUIRE_STATIC`), which reloco-tidy checks: a thread that borrows from the caller runs in a `scope`. `thread::try_spawn` and `try_spawn_named` are unsafe functions. Rust dropped join-on-destruction for the same reason: a handle can be leaked.
-- **Breaking:** `mutex`, `recursive_mutex`, `shared_mutex`, `error_checking_mutex`, `condition_variable`, `condvar`, `guarded_mutex`, `rw_lock`, `semaphore`, `latch` and `barrier` lock, wait and signal through `const` members, as Rust's `&self`. `guarded_mutex`, `rw_lock` and `guarded_seqlock` declare Send and Sync as Rust's `Mutex` and `RwLock` do.
-- **Breaking:** `io` callbacks receive their own handle (`const io_watch &`, `const io_completion &`, `const io_timer &`, `const io_cancel_slot &`), so they need not borrow it. Callbacks that take no handle still work.
-- **Breaking:** `allocator_ref` is Send and Sync, so a container is Send when its elements are, and it is built only from a Sync allocator context (reloco-tidy checks the constructor's argument). The `ref()` of an unsynchronized allocator (`arena_allocator`, `tlsf_allocator`, `stack_allocator`, and `malloc_allocator`, `pool_allocator` and `bucket_allocator` with `null_mutex`) is an unsafe function: callers keep the handle and what they build from it on the allocator's thread. A locked allocator's context is Sync when its `Lock` is, and `null_mutex` is not Sync.
-- **Breaking:** `mpmc_queue` pushes and pops through `const` members, as Rust's `ArrayQueue` does (`&self`). The queues are Send and Sync when their elements are Send.
-- **Breaking:** the `io` handles (watches, timers, completions, strands, cancel and timeout signals) are Send and Sync only on a `multi_threaded` reactor.
-- **Breaking:** `cancellation_token` is Send and Sync exactly when `cancellation_source` is Sync.
-- reloco-tidy treats `emplace` on a container of `std::thread` or `std::jthread` as a thread boundary, as it treats `std::thread`'s constructor: the callable must be Send and `'static`.
-- reloco-tidy matches a declared `is_send`/`is_sync` partial specialization against nested template arguments as the compiler deduces them, and evaluates helper traits in its condition once the file instantiates them.
-- `lz4_decompress_block` (and frames and legacy streams) reject a block whose last match is followed by fewer than five literals, as the block format requires and liblz4 does.
-- `json_reader` reads `-0` as `unsigned_integer` 0: `integer` events are negative.
-- **Breaking:** `io` objects share their reactor as Rust's `&self` does. Watches, timers, completions, signals and cancel signals take a `const` reactor (and strand, and cancel signal), and their operations are `const`. So are the reactor's own operations, except `open`, `close` and assignment.
-- **Breaking:** `tlsf_allocator_context` and `arena_allocator_context` allocate, free and resize through `const` members, like Rust's `Allocator` trait. Blocks share the context, and only `release`, `reset`, `rewind`, a move or destruction conflicts with them. `arena_mark` is a plain value (a block count and an offset) instead of pointers into the arena. Both contexts are `RELOCO_OWNER`.
+- Unsafe operations need `RELOCO_UNSAFE`: raw pointer dereferences, C functions taking raw pointers, `mutable`
+  fields (other than cells, atomics and locks), unchecked enum conversions, `std::bit_cast` to types with invalid bit
+  patterns, optimizer promises, inline assembly, `setjmp`/`longjmp` and `va_arg`.
+- Now unsafe functions: `value_ptr`/`value_ref` `*` and `->`; raw `unlock()`/`unlock_shared()`; the constructors
+  adopting a raw pointer; `inplace_function::unsafe_invoke()`; the `*_for_overwrite` functions;
+  `thread::try_spawn`/`try_spawn_named`; `ref()` of unsynchronized allocators.
+- Unsafe traits: a true `is_trivially_relocatable`, `is_send` or `is_sync` specialization, or `RELOCO_SYNC`, needs
+  `RELOCO_UNSAFE("why it holds")`.
+- Promise-attribute macros take a reason (`RELOCO_ASSUME_ALIGNED(alignment, reason)`, ...).
+- `RELOCO_ASSERT` always checks; `RELOCO_DEBUG_ASSERT` compiles to nothing in release builds.
+- Arithmetic undefined behaviour traps (UBSan trap mode; `JPLCZ_RELOCO_TRAP_UB`, on by default).
+- reloco-tidy's borrow checker follows Rust more closely: escaping borrows must outlive the call, destructors use
+  what their type borrows (drop check), and constructors must initialize every member.
+- `span::as_writable_bytes()`, a writable `cast_to<U>()` and `try_cast_to<U>()` require `is_from_bytes_v`.
+
+Breaking, threads and sharing:
+
+- `spawn` requires `Send + 'static`; borrowing threads run in a `scope`.
+- Locks, condition variables, semaphores, latches, barriers, `mpmc_queue`, the TLSF and arena allocator contexts and
+  the io objects work through `const` members (Rust's `&self`).
+- `guarded_mutex`, `rw_lock`, `guarded_seqlock`, `allocator_ref` and the queues declare Send/Sync;
+  `function`/`function_ref` are not Send; `allocator_ref` is built only from a Sync context; `cancellation_token` is
+  Send/Sync when `cancellation_source` is Sync.
+- io: callbacks receive their own handle; on a `multi_threaded` reactor callbacks and awaiting coroutines must be
+  Send, and only there are the handles Send/Sync; `io::spawn`, `static_executor` and `poll_task` check where a task
+  finishes; `work_guard` is `io_work_guard<Reactor>`.
+- Coroutine tasks read their waker from their promise (`current_waker(handle)`); `sleep_until` takes no waker, and
+  `timer_queue`'s operations are `const`.
+- `manual_platform`'s idle hook is lent for one call: `manual_platform::with_idle(backend, hook, body)`.
+
+Other breaking changes:
+
+- `once_cell`/`once_lock`: `try_get()`/`try_get_mut()` return `result<std::reference_wrapper<...>>`;
+  `lazy_cell::try_get_if_initialized()`; `deferred_allocator_context::try_bound()`.
+- `flatten()`/`flat_map()` over ranges held by value yield elements by value (the references dangled).
+- `arena_mark` is a plain value.
+
+Also changed:
+
+- Lifetime hints added or corrected across the containers, `json`, the readers, `lru_cache`, the allocators and
+  the intrusive containers; `weak_rc`, `weak_ptr`, `outline_vector`, `outline_vec_deque`, `keyed_intrusive_registry`
+  and the allocator contexts are owners.
+- Internals restructured so borrows no longer overlap (`lru_cache`, `intrusive_hash_table`, `channel`, the
+  intrusive lists, `fd_table`, `inflate`).
+- `ref_cell::try_borrow_mut()`/`borrow_mut()` are `const`.
+- `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed
 
-- **Breaking:** `RELOCO_BEGIN_UNSAFE_CODE`/`RELOCO_END_UNSAFE_CODE`, `RELOCO_BEGIN_SAFE_CODE`/`RELOCO_END_SAFE_CODE`, `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` and `RELOCO_UNSAFE_BUFFER_USAGE` (`lifetime.hpp`), replaced by `RELOCO_UNSAFE("reason")`; the `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE` option. A function is no longer unsafe by being named `unsafe_*` or living in a namespace `unsafe`.
-- **Breaking:** `RELOCO_CHECKED` (`lifetime.hpp`). It claimed that an operator checks its bounds or null state, a claim reloco-tidy would have had to trust. Now the code shows the check: an operator that reads through a pointer does so in a `RELOCO_UNSAFE` block whose reason cites the `RELOCO_ASSERT` or the branch before it.
-- **Breaking:** reloco-tidy v1 (`tools/tidy`, its `strict`/`library` profiles and `docs/safety-checker.md`). reloco-tidy v2 (`reloco-tidy/`, guide in `docs/reloco-tidy.md`) replaces it, and `JPLCZ_RELOCO_BUILD_TIDY`, `RelocoTidy.cmake` and `tools/clang-tidy-reloco` now use it. v1's style checks (`noexcept`, `explicit-conversion`, `enum-switch`, `const-local`, `no-shadow`, `must-use-result` and the like) are gone; lock balance gives way to the unsafe raw `unlock()`. The lock-balance annotations went with it (see below).
-- **Breaking:** the lock-balance and lock-alias annotations of reloco-tidy v1 (`atomic_context.hpp`): `RELOCO_LOCK_IMPL`, `RELOCO_ACQUIRES`, `RELOCO_ACQUIRES_SHARED`, `RELOCO_RELEASES`, `RELOCO_TRY_ACQUIRES`, `RELOCO_TRY_ACQUIRES_SHARED` and `RELOCO_LEGACY_LOCK`. No check reads them: as in Rust's `lock_api`, a raw release is an unsafe function and guards release on every path, so nothing pairs acquires with releases. Code that still uses them must drop them.
-- **Breaking:** `RELOCO_ATOMIC_EXEMPT` (`atomic_context.hpp`). No marker exempts code from reloco-tidy v2 but unsafe code, and unsafe code is checked for sleeping too; a call that does not block in some configuration is silenced at the call with `NOLINT(reloco-atomic-context)` and the reason.
-- `scripts/check-unsafe-buffer-usage.sh`: reloco-tidy's `reloco-unsafe` rule replaces Clang's `-Wunsafe-buffer-usage` as the check on unsafe code.
-- **Breaking:** `static_executor::current_waker()` and `poll_task`'s `waker_slot`: the waker comes from the task's promise (`reloco::current_waker(handle)`).
-- The reloco-tidy v1 tags `RELOCO_COPYABLE`, `RELOCO_BORROW_EXEMPT`, `RELOCO_COPIES`, `RELOCO_CONSUMES`, `RELOCO_OUT`, `RELOCO_MUST_CONSUME`, `RELOCO_UNGUARDED` and `RELOCO_SAFE_MATH` (`lifetime.hpp`). reloco-tidy derives what they stated from the code, so code that still uses them must drop them. Named lifetimes (`RELOCO_LT`, `RELOCO_LT_RETURN`, `RELOCO_LT_THIS`) remain, for a function whose result borrows what the object borrows, which clang's hints cannot express.
+- `RELOCO_BEGIN_/END_UNSAFE_CODE`, `RELOCO_BEGIN_/END_SAFE_CODE`, `RELOCO_BEGIN_/END_UNSAFE_BUFFER_USAGE`,
+  `RELOCO_UNSAFE_BUFFER_USAGE`, `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE` and
+  `scripts/check-unsafe-buffer-usage.sh`, replaced by `RELOCO_UNSAFE` and reloco-tidy. Names like `unsafe_*` no
+  longer make a function unsafe.
+- `RELOCO_CHECKED`.
+- reloco-tidy v1 (`tools/tidy`, `docs/safety-checker.md`) and its annotations, which v2 derives from the code:
+  `RELOCO_LOCK_IMPL`, `RELOCO_ACQUIRES`/`_SHARED`, `RELOCO_RELEASES`, `RELOCO_TRY_ACQUIRES`/`_SHARED`,
+  `RELOCO_LEGACY_LOCK`, `RELOCO_ATOMIC_EXEMPT`, `RELOCO_COPYABLE`, `RELOCO_BORROW_EXEMPT`, `RELOCO_COPIES`,
+  `RELOCO_CONSUMES`, `RELOCO_OUT`, `RELOCO_MUST_CONSUME`, `RELOCO_UNGUARDED`, `RELOCO_SAFE_MATH`.
+- `static_executor::current_waker()` and `poll_task`'s `waker_slot`.
 
 ### Fixed
 
-- reloco-tidy: what the analyzer derives about a function no longer depends on which caller asked first. An answer computed deep inside another function's analysis, where the depth cutoff or a recursion in progress made it conservative, was remembered as that function's fact, and its definition was then judged by it ("mark it lifetimebound" on a function whose result borrows nothing).
-- reloco-tidy: a value written through a reference, a pointer or a view (`*r = s`, `view[i] = s` on a span) is recorded as stored in what they refer to, as Rust's `*r = s` requires `s` to outlive the referent; before, a table written through a span could outlive the string put in it unreported. A member function writing an element of a member view (`storage_[i] = s`) stores into the object, and asks for `RELOCO_LIFETIME_CAPTURE_BY_THIS`.
-- reloco-tidy: a raw pointer passed to an unsafe function carries no lifetime into the object, as `*mut T` in Rust: an allocator's `deallocate(ptr)` no longer makes the allocator borrow from itself.
-- `tlsf_allocator_context`'s private `split_tail` is an unsafe function, as its callers must pass a used block of the context; `keyed_intrusive_registry::get_or_create`/`set` mark the allocator `RELOCO_LIFETIME_CAPTURE_BY_THIS` (the nodes they link keep it).
-- Builds: `crc.hpp` no longer warns about a sign conversion on GCC (`-Wsign-conversion`); the io reactor's POSIX condition variable compiles on macOS again (an unbalanced unsafe block around its constructor); `thread_scope::spawn` compiles on MSVC, which gave `decltype` of a by-reference capture the reference type.
-- reloco-tidy: a write to an element of a local array (`ops[0] = op{s}`) or through an owner's element accessor (`v[i] = ...`, `a.at(i) = ...`) now records what the value borrows in the array or container, as Rust's `IndexMut` does; before, the borrow was lost and a container outliving it went unreported.
-- reloco-tidy: `std::copy` and the other algorithms writing to an output iterator return that iterator; the analyzer no longer takes the result to borrow the input range.
-- reloco-tidy: a `lifetimebound` written where the result carries only what the argument's elements borrow is reported as overstating the borrow (clang would reject callers whose table dies first).
-- `join_handle::detach()` no longer frees the result slot while the thread still writes to it: the thread and the handle share it.
-- A `thread_scope` thread destroys its closure before the scope learns that the thread is done, so nothing the closure owns outlives `scope()`.
-- `json_reader` and `cbor_reader`: an error is final, as documented. A failure after the reader had moved on (a key read, its colon missing) let the next `next()` resume mid-document.
-- Containers no longer require the allocator's optional `reallocate`: `vector` and `vec_deque` of trivially relocatable elements, `string`, `sso_string` and `ring_buffer` could not grow (or shrink) past their first capacity on an allocator without it (`error::unsupported_operation`), and neither could `json::to_cbor`/`dump` with such an allocator. `bucket_allocator` likewise copies a large block when its upstream cannot reallocate it.
-- `sso_vector` (and `sso_flat_map`, `sso_flat_set`, built on it): moving elements from the inline buffer to the heap, or back in `shrink_to_fit`, destroyed them a second time when they were not trivially relocatable.
-- `vec_deque::clear()` (and its inline and SSO forms) did not compile for elements with a non-trivial destructor.
-- `json_serialize`: writing a struct whose byte-sequence member (`vector<std::byte>`, `inline_vector<std::byte, N>`) is empty, with `write_json`, `write_cbor` or `json::try_from`, and reading an empty byte string (`""`, CBOR `0x40`) into one, asserted in `data()` of the empty container.
-- `wrapping_mul` of `std::int16_t`/`std::uint16_t` (and other types narrower than `int`) no longer overflows `int` after promotion (undefined behaviour for `0xFFFF * 0xFFFF`).
-- `string`, `sso_string`, `inline_string`: `try_center` leaves the string unchanged when it fails, as the other padding functions do; `try_replace_range` with a longer replacement no longer needs room for the old and new text at once (except when the replacement points into the string itself); `string::try_assign` of an empty view keeps the buffer terminated; `try_insert` grows only when the string is full, instead of doubling the capacity on every call.
-- `io::basic_reactor::poll` runs each object at most once per pass, as documented: cancelling or destroying an object from a callback no longer moves readiness noticed during the pass (a level-triggered watch reported again, a completion posted again) into the pass still running.
-- `token_bucket::time_until` is exact for waits longer than 2^64 nanoseconds (it wrapped around to a short wait), returns `duration::max()` for a wait longer than a `duration` holds, and no longer rounds the periods needed down to zero when the refill per period is near 2^64. `refill` no longer fills the bucket early when the room and the refill per period add up to more than 2^64.
-- `malloc_allocator`: a failed `expand_in_place` (also `realloc`'s in-place attempt) no longer corrupts the heap. It left the block grown over a free neighbor, so a later allocation could overlap the live block. A failed expand now changes nothing.
-- `bytes`: a moved-from `bytes` is empty. It kept its pointer and length while giving up the buffer, so reading it after the new owner let go was a use after free.
-- `ring_buffer` and `sso_ring_buffer` with no storage yet: `consume`, `align_write_head` and the back-inserter `push_back` no longer divide by the zero capacity (`push_back` then wrote through a null pointer).
-- `ring_buffer::align_write_head` pads through the end of the storage to an aligned index at its start; padding that ran past the end used to leave the write position unaligned.
-- `spsc_ring_buffer::try_peek_object` rejects an offset that wraps `offset + size` around; it read far outside the ring. `try_write` of nothing and `read` into an empty span no longer pass null pointers to `memcpy`.
-
-- `expected`'s converting constructor no longer takes the `expected` itself, nor, for an `expected<bool, E>`, any `expected`, as `std::expected` rules out. gcc 11 and 12 picked it to copy a `const result<bool>` returned from a loop or an `if` initializer, building the bool from `explicit operator bool`: false came back true, and an error false. `task<bool>` likewise no longer takes a `result` in `co_return`.
-- gcc 11 and 12 build again: `type_id`'s `==` on two named types compares the names first, so it stays a constant expression for their qualified forms (gcc 11 would not compare two tags' addresses there); no redundant `std::move` in `btree` and `owning_list` `try_clone`; no sign conversion in `try_utf16_length`; tests no longer shadow their fixture's members.
-- `optional::emplace`, `insert` and `replace` assert, in debug builds, when an argument lies inside the value they replace (`o.emplace(*o)`, `o.insert(o->name)`): the old value was destroyed, or moved out, before the argument was read.
+- Memory errors: `join_handle::detach()` freed the result slot early; a `thread_scope` closure outlived `scope()`;
+  a moved-from `bytes` could read freed memory; a failed `malloc_allocator::expand_in_place` corrupted the heap;
+  `sso_vector` destroyed relocated elements twice; `spsc_ring_buffer::try_peek_object` read out of bounds;
+  `ring_buffer` without storage divided by zero; `optional::emplace`/`insert`/`replace` with an argument inside the
+  old value (now a debug assert).
+- `expected`'s converting constructor turned a `false` `result<bool>` into `true` on gcc 11 and 12.
+- Containers grow on allocators without `reallocate`.
+- `vec_deque::clear()` with non-trivial destructors; `json_serialize` with empty byte sequences; `wrapping_mul` of
+  narrow types; string padding, replacement, assignment and growth; `token_bucket` overflow;
+  `ring_buffer::align_write_head`; `shuffle` self-swaps; `lru_cache::try_put` error handling.
+- `io::basic_reactor::poll` runs each object at most once per pass.
+- `json_reader` and `cbor_reader` errors are final.
+- Builds: gcc 11 and 12; GCC `-Wsign-conversion` in `crc.hpp`; macOS (`io/posix.ipp`); MSVC (`thread_scope::spawn`,
+  io callbacks that take no handle).
+- reloco-tidy: derived facts no longer depend on query order; stores through references, views and element
+  accessors are tracked; a raw pointer handed back to its source's unsafe function no longer makes it borrow from
+  itself; `std::copy`'s result; overstated `lifetimebound` is reported.
 
 ## v0.9.0
 

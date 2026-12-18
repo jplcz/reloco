@@ -372,6 +372,18 @@ private:
   void *ctx_;
 };
 
+
+// A callback that does not take the object it is registered on (`f()`, or `f(events)` for a watch), called the way
+// the object calls its handler. A named class rather than a lambda: MSVC cannot use a closure type declared inside
+// a member function template in inplace_function's constexpr table.
+template <typename G, typename Self> struct ignore_self {
+  G g;
+  void operator()(const Self &) noexcept { g(); }
+};
+template <typename G, typename Self> struct ignore_self_events {
+  G g;
+  void operator()(const Self &, io_events ev) noexcept { g(ev); }
+};
 } // namespace detail
 
 /**
@@ -477,7 +489,7 @@ public:
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_watch &, io_events>)
       handler_ = std::forward<F>(f);
     else
-      handler_ = [g = std::forward<F>(f)](const io_watch &, io_events ev) mutable noexcept { g(ev); };
+      handler_ = detail::ignore_self_events<std::decay_t<F>, io_watch>{std::forward<F>(f)};
   }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before arming. */
@@ -652,7 +664,7 @@ public:
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_completion &>)
       handler_ = std::forward<F>(f);
     else
-      handler_ = [g = std::forward<F>(f)](const io_completion &) mutable noexcept { g(); };
+      handler_ = detail::ignore_self<std::decay_t<F>, io_completion>{std::forward<F>(f)};
   }
 
   /** @brief Queues the completion and wakes the reactor. Lock-free; any context, including interrupt handlers.
@@ -758,7 +770,7 @@ public:
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_timer &>)
       handler_ = std::forward<F>(f);
     else
-      handler_ = [g = std::forward<F>(f)](const io_timer &) mutable noexcept { g(); };
+      handler_ = detail::ignore_self<std::decay_t<F>, io_timer>{std::forward<F>(f)};
   }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before starting. */
@@ -983,7 +995,7 @@ public:
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_cancel_slot &>)
       handler_ = std::forward<F>(f);
     else
-      handler_ = [g = std::forward<F>(f)](const io_cancel_slot &) mutable noexcept { g(); };
+      handler_ = detail::ignore_self<std::decay_t<F>, io_cancel_slot>{std::forward<F>(f)};
   }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before connecting. */

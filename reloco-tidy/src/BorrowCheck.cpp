@@ -243,6 +243,9 @@ private:
       break;
     case Op::assignPartial: {
       LoanSet add = strengthen(op, resolve(op.sources, s));
+      if (op.noSelf)
+        for (auto it = add.begin(); it != add.end();)
+          it = body_.loans[it->first].place.root == op.local ? add.erase(it) : std::next(it);
       if (liveAfter)
         selfBorrow(op, add, *liveAfter);
       if (liveAfter && body_.locals[op.local].staticOnly)

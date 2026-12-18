@@ -4,7 +4,6 @@
 
 #include "Facts.h"
 #include "StaticString.h"
-#include "Unsafe.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtCXX.h"
@@ -1865,10 +1864,6 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
         for (const auto *a : f->getParamDecl(i)->specific_attrs<AnnotateAttr>())
           if (a->getAnnotation() == "reloco_keeps_borrows")
             return true;
-  // A raw pointer in an unsafe function's signature carries no lifetime, as `*mut T` in Rust (an allocator's
-  // deallocate, Box::from_raw): what the function keeps of it is its callers' duty, so the object borrows nothing.
-  if (rawHandle(fd->getParamDecl(i)->getType()) && inUnsafeTier(fd))
-    return false;
   const FunctionDecl *def = definitionOf(fd);
   if (!def) // its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst
     return hinted(fd) ? paramCapturedByThis(fd, i) : !md->isConst();
