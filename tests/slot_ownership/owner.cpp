@@ -31,7 +31,7 @@ namespace {
 
 // tls_provider<T, Tag>::get() returns result<reference_wrapper<T>> or
 // result<T>, depending on the model (see tls_provider.hpp).
-template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref RELOCO_LIFETIMEBOUND) noexcept {
+template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref) noexcept {
   return ref.get();
 }
 template <typename T> [[nodiscard]] T value_of(T value) noexcept { return value; }

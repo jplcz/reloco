@@ -1950,8 +1950,21 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
   if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e)) // a place holding the value
     return addLevel(levelOf(mt->getSubExpr(), o, depth + 1), -1);
   if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
-    if (ic->getCastKind() == CK_LValueToRValue) // a copy of what the place holds
+    if (ic->getCastKind() == CK_LValueToRValue) { // a copy of what the place holds
+      // A pointer its class may own (a member, or an element of a member array, its tree's children) points at
+      // the object's own memory: the copy refers to what the place's object does, as flows takes it.
+      const Expr *read = ic->getSubExpr()->IgnoreParens();
+      if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(read))
+        if (const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(as->getBase()->IgnoreParens());
+            decay && decay->getCastKind() == CK_ArrayToPointerDecay)
+          read = decay->getSubExpr()->IgnoreParens();
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(read))
+        if (const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+            fd && ic->getType()->isPointerType() &&
+            (fd->getType()->isArrayType() || (fd->getType()->isPointerType() && mayOwnField(fd))))
+          return levelOf(ic->getSubExpr(), o, depth + 1);
       return addLevel(levelOf(ic->getSubExpr(), o, depth + 1), 1);
+    }
     return levelOf(ic->getSubExpr(), o, depth + 1);
   }
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e))

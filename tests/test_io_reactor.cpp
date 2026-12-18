@@ -284,14 +284,14 @@ TEST_F(IoReactorTest, RunReturnsWhenOutOfWorkUnlessGuarded) {
   std::optional<reactor::work_guard> guard;
   guard.emplace(r);
   int idle = 0;
-  r.backend().on_idle = [&idle, &c, &guard]() noexcept {
+  auto hook = [&idle, &c, &guard]() noexcept {
     if (++idle == 1) {
       c.post();
     } else {
       guard.reset();
     }
   };
-  ASSERT_EQ(ran(r.run()), 1U);
+  ASSERT_EQ(ran(manual_platform::with_idle(r.backend(), hook, [this] { return r.run(); })), 1U);
   EXPECT_EQ(runs, 1);
   EXPECT_EQ(idle, 2);
 }
@@ -306,8 +306,8 @@ TEST_F(IoReactorTest, NotifyWakesAWaitingReactor) {
   });
   ASSERT_TRUE(w.arm(r, &rx, readable));
   // The reactor has nothing to do and sleeps; the "interrupt handler" makes the source ready.
-  r.backend().on_idle = [&rx]() noexcept { rx.set(readable); };
-  ASSERT_EQ(ran(r.run()), 1U);
+  auto hook = [&rx]() noexcept { rx.set(readable); };
+  ASSERT_EQ(ran(manual_platform::with_idle(r.backend(), hook, [this] { return r.run(); })), 1U);
   EXPECT_EQ(runs, 1);
 }
 

@@ -61,6 +61,7 @@
 
 ### Changed
 
+- **Breaking:** `io::manual_platform`'s idle hook is lent for one call, `manual_platform::with_idle(backend, hook, body)`, instead of being stored in `backend_type::on_idle`. A hook kept in the reactor could not borrow what the test builds from that reactor (a completion, a work guard) without outliving it; lent for the call, as Rust lends a closure to `thread::scope`, it may.
 - **Breaking:** `span::try_cast_to<U>` requires `is_from_bytes_v<U>` (it accepted any trivially copyable type, `bool` and pointers included).
 - **Breaking:** unsafe code is marked one way, `RELOCO_UNSAFE("reason")`, on a block or on a function (Rust's `unsafe { }` and `unsafe fn`); the reason is required. Dereferencing a raw pointer (`*p`, `p->x`), and calling a C function that takes one, are unsafe operations, as in Rust: raw pointers belong behind owner and view types (`unique_ptr`, `rc`, `intrusive_ptr`, `span`). Unsafe code is borrow-checked like any other.
 - **Breaking:** `value_ptr` and `value_ref` assert but cannot prove their target is alive, so their `operator*` and `operator->` are unsafe functions.

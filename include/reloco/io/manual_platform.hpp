@@ -16,7 +16,9 @@
  * reactor waits with a deadline and nothing woke it: then the clock jumps to the deadline, so a test of a
  * ten-minute timeout runs instantly. A wait with no deadline and nothing to wake it calls the idle hook, where a
  * test can make a source ready, post a completion or stop the reactor; without a hook it fails with `timed_out`
- * (the reactor would otherwise sleep forever).
+ * (the reactor would otherwise sleep forever). The hook is lent for one call (`with_idle`), as Rust lends a closure
+ * to `thread::scope`: it may borrow what the test builds from the reactor, which a hook kept in the reactor could
+ * not outlive.
  *
  * @code
  * using reactor = reloco::io::basic_reactor<reloco::io::manual_platform>;
@@ -34,12 +36,13 @@
  * reactor allows from anywhere (`post`, `notify`, `stop`), which ends in `interrupt`, an atomic flag.
  */
 
-#include "../inplace_function.hpp"
 #include "reactor.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <type_traits>
 
 namespace reloco::io {
 
@@ -54,8 +57,32 @@ struct manual_platform {
     reloco::instant clock{reloco::instant() + duration::from_secs(1000)};
     std::atomic<bool> interrupted{false}; // interrupt() comes from any context
     std::size_t waits{0};
-    inplace_function<void(), 4 * sizeof(void *)> on_idle{};
+
+  private:
+    friend struct manual_platform;
+    // The hook with_idle lends, while its call runs: its address as an integer (Rust's `as usize`), which carries
+    // no borrow, and the function that calls it as what it is. Zero outside with_idle.
+    std::uintptr_t idle_hook_{0};
+    void (*idle_call_)(std::uintptr_t) noexcept {nullptr};
   };
+
+  /**
+   * @brief Runs @p body (typically `[&] { return r.run(); }`) with @p hook as the idle hook, called whenever the
+   * reactor would sleep with nothing to wake it. The hook is lent for this call only, so it may borrow anything
+   * that outlives the call: completions and guards built from the reactor included.
+   */
+  template <typename Hook, typename Body>
+  static auto with_idle(backend_type &b, Hook &hook, Body &&body) noexcept -> decltype(body()) {
+    static_assert(std::is_nothrow_invocable_v<Hook &>, "manual_platform::with_idle: the hook must be noexcept");
+    RELOCO_UNSAFE("the backend keeps hook's address only until this call returns, and hook outlives the call") {
+      b.idle_hook_ = reinterpret_cast<std::uintptr_t>(std::addressof(hook));
+    }
+    b.idle_call_ = &call_idle<Hook>;
+    auto result = static_cast<Body &&>(body)();
+    b.idle_hook_ = 0;
+    b.idle_call_ = nullptr;
+    return result;
+  }
 
   /** @brief A watch's hook into a source: the wait-queue entry. */
   struct RELOCO_POINTER watch_data {
@@ -88,8 +115,8 @@ struct manual_platform {
       }
       return {};
     }
-    if (b.on_idle) {
-      b.on_idle();
+    if (b.idle_call_ != nullptr) {
+      b.idle_call_(b.idle_hook_);
       b.interrupted.store(false, std::memory_order_relaxed);
       return {};
     }
@@ -100,6 +127,13 @@ struct manual_platform {
 
   /** @brief Moves the simulated clock forward by @p d. */
   static void advance(backend_type &b, duration d) noexcept { b.clock = b.clock + d; }
+
+private:
+  template <typename Hook> static void call_idle(std::uintptr_t hook) noexcept {
+    RELOCO_UNSAFE("only with_idle stores this function, beside the address of a Hook its call still lends") {
+      (*reinterpret_cast<Hook *>(hook))();
+    }
+  }
 };
 
 /** @brief A wait object for `manual_platform`: level-triggered readiness that wakes the watches hooked onto it. */
