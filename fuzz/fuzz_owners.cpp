@@ -493,9 +493,9 @@ void run_function(input &in) {
       const std::uint32_t v = ++counter;
       const bool large = (op & 0x40U) != 0;
       auto r = large ? fn::try_allocate(heap.ref(),
-                                        [b = big(v)]() noexcept {
-                                          RELOCO_FUZZ_CHECK(b.intact());
-                                          return b.t.value;
+                                        [held = big(v)]() noexcept {
+                                          RELOCO_FUZZ_CHECK(held.intact());
+                                          return held.t.value;
                                         })
                      : fn::try_allocate(heap.ref(), [t = tracked(v)]() noexcept { return t.value; });
       if (r) {

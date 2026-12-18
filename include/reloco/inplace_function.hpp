@@ -49,41 +49,44 @@ private:
 
   // vptr_ points at vtable_for<Functor> only while the storage holds a live Functor (set by the constructor that
   // placed it, cleared when it is destroyed or moved out), so each entry may treat its storage as one.
+  // The entries are static member templates, not lambdas: MSVC cannot always convert a lambda to a function pointer
+  // in a constant initializer when Functor is a lambda local to a member of a class template.
+  template <typename Functor> static R invoke_entry(void *storage, Args &&...args) {
+    RELOCO_UNSAFE("storage holds the live Functor this vtable was installed with") {
+      return std::invoke(*static_cast<Functor *>(storage), std::forward<Args>(args)...);
+    }
+  }
+
+  // Move-constructs the Functor into dest and destroys the one in src.
+  template <typename Functor> static void relocate_entry(void *dest, void *src) noexcept {
+    RELOCO_UNSAFE("src holds the live Functor this vtable was installed with, and dest is the other object's "
+                  "free storage, aligned and sized for it; afterwards src holds none") {
+      Functor *src_ptr = static_cast<Functor *>(src);
+
+      // If the underlying type supports trivial relocation, we can skip the
+      // move-constructor and destructor overhead entirely.
+      if constexpr (is_trivially_relocatable<Functor>::value) {
+        memcpy(dest, src, sizeof(Functor));
+      } else {
+        new (dest) Functor(std::move(*src_ptr));
+        src_ptr->~Functor();
+      }
+    }
+  }
+
+  template <typename Functor> static void destroy_entry(void *storage) noexcept {
+    if constexpr (!std::is_trivially_destructible_v<Functor>) {
+      RELOCO_UNSAFE("storage holds the live Functor this vtable was installed with; destroyed once, as the "
+                    "caller then clears vptr_") {
+        static_cast<Functor *>(storage)->~Functor();
+      }
+    } else {
+      (void)storage;
+    }
+  }
+
   template <typename Functor>
-  static constexpr vtable vtable_for = {
-      // Invoke
-      [](void *storage, Args &&...args) -> R {
-        RELOCO_UNSAFE("storage holds the live Functor this vtable was installed with") {
-          return std::invoke(*static_cast<Functor *>(storage), std::forward<Args>(args)...);
-        }
-      },
-
-      // Relocate (Move-construct and destroy)
-      [](void *dest, void *src) noexcept {
-        RELOCO_UNSAFE("src holds the live Functor this vtable was installed with, and dest is the other object's "
-                      "free storage, aligned and sized for it; afterwards src holds none") {
-          Functor *src_ptr = static_cast<Functor *>(src);
-
-          // If the underlying type supports trivial relocation, we can skip the
-          // move-constructor and destructor overhead entirely.
-          if constexpr (is_trivially_relocatable<Functor>::value) {
-            memcpy(dest, src, sizeof(Functor));
-          } else {
-            new (dest) Functor(std::move(*src_ptr));
-            src_ptr->~Functor();
-          }
-        }
-      },
-
-      // Destroy
-      [](void *storage) noexcept {
-        if constexpr (!std::is_trivially_destructible_v<Functor>) {
-          RELOCO_UNSAFE("storage holds the live Functor this vtable was installed with; destroyed once, as the "
-                        "caller then clears vptr_") {
-            static_cast<Functor *>(storage)->~Functor();
-          }
-        }
-      }};
+  static constexpr vtable vtable_for = {&invoke_entry<Functor>, &relocate_entry<Functor>, &destroy_entry<Functor>};
 
   const vtable *vptr_{nullptr};
   // Raw bytes the callable is placement-constructed into.
