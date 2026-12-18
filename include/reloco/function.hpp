@@ -85,7 +85,7 @@ public:
    * pointer, the inline SOO buffer, or a single heap allocation.
    */
   template <typename F, std::enable_if_t<!std::is_same_v<std::decay_t<F>, function>, int> = 0>
-  [[nodiscard]] static result<function> try_allocate(allocator_ref alloc, F &&func) noexcept {
+  [[nodiscard]] static result<function> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, F &&func) noexcept {
     using decayed_f = std::decay_t<F>;
     static_assert(std::is_invocable_r_v<R, decayed_f &, Args...>,
                   "function<R(Args...)>: F must be invocable as R(Args...)");

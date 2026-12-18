@@ -208,8 +208,8 @@ public:
    * with `error::invalid_argument` if @p capacity is `0`, or with
    * whatever the allocator itself fails with.
    */
-  [[nodiscard]] static result<lru_cache> try_create(size_type capacity,
-                                                    allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<lru_cache>
+  try_create(size_type capacity, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     if (capacity == 0)
       return reloco::unexpected(error::invalid_argument);
 
@@ -247,7 +247,7 @@ public:
    * (which makes no such promise, since plain hash-table order was never
    * meaningful in the first place).
    */
-  [[nodiscard]] result<lru_cache> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<lru_cache> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto cloned = try_create(capacity_, alloc);
     if (!cloned)
       return reloco::unexpected(cloned.error());

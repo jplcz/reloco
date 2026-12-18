@@ -71,8 +71,8 @@ Other breaking changes:
 
 Also changed:
 
-- Lifetime hints added or corrected across the containers, `json`, the readers, `lru_cache`, the allocators and
-  the intrusive containers; `weak_rc`, `weak_ptr`, `outline_vector`, `outline_vec_deque`, `keyed_intrusive_registry`
+- Lifetime hints added or corrected across the containers, `json`, the readers, `lru_cache`, `any`, `function`,
+  `bytes`, `spawn`, the allocators and the intrusive containers; `weak_rc`, `weak_ptr`, `outline_vector`, `outline_vec_deque`, `keyed_intrusive_registry`
   and the allocator contexts are owners.
 - Internals restructured so borrows no longer overlap (`lru_cache`, `intrusive_hash_table`, `channel`, the
   intrusive lists, `fd_table`, `inflate`).
@@ -109,8 +109,8 @@ Also changed:
 - Builds: gcc 11 and 12; GCC warnings (`crc.hpp`, `expected<void, E>`, tests); macOS (`io/posix.ipp`); MSVC
   (`thread_scope::spawn`, io callbacks that take no handle). Clang builds add `-Wshadow-uncaptured-local`, so they
   catch the shadowing GCC's `-Wshadow` reports.
-- reloco-tidy: derived facts no longer depend on query order; stores through references, views and element
-  accessors are tracked; a raw pointer handed back to its source's unsafe function no longer makes it borrow from
+- reloco-tidy: derived facts no longer depend on query order; stores through references, views, element
+  accessors and members of a returned local are tracked; a raw pointer handed back to its source's unsafe function no longer makes it borrow from
   itself; `std::copy`'s result; overstated `lifetimebound` is reported.
 
 ## v0.9.0

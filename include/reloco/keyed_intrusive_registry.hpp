@@ -186,7 +186,7 @@ public:
    * for why this is a plain, `RELOCO_ASSERT`-guarded constructor rather
    * than a fallible `try_create` factory.
    */
-  explicit keyed_intrusive_registry(span<node *> buckets) noexcept : table_(make_table(buckets)) {}
+  explicit keyed_intrusive_registry(span<node *> buckets RELOCO_LIFETIMEBOUND) noexcept : table_(make_table(buckets)) {}
 
   keyed_intrusive_registry(const keyed_intrusive_registry &) = delete;
   keyed_intrusive_registry &operator=(const keyed_intrusive_registry &) = delete;
@@ -412,7 +412,7 @@ private:
 
   using table_type = intrusive_hash_table<node, &node::hook, owner_of, Hash, KeyEqual>;
 
-  static table_type make_table(span<node *> buckets) noexcept {
+  static table_type make_table(span<node *> buckets RELOCO_LIFETIMEBOUND) noexcept {
     auto created = table_type::try_create(buckets);
     RELOCO_ASSERT(created.has_value(), "reloco::keyed_intrusive_registry: buckets must not be empty");
     return std::move(*created);

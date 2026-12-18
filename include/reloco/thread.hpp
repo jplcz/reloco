@@ -408,14 +408,14 @@ template <typename R> class join_handle;
 
 template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
 [[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
-                                           allocator_ref alloc = default_allocator()) noexcept;
+                                           allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
 
 namespace detail {
 template <typename R> struct thread_result_slot;
 template <typename F, typename R>
 [[nodiscard]] RELOCO_UNSAFE("callers pass an f that is Send, and keep what it borrows alive until the thread finishes")
-    result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std::size_t> stack_size,
-                                           const inline_string<15> *name) noexcept;
+    result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                           optional<std::size_t> stack_size, const inline_string<15> *name) noexcept;
 } // namespace detail
 
 /**
@@ -530,8 +530,8 @@ template <typename R> struct thread_result_slot {
 // Spawns `f` with no check of what it borrows (Rust's spawn_unchecked): `spawn` checks that it borrows nothing,
 // `thread_scope::spawn` that its scope outlives it. A non-empty `name` or `stack_size` goes to try_spawn_named.
 template <typename F, typename R>
-result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std::size_t> stack_size,
-                                       const inline_string<15> *name) noexcept {
+result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                       optional<std::size_t> stack_size, const inline_string<15> *name) noexcept {
   auto start = [&](function<void()> &&entry) noexcept -> result<thread> {
     RELOCO_UNSAFE("entry runs f, which this function's callers ensure is Send and outlived by what it borrows") {
 #if !defined(RELOCO_THREAD_BACKEND_CUSTOM)
@@ -588,7 +588,7 @@ result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std:
  */
 template <typename F, typename R>
 [[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
-                                           allocator_ref alloc) noexcept {
+                                           allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
   static_assert(is_send_v<std::decay_t<F>>,
                 "reloco::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) will run on "
                 "another thread");
@@ -680,8 +680,9 @@ public:
    * the free `spawn()` function (see its docs); consumes `*this`.
    */
   template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
-  [[nodiscard]] result<join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
-                                             allocator_ref alloc = default_allocator()) && noexcept {
+  [[nodiscard]] result<join_handle<R>>
+  spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_REQUIRE_STATIC,
+        allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) && noexcept {
     static_assert(is_send_v<std::decay_t<F>>,
                   "thread_builder::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) "
                   "will run on another thread");

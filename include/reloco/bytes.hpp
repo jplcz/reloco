@@ -141,8 +141,8 @@ public:
    * @brief Allocates a new buffer and copies `data` into it. Returns an
    * empty `bytes` (no allocation) when `data` is empty.
    */
-  [[nodiscard]] static RELOCO_API result<bytes> try_copy_from(span<const std::byte> data,
-                                                              allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] static RELOCO_API result<bytes>
+  try_copy_from(span<const std::byte> data, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
 
   [[nodiscard]] constexpr std::size_t size() const noexcept { return len_; }
   [[nodiscard]] constexpr bool is_empty() const noexcept { return len_ == 0; }
@@ -437,12 +437,12 @@ public:
    * copy" means here). Consumes `*this`: the moved-from `bytes_mut` is
    * left empty, owning nothing.
    */
-  [[nodiscard]] RELOCO_API result<bytes> try_freeze() && noexcept;
+  [[nodiscard]] RELOCO_LT_RETURN(alloc) RELOCO_API result<bytes> try_freeze() && noexcept;
 
 private:
   [[nodiscard]] RELOCO_API result<void> grow_to(std::size_t new_cap) noexcept;
 
-  allocator_ref alloc_;
+  allocator_ref alloc_ RELOCO_LT(alloc);
   std::byte *data_ = nullptr;
   std::size_t len_ = 0;
   std::size_t capacity_ = 0;

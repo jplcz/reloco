@@ -105,7 +105,7 @@ public:
    * inline SOO buffer, or a single heap allocation.
    */
   template <typename T, typename Decayed = std::decay_t<T>, std::enable_if_t<!std::is_same_v<Decayed, any>, int> = 0>
-  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc, T &&value) noexcept {
+  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, T &&value) noexcept {
     return try_allocate_impl<Decayed>(alloc, std::forward<T>(value));
   }
 
@@ -115,7 +115,8 @@ public:
    * value)` requires.
    */
   template <typename T, typename... Args>
-  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc, std::in_place_type_t<T>, Args &&...args) noexcept {
+  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, std::in_place_type_t<T>,
+                                                Args &&...args) noexcept {
     return try_allocate_impl<T>(alloc, std::forward<Args>(args)...);
   }
 
@@ -379,7 +380,8 @@ private:
   };
 
   template <typename T, typename... Args>
-  [[nodiscard]] static result<any> try_allocate_impl(allocator_ref alloc, Args &&...args) noexcept {
+  [[nodiscard]] static result<any> try_allocate_impl(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                     Args &&...args) noexcept {
     static_assert(!std::is_void_v<T>, "any: cannot store void");
     static_assert(std::is_constructible_v<T, Args &&...>, "any: T must be constructible from the given arguments");
 

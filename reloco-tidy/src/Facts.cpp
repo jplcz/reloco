@@ -1378,6 +1378,12 @@ static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
     llvm::SmallVectorImpl<const Expr *> *out;
     bool target(const Expr *lhs) const {
       const Expr *e = lhs->IgnoreParenImpCasts();
+      // A member that holds a number, a flag or an enum carries no borrow, whatever its value was computed from.
+      if (llvm::isa<MemberExpr>(e)) {
+        const QualType t = e->getType().getCanonicalType();
+        if (t->isArithmeticType() || t->isEnumeralType())
+          return false;
+      }
       while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
         if (me->isArrow())
           return false; // through a pointer: not the local's own memory

@@ -264,7 +264,7 @@ public:
    * `static`/stack array, or anything else the caller manages) that must
    * outlive the table.
    */
-  [[nodiscard]] static result<intrusive_hash_table> try_create(span<T *> buckets) noexcept {
+  [[nodiscard]] static result<intrusive_hash_table> try_create(span<T *> buckets RELOCO_LIFETIMEBOUND) noexcept {
     if (buckets.empty())
       return reloco::unexpected(error::invalid_argument);
     for (auto &slot : buckets)

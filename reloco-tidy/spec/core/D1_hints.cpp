@@ -418,3 +418,33 @@ std::string_view chain::f2() const { return f3(); }
 std::string_view chain::f3() const { return f4(); }
 std::string_view chain::f4() const { return "a literal"; }
 } // namespace d1_order
+
+namespace d1_member {
+struct entry {
+  std::string_view key;
+  int length = 0;
+};
+} // namespace d1_member
+
+// case: bad member_of_returned_local_unmarked
+// A value stored in a member of a local the function returns is in the result, as `Entry { key, .. }` is in Rust.
+d1_member::entry d1_member_entry(std::string_view key) { // expect: reloco-annotation
+  d1_member::entry e;
+  e.key = key;
+  return e;
+}
+
+// case: good member_of_returned_local_marked
+d1_member::entry d1_member_entry_marked(std::string_view key [[clang::lifetimebound]]) {
+  d1_member::entry e;
+  e.key = key;
+  return e;
+}
+
+// case: good number_computed_from_parameter_carries_nothing
+// A member holding a number carries no borrow, whatever it was computed from.
+d1_member::entry d1_member_length(std::string_view key) {
+  d1_member::entry e;
+  e.length = static_cast<int>(key.size());
+  return e;
+}
