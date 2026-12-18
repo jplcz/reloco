@@ -384,3 +384,37 @@ bad_reference_into_the_table_needs_the_hint(std::span<const d1_inner::op> ops) {
     std::abort();
   RULES_UNSAFE("ops is not empty") { return ops[0]; }
 }
+
+// The facts about a function do not depend on which caller asked first. Asked from deep inside another
+// function's analysis (a0's, whose call chain runs into the analyzer's depth cutoff, so its conservative mark
+// stays), a1 ... a7 get that cutoff's conservative answer; that answer is not what their own definitions are
+// judged by.
+namespace d1_order {
+struct chain {
+  std::string_view f0() const;
+  std::string_view f1() const;
+  std::string_view f2() const;
+  std::string_view f3() const;
+  std::string_view f4() const;
+};
+} // namespace d1_order
+
+// case: good facts_do_not_depend_on_who_asked_first
+namespace d1_order {
+struct asker {
+  chain c;
+  std::string_view a0() const [[clang::lifetimebound]] { return a1(); }
+  std::string_view a1() const { return a2(); }
+  std::string_view a2() const { return a3(); }
+  std::string_view a3() const { return a4(); }
+  std::string_view a4() const { return a5(); }
+  std::string_view a5() const { return a6(); }
+  std::string_view a6() const { return a7(); }
+  std::string_view a7() const { return c.f0(); }
+};
+std::string_view chain::f0() const { return f1(); }
+std::string_view chain::f1() const { return f2(); }
+std::string_view chain::f2() const { return f3(); }
+std::string_view chain::f3() const { return f4(); }
+std::string_view chain::f4() const { return "a literal"; }
+} // namespace d1_order

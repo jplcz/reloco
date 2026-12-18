@@ -105,15 +105,12 @@ bool Facts::carrier(QualType t) {
   const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
   if (!rd)
     return false;
-  if (auto it = carrier_.find(t.getTypePtr()); it != carrier_.end())
-    return it->second;
-  if (stdKind(rd) != StdKind::none) {
-    carrier_[t.getTypePtr()] = false; // a recursive type holds what its other members hold
-    const bool result = *stdCarrier(rd);
-    carrier_[t.getTypePtr()] = result;
-    return result;
-  }
-  carrier_[t.getTypePtr()] = false; // a recursive type holds what its other members hold
+  const clang::Type *key = t.getTypePtr();
+  if (auto known = recall(carrier_, key))
+    return *known;
+  const unsigned before = enter(carrier_, key, false); // a recursive type holds what its other members hold
+  if (stdKind(rd) != StdKind::none)
+    return settle(carrier_, key, *stdCarrier(rd), before);
   const CXXRecordDecl *def = rd->getDefinition();
   bool result = !def; // an incomplete type may hold anything
   if (def) {
@@ -130,7 +127,7 @@ bool Facts::carrier(QualType t) {
         }
     // Built from a borrow it keeps (an outline vector over a caller's span, whose engine also frees heap blocks
     // for other containers): what the constructor keeps, the object carries.
-    if (!result && depth_ <= maxDepth)
+    if (!result && (depth_ <= maxDepth || cutoff(false)))
       for (const CXXConstructorDecl *c : def->ctors()) {
         if (result)
           break;
@@ -148,8 +145,7 @@ bool Facts::carrier(QualType t) {
         }
       }
   }
-  carrier_[t.getTypePtr()] = result;
-  return result;
+  return settle(carrier_, key, result, before);
 }
 
 bool Facts::dropUses(QualType t) {
@@ -724,11 +720,11 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
     return false; // nothing shows it frees
   }
   if (depth_ > maxDepth)
-    return false;
+    return cutoff(false);
   const auto key = std::make_pair(def, i);
-  if (auto it = releases_.find(key); it != releases_.end())
-    return it->second;
-  releases_[key] = false;
+  if (auto known = recall(releases_, key))
+    return *known;
+  const unsigned before = enter(releases_, key, false);
   ++depth_;
   Origin o;
   o.param = def->getParamDecl(i);
@@ -739,8 +735,7 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   if (!result && declaredFrees(fd, i).value_or(false) && reachesOpaque(def->getBody(), o))
     result = true;
   --depth_;
-  releases_[key] = result;
-  return result;
+  return settle(releases_, key, result, before);
 }
 
 bool Facts::writesObject(const CXXMethodDecl *md) {
@@ -753,17 +748,18 @@ bool Facts::writesObject(const CXXMethodDecl *md) {
   if (md->isConst())
     return false; // `mutable` state aside, a const member cannot change the object
   const CXXMethodDecl *key = md->getCanonicalDecl();
-  if (auto it = writes_.find(key); it != writes_.end())
-    return it->second;
+  if (auto known = recall(writes_, key))
+    return *known;
   const Stmt *body = bodyOf(md);
-  if (!body || depth_ > maxDepth)
+  if (!body)
     return true;
-  writes_[key] = false; // recursion through itself adds nothing
+  if (depth_ > maxDepth)
+    return cutoff(true);
+  const unsigned before = enter(writes_, key, false); // recursion through itself adds nothing
   ++depth_;
   const bool result = exprWritesObject(body, depth_);
   --depth_;
-  writes_[key] = result;
-  return result;
+  return settle(writes_, key, result, before);
 }
 
 bool Facts::exprWritesObject(const Stmt *s, int) {
@@ -836,8 +832,10 @@ bool Facts::writesParam(const FunctionDecl *fd, unsigned i) {
   if (auto stated = stdWritesParam(fd, i))
     return *stated;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def || depth_ > maxDepth)
+  if (!def)
     return true;
+  if (depth_ > maxDepth)
+    return cutoff(true);
   ++depth_;
   bool result = writesVia(def->getBody(), def->getParamDecl(i), depth_);
   if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def)) // the member initialisers are its code too
@@ -1069,8 +1067,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       return ResultFrom::nothing;
   }
   const CXXMethodDecl *key = md->getCanonicalDecl();
-  if (auto it = result_.find(key); it != result_.end())
-    return it->second;
+  if (auto known = recall(result_, key))
+    return *known;
   const Stmt *body = bodyOf(md);
   // A coroutine's frame keeps `this` (a closure's captures live in the closure, not the frame): its result, the
   // handle to that frame, refers to the object and to what the object borrows, as an async method's future.
@@ -1083,8 +1081,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
     return !hinted(md) || thisBound(md) ? ResultFrom::object : ResultFrom::nothing;
   }
   if (depth_ > maxDepth)
-    return ResultFrom::object;
-  result_[key] = ResultFrom::nothing;
+    return cutoff(ResultFrom::object);
+  const unsigned before = enter(result_, key, ResultFrom::nothing);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -1362,8 +1360,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   if (md->getRefQualifier() == RQ_RValue && !declaredRet->isReferenceType() && !declaredRet->isPointerType() &&
       (static_cast<int>(v.result) & static_cast<int>(ResultFrom::object)) != 0)
     v.result = ResultFrom::objectsBorrows;
-  result_[key] = v.result;
-  return v.result;
+  return settle(result_, key, v.result, before);
 }
 
 bool Facts::flowsFrom(const Expr *e, const Origin &o) { return flows(e, o, 0); }
@@ -1560,12 +1557,11 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (obj && llvm::isa<CXXThisExpr>(strip(obj)) && o.field && !o.anyThis) {
       // A member function of the same object: what it returns from that member.
       const auto key = std::make_pair(static_cast<const FunctionDecl *>(md), o.field);
-      auto it = memberFlows_.find(key);
       bool r = false;
-      if (it != memberFlows_.end()) {
-        r = it->second;
+      if (auto known = recall(memberFlows_, key)) {
+        r = *known;
       } else if (const FunctionDecl *def = definitionOf(md); def && carrier(md->getReturnType())) {
-        memberFlows_[key] = false;
+        const unsigned before = enter(memberFlows_, key, false);
         struct V : RecursiveASTVisitor<V> {
           Facts *facts;
           const Origin *o;
@@ -1579,8 +1575,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         v.facts = this;
         v.o = &o;
         v.TraverseStmt(def->getBody());
-        r = v.found;
-        memberFlows_[key] = r;
+        r = settle(memberFlows_, key, v.found, before);
       }
       if (r)
         return true;
@@ -1771,12 +1766,14 @@ bool Facts::constructsThrough(const FunctionDecl *fd, unsigned j, unsigned k, bo
   if (!fd || j >= fd->getNumParams() || k >= fd->getNumParams() || !carrier(fd->getParamDecl(j)->getType()))
     return false;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def || depth_ > maxDepth)
+  if (!def)
     return false;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const auto key = std::make_pair(def, (j * 64 + k) * 2 + (itself ? 1 : 0));
-  if (auto it = constructs_.find(key); it != constructs_.end())
-    return it->second;
-  constructs_[key] = false;
+  if (auto known = recall(constructs_, key))
+    return *known;
+  const unsigned before = enter(constructs_, key, false);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -1815,8 +1812,7 @@ bool Facts::constructsThrough(const FunctionDecl *fd, unsigned j, unsigned k, bo
   v.o.throughCopies = !itself;
   v.TraverseStmt(def->getBody());
   --depth_;
-  constructs_[key] = v.found;
-  return v.found;
+  return settle(constructs_, key, v.found, before);
 }
 
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
@@ -1846,11 +1842,11 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   if (!def) // its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst
     return hinted(fd) ? paramCapturedByThis(fd, i) : !md->isConst();
   if (depth_ > maxDepth)
-    return false;
+    return cutoff(false);
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
-  if (auto it = stores_.find(key); it != stores_.end())
-    return it->second;
-  stores_[key] = false;
+  if (auto known = recall(stores_, key))
+    return *known;
+  const unsigned before = enter(stores_, key, false);
   ++depth_;
   Origin o;
   o.param = def->getParamDecl(i);
@@ -1876,8 +1872,7 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
                      !ce->getArg(k)->getType()->isNullPtrType() && flowsFrom(ce->getArg(k), o);
     }
   --depth_;
-  stores_[key] = result;
-  return result;
+  return settle(stores_, key, result, before);
 }
 
 bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
@@ -1899,11 +1894,11 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   if (!def) // its hints are its signature; without any, assume the worst
     return hinted(fd) ? paramBound(fd, i) || namedParamFlows(fd, i) : true;
   if (depth_ > maxDepth)
-    return true;
+    return cutoff(true);
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
-  if (auto it = flows_.find(key); it != flows_.end())
-    return it->second;
-  flows_[key] = false; // recursion through itself adds nothing
+  if (auto known = recall(flows_, key))
+    return *known;
+  const unsigned before = enter(flows_, key, false); // recursion through itself adds nothing
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -1920,8 +1915,7 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   v.o.throughCopies = !itself;
   v.TraverseStmt(def->getBody());
   --depth_;
-  flows_[key] = v.found;
-  return v.found;
+  return settle(flows_, key, v.found, before);
 }
 
 // ---- levels: Rust's nested lifetimes ----
@@ -2143,12 +2137,14 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
     return namedParamInner(fd, i) ? 2 : shallow;
-  if (llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()) || depth_ > maxDepth)
+  if (llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     return shallow;
+  if (depth_ > maxDepth)
+    return cutoff(shallow);
   const auto key = std::make_pair(def, i);
-  if (auto it = levels_.find(key); it != levels_.end())
-    return it->second;
-  levels_[key] = shallow; // recursion through itself: what the signature allows
+  if (auto known = recall(levels_, key))
+    return *known;
+  const unsigned before = enter(levels_, key, shallow); // recursion through itself: what the signature allows
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -2167,8 +2163,7 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
   --depth_;
   // A flow the levels could not trace keeps the signature's level.
   const int level = v.level == noLevel ? shallow : std::max(v.level, 0);
-  levels_[key] = level;
-  return level;
+  return settle(levels_, key, level, before);
 }
 
 bool Facts::memberResultInner(const CXXMethodDecl *md) {
@@ -2177,12 +2172,14 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
   if (honorHints && (thisBound(md) || namedMemberResult(md)))
     return false;
   const Stmt *body = bodyOf(md);
-  if (!body || llvm::isa<CoroutineBodyStmt>(body) || depth_ > maxDepth)
+  if (!body || llvm::isa<CoroutineBodyStmt>(body))
     return false;
+  if (depth_ > maxDepth)
+    return cutoff(false);
   const CXXMethodDecl *key = md->getCanonicalDecl();
-  if (auto it = memberInner_.find(key); it != memberInner_.end())
-    return it->second;
-  memberInner_[key] = false;
+  if (auto known = recall(memberInner_, key))
+    return *known;
+  const unsigned before = enter(memberInner_, key, false);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -2199,9 +2196,7 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
   v.o.anyThis = true;
   v.TraverseStmt(const_cast<Stmt *>(body));
   --depth_;
-  const bool inner = v.level >= 2 && v.level != noLevel;
-  memberInner_[key] = inner;
-  return inner;
+  return settle(memberInner_, key, v.level >= 2 && v.level != noLevel, before);
 }
 
 bool Facts::lambdaWritesCapture(const LambdaExpr *le, const ValueDecl *captured) {
@@ -2317,12 +2312,14 @@ Facts::Slot Facts::paramSlot(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams())
     return {};
   const FunctionDecl *def = definitionOf(fd);
-  if (!def || depth_ > maxDepth)
+  if (!def)
     return {};
+  if (depth_ > maxDepth)
+    return cutoff(Slot{});
   const auto key = std::make_pair(def, i);
-  if (auto it = paramSlot_.find(key); it != paramSlot_.end())
-    return it->second;
-  paramSlot_[key] = Slot{}; // recursion through itself tells nothing
+  if (auto known = recall(paramSlot_, key))
+    return *known;
+  const unsigned before = enter(paramSlot_, key, Slot{}); // recursion through itself tells nothing
   ++depth_;
   const ParmVarDecl *p = def->getParamDecl(i);
   std::optional<Slot> found;
@@ -2358,9 +2355,7 @@ Facts::Slot Facts::paramSlot(const FunctionDecl *fd, unsigned i) {
     found = v.found;
   }
   --depth_;
-  const Slot result = found ? *found : Slot{};
-  paramSlot_[key] = result;
-  return result;
+  return settle(paramSlot_, key, found ? *found : Slot{}, before);
 }
 
 // `this`, `*this`, or `*this` cast to one of its bases.

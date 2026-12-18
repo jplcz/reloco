@@ -115,6 +115,7 @@
 
 ### Fixed
 
+- reloco-tidy: what the analyzer derives about a function no longer depends on which caller asked first. An answer computed deep inside another function's analysis, where the depth cutoff or a recursion in progress made it conservative, was remembered as that function's fact, and its definition was then judged by it ("mark it lifetimebound" on a function whose result borrows nothing).
 - reloco-tidy: a write to an element of a local array (`ops[0] = op{s}`) or through an owner's element accessor (`v[i] = ...`, `a.at(i) = ...`) now records what the value borrows in the array or container, as Rust's `IndexMut` does; before, the borrow was lost and a container outliving it went unreported.
 - reloco-tidy: `std::copy` and the other algorithms writing to an output iterator return that iterator; the analyzer no longer takes the result to borrow the input range.
 - reloco-tidy: a `lifetimebound` written where the result carries only what the argument's elements borrow is reported as overstating the borrow (clang would reject callers whose table dies first).

@@ -202,7 +202,45 @@ private:
   // The slots of `this` the value of `e` carries borrows from; false when they cannot be told.
   bool slotsOf(const clang::Expr *e, llvm::SmallPtrSetImpl<const clang::FieldDecl *> &out, int depth);
 
-  llvm::DenseMap<const clang::Type *, bool> carrier_;
+  // A cache of answers about functions and types, which call each other. An answer computed below the top that
+  // leaned on a cutoff (maxDepth) or on a placeholder (a recursion still in progress) is an approximation: it is
+  // handed to the caller that asked, but not remembered, so what a function's facts are does not depend on which
+  // caller asked first.
+  template <class K, class V> struct Memo {
+    llvm::DenseMap<K, V> done;
+    llvm::DenseMap<K, V> open;
+  };
+  // The remembered answer, or the placeholder of a recursion in progress (an approximation), or null.
+  template <class K, class V> std::optional<V> recall(Memo<K, V> &m, const K &k) {
+    if (auto it = m.done.find(k); it != m.done.end())
+      return it->second;
+    if (auto it = m.open.find(k); it != m.open.end()) {
+      ++approx_;
+      return it->second;
+    }
+    return std::nullopt;
+  }
+  template <class K, class V> unsigned enter(Memo<K, V> &m, const K &k, V placeholder) {
+    m.open[k] = placeholder;
+    ++nest_;
+    return approx_;
+  }
+  template <class K, class V> V settle(Memo<K, V> &m, const K &k, V v, unsigned before) {
+    --nest_;
+    m.open.erase(k);
+    if (nest_ == 0 || approx_ == before)
+      m.done[k] = v;
+    return v;
+  }
+  // A cutoff: the answer is what the signature allows, not what the code does.
+  template <class V> V cutoff(V v) {
+    ++approx_;
+    return v;
+  }
+  unsigned approx_ = 0;
+  int nest_ = 0;
+
+  Memo<const clang::Type *, bool> carrier_;
   llvm::DenseMap<const clang::Type *, bool> dropUses_;
   llvm::DenseMap<const clang::FieldDecl *, bool> owned_;
   // Members whose value reaches code the analyzer cannot see (no body, a virtual call): they may be released.
@@ -210,17 +248,17 @@ private:
   // Classes whose members call member functions the analyzer cannot see on the object itself.
   llvm::DenseMap<const clang::CXXRecordDecl *, bool> opaque_;
   llvm::DenseMap<const clang::CXXRecordDecl *, bool> ownedScanned_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> releases_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> flows_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, int> levels_;
-  llvm::DenseMap<const clang::CXXMethodDecl *, bool> memberInner_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> constructs_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
-  llvm::DenseMap<const clang::CXXMethodDecl *, bool> writes_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> releases_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> flows_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, int> levels_;
+  Memo<const clang::CXXMethodDecl *, bool> memberInner_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> constructs_;
+  Memo<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
+  Memo<const clang::CXXMethodDecl *, bool> writes_;
   llvm::DenseMap<std::pair<const clang::ParmVarDecl *, const clang::FieldDecl *>, bool> taken_;
-  llvm::DenseMap<const clang::CXXMethodDecl *, ResultFrom> result_;
-  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, Slot> paramSlot_;
+  Memo<const clang::CXXMethodDecl *, ResultFrom> result_;
+  Memo<std::pair<const clang::FunctionDecl *, unsigned>, Slot> paramSlot_;
   llvm::DenseMap<const clang::CXXMethodDecl *, std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>>>
       resultSlots_;
   int depth_ = 0;
