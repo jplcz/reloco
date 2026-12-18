@@ -12,7 +12,7 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - `unsafe_cell<T>` (Rust's `UnsafeCell`).
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
-- `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`).
+- `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.
 - `lifetime.hpp`: `RELOCO_SHARED_OWNER`, `RELOCO_FREES(i)`, `RELOCO_LT_INNER`, `RELOCO_REQUIRE_SEND_IF`,
   `RELOCO_MAY_MIGRATE`/`_IF` and `RELOCO_STAYS_ON_THREAD`.
 - reloco-tidy rules B13 (nested lifetimes), T3 (sleeping in atomic context) and T4 (Send across coroutine
