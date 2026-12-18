@@ -16,6 +16,7 @@
 #include "rules.hpp"
 
 #include <reloco/arena_allocator.hpp>
+#include <reloco/c_fd.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
 #include <reloco/function.hpp>
@@ -147,3 +148,32 @@ void bad_function_wrapper_member_outlives_capture() {
   }
   sink(h.f()); // expect: reloco-borrow @dies
 }
+
+// case: bad borrowed_descriptor_outlives_its_owner
+// A borrowed descriptor carries a phantom borrow of its owner (Rust's BorrowedFd<'fd>): it holds only a number.
+namespace b6_fd {
+struct system {
+  static reloco::result<int> open(const char *, const reloco::fd_open_options &) noexcept { return 3; }
+  static reloco::result<std::size_t> read(int, reloco::span<std::byte>) noexcept { return std::size_t{0}; }
+  static reloco::result<std::size_t> write(int, reloco::span<const std::byte> bytes) noexcept {
+    return bytes.size();
+  }
+  static reloco::result<void> close(int) noexcept { return {}; }
+  static constexpr int standard_output = 1;
+};
+using owned = reloco::basic_owned_c_fd<system>;
+using borrowed = reloco::basic_c_fd<system>;
+} // namespace b6_fd
+void bad_borrowed_descriptor_outlives_its_owner(const reloco::string &path) {
+  b6_fd::borrowed fd = b6_fd::borrowed::out();
+  {
+    auto file = b6_fd::owned::open(path, reloco::fd_open_options::read_only());
+    if (!file)
+      return;
+    fd = file->borrow(); // expect: reloco-borrow
+  }
+  sink(fd.as_raw());
+}
+
+// case: good standard_descriptor_borrows_nothing
+b6_fd::borrowed good_standard_descriptor_borrows_nothing() { return b6_fd::borrowed::out(); }

@@ -21,6 +21,10 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - `c_file.hpp` (with `RELOCO_HAS_STDIO`): `c_file`, a borrowed C stdio stream (`out()`/`err()` safe, `from_raw`
   unsafe), and `owned_c_file`, which opens and closes one.
 - `RELOCO_DISABLE_STDIO` turns off everything that uses C stdio (`RELOCO_HAS_STDIO`).
+- `c_fd.hpp`: `basic_c_fd`/`basic_owned_c_fd` (Rust's `BorrowedFd`/`OwnedFd`) over system traits returning `result`,
+  so kernels can plug in their own calls; `c_fd`/`owned_c_fd` use POSIX (`RELOCO_HAS_POSIX_FD`, off with
+  `RELOCO_KERNEL` or `RELOCO_DISABLE_POSIX_FD`).
+- `phantom_borrow<T>` and `RELOCO_PHANTOM_BORROW` (Rust's `PhantomData<&'a T>`); reloco-tidy rule D5.
 - Owning lists: `cursor_front()`, a cursor that edits through one borrow (Rust's `CursorMut`).
 - `flat_map`/`flat_set` and their inline and SSO forms: `lower_bound`, `upper_bound`, `try_pop_first`,
   `try_pop_last`, `retain`.

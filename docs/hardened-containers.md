@@ -278,7 +278,8 @@ reloco::set_assert_handler(assertion_log);
 ```
 
 Define `RELOCO_DISABLE_ASSERT_STDIO` to suppress the default standard-error
-dependency while preserving checks and traps:
+dependency while preserving checks and traps. `RELOCO_DISABLE_STDIO` does the
+same, and also leaves out everything else that uses C stdio (`c_file.hpp`):
 
 ```cmake
 target_compile_definitions(firmware PRIVATE RELOCO_DISABLE_ASSERT_STDIO=1)

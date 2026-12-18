@@ -54,6 +54,17 @@
 #define RELOCO_HAS_STDIO 1
 #endif
 
+/**
+ * @brief `1` when reloco may use POSIX file descriptors (`<unistd.h>`, `<fcntl.h>`): not in a `RELOCO_KERNEL` build,
+ * not with `RELOCO_DISABLE_POSIX_FD` defined, and only where `<unistd.h>` exists. Without it `c_fd.hpp` keeps the
+ * generic `basic_c_fd`/`basic_owned_c_fd`, for a system traits struct the build supplies, but has no `posix_fd_system`.
+ */
+#if defined(RELOCO_KERNEL) || defined(RELOCO_DISABLE_POSIX_FD) || !RELOCO_HAS_INCLUDE(<unistd.h>)
+#define RELOCO_HAS_POSIX_FD 0
+#else
+#define RELOCO_HAS_POSIX_FD 1
+#endif
+
 #if defined(__has_cpp_attribute)
 #define RELOCO_HAS_CPP_ATTRIBUTE(attribute) __has_cpp_attribute(attribute)
 #else

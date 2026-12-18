@@ -22,6 +22,7 @@
 #include <reloco/bucket_growth.hpp>
 #include <reloco/byte_cursor.hpp>
 #include <reloco/bytes.hpp>
+#include <reloco/c_fd.hpp>
 #include <reloco/c_file.hpp>
 #include <reloco/call_location.hpp>
 #include <reloco/cancellation.hpp>
@@ -112,6 +113,7 @@
 #include <reloco/once_lock.hpp>
 #include <reloco/oneshot.hpp>
 #include <reloco/optional.hpp>
+#include <reloco/phantom_borrow.hpp>
 #include <reloco/packed_bits.hpp>
 #include <reloco/park.hpp>
 #include <reloco/per_cpu_provider.hpp>

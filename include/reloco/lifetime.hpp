@@ -153,6 +153,19 @@
 #endif
 
 /**
+ * @def RELOCO_PHANTOM_BORROW
+ * @brief Declares a class a phantom borrow, like Rust's `PhantomData<&'a T>`: it stores nothing, yet reloco-tidy
+ * treats it as borrowing what its constructor takes by reference. A class that holds a non-memory resource it
+ * borrows (a descriptor number, a handle) keeps one as a field to carry that lifetime. Use `phantom_borrow<T>`
+ * (`phantom_borrow.hpp`) rather than marking classes directly. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_PHANTOM_BORROW [[clang::annotate("reloco_phantom_borrow")]]
+#else
+#define RELOCO_PHANTOM_BORROW
+#endif
+
+/**
  * @def RELOCO_SHARED_OWNER
  * @brief Declares a class a shared owner, like Rust's `Rc`/`Arc`/`Weak`: its pointer members carry no lifetime of
  * their own, so a shared owner built or assigned from another is another owner of what it shares, not a borrow of

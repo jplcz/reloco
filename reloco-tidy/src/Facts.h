@@ -163,6 +163,9 @@ public:
   // carry no lifetime of their own, as Rc's NonNull does. Built from another shared owner it is a co-owner, not a
   // borrow; reloco-annotation checks that its copies retain and its destructor releases.
   static bool sharedOwner(const clang::CXXRecordDecl *rd);
+  // Declared RELOCO_PHANTOM_BORROW, as Rust's PhantomData<&'a T>: it holds nothing, yet carries a borrow of what
+  // its constructor's reference parameters name.
+  static bool phantomBorrow(const clang::CXXRecordDecl *rd);
 
   // The standard library's classes, as StdModel.cpp states them.
   enum class StdKind { none, owner, erased, shared, view };

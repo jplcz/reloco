@@ -111,6 +111,8 @@ bool Facts::carrier(QualType t) {
   const unsigned before = enter(carrier_, key, false); // a recursive type holds what its other members hold
   if (stdKind(rd) != StdKind::none)
     return settle(carrier_, key, *stdCarrier(rd), before);
+  if (phantomBorrow(rd)) // PhantomData<&'a T>: no field, but a borrow all the same
+    return settle(carrier_, key, true, before);
   const CXXRecordDecl *def = rd->getDefinition();
   bool result = !def; // an incomplete type may hold anything
   if (def) {
@@ -502,6 +504,21 @@ bool Facts::sharedOwner(const CXXRecordDecl *rd) {
   auto marked = [](const CXXRecordDecl *r) {
     for (const auto *a : r->specific_attrs<AnnotateAttr>())
       if (a->getAnnotation() == "reloco_shared_owner")
+        return true;
+    return false;
+  };
+  if (marked(rd))
+    return true;
+  const CXXRecordDecl *pattern = rd->getTemplateInstantiationPattern();
+  return pattern && marked(pattern);
+}
+
+bool Facts::phantomBorrow(const CXXRecordDecl *rd) {
+  if (!rd)
+    return false;
+  auto marked = [](const CXXRecordDecl *r) {
+    for (const auto *a : r->specific_attrs<AnnotateAttr>())
+      if (a->getAnnotation() == "reloco_phantom_borrow")
         return true;
     return false;
   };
@@ -1867,6 +1884,10 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
       return false;
   if (md->getParent()->isLambda())
     return false;
+  // A phantom borrow keeps what its constructor is given by reference, though it stores nothing: that is its
+  // declaration, as PhantomData<&'a T> is a borrow by type alone.
+  if (llvm::isa<CXXConstructorDecl>(fd) && phantomBorrow(md->getParent()))
+    return fd->getParamDecl(i)->getType()->isReferenceType();
   if (honorHints && (paramCapturedByThis(fd, i) || (llvm::isa<CXXConstructorDecl>(fd) && paramBound(fd, i))))
     return true;
   // Declared RELOCO_KEEPS_BORROWS: the object keeps what the argument borrows (handed to a thread the object waits

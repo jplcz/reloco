@@ -54,6 +54,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good | 5 of 5 |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 7 bad, 4 good | 11 of 11 |
 | [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 7 bad, 6 good | 13 of 13 |
+| [D5](#core-d5-phantom-borrow) | A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. | borrow, annotation | 2 bad, 2 good | 4 of 4 |
 | [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 19 bad, 10 good | 29 of 29 |
 | [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 5 bad, 4 good | 9 of 9 |
 | [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 10 good | 18 of 18 |
@@ -77,7 +78,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
 | [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
 | [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
-| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 3 good | 10 of 10 |
+| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 4 good | 12 of 12 |
 | [B7](#library-b7-closures) | A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [B8](#library-b8-destructor-use) | Destroying an object uses what its destructor reaches. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
 | [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
@@ -1091,6 +1092,43 @@ private:
 
 All cases: bad: `unseen_result_borrows_input_unnamed`, `named_result_outlives_its_input`, `named_return_misses_the_object`, `field_name_no_result_uses`, `unseen_inner_flow_unnamed`, `named_inner_result_outlives_its_source`, `inner_name_the_body_contradicts`; good: `unseen_result_borrows_named_input`, `named_result_outlives_its_reader`, `result_borrows_input_and_object`, `elided_borrow_of_the_object_overstates`, `unseen_inner_flow_named`, `named_inner_result_outlives_its_table`.
 
+<a id="core-d5-phantom-borrow"></a>
+
+### D5: Phantom borrow
+
+A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. A handle to a resource that is not memory (a descriptor number, a kernel handle) keeps one to borrow the object that owns the resource, so the handle cannot outlive its owner; built without an owner it borrows nothing.
+
+- **Rust:** struct BorrowedFd<'fd> { fd: RawFd, _phantom: PhantomData<&'fd OwnedFd> }.
+- **Prevents:** a handle to a closed descriptor or a released kernel object, reached through a copy kept too long.
+- **Declared:** [[clang::annotate("reloco_phantom_borrow")]] on the class (reloco::phantom_borrow<T>).
+- **Checks:** `reloco-borrow`, `reloco-annotation`
+- **Spec:** `reloco-tidy/spec/core/D5_phantom_borrow.cpp`
+
+Reported (`handle_outlives_its_owner`):
+
+```cpp
+void bad_handle_outlives_its_owner() {
+  d5::handle h = d5::handle::standard();
+  {
+    const d5::owned_handle owner(5);
+    h = owner.borrow(); // expect: reloco-borrow
+  }
+  sink(h.raw());
+}
+```
+
+Accepted (`handle_used_while_its_owner_lives`):
+
+```cpp
+void good_handle_used_while_its_owner_lives() {
+  const d5::owned_handle owner(5);
+  const d5::handle h = owner.borrow();
+  sink(h.raw());
+}
+```
+
+All cases: bad: `handle_outlives_its_owner`, `handle_returned_from_a_local_owner`; good: `handle_used_while_its_owner_lives`, `handle_without_an_owner_borrows_nothing`.
+
 ## Core rules: Standard library
 
 <a id="core-s1-std-model"></a>
@@ -1838,7 +1876,7 @@ void good_vector_of_views_inside_scope() {
 }
 ```
 
-All cases: bad: `vector_of_views_outlives_strings`, `callbacks_outlive_captured_local`, `inplace_functions_outlive_captured_local`, `optional_container_outlives_arena`, `allocator_handle_through_helper`, `task_outlives_referenced_local`, `function_wrapper_member_outlives_capture`; good: `vector_of_views_inside_scope`, `callbacks_capture_copies`, `task_runs_while_local_lives`.
+All cases: bad: `vector_of_views_outlives_strings`, `callbacks_outlive_captured_local`, `inplace_functions_outlive_captured_local`, `optional_container_outlives_arena`, `allocator_handle_through_helper`, `task_outlives_referenced_local`, `function_wrapper_member_outlives_capture`, `borrowed_descriptor_outlives_its_owner`; good: `vector_of_views_inside_scope`, `callbacks_capture_copies`, `task_runs_while_local_lives`, `standard_descriptor_borrows_nothing`.
 
 <a id="library-b7-closures"></a>
 
