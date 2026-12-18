@@ -25,7 +25,11 @@ using reloco::json;
 
 namespace {
 
-std::string str(reloco::string_view s) { return std::string(s.data(), s.size()); }
+std::string str(reloco::string_view s) {
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    return std::string(s.data(), s.size());
+  }
+}
 
 std::string dump(const json &j) {
   auto s = j.dump();
@@ -48,11 +52,13 @@ TEST_F(JsonFloatTest, ParsesAndWritesShortestRoundTrip) {
 }
 
 TEST_F(JsonFloatTest, NonFiniteIsNull) {
-  json a = json::array();
-  ASSERT_TRUE(a.try_push_back(json(std::nan(""))));
-  ASSERT_TRUE(a.try_push_back(json(HUGE_VAL)));
-  ASSERT_TRUE(a.try_push_back(json(2.0)));
-  EXPECT_EQ(dump(a), "[null,null,2.0]");
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    json a = json::array();
+    ASSERT_TRUE(a.try_push_back(json(std::nan(""))));
+    ASSERT_TRUE(a.try_push_back(json(HUGE_VAL)));
+    ASSERT_TRUE(a.try_push_back(json(2.0)));
+    EXPECT_EQ(dump(a), "[null,null,2.0]");
+  }
 }
 
 TEST_F(JsonFloatTest, LongNumbersUseHeapScratch) {
@@ -84,26 +90,29 @@ TEST_F(JsonFloatTest, RandomDoublesRoundTripThroughTextAndCbor) {
 
 // The integer-arithmetic formatter used without RELOCO_ENABLE_FLOAT reads back exactly through strtod too.
 TEST_F(JsonFloatTest, IntegerFormatterReadsBackThroughTheCLibrary) {
-  std::mt19937_64 rng(7);
-  reloco::array<char, reloco::detail::json_int_float_chars> buf{};
-  int formatted = 0;
-  for (int i = 0; i < 50000; ++i) {
-    std::uint64_t bits = rng();
-    const std::uint64_t biased = 1023 - 72 + (rng() % 138); // 2^-72 .. 2^65, past both ends
-    bits = (bits & 0x800FFFFFFFFFFFFFULL) | (biased << 52U);
-    auto n = reloco::detail::json_format_double_int(bits, buf.as_span());
-    const double x = std::fabs(__builtin_bit_cast(double, bits));
-    if (x < std::ldexp(1.0, -70) || x > std::ldexp(1.0, 64)) {
-      ASSERT_FALSE(n);
-      continue;
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointers and iterators passed come from the same "
+                "live container") {
+    std::mt19937_64 rng(7);
+    reloco::array<char, reloco::detail::json_int_float_chars> buf{};
+    int formatted = 0;
+    for (int i = 0; i < 50000; ++i) {
+      std::uint64_t bits = rng();
+      const std::uint64_t biased = 1023 - 72 + (rng() % 138); // 2^-72 .. 2^65, past both ends
+      bits = (bits & 0x800FFFFFFFFFFFFFULL) | (biased << 52U);
+      auto n = reloco::detail::json_format_double_int(bits, buf.as_span());
+      const double x = std::fabs(__builtin_bit_cast(double, bits));
+      if (x < std::ldexp(1.0, -70) || x > std::ldexp(1.0, 64)) {
+        ASSERT_FALSE(n);
+        continue;
+      }
+      ASSERT_TRUE(n);
+      ++formatted;
+      auto back = json::parse(reloco::string_view(buf.data(), n.value()));
+      ASSERT_TRUE(back);
+      ASSERT_EQ(back.value().float_bits().value(), bits) << std::string(buf.data(), n.value());
     }
-    ASSERT_TRUE(n);
-    ++formatted;
-    auto back = json::parse(reloco::string_view(buf.data(), n.value()));
-    ASSERT_TRUE(back);
-    ASSERT_EQ(back.value().float_bits().value(), bits) << std::string(buf.data(), n.value());
+    EXPECT_GT(formatted, 40000);
   }
-  EXPECT_GT(formatted, 40000);
 }
 
 struct sample {
@@ -114,32 +123,34 @@ struct sample {
 RELOCO_JSON_FIELDS(sample, ratio, gain, limit)
 
 TEST_F(JsonFloatTest, ClassSerializationOfFloats) {
-  const sample v{0.1, 1.5F, {}};
-  reloco::string text;
-  ASSERT_TRUE(reloco::write_json(v, text));
-  EXPECT_EQ(str(text.view()), R"({"ratio":0.1,"gain":1.5,"limit":null})");
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    const sample v{0.1, 1.5F, {}};
+    reloco::string text;
+    ASSERT_TRUE(reloco::write_json(v, text));
+    EXPECT_EQ(str(text.view()), R"({"ratio":0.1,"gain":1.5,"limit":null})");
 
-  for (int path = 0; path < 3; ++path) {
-    sample back;
-    if (path == 0) {
-      ASSERT_TRUE(reloco::read_json(R"({"ratio":0.1,"gain":1.5,"limit":3})", back));
-      ASSERT_TRUE(back.limit.has_value());
-      EXPECT_EQ(__builtin_bit_cast(std::uint64_t, *back.limit), __builtin_bit_cast(std::uint64_t, 3.0));
-    } else if (path == 1) {
-      reloco::array<std::byte, 64> buf{};
-      auto n = reloco::write_cbor(v, buf.as_span());
-      ASSERT_TRUE(n);
-      ASSERT_TRUE(reloco::read_cbor(buf.as_span().first(n.value()), back));
-    } else {
-      auto j = json::try_from(v);
-      ASSERT_TRUE(j);
-      ASSERT_TRUE(j.value().get_to(back));
+    for (int path = 0; path < 3; ++path) {
+      sample back;
+      if (path == 0) {
+        ASSERT_TRUE(reloco::read_json(R"({"ratio":0.1,"gain":1.5,"limit":3})", back));
+        ASSERT_TRUE(back.limit.has_value());
+        EXPECT_EQ(__builtin_bit_cast(std::uint64_t, *back.limit), __builtin_bit_cast(std::uint64_t, 3.0));
+      } else if (path == 1) {
+        reloco::array<std::byte, 64> buf{};
+        auto n = reloco::write_cbor(v, buf.as_span());
+        ASSERT_TRUE(n);
+        ASSERT_TRUE(reloco::read_cbor(buf.as_span().first(n.value()), back));
+      } else {
+        auto j = json::try_from(v);
+        ASSERT_TRUE(j);
+        ASSERT_TRUE(j.value().get_to(back));
+      }
+      EXPECT_EQ(__builtin_bit_cast(std::uint64_t, back.ratio), __builtin_bit_cast(std::uint64_t, 0.1)) << path;
+      EXPECT_EQ(__builtin_bit_cast(std::uint32_t, back.gain), __builtin_bit_cast(std::uint32_t, 1.5F)) << path;
     }
-    EXPECT_EQ(__builtin_bit_cast(std::uint64_t, back.ratio), __builtin_bit_cast(std::uint64_t, 0.1)) << path;
-    EXPECT_EQ(__builtin_bit_cast(std::uint32_t, back.gain), __builtin_bit_cast(std::uint32_t, 1.5F)) << path;
+    sample bad;
+    EXPECT_EQ(reloco::read_json(R"({"ratio":1e999,"gain":1})", bad).error(), error::out_of_range);
   }
-  sample bad;
-  EXPECT_EQ(reloco::read_json(R"({"ratio":1e999,"gain":1})", bad).error(), error::out_of_range);
 }
 
 TEST_F(JsonFloatTest, FixedPointFromParsedFloats) {

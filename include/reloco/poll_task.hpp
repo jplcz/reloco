@@ -12,13 +12,12 @@
  * resumes the coroutine once and reports `ready(result<T>)` if it finished
  * or `pending` if it suspended.
  *
- * How does a suspended coroutine get resumed later? A leaf awaiter (the
- * thing at the bottom of a `co_await` chain, e.g. a timer or a device
- * request) needs the waker. Construct the `poll_task` with a `waker_slot`
- * that your awaiters also reference: each `poll` stores the context's
- * current waker into the slot, so an awaiter can copy `slot.current` when
- * it suspends and call `wake()` when its event happens. After the wake the
- * scheduler polls again, which resumes the coroutine.
+ * How does a suspended coroutine get resumed later? Each `poll` resumes the
+ * task with the context's waker, so a leaf awaiter (the thing at the bottom
+ * of a `co_await` chain, e.g. a timer or a device request) copies
+ * `reloco::current_waker(handle)` when it suspends and calls `wake()` when
+ * its event happens. After the wake the scheduler polls again, which resumes
+ * the coroutine.
  */
 
 #include "coroutine.hpp"
@@ -29,21 +28,15 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "poll.hpp"
-#include "value_ptr.hpp"
 #include "waker.hpp"
 
 #include <utility>
 
 namespace reloco {
 
-/** @brief Shared place where `poll_task` publishes the waker of the poll in progress. */
-struct RELOCO_POINTER waker_slot {
-  waker current;
-};
-
 template <typename T> class RELOCO_OWNER poll_task {
 public:
-  explicit poll_task(task<T> t, value_ptr<waker_slot> slot = nullptr) noexcept : task_(std::move(t)), slot_(slot) {}
+  explicit poll_task(task<T> t RELOCO_STAYS_ON_THREAD) noexcept : task_(std::move(t)) {}
 
   poll_task(const poll_task &) = delete;
   poll_task &operator=(const poll_task &) = delete;
@@ -53,11 +46,7 @@ public:
   /** @brief Resumes the task once. Polling a task that already delivered its result is a checked failure. */
   [[nodiscard]] reloco::poll<result<T>> poll(context &cx) noexcept {
     RELOCO_ASSERT(!delivered_, "poll_task::poll: polled again after the result was delivered");
-    RELOCO_UNSAFE("@@REASON@@") {
-      if (slot_)
-        slot_->current = cx.get_waker();
-    }
-    task_.resume();
+    task_.resume(cx.get_waker());
     if (!task_.done())
       return reloco::poll<result<T>>::pending();
     delivered_ = true;
@@ -66,7 +55,6 @@ public:
 
 private:
   task<T> task_;
-  value_ptr<waker_slot> slot_;
   bool delivered_ = false;
 };
 

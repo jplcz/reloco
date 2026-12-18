@@ -25,32 +25,29 @@ template <typename T> class RELOCO_POINTER value_ptr {
 public:
   constexpr value_ptr() noexcept = default;
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr value_ptr(std::nullptr_t) noexcept {}
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr value_ptr(U *ptr RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : ptr_(ptr) {}
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr value_ptr(value_ptr<U> other) noexcept : ptr_(other.ptr_) {}
+  constexpr value_ptr(value_ptr<U> other RELOCO_LIFETIMEBOUND) noexcept : ptr_(other.ptr_) {}
 
-  [[nodiscard]] constexpr T *get() const noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+  [[nodiscard]] constexpr T *get() const noexcept { return ptr_; }
 
   // value_ptr is built from any raw pointer, so nothing proves the pointee is alive: reading through it is unsafe,
   // as dereferencing a raw pointer is (Rust's *const T). Prefer a reference, span, unique_ptr or rc.
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
   RELOCO_UNSAFE("callers ensure the pointee is still alive")
-  [[nodiscard]] constexpr U &operator*() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr U &operator*() const noexcept {
     RELOCO_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }
 
   RELOCO_UNSAFE("callers ensure the pointee is still alive")
-  [[nodiscard]] constexpr T *operator->() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T *operator->() const noexcept {
     RELOCO_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return ptr_;
   }
@@ -64,14 +61,13 @@ public:
    * or `get()` and dereferences repeatedly on a hot path where the checked
    * `operator*`/`operator->` overhead is unacceptable.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: under Clang's
-   * `-Wunsafe-buffer-usage`, every call site must be wrapped in
-   * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
-   * making the opt-out to the unsafe tier explicit and greppable at each use.
+   * Marked `RELOCO_UNSAFE`: reloco-tidy requires every call site to sit in a
+   * `RELOCO_UNSAFE("why it is sound")` block, making the opt-out to the unsafe
+   * tier explicit, greppable and justified at each use.
    */
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null and the pointee is still alive") constexpr U
-      &unsafe_deref() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers ensure it is not null and the pointee is still alive") constexpr U &unsafe_deref() const noexcept {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }

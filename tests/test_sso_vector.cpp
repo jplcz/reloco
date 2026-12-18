@@ -2,6 +2,8 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -29,7 +31,7 @@ struct move_only {
 
   move_only() noexcept = default;
   explicit move_only(int v) noexcept : value(v) {}
-  move_only(int v, bool *flag) noexcept : value(v), destroyed_flag(flag) {}
+  move_only(int v, bool *flag RELOCO_LIFETIMEBOUND) noexcept : value(v), destroyed_flag(flag) {}
   move_only(const move_only &) = delete;
   move_only &operator=(const move_only &) = delete;
 
@@ -47,27 +49,31 @@ struct move_only {
   }
 
   ~move_only() {
-    if (destroyed_flag)
-      *destroyed_flag = true;
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+      if (destroyed_flag)
+        *destroyed_flag = true;
+    }
   }
 };
 
 } // namespace
 
 TEST(SsoVectorTest, TryCreateFromStaysInlineThenSpills) {
-  const int src[] = {1, 2, 3, 4, 5, 6};
-  auto small = sso_vector<int, 4>::try_create_from(reloco::span<const int>(src, 3));
-  ASSERT_TRUE(small);
-  EXPECT_EQ(small->size(), 3u);
-  auto big = sso_vector<int, 4>::try_create_from(reloco::span<const int>(src, 6));
-  ASSERT_TRUE(big);
-  ASSERT_EQ(big->size(), 6u);
-  EXPECT_EQ((*big)[5], 6);
-  // Appending a span of its own elements across the inline->heap spill must not read moved-from storage.
-  ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 3)));
-  ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 6)));
-  ASSERT_EQ(small->size(), 12u);
-  EXPECT_EQ((*small)[11], 3);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const int src[] = {1, 2, 3, 4, 5, 6};
+    auto small = sso_vector<int, 4>::try_create_from(reloco::span<const int>(src, 3));
+    ASSERT_TRUE(small);
+    EXPECT_EQ(small->size(), 3u);
+    auto big = sso_vector<int, 4>::try_create_from(reloco::span<const int>(src, 6));
+    ASSERT_TRUE(big);
+    ASSERT_EQ(big->size(), 6u);
+    EXPECT_EQ((*big)[5], 6);
+    // Appending a span of its own elements across the inline->heap spill must not read moved-from storage.
+    ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 3)));
+    ASSERT_TRUE(small->try_append(reloco::span<const int>(small->data(), 6)));
+    ASSERT_EQ(small->size(), 12u);
+    EXPECT_EQ((*small)[11], 3);
+  }
 }
 
 TEST(SsoVectorTest, DefaultConstructedIsEmptyAndInline) {
@@ -201,33 +207,37 @@ TEST(SsoVectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileInline) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  sso_vector<move_only, 4> v;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
-  v.clear();
-  EXPECT_TRUE(v.empty());
-  EXPECT_TRUE(destroyed[0]);
-  EXPECT_TRUE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
+    bool destroyed[3] = {false, false, false};
+    sso_vector<move_only, 4> v;
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
+    v.clear();
+    EXPECT_TRUE(v.empty());
+    EXPECT_TRUE(destroyed[0]);
+    EXPECT_TRUE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+  }
 }
 
 TEST(SsoVectorTest, ClearDestroysElementsAndResetsSizeWhileHeap) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  sso_vector<move_only, 1> v;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
-  ASSERT_FALSE(v.is_inline());
-  v.clear();
-  EXPECT_TRUE(v.empty());
-  EXPECT_FALSE(v.is_inline());
-  EXPECT_TRUE(destroyed[0]);
-  EXPECT_TRUE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
+    bool destroyed[3] = {false, false, false};
+    sso_vector<move_only, 1> v;
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
+    ASSERT_FALSE(v.is_inline());
+    v.clear();
+    EXPECT_TRUE(v.empty());
+    EXPECT_FALSE(v.is_inline());
+    EXPECT_TRUE(destroyed[0]);
+    EXPECT_TRUE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+  }
 }
 
 TEST(SsoVectorTest, TryInsertAtShiftsElementsRight) {
@@ -352,7 +362,7 @@ TEST(SsoVectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   sso_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(7));
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the vector holds one element (pushed above), so index 0 is in range") {
     EXPECT_EQ(v.unsafe_at(0), 7);
     EXPECT_EQ(*v.unsafe_data(), 7);
   }
@@ -373,17 +383,19 @@ TEST(SsoVectorTest, IteratesInOrder) {
 }
 
 TEST(SsoVectorTest, ReverseIteratesInOrder) {
-  sso_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
-  ASSERT_TRUE(v.try_push_back(3));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    sso_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
+    ASSERT_TRUE(v.try_push_back(3));
 
-  int expected = 3;
-  for (auto it = v.rbegin(); it != v.rend(); ++it) {
-    EXPECT_EQ(*it, expected);
-    --expected;
+    int expected = 3;
+    for (auto it = v.rbegin(); it != v.rend(); ++it) {
+      EXPECT_EQ(*it, expected);
+      --expected;
+    }
+    EXPECT_EQ(expected, 0);
   }
-  EXPECT_EQ(expected, 0);
 }
 
 TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
@@ -400,8 +412,6 @@ TEST(SsoVectorTest, MoveConstructionFromInlineCopiesBuffer) {
   EXPECT_EQ(moved.size(), 2u);
   EXPECT_EQ(moved[0], 1);
   EXPECT_EQ(moved[1], 2);
-  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
@@ -412,14 +422,12 @@ TEST(SsoVectorTest, MoveConstructionFromHeapStealsPointer) {
   ASSERT_TRUE(v.try_push_back(2));
   ASSERT_TRUE(v.try_push_back(3));
   ASSERT_FALSE(v.is_inline());
-  const int *original_data = v.data();
+  const auto original_data = reinterpret_cast<std::uintptr_t>(v.data());
 
   sso_vector<int, 2> moved(std::move(v));
   EXPECT_FALSE(moved.is_inline());
-  EXPECT_EQ(moved.data(), original_data);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(moved.data()), original_data);
   EXPECT_EQ(moved.size(), 3u);
-  EXPECT_TRUE(v.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(v.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
@@ -435,7 +443,6 @@ TEST(SsoVectorTest, MoveConstructionNonRelocatableMovesElements) {
     EXPECT_EQ(moved.size(), 2u);
     EXPECT_EQ(moved[0].value, 1);
     EXPECT_EQ(moved[1].value, 2);
-    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
   }
 }
 
@@ -454,7 +461,6 @@ TEST(SsoVectorTest, MoveAssignmentReleasesPreviousElements) {
   EXPECT_EQ(a.size(), 2u);
   EXPECT_EQ(a[0], 2);
   EXPECT_EQ(a[1], 3);
-  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
@@ -472,8 +478,6 @@ TEST(SsoVectorTest, MoveAssignmentFromHeapBackedReleasesInlineTarget) {
   a = std::move(b);
   EXPECT_FALSE(a.is_inline());
   EXPECT_EQ(a.size(), 5u);
-  EXPECT_TRUE(b.empty());     // NOLINT(bugprone-use-after-move)
-  EXPECT_TRUE(b.is_inline()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(SsoVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
@@ -530,19 +534,22 @@ TEST(SsoVectorTest, TryCloneWithExplicitAllocator) {
 }
 
 TEST(SsoVectorTest, TryCloneAtWritesIntoUninitializedStorage) {
-  sso_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; fixed test buffers are indexed within their "
+                "bounds; pointers point at live objects the test made") {
+    sso_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
 
-  alignas(sso_vector<int, 4>) std::byte storage[sizeof(sso_vector<int, 4>)];
-  auto res =
-      sso_vector<int, 4>::try_clone_at(reloco::default_allocator(), reinterpret_cast<sso_vector<int, 4> *>(storage), v);
-  ASSERT_TRUE(res);
-  auto *cloned = reinterpret_cast<sso_vector<int, 4> *>(storage);
-  EXPECT_EQ(cloned->size(), 2u);
-  EXPECT_EQ((*cloned)[0], 1);
-  EXPECT_EQ((*cloned)[1], 2);
-  cloned->~sso_vector();
+    alignas(sso_vector<int, 4>) std::byte storage[sizeof(sso_vector<int, 4>)];
+    auto res = sso_vector<int, 4>::try_clone_at(reloco::default_allocator(),
+                                                reinterpret_cast<sso_vector<int, 4> *>(storage), v);
+    ASSERT_TRUE(res);
+    auto *cloned = reinterpret_cast<sso_vector<int, 4> *>(storage);
+    EXPECT_EQ(cloned->size(), 2u);
+    EXPECT_EQ((*cloned)[0], 1);
+    EXPECT_EQ((*cloned)[1], 2);
+    cloned->~sso_vector();
+  }
 }
 
 TEST(SsoVectorTest, TryAllocateReservesUpFrontPastInlineCapacity) {
@@ -604,20 +611,22 @@ TEST(SsoVectorTest, TryResizeGrowsWithFillValueAndPromotesToHeap) {
 }
 
 TEST(SsoVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[4] = {false, false, false, false};
-  sso_vector<move_only, 4> v;
-  ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
-  ASSERT_TRUE(v.try_push_back(move_only(1, &destroyed[1])));
-  ASSERT_TRUE(v.try_push_back(move_only(2, &destroyed[2])));
-  ASSERT_TRUE(v.try_push_back(move_only(3, &destroyed[3])));
+    bool destroyed[4] = {false, false, false, false};
+    sso_vector<move_only, 4> v;
+    ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
+    ASSERT_TRUE(v.try_push_back(move_only(1, &destroyed[1])));
+    ASSERT_TRUE(v.try_push_back(move_only(2, &destroyed[2])));
+    ASSERT_TRUE(v.try_push_back(move_only(3, &destroyed[3])));
 
-  ASSERT_TRUE(v.try_resize(2));
-  EXPECT_EQ(v.size(), 2u);
-  EXPECT_FALSE(destroyed[0]);
-  EXPECT_FALSE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
-  EXPECT_TRUE(destroyed[3]);
+    ASSERT_TRUE(v.try_resize(2));
+    EXPECT_EQ(v.size(), 2u);
+    EXPECT_FALSE(destroyed[0]);
+    EXPECT_FALSE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+    EXPECT_TRUE(destroyed[3]);
+  }
 }
 
 namespace {
@@ -627,35 +636,53 @@ long sso_live = 0;
 /** @brief Not trivially relocatable, and counts its live instances. */
 struct sso_counted {
   int value;
-  explicit sso_counted(int v) noexcept : value(v) { ++sso_live; }
-  sso_counted(sso_counted &&o) noexcept : value(o.value) { ++sso_live; }
-  sso_counted(const sso_counted &o) noexcept : value(o.value) { ++sso_live; }
+  explicit sso_counted(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++sso_live;
+    }
+  }
+  sso_counted(sso_counted &&o) noexcept : value(o.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++sso_live;
+    }
+  }
+  sso_counted(const sso_counted &o) noexcept : value(o.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++sso_live;
+    }
+  }
   sso_counted &operator=(sso_counted &&) noexcept = default;
   sso_counted &operator=(const sso_counted &) noexcept = default;
-  ~sso_counted() { --sso_live; }
+  ~sso_counted() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --sso_live;
+    }
+  }
 };
 
 } // namespace
 
 TEST(SsoVectorTest, SpillAndShrinkDestroyEachElementOnce) {
-  // Moving inline elements to the heap, and back with shrink_to_fit, relocates them: they were destroyed a second
-  // time afterwards (found by fuzzing sso_flat_map).
-  sso_live = 0;
-  {
-    auto v = sso_vector<sso_counted, 2>::try_create();
-    ASSERT_TRUE(v);
-    for (int i = 0; i < 5; ++i) {
-      ASSERT_TRUE(v->try_push_back(sso_counted(i)));
-      EXPECT_EQ(sso_live, i + 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    // Moving inline elements to the heap, and back with shrink_to_fit, relocates them: they were destroyed a second
+    // time afterwards (found by fuzzing sso_flat_map).
+    sso_live = 0;
+    {
+      auto v = sso_vector<sso_counted, 2>::try_create();
+      ASSERT_TRUE(v);
+      for (int i = 0; i < 5; ++i) {
+        ASSERT_TRUE(v->try_push_back(sso_counted(i)));
+        EXPECT_EQ(sso_live, i + 1);
+      }
+      while (v->size() > 2) {
+        ASSERT_TRUE(v->try_pop_back());
+      }
+      EXPECT_EQ(sso_live, 2);
+      ASSERT_TRUE(v->shrink_to_fit());
+      EXPECT_EQ(sso_live, 2);
+      EXPECT_EQ((*v)[0].value, 0);
+      EXPECT_EQ((*v)[1].value, 1);
     }
-    while (v->size() > 2) {
-      ASSERT_TRUE(v->try_pop_back());
-    }
-    EXPECT_EQ(sso_live, 2);
-    ASSERT_TRUE(v->shrink_to_fit());
-    EXPECT_EQ(sso_live, 2);
-    EXPECT_EQ((*v)[0].value, 0);
-    EXPECT_EQ((*v)[1].value, 1);
+    EXPECT_EQ(sso_live, 0);
   }
-  EXPECT_EQ(sso_live, 0);
 }

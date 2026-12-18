@@ -141,7 +141,8 @@ public:
    *   `pool_allocator_context` (see its constructor) -- one shared slab
    *   byte size across every bucket, not configurable per-bucket.
    */
-  constexpr bucket_allocator_context(std::size_t alignment, allocator_ref upstream, std::size_t slab_bytes) noexcept
+  constexpr bucket_allocator_context(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                                     std::size_t slab_bytes) noexcept
       : upstream_(upstream), pools_(std::make_index_sequence<bucket_count>{}, alignment, upstream, slab_bytes) {}
 
   bucket_allocator_context(const bucket_allocator_context &) = delete;
@@ -156,12 +157,16 @@ public:
       // (with whatever alignment was requested) rather than reject -- see
       // the file docs. A too-large-alignment-but-in-range request is
       // still rejected by the bucket's own pool below, not retried here.
-      RELOCO_UNSAFE("@@REASON@@") { return upstream_.allocate(bytes, alignment); }
+      RELOCO_UNSAFE(
+          "the request is too large for any bucket, so upstream_ serves it; allocate takes no block of ours") {
+        return upstream_.allocate(bytes, alignment);
+      }
     }
 
     return pools_[idx].try_allocate_block(bytes, alignment);
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   void deallocate_block(void *ptr, std::size_t bytes) noexcept {
     // `bytes` may be smaller than the bucket's actual block size (see the
     // file docs) -- re-derive which bucket this block came from, then
@@ -171,15 +176,18 @@ public:
     if (idx == bucket_count) {
       // Mirrors the allocate() fallback above: this block was handed out
       // directly by upstream_, so free it there too.
-      RELOCO_UNSAFE("@@REASON@@") { upstream_.deallocate(ptr, bytes); }
+      RELOCO_UNSAFE("this function's contract: ptr is a block of this context; its size class says upstream_ handed it "
+                    "out, so it is freed there once") {
+        upstream_.deallocate(ptr, bytes);
+      }
       return;
     }
 
     pools_[idx].deallocate_block(ptr, bucket_sizes[idx]);
   }
 
-  [[nodiscard]] result<std::size_t> try_expand_in_place(void *ptr, std::size_t old_size,
-                                                        std::size_t new_size) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size")
+      result<std::size_t> try_expand_in_place(void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
     const std::size_t idx = find_bucket(old_size);
     if (idx == bucket_count) {
       // The block was one of the direct-to-upstream allocations (see
@@ -188,7 +196,10 @@ public:
       // old_size as one of our own buckets.
       if (!upstream_.can_expand_in_place())
         return reloco::unexpected(error::allocation_failed);
-      RELOCO_UNSAFE("@@REASON@@") { return upstream_.expand_in_place(ptr, old_size, new_size); }
+      RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; its size class says upstream_ "
+                    "handed it out directly, with old_size") {
+        return upstream_.expand_in_place(ptr, old_size, new_size);
+      }
     }
 
 #if !RELOCO_ASAN_ENABLED
@@ -207,13 +218,16 @@ public:
     return reloco::unexpected(error::allocation_failed);
   }
 
-  [[nodiscard]] result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                       std::size_t alignment) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards")
+      result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
+                                             std::size_t alignment) noexcept {
     if (find_bucket(old_size) == bucket_count) {
       // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
       // generic copy below still works (deallocate_block releases the old block to upstream_), since
       // reallocate is optional for an allocator.
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; its size class says upstream_ "
+                    "handed it out directly, with old_size") {
         if (upstream_.can_reallocate())
           return upstream_.reallocate(ptr, old_size, new_size, alignment);
       }
@@ -226,7 +240,10 @@ public:
     auto new_block = try_allocate_block(new_size, alignment);
     if (!new_block)
       return new_block;
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size); }
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context with old_size bytes; the new block "
+                  "holds at least new_size, and the copy covers the smaller") {
+      std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
+    }
     deallocate_block(ptr, old_size);
     return new_block;
   }
@@ -239,11 +256,11 @@ private:
   // does.
   struct pools_holder {
     template <std::size_t... Is>
-    constexpr pools_holder(std::index_sequence<Is...>, std::size_t alignment, allocator_ref upstream,
-                           std::size_t slab_bytes) noexcept
+    constexpr pools_holder(std::index_sequence<Is...>, std::size_t alignment,
+                           allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
         : pools{pool_allocator_context<Lock>(bucket_sizes[Is], alignment, upstream, slab_bytes)...} {}
 
-    [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept {
+    [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(idx < bucket_count, "bucket_allocator: bucket index out of range");
 
       return pools[idx];
@@ -282,21 +299,38 @@ struct allocator_traits<bucket_allocator_tag<Lock, BucketSizes...>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_allocate_block(bytes, alignment); }
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
+      return ctx->try_allocate_block(bytes, alignment);
+    }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate_block(ptr, bytes); }
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a block from it (this function's contract)") {
+      ctx->deallocate_block(ptr, bytes);
+    }
   }
 
-  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                           std::size_t new_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_expand_in_place(ptr, old_size, new_size); }
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
+      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                   std::size_t new_size) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a live block from it (this function's contract)") {
+      return ctx->try_expand_in_place(ptr, old_size, new_size);
+    }
   }
 
-  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                    std::size_t new_size, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_reallocate_block(ptr, old_size, new_size, alignment); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only "
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr,
+                                                                   std::size_t old_size, std::size_t new_size,
+                                                                   std::size_t alignment) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes null or a live block from it (this function's contract)") {
+      return ctx->try_reallocate_block(ptr, old_size, new_size, alignment);
+    }
   }
 
   // NOTE: `advise` is intentionally omitted (no partial-range usage advice
@@ -328,7 +362,8 @@ struct allocator_traits<bucket_allocator_tag<Lock, BucketSizes...>> {
  */
 template <typename Lock, std::size_t... BucketSizes> class RELOCO_OWNER bucket_allocator {
 public:
-  constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream, std::size_t slab_bytes) noexcept
+  constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                             std::size_t slab_bytes) noexcept
       : context_(alignment, upstream, slab_bytes) {}
 
   bucket_allocator(const bucket_allocator &) = delete;

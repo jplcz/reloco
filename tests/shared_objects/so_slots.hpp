@@ -11,6 +11,7 @@
 
 #pragma once
 
+#include <reloco/atomic_context.hpp>
 #include <reloco/fallible_singleton.hpp>
 #include <reloco/fault_injection.hpp>
 #include <reloco/per_cpu_provider.hpp>
@@ -30,6 +31,16 @@
 
 namespace so_test {
 
+// What a kernel caller does before touching per-CPU data (disable preemption). Under the hosted per-CPU models a
+// thread never changes CPU, so there is nothing to disable: the scope only tells reloco-atomic-context where the
+// atomic section is.
+struct RELOCO_ATOMIC_SCOPE no_migration {
+  no_migration() noexcept {}
+  ~no_migration() noexcept {}
+  no_migration(const no_migration &) = delete;
+  no_migration &operator=(const no_migration &) = delete;
+};
+
 struct pointer_tag {};
 struct record_tag {};
 struct cpu_tag {};
@@ -38,6 +49,7 @@ struct index_tag {};
 // Larger than a pointer and non-trivial (heap-allocated under the pthread
 // model, dynamically initialized under the thread_local one).
 struct record {
+  RELOCO_UNSAFE("a fixed payload compared across modules, indexed within its four values")
   std::int64_t values[4] = {1, 2, 3, 4};
   record() noexcept {} // NOLINT(modernize-use-equals-default): deliberately non-trivial
 };
@@ -58,7 +70,7 @@ struct cross_module_fault {};
 
 // A masked pointer's bytes, so it can cross the C interface.
 struct so_masked_bytes {
-  alignas(16) unsigned char bytes[32];
+  RELOCO_UNSAFE("the C interface: a masked pointer's bytes, copied whole") alignas(16) unsigned char bytes[32];
 };
 
 RELOCO_TYPE_ID_NAME(so_test::cross_module_fault, "so_test::cross_module_fault");

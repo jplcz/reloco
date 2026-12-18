@@ -48,7 +48,7 @@ template <std::size_t Depth = 4> class error_chain {
   static_assert(Depth > 0, "an error_chain needs room for at least one note");
 
 public:
-  // NOLINTNEXTLINE(reloco-explicit-conversion): an error is an error_chain with no notes; implicit on purpose.
+  // An error is an error_chain with no notes; implicit on purpose.
   constexpr error_chain(error code) noexcept : code_(code) {}
 
   /** @brief Re-sizes a chain: keeps the newest `Depth` notes of @p other and flags truncation if any were lost. */
@@ -74,7 +74,7 @@ public:
   [[nodiscard]] constexpr bool truncated() const noexcept { return truncated_; }
 
   /** @brief The @p i-th note, newest first (`note(0)` is the outermost layer). */
-  // NOLINTNEXTLINE(reloco-ref-qualified-member): returns a static string literal, not storage owned by the chain.
+  // Returns a static string literal, not storage owned by the chain.
   [[nodiscard]] constexpr const char *RELOCO_STATIC_STR note(std::size_t i) const noexcept {
     RELOCO_ASSERT(i < count_, "error_chain note index out of range");
     // i was checked to be below count_, and count_ never exceeds Depth

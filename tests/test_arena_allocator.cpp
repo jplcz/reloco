@@ -35,9 +35,11 @@ template <> struct allocator_traits<counting_tag> {
     }
   }
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    --ctx->live;
-    RELOCO_UNSAFE("the arena returns only blocks this backend allocated, each once") {
-      default_allocator().deallocate(ptr, bytes);
+    RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+      --ctx->live;
+      RELOCO_UNSAFE("the arena returns only blocks this backend allocated, each once") {
+        default_allocator().deallocate(ptr, bytes);
+      }
     }
   }
 };
@@ -50,10 +52,18 @@ using counting_allocator = reloco::allocator<counting_tag>;
 class ArenaAllocatorTest : public ::testing::Test {
 protected:
   counting_allocator upstream{counting_context{}};
-  reloco::arena_allocator arena{reloco::arena_allocator_context(1024, upstream.ref())};
-  reloco::allocator_ref ref{arena.ref()};
+  reloco::arena_allocator arena;
+  reloco::allocator_ref ref;
 
-  int live_blocks() { return upstream.context()->live; }
+  RELOCO_UNSAFE("upstream and arena are members declared before what borrows them, so they outlive the handles; the "
+                "fixture runs on one thread")
+  ArenaAllocatorTest() : arena{reloco::arena_allocator_context(1024, upstream.ref())}, ref{arena.ref()} {}
+
+  int live_blocks() {
+    RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+      return upstream.context()->live;
+    }
+  }
 };
 
 TEST_F(ArenaAllocatorTest, AllocatesLazilyAndAligned) {
@@ -108,19 +118,21 @@ TEST_F(ArenaAllocatorTest, LastAllocationRollsBackAndGrowsInPlace) {
 }
 
 TEST_F(ArenaAllocatorTest, ResetKeepsOneBlock) {
-  RELOCO_UNSAFE("the arena owns the blocks and releases them when reset or destroyed") {
-    for (int i = 0; i < 40; ++i)
-      ASSERT_TRUE(ref.allocate(100, 8).has_value());
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    RELOCO_UNSAFE("the arena owns the blocks and releases them when reset or destroyed") {
+      for (int i = 0; i < 40; ++i)
+        ASSERT_TRUE(ref.allocate(100, 8).has_value());
+    }
+    ASSERT_GT(live_blocks(), 1);
+    arena.context()->reset();
+    EXPECT_EQ(1, live_blocks());
+    const int before = upstream.context()->total;
+    RELOCO_UNSAFE("the arena owns the blocks and releases them when reset or destroyed") {
+      for (int i = 0; i < 5; ++i)
+        ASSERT_TRUE(ref.allocate(100, 8).has_value());
+    }
+    EXPECT_EQ(before, upstream.context()->total); // served from the kept block
   }
-  ASSERT_GT(live_blocks(), 1);
-  arena.context()->reset();
-  EXPECT_EQ(1, live_blocks());
-  const int before = upstream.context()->total;
-  RELOCO_UNSAFE("the arena owns the blocks and releases them when reset or destroyed") {
-    for (int i = 0; i < 5; ++i)
-      ASSERT_TRUE(ref.allocate(100, 8).has_value());
-  }
-  EXPECT_EQ(before, upstream.context()->total); // served from the kept block
 }
 
 TEST_F(ArenaAllocatorTest, MarkAndRewindFreeLaterBlocks) {
@@ -165,20 +177,22 @@ TEST_F(ArenaAllocatorTest, ReallocateGrowsInPlaceShrinksAndMoves) {
 }
 
 TEST_F(ArenaAllocatorTest, ReleaseAndDestructorReturnEverything) {
-  {
-    reloco::arena_allocator scoped{reloco::arena_allocator_context(512, upstream.ref())};
-    RELOCO_UNSAFE("the arenas own the blocks and release them when released or destroyed") {
-      for (int i = 0; i < 10; ++i)
-        ASSERT_TRUE(scoped.ref().allocate(200, 8).has_value());
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    {
+      reloco::arena_allocator scoped{reloco::arena_allocator_context(512, upstream.ref())};
+      RELOCO_UNSAFE("the arenas own the blocks and release them when released or destroyed") {
+        for (int i = 0; i < 10; ++i)
+          ASSERT_TRUE(scoped.ref().allocate(200, 8).has_value());
+      }
+      EXPECT_GT(live_blocks(), 1);
     }
-    EXPECT_GT(live_blocks(), 1);
+    EXPECT_EQ(0, live_blocks());
+    RELOCO_UNSAFE("the arenas own the blocks and release them when released or destroyed") {
+      ASSERT_TRUE(ref.allocate(8, 8).has_value());
+    }
+    arena.context()->release();
+    EXPECT_EQ(0, live_blocks());
   }
-  EXPECT_EQ(0, live_blocks());
-  RELOCO_UNSAFE("the arenas own the blocks and release them when released or destroyed") {
-    ASSERT_TRUE(ref.allocate(8, 8).has_value());
-  }
-  arena.context()->release();
-  EXPECT_EQ(0, live_blocks());
 }
 
 TEST_F(ArenaAllocatorTest, RejectsBadAlignment) {

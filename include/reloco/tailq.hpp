@@ -23,8 +23,12 @@ struct tailq_policy {
   static constexpr bool has_push_back = true;
   static constexpr bool doubly_linked = true;
 
-  template <typename Node> [[nodiscard]] static typename queue<Node>::iterator make_iterator(Node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return typename queue<Node>::iterator(&node); }
+  template <typename Node>
+  RELOCO_UNSAFE("callers pass a node linked into a queue that outlives the iterator")
+  [[nodiscard]] static typename queue<Node>::iterator make_iterator(Node &node RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("this function's contract: node is linked into a queue that outlives the iterator") {
+      return typename queue<Node>::iterator(&node);
+    }
   }
 };
 

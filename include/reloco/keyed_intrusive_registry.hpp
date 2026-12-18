@@ -129,6 +129,7 @@
 #include "lifetime.hpp"
 #include "pool_allocator.hpp" // for null_mutex
 #include "span.hpp"
+#include "unique_lock.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -160,7 +161,7 @@ namespace reloco {
  */
 template <typename T, typename OwnerKey, typename Tag = void, typename Lock = null_mutex,
           typename Hash = std::hash<OwnerKey>, typename KeyEqual = std::equal_to<OwnerKey>>
-class RELOCO_POINTER keyed_intrusive_registry {
+class RELOCO_OWNER keyed_intrusive_registry {
 public:
   /**
    * @brief The node type this registry's `intrusive_hash_table` links --
@@ -169,7 +170,7 @@ public:
    * `rehash`; nothing about its layout is otherwise meant to be touched
    * directly.
    */
-  // NOLINTNEXTLINE(reloco-pointer-annotation): the allocator handle is a borrowed allocator_ref by design.
+  // The allocator handle is a borrowed allocator_ref by design.
   struct node {
     intrusive_hash_hook<node> hook;
     OwnerKey owner;
@@ -196,57 +197,60 @@ public:
     // While a destructor inherently assumes exclusive access (the object is dying,
     // so no other thread should be calling methods on it), we acquire the lock
     // defensively to ensure memory visibility and consistency.
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     for (auto it = table_.begin(); it != table_.end();) {
       node &n = *it;
       // Advance the iterator before unlinking the node to prevent invalidation.
       auto next = it;
       ++next;
 
-      RELOCO_UNSAFE("@@REASON@@") { table_.remove(n); }
+      RELOCO_UNSAFE(
+          "n is a node of table_, reached by its own iterator under lock_; the iterator already moved past it") {
+        table_.remove(n);
+      }
       destroy_node(n);
 
       it = next;
     }
-    lock_.unlock();
+    locked.unlock();
   }
 
   [[nodiscard]] size_type size() & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     size_type n = table_.size();
-    lock_.unlock();
+    locked.unlock();
     return n;
   }
 
   [[nodiscard]] size_type bucket_count() & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     size_type n = table_.bucket_count();
-    lock_.unlock();
+    locked.unlock();
     return n;
   }
 
   [[nodiscard]] size_type load_factor_permille() & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     size_type v = table_.load_factor_permille();
-    lock_.unlock();
+    locked.unlock();
     return v;
   }
 
   /** @brief Locked pass-through to `intrusive_hash_table::suggest_bucket_count_for_insert`. */
   [[nodiscard]] size_type suggest_bucket_count_for_insert(size_type n, size_type min_buckets, size_type max_buckets,
                                                           size_type elements_per_bucket = 1) & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     size_type v = table_.suggest_bucket_count_for_insert(n, min_buckets, max_buckets, elements_per_bucket);
-    lock_.unlock();
+    locked.unlock();
     return v;
   }
 
   /** @brief Locked pass-through to `intrusive_hash_table::suggest_bucket_count_for_remove`. */
   [[nodiscard]] size_type suggest_bucket_count_for_remove(size_type n, size_type min_buckets, size_type max_buckets,
                                                           size_type elements_per_bucket = 1) & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     size_type v = table_.suggest_bucket_count_for_remove(n, min_buckets, max_buckets, elements_per_bucket);
-    lock_.unlock();
+    locked.unlock();
     return v;
   }
 
@@ -257,23 +261,23 @@ public:
    * already provide -- this call takes `Lock` only for the O(n) relink
    * itself, exactly like bare `intrusive_hash_table::rehash`.
    */
-  [[nodiscard]] result<void> rehash(span<node *> new_buckets) & noexcept {
-    lock_.lock();
+  [[nodiscard]] result<void> rehash(span<node *> new_buckets RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
+    unique_lock<Lock> locked(lock_);
     auto rehashed = table_.rehash(new_buckets);
-    lock_.unlock();
+    locked.unlock();
     return rehashed;
   }
 
   /** @brief Fails with `error::not_found` if @p owner has no node yet. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_find(const OwnerKey &owner) & noexcept RELOCO_LIFETIMEBOUND {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (!found) {
-      lock_.unlock();
+      locked.unlock();
       return reloco::unexpected(found.error());
     }
     T &value = found->get().value;
-    lock_.unlock();
+    locked.unlock();
     return std::ref(value);
   }
 
@@ -284,36 +288,40 @@ public:
    * for the unlock/allocate/relock discipline this follows. Fails only
    * if @p alloc's allocation fails.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(const OwnerKey &owner,
-                                                                allocator_ref alloc = default_allocator(),
-                                                                T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
-    lock_.lock();
+  [[nodiscard]] result<std::reference_wrapper<T>>
+  get_or_create(const OwnerKey &owner, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+                T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
+    unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (found) {
       T &value = found->get().value;
-      lock_.unlock();
+      locked.unlock();
       return std::ref(value);
     }
-    lock_.unlock(); // never call into alloc (may block/sleep) while holding lock_.
+    locked.unlock(); // never call into alloc (may block/sleep) while holding lock_.
 
     auto created = allocate_node(owner, alloc, std::move(initial));
     if (!created)
       return reloco::unexpected(created.error());
     node *n = *created;
 
-    lock_.lock();
+    locked.lock();
     auto raced = table_.try_find(owner); // another caller may have created one while we were unlocked.
     if (raced) {
       T &value = raced->get().value;
-      lock_.unlock();
-      RELOCO_UNSAFE("@@REASON@@") { destroy_node(*n); }
+      locked.unlock();
+      RELOCO_UNSAFE(
+          "n is the node allocate_node just made and never linked, so destroying it ends the only reference") {
+        destroy_node(*n);
+      }
       return std::ref(value);
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "n is the node allocate_node just made, not yet linked; its key is absent (checked under lock_ above)") {
       auto inserted = table_.try_insert(*n);
       RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::get_or_create: unexpected duplicate key");
       T &value = n->value;
-      lock_.unlock();
+      locked.unlock();
       return std::ref(value);
     }
   }
@@ -323,32 +331,38 @@ public:
    * overwrites @p owner's value (creating a node first if absent).
    */
   [[nodiscard]] result<void> set(const OwnerKey &owner, T value, allocator_ref alloc = default_allocator()) & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (found) {
       found->get().value = std::move(value);
-      lock_.unlock();
+      locked.unlock();
       return {};
     }
-    lock_.unlock();
+    locked.unlock();
 
     auto created = allocate_node(owner, alloc, std::move(value));
     if (!created)
       return reloco::unexpected(created.error());
     node *n = *created;
 
-    lock_.lock();
+    locked.lock();
     auto raced = table_.try_find(owner);
     if (raced) {
-      RELOCO_UNSAFE("@@REASON@@") { raced->get().value = std::move(n->value); }
-      lock_.unlock();
-      RELOCO_UNSAFE("@@REASON@@") { destroy_node(*n); }
+      RELOCO_UNSAFE("n is the unlinked node allocate_node just made, and raced is a node of table_ found under lock_") {
+        raced->get().value = std::move(n->value);
+      }
+      locked.unlock();
+      RELOCO_UNSAFE(
+          "n is the node allocate_node just made and never linked, so destroying it ends the only reference") {
+        destroy_node(*n);
+      }
       return {};
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "n is the node allocate_node just made, not yet linked; its key is absent (checked under lock_ above)") {
       auto inserted = table_.try_insert(*n);
       RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::set: unexpected duplicate key");
-      lock_.unlock();
+      locked.unlock();
       return {};
     }
   }
@@ -360,15 +374,15 @@ public:
    * with `error::not_found` if absent.
    */
   [[nodiscard]] result<void> erase(const OwnerKey &owner) & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (!found) {
-      lock_.unlock();
+      locked.unlock();
       return reloco::unexpected(found.error());
     }
     node &n = found->get();
-    RELOCO_UNSAFE("@@REASON@@") { table_.remove(n); }
-    lock_.unlock();
+    RELOCO_UNSAFE("n is a node of table_ found under lock_, as remove requires") { table_.remove(n); }
+    locked.unlock();
     destroy_node(n);
     return {};
   }
@@ -391,7 +405,6 @@ private:
   /** @brief Extracts the owner key from a registry node. */
   struct owner_of {
     // the result aliases the node parameter (annotated), not the stateless functor object.
-    // NOLINTNEXTLINE(reloco-lifetime-annotations)
     const OwnerKey &operator()(const node &n RELOCO_LIFETIMEBOUND) const & noexcept { return n.owner; }
   };
 
@@ -403,7 +416,8 @@ private:
     return std::move(*created);
   }
 
-  [[nodiscard]] static result<node *> allocate_node(const OwnerKey &owner, allocator_ref alloc, T value) noexcept {
+  [[nodiscard]] static result<node *> allocate_node(const OwnerKey &owner, allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                    T value) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       auto block = alloc.allocate(sizeof(node), alignof(node));

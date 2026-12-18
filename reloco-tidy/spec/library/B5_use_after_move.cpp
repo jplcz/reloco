@@ -24,7 +24,9 @@ using rules::sink;
 void bad_unique_after_move() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> other = std::move(p);
-  sink(static_cast<long>(p->size())); // expect: reloco-use-after-move
+  RULES_UNSAFE("assumes p is not null: the borrow check shows it was moved from") {
+    sink(static_cast<long>(p->size())); // expect: reloco-borrow
+  }
 }
 
 // case: good unique_reassigned_after_move run
@@ -32,22 +34,28 @@ void good_unique_reassigned_after_move() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> other = std::move(p);
   p = std::make_unique<std::string>(10, 'y');
-  sink(static_cast<long>(p->size() + other->size()));
+  RULES_UNSAFE("p was assigned just above and other took p's first value: neither is null") {
+    sink(static_cast<long>(p->size() + other->size()));
+  }
 }
 
 // case: bad closure_after_owner_moved run
 void bad_closure_after_owner_moved() {
   auto p = std::make_unique<std::string>(40, 'x');
-  auto read = [&]() { return static_cast<long>(p->size()); };
+  auto read = [&]() {
+    RULES_UNSAFE("assumes p is not null: the borrow check shows it is moved from before the call") {
+      return static_cast<long>(p->size());
+    }
+  };
   std::unique_ptr<std::string> other = std::move(p);
-  sink(read()); // expect: reloco-use-after-move|reloco-borrow-check
+  sink(read()); // expect: reloco-borrow
 }
 
 // case: bad reloco_unique_after_move
 // reloco::unique_ptr checks for null before it dereferences, so it is not run; the rule holds all the same.
 void bad_reloco_unique_after_move() {
   auto made = reloco::unique_ptr<std::string>::try_create(40, 'x');
-  reloco::unique_ptr<std::string> p = std::move(*made);
+  reloco::unique_ptr<std::string> p = std::move(made.value());
   reloco::unique_ptr<std::string> other = std::move(p);
-  sink(static_cast<long>(p->size())); // expect: reloco-use-after-move
+  sink(static_cast<long>(p->size())); // expect: reloco-borrow
 }

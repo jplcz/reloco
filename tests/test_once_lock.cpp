@@ -14,88 +14,98 @@
 
 TEST(OnceLockTest, StartsEmpty) {
   reloco::once_lock<int> cell;
-  EXPECT_EQ(cell.get(), nullptr);
-  EXPECT_EQ(cell.get_mut(), nullptr);
+  EXPECT_FALSE(cell.try_get());
+  EXPECT_FALSE(cell.try_get_mut());
 }
 
 TEST(OnceLockTest, TrySetInitializesAnEmptyCell) {
-  reloco::once_lock<int> cell;
-  ASSERT_TRUE(cell.try_set(42));
-  ASSERT_NE(cell.get(), nullptr);
-  EXPECT_EQ(*cell.get(), 42);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
+    ASSERT_TRUE(cell.try_set(42));
+    ASSERT_TRUE(cell.try_get());
+    EXPECT_EQ(cell.try_get().value().get(), 42);
+  }
 }
 
 TEST(OnceLockTest, TrySetFailsOnAnAlreadyInitializedCell) {
-  reloco::once_lock<int> cell;
-  ASSERT_TRUE(cell.try_set(1));
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
+    ASSERT_TRUE(cell.try_set(1));
 
-  auto second = cell.try_set(2);
-  ASSERT_FALSE(second);
-  EXPECT_EQ(second.error(), reloco::error::already_exists);
-  EXPECT_EQ(*cell.get(), 1); // unchanged
+    auto second = cell.try_set(2);
+    ASSERT_FALSE(second);
+    EXPECT_EQ(second.error(), reloco::error::already_exists);
+    EXPECT_EQ(cell.try_get().value().get(), 1); // unchanged
+  }
 }
 
 TEST(OnceLockTest, GetMutAllowsInPlaceMutation) {
-  reloco::once_lock<std::string> cell;
-  ASSERT_TRUE(cell.try_set("hello"));
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<std::string> cell;
+    ASSERT_TRUE(cell.try_set("hello"));
 
-  auto *mut = cell.get_mut();
-  ASSERT_NE(mut, nullptr);
-  *mut += " world";
+    auto mut = cell.try_get_mut();
+    ASSERT_TRUE(mut);
+    mut.value().get() += " world";
 
-  const auto get_v = cell.get();
-  ASSERT_NE(get_v, nullptr);
+    const auto get_v = cell.try_get();
+    ASSERT_TRUE(get_v);
 
-  EXPECT_EQ(*get_v, "hello world");
+    EXPECT_EQ(get_v.value().get(), "hello world");
+  }
 }
 
 TEST(OnceLockTest, GetOrTryInitRunsInitializerExactlyOnceOnAnEmptyCell) {
-  reloco::once_lock<int> cell;
-  int init_calls = 0;
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
+    int init_calls = 0;
 
-  auto first = cell.get_or_try_init([&]() -> reloco::result<int> {
-    ++init_calls;
-    return 7;
-  });
-  ASSERT_TRUE(first);
-  EXPECT_EQ(**first, 7);
-  EXPECT_EQ(init_calls, 1);
+    auto first = cell.get_or_try_init([&]() -> reloco::result<int> {
+      ++init_calls;
+      return 7;
+    });
+    ASSERT_TRUE(first);
+    EXPECT_EQ(first.value().get(), 7);
+    EXPECT_EQ(init_calls, 1);
 
-  auto second = cell.get_or_try_init([&]() -> reloco::result<int> {
-    ++init_calls;
-    return 99;
-  });
-  ASSERT_TRUE(second);
-  EXPECT_EQ(**second, 7);   // still the first value
-  EXPECT_EQ(init_calls, 1); // initializer not called again
+    auto second = cell.get_or_try_init([&]() -> reloco::result<int> {
+      ++init_calls;
+      return 99;
+    });
+    ASSERT_TRUE(second);
+    EXPECT_EQ(second.value().get(), 7);   // still the first value
+    EXPECT_EQ(init_calls, 1); // initializer not called again
+  }
 }
 
 TEST(OnceLockTest, GetOrTryInitPropagatesInitializerFailureAndAllowsRetry) {
-  reloco::once_lock<int> cell;
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
 
-  auto failed =
-      cell.get_or_try_init([]() -> reloco::result<int> { return reloco::unexpected(reloco::error::out_of_range); });
-  ASSERT_FALSE(failed);
-  EXPECT_EQ(failed.error(), reloco::error::out_of_range);
-  EXPECT_EQ(cell.get(), nullptr); // still empty, may retry
+    auto failed =
+        cell.get_or_try_init([]() -> reloco::result<int> { return reloco::unexpected(reloco::error::out_of_range); });
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error(), reloco::error::out_of_range);
+    EXPECT_FALSE(cell.try_get()); // still empty, may retry
 
-  auto retried = cell.get_or_try_init([]() -> reloco::result<int> { return 5; });
-  ASSERT_TRUE(retried);
-  EXPECT_EQ(**retried, 5);
+    auto retried = cell.get_or_try_init([]() -> reloco::result<int> { return 5; });
+    ASSERT_TRUE(retried);
+    EXPECT_EQ(retried.value().get(), 5);
+  }
 }
 
 TEST(OnceLockTest, GetOrInitRunsInitializerExactlyOnceOnAnEmptyCell) {
   reloco::once_lock<int> cell;
   int init_calls = 0;
 
-  int &first = cell.get_or_init([&]() -> int {
+  const int &first = cell.get_or_init([&]() -> int {
     ++init_calls;
     return 7;
   });
   EXPECT_EQ(first, 7);
   EXPECT_EQ(init_calls, 1);
 
-  int &second = cell.get_or_init([&]() -> int {
+  const int &second = cell.get_or_init([&]() -> int {
     ++init_calls;
     return 99;
   });
@@ -109,7 +119,7 @@ TEST(OnceLockTest, GetOrInitReturnsExistingValueWithoutCallingInitializer) {
   ASSERT_TRUE(cell.try_set(42));
 
   bool called = false;
-  int &value = cell.get_or_init([&]() -> int {
+  const int &value = cell.get_or_init([&]() -> int {
     called = true;
     return 0;
   });
@@ -118,16 +128,18 @@ TEST(OnceLockTest, GetOrInitReturnsExistingValueWithoutCallingInitializer) {
 }
 
 TEST(OnceLockTest, TakeResetsAnInitializedCellAndReturnsThePreviousValue) {
-  reloco::once_lock<int> cell;
-  ASSERT_TRUE(cell.try_set(3));
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
+    ASSERT_TRUE(cell.try_set(3));
 
-  auto taken = cell.take();
-  ASSERT_TRUE(taken);
-  EXPECT_EQ(*taken, 3);
-  EXPECT_EQ(cell.get(), nullptr);
+    auto taken = cell.take();
+    ASSERT_TRUE(taken);
+    EXPECT_EQ(*taken, 3);
+    EXPECT_FALSE(cell.try_get());
 
-  ASSERT_TRUE(cell.try_set(4));
-  EXPECT_EQ(*cell.get(), 4);
+    ASSERT_TRUE(cell.try_set(4));
+    EXPECT_EQ(cell.try_get().value().get(), 4);
+  }
 }
 
 TEST(OnceLockTest, TakeOnAnEmptyCellFailsWithNotInitialized) {
@@ -138,31 +150,33 @@ TEST(OnceLockTest, TakeOnAnEmptyCellFailsWithNotInitialized) {
 }
 
 TEST(OnceLockTest, ConcurrentGetOrTryInitFromMultipleThreadsRunsInitializerExactlyOnce) {
-  reloco::once_lock<int> cell;
-  std::atomic<int> init_calls{0};
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_lock<int> cell;
+    std::atomic<int> init_calls{0};
 
-  auto worker = [&]() noexcept -> int {
-    auto result = cell.get_or_try_init([&]() -> reloco::result<int> {
-      init_calls.fetch_add(1, std::memory_order_relaxed);
-      return 123;
+    auto worker = [&]() noexcept -> int {
+      auto result = cell.get_or_try_init([&]() -> reloco::result<int> {
+        init_calls.fetch_add(1, std::memory_order_relaxed);
+        return 123;
+      });
+      return result ? result.value().get() : -1;
+    };
+
+    auto h1_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      auto h1 = s.spawn(worker);
+      auto h2 = s.spawn(worker);
+      auto h3 = s.spawn(worker);
+      ASSERT_TRUE(h1);
+      ASSERT_TRUE(h2);
+      ASSERT_TRUE(h3);
+
+      EXPECT_EQ(std::move(*h1).join(), 123);
+      EXPECT_EQ(std::move(*h2).join(), 123);
+      EXPECT_EQ(std::move(*h3).join(), 123);
     });
-    return result ? **result : -1;
-  };
-
-  auto h1_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto h1 = s.spawn(worker);
-    auto h2 = s.spawn(worker);
-    auto h3 = s.spawn(worker);
-    ASSERT_TRUE(h1);
-    ASSERT_TRUE(h2);
-    ASSERT_TRUE(h3);
-
-    EXPECT_EQ(std::move(*h1).join(), 123);
-    EXPECT_EQ(std::move(*h2).join(), 123);
-    EXPECT_EQ(std::move(*h3).join(), 123);
-  });
-  ASSERT_TRUE(h1_scope.has_value());
-  EXPECT_EQ(init_calls.load(), 1);
+    ASSERT_TRUE(h1_scope.has_value());
+    EXPECT_EQ(init_calls.load(), 1);
+  }
 }
 
 TEST(OnceLockTest, OnceLockIsSendAndSyncWhenTIsSendAndSync) {

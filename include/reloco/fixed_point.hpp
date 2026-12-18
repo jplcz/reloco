@@ -299,7 +299,7 @@ public:
 
     coefficients[0] = from_int(1);
     for (std::size_t n = 1; n < taylor_terms; ++n)
-      // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+      // Intentional low-limb/bit extraction: wrap-around is the operation.
       coefficients[n] = coefficients[n - 1] / from_int(static_cast<unsigned>(n));
 
     fixed_point result = taylor_eval(span<const fixed_point>(coefficients.data(), taylor_terms), reduced);

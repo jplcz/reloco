@@ -97,7 +97,7 @@ TEST(CollectionViewTest, ReadOnlyViewOverStdArrayReportsSizeAndAccess) {
   EXPECT_TRUE(cv.supports_direct_access());
   EXPECT_EQ(cv.at(1), 5);
 
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(cv.data()[2], 6); }
+  RELOCO_UNSAFE("the view covers 3 live elements, so data()[2] is in range") { EXPECT_EQ(cv.data()[2], 6); }
 }
 
 TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughAt) {
@@ -122,13 +122,15 @@ TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughData) {
 
   ASSERT_TRUE(mcv.data() != nullptr);
 
-  RELOCO_UNSAFE("@@REASON@@") { mcv.data()[2] = 42; }
+  RELOCO_UNSAFE("the view covers the 3 elements of a, so data()[2] is in range") { mcv.data()[2] = 42; }
 
   EXPECT_EQ(a[2], 42);
 
   auto data_result = mcv.try_data();
   ASSERT_TRUE(data_result.has_value());
-  RELOCO_UNSAFE("@@REASON@@") { (*data_result)[0] = 7; }
+  RELOCO_UNSAFE("try_data succeeded, so it points at the 3 elements of a; index 0 is in range") {
+    (*data_result)[0] = 7;
+  }
 
   EXPECT_EQ(a[0], 7);
 }
@@ -158,15 +160,19 @@ TEST(CollectionViewTest, MutableViewInheritsReadOnlyAccessors) {
 }
 
 TEST(CollectionViewTest, MutableViewOverStdArrayMutatesThroughAt) {
-  std::array<int, 2> a{5, 6};
-  mutable_collection_view<int> mcv(a);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::array<int, 2> a{5, 6};
+    mutable_collection_view<int> mcv(a);
 
-  mcv.at(0) = 50;
-  EXPECT_EQ(a[0], 50);
+    mcv.at(0) = 50;
+    EXPECT_EQ(a[0], 50);
 
-  RELOCO_UNSAFE("@@REASON@@") { mcv.data()[1] = 60; }
+    RELOCO_UNSAFE("the view covers live elements of the array it wraps, so data()[1] is in range") {
+      mcv.data()[1] = 60;
+    }
 
-  EXPECT_EQ(a[1], 60);
+    EXPECT_EQ(a[1], 60);
+  }
 }
 
 TEST(CollectionViewTest, MutableViewRejectsConstRelocoArray) {

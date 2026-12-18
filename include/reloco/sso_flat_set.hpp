@@ -43,7 +43,8 @@ public:
   using base::base;
   using typename base::size_type;
 
-  [[nodiscard]] static result<sso_flat_set> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<sso_flat_set> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                         size_type initial_cap = 0) noexcept {
     auto res = base::try_allocate(alloc, initial_cap);
     if (!res)
       return reloco::unexpected(res.error());
@@ -57,7 +58,7 @@ public:
   /**
    * @brief Performs a deep copy of the set using a specific allocator.
    */
-  [[nodiscard]] result<sso_flat_set> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<sso_flat_set> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
       return reloco::unexpected(res.error());
@@ -115,13 +116,19 @@ struct container_ref_traits<sso_flat_set<T, InlineCapacity, Compare>> {
     if (!found_res) {
       return nullptr;
     }
-    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
+    RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not change "
+                  "what the ordering or hash reads (see findings: set elements handed out writable)") {
+      return const_cast<element_type *>(&found_res->get());
+    }
   }
 
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     c.for_each([visitor_ctx, visit](const T &val) noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+      RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not "
+                    "change what the ordering or hash reads (see findings: set elements handed out writable)") {
+        visit(visitor_ctx, val, const_cast<T &>(val));
+      }
     });
   }
 };

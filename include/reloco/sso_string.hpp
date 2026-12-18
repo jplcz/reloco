@@ -108,7 +108,7 @@ public:
 
   constexpr basic_sso_string() noexcept : basic_sso_string(default_allocator()) {}
 
-  constexpr explicit basic_sso_string(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  constexpr explicit basic_sso_string(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
 
   basic_sso_string(const basic_sso_string &) = delete;
   basic_sso_string &operator=(const basic_sso_string &) = delete;
@@ -154,7 +154,8 @@ public:
    * @brief Allocates and initializes a `basic_sso_string` from @p sv, using
    * the given allocator.
    */
-  [[nodiscard]] static result<basic_sso_string> try_allocate(allocator_ref alloc, view_type sv = view_type()) noexcept {
+  [[nodiscard]] static result<basic_sso_string> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                             view_type sv = view_type()) noexcept {
     basic_sso_string str(alloc);
     if (!sv.empty()) {
       auto res = str.try_append(sv);
@@ -175,7 +176,7 @@ public:
   /**
    * @brief Fallible deep copy using a caller-chosen allocator.
    */
-  [[nodiscard]] result<basic_sso_string> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<basic_sso_string> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     return try_allocate(alloc, view());
   }
 
@@ -205,7 +206,6 @@ public:
   [[nodiscard]] constexpr size_type capacity() const noexcept { return cap_; }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
   // The allocator is externally owned, not part of this object; the handle may outlive it.
-  // NOLINTNEXTLINE(reloco-ref-qualified-member,reloco-lifetime-annotations)
   [[nodiscard]] constexpr allocator_ref get_allocator() const noexcept { return alloc_; }
   [[nodiscard]] constexpr bool is_inline() const noexcept { return data_ == sso_buf_; }
 
@@ -569,7 +569,7 @@ public:
   /**
    * @brief Returns a null-terminated pointer suitable for C-string interop.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: like `unique_ptr::unsafe_get`,
+   * Marked `RELOCO_UNSAFE`: like `unique_ptr::unsafe_get`,
    * this hands out a raw pointer with no bounds tracking of its own -- the
    * caller must not read past the null terminator or outlive `*this`.
    */
@@ -602,23 +602,24 @@ public:
   [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data(), size_); }
 
   // Implicit by design: part of the documented value-like API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   [[nodiscard]] operator view_type() const & noexcept RELOCO_LIFETIMEBOUND { return view(); }
 
   // std-interop-begin: implicit view into std::basic_string_view for std APIs.
   // Implicit by design: part of the documented value-like API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   [[nodiscard]] operator std::basic_string_view<CharT, TraitsT>() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string_view<CharT, TraitsT>(data(), size_); }
+    RELOCO_UNSAFE("data() points at size_ live characters of this string, which the view borrows (lifetimebound)") {
+      return std::basic_string_view<CharT, TraitsT>(data(), size_);
+    }
   }
   // std-interop-end
 
   // std-interop-begin: opt-in conversion to std::basic_string for interop
   // with APIs that already speak std::string; never used internally.
   // Allocates through std::allocator; its failure mode is the standard library's, not ours.
-  // NOLINTNEXTLINE(reloco-noexcept)
   explicit operator std::basic_string<CharT, TraitsT>() const {
-    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string<CharT, TraitsT>(data(), size_); }
+    RELOCO_UNSAFE("data() points at size_ live characters of this string, copied into the new std::basic_string") {
+      return std::basic_string<CharT, TraitsT>(data(), size_);
+    }
   }
   // std-interop-end
 

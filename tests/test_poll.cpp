@@ -27,7 +27,11 @@ struct not_a_future {
   int poll(int) { return 0; }
 };
 
-void bump(void *data) noexcept { ++*static_cast<int *>(data); }
+void bump(void *data) noexcept {
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointers point at live objects the test made") {
+    ++*static_cast<int *>(data);
+  }
+}
 
 } // namespace
 

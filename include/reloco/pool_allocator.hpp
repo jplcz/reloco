@@ -60,6 +60,7 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "send_sync.hpp"
+#include "unique_lock.hpp"
 
 #include <cstddef>
 
@@ -123,8 +124,8 @@ public:
    *   one reserved, hidden block used to hold the slab's own link to the
    *   next one (see the file docs), plus at least one usable block.
    */
-  constexpr pool_allocator_context(std::size_t block_size, std::size_t block_alignment, allocator_ref upstream,
-                                   std::size_t slab_bytes) noexcept
+  constexpr pool_allocator_context(std::size_t block_size, std::size_t block_alignment,
+                                   allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
       : block_size_(block_size), block_alignment_(block_alignment), upstream_(upstream), slab_bytes_(slab_bytes) {
     RELOCO_ASSERT(block_size_ >= sizeof(void *),
                   "pool_allocator: block_size must be >= sizeof(void*) to hold an intrusive free-list link");
@@ -159,14 +160,20 @@ public:
       return reloco::unexpected(error::allocation_failed);
 
     for (;;) {
-      lock_.lock();
+      unique_lock<Lock> locked(lock_);
       if (free_list_ != nullptr) {
         void *ptr = free_list_;
-        RELOCO_UNSAFE("@@REASON@@") { free_list_ = *static_cast<void **>(ptr); }
-        lock_.unlock();
-        RELOCO_UNSAFE("@@REASON@@") { return mem_block{ptr, block_size_}; }
+        RELOCO_UNSAFE("the free list links free blocks of this pool's slabs, each at least a pointer in size and "
+                      "aligned for one, under lock_; ptr is its non-null head") {
+          free_list_ = *static_cast<void **>(ptr);
+        }
+        locked.unlock();
+        RELOCO_UNSAFE(
+            "ptr is a free block of block_size_ bytes just unlinked under lock_; it is handed to the caller alone") {
+          return mem_block{ptr, block_size_};
+        }
       }
-      lock_.unlock();
+      locked.unlock();
 
       // Kernel-style "unlock, allocate, relock": never call into the
       // upstream allocator -- which may block/sleep -- while holding
@@ -179,15 +186,19 @@ public:
     }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   void deallocate_block(void *ptr, std::size_t bytes) noexcept {
     (void)bytes;
     RELOCO_DEBUG_ASSERT(bytes == block_size_,
                         "pool_allocator: deallocate() called with a size that does not match this pool's "
                         "fixed block_size");
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") { *static_cast<void **>(ptr) = free_list_; }
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("this function's contract: ptr is a block of this pool, at least a pointer in size and aligned for "
+                  "one, that the caller no longer uses") {
+      *static_cast<void **>(ptr) = free_list_;
+    }
     free_list_ = ptr;
-    lock_.unlock();
+    locked.unlock();
   }
 
 private:
@@ -200,14 +211,15 @@ private:
   // free_list_. Called with lock_ NOT held; only reacquires it once the
   // (potentially slow/blocking) upstream call has already completed.
   [[nodiscard]] result<void> refill() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the slab is carved into blocks of block_size_ bytes, each at least a pointer and aligned for one, "
+                  "linked into the free list under lock_") {
       auto slab_res = upstream_.allocate(slab_bytes_, block_alignment_);
       if (!slab_res)
         return reloco::unexpected(slab_res.error());
 
       auto *base = static_cast<std::byte *>(slab_res->ptr);
 
-      lock_.lock();
+      unique_lock<Lock> locked(lock_);
       *reinterpret_cast<void **>(static_cast<void *>(base)) = slab_list_;
       slab_list_ = base;
 
@@ -216,7 +228,7 @@ private:
         *reinterpret_cast<void **>(static_cast<void *>(block)) = free_list_;
         free_list_ = block;
       }
-      lock_.unlock();
+      locked.unlock();
       return {};
     }
   }
@@ -224,7 +236,8 @@ private:
   void release_all_slabs() noexcept {
     void *slab = slab_list_;
     while (slab != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("slab_list_ links the slabs this pool took from upstream with slab_bytes_ each, through their "
+                    "first word; each is freed once") {
         void *next = *static_cast<void **>(slab);
         upstream_.deallocate(slab, slab_bytes_);
         slab = next;
@@ -254,11 +267,18 @@ template <typename Lock> struct allocator_traits<pool_allocator_tag<Lock>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_allocate_block(bytes, alignment); }
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
+      return ctx->try_allocate_block(bytes, alignment);
+    }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate_block(ptr, bytes); }
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a block from it (this function's contract)") {
+      ctx->deallocate_block(ptr, bytes);
+    }
   }
 
   // NOTE: `expand_in_place`, `reallocate`, and `advise` are intentionally
@@ -284,8 +304,8 @@ template <typename Lock> struct allocator_traits<pool_allocator_tag<Lock>> {
  */
 template <typename Lock = null_mutex> class RELOCO_OWNER pool_allocator {
 public:
-  constexpr pool_allocator(std::size_t block_size, std::size_t block_alignment, allocator_ref upstream,
-                           std::size_t slab_bytes) noexcept
+  constexpr pool_allocator(std::size_t block_size, std::size_t block_alignment,
+                           allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
       : context_(block_size, block_alignment, upstream, slab_bytes) {}
 
   pool_allocator(const pool_allocator &) = delete;

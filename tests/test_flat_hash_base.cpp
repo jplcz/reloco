@@ -189,12 +189,14 @@ TEST(FlatHashBaseTest, ClearEmptiesTheTable) {
 }
 
 TEST(FlatHashBaseTest, DestructorDestroysNonTrivialElements) {
-  auto table = string_set::try_create();
-  ASSERT_TRUE(table);
-  for (const char *s : {"delta", "alpha", "charlie", "bravo"}) {
-    ASSERT_TRUE(table->try_insert(std::string(s)));
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    auto table = string_set::try_create();
+    ASSERT_TRUE(table);
+    for (const char *s : {"delta", "alpha", "charlie", "bravo"}) {
+      ASSERT_TRUE(table->try_insert(std::string(s)));
+    }
+    EXPECT_EQ(table->size(), 4u);
   }
-  EXPECT_EQ(table->size(), 4u);
 }
 
 TEST(FlatHashBaseTest, MoveConstructionTransfersOwnership) {

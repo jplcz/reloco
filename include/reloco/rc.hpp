@@ -25,12 +25,12 @@
  *
  * Every fallible entry point returns `reloco::result<T>` (see `error.hpp`).
  *
- * Like `shared_ptr.hpp`, this file's `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`: the
+ * Like `shared_ptr.hpp`, this file keeps its raw operations in narrow
+ * `RELOCO_UNSAFE("reason")` blocks: the
  * control blocks placement-new/placement-destroy directly into raw
  * allocator storage, which has no bounds-tracked alternative. The public
  * `rc`/`weak_rc` API itself never exposes a raw pointer or caller-supplied
- * storage and is not `RELOCO_UNSAFE_BUFFER_USAGE`, except for
+ * storage and is not marked `RELOCO_UNSAFE`, except for
  * `unsafe_get()`.
  */
 
@@ -55,9 +55,10 @@ template <typename T> class enable_rc_from_this;
 template <typename T> class rc;
 
 template <typename Tp, typename... Args>
-[[nodiscard]] result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc, Args &&...args) noexcept;
+[[nodiscard]] result<rc<Tp>> try_allocate_combined_rc(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                      Args &&...args) noexcept;
 template <typename Tp, typename F>
-[[nodiscard]] result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc, F &&make) noexcept;
+[[nodiscard]] result<rc<Tp>> try_allocate_cyclic_rc(allocator_ref alloc RELOCO_LIFETIMEBOUND, F &&make) noexcept;
 
 namespace detail {
 
@@ -122,12 +123,12 @@ struct RELOCO_EXPORT rc_control_block {
 // Object and control block live in two separate allocator blocks: the
 // object's storage is freed as soon as the last `rc` releases it,
 // independently of any surviving `weak_rc`.
-// NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
+// Control blocks reference their object/allocator by design.
 template <typename T> struct rc_control_block_separate final : rc_control_block {
   T *ptr_;
   allocator_ref alloc_;
 
-  rc_control_block_separate(T *ptr, allocator_ref alloc) noexcept : ptr_(ptr), alloc_(alloc) {}
+  rc_control_block_separate(T *ptr, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : ptr_(ptr), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -150,17 +151,18 @@ template <typename T> struct rc_control_block_separate final : rc_control_block 
 // Object storage is embedded directly in the control block: a single
 // allocation, but the whole block (object bytes included) stays alive until
 // the last `weak_rc` also releases it.
-// NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
+// Control blocks reference their object/allocator by design.
 template <typename T> struct rc_control_block_combined final : rc_control_block {
-  // NOLINTNEXTLINE(reloco-no-c-array): raw aligned storage for in-place construction of T.
+  // Raw aligned storage for in-place construction of T.
   RELOCO_UNSAFE("raw storage for the shared value, alive while the strong count is not zero")
   alignas(T) std::byte storage_[sizeof(T)];
   allocator_ref alloc_;
 
   // ReSharper disable once CppPossiblyUninitializedMember
-  explicit rc_control_block_combined(allocator_ref alloc) noexcept : alloc_(alloc) {} // NOLINT(*-pro-type-member-init)
+  explicit rc_control_block_combined(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
+      : alloc_(alloc) {} // NOLINT(*-pro-type-member-init)
 
-  // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
+  // Aliasing/in-place storage cast required by the control-block design.
   T *object() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("storage_ is sized and aligned for a T; callers use the pointer only while the strong count keeps "
                   "the T alive") {
@@ -207,7 +209,6 @@ public:
 
   constexpr rc() noexcept = default;
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr rc(std::nullptr_t) noexcept {}
 
   rc(const rc &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
@@ -221,7 +222,6 @@ public:
   /** @brief Converting copy from a compatible `rc<U>`. */
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   rc(const rc<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE(
         "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
@@ -246,7 +246,6 @@ public:
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr rc(rc<U> &&other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     other.ptr_ = nullptr;
     other.block_ = nullptr;
@@ -460,7 +459,8 @@ public:
   template <typename U> bool owner_before(const weak_rc<U> &other) const noexcept { return block_ < other.block_; }
 
 private:
-  constexpr rc(detail::rc_control_block *block, T *ptr) noexcept : ptr_(ptr), block_(block) {}
+  RELOCO_UNSAFE("adopts one strong count of block: callers took it, and ptr is the object block manages")
+  constexpr rc(detail::rc_control_block *block RELOCO_LIFETIMEBOUND, T *ptr) noexcept : ptr_(ptr), block_(block) {}
 
   T *ptr_{nullptr};
   detail::rc_control_block *block_{nullptr};
@@ -521,7 +521,6 @@ public:
   constexpr weak_rc() noexcept = default;
 
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_rc(const rc<T> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE(
         "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
@@ -539,7 +538,6 @@ public:
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_rc(const weak_rc<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE("block_ is null or the control block other holds a weak count in, and other outlives this call") {
       if (block_ != nullptr)
@@ -604,7 +602,9 @@ public:
       if (!block_->try_add_shared())
         return reloco::unexpected(error::pointer_expired);
     }
-    return rc<T>(block_, ptr_);
+    RELOCO_UNSAFE("the strong count was taken just above; ptr_ is the object block_ manages") {
+      return rc<T>(block_, ptr_);
+    }
   }
 
   /** @brief Rust `Weak::upgrade`: same as `lock()`. */
@@ -719,7 +719,7 @@ private:
  * releases it.
  */
 template <typename T, typename... Args>
-[[nodiscard]] result<rc<T>> try_allocate_rc(allocator_ref alloc, Args &&...args) noexcept {
+[[nodiscard]] result<rc<T>> try_allocate_rc(allocator_ref alloc RELOCO_LIFETIMEBOUND, Args &&...args) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     auto object_block = alloc.allocate(sizeof(T), alignof(T));
@@ -870,7 +870,7 @@ rc<T> static_pointer_cast(const rc<U> &other) noexcept {
 }
 
 template <typename T, typename U> rc<T> dynamic_pointer_cast(const rc<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): explicit dynamic_pointer_cast, the caller asked for it.
+  // Explicit dynamic_pointer_cast, the caller asked for it.
   if (auto *ptr = dynamic_cast<T *>(other.get()))
     RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns") { return rc<T>(other, ptr); }
   return rc<T>();
@@ -885,7 +885,7 @@ rc<T> const_pointer_cast(const rc<U> &other) noexcept {
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T")
 rc<T> reinterpret_pointer_cast(const rc<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
+  // Aliasing/in-place storage cast required by the control-block design.
   return rc<T>(other, reinterpret_cast<T *>(other.get()));
 }
 

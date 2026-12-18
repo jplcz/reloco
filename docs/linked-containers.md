@@ -23,13 +23,13 @@ For everything else prefer `vector`/`vec_deque` (better cache locality).
 
 ## Which one do I pick?
 
-| Container | Header | Built on | Links per node | Tail ops (`back`, `push_back`) | O(1) erase at iterator | Iteration |
+| Container | Header | Built on | Links per node | Tail ops (`back`, `push_back`) | O(1) removal at a cursor | Iteration |
 |-----------|--------|----------|----------------|-------------------------------|------------------------|-----------|
-| `tailq<T>` | `tailq.hpp` | `c_tailq` | 2 pointers | yes | yes (`erase`) | forward |
-| `stailq<T>` | `stailq.hpp` | `c_stailq` | 1 pointer | yes (no `pop_back`) | after a position (`erase_after`) | forward |
-| `slist<T>` | `slist.hpp` | `c_slist` | 1 pointer | no | after a position (`erase_after`) | forward |
-| `list<T>` | `list.hpp` | `c_list` | 2 pointers | no | yes (`erase`) | forward |
-| `circular_list<T>` | `circular_list.hpp` | `c_list_head` | 2 pointers | yes | yes (`erase`) | bidirectional |
+| `tailq<T>` | `tailq.hpp` | `c_tailq` | 2 pointers | yes | yes (`try_remove_current`) | forward |
+| `stailq<T>` | `stailq.hpp` | `c_stailq` | 1 pointer | yes (no `pop_back`) | after it (`try_remove_next`) | forward |
+| `slist<T>` | `slist.hpp` | `c_slist` | 1 pointer | no | after it (`try_remove_next`) | forward |
+| `list<T>` | `list.hpp` | `c_list` | 2 pointers | no | yes (`try_remove_current`) | forward |
+| `circular_list<T>` | `circular_list.hpp` | `c_list_head` | 2 pointers | yes | yes (`try_remove_current`) | bidirectional |
 
 Rule of thumb: `tailq` is the general-purpose choice, `stailq` a cheap FIFO, `slist` a cheap stack, `list` a stack
 that also needs O(1) erase, `circular_list` when you need to walk backwards.
@@ -53,11 +53,12 @@ queue.front().id;            // checked tier: asserts the container is not empty
 queue.try_back();            // fallible tier: error::container_empty instead of asserting
 // unsafe_front()/unsafe_back() are the explicitly-unsafe tier (debug assert only).
 
-// erase(it) is O(1) and returns the iterator following the erased element.
-auto it = queue.erase(queue.cbegin());
-
-// Insert before a position; before end() means "append" on containers that have a tail.
-(void)queue.try_insert(queue.cend(), job{2});
+// Edits at a position go through a cursor, which holds the one mutable borrow of the list (Rust: CursorMut).
+// An iterator only reads: handing one back to a mutating call would change the list while it borrows it.
+auto cur = queue.cursor_front();
+auto removed = cur.try_remove_current(); // O(1); returns the element, the cursor moves to the one that followed
+cur.move_prev();                         // past the front is the "ghost" position, past the back too
+(void)cur.try_insert_before(job{2});     // before the ghost means "append" on containers that have a tail
 
 job last = queue.pop_back(); // removes the element and returns it by value (T must be nothrow move-constructible)
 ```
@@ -70,15 +71,25 @@ reloco::tailq<job> q(my_allocator_ref);
 auto copy = q.try_clone(other_allocator_ref); // deep copy, result<tailq<job>>; also try_clone() with q's allocator
 ```
 
-Singly linked containers erase *after* a position because they cannot find a node's predecessor:
+Singly linked containers remove *after* the cursor because they cannot find a node's predecessor:
 
 ```cpp
 reloco::slist<job> stack;
 (void)stack.try_push_front(job{1});
 (void)stack.try_push_front(job{2});
-// Removes the element following begin(); try_erase_after reports invalid_argument (end()) or out_of_bounds
-// (nothing follows) instead of asserting.
-stack.erase_after(stack.cbegin());
+auto cur = stack.cursor_front();
+// Removes the element following the cursor (the front, from the ghost); out_of_bounds when nothing follows.
+auto next = cur.try_remove_next();
+```
+
+Moving nodes between lists also goes through cursors: splice a whole list in, split one off, or take a single element
+out as a one-element list. Nothing is allocated and moved elements keep their addresses:
+
+```cpp
+auto cur = a.cursor_front();
+auto rest = cur.split_after();                  // everything after the cursor, as a new list
+(void)cur.try_splice_after(std::move(rest));    // and back again
+auto one = b.cursor_front().try_remove_current_as_list(); // doubly linked; try_remove_next_as_list on singly linked
 ```
 
 ## API summary
@@ -90,9 +101,10 @@ Everything below is available on every container unless a capability is named.
 | Construction | `explicit C(allocator_ref = default_allocator())` (does not allocate), `try_create()`, `try_allocate(alloc)`, `try_clone()`, `try_clone(alloc)`; move-only |
 | Capacity | `size()` (O(1)), `empty()`, `get_allocator()` |
 | Access | `front()`, `try_front()`, `unsafe_front()`; `back()`, `try_back()`, `unsafe_back()` *(tail)* |
-| Insert | `try_emplace_front`/`try_push_front`; `try_emplace_back`/`try_push_back` *(tail)*; `try_emplace_after`/`try_insert_after` (position must not be `end()`); `try_emplace`/`try_insert` before a position *(doubly linked)* |
-| Remove | `pop_front`/`try_pop_front`; `pop_back`/`try_pop_back` *(tail and doubly linked)*; `erase(it)` *(doubly linked)*; `erase_after(it)`/`try_erase_after(it)` *(singly linked)*; `clear()` |
-| Relinking (no allocation) | `try_append(C &&)`, `try_prepend(C &)`, `try_splice(pos, other)` / `(pos, other, it)` / `(pos, other, first, last)` *(doubly linked)*, `try_splice_after(pos, other)` / `(pos, other, prev)` / `(pos, other, before_first, last)` *(singly linked)*, `reverse()`, `retain(pred)` |
+| Insert | `try_emplace_front`/`try_push_front`; `try_emplace_back`/`try_push_back` *(tail)* |
+| Remove | `pop_front`/`try_pop_front`; `pop_back`/`try_pop_back` *(tail and doubly linked)*; `clear()` |
+| Relinking (no allocation) | `try_append(C &&)`, `try_prepend(C &)`, `reverse()`, `retain(pred)` |
+| Cursor (`cursor_front()`) | `current()`, `at_ghost()`, `move_next()`, `move_prev()` *(doubly linked with a tail)*; `try_emplace_after`/`try_insert_after`; `try_emplace_before`/`try_insert_before` *(doubly linked)*; `try_remove_current`, `try_remove_current_as_list` *(doubly linked)*; `try_remove_next`, `try_remove_next_as_list` *(singly linked)*; `try_splice_after(C &&)`, `split_after()`; `try_splice_before(C &&)`, `split_before()` *(doubly linked)* |
 | Iteration | `begin`/`end`/`cbegin`/`cend`; forward iterators (bidirectional for `circular_list`) |
 
 Notes you should know about:
@@ -104,11 +116,12 @@ Notes you should know about:
 * **`try_append`/splicing** require both containers to use the same allocator (`error::invalid_argument`
   otherwise), unless the destination is empty, in which case it adopts the source's allocator. They only
   relink nodes: no allocation, no element moves, moved elements keep their addresses. Containers without a tail first
-  walk to the last node. Splicing a container into itself is `invalid_argument`. Iterator arguments must belong to the
-  source. Splicing is O(moved nodes); `try_splice` before `end()` is rejected on `list` (no tail).
-* **`try_insert(cend(), ...)`** appends on `tailq`/`circular_list` but returns `invalid_argument` on `list`, which
-  has no tail pointer.
-* **Iterator validity**: inserting never invalidates iterators; erasing invalidates only the erased element's.
+  walk to the last node. Splicing is O(moved nodes); splitting is O(split-off nodes).
+* **Cursors** hold the list's one mutable borrow, so they are move-only and positions never dangle. Besides the
+  elements a cursor can sit at the "ghost" past the last element. Before the ghost means append on
+  `tailq`/`circular_list`; `list` has no tail pointer, so inserting or splicing there returns `invalid_argument`.
+* **Iterator validity**: iterators only read. Inserting never invalidates them; removing invalidates only the removed
+  element's.
   Dereferencing `end()` is a precondition violation.
 * Elements must be nothrow move-constructible only for the `pop_*` functions that return `T` by value.
 * The containers are not trivially relocatable (the head points into the container itself).

@@ -20,6 +20,8 @@ namespace reloco {
  */
 template <typename T, typename MutexT = mutex> class RELOCO_CAPABILITY("mutex") guarded_seqlock {
   static_assert(std::is_trivially_copyable_v<T>, "Seqlock payload must be trivially copyable");
+  static_assert(std::is_default_constructible_v<T>,
+                "Seqlock payload must be default-constructible: a failed read hands out a value-initialized T");
   static_assert(is_send_v<T>, "T must be Send (safe to transfer across threads)");
 
 public:
@@ -40,7 +42,8 @@ public:
     ~write_guard() noexcept RELOCO_RELEASE() RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       if (cell_ != nullptr) {
         // Release seqlock: Publish payload to readers and transition seq to EVEN
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("cell_ is not null (checked above) and is the seqlock whose mutex this guard holds; the sequence "
+                      "goes back to even, then the mutex is released once") {
           cell_->seq_.fetch_add(1, std::memory_order_release);
           // Release hardware mutex: Allow the next writer to proceed
           cell_->mutex_.unlock();
@@ -50,24 +53,30 @@ public:
 
     [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->payload_; }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the seqlock this guard holds for "
+                    "writing, so no other writer reaches the payload") {
+        return cell_->payload_;
+      }
     }
 
     [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return &cell_->payload_; }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the seqlock this guard holds for "
+                    "writing, so no other writer reaches the payload") {
+        return &cell_->payload_;
+      }
     }
 
   private:
     friend class guarded_seqlock;
-    explicit write_guard(const guarded_seqlock *cell) noexcept : cell_(cell) {}
+    explicit write_guard(const guarded_seqlock *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const guarded_seqlock *cell_;
   };
 
   /**
    * @brief Blocks until the mutex is acquired, then initiates a write transaction.
    */
-  [[nodiscard]] write_guard write_lock() const & noexcept RELOCO_ACQUIRE() {
+  [[nodiscard]] write_guard write_lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_ACQUIRE() {
     mutex_.lock();
     seq_.fetch_add(1, std::memory_order_acquire); // Signal readers: Sequence is now ODD
     return write_guard(this);
@@ -76,7 +85,7 @@ public:
   /**
    * @brief Attempts to acquire the write lock without blocking.
    */
-  [[nodiscard]] result<write_guard> try_write_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) {
+  [[nodiscard]] result<write_guard> try_write_lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
       return reloco::unexpected(error::busy);
     seq_.fetch_add(1, std::memory_order_acquire);
@@ -90,14 +99,16 @@ public:
   class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) read_tx {
   public:
     // TSA is explicitly disabled here because readers mathematically bypass the mutex.
-    explicit read_tx(const guarded_seqlock &lock) noexcept
+    explicit read_tx(const guarded_seqlock &lock RELOCO_LIFETIMEBOUND) noexcept
         RELOCO_RETURN_TYPESTATE(unconsumed) RELOCO_NO_THREAD_SAFETY_ANALYSIS : cell_(&lock) {
-      RELOCO_UNSAFE("@@REASON@@") { start_seq_ = cell_->seq_.load(std::memory_order_acquire); }
+      RELOCO_UNSAFE("cell_ was just set from lock, a live reference this transaction borrows") {
+        start_seq_ = cell_->seq_.load(std::memory_order_acquire);
+      }
 
       // Early bailout: Only copy if the sequence is EVEN (no writer is active)
       if (start_seq_ % 2 == 0) {
 
-        // NOLINTNEXTLINE(reloco-banned-construct): trivially-copyable payload copied as raw bytes by design.
+        // Trivially-copyable payload copied as raw bytes by design.
         RELOCO_UNSAFE(
             "T is trivially copyable, and the copy is checked against the sequence number before it is used") {
           std::memcpy(&snapshot_, &cell_->payload_, sizeof(T));
@@ -112,15 +123,17 @@ public:
       std::atomic_thread_fence(std::memory_order_acquire);
 
       // Did a writer acquire the lock while we were copying?
-      RELOCO_UNSAFE("@@REASON@@") { return start_seq_ == cell_->seq_.load(std::memory_order_relaxed); }
+      RELOCO_UNSAFE("cell_ is the seqlock this transaction was built from, which it borrows for its life") {
+        return start_seq_ == cell_->seq_.load(std::memory_order_relaxed);
+      }
     }
 
     [[nodiscard]] T extract() const noexcept RELOCO_CALLABLE_WHEN(unconsumed) { return snapshot_; }
 
   private:
     const guarded_seqlock *cell_;
-    uint32_t start_seq_;
-    T snapshot_;
+    uint32_t start_seq_ = 0;
+    T snapshot_{}; // stays value-initialized when a writer was active: extract() never reads indeterminate bytes
   };
 
   /**

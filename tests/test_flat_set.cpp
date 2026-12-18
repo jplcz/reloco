@@ -35,24 +35,29 @@ TEST(FlatSetTest, AllocateWithCapacity) {
 }
 
 TEST(FlatSetTest, MaintainsSortedOrder) {
-  auto set_res = reloco::flat_set<int>::try_create();
-  ASSERT_TRUE(set_res.has_value());
-  auto &set = *set_res;
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    auto set_res = reloco::flat_set<int>::try_create();
+    ASSERT_TRUE(set_res.has_value());
+    auto &set = *set_res;
 
-  // Insert elements out of order
-  ASSERT_TRUE(set.try_insert(30).has_value());
-  ASSERT_TRUE(set.try_insert(10).has_value());
-  ASSERT_TRUE(set.try_insert(20).has_value());
-  ASSERT_TRUE(set.try_insert(5).has_value());
+    // Insert elements out of order
+    ASSERT_TRUE(set.try_insert(30).has_value());
+    ASSERT_TRUE(set.try_insert(10).has_value());
+    ASSERT_TRUE(set.try_insert(20).has_value());
+    ASSERT_TRUE(set.try_insert(5).has_value());
 
-  EXPECT_EQ(set.size(), 4);
+    EXPECT_EQ(set.size(), 4);
 
-  // Verify elements are strictly sorted
-  int expected[] = {5, 10, 20, 30};
-  std::size_t idx = 0;
+    // Verify elements are strictly sorted
+    int expected[] = {5, 10, 20, 30};
+    std::size_t idx = 0;
 
-  for (auto it = set.begin(); it != set.end(); ++it, ++idx) {
-    RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(*it, expected[idx]); }
+    for (auto it = set.begin(); it != set.end(); ++it, ++idx) {
+      RELOCO_UNSAFE(
+          "it lies in [begin(), end()) of the live container (the loop stops at end), so the dereference is in range") {
+        EXPECT_EQ(*it, expected[idx]);
+      }
+    }
   }
 }
 

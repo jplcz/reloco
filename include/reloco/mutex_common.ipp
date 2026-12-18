@@ -24,7 +24,7 @@ RELOCO_API result<void> error_checking_mutex::unlock() const & noexcept {
   if (owner_.load(std::memory_order_acquire) != std::this_thread::get_id())
     return reloco::unexpected(error::invalid_owner);
   owner_.store(std::thread::id{}, std::memory_order_relaxed);
-  mutex_.unlock();
+  RELOCO_UNSAFE("owner_ named this thread (checked above), so this thread holds mutex_") { mutex_.unlock(); }
   return {};
 }
 

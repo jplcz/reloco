@@ -10,6 +10,7 @@
 #include "contiguous_iterator.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "from_bytes.hpp"
 #include "lifetime.hpp"
 #include "rvalue_safety.hpp"
 
@@ -26,7 +27,7 @@ template <typename T> class RELOCO_POINTER span;
 template <typename T, std::size_t N> struct RELOCO_OWNER array {
   static_assert(N > 0, "use the zero-size array specialization");
 
-  // NOLINTNEXTLINE(reloco-no-c-array): the storage behind reloco::array itself.
+  // The storage behind reloco::array itself.
   RELOCO_UNSAFE("indexed only by members that check the index against N") alignas(effective_alignment_v<T>) T data_[N];
 
   using value_type = T;
@@ -43,23 +44,23 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[index]); }
+    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return std::ref(data_[index]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[index]); }
+    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return std::cref(data_[index]); }
   }
 
   [[nodiscard]] constexpr T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < N, "array index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
+    RELOCO_UNSAFE("index < N (asserted above, never disabled); data_ holds N elements") { return data_[index]; }
   }
 
   [[nodiscard]] constexpr const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < N, "array index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
+    RELOCO_UNSAFE("index < N (asserted above, never disabled); data_ holds N elements") { return data_[index]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type index) & noexcept
@@ -86,32 +87,32 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   }
 
   [[nodiscard]] constexpr T &front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return data_[0]; }
   }
   [[nodiscard]] constexpr const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return data_[0]; }
   }
   [[nodiscard]] constexpr T &back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return data_[N - 1]; }
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return data_[N - 1]; }
   }
   [[nodiscard]] constexpr const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return data_[N - 1]; }
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return data_[N - 1]; }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[0]); }
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return std::ref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[0]); }
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return std::cref(data_[0]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(data_[N - 1]); }
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return std::ref(data_[N - 1]); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[N - 1]); }
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return std::cref(data_[N - 1]); }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() & noexcept
@@ -143,16 +144,19 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   [[nodiscard]] static constexpr size_type size() noexcept { return N; }
   [[nodiscard]] static constexpr bool empty() noexcept { return false; }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is declared alignas(effective_alignment_v<T>)") constexpr T *data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "data_ is declared alignas(effective_alignment_v<T>)") constexpr T *data() & noexcept RELOCO_LIFETIMEBOUND {
     return data_;
   }
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is declared alignas(effective_alignment_v<T>)") constexpr const T *data() const & noexcept
-      RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>,
+                                      "data_ is declared alignas(effective_alignment_v<T>)") constexpr const T *data()
+      const & noexcept RELOCO_LIFETIMEBOUND {
     return data_;
   }
 
   constexpr void fill(const T &value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < N (the loop bound); data_ holds N elements") {
       for (size_type i = 0; i < N; ++i)
         data_[i] = value;
     }
@@ -161,7 +165,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   constexpr void swap(array &other) noexcept {
     for (size_type i = 0; i < N; ++i) {
       using std::swap;
-      RELOCO_UNSAFE("@@REASON@@") { swap(data_[i], other.data_[i]); }
+      RELOCO_UNSAFE("i < N (the loop bound), and both arrays hold N elements") { swap(data_[i], other.data_[i]); }
     }
   }
 
@@ -182,7 +186,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   template <typename F> [[nodiscard]] constexpr auto map(F &&func) const & noexcept {
     using return_type = std::decay_t<decltype(func(data_[0]))>;
     array<return_type, N> result{};
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < N (the loop bound), and both arrays hold N elements") {
       for (size_type i = 0; i < N; ++i)
         result.data_[i] = func(data_[i]);
     }
@@ -191,7 +195,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
 
   [[nodiscard]] friend constexpr bool operator==(const array &lhs, const array &rhs) noexcept {
     for (size_type i = 0; i < N; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < N (the loop bound), and both arrays hold N elements") {
         if (lhs.data_[i] != rhs.data_[i])
           return false;
       }
@@ -203,7 +207,7 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
 
   [[nodiscard]] friend constexpr bool operator<(const array &lhs, const array &rhs) noexcept {
     for (size_type i = 0; i < N; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < N (the loop bound), and both arrays hold N elements") {
         if (lhs.data_[i] < rhs.data_[i])
           return true;
         if (rhs.data_[i] < lhs.data_[i])
@@ -263,32 +267,50 @@ template <typename T> struct array<T, 0> {
 
   [[nodiscard]] constexpr T &operator[](size_type) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "array index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<T *>(nullptr);
+    }
   }
 
   [[nodiscard]] constexpr const T &operator[](size_type) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "array index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<const T *>(nullptr);
+    }
   }
 
   [[nodiscard]] constexpr T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "front() called on empty array");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<T *>(nullptr);
+    }
   }
 
   [[nodiscard]] constexpr const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "front() called on empty array");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<const T *>(nullptr);
+    }
   }
 
   [[nodiscard]] constexpr T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "back() called on empty array");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<T *>(nullptr);
+    }
   }
 
   [[nodiscard]] constexpr const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(false, "back() called on empty array");
-    RELOCO_UNSAFE("@@REASON@@") { return *static_cast<const T *>(nullptr); }
+    RELOCO_UNSAFE("unreachable: RELOCO_ASSERT(false) above never returns (asserts are never disabled), so the null "
+                  "reference is never formed") {
+      return *static_cast<const T *>(nullptr);
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type) & noexcept
@@ -385,7 +407,7 @@ template <typename T> struct array<T, 0> {
 template <typename T, std::size_t N>
 [[nodiscard]] constexpr array<std::remove_cv_t<T>, N> to_array(T (&source)[N]) noexcept {
   array<std::remove_cv_t<T>, N> result{};
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("i < N (the loop bound): source is a C array of N elements, and result holds N") {
     for (std::size_t i = 0; i < N; ++i)
       result[i] = source[i];
   }
@@ -410,6 +432,11 @@ template <std::size_t I, typename T, std::size_t N>
 }
 
 template <std::size_t I, typename T, std::size_t N> T &&get(array<T, N> &&) noexcept = delete;
+
+/// An array is from bytes when its elements are, as Rust's `[T; N]` is FromBytes when `T` is.
+template <typename T, std::size_t N>
+struct RELOCO_UNSAFE("array's only field is its N elements (alignment padding holds no value)")
+    is_from_bytes<array<T, N>> : is_from_bytes<std::remove_cv_t<T>> {};
 
 } // namespace reloco
 

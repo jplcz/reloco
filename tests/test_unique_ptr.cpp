@@ -163,7 +163,9 @@ TEST(UniquePtrTest, UnsafeGetSkipsTheNullCheck) {
   auto ptr = reloco::unique_ptr<plain_widget>::try_create(5);
   ASSERT_TRUE(ptr);
 
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(ptr->unsafe_get()->value, 5); }
+  RELOCO_UNSAFE("ptr holds a live widget (made above) for the whole statement") {
+    EXPECT_EQ(ptr->unsafe_get()->value, 5);
+  }
 }
 
 namespace {

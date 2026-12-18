@@ -76,7 +76,7 @@ namespace reloco {
 /**
  * @brief Destroys @p bytes bytes at @p ptr so the compiler cannot elide it.
  *
- * `RELOCO_UNSAFE_BUFFER_USAGE`: the caller guarantees that `[ptr, ptr+bytes)`
+ * `RELOCO_UNSAFE`: the caller guarantees that `[ptr, ptr+bytes)`
  * is live, writable storage (not a `const` object, not past its lifetime).
  * A null pointer or zero size is a no-op.
  */
@@ -98,7 +98,10 @@ template <typename T> void secure_wipe(T &object) noexcept {
                 "secure_wipe: a const object cannot be wiped (modifying it is undefined behaviour)");
   static_assert(std::is_trivially_copyable_v<T>,
                 "secure_wipe: byte-wise overwrite of a non-trivially-copyable object is undefined behaviour");
-  RELOCO_UNSAFE("@@REASON@@") { secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T)); }
+  RELOCO_UNSAFE("object is a live T that is trivially copyable (static_assert above), so overwriting its sizeof(T) "
+                "bytes is defined") {
+    secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));
+  }
 }
 
 } // namespace reloco

@@ -59,7 +59,10 @@ struct clonable_at_widget {
   int value;
   static reloco::result<void> try_clone_at(reloco::allocator_ref, clonable_at_widget *storage,
                                            const clonable_at_widget &source) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { new (storage) clonable_at_widget{source.value}; }
+    RELOCO_UNSAFE(
+        "storage is the uninitialized, suitably aligned slot the clone_at contract hands over, sized for the type") {
+      new (storage) clonable_at_widget{source.value};
+    }
     return {};
   }
 };
@@ -96,34 +99,37 @@ TEST(ConceptsTest, HasTryCloneAtDetectsInPlaceClone) {
 }
 
 TEST(ConceptsTest, DetectionActuallyExercisesTheMatchedOperations) {
-  auto created = creatable_widget::try_create(7);
-  ASSERT_TRUE(created);
-  EXPECT_EQ(created->value, 7);
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; fixed test buffers are indexed within their "
+                "bounds; pointers point at live objects the test made") {
+    auto created = creatable_widget::try_create(7);
+    ASSERT_TRUE(created);
+    EXPECT_EQ(created->value, 7);
 
-  reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
-  auto allocated = allocating_widget::try_allocate(heap, 9);
-  ASSERT_TRUE(allocated);
-  EXPECT_EQ(allocated->value, 9);
+    reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
+    auto allocated = allocating_widget::try_allocate(heap, 9);
+    ASSERT_TRUE(allocated);
+    EXPECT_EQ(allocated->value, 9);
 
-  constructible_widget shell;
-  auto constructed = shell.try_construct(5);
-  ASSERT_TRUE(constructed);
-  EXPECT_EQ(shell.value, 5);
+    constructible_widget shell;
+    auto constructed = shell.try_construct(5);
+    ASSERT_TRUE(constructed);
+    EXPECT_EQ(shell.value, 5);
 
-  allocator_aware_clonable_widget aware{3};
-  auto cloned_aware = aware.try_clone(heap);
-  ASSERT_TRUE(cloned_aware);
-  EXPECT_EQ(cloned_aware->value, 3);
+    allocator_aware_clonable_widget aware{3};
+    auto cloned_aware = aware.try_clone(heap);
+    ASSERT_TRUE(cloned_aware);
+    EXPECT_EQ(cloned_aware->value, 3);
 
-  self_contained_clonable_widget self{4};
-  auto cloned_self = self.try_clone();
-  ASSERT_TRUE(cloned_self);
-  EXPECT_EQ(cloned_self->value, 4);
+    self_contained_clonable_widget self{4};
+    auto cloned_self = self.try_clone();
+    ASSERT_TRUE(cloned_self);
+    EXPECT_EQ(cloned_self->value, 4);
 
-  alignas(clonable_at_widget) unsigned char storage[sizeof(clonable_at_widget)];
-  clonable_at_widget source{6};
-  auto clone_at_result =
-      clonable_at_widget::try_clone_at(heap, reinterpret_cast<clonable_at_widget *>(storage), source);
-  ASSERT_TRUE(clone_at_result);
-  EXPECT_EQ(reinterpret_cast<clonable_at_widget *>(storage)->value, 6);
+    alignas(clonable_at_widget) unsigned char storage[sizeof(clonable_at_widget)];
+    clonable_at_widget source{6};
+    auto clone_at_result =
+        clonable_at_widget::try_clone_at(heap, reinterpret_cast<clonable_at_widget *>(storage), source);
+    ASSERT_TRUE(clone_at_result);
+    EXPECT_EQ(reinterpret_cast<clonable_at_widget *>(storage)->value, 6);
+  }
 }

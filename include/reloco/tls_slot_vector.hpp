@@ -220,7 +220,8 @@ public:
 private:
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   static void destroy(void *ptr, allocator_ref alloc) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ptr is a T that allocate_value made through alloc for this slot's type (destroy is registered per "
+                  "type), freed once when its slot is cleared") {
       auto *p = static_cast<T *>(ptr);
       p->~T();
       alloc.deallocate(p, sizeof(T));
@@ -231,13 +232,13 @@ private:
   // The only access to `slot_`. Out of class and not `inline`, so
   // `RELOCO_TLS_SLOT_INDEX_DECLARE` suppresses it in every module but the
   // owner (see this file's docs).
-  [[nodiscard]] static once_lock<std::size_t> &slot() noexcept;
+  [[nodiscard]] static const once_lock<std::size_t> &slot() noexcept;
 
-  static inline once_lock<std::size_t> slot_{};
+  static inline const once_lock<std::size_t> slot_{};
 };
 
-template <typename T, typename Tag> once_lock<std::size_t> &tls_slot_index<T, Tag>::slot() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return slot_; }
+template <typename T, typename Tag> const once_lock<std::size_t> &tls_slot_index<T, Tag>::slot() noexcept {
+  return slot_;
 }
 
 /**
@@ -261,7 +262,8 @@ public:
    * makes (both its own backing array and every slot value) -- see the
    * file-level doc comment for why this is fixed at construction rather
    * than accepted again per call. */
-  explicit constexpr tls_slot_vector(allocator_ref alloc = default_allocator()) noexcept : alloc_(alloc) {}
+  explicit constexpr tls_slot_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : alloc_(alloc) {}
 
   tls_slot_vector(const tls_slot_vector &) = delete;
   tls_slot_vector &operator=(const tls_slot_vector &) = delete;
@@ -284,22 +286,26 @@ public:
    * decides when this runs -- nothing here is triggered automatically.
    */
   void clear() & noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     void **slots = slots_;
     std::size_t capacity = capacity_;
     slots_ = nullptr;
     capacity_ = 0;
-    lock_.unlock();
+    locked.unlock();
 
     if (slots == nullptr)
       return;
     for (std::size_t i = 0; i < capacity; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the slot's type; "
+          "i < capacity (the loop bound), and destroy_for(i) is the destroyer registered for slot i's type") {
         if (slots[i] != nullptr)
           detail::tls_slot_table::destroy_for(i)(slots[i], alloc_);
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") { alloc_.deallocate(slots, capacity * sizeof(void *)); }
+    RELOCO_UNSAFE("slots was allocated through alloc_ with capacity * sizeof(void *) bytes, and is freed once, here") {
+      alloc_.deallocate(slots, capacity * sizeof(void *));
+    }
   }
 
   /**
@@ -334,14 +340,15 @@ public:
   template <typename T, typename Tag>
   [[nodiscard]] result<std::reference_wrapper<T>> try_find() & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; index < capacity_ is checked before slots_ is read, under lock_") {
       if (index >= capacity_ || slots_[index] == nullptr) {
-        lock_.unlock();
+        locked.unlock();
         return reloco::unexpected(error::not_found);
       }
       T &value = *static_cast<T *>(slots_[index]);
-      lock_.unlock();
+      locked.unlock();
       return std::ref(value);
     }
   }
@@ -358,38 +365,43 @@ public:
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());
 
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; grow() made index < capacity_, and slots_ is read under lock_") {
       if (slots_[index] != nullptr) {
 
         T &value = *static_cast<T *>(slots_[index]);
-        lock_.unlock();
+        locked.unlock();
         return std::ref(value);
       }
     }
-    lock_.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
+    locked.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
 
     auto created = allocate_value(std::move(initial));
     if (!created)
       return reloco::unexpected(created.error());
     T *p = *created;
 
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    locked.lock();
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
       if (slots_[index] != nullptr) {
         // Another caller reaching this same tls_slot_vector (only possible
         // under a real Lock -- see the class docs) raced in and created
         // one first; discard ours.
 
         T &value = *static_cast<T *>(slots_[index]);
-        lock_.unlock();
+        locked.unlock();
         destroy_value(p);
         return std::ref(value);
       }
       slots_[index] = p;
     }
-    lock_.unlock();
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*p); }
+    locked.unlock();
+    RELOCO_UNSAFE("p is the value this call created or found under lock_, owned by this vector, which the result "
+                  "borrows (see the findings on unlocking)") {
+      return std::ref(*p);
+    }
   }
 
   /** @brief Same lazy-allocate behavior as `get_or_create`, but always
@@ -399,36 +411,38 @@ public:
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());
 
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
       if (slots_[index] != nullptr) {
 
         *static_cast<T *>(slots_[index]) = std::move(value);
 
-        lock_.unlock();
+        locked.unlock();
         return {};
       }
     }
-    lock_.unlock();
+    locked.unlock();
 
     auto created = allocate_value(std::move(value));
     if (!created)
       return reloco::unexpected(created.error());
     T *p = *created;
 
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    locked.lock();
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
       if (slots_[index] != nullptr) {
 
         *static_cast<T *>(slots_[index]) = std::move(*p);
 
-        lock_.unlock();
+        locked.unlock();
         destroy_value(p);
         return {};
       }
       slots_[index] = p;
     }
-    lock_.unlock();
+    locked.unlock();
     return {};
   }
 
@@ -436,15 +450,16 @@ public:
    * Fails with `error::not_found` if absent. */
   template <typename T, typename Tag> [[nodiscard]] result<void> erase() & noexcept {
     std::size_t index = tls_slot_index<T, Tag>::get();
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                  "slot's type; index < capacity_ is checked before slots_ is read, under lock_") {
       if (index >= capacity_ || slots_[index] == nullptr) {
-        lock_.unlock();
+        locked.unlock();
         return reloco::unexpected(error::not_found);
       }
       void *p = slots_[index];
       slots_[index] = nullptr;
-      lock_.unlock();
+      locked.unlock();
       destroy_value(static_cast<T *>(p));
       return {};
     }
@@ -471,31 +486,32 @@ private:
   // like `get_or_create`/`set` themselves; callers must not wrap this in
   // their own `lock_.lock()`/`unlock()` pair.
   [[nodiscard]] result<void> ensure_capacity(std::size_t index) noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     if (index < capacity_) {
-      lock_.unlock();
+      locked.unlock();
       return {};
     }
     std::size_t old_capacity = capacity_;
-    lock_.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
+    locked.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
 
     std::size_t needed = detail::tls_slot_table::slot_count();
     if (needed <= index)
       needed = index + 1;
     std::size_t new_capacity = growth_.next_bucket_count(old_capacity, needed, /*elements_per_bucket=*/1,
                                                          /*min_buckets=*/1, /*max_buckets=*/RELOCO_TLS_MAX_SLOTS);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the new block holds new_capacity pointers; the old slots (old_capacity of them) are copied, the "
+                  "rest nulled, and the old block freed with its own size") {
       auto block = alloc_.allocate(new_capacity * sizeof(void *), alignof(void *));
       if (!block)
         return reloco::unexpected(block.error());
       auto *new_slots = static_cast<void **>(block->ptr);
 
-      lock_.lock();
+      locked.lock();
       if (index < capacity_) {
         // Another caller reaching this same tls_slot_vector (only possible
         // under a real Lock) already grew far enough while we were
         // allocating unlocked; discard ours.
-        lock_.unlock();
+        locked.unlock();
 
         alloc_.deallocate(new_slots, new_capacity * sizeof(void *));
 
@@ -509,7 +525,7 @@ private:
       std::size_t old_slots_capacity = capacity_;
       slots_ = new_slots;
       capacity_ = new_capacity;
-      lock_.unlock();
+      locked.unlock();
 
       if (old_slots != nullptr)
         alloc_.deallocate(old_slots, old_slots_capacity * sizeof(void *));
@@ -518,7 +534,8 @@ private:
   }
 
   template <typename T> [[nodiscard]] result<T *> allocate_value(T value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the block has room and alignment for one T, which is constructed in it; destroy_value frees it with "
+                  "the same size") {
       auto block = alloc_.allocate(sizeof(T), alignof(T));
       if (!block)
         return reloco::unexpected(block.error());
@@ -528,8 +545,12 @@ private:
 
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   template <typename T> void destroy_value(T *p) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { p->~T(); }
-    RELOCO_UNSAFE("@@REASON@@") { alloc_.deallocate(p, sizeof(T)); }
+    RELOCO_UNSAFE("p is a T that allocate_value made through alloc_, destroyed once when its slot is cleared") {
+      p->~T();
+    }
+    RELOCO_UNSAFE("p was allocated through alloc_ with sizeof(T) bytes, and its T was destroyed just above") {
+      alloc_.deallocate(p, sizeof(T));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 
@@ -572,6 +593,7 @@ private:
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "tls_slot_vector.ipp"
+#include "unique_lock.hpp"
 #endif
 
 /**
@@ -595,18 +617,22 @@ public:
     slot_vector *vec = current();
     if (vec == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { return vec->template try_find<T, Tag2>(); }
+    RELOCO_UNSAFE("vec is this context's live slot vector (current() is not null): only this context reaches it") {
+      return vec->template try_find<T, Tag2>();
+    }
   }
 
   /** @brief See `tls_slot_vector::get_or_create`; lazily creates this
    * context's vector itself (through @p alloc) first, if needed. */
   template <typename T, typename Tag2>
-  [[nodiscard]] static result<std::reference_wrapper<T>> get_or_create(allocator_ref alloc = default_allocator(),
-                                                                       T initial = T{}) noexcept {
+  [[nodiscard]] static result<std::reference_wrapper<T>>
+  get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(), T initial = T{}) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
       return reloco::unexpected(vec.error());
-    RELOCO_UNSAFE("@@REASON@@") { return (*vec)->template get_or_create<T, Tag2>(std::move(initial)); }
+    RELOCO_UNSAFE("vec is this context's live slot vector, created or found by ensure_vector") {
+      return (*vec)->template get_or_create<T, Tag2>(std::move(initial));
+    }
   }
 
   /** @brief See `tls_slot_vector::set`; lazily creates this context's
@@ -616,7 +642,9 @@ public:
     auto vec = ensure_vector(alloc);
     if (!vec)
       return reloco::unexpected(vec.error());
-    RELOCO_UNSAFE("@@REASON@@") { return (*vec)->template set<T, Tag2>(std::move(value)); }
+    RELOCO_UNSAFE("vec is this context's live slot vector, created or found by ensure_vector") {
+      return (*vec)->template set<T, Tag2>(std::move(value));
+    }
   }
 
   /** @brief Fails with `error::not_found` if this context never created
@@ -644,7 +672,8 @@ public:
     slot_vector *vec = current();
     if (vec == nullptr)
       return;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("vec is this context's live slot vector, allocated through its own allocator by ensure_vector; it is "
+                  "destroyed and freed once, here, as the context ends") {
       allocator_ref alloc = vec->allocator();
       vec->clear();
       vec->~slot_vector();
@@ -655,14 +684,17 @@ public:
 
 private:
   [[nodiscard]] static slot_vector *current() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<slot_vector *>(tls_local_state_traits<Tag>::get()); }
+    RELOCO_UNSAFE("the per-context pointer holds null or the slot_vector that ensure_vector stored for this Tag") {
+      return static_cast<slot_vector *>(tls_local_state_traits<Tag>::get());
+    }
   }
 
-  [[nodiscard]] static result<slot_vector *> ensure_vector(allocator_ref alloc) noexcept {
+  [[nodiscard]] static result<slot_vector *> ensure_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     slot_vector *vec = current();
     if (vec != nullptr)
       return vec;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the block has room and alignment for a slot_vector, which is constructed in it and stored as this "
+                  "context's vector") {
       auto block = alloc.allocate(sizeof(slot_vector), alignof(slot_vector));
       if (!block)
         return reloco::unexpected(block.error());
@@ -698,7 +730,7 @@ private:
  */
 #if defined(_WIN32)
 #define RELOCO_DETAIL_TLS_SLOT_INDEX_MEMBER(how, api, T, Tag)                                                          \
-  how(api, reloco::once_lock<std::size_t> &reloco::tls_slot_index<T, Tag>::slot() noexcept)
+  how(api, const reloco::once_lock<std::size_t> &reloco::tls_slot_index<T, Tag>::slot() noexcept)
 #define RELOCO_TLS_SLOT_INDEX_DECLARE_API(api, T, Tag)                                                                 \
   RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::tls_slot_index<T, Tag>);                                                    \
   RELOCO_DETAIL_TLS_SLOT_INDEX_MEMBER(RELOCO_DETAIL_SLOT_EXTERN_MEMBER, api, T, Tag)

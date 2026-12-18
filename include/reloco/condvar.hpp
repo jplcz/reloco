@@ -99,7 +99,8 @@ public:
   [[nodiscard]] RELOCO_MIGHT_SLEEP Guard wait(Guard g) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("held came from take(g), which disarmed the live guard g: held.lock is the mutex g held, still "
+                  "locked, so adopting it is sound; release() hands it back to the rebuilt guard") {
       unique_lock<mutex> lk(*held.lock, adopt_lock);
       auto r = cv_.wait(lk);
       RELOCO_ASSERT(r.has_value(), "condvar::wait: condition_variable::wait failed");
@@ -117,7 +118,8 @@ public:
                                                     Pred pred) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("held came from take(g), which disarmed the live guard g: held.lock is the mutex g held, still "
+                  "locked, so adopting it is sound; release() hands it back to the rebuilt guard") {
       unique_lock<mutex> lk(*held.lock, adopt_lock);
       auto r = cv_.wait(lk, [&pred, &held] { return !pred(*held.value); });
       RELOCO_ASSERT(r.has_value(), "condvar::wait_while: condition_variable::wait failed");
@@ -135,7 +137,8 @@ public:
   wait_timeout(Guard g, duration timeout) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("held came from take(g), which disarmed the live guard g: held.lock is the mutex g held, still "
+                  "locked, so adopting it is sound; release() hands it back to the rebuilt guard") {
       unique_lock<mutex> lk(*held.lock, adopt_lock);
       auto r = cv_.wait_for(lk, timeout);
       RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout: condition_variable::wait_for failed");
@@ -153,7 +156,8 @@ public:
   wait_timeout_while(Guard g, duration timeout, Pred pred) const & noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     check_guard<Guard>();
     const auto held = take(g);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("held came from take(g), which disarmed the live guard g: held.lock is the mutex g held, still "
+                  "locked, so adopting it is sound; release() hands it back to the rebuilt guard") {
       unique_lock<mutex> lk(*held.lock, adopt_lock);
       auto r = cv_.wait_for(lk, timeout, [&pred, &held] { return !pred(*held.value); });
       RELOCO_ASSERT(r.has_value(), "condvar::wait_timeout_while: condition_variable::wait_for failed");
@@ -179,11 +183,10 @@ private:
   // What a wait needs to remember about a guard it disarmed: the mutex, the value the predicate sees, and enough to
   // rebuild an equivalent guard afterwards (a `guard` is rebuilt from its cell, a `mapped_guard` from mutex + value).
   template <typename Guard> struct RELOCO_POINTER taken {
-    // NOLINTBEGIN(reloco-no-raw-pointer, reloco-lock-alias): a short-lived record of the lock the wait was handed.
+    // A short-lived record of the lock the wait was handed.
     mutex *lock;
     typename Guard::value_type *value;
     const typename Guard::cell_type *cell;
-    // NOLINTEND(reloco-no-raw-pointer, reloco-lock-alias)
 
     Guard make() const noexcept {
       if constexpr (Guard::is_mapped) {
@@ -198,18 +201,21 @@ private:
   template <typename Guard> static taken<Guard> take(Guard &g) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
     RELOCO_ASSERT(is_live(g), "condvar: guard used after being moved from");
     if constexpr (Guard::is_mapped) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("g is live (asserted above): its mutex_ is held and value_ points into the value it guards; g is "
+                    "disarmed so only the result unlocks") {
         taken<Guard> out{g.mutex_, g.value_, nullptr};
         g.mutex_ = nullptr;
         g.value_ = nullptr;
         return out;
       }
     } else {
-      // NOLINTBEGIN(reloco-lock-alias): the guard's lock is handed to the wait and rebuilt afterwards.
+      // The guard's lock is handed to the wait and rebuilt afterwards.
       auto *cell = g.cell_;
       g.cell_ = nullptr;
-      RELOCO_UNSAFE("@@REASON@@") { return taken<Guard>{&cell->mutex_, &cell->value_.get(), cell}; }
-      // NOLINTEND(reloco-lock-alias)
+      RELOCO_UNSAFE("cell is g's cell (g is live, asserted above), whose mutex g holds; g is disarmed so only the "
+                    "result unlocks") {
+        return taken<Guard>{&cell->mutex_, &cell->value_.get(), cell};
+      }
     }
   }
 

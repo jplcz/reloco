@@ -126,7 +126,6 @@ public:
   template <typename Signature, typename = std::enable_if_t<std::is_function_v<Signature>>>
   // Implicit by design: the adapter exists to be assigned to a C function-pointer slot.
   // The result is a static trampoline, not an alias of this object.
-  // NOLINTNEXTLINE(reloco-explicit-conversion,reloco-lifetime-annotations,reloco-ref-qualified-member)
   constexpr operator Signature *() const & noexcept {
     using traits = detail::function_signature_traits<Signature>;
     static_assert(arity <= traits::arity,

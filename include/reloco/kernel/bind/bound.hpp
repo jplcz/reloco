@@ -105,7 +105,7 @@ template <bool AllowAlias, std::size_t N>
 /** @brief Storage of one bound span. */
 template <std::size_t I, class T> class RELOCO_POINTER span_leaf {
 public:
-  constexpr explicit span_leaf(span<T> s) noexcept : storage_(s) {}
+  constexpr explicit span_leaf(span<T> s RELOCO_LIFETIMEBOUND) noexcept : storage_(s) {}
   [[nodiscard]] constexpr span<T> get() const noexcept { return storage_; }
 
 private:
@@ -132,12 +132,13 @@ namespace reloco::kernel::detail {
 
 /** @brief Internal: the only place that creates tokens and branded views. Not public API. */
 struct bind_access {
-  template <class Brand, class T> [[nodiscard]] static constexpr bound_span<T, Brand> make_view(span<T> s) noexcept {
+  template <class Brand, class T>
+  [[nodiscard]] static constexpr bound_span<T, Brand> make_view(span<T> s RELOCO_LIFETIMEBOUND) noexcept {
     return bound_span<T, Brand>(s);
   }
 
   template <class Brand, std::size_t B, class T>
-  [[nodiscard]] static constexpr block_span<T, B, Brand> make_block_span(span<T> s) noexcept {
+  [[nodiscard]] static constexpr block_span<T, B, Brand> make_block_span(span<T> s RELOCO_LIFETIMEBOUND) noexcept {
     return block_span<T, B, Brand>(s);
   }
 
@@ -198,7 +199,7 @@ public:
    * if it overlaps a bound span and either is writable (exact aliasing is not allowed here). Checked once.
    */
   template <std::size_t B, class U>
-  [[nodiscard]] result<block_span<U, B, Brand>> try_blockwise(span<U> table) const noexcept {
+  [[nodiscard]] result<block_span<U, B, Brand>> try_blockwise(span<U> table RELOCO_LIFETIMEBOUND) const noexcept {
     static_assert(B > 0, "try_blockwise: block width must be positive");
     bool long_enough = table.size() >= extent_ / B;
     RELOCO_FAULT_POINT_ARGS(fault::bind_extent, long_enough);
@@ -237,7 +238,7 @@ private:
     return detail::ranges_are_compatible<false>(ranges);
   }
 
-  // NOLINTNEXTLINE(reloco-explicit-conversion): private, always has at least two arguments (extent and one span)
+  // Private, always has at least two arguments (extent and one span)
   constexpr bound(std::size_t extent, span<Ts>... spans) noexcept : pack(spans...), extent_(extent) {}
 
   std::size_t extent_;

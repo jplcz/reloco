@@ -63,56 +63,60 @@ TEST(RingBufferTest, AlignWriteHeadAcrossTheWrap) {
 }
 
 TEST(RingBufferTest, BasicBulkReadWrite) {
-  auto rb = ring_buffer<char>();
-  ASSERT_TRUE(rb.try_reserve(10).has_value());
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    auto rb = ring_buffer<char>();
+    ASSERT_TRUE(rb.try_reserve(10).has_value());
 
-  std::string_view hw = "Hello";
+    std::string_view hw = "Hello";
 
-  // Write 5 bytes
-  ASSERT_TRUE(rb.try_write(span<const char>(hw.data(), hw.size())).has_value());
-  EXPECT_EQ(rb.size(), 5);
-  EXPECT_EQ(rb.free_space(), 5);
+    // Write 5 bytes
+    ASSERT_TRUE(rb.try_write(span<const char>(hw.data(), hw.size())).has_value());
+    EXPECT_EQ(rb.size(), 5);
+    EXPECT_EQ(rb.free_space(), 5);
 
-  // Read 3 bytes
-  std::array<char, 8> buf{};
-  EXPECT_EQ(rb.read(span<char>(buf.data(), 3)), 3);
-  EXPECT_EQ(std::string_view(buf.data(), 3), "Hel");
-  EXPECT_EQ(rb.size(), 2);
+    // Read 3 bytes
+    std::array<char, 8> buf{};
+    EXPECT_EQ(rb.read(span<char>(buf.data(), 3)), 3);
+    EXPECT_EQ(std::string_view(buf.data(), 3), "Hel");
+    EXPECT_EQ(rb.size(), 2);
 
-  // Buffer contains "lo", logically.
-  std::string_view wr = "World!";
-  ASSERT_TRUE(rb.try_write(span<const char>(wr.data(), wr.size())).has_value());
-  EXPECT_EQ(rb.size(), 8);
+    // Buffer contains "lo", logically.
+    std::string_view wr = "World!";
+    ASSERT_TRUE(rb.try_write(span<const char>(wr.data(), wr.size())).has_value());
+    EXPECT_EQ(rb.size(), 8);
 
-  // Read remaining 8 bytes
-  EXPECT_EQ(rb.read(span<char>(buf.data(), 8)), 8);
-  EXPECT_EQ(std::string_view(buf.data(), 8), "loWorld!");
+    // Read remaining 8 bytes
+    EXPECT_EQ(rb.read(span<char>(buf.data(), 8)), 8);
+    EXPECT_EQ(std::string_view(buf.data(), 8), "loWorld!");
+  }
 }
 
 TEST(RingBufferTest, WriteOverwriteStreaming) {
-  inline_ring_buffer<char, 5> stream;
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 5> stream;
 
-  // Stream first 4 bytes
-  stream.write_overwrite(span<const char>("1234", 4));
-  EXPECT_EQ(stream.size(), 4);
+    // Stream first 4 bytes
+    stream.write_overwrite(span<const char>("1234", 4));
+    EXPECT_EQ(stream.size(), 4);
 
-  // Stream 3 more bytes. This overflows the 5-byte capacity by 2!
-  // It should overwrite "1" and "2", leaving "34567"
-  stream.write_overwrite(span<const char>("567", 3));
-  EXPECT_EQ(stream.size(), 5);
+    // Stream 3 more bytes. This overflows the 5-byte capacity by 2!
+    // It should overwrite "1" and "2", leaving "34567"
+    stream.write_overwrite(span<const char>("567", 3));
+    EXPECT_EQ(stream.size(), 5);
 
-  reloco::array<char, 5> out{};
+    reloco::array<char, 5> out{};
 
-  EXPECT_EQ(stream.read(span<char>(out)), 5);
-  EXPECT_EQ(std::string_view(out.data(), 5), "34567");
+    EXPECT_EQ(stream.read(span<char>(out)), 5);
+    EXPECT_EQ(std::string_view(out.data(), 5), "34567");
 
-  // Overwrite with a chunk LARGER than the whole buffer
-  stream.write_overwrite(span<const char>("ABCDEFGHIJKLMNOP", 16));
-  EXPECT_EQ(stream.size(), 5); // Must cap at 5
+    // Overwrite with a chunk LARGER than the whole buffer
+    stream.write_overwrite(span<const char>("ABCDEFGHIJKLMNOP", 16));
+    EXPECT_EQ(stream.size(), 5); // Must cap at 5
 
-  // It should only retain the LAST 5 characters: "LMNOP"
-  EXPECT_EQ(stream.read(span<char>(out)), 5);
-  EXPECT_EQ(std::string_view(out.data(), 5), "LMNOP");
+    // It should only retain the LAST 5 characters: "LMNOP"
+    EXPECT_EQ(stream.read(span<char>(out)), 5);
+    EXPECT_EQ(std::string_view(out.data(), 5), "LMNOP");
+  }
 }
 
 TEST(RingBufferTest, ScatterGatherIO) {
@@ -162,30 +166,32 @@ static_assert(is_trivially_relocatable_v<PacketHeader>); // trivially copyable: 
 
 namespace {
 TEST(RingBufferTest, ObjectSerialization) {
-  inline_ring_buffer<char, 128> tx_buffer;
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    inline_ring_buffer<char, 128> tx_buffer;
 
-  PacketHeader out_hdr{0xDEADBEEF, 42, 1, 0xFF};
+    PacketHeader out_hdr{0xDEADBEEF, 42, 1, 0xFF};
 
-  // Serialize the struct into the byte buffer
-  ASSERT_TRUE(tx_buffer.try_write_object(out_hdr).has_value());
-  EXPECT_EQ(tx_buffer.size(), sizeof(PacketHeader));
+    // Serialize the struct into the byte buffer
+    ASSERT_TRUE(tx_buffer.try_write_object(out_hdr).has_value());
+    EXPECT_EQ(tx_buffer.size(), sizeof(PacketHeader));
 
-  // Serialize a payload span of a different type
-  uint32_t payload[] = {100, 200, 300};
-  ASSERT_TRUE(tx_buffer.try_write_span(span<const uint32_t>(payload)).has_value());
+    // Serialize a payload span of a different type
+    uint32_t payload[] = {100, 200, 300};
+    ASSERT_TRUE(tx_buffer.try_write_span(span<const uint32_t>(payload)).has_value());
 
-  EXPECT_EQ(tx_buffer.size(), sizeof(PacketHeader) + sizeof(payload));
+    EXPECT_EQ(tx_buffer.size(), sizeof(PacketHeader) + sizeof(payload));
 
-  // Deserialize the header back out safely
-  auto in_hdr_res = tx_buffer.try_read_object<PacketHeader>();
-  ASSERT_TRUE(in_hdr_res.has_value());
+    // Deserialize the header back out safely
+    auto in_hdr_res = tx_buffer.try_read_object<PacketHeader>();
+    ASSERT_TRUE(in_hdr_res.has_value());
 
-  PacketHeader in_hdr = *in_hdr_res;
-  EXPECT_EQ(in_hdr.magic, 0xDEADBEEF);
-  EXPECT_EQ(in_hdr.length, 42);
+    PacketHeader in_hdr = *in_hdr_res;
+    EXPECT_EQ(in_hdr.magic, 0xDEADBEEF);
+    EXPECT_EQ(in_hdr.length, 42);
 
-  // Remaining bytes are just the payload
-  EXPECT_EQ(tx_buffer.size(), sizeof(payload));
+    // Remaining bytes are just the payload
+    EXPECT_EQ(tx_buffer.size(), sizeof(payload));
+  }
 }
 } // namespace
 
@@ -214,38 +220,40 @@ protected:
 };
 
 TEST_F(RingBufferCodecTest, AtomicFrameInjectionAndCleanEviction) {
-  inline_ring_buffer<char, 32> stream;
-  auto val = get_validator();
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 32> stream;
+    auto val = get_validator();
 
-  TestHeader pkt1{0x1337BEEF, sizeof(TestHeader) + 10};
-  TestHeader pkt2{0x1337BEEF, sizeof(TestHeader) + 12};
+    TestHeader pkt1{0x1337BEEF, sizeof(TestHeader) + 10};
+    TestHeader pkt2{0x1337BEEF, sizeof(TestHeader) + 12};
 
-  // Write Packet 1 (8 + 10 = 18 bytes)
-  ASSERT_TRUE(stream.try_write_frame_evicting(pkt1, span<const char>("1111111111", 10), val).has_value());
-  EXPECT_EQ(stream.size(), 18);
+    // Write Packet 1 (8 + 10 = 18 bytes)
+    ASSERT_TRUE(stream.try_write_frame_evicting(pkt1, span<const char>("1111111111", 10), val).has_value());
+    EXPECT_EQ(stream.size(), 18);
 
-  // Write Packet 2 (8 + 12 = 20 bytes).
-  // Free space is 14. 20 > 14, so it cleanly evicts the 18-byte pkt1.
-  ASSERT_TRUE(stream.try_write_frame_evicting(pkt2, span<const char>("222222222222", 12), val).has_value());
+    // Write Packet 2 (8 + 12 = 20 bytes).
+    // Free space is 14. 20 > 14, so it cleanly evicts the 18-byte pkt1.
+    ASSERT_TRUE(stream.try_write_frame_evicting(pkt2, span<const char>("222222222222", 12), val).has_value());
 
-  // Size should be exactly the size of pkt2, no shredded garbage left behind.
-  EXPECT_EQ(stream.size(), 20);
+    // Size should be exactly the size of pkt2, no shredded garbage left behind.
+    EXPECT_EQ(stream.size(), 20);
 
-  // Verify contents
-  int processed = 0;
-  auto res =
-      stream.try_consume_frame<TestHeader>(val, [&](const TestHeader &, span<const char> c1, span<const char> c2) {
-        processed++;
-        std::string payload;
-        payload.append(c1.data(), c1.size());
-        payload.append(c2.data(), c2.size());
-        EXPECT_EQ(payload, "222222222222");
-      });
+    // Verify contents
+    int processed = 0;
+    auto res =
+        stream.try_consume_frame<TestHeader>(val, [&](const TestHeader &, span<const char> c1, span<const char> c2) {
+          processed++;
+          std::string payload;
+          payload.append(c1.data(), c1.size());
+          payload.append(c2.data(), c2.size());
+          EXPECT_EQ(payload, "222222222222");
+        });
 
-  ASSERT_TRUE(res.has_value());
-  EXPECT_TRUE(*res);
-  EXPECT_EQ(processed, 1);
-  EXPECT_EQ(stream.size(), 0);
+    ASSERT_TRUE(res.has_value());
+    EXPECT_TRUE(*res);
+    EXPECT_EQ(processed, 1);
+    EXPECT_EQ(stream.size(), 0);
+  }
 }
 
 TEST_F(RingBufferCodecTest, RejectsOversizedFrames) {
@@ -269,7 +277,9 @@ TEST_F(RingBufferCodecTest, ClearsBufferOnCorruptEviction) {
   ASSERT_TRUE(stream.try_write(span<const char>("ABCD", 4)));
 
   // Manually corrupt the magic bytes in memory
-  RELOCO_UNSAFE("@@REASON@@") { stream.try_at(0).value()[0] = 0x00; }
+  RELOCO_UNSAFE("try_at(0) succeeded on a stream holding bytes, so element 0 of the returned span exists") {
+    stream.try_at(0).value()[0] = 0x00;
+  }
 
   // Write Packet 2 which forces an eviction check
   TestHeader pkt2{0x1337BEEF, sizeof(TestHeader) + 20};
@@ -347,36 +357,38 @@ TEST_F(RingBufferCodecTest, ClearsBufferOnImpossibleLengthConsume) {
 }
 
 TEST_F(RingBufferCodecTest, PeekFrameDoesNotConsume) {
-  inline_ring_buffer<char, 128> stream;
-  auto val = get_validator();
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 128> stream;
+    auto val = get_validator();
 
-  TestHeader pkt{0x1337BEEF, sizeof(TestHeader) + 5};
-  ASSERT_TRUE(stream.try_write_object(pkt));
-  ASSERT_TRUE(stream.try_write(span<const char>("HELLO", 5)));
+    TestHeader pkt{0x1337BEEF, sizeof(TestHeader) + 5};
+    ASSERT_TRUE(stream.try_write_object(pkt));
+    ASSERT_TRUE(stream.try_write(span<const char>("HELLO", 5)));
 
-  // Peek the frame
-  int peek_count = 0;
-  auto res = stream.try_peek_frame<TestHeader>(val, [&](const TestHeader &, span<const char> c1, span<const char>) {
-    EXPECT_EQ(c1.size(), 5);
-    EXPECT_EQ(std::string_view(c1.data(), c1.size()), "HELLO");
-    peek_count++;
-  });
+    // Peek the frame
+    int peek_count = 0;
+    auto res = stream.try_peek_frame<TestHeader>(val, [&](const TestHeader &, span<const char> c1, span<const char>) {
+      EXPECT_EQ(c1.size(), 5);
+      EXPECT_EQ(std::string_view(c1.data(), c1.size()), "HELLO");
+      peek_count++;
+    });
 
-  ASSERT_TRUE(res.has_value());
-  EXPECT_TRUE(*res);
-  EXPECT_EQ(peek_count, 1);
+    ASSERT_TRUE(res.has_value());
+    EXPECT_TRUE(*res);
+    EXPECT_EQ(peek_count, 1);
 
-  // Verify it was NOT consumed! Size should remain unchanged.
-  EXPECT_EQ(stream.size(), sizeof(TestHeader) + 5);
+    // Verify it was NOT consumed! Size should remain unchanged.
+    EXPECT_EQ(stream.size(), sizeof(TestHeader) + 5);
 
-  // We can peek it again!
-  res = stream.try_peek_frame<TestHeader>(
-      val, [&](const TestHeader &, span<const char>, span<const char>) { peek_count++; });
-  EXPECT_EQ(peek_count, 2);
+    // We can peek it again!
+    res = stream.try_peek_frame<TestHeader>(
+        val, [&](const TestHeader &, span<const char>, span<const char>) { peek_count++; });
+    EXPECT_EQ(peek_count, 2);
 
-  // Manually consume the exact size of the frame when finished
-  stream.consume(sizeof(TestHeader) + 5);
-  EXPECT_EQ(stream.size(), 0);
+    // Manually consume the exact size of the frame when finished
+    stream.consume(sizeof(TestHeader) + 5);
+    EXPECT_EQ(stream.size(), 0);
+  }
 }
 
 TEST(RingBufferTest, FindDelimiter) {
@@ -473,93 +485,101 @@ TEST_F(RingBufferCodecTest, AtomicFrameTransfer) {
 }
 
 TEST(RingBufferTest, AllocateAndCommit) {
-  inline_ring_buffer<char, 32> stream;
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    inline_ring_buffer<char, 32> stream;
 
-  // Force a wrap-around layout
-  ASSERT_TRUE(stream.try_reserve(20).has_value());
-  ASSERT_TRUE(stream.try_write(span<const char>("123456789012345", 15)).has_value()); // Write 15
-  stream.consume(10); // Consume 10. Head is at 10, Tail is at 15. Free space is 27 bytes total.
+    // Force a wrap-around layout
+    ASSERT_TRUE(stream.try_reserve(20).has_value());
+    ASSERT_TRUE(stream.try_write(span<const char>("123456789012345", 15)).has_value()); // Write 15
+    stream.consume(10); // Consume 10. Head is at 10, Tail is at 15. Free space is 27 bytes total.
 
-  // Allocate contiguous memory for a mock "socket read"
-  // Even though 27 bytes are free, the tail is at 15, so the contiguous space
-  // to the end of the 32-byte array is only 17 bytes!
-  span<char> write_buf = stream.allocate_contiguous();
-  EXPECT_EQ(write_buf.size(), 17);
+    // Allocate contiguous memory for a mock "socket read"
+    // Even though 27 bytes are free, the tail is at 15, so the contiguous space
+    // to the end of the 32-byte array is only 17 bytes!
+    span<char> write_buf = stream.allocate_contiguous();
+    ASSERT_EQ(write_buf.size(), 17);
 
-  // Write 5 bytes directly into the span and commit it
-  RELOCO_UNSAFE("@@REASON@@") { std::memcpy(write_buf.data(), "ABCDE", 5); }
-  stream.commit(5);
+    // Write 5 bytes directly into the span and commit it
+    RELOCO_UNSAFE("write_buf spans 17 bytes (asserted above), more than the 5 copied") {
+      std::memcpy(write_buf.data(), "ABCDE", 5);
+    }
+    stream.commit(5);
 
-  EXPECT_EQ(stream.size(), 10); // 5 old bytes + 5 new bytes
+    EXPECT_EQ(stream.size(), 10); // 5 old bytes + 5 new bytes
 
-  // Object Allocation
-  // Allocate space directly for a struct without copying it later
-  auto obj_res = stream.try_allocate_object<TestHeader>();
-  ASSERT_TRUE(obj_res.has_value());
+    // Object Allocation
+    // Allocate space directly for a struct without copying it later
+    auto obj_res = stream.try_allocate_object<TestHeader>();
+    ASSERT_TRUE(obj_res.has_value());
 
-  TestHeader *hdr = *obj_res;
-  hdr->magic = 0x1337BEEF;
-  hdr->total_size = sizeof(TestHeader);
+    TestHeader *hdr = *obj_res;
+    hdr->magic = 0x1337BEEF;
+    hdr->total_size = sizeof(TestHeader);
 
-  stream.commit(sizeof(TestHeader));
-  EXPECT_EQ(stream.size(), 18);
+    stream.commit(sizeof(TestHeader));
+    EXPECT_EQ(stream.size(), 18);
 
-  // Resolving Free-Space Fragmentation!
-  // We want to write 12 bytes. But we might be near the edge of the wrap.
-  span<char> chunk = stream.allocate_contiguous(12);
+    // Resolving Free-Space Fragmentation!
+    // We want to write 12 bytes. But we might be near the edge of the wrap.
+    span<char> chunk = stream.allocate_contiguous(12);
 
-  if (chunk.size() < 12) {
-    // We hit the edge of the array! The free space is fragmented.
-    // Fix it instantly with zero heap allocations:
-    stream.make_contiguous();
+    if (chunk.size() < 12) {
+      // We hit the edge of the array! The free space is fragmented.
+      // Fix it instantly with zero heap allocations:
+      stream.make_contiguous();
 
-    // Try again. Now the free space is guaranteed to be in one solid chunk!
-    chunk = stream.allocate_contiguous(12);
-    EXPECT_GE(chunk.size(), 12);
+      // Try again. Now the free space is guaranteed to be in one solid chunk!
+      chunk = stream.allocate_contiguous(12);
+      ASSERT_GE(chunk.size(), 12);
+    }
+
+    RELOCO_UNSAFE("chunk spans at least 12 bytes (the first allocation or the asserted retry)") {
+      std::memcpy(chunk.data(), "FRAGMENT_FIX", 12);
+    }
+    stream.commit(12);
+
+    EXPECT_EQ(stream.size(), 30);
   }
-
-  RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk.data(), "FRAGMENT_FIX", 12); }
-  stream.commit(12);
-
-  EXPECT_EQ(stream.size(), 30);
 }
 
 TEST(RingBufferTest, AllocateSlicesScatterGather) {
-  inline_ring_buffer<char, 32> stream;
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 32> stream;
 
-  // Force a wrap-around state
-  ASSERT_TRUE(stream.try_reserve(32));
-  // Write 24, consume 20.
-  // Remaining data (4 bytes) is at index 20. Tail is at 24.
-  // Free space: 8 bytes at the end [24-32], 20 bytes at the front [0-20].
-  ASSERT_TRUE(stream.try_write(span<const char>("12345678901234567890ABCD", 24)));
-  stream.consume(20);
+    // Force a wrap-around state
+    ASSERT_TRUE(stream.try_reserve(32));
+    // Write 24, consume 20.
+    // Remaining data (4 bytes) is at index 20. Tail is at 24.
+    // Free space: 8 bytes at the end [24-32], 20 bytes at the front [0-20].
+    ASSERT_TRUE(stream.try_write(span<const char>("12345678901234567890ABCD", 24)));
+    stream.consume(20);
 
-  // Request 15 bytes of allocation
-  auto [s1, s2] = stream.allocate_slices(15);
+    // Request 15 bytes of allocation
+    auto [s1, s2] = stream.allocate_slices(15);
 
-  // It gives us exactly the split we need!
-  EXPECT_EQ(s1.size(), 8);
-  EXPECT_EQ(s2.size(), 7);
+    // It gives us exactly the split we need!
+    ASSERT_EQ(s1.size(), 8);
+    ASSERT_EQ(s2.size(), 7);
 
-  // Write directly into the allocated memory
-  RELOCO_UNSAFE("@@REASON@@") {
-    std::memcpy(s1.data(), "12345678", 8);
-    std::memcpy(s2.data(), "90ABCDE", 7);
+    // Write directly into the allocated memory
+    RELOCO_UNSAFE("s1 spans 8 bytes and s2 7 (asserted above), the sizes copied") {
+      std::memcpy(s1.data(), "12345678", 8);
+      std::memcpy(s2.data(), "90ABCDE", 7);
+    }
+
+    // Commit the total number of bytes written
+    stream.commit(15);
+
+    EXPECT_EQ(stream.size(), 19); // 4 old bytes + 15 new bytes
+
+    // Verify the data seamlessly crosses the boundary
+    auto [r1, r2] = stream.read_slices();
+    std::string full_read;
+    full_read.append(r1.data(), r1.size());
+    full_read.append(r2.data(), r2.size());
+
+    EXPECT_EQ(full_read, "ABCD1234567890ABCDE");
   }
-
-  // Commit the total number of bytes written
-  stream.commit(15);
-
-  EXPECT_EQ(stream.size(), 19); // 4 old bytes + 15 new bytes
-
-  // Verify the data seamlessly crosses the boundary
-  auto [r1, r2] = stream.read_slices();
-  std::string full_read;
-  full_read.append(r1.data(), r1.size());
-  full_read.append(r2.data(), r2.size());
-
-  EXPECT_EQ(full_read, "ABCD1234567890ABCDE");
 }
 
 TEST(RingBufferTest, ReadSlicesWithLimit) {
@@ -626,40 +646,42 @@ TEST(RingBufferTest, IteratorSupport) {
 }
 
 TEST(RingBufferTest, RaiiWriteTransaction) {
-  inline_ring_buffer<char, 32> stream;
-  ASSERT_TRUE(stream.try_write(span<const char>("START", 5)));
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 32> stream;
+    ASSERT_TRUE(stream.try_write(span<const char>("START", 5)));
 
-  {
-    // Start a transaction for 10 bytes
-    auto tx = stream.begin_write(10);
-    EXPECT_LE(tx.total_allocated(), 27); // Space available
+    {
+      // Start a transaction for 10 bytes
+      auto tx = stream.begin_write(10);
+      EXPECT_LE(tx.total_allocated(), 27); // Space available
 
-    auto chunk1 = tx.chunk1();
-    ASSERT_GE(chunk1.size(), 10);
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk1.data(), "ROLLBACK_!", 10); }
+      auto chunk1 = tx.chunk1();
+      ASSERT_GE(chunk1.size(), 10);
+      RELOCO_UNSAFE("chunk1 spans at least 10 bytes (asserted above)") { std::memcpy(chunk1.data(), "ROLLBACK_!", 10); }
 
-    // Notice we DO NOT call tx.commit() here!
-    // The transaction falls out of scope, safely abandoning the written bytes.
+      // Notice we DO NOT call tx.commit() here!
+      // The transaction falls out of scope, safely abandoning the written bytes.
+    }
+
+    EXPECT_EQ(stream.size(), 5); // The buffer size never changed!
+
+    {
+      // Try again, but this time we commit.
+      auto tx = stream.begin_write(10);
+      auto chunk1 = tx.chunk1();
+      ASSERT_GE(chunk1.size(), 10);
+      RELOCO_UNSAFE("chunk1 spans at least 10 bytes (asserted above)") { std::memcpy(chunk1.data(), "SUCCESS!!!", 10); }
+      tx.commit(10);
+    }
+
+    EXPECT_EQ(stream.size(), 15);
+
+    // Ensure data is correct
+    auto [r1, r2] = stream.read_slices();
+    std::string out;
+    out.append(r1.data(), r1.size());
+    EXPECT_EQ(out, "STARTSUCCESS!!!");
   }
-
-  EXPECT_EQ(stream.size(), 5); // The buffer size never changed!
-
-  {
-    // Try again, but this time we commit.
-    auto tx = stream.begin_write(10);
-    auto chunk1 = tx.chunk1();
-    ASSERT_GE(chunk1.size(), 10);
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(chunk1.data(), "SUCCESS!!!", 10); }
-    tx.commit(10);
-  }
-
-  EXPECT_EQ(stream.size(), 15);
-
-  // Ensure data is correct
-  auto [r1, r2] = stream.read_slices();
-  std::string out;
-  out.append(r1.data(), r1.size());
-  EXPECT_EQ(out, "STARTSUCCESS!!!");
 }
 
 TEST(RingBufferTest, FindSequenceAcrossBoundary) {
@@ -709,40 +731,41 @@ TEST(RingBufferTest, BackInserterIsLossy) {
 }
 
 TEST(RingBufferTest, LengthPrefixedFraming) {
-  struct MyHeader {
-    uint32_t magic;
-    uint32_t payload_length;
-  };
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointers point at live objects the test made") {
+    struct MyHeader {
+      uint32_t magic;
+      uint32_t payload_length;
+    };
 
-  inline_ring_buffer<char, 128> stream;
+    inline_ring_buffer<char, 128> stream;
 
-  // Simulate receiving a partial packet from the network
-  MyHeader hdr{0xABCD, 10}; // 8 byte header + 10 byte payload = 18 bytes total
-  ASSERT_TRUE(stream.try_write(span<const char>(reinterpret_cast<const char *>(&hdr), sizeof(MyHeader))));
-  ASSERT_TRUE(stream.try_write(span<const char>("12345", 5))); // Only 5 bytes of payload arrived!
+    // Simulate receiving a partial packet from the network
+    MyHeader hdr{0xABCD, 10}; // 8 byte header + 10 byte payload = 18 bytes total
+    ASSERT_TRUE(stream.try_write(span<const char>(reinterpret_cast<const char *>(&hdr), sizeof(MyHeader))));
+    ASSERT_TRUE(stream.try_write(span<const char>("12345", 5))); // Only 5 bytes of payload arrived!
 
-  EXPECT_EQ(stream.size(), 13);
+    EXPECT_EQ(stream.size(), 13);
 
-  auto size_extractor = [](const MyHeader &h) { return sizeof(MyHeader) + h.payload_length; };
+    auto size_extractor = [](const MyHeader &h) { return sizeof(MyHeader) + h.payload_length; };
 
-  // Try to read frame. It should fail because 13 < 18.
-  auto frame1 = stream.try_read_frame<MyHeader>(size_extractor);
-  EXPECT_FALSE(frame1.has_value());
+    // Try to read frame. It should fail because 13 < 18.
+    EXPECT_FALSE(stream.try_read_frame<MyHeader>(size_extractor).has_value());
 
-  // The rest of the payload arrives over the network
-  ASSERT_TRUE(stream.try_write(span<const char>("67890", 5)));
+    // The rest of the payload arrives over the network
+    ASSERT_TRUE(stream.try_write(span<const char>("67890", 5)));
 
-  // Try again. It succeeds, linearizes the memory, and returns the exact packet!
-  auto frame2 = stream.try_read_frame<MyHeader>(size_extractor);
-  ASSERT_TRUE(frame2.has_value());
-  EXPECT_EQ(frame2->size(), 18);
+    // Try again. It succeeds, linearizes the memory, and returns the exact packet!
+    auto frame2 = stream.try_read_frame<MyHeader>(size_extractor);
+    ASSERT_TRUE(frame2.has_value());
+    EXPECT_EQ(frame2->size(), 18);
 
-  // Safely cast and process the zero-copy frame
-  const MyHeader *zero_copy_hdr = reinterpret_cast<const MyHeader *>(frame2->data());
-  EXPECT_EQ(zero_copy_hdr->payload_length, 10);
+    // Safely cast and process the zero-copy frame
+    const MyHeader *zero_copy_hdr = reinterpret_cast<const MyHeader *>(frame2->data());
+    EXPECT_EQ(zero_copy_hdr->payload_length, 10);
 
-  // Advance the buffer
-  stream.consume(frame2->size());
+    // Advance the buffer
+    stream.consume(frame2->size());
+  }
 }
 
 // ---------------------------------------------------------
@@ -827,23 +850,25 @@ TEST(RingBufferSmokeTest, SsoBufferSpillsToHeap) {
 // 4. Outline (External Memory) Ring Buffer Smoke Test
 // ---------------------------------------------------------
 TEST(RingBufferSmokeTest, OutlineBufferCrossCastsAndWraps) {
-  // We have an array of two 64-bit integers (16 bytes total)
-  std::array<uint64_t, 2> raw_storage = {0, 0};
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    // We have an array of two 64-bit integers (16 bytes total)
+    std::array<uint64_t, 2> raw_storage = {0, 0};
 
-  // Construct a byte-oriented ring buffer over the uint64_t array.
-  // The cross-casting span constructor should calculate 16 bytes of capacity!
-  outline_ring_buffer<char> buf(reloco::span<uint64_t>{raw_storage});
+    // Construct a byte-oriented ring buffer over the uint64_t array.
+    // The cross-casting span constructor should calculate 16 bytes of capacity!
+    outline_ring_buffer<char> buf(reloco::span<uint64_t>{raw_storage});
 
-  EXPECT_EQ(buf.capacity(), 16);
+    EXPECT_EQ(buf.capacity(), 16);
 
-  // Write into the buffer
-  std::string_view msg = "12345678";
-  ASSERT_TRUE(buf.try_write(span<const char>(msg.data(), msg.size())));
+    // Write into the buffer
+    std::string_view msg = "12345678";
+    ASSERT_TRUE(buf.try_write(span<const char>(msg.data(), msg.size())));
 
-  char *raw_bytes = reinterpret_cast<char *>(raw_storage.data());
-  RELOCO_UNSAFE("@@REASON@@") {
-    EXPECT_EQ(raw_bytes[0], '1');
-    EXPECT_EQ(raw_bytes[7], '8');
+    char *raw_bytes = reinterpret_cast<char *>(raw_storage.data());
+    RELOCO_UNSAFE("raw_bytes views the buffer's live backing storage, which holds the 8 bytes just written") {
+      EXPECT_EQ(raw_bytes[0], '1');
+      EXPECT_EQ(raw_bytes[7], '8');
+    }
   }
 }
 
@@ -929,23 +954,25 @@ reloco::result<void> write_packed(reloco::detail::unowned_ring_base<char> &ring,
 } // namespace
 
 TEST(PackedFrame, VarintRoundTripsExtremes) {
-  char buf[16];
-  reloco::packed_writer w{reloco::span<char>(buf)};
-  w.put_varint(0);
-  w.put_varint(127);
-  w.put_varint(128);
-  w.put_varint(~0ULL);
-  w.put_svarint(-3);
-  ASSERT_TRUE(w.ok());
-  reloco::packed_reader r{reloco::span<const char>(buf, w.size())};
-  EXPECT_EQ(r.get_varint(), 0u);
-  EXPECT_EQ(r.get_varint(), 127u);
-  EXPECT_EQ(r.get_varint(), 128u);
-  EXPECT_EQ(r.get_varint(), ~0ULL);
-  EXPECT_EQ(r.get_svarint(), -3);
-  EXPECT_TRUE(r.ok());
-  (void)r.get_u8();
-  EXPECT_TRUE(r.underflow());
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    char buf[16];
+    reloco::packed_writer w{reloco::span<char>(buf)};
+    w.put_varint(0);
+    w.put_varint(127);
+    w.put_varint(128);
+    w.put_varint(~0ULL);
+    w.put_svarint(-3);
+    ASSERT_TRUE(w.ok());
+    reloco::packed_reader r{reloco::span<const char>(buf, w.size())};
+    EXPECT_EQ(r.get_varint(), 0u);
+    EXPECT_EQ(r.get_varint(), 127u);
+    EXPECT_EQ(r.get_varint(), 128u);
+    EXPECT_EQ(r.get_varint(), ~0ULL);
+    EXPECT_EQ(r.get_svarint(), -3);
+    EXPECT_TRUE(r.ok());
+    (void)r.get_u8();
+    EXPECT_TRUE(r.underflow());
+  }
 }
 
 TEST(PackedFrame, HeaderIsSmallerThanFixedStruct) {
@@ -956,22 +983,24 @@ TEST(PackedFrame, HeaderIsSmallerThanFixedStruct) {
 }
 
 TEST(PackedFrame, ConsumeDeliversWrappedPayload) {
-  inline_ring_buffer<char, 32> ring;
-  for (int i = 0; i < 12; ++i) {
-    const std::string text = "payload-" + std::to_string(i);
-    ASSERT_TRUE(write_packed(ring, static_cast<std::uint64_t>(i), text).has_value());
-    std::string got;
-    std::uint64_t id = ~0ULL;
-    auto r = ring.try_consume_packed_frame<PackedCodec>(
-        [&](const PackedHeader &h, reloco::span<const char> a, reloco::span<const char> b) {
-          id = h.id;
-          got.assign(a.data(), a.size());
-          got.append(b.data(), b.size());
-        });
-    ASSERT_TRUE(r.has_value() && *r);
-    EXPECT_EQ(id, static_cast<std::uint64_t>(i));
-    EXPECT_EQ(got, text);
-    EXPECT_TRUE(ring.empty());
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    inline_ring_buffer<char, 32> ring;
+    for (int i = 0; i < 12; ++i) {
+      const std::string text = "payload-" + std::to_string(i);
+      ASSERT_TRUE(write_packed(ring, static_cast<std::uint64_t>(i), text).has_value());
+      std::string got;
+      std::uint64_t id = ~0ULL;
+      auto r = ring.try_consume_packed_frame<PackedCodec>(
+          [&](const PackedHeader &h, reloco::span<const char> a, reloco::span<const char> b) {
+            id = h.id;
+            got.assign(a.data(), a.size());
+            got.append(b.data(), b.size());
+          });
+      ASSERT_TRUE(r.has_value() && *r);
+      EXPECT_EQ(id, static_cast<std::uint64_t>(i));
+      EXPECT_EQ(got, text);
+      EXPECT_TRUE(ring.empty());
+    }
   }
 }
 

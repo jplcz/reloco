@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/alignment.hpp>
 #include <reloco/outline_vec_deque.hpp>
@@ -17,9 +18,10 @@ using reloco::span;
 namespace {
 
 template <typename T, std::size_t Capacity> struct backing_storage {
+  RELOCO_UNSAFE("raw backing bytes, handed out only as a span that carries their size")
   alignas(reloco::effective_alignment_v<T>) std::byte bytes[sizeof(T) * Capacity];
 
-  span<std::byte> as_span() noexcept { return span<std::byte>(bytes); }
+  span<std::byte> as_span() noexcept RELOCO_LIFETIMEBOUND { return span<std::byte>(bytes); }
 };
 
 } // namespace

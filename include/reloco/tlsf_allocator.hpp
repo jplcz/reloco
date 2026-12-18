@@ -91,7 +91,8 @@ public:
   tlsf_allocator_context() noexcept = default;
 
   /** @brief A context that also takes pools of at least @p grow_size bytes from @p upstream when it runs out. */
-  explicit tlsf_allocator_context(allocator_ref upstream, std::size_t grow_size = 64 * 1024) noexcept
+  explicit tlsf_allocator_context(allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                                  std::size_t grow_size = 64 * 1024) noexcept
       : upstream_(upstream), grow_size_(grow_size < 4096 ? 4096 : grow_size) {}
 
   tlsf_allocator_context(tlsf_allocator_context &&other) noexcept { take(other); }
@@ -111,14 +112,19 @@ public:
    * @brief Adds @p memory as a pool. The allocator uses it in place until destroyed or `release()`d; the caller
    * keeps ownership. `error::invalid_argument` if it is too small to hold a block.
    */
-  [[nodiscard]] RELOCO_API result<void> add_pool(span<std::byte> memory) noexcept;
+  [[nodiscard]] RELOCO_API result<void> add_pool(span<std::byte> memory RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept;
 
-  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) const noexcept;
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes,
+                                                      std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   RELOCO_API void deallocate(void *ptr, std::size_t bytes) const noexcept;
-  [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
-                                                               std::size_t new_size) const noexcept;
-  [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                        std::size_t alignment) const noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size")
+      RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
+                                                     std::size_t new_size) const noexcept;
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards")
+      RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                              std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
 
   /** @brief Forgets every pool and returns the owned ones to the upstream. Every allocation becomes invalid. */
   RELOCO_API void release() noexcept;
@@ -128,7 +134,8 @@ public:
   /** @brief Pools in use, given and owned. */
   [[nodiscard]] RELOCO_API std::size_t pool_count() const noexcept;
   /** @brief The usable size of the allocation at @p ptr (at least what was requested). */
-  [[nodiscard]] RELOCO_API std::size_t usable_size(const void *ptr) const noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this context returned") RELOCO_API std::size_t
+      usable_size(const void *ptr) const noexcept;
 
 private:
   static constexpr unsigned sl_log2 = 5;
@@ -152,25 +159,45 @@ private:
   static std::size_t size_of(const detail::tlsf_block *b) noexcept { return b->size & ~free_bit; }
   RELOCO_UNSAFE("callers pass a block header of a region of this context")
   static bool is_free(const detail::tlsf_block *b) noexcept { return (b->size & free_bit) != 0; }
-  static std::byte *payload(detail::tlsf_block *b) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(b) + header_size; }
+  static std::byte *payload(detail::tlsf_block *b RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a block header inside one of this context's pools; the payload starts "
+                  "header_size bytes after it, inside the same block") {
+      return reinterpret_cast<std::byte *>(b) + header_size;
+    }
   }
   // Every block header sits at a multiple of `unit` from an aligned pool start, so these casts never misalign; they
   // go through `void *` because -Wcast-align cannot see that on strict-alignment targets (arm32, riscv64).
-  static detail::tlsf_block *block_at(std::byte *p) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<detail::tlsf_block *>(static_cast<void *>(p)); }
+  static detail::tlsf_block *block_at(std::byte *p RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass the address of a block header, at a multiple of unit from an aligned pool "
+                  "start, so the cast is aligned") {
+      return static_cast<detail::tlsf_block *>(static_cast<void *>(p));
+    }
   }
-  static const detail::tlsf_block *block_at(const std::byte *p) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const detail::tlsf_block *>(static_cast<const void *>(p)); }
+  static const detail::tlsf_block *block_at(const std::byte *p RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass the address of a block header, at a multiple of unit from an aligned pool "
+                  "start, so the cast is aligned") {
+      return static_cast<const detail::tlsf_block *>(static_cast<const void *>(p));
+    }
   }
+  RELOCO_UNSAFE("callers pass a live block this context returned")
   static detail::tlsf_block *block_of(void *ptr) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return block_at(static_cast<std::byte *>(ptr) - header_size); }
+    RELOCO_UNSAFE(
+        "this function's contract: ptr is a live block's payload, whose header sits header_size bytes before it") {
+      return block_at(static_cast<std::byte *>(ptr) - header_size);
+    }
   }
+  RELOCO_UNSAFE("callers pass a live block this context returned")
   static const detail::tlsf_block *block_of(const void *ptr) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return block_at(static_cast<const std::byte *>(ptr) - header_size); }
+    RELOCO_UNSAFE(
+        "this function's contract: ptr is a live block's payload, whose header sits header_size bytes before it") {
+      return block_at(static_cast<const std::byte *>(ptr) - header_size);
+    }
   }
-  static detail::tlsf_block *next_phys(detail::tlsf_block *b) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return block_at(payload(b) + size_of(b)); }
+  static detail::tlsf_block *next_phys(detail::tlsf_block *b RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a block header inside one of this context's pools that is not the last: a "
+                  "sentinel ends every pool, so the next physical block exists") {
+      return block_at(payload(b) + size_of(b));
+    }
   }
   static std::size_t round_up(std::size_t n) noexcept { return (n + unit - 1) / unit * unit; }
 
@@ -180,11 +207,11 @@ private:
   void insert_free(detail::tlsf_block *b) const noexcept;
   RELOCO_UNSAFE("callers pass a block in one of this context's free lists")
   void remove_free(detail::tlsf_block *b) const noexcept;
-  detail::tlsf_block *find_free(std::size_t size) const noexcept;
+  detail::tlsf_block *find_free(std::size_t size) const noexcept RELOCO_LIFETIMEBOUND;
   RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   detail::tlsf_block *merge_free(detail::tlsf_block *b) const noexcept;
   void split_tail(detail::tlsf_block *b, std::size_t size) const noexcept;
-  result<mem_block> allocate_once(std::size_t size, std::size_t alignment) const noexcept;
+  result<mem_block> allocate_once(std::size_t size, std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
   result<void> grow(std::size_t size, std::size_t alignment) const noexcept;
   RELOCO_UNSAFE("callers pass bytes of writable memory at start that nothing else uses while this context lives")
   void add_region(std::byte *start, std::size_t bytes, bool owned) const noexcept;
@@ -214,21 +241,39 @@ template <> struct allocator_traits<tlsf_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->allocate(bytes, alignment); }
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
+      return ctx->allocate(bytes, alignment);
+    }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate(ptr, bytes); }
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a block from it (this function's contract)") {
+      ctx->deallocate(ptr, bytes);
+    }
   }
 
-  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                           std::size_t new_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->expand_in_place(ptr, old_size, new_size); }
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
+      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                   std::size_t new_size) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a live block from it (this function's contract)") {
+      return ctx->expand_in_place(ptr, old_size, new_size);
+    }
   }
 
-  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                    std::size_t new_size, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->reallocate(ptr, old_size, new_size, alignment); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only "
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx,
+                                                                   void *ptr, std::size_t old_size,
+                                                                   std::size_t new_size,
+                                                                   std::size_t alignment) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes null or a live block from it (this function's contract)") {
+      return ctx->reallocate(ptr, old_size, new_size, alignment);
+    }
   }
 };
 

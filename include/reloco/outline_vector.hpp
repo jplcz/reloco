@@ -93,7 +93,7 @@
 namespace reloco {
 
 template <typename T>
-class RELOCO_POINTER outline_vector : public detail::typed_vector_base<T, detail::outline_vector_base> {
+class RELOCO_OWNER outline_vector : public detail::typed_vector_base<T, detail::outline_vector_base> {
   using base_t = detail::typed_vector_base<T, detail::outline_vector_base>;
 
 public:
@@ -138,7 +138,10 @@ public:
    * caller-owned backing storage itself (it is not this object's to free).
    */
   ~outline_vector() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   /**

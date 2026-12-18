@@ -147,18 +147,20 @@ TEST(BoostIntrusiveSafeListHookDeathTest, DestroyingLinkedNodeTraps) {
 }
 
 TEST(BoostIntrusiveSafeSetHookTest, UsableAsOrdinarySetBaseHook) {
-  ordered a(3), b(1), c(2);
-  ordered_set set;
-  set.insert(a);
-  set.insert(b);
-  set.insert(c);
-  auto it = set.begin();
-  EXPECT_EQ((it++)->value, 1);
-  EXPECT_EQ((it++)->value, 2);
-  EXPECT_EQ((it++)->value, 3);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
-  set.erase(set.iterator_to(c));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    ordered a(3), b(1), c(2);
+    ordered_set set;
+    set.insert(a);
+    set.insert(b);
+    set.insert(c);
+    auto it = set.begin();
+    EXPECT_EQ((it++)->value, 1);
+    EXPECT_EQ((it++)->value, 2);
+    EXPECT_EQ((it++)->value, 3);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+    set.erase(set.iterator_to(c));
+  }
 }
 
 TEST(BoostIntrusiveSafeSetHookDeathTest, DestroyingLinkedNodeTraps) {
@@ -214,13 +216,15 @@ TEST(BoostIntrusiveSafeListMemberHookDeathTest, DestroyingLinkedNodeTraps) {
 }
 
 TEST(BoostIntrusiveSafeSetMemberHookTest, UsableAsOrdinarySetMemberHook) {
-  member_ordered a(3), b(1);
-  member_ordered_set set;
-  set.insert(a);
-  set.insert(b);
-  EXPECT_EQ(set.begin()->value, 1);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    member_ordered a(3), b(1);
+    member_ordered_set set;
+    set.insert(a);
+    set.insert(b);
+    EXPECT_EQ(set.begin()->value, 1);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeSetMemberHookDeathTest, DestroyingLinkedNodeTraps) {
@@ -255,13 +259,15 @@ TEST(BoostIntrusiveSafeUnorderedSetMemberHookDeathTest, DestroyingLinkedNodeTrap
 }
 
 TEST(BoostIntrusiveSafeBsSetHookTest, UsableAsOrdinaryBsSetBaseHook) {
-  bs_node a(3), b(1);
-  bs_node_set set;
-  set.insert(a);
-  set.insert(b);
-  EXPECT_EQ(set.begin()->value, 1);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    bs_node a(3), b(1);
+    bs_node_set set;
+    set.insert(a);
+    set.insert(b);
+    EXPECT_EQ(set.begin()->value, 1);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeBsSetHookDeathTest, DestroyingLinkedNodeTraps) {
@@ -275,13 +281,15 @@ TEST(BoostIntrusiveSafeBsSetHookDeathTest, DestroyingLinkedNodeTraps) {
 }
 
 TEST(BoostIntrusiveSafeBsSetMemberHookTest, UsableAsOrdinarySplaySetMemberHook) {
-  member_bs_node a(3), b(1);
-  member_bs_splay_set set;
-  set.insert(a);
-  set.insert(b);
-  EXPECT_EQ(set.begin()->value, 1);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    member_bs_node a(3), b(1);
+    member_bs_splay_set set;
+    set.insert(a);
+    set.insert(b);
+    EXPECT_EQ(set.begin()->value, 1);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeBsSetMemberHookDeathTest, DestroyingLinkedNodeTraps) {
@@ -295,13 +303,15 @@ TEST(BoostIntrusiveSafeBsSetMemberHookDeathTest, DestroyingLinkedNodeTraps) {
 }
 
 TEST(BoostIntrusiveSafeAvlSetHookTest, UsableAsOrdinaryAvlSetBaseHook) {
-  avl_node a(3), b(1);
-  avl_node_set set;
-  set.insert(a);
-  set.insert(b);
-  EXPECT_EQ(set.begin()->value, 1);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    avl_node a(3), b(1);
+    avl_node_set set;
+    set.insert(a);
+    set.insert(b);
+    EXPECT_EQ(set.begin()->value, 1);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeAvlSetHookDeathTest, DestroyingLinkedNodeTraps) {
@@ -315,13 +325,15 @@ TEST(BoostIntrusiveSafeAvlSetHookDeathTest, DestroyingLinkedNodeTraps) {
 }
 
 TEST(BoostIntrusiveSafeAvlSetMemberHookTest, UsableAsOrdinaryAvlSetMemberHook) {
-  member_avl_node a(3), b(1);
-  member_avl_node_set set;
-  set.insert(a);
-  set.insert(b);
-  EXPECT_EQ(set.begin()->value, 1);
-  set.erase(set.iterator_to(a));
-  set.erase(set.iterator_to(b));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    member_avl_node a(3), b(1);
+    member_avl_node_set set;
+    set.insert(a);
+    set.insert(b);
+    EXPECT_EQ(set.begin()->value, 1);
+    set.erase(set.iterator_to(a));
+    set.erase(set.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeAvlSetMemberHookDeathTest, DestroyingLinkedNodeTraps) {

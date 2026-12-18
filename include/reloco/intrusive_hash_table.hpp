@@ -124,7 +124,7 @@ namespace reloco {
  * (see `intrusive_hash_table::remove`) rewrite that one pointer directly
  * instead of having to walk the chain to find this node's predecessor.
  */
-// NOLINTNEXTLINE(reloco-pointer-annotation): hook link into a caller-owned node.
+// Hook link into a caller-owned node.
 template <typename T> struct intrusive_hash_hook {
   T *next = nullptr;
   T **pprev = nullptr;
@@ -160,20 +160,22 @@ public:
   constexpr intrusive_hash_iterator() noexcept = default;
 
   RELOCO_UNSAFE("callers pass a table's buckets, an index in them and null or a node linked in that bucket")
-  constexpr intrusive_hash_iterator(span<T *> buckets, size_type index, T *cur) noexcept
+  constexpr intrusive_hash_iterator(span<T *> buckets RELOCO_LIFETIMEBOUND, size_type index, T *cur) noexcept
       : m_buckets(buckets), m_index(index), m_cur(cur) {}
 
   // Mutable -> const conversion only, same direction every other reloco
   // iterator/const_iterator pair allows.
   template <bool WasConst, typename = std::enable_if_t<IsConst && !WasConst>>
   // iterator/handle constructed from its position by the owning container or macro.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr intrusive_hash_iterator(const intrusive_hash_iterator<T, Hook, WasConst> &other) noexcept
       : m_buckets(other.buckets()), m_index(other.index()), m_cur(other.node()) {}
 
   [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(m_cur != nullptr, "reloco::intrusive_hash_iterator: dereference of end() iterator");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_cur; }
+    RELOCO_UNSAFE(
+        "m_cur is not null (asserted above, never disabled) and is a node linked into the table the iterator borrows") {
+      return *m_cur;
+    }
   }
   [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(m_cur != nullptr, "reloco::intrusive_hash_iterator: dereference of end() iterator");
@@ -363,11 +365,15 @@ public:
    */
   [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND { return first_iterator(); }
   [[nodiscard]] iterator end() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(buckets_, buckets_.size(), nullptr); }
+    RELOCO_UNSAFE("the end position: past the last bucket with no node, never dereferenced (operator* asserts)") {
+      return iterator(buckets_, buckets_.size(), nullptr);
+    }
   }
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return first_iterator(); }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(buckets_, buckets_.size(), nullptr); }
+    RELOCO_UNSAFE("the end position: past the last bucket with no node, never dereferenced (operator* asserts)") {
+      return const_iterator(buckets_, buckets_.size(), nullptr);
+    }
   }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return end(); }
@@ -380,7 +386,7 @@ public:
    * @p node is linked.
    */
   RELOCO_UNSAFE("callers pass a node linked into this table")
-  [[nodiscard]] iterator iterator_to(T &node) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] iterator iterator_to(T &node RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_hash_table::iterator_to: node is not linked");
     const KeyOf keyOf{};
     return iterator(buckets_, index_for(keyOf(node)), &node);
@@ -389,12 +395,10 @@ public:
   RELOCO_UNSAFE("callers pass a node linked into this table")
   [[nodiscard]] const_iterator iterator_to(const T &node) const & noexcept RELOCO_LIFETIMEBOUND {
     // const node API forwards to the non-const hook accessor; no mutation of the node payload.
-    // NOLINTNEXTLINE(reloco-banned-construct)
     RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
                   "reloco::intrusive_hash_table::iterator_to: node is not linked");
     const KeyOf keyOf{};
     // const node API forwards to the non-const hook accessor; no mutation of the node payload.
-    // NOLINTNEXTLINE(reloco-banned-construct)
     return const_iterator(buckets_, index_for(keyOf(node)), const_cast<T *>(&node));
   }
 
@@ -405,7 +409,8 @@ public:
    * `extract_if_iterator` advance its own traversal cursor directly off
    * of this return value instead of needing a separate lookahead step.
    */
-  RELOCO_UNSAFE("callers pass an iterator of this table") iterator erase(iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
+  RELOCO_UNSAFE("callers pass an iterator of this table")
+  iterator erase(iterator pos RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos != end(), "reloco::intrusive_hash_table::erase: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -451,7 +456,9 @@ public:
     const key_type &key = keyOf(node);
     if (find_ptr(key) != nullptr)
       return reloco::unexpected(error::already_exists);
-    RELOCO_UNSAFE("@@REASON@@") { link_at(index_for(key), node); }
+    RELOCO_UNSAFE("node is not linked (asserted above) and index_for gives a bucket below the bucket count") {
+      link_at(index_for(key), node);
+    }
     ++size_;
     return {};
   }
@@ -470,7 +477,9 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*found); }
+    RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this table, borrowed with it") {
+      return std::ref(*found);
+    }
   }
 
   /** @brief Fails with `error::not_found` if @p key is absent. */
@@ -478,7 +487,9 @@ public:
     const T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(*found); }
+    RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this table, borrowed with it") {
+      return std::cref(*found);
+    }
   }
 
   template <typename K> result<std::reference_wrapper<const T>> try_find(const K &key) const && = delete;
@@ -493,7 +504,9 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { unlink(*found); }
+    RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this table, as unlink requires") {
+      unlink(*found);
+    }
     return {};
   }
 
@@ -521,7 +534,7 @@ public:
    * for (allocate @p new_buckets outside whatever lock guards this
    * table, then call `rehash` while holding it).
    */
-  [[nodiscard]] result<void> rehash(span<T *> new_buckets) & noexcept {
+  [[nodiscard]] result<void> rehash(span<T *> new_buckets RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     if (new_buckets.empty())
       return reloco::unexpected(error::invalid_argument);
     for (auto &slot : new_buckets)
@@ -534,7 +547,9 @@ public:
       T *cur = old_buckets[i];
       while (cur != nullptr) {
         const KeyOf keyOf{};
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE(
+            "every node linked into this table is live while linked (try_insert captures it by this) and its hook "
+            "chains its bucket; each old bucket's chain is walked once and relinked into the new buckets") {
           T *next = hook_of(*cur).next;
           hook_of(*cur).next = nullptr;
           hook_of(*cur).pprev = nullptr;
@@ -556,7 +571,8 @@ public:
 
       T *cur = buckets_[i];
       while (cur != nullptr) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("every node linked into this table is live while linked (try_insert captures it by this) and its "
+                      "hook chains its bucket; each node is unhooked once as the walk passes it") {
           T *next = hook_of(*cur).next;
           hook_of(*cur).next = nullptr;
           hook_of(*cur).pprev = nullptr;
@@ -606,7 +622,9 @@ private:
 
     while (idx < buckets_.size() && buckets_[idx] == nullptr)
       ++idx;
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(buckets_, idx, idx < buckets_.size() ? buckets_[idx] : nullptr); }
+    RELOCO_UNSAFE("idx is the first non-empty bucket or the bucket count, and buckets_[idx] is read only below it") {
+      return iterator(buckets_, idx, idx < buckets_.size() ? buckets_[idx] : nullptr);
+    }
   }
 
   RELOCO_UNSAFE("callers pass a bucket index below the bucket count and a node not linked into any table")
@@ -642,7 +660,8 @@ private:
     const KeyOf keyOf{};
     const KeyEqual keyEqual{};
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked into this table is live while linked (try_insert captures it by this) and its "
+                  "hook chains its bucket; idx is a bucket below the bucket count") {
       for (T *cur = buckets_[idx]; cur != nullptr; cur = hook_of(*cur).next) {
 
         if (keyEqual(keyOf(*cur), key))

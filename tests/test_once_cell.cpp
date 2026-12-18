@@ -14,21 +14,35 @@ namespace {
 int live_tracked = 0;
 
 struct tracked {
-  tracked() noexcept { ++live_tracked; }
-  tracked(tracked &&) noexcept { ++live_tracked; }
-  ~tracked() { --live_tracked; }
+  tracked() noexcept {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_tracked;
+    }
+  }
+  tracked(tracked &&) noexcept {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_tracked;
+    }
+  }
+  ~tracked() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_tracked;
+    }
+  }
 };
 
 } // namespace
 
 TEST(OnceCellTest, StartsEmptyAndSetsOnce) {
-  reloco::once_cell<int> cell;
-  EXPECT_EQ(cell.get(), nullptr);
-  ASSERT_TRUE(cell.try_set(5));
-  ASSERT_NE(cell.get(), nullptr);
-  EXPECT_EQ(*cell.get(), 5);
-  EXPECT_EQ(cell.try_set(6).error(), reloco::error::already_exists);
-  EXPECT_EQ(*cell.get(), 5);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_cell<int> cell;
+    EXPECT_FALSE(cell.try_get());
+    ASSERT_TRUE(cell.try_set(5));
+    ASSERT_TRUE(cell.try_get());
+    EXPECT_EQ(cell.try_get().value().get(), 5);
+    EXPECT_EQ(cell.try_set(6).error(), reloco::error::already_exists);
+    EXPECT_EQ(cell.try_get().value().get(), 5);
+  }
 }
 
 TEST(OnceCellTest, GetOrInitRunsOnce) {
@@ -44,36 +58,42 @@ TEST(OnceCellTest, GetOrInitRunsOnce) {
 }
 
 TEST(OnceCellTest, FailedInitializerLeavesCellEmpty) {
-  reloco::once_cell<int> cell;
-  auto failed =
-      cell.get_or_try_init([]() -> reloco::result<int> { return reloco::unexpected(reloco::error::io_error); });
-  EXPECT_FALSE(failed);
-  EXPECT_EQ(cell.get(), nullptr);
-  auto ok = cell.get_or_try_init([]() -> reloco::result<int> { return 3; });
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(**ok, 3);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_cell<int> cell;
+    auto failed =
+        cell.get_or_try_init([]() -> reloco::result<int> { return reloco::unexpected(reloco::error::io_error); });
+    EXPECT_FALSE(failed);
+    EXPECT_FALSE(cell.try_get());
+    auto ok = cell.get_or_try_init([]() -> reloco::result<int> { return 3; });
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ok.value().get(), 3);
+  }
 }
 
 TEST(OnceCellTest, GetMutAndTake) {
-  reloco::once_cell<int> cell;
-  EXPECT_EQ(cell.take().error(), reloco::error::not_initialized);
-  ASSERT_TRUE(cell.try_set(1));
-  *cell.get_mut() = 2;
-  auto v = cell.take();
-  ASSERT_TRUE(v);
-  EXPECT_EQ(*v, 2);
-  EXPECT_EQ(cell.get(), nullptr);
-  EXPECT_TRUE(cell.try_set(9));
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    reloco::once_cell<int> cell;
+    EXPECT_EQ(cell.take().error(), reloco::error::not_initialized);
+    ASSERT_TRUE(cell.try_set(1));
+    cell.try_get_mut().value().get() = 2;
+    auto v = cell.take();
+    ASSERT_TRUE(v);
+    EXPECT_EQ(*v, 2);
+    EXPECT_FALSE(cell.try_get());
+    EXPECT_TRUE(cell.try_set(9));
+  }
 }
 
 TEST(OnceCellTest, DestroysValue) {
-  live_tracked = 0;
-  {
-    reloco::once_cell<tracked> cell;
-    ASSERT_TRUE(cell.try_set(tracked()));
-    EXPECT_EQ(live_tracked, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    live_tracked = 0;
+    {
+      reloco::once_cell<tracked> cell;
+      ASSERT_TRUE(cell.try_set(tracked()));
+      EXPECT_EQ(live_tracked, 1);
+    }
+    EXPECT_EQ(live_tracked, 0);
   }
-  EXPECT_EQ(live_tracked, 0);
 }
 
 TEST(OnceCellTest, NeverSync) {

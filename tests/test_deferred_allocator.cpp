@@ -37,7 +37,8 @@ TEST_F(DeferredAllocatorTest, CapabilitiesAlwaysReportedPresent) {
 }
 
 TEST_F(DeferredAllocatorTest, AllocateFailsBeforeBind) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test passes only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(64, alignof(std::max_align_t));
     ASSERT_FALSE(res.has_value());
     EXPECT_EQ(res.error(), error::not_initialized);
@@ -45,7 +46,7 @@ TEST_F(DeferredAllocatorTest, AllocateFailsBeforeBind) {
 }
 
 TEST_F(DeferredAllocatorTest, ExpandInPlaceAndReallocateFailBeforeBind) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("a null block with size 0 is the documented no-op input") {
     auto expand = ref.expand_in_place(nullptr, 0, 64);
     ASSERT_FALSE(expand.has_value());
     EXPECT_EQ(expand.error(), error::unsupported_operation);
@@ -58,14 +59,17 @@ TEST_F(DeferredAllocatorTest, ExpandInPlaceAndReallocateFailBeforeBind) {
 
 TEST_F(DeferredAllocatorTest, AdviseIsANoOpBeforeBind) {
   // Must not crash/UB even though there is nothing to forward to yet.
-  RELOCO_UNSAFE("@@REASON@@") { ref.advise(nullptr, 0, usage_hint::sequential); }
+  RELOCO_UNSAFE("a null block with size 0 is the documented no-op input") {
+    ref.advise(nullptr, 0, usage_hint::sequential);
+  }
 }
 
 TEST_F(DeferredAllocatorTest, BindThenAllocateForwardsToRealBackend) {
   ASSERT_TRUE(defer.try_bind(heap_ref()).has_value());
   EXPECT_TRUE(defer.is_bound());
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test passes only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(128, alignof(std::max_align_t));
     ASSERT_TRUE(res.has_value());
     EXPECT_NE(res->ptr, nullptr);
@@ -84,11 +88,14 @@ TEST_F(DeferredAllocatorTest, SecondBindFailsWithAlreadyExists) {
 TEST_F(DeferredAllocatorTest, AlreadyObtainedRefStartsForwardingAfterBind) {
   // ref was captured before try_bind(): a key use case (early-init code
   // stores .ref() before the real allocator exists).
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_FALSE(ref.allocate(16, 4).has_value()); }
+  RELOCO_UNSAFE("allocate hands out a fresh block or fails; the test only checks it fails") {
+    EXPECT_FALSE(ref.allocate(16, 4).has_value());
+  }
 
   ASSERT_TRUE(defer.try_bind(heap_ref()).has_value());
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test passes only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 4);
     ASSERT_TRUE(res.has_value());
     ref.deallocate(res->ptr, res->size);

@@ -6,7 +6,8 @@
 // its copy operations are deleted or written to duplicate the resource, and its move operations leave the source
 // without it.
 //
-// Rust:      Box<T> is not Copy; Clone is written by hand; a moved-from value is never dropped.
+// Rust:      a Drop type cannot be Copy (E0184); Clone is written by hand; a moved-from value is never dropped. The
+//            raw allocation and release are unsafe code, as in Rust.
 // Prevents:  double free and use after free through two objects that both own one resource.
 // Derived:   from the destructor body (it releases a member) and the copy and move operations the class has.
 
@@ -20,14 +21,14 @@ using rules::sink;
 
 // case: bad implicitly_copyable_owner run
 namespace c6_owner {
-class RELOCO_OWNER buffer { // expect: reloco-rule-of-five
+class RELOCO_OWNER buffer { // expect: reloco-borrow
 public:
-  buffer() : data_(new int[16]()) {}
-  ~buffer() { delete[] data_; }
-  int first() const { return data_[0]; }
+  buffer() { RULES_UNSAFE("data_ is released once, by the destructor") { data_ = new int[16](); } }
+  ~buffer() { RULES_UNSAFE("data_ is null or the array the constructor allocated") { delete[] data_; } }
+  int first() const { RULES_UNSAFE("data_ holds 16 ints") { return data_[0]; } }
 
 private:
-  int *data_;
+  int *data_ = nullptr;
 };
 } // namespace c6_owner
 void bad_implicitly_copyable_owner() {
@@ -43,7 +44,7 @@ void bad_implicitly_copyable_owner() {
 namespace c6_owner_ok {
 class RELOCO_OWNER buffer {
 public:
-  buffer() : data_(new int[16]()) {}
+  buffer() { RULES_UNSAFE("data_ is released once, by the destructor") { data_ = new int[16](); } }
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
   buffer(buffer &&o) noexcept : data_(std::exchange(o.data_, nullptr)) {}
@@ -51,11 +52,11 @@ public:
     std::swap(data_, o.data_);
     return *this;
   }
-  ~buffer() { delete[] data_; }
-  int first() const { return data_[0]; }
+  ~buffer() { RULES_UNSAFE("data_ is null or the array the constructor allocated") { delete[] data_; } }
+  int first() const { RULES_UNSAFE("data_ holds 16 ints") { return data_[0]; } }
 
 private:
-  int *data_;
+  int *data_ = nullptr;
 };
 } // namespace c6_owner_ok
 void good_move_only_owner() {
@@ -68,16 +69,16 @@ void good_move_only_owner() {
 namespace c6_move {
 class RELOCO_OWNER buffer {
 public:
-  buffer() : data_(new int[16]()) {}
+  buffer() { RULES_UNSAFE("data_ is released once, by the destructor") { data_ = new int[16](); } }
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
-  buffer(buffer &&o) noexcept : data_(o.data_) {} // expect: reloco-double-owner
+  buffer(buffer &&o) noexcept : data_(o.data_) {} // expect: reloco-borrow
   buffer &operator=(buffer &&) = delete;
-  ~buffer() { delete[] data_; }
-  int first() const { return data_[0]; }
+  ~buffer() { RULES_UNSAFE("data_ is null or the array the constructor allocated") { delete[] data_; } }
+  int first() const { RULES_UNSAFE("data_ holds 16 ints") { return data_[0]; } }
 
 private:
-  int *data_;
+  int *data_ = nullptr;
 };
 } // namespace c6_move
 void bad_move_leaves_source_owning() {

@@ -63,7 +63,7 @@ public:
   };
 
   /** @brief An empty interner; @p alloc backs the tables and, in blocks of @p text_block_size bytes, the text. */
-  explicit string_interner(allocator_ref alloc = default_allocator(),
+  explicit string_interner(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
                            std::size_t text_block_size = arena_allocator_context::default_block_size) noexcept
       : text_(text_block_size, alloc), strings_(alloc), index_(alloc) {}
 
@@ -93,12 +93,18 @@ public:
     }
     // On any failure below, give the copy back: it is the arena's newest allocation, so the space is reused.
     if (auto pushed = strings_.try_push_back(stored); !pushed) {
-      text_.deallocate(copy.ptr, text.size());
+      if (copy.ptr != nullptr)
+        RELOCO_UNSAFE("copy is the block the arena just gave for text.size() bytes, freed once") {
+          text_.deallocate(copy.ptr, text.size());
+        }
       return reloco::unexpected(pushed.error());
     }
     if (auto inserted = index_.try_insert(stored, id.index); !inserted) {
       strings_.pop_back();
-      text_.deallocate(copy.ptr, text.size());
+      if (copy.ptr != nullptr)
+        RELOCO_UNSAFE("copy is the block the arena just gave for text.size() bytes, freed once") {
+          text_.deallocate(copy.ptr, text.size());
+        }
       return reloco::unexpected(inserted.error());
     }
     return id;

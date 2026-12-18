@@ -68,7 +68,7 @@ Reading API (all `[[nodiscard]]`, all return `result<...>`):
 | `try_read_until(delim)` | Bytes before the first `delim`; the delimiter is consumed too |
 | `try_read_uleb128()` / `try_read_sleb128()` | LEB128 varints up to 64 bits |
 | `size()`, `position()`, `remaining()`, `at_end()`, `remaining_bytes()`, `consumed_bytes()` | Inspection |
-| `unsafe_read<T, Order>()` | No bounds check beyond a debug assertion; `RELOCO_UNSAFE_BUFFER_USAGE`, for after you verified `remaining()` |
+| `unsafe_read<T, Order>()` | No bounds check beyond a debug assertion; `RELOCO_UNSAFE`, for after you verified `remaining()` |
 
 ### Length-prefixed records
 

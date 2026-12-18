@@ -45,6 +45,24 @@ void UnsafeRegions::collect(ASTContext &ctx) {
         self->blocks_[fid].push_back({begin, end});
       return true;
     }
+    // RELOCO_UNSAFE on a declaration with an initializer (a member's default, a variable's): the initializer is
+    // unsafe code, as an unsafe block around the statement would make it.
+    bool VisitDeclaratorDecl(DeclaratorDecl *d) {
+      const Expr *init = nullptr;
+      if (const auto *f = llvm::dyn_cast<FieldDecl>(d))
+        init = f->getInClassInitializer();
+      else if (const auto *v = llvm::dyn_cast<VarDecl>(d))
+        init = v->getInit();
+      if (!init || !unsafeMark(d))
+        return true;
+      const SourceLocation b = sm->getExpansionLoc(d->getBeginLoc());
+      const SourceLocation e = sm->getExpansionLoc(init->getEndLoc());
+      auto [fid, begin] = sm->getDecomposedLoc(b);
+      auto [efid, end] = sm->getDecomposedLoc(e);
+      if (fid == efid)
+        self->blocks_[fid].push_back({begin, end});
+      return true;
+    }
   } v;
   v.sm = &ctx.getSourceManager();
   v.self = this;

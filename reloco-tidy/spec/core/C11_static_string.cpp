@@ -39,6 +39,20 @@ inline const char *C11_STATIC digits(bool upper) {
 }
 } // namespace c11
 
+template <typename T, int N> struct c11_fixed {
+  RULES_UNSAFE("indexed only through operator[], which clamps the index") T items[N] = {};
+  const T &operator[](int i) const {
+    if (i < 0 || i >= N)
+      i = 0;
+    RULES_UNSAFE("i is in [0, N), clamped above") { return items[i]; }
+  }
+};
+
+template <int N> struct notes_holder {
+  c11_fixed<const char *C11_STATIC, N> notes{};
+  const char *C11_STATIC newest() const { return notes[0]; }
+};
+
 // case: good literals_and_static_objects run
 void good_literals_and_static_objects() {
   const c11::label a("literal");
@@ -97,3 +111,13 @@ void good_unsafe_code_vouches_for_its_value(const char *p) {
     sink(*kept);
   }
 }
+
+// case: good template_container_of_static_strings
+void good_template_container_of_static_strings() {
+  notes_holder<2> h;
+  sink(h.newest() == nullptr);
+}
+
+// case: bad template_returns_plain_pointer_as_static
+template <class P> const char *C11_STATIC c11_as_static(P p) { return p; } // expect: reloco-static-string
+void bad_template_returns_plain_pointer_as_static(const char *p) { sink(c11_as_static(p) != nullptr); }

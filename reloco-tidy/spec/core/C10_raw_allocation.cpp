@@ -10,12 +10,15 @@
 // Rust:      Box::new is safe; std::alloc::alloc / dealloc and Box::from_raw are `unsafe`.
 // Prevents:  double free, mismatched release, release of memory the code does not own.
 // Also:      calling into the unsafe tier is unsafe code, as calling an `unsafe fn` is in Rust.
+// Not code:  a coroutine's frame allocation and release, which the compiler writes around the body, as it writes
+//            a Rust async fn's state machine.
 // Exempt:    unsafe code: a RELOCO_UNSAFE("reason") block or function (rule C12). Unsafe code is still
 //            borrow-checked; the analyzer trusts only what it allows: a class that releases a member owns it (B6).
 
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <coroutine>
 #include <cstdlib>
 #include <new>
 
@@ -118,4 +121,27 @@ void bad_unsafe_block_is_still_borrow_checked() {
     delete p; // expect: reloco-borrow
     sink(r);
   }
+}
+
+struct spec_task {
+  struct promise_type {
+    spec_task get_return_object() noexcept { return {}; }
+    std::suspend_never initial_suspend() noexcept { return {}; }
+    std::suspend_never final_suspend() noexcept { return {}; }
+    void return_void() noexcept {}
+    void unhandled_exception() noexcept {}
+  };
+};
+
+// case: good coroutine_frame_is_not_code
+spec_task good_coroutine_frame_is_not_code(int n) {
+  sink(n > 0);
+  co_return;
+}
+
+// case: bad raw_new_in_coroutine_body
+spec_task bad_raw_new_in_coroutine_body() {
+  int *p = new int(1); // expect: reloco-unsafe
+  sink(p != nullptr);
+  co_return;
 }

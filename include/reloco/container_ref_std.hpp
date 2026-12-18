@@ -54,14 +54,14 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
   static std::size_t size(const std::vector<T> &c) noexcept { return c.size(); }
   static bool empty(const std::vector<T> &c) noexcept { return c.empty(); }
   static void clear(std::vector<T> &c) noexcept { c.clear(); }
-  static T &at(std::vector<T> &c, std::size_t index) noexcept {
+  static T &at(std::vector<T> &c RELOCO_LIFETIMEBOUND, std::size_t index) noexcept {
     RELOCO_ASSERT(index < c.size(), "container_ref: index out of bounds");
     RELOCO_UNSAFE("index is below the vector's size, asserted above") { return c[index]; }
   }
 
   static result<void> try_push_back(std::vector<T> &c, T value) noexcept {
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       c.push_back(std::move(value));
       return {};
@@ -76,7 +76,7 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
 
   static result<void> try_push_front(std::vector<T> &c, T value) noexcept {
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       RELOCO_UNSAFE("c.begin() is a valid position for insert, also in an empty vector") {
         c.insert(c.begin(), std::move(value));
@@ -95,7 +95,7 @@ template <typename T> struct container_ref_traits<std::vector<T>> {
     if (index > c.size())
       return reloco::unexpected(error::out_of_bounds);
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       RELOCO_UNSAFE("index is at most the size, checked above: begin() + index is a valid position for insert") {
         c.insert(c.begin() + static_cast<typename std::vector<T>::difference_type>(index), std::move(value));
@@ -137,12 +137,12 @@ template <typename Key, typename Value> struct container_ref_traits<std::map<Key
   static bool empty(const std::map<Key, Value> &c) noexcept { return c.empty(); }
   static void clear(std::map<Key, Value> &c) noexcept { c.clear(); }
 
-  static Value *find(std::map<Key, Value> &c, const Key &key) noexcept {
+  static Value *find(std::map<Key, Value> &c RELOCO_LIFETIMEBOUND, const Key &key) noexcept {
     auto it = c.find(key);
     RELOCO_UNSAFE("it is dereferenced only when it is not end()") { return it == c.end() ? nullptr : &it->second; }
   }
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
+  // Type-erased visitor context handed back to the visitor unchanged.
   static void for_each(std::map<Key, Value> &c, void *visitor_ctx,
                        void (*visit)(void *, const Key &, Value &) noexcept) noexcept {
     for (auto &[key, value] : c)
@@ -151,7 +151,7 @@ template <typename Key, typename Value> struct container_ref_traits<std::map<Key
 
   static result<void> try_insert_at(std::map<Key, Value> &c, Key key, Value value) noexcept {
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       auto [it, inserted] = c.emplace(std::move(key), std::move(value));
       (void)it;

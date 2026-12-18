@@ -9,5 +9,8 @@
  * included directly. */
 
 RELOCO_API uint64_t os_byte_region_cookie::byte_region_cookie() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return cookie.get_or_init(detail::generate_weak_region_cookie); }
+  RELOCO_UNSAFE("a once_lock is Sync (initialization is synchronized); the block is needed only because get_or_init is "
+                "not const yet, so the static cannot be const") {
+    return cookie.get_or_init(detail::generate_weak_region_cookie);
+  }
 }

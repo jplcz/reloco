@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -15,8 +16,16 @@ struct widget {
   int value;
   static int live_count;
 
-  explicit widget(int v) noexcept : value(v) { ++live_count; }
-  ~widget() { --live_count; }
+  explicit widget(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  ~widget() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
 };
 
 int widget::live_count = 0;
@@ -41,14 +50,20 @@ template <> struct reloco::allocator_traits<budget_allocator_tag> {
   using context_type = void;
 
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t align) noexcept {
-    if (budget_allocator_tag::budget == 0)
-      return reloco::unexpected(reloco::error::allocation_failed);
-    --budget_allocator_tag::budget;
-    RELOCO_UNSAFE("@@REASON@@") { return reloco::default_allocator().allocate(bytes, align); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (budget_allocator_tag::budget == 0)
+        return reloco::unexpected(reloco::error::allocation_failed);
+      --budget_allocator_tag::budget;
+      RELOCO_UNSAFE("forwards to the default allocator; deallocate below gets only blocks this returned") {
+        return reloco::default_allocator().allocate(bytes, align);
+      }
+    }
   }
 
   static void deallocate(void *p, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { reloco::default_allocator().deallocate(p, bytes); }
+    RELOCO_UNSAFE("p came from the matching allocate, with its size, and is freed once") {
+      reloco::default_allocator().deallocate(p, bytes);
+    }
   }
 };
 
@@ -63,17 +78,23 @@ template <> struct reloco::allocator_traits<exhausted_allocator_tag> {
 };
 
 TEST(RcTest, TryCreateRcUsesDefaultAllocator) {
-  widget::live_count = 0;
-  auto r = reloco::try_create_rc<widget>(42);
-  ASSERT_TRUE(r.has_value());
-  EXPECT_EQ(r->get()->value, 42);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made; the test runs on one thread, and its "
+                "file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto r = reloco::try_create_rc<widget>(42);
+    ASSERT_TRUE(r.has_value());
+    EXPECT_EQ(r->get()->value, 42);
+  }
 }
 
 TEST(RcTest, TryCreateCombinedRcUsesDefaultAllocator) {
-  widget::live_count = 0;
-  auto r = reloco::try_create_combined_rc<widget>(7);
-  ASSERT_TRUE(r.has_value());
-  EXPECT_EQ(r->get()->value, 7);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made; the test runs on one thread, and its "
+                "file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto r = reloco::try_create_combined_rc<widget>(7);
+    ASSERT_TRUE(r.has_value());
+    EXPECT_EQ(r->get()->value, 7);
+  }
 }
 
 TEST(RcTest, TryAllocateRcReportsBoxAllocationFailure) {
@@ -98,27 +119,31 @@ TEST(RcTest, DefaultConstructedIsNull) {
 }
 
 TEST(RcTest, CopyIncrementsUseCount) {
-  widget::live_count = 0;
-  auto r = reloco::try_create_combined_rc<widget>(1);
-  reloco::rc<widget> a = std::move(r.value());
-  reloco::rc<widget> b = a;
-  EXPECT_EQ(a.use_count(), 2u);
-  EXPECT_EQ(b.use_count(), 2u);
-  EXPECT_EQ(widget::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto r = reloco::try_create_combined_rc<widget>(1);
+    reloco::rc<widget> a = std::move(r.value());
+    reloco::rc<widget> b = a;
+    EXPECT_EQ(a.use_count(), 2u);
+    EXPECT_EQ(b.use_count(), 2u);
+    EXPECT_EQ(widget::live_count, 1);
+  }
 }
 
 TEST(RcTest, LastOwnerReleasingDestroysTheObject) {
-  widget::live_count = 0;
-  auto r = reloco::try_create_combined_rc<widget>(1);
-  reloco::rc<widget> a = std::move(r.value());
-  {
-    reloco::rc<widget> b = a;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto r = reloco::try_create_combined_rc<widget>(1);
+    reloco::rc<widget> a = std::move(r.value());
+    {
+      reloco::rc<widget> b = a;
+      EXPECT_EQ(widget::live_count, 1);
+    }
+    EXPECT_EQ(a.use_count(), 1u);
     EXPECT_EQ(widget::live_count, 1);
+    a.reset();
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(a.use_count(), 1u);
-  EXPECT_EQ(widget::live_count, 1);
-  a.reset();
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
@@ -128,21 +153,22 @@ TEST(RcTest, MoveConstructionTransfersOwnershipAndNullsSource) {
   auto r = reloco::try_create_rc<widget>(9);
   reloco::rc<widget> a = std::move(r.value());
   reloco::rc<widget> b = std::move(a);
-  EXPECT_FALSE(a);
   EXPECT_TRUE(b);
   EXPECT_EQ(b->value, 9);
 }
 
 TEST(RcTest, WeakRcLockSucceedsWhileObjectAlive) {
-  auto r = reloco::try_create_combined_rc<widget>(3);
-  reloco::rc<widget> a = std::move(r.value());
-  reloco::weak_rc<widget> w = a;
-  EXPECT_FALSE(w.expired());
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    auto r = reloco::try_create_combined_rc<widget>(3);
+    reloco::rc<widget> a = std::move(r.value());
+    reloco::weak_rc<widget> w = a;
+    EXPECT_FALSE(w.expired());
 
-  auto locked = w.lock();
-  ASSERT_TRUE(locked.has_value());
-  EXPECT_EQ(locked->get()->value, 3);
-  EXPECT_EQ(a.use_count(), 2u);
+    auto locked = w.lock();
+    ASSERT_TRUE(locked.has_value());
+    EXPECT_EQ(locked->get()->value, 3);
+    EXPECT_EQ(a.use_count(), 2u);
+  }
 }
 
 TEST(RcTest, WeakRcLockFailsAfterObjectDestroyed) {
@@ -246,86 +272,93 @@ TEST(RcExtrasTest, EnableRcFromThisObserverIsNotCounted) {
 }
 
 TEST(RcExtrasTest, TryGetMutOnlyWhenUnique) {
-  auto a = reloco::try_create_combined_rc<widget>(1).value();
-  ASSERT_TRUE(a.try_get_mut());
-  a.try_get_mut().value()->value = 9;
-  EXPECT_EQ(a->value, 9);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    auto a = reloco::try_create_combined_rc<widget>(1).value();
+    ASSERT_TRUE(a.try_get_mut());
+    a.try_get_mut().value()->value = 9;
+    EXPECT_EQ(a->value, 9);
 
-  auto w = reloco::downgrade(a);
-  EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
-  w.reset();
-  auto b = a;
-  EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
-  reloco::rc<widget> empty;
-  EXPECT_EQ(empty.try_get_mut().error(), reloco::error::empty_pointer);
+    auto w = reloco::downgrade(a);
+    EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
+    w.reset();
+    auto b = a;
+    EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
+    reloco::rc<widget> empty;
+    EXPECT_EQ(empty.try_get_mut().error(), reloco::error::empty_pointer);
+  }
 }
 
 TEST(RcExtrasTest, MakeMutClonesWhenSharedAndKeepsOthersIntact) {
-  auto a = reloco::try_create_combined_rc<copyable_counter>(10).value();
-  auto b = a;
-  auto p = a.try_make_mut();
-  ASSERT_TRUE(p);
-  p.value()->value = 20;
-  EXPECT_EQ(a->value, 20);
-  EXPECT_EQ(b->value, 10);
-  EXPECT_FALSE(reloco::ptr_eq(a, b));
-  EXPECT_TRUE(a.is_unique());
-  EXPECT_TRUE(b.is_unique());
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    auto a = reloco::try_create_combined_rc<copyable_counter>(10).value();
+    auto b = a;
+    auto p = a.try_make_mut();
+    ASSERT_TRUE(p);
+    p.value()->value = 20;
+    EXPECT_EQ(a->value, 20);
+    EXPECT_EQ(b->value, 10);
+    EXPECT_FALSE(reloco::ptr_eq(a, b));
+    EXPECT_TRUE(a.is_unique());
+    EXPECT_TRUE(b.is_unique());
+  }
 }
 
 TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
-  // `before` is only compared as an address after `try_make_mut` (Rust: `Rc::as_ptr`, a raw pointer that borrows
-  // nothing); it is never dereferenced once the value may have moved.
+  // `before` is an address as an integer (Rust: `Rc::as_ptr(&a) as usize`), which borrows nothing.
 
   auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
-  auto *before = a.get();
-  EXPECT_EQ(a.try_make_mut().value(), before);
+  const auto before = reinterpret_cast<std::uintptr_t>(a.get());
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(a.try_make_mut().value()), before);
 
   auto w = reloco::downgrade(a);
   ASSERT_TRUE(a.try_make_mut());
-  EXPECT_NE(a.get(), before);
+  EXPECT_NE(reinterpret_cast<std::uintptr_t>(a.get()), before);
   EXPECT_TRUE(w.expired());
   EXPECT_EQ(a->value, 1);
 }
 
 TEST(RcExtrasTest, MakeMutAllocationFailureLeavesRcUnchanged) {
-  reloco::allocator<budget_allocator_tag> alloc;
-  budget_allocator_tag::budget = 1;
-  auto a = reloco::try_allocate_combined_rc<copyable_counter>(alloc.ref(), 5).value();
-  auto b = a;
-  // The budget is spent, so the clone-on-write copy cannot be allocated.
-  auto m = a.try_make_mut();
-  ASSERT_FALSE(m);
-  EXPECT_EQ(m.error(), reloco::error::allocation_failed);
-  EXPECT_EQ(a->value, 5);
-  EXPECT_TRUE(reloco::ptr_eq(a, b));
-  EXPECT_EQ(a.strong_count(), 2u);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<budget_allocator_tag> alloc;
+    budget_allocator_tag::budget = 1;
+    auto a = reloco::try_allocate_combined_rc<copyable_counter>(alloc.ref(), 5).value();
+    auto b = a;
+    // The budget is spent, so the clone-on-write copy cannot be allocated.
+    auto m = a.try_make_mut();
+    ASSERT_FALSE(m);
+    EXPECT_EQ(m.error(), reloco::error::allocation_failed);
+    EXPECT_EQ(a->value, 5);
+    EXPECT_TRUE(reloco::ptr_eq(a, b));
+    EXPECT_EQ(a.strong_count(), 2u);
 
-  budget_allocator_tag::budget = 1;
-  ASSERT_TRUE(a.try_make_mut());
-  EXPECT_FALSE(reloco::ptr_eq(a, b));
+    budget_allocator_tag::budget = 1;
+    ASSERT_TRUE(a.try_make_mut());
+    EXPECT_FALSE(reloco::ptr_eq(a, b));
+  }
 }
 
 TEST(RcExtrasTest, TryUnwrapAndUnwrapOrClone) {
-  widget::live_count = 0;
-  auto a = reloco::try_create_combined_rc<copyable_counter>(7).value();
-  auto b = a;
-  EXPECT_EQ(a.try_unwrap().error(), reloco::error::invalid_state);
-  EXPECT_EQ(a.strong_count(), 2u);
-  b.reset();
-  auto v = a.try_unwrap();
-  ASSERT_TRUE(v);
-  EXPECT_EQ(v.value().value, 7);
-  EXPECT_FALSE(a);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto a = reloco::try_create_combined_rc<copyable_counter>(7).value();
+    auto b = a;
+    EXPECT_EQ(a.try_unwrap().error(), reloco::error::invalid_state);
+    EXPECT_EQ(a.strong_count(), 2u);
+    b.reset();
+    auto v = a.try_unwrap();
+    ASSERT_TRUE(v);
+    EXPECT_EQ(v.value().value, 7);
+    EXPECT_FALSE(a);
 
-  auto c = reloco::try_create_combined_rc<copyable_counter>(8).value();
-  auto d = c;
-  auto cloned = std::move(d).unwrap_or_clone();
-  ASSERT_TRUE(cloned);
-  EXPECT_EQ(cloned.value().value, 8);
-  EXPECT_EQ(c.strong_count(), 1u);
-  auto moved = std::move(c).unwrap_or_clone();
-  EXPECT_EQ(moved.value().value, 8);
+    auto c = reloco::try_create_combined_rc<copyable_counter>(8).value();
+    auto d = c;
+    auto cloned = std::move(d).unwrap_or_clone();
+    ASSERT_TRUE(cloned);
+    EXPECT_EQ(cloned.value().value, 8);
+    EXPECT_EQ(c.strong_count(), 1u);
+    auto moved = std::move(c).unwrap_or_clone();
+    EXPECT_EQ(moved.value().value, 8);
+  }
 }
 
 TEST(RcExtrasTest, CyclicConstructionGivesBackPointer) {

@@ -494,7 +494,7 @@ protected:
                                                              const type_metadata &type, std::size_t index,
                                                              function_ref<result<void>(void *dest)> construct_fn,
                                                              void *inline_storage, std::size_t max_inline,
-                                                             std::size_t max_cap) noexcept;
+                                                             std::size_t max_cap) noexcept RELOCO_LIFETIMEBOUND;
 
   void *data_ = nullptr;
   std::size_t size_ = 0;
@@ -508,7 +508,8 @@ protected:
  */
 class RELOCO_EXPORT heap_vector_base : public unowned_vector_base {
 protected:
-  constexpr explicit heap_vector_base(allocator_ref alloc = default_allocator()) noexcept : alloc_(alloc) {}
+  constexpr explicit heap_vector_base(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : alloc_(alloc) {}
 
   ~heap_vector_base() noexcept = default;
 
@@ -556,7 +557,7 @@ private:
  */
 class RELOCO_EXPORT inline_vector_base : public unowned_vector_base {
 protected:
-  constexpr inline_vector_base(void *storage, std::size_t capacity) noexcept
+  constexpr inline_vector_base(void *storage RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
       : unowned_vector_base(storage, 0, capacity) {}
 
   ~inline_vector_base() noexcept = default;
@@ -573,7 +574,7 @@ protected:
   RELOCO_API void move_assign_from_base(const vector_operations *operations, const type_metadata &type,
                                         inline_vector_base &&other) noexcept;
 
-  [[nodiscard]] constexpr void *get_inline_storage() noexcept { return data_; }
+  [[nodiscard]] constexpr void *get_inline_storage() noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 public:
   [[nodiscard]] constexpr static bool is_inline() noexcept { return true; }
@@ -599,7 +600,7 @@ public:
  */
 class RELOCO_EXPORT outline_vector_base : public unowned_vector_base {
 protected:
-  constexpr outline_vector_base(void *storage, std::size_t capacity) noexcept
+  constexpr outline_vector_base(void *storage RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
       : unowned_vector_base(storage, 0, capacity) {}
 
   ~outline_vector_base() noexcept = default;
@@ -607,7 +608,7 @@ protected:
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API void destroy_elements(const vector_operations *operations, const type_metadata &type) noexcept;
 
-  [[nodiscard]] constexpr void *get_inline_storage() noexcept { return data_; }
+  [[nodiscard]] constexpr void *get_inline_storage() noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 public:
   // The caller-supplied span is external, not embedded in *this.
@@ -637,7 +638,8 @@ private:
   allocator_ref alloc_;
 
 protected:
-  constexpr mixed_vector_base(void *inline_storage, std::size_t inline_capacity, const allocator_ref alloc) noexcept
+  constexpr mixed_vector_base(void *inline_storage RELOCO_LIFETIMEBOUND, std::size_t inline_capacity,
+                              const allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : unowned_vector_base(inline_storage, 0, inline_capacity), inline_storage_(inline_storage),
         inline_capacity_(inline_capacity), alloc_(alloc) {}
 
@@ -1216,7 +1218,7 @@ public:
                   "retain_mut compacts elements and needs a relocatable (movable) T");
     // The erased callback is typed `const void *`, but the elements are not const objects, so removing it is sound.
     auto thunk = [&pred](const void *elem_ptr) noexcept {
-      // NOLINTNEXTLINE(reloco-banned-construct): element storage is mutable; see above.
+      // Element storage is mutable; see above.
       RELOCO_UNSAFE("retain_base passes pointers to live elements of this vector, which hold T; *this is borrowed "
                     "mutably, so they may be changed") {
         return pred(*const_cast<T *>(static_cast<const T *>(elem_ptr)));
@@ -1372,8 +1374,9 @@ public:
 
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
-
-    return static_cast<const T *>(this->data_)[this->size_ - 1];
+    RELOCO_UNSAFE("the vector is not empty, asserted above: element size_ - 1 is live") {
+      return static_cast<const T *>(this->data_)[this->size_ - 1];
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
@@ -1405,17 +1408,27 @@ public:
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
 
-    return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
+    RELOCO_UNSAFE("the vector is not empty, checked above: element size_ - 1 is live") {
+      return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
+    }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") T *data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the "
+      "alignment asked for), and inline and outline buffers are declared or asserted with it") T *data() & noexcept
+      RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
     RELOCO_UNSAFE("the vector is not empty, asserted above: data_ points at its live elements") {
       return static_cast<T *>(this->data_);
     }
   }
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") const T *data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>,
+      "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the "
+      "alignment asked for), and inline and outline buffers are declared or asserted with it") const T *data()
+      const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!Base::empty(), "vector is empty");
     RELOCO_UNSAFE("the vector is not empty, asserted above: data_ points at its live elements") {
       return static_cast<const T *>(this->data_);
@@ -1433,17 +1446,27 @@ public:
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
-    return static_cast<const T *>(this->data_);
+    RELOCO_UNSAFE("the vector is not empty, checked above: data_ points at its live elements") {
+      return static_cast<const T *>(this->data_);
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
-      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSUME_ALIGNED(
+          effective_alignment_v<T>,
+          "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns "
+          "the alignment asked for), and inline and outline buffers are declared or asserted with it")
+          T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<T *>(this->data_);
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change")
-      RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns the alignment asked for), and inline and outline buffers are declared or asserted with it") const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSUME_ALIGNED(
+          effective_alignment_v<T>,
+          "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns "
+          "the alignment asked for), and inline and outline buffers are declared or asserted with it")
+          const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
     return static_cast<const T *>(this->data_);
   }
@@ -1534,7 +1557,7 @@ protected:
  */
 class RELOCO_EXPORT heap_deque_base : public unowned_deque_base {
 protected:
-  constexpr explicit heap_deque_base(allocator_ref alloc = default_allocator()) noexcept
+  constexpr explicit heap_deque_base(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : unowned_deque_base(), alloc_(alloc) {}
 
   ~heap_deque_base() noexcept = default;
@@ -1592,7 +1615,8 @@ private:
  */
 class RELOCO_EXPORT inline_deque_base : public unowned_deque_base {
 protected:
-  constexpr inline_deque_base(void *storage, std::size_t capacity) noexcept : unowned_deque_base() {
+  constexpr inline_deque_base(void *storage RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
+      : unowned_deque_base() {
     data_ = storage;
     cap_ = capacity;
   }
@@ -1621,7 +1645,7 @@ protected:
     move_construct_from_base(ops, type, std::move(other));
   }
 
-  [[nodiscard]] constexpr void *get_inline_storage() const noexcept { return data_; }
+  [[nodiscard]] constexpr void *get_inline_storage() const noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 public:
   [[nodiscard]] constexpr static bool is_inline() noexcept { return true; }
@@ -1636,7 +1660,8 @@ public:
  */
 class RELOCO_EXPORT outline_deque_base : public unowned_deque_base {
 protected:
-  constexpr outline_deque_base(void *storage, std::size_t capacity) noexcept : unowned_deque_base() {
+  constexpr outline_deque_base(void *storage RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
+      : unowned_deque_base() {
     data_ = storage;
     cap_ = capacity;
   }
@@ -1652,7 +1677,7 @@ protected:
     }
   }
 
-  [[nodiscard]] constexpr void *get_inline_storage() const noexcept { return data_; }
+  [[nodiscard]] constexpr void *get_inline_storage() const noexcept RELOCO_LIFETIMEBOUND { return data_; }
 
 public:
   [[nodiscard]] constexpr static bool is_inline() noexcept { return false; }
@@ -1672,7 +1697,8 @@ private:
   allocator_ref alloc_;
 
 protected:
-  constexpr mixed_deque_base(void *inline_storage, std::size_t inline_capacity, const allocator_ref alloc) noexcept
+  constexpr mixed_deque_base(void *inline_storage RELOCO_LIFETIMEBOUND, std::size_t inline_capacity,
+                             const allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : unowned_deque_base(), inline_storage_(inline_storage), inline_capacity_(inline_capacity), alloc_(alloc) {
     data_ = inline_storage;
     cap_ = inline_capacity;
@@ -2196,7 +2222,8 @@ public:
   }
 
 private:
-  template <typename... Args> result<std::reference_wrapper<T>> try_emplace_front_slow(Args &&...args) noexcept {
+  template <typename... Args>
+  result<std::reference_wrapper<T>> try_emplace_front_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
@@ -2219,7 +2246,8 @@ private:
     }
   }
 
-  template <typename... Args> result<std::reference_wrapper<T>> try_emplace_back_slow(Args &&...args) noexcept {
+  template <typename... Args>
+  result<std::reference_wrapper<T>> try_emplace_back_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)

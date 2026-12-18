@@ -26,6 +26,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 
 using rules::sink;
@@ -76,20 +77,34 @@ template <typename E> struct job {
 
 // A handle whose non-const member changes what it points to, not itself: Rust's `&mut self` all the same.
 struct pusher {
-  void push() { RULES_UNSAFE("slot points at a live counter the test owns") { ++*slot; } }
+  void push() {
+    RULES_UNSAFE("slot points at a live counter the test owns") { ++*slot; }
+  }
   RULES_UNSAFE("set to a counter that outlives the handle") long *slot = nullptr;
 };
+
+// An event loop whose threading policy decides where its callbacks run: on any thread that drives a multi-threaded
+// loop, so only there must they be Send (Rust: `impl<F: Send> ... for Loop<Multi>`). async_wait is a front end
+// that passes the callback on.
+template <typename Policy> struct event_loop {
+  static constexpr bool multi = std::is_same_v<Policy, multi_policy>;
+  template <typename F> void on_event(F &&f [[clang::annotate("reloco_require_send", multi)]]) { std::forward<F>(f)(); }
+};
+template <typename Policy, typename F>
+void async_wait(event_loop<Policy> &loop, F &&f [[clang::annotate("reloco_require_send", event_loop<Policy>::multi)]]) {
+  loop.on_event(std::forward<F>(f));
+}
 } // namespace t1
 
 namespace reloco {
 template <typename T> struct is_send : std::true_type {};
 template <typename T> struct is_sync : std::true_type {};
 template <typename T>
-struct RULES_UNSAFE("a multi-threaded engine synchronizes its own state") is_sync<t1::job<t1::engine<T, t1::multi_policy>>>
-    : std::true_type {};
+struct RULES_UNSAFE("a multi-threaded engine synchronizes its own state")
+    is_sync<t1::job<t1::engine<T, t1::multi_policy>>> : std::true_type {};
 template <>
-struct RULES_UNSAFE("only the thread that holds it pushes, and the counter is not shared") is_send<t1::pusher>
-    : std::true_type {};
+struct RULES_UNSAFE("only the thread that holds it pushes, and the counter is not shared")
+    is_send<t1::pusher> : std::true_type {};
 template <> struct is_sync<t1::pusher> : std::false_type {};
 } // namespace reloco
 
@@ -216,4 +231,34 @@ void good_non_const_member_needs_only_send() {
   t1::pusher p;
   RULES_UNSAFE("n outlives p") { p.slot = &n; }
   toy::thread_scope([&p](const toy::scope &sc) { sc.spawn([&p]() { p.push(); }); });
+}
+
+// case: bad callback_of_multi_threaded_loop
+void bad_callback_of_multi_threaded_loop() {
+  t1::event_loop<t1::multi_policy> loop;
+  const t1::memo m;
+  loop.on_event([&m]() { sink(m.get()); }); // expect: reloco-send-sync
+}
+
+// case: good callback_of_single_threaded_loop
+// The same callback on a loop that one thread drives crosses no thread.
+void good_callback_of_single_threaded_loop() {
+  t1::event_loop<t1::single_policy> loop;
+  const t1::memo m;
+  loop.on_event([&m]() { sink(m.get()); });
+}
+
+// case: bad callback_through_front_end
+// The front end's own bound is checked at its caller; passing its parameter on is then no second crossing.
+void bad_callback_through_front_end() {
+  t1::event_loop<t1::multi_policy> loop;
+  const t1::memo m;
+  t1::async_wait(loop, [&m]() { sink(m.get()); }); // expect: reloco-send-sync
+}
+
+// case: good send_callback_of_multi_threaded_loop
+void good_send_callback_of_multi_threaded_loop() {
+  t1::event_loop<t1::multi_policy> loop;
+  const t1::counted c;
+  t1::async_wait(loop, [&c]() { sink(c.get()); });
 }

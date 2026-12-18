@@ -81,6 +81,7 @@
 #include "once_lock.hpp"
 
 #include <cstddef>
+#include <functional>
 
 namespace reloco {
 
@@ -107,15 +108,17 @@ public:
    * (by this call or an earlier one, including a racing concurrent
    * call) -- binding happens at most once, ever.
    */
-  [[nodiscard]] result<void> try_bind(allocator_ref real) noexcept { return cell_.try_set(real); }
+  [[nodiscard]] result<void> try_bind(allocator_ref real) const noexcept { return cell_.try_set(real); }
 
   /** @brief Whether `try_bind()` has already succeeded. Never blocks. */
-  [[nodiscard]] bool is_bound() const noexcept { return cell_.get() != nullptr; }
+  [[nodiscard]] bool is_bound() const noexcept { return cell_.try_get().has_value(); }
 
-  /** @brief The bound real allocator, or `nullptr` if not yet bound. Never blocks. */
-  [[nodiscard]] const allocator_ref *bound() const & noexcept RELOCO_LIFETIMEBOUND { return cell_.get(); }
+  /** @brief The bound real allocator, or `error::not_initialized` if not yet bound. Never blocks. */
+  [[nodiscard]] result<std::reference_wrapper<const allocator_ref>> try_bound() const & noexcept RELOCO_LIFETIMEBOUND {
+    return cell_.try_get();
+  }
 
-  [[nodiscard]] const allocator_ref *bound() const && = delete;
+  [[nodiscard]] result<std::reference_wrapper<const allocator_ref>> try_bound() const && = delete;
 
 private:
   once_lock<allocator_ref> cell_;
@@ -131,57 +134,76 @@ template <> struct allocator_traits<deferred_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      const allocator_ref *real = ctx->bound();
-      if (real == nullptr)
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
+        "once_lock, never replaced while ctx lives") {
+      auto real = ctx->try_bound();
+      if (!real)
         return reloco::unexpected(error::not_initialized);
 
-      return real->allocate(bytes, alignment);
+      return real.value().get().allocate(bytes, alignment);
     }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      const allocator_ref *real = ctx->bound();
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
+        "once_lock, never replaced while ctx lives; the caller passes a block from it (this function's contract)") {
+      auto real = ctx->try_bound();
       // A deallocate() call can only ever name a pointer obtained from a
       // prior successful allocate() above, which already requires `real` to
-      // have been bound -- `real` being null here would mean the caller
+      // have been bound -- `real` being empty here would mean the caller
       // somehow holds a pointer this context never actually handed out.
-      RELOCO_DEBUG_ASSERT(real != nullptr, "deferred_allocator: deallocate() called while still unbound");
+      RELOCO_DEBUG_ASSERT(real.has_value(), "deferred_allocator: deallocate() called while still unbound");
 
-      if (real != nullptr)
-        real->deallocate(ptr, bytes);
+      if (real)
+        real.value().get().deallocate(ptr, bytes);
     }
   }
 
-  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                           std::size_t new_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      const allocator_ref *real = ctx->bound();
-      if (real == nullptr)
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
+      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                   std::size_t new_size) noexcept {
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
+        "once_lock, never replaced while ctx lives; the caller passes a live block from it (this function's "
+        "contract)") {
+      auto real = ctx->try_bound();
+      if (!real)
         return reloco::unexpected(error::unsupported_operation);
 
-      return real->expand_in_place(ptr, old_size, new_size);
+      return real.value().get().expand_in_place(ptr, old_size, new_size);
     }
   }
 
-  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                    std::size_t new_size, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      const allocator_ref *real = ctx->bound();
-      if (real == nullptr)
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only "
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr,
+                                                                   std::size_t old_size, std::size_t new_size,
+                                                                   std::size_t alignment) noexcept {
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
+        "once_lock, never replaced while ctx lives; the caller passes null or a live block from it (this function's "
+        "contract)") {
+      auto real = ctx->try_bound();
+      if (!real)
         return reloco::unexpected(error::unsupported_operation);
 
-      return real->reallocate(ptr, old_size, new_size, alignment);
+      return real.value().get().reallocate(ptr, old_size, new_size, alignment);
     }
   }
 
+  RELOCO_UNSAFE("callers pass a live block this allocator returned, with its size")
   static void advise(value_ref<context_type> ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      const allocator_ref *real = ctx->bound();
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
+        "once_lock, never replaced while ctx lives; the caller passes a live block from it (this function's "
+        "contract)") {
+      auto real = ctx->try_bound();
 
-      if (real != nullptr)
-        real->advise(ptr, bytes, hint);
+      if (real)
+        real.value().get().advise(ptr, bytes, hint);
     }
   }
 };

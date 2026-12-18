@@ -21,7 +21,7 @@ public:
   static int live_allocations;
 
   [[nodiscard]] static result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("a forwarding test allocator: it hands the heap's block on unchanged") {
       auto res = allocator<heap_allocator_tag>::ref().allocate(bytes, alignment);
       if (res)
         ++live_allocations;
@@ -30,8 +30,12 @@ public:
   }
 
   static void deallocate(void *ptr, std::size_t bytes) noexcept {
-    --live_allocations;
-    RELOCO_UNSAFE("@@REASON@@") { allocator<heap_allocator_tag>::ref().deallocate(ptr, bytes); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_allocations;
+      RELOCO_UNSAFE("the block came from the matching allocate, with its size, and is freed once") {
+        allocator<heap_allocator_tag>::ref().deallocate(ptr, bytes);
+      }
+    }
   }
 };
 
@@ -59,12 +63,20 @@ allocator_ref tracking_ref() { return allocator<tracking_upstream_tag>::ref(); }
 
 class MallocAllocatorTest : public ::testing::Test {
 protected:
-  void SetUp() override { TrackingUpstream::live_allocations = 0; }
+  void SetUp() override {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      TrackingUpstream::live_allocations = 0;
+    }
+  }
 
   static constexpr std::size_t default_arena_bytes = 4096;
 
   malloc_allocator<> heap{heap_ref(), default_arena_bytes};
-  allocator_ref ref{heap.ref()};
+  allocator_ref ref;
+
+  RELOCO_UNSAFE(
+      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
+  MallocAllocatorTest() : ref{heap.ref()} {}
 };
 
 TEST_F(MallocAllocatorTest, IsNeitherCopyableNorMovable) {
@@ -81,7 +93,8 @@ TEST_F(MallocAllocatorTest, CapabilitiesDetectedCorrectly) {
 }
 
 TEST_F(MallocAllocatorTest, BasicMallocFreeRoundTrip) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = heap.malloc(64);
     ASSERT_TRUE(res.has_value());
     EXPECT_NE(res->ptr, nullptr);
@@ -92,7 +105,8 @@ TEST_F(MallocAllocatorTest, BasicMallocFreeRoundTrip) {
 }
 
 TEST_F(MallocAllocatorTest, AllocatedBlocksAreDistinctAndWritable) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(32);
     auto b = heap.malloc(48);
     ASSERT_TRUE(a.has_value());
@@ -109,7 +123,8 @@ TEST_F(MallocAllocatorTest, AllocatedBlocksAreDistinctAndWritable) {
 
 TEST_F(MallocAllocatorTest, MemalignHonorsVariousAlignments) {
   for (std::size_t alignment : {8U, 16U, 32U, 64U, 128U, 256U}) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                  "block only within its size while it is live") {
       auto res = heap.memalign(alignment, 24);
       ASSERT_TRUE(res.has_value()) << "alignment " << alignment;
       EXPECT_EQ(reinterpret_cast<std::uintptr_t>(res->ptr) % alignment, 0U);
@@ -122,7 +137,8 @@ TEST_F(MallocAllocatorTest, MemalignHonorsOverMaxAlignAlignment) {
   // Request an alignment well beyond alignof(std::max_align_t) to ensure
   // the back-offset trick correctly handles large alignment slack too.
   constexpr std::size_t big_alignment = 512;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = heap.memalign(big_alignment, 16);
     ASSERT_TRUE(res.has_value());
     EXPECT_EQ(reinterpret_cast<std::uintptr_t>(res->ptr) % big_alignment, 0U);
@@ -131,7 +147,8 @@ TEST_F(MallocAllocatorTest, MemalignHonorsOverMaxAlignAlignment) {
 }
 
 TEST_F(MallocAllocatorTest, ReallocGrowsInPlaceViaForwardCoalescing) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(32);
     auto b = heap.malloc(32);
     ASSERT_TRUE(a.has_value());
@@ -147,7 +164,8 @@ TEST_F(MallocAllocatorTest, ReallocGrowsInPlaceViaForwardCoalescing) {
 }
 
 TEST_F(MallocAllocatorTest, ReallocGrowsByMovingWhenNoRoom) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(32);
     auto b = heap.malloc(32);
     ASSERT_TRUE(a.has_value());
@@ -170,7 +188,8 @@ TEST_F(MallocAllocatorTest, ReallocGrowsByMovingWhenNoRoom) {
 TEST_F(MallocAllocatorTest, FailedExpandInPlaceLeavesTheBlockAsItWas) {
   // a, a free gap, then c in use: growing a past the gap must fail and change nothing. It used to keep the gap
   // (without its footer), so freeing c coalesced backward into the gap and the next allocation landed inside a.
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(32);
     auto b = heap.malloc(32);
     auto c = heap.malloc(32);
@@ -196,7 +215,8 @@ TEST_F(MallocAllocatorTest, FailedExpandInPlaceLeavesTheBlockAsItWas) {
 }
 
 TEST_F(MallocAllocatorTest, ReallocShrinks) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(128);
     ASSERT_TRUE(a.has_value());
     std::memset(a->ptr, 0x77, 128);
@@ -210,7 +230,8 @@ TEST_F(MallocAllocatorTest, ReallocShrinks) {
 }
 
 TEST_F(MallocAllocatorTest, ReallocNullPointerActsLikeMalloc) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = heap.realloc(nullptr, 24);
     ASSERT_TRUE(res.has_value());
     EXPECT_NE(res->ptr, nullptr);
@@ -219,11 +240,12 @@ TEST_F(MallocAllocatorTest, ReallocNullPointerActsLikeMalloc) {
 }
 
 TEST_F(MallocAllocatorTest, FreeOfNullPointerIsNoOp) {
-  RELOCO_UNSAFE("@@REASON@@") { heap.free(nullptr); }
+  RELOCO_UNSAFE("freeing null is the documented no-op") { heap.free(nullptr); }
 }
 
 TEST_F(MallocAllocatorTest, CoalescingAllowsReuseOfCombinedFreedSpace) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = heap.malloc(64);
     auto b = heap.malloc(64);
     ASSERT_TRUE(a.has_value());
@@ -242,70 +264,81 @@ TEST_F(MallocAllocatorTest, CoalescingAllowsReuseOfCombinedFreedSpace) {
 }
 
 TEST(MallocAllocatorArenaTest, FullyFreedArenaIsReturnedToUpstream) {
-  TrackingUpstream::live_allocations = 0;
-  {
-    malloc_allocator<> heap(tracking_ref(), 4096);
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto a = heap.malloc(64);
-      auto b = heap.malloc(64);
-      ASSERT_TRUE(a.has_value());
-      ASSERT_TRUE(b.has_value());
-      EXPECT_EQ(TrackingUpstream::live_allocations, 1); // one arena so far
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    TrackingUpstream::live_allocations = 0;
+    {
+      malloc_allocator<> heap(tracking_ref(), 4096);
+      RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                    "block only within its size while it is live") {
+        auto a = heap.malloc(64);
+        auto b = heap.malloc(64);
+        ASSERT_TRUE(a.has_value());
+        ASSERT_TRUE(b.has_value());
+        EXPECT_EQ(TrackingUpstream::live_allocations, 1); // one arena so far
 
-      heap.free(a->ptr);
-      EXPECT_EQ(TrackingUpstream::live_allocations, 1); // arena still partly in use
+        heap.free(a->ptr);
+        EXPECT_EQ(TrackingUpstream::live_allocations, 1); // arena still partly in use
 
-      heap.free(b->ptr);
-      EXPECT_EQ(TrackingUpstream::live_allocations, 0);
-    } // arena fully idle: returned
+        heap.free(b->ptr);
+        EXPECT_EQ(TrackingUpstream::live_allocations, 0);
+      } // arena fully idle: returned
+    }
+    EXPECT_EQ(TrackingUpstream::live_allocations, 0);
   }
-  EXPECT_EQ(TrackingUpstream::live_allocations, 0);
 }
 
 TEST(MallocAllocatorArenaTest, DestructorReleasesAllRemainingArenas) {
-  TrackingUpstream::live_allocations = 0;
-  {
-    malloc_allocator<> heap(tracking_ref(), 4096);
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto a = heap.malloc(64);
-      ASSERT_TRUE(a.has_value());
-      EXPECT_EQ(TrackingUpstream::live_allocations, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    TrackingUpstream::live_allocations = 0;
+    {
+      malloc_allocator<> heap(tracking_ref(), 4096);
+      RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                    "block only within its size while it is live") {
+        auto a = heap.malloc(64);
+        ASSERT_TRUE(a.has_value());
+        EXPECT_EQ(TrackingUpstream::live_allocations, 1);
+      }
+      // Intentionally leak `a` within this scope; the destructor must still
+      // return the whole arena to upstream.
     }
-    // Intentionally leak `a` within this scope; the destructor must still
-    // return the whole arena to upstream.
+    EXPECT_EQ(TrackingUpstream::live_allocations, 0);
   }
-  EXPECT_EQ(TrackingUpstream::live_allocations, 0);
 }
 
 TEST(MallocAllocatorArenaTest, RefillsWithAdditionalArenaWhenExhausted) {
-  TrackingUpstream::live_allocations = 0;
-  malloc_allocator<> heap(tracking_ref(), 256);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; the test runs on one thread, and its "
+                "file-level state is touched only by it") {
+    TrackingUpstream::live_allocations = 0;
+    malloc_allocator<> heap(tracking_ref(), 256);
 
-  constexpr int count = 64;
-  void *ptrs[count];
-  for (int i = 0; i < count; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto res = heap.malloc(16);
-      ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
-      ptrs[i] = res->ptr;
+    constexpr int count = 64;
+    void *ptrs[count];
+    for (int i = 0; i < count; ++i) {
+      RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                    "block only within its size while it is live") {
+        auto res = heap.malloc(16);
+        ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
+        ptrs[i] = res->ptr;
+      }
     }
-  }
-  EXPECT_GT(TrackingUpstream::live_allocations, 1); // must have refilled at least once
+    EXPECT_GT(TrackingUpstream::live_allocations, 1); // must have refilled at least once
 
-  for (int i = 0; i < count; ++i) {
-    for (int j = i + 1; j < count; ++j) {
-      RELOCO_UNSAFE("@@REASON@@") { EXPECT_NE(ptrs[i], ptrs[j]); }
+    for (int i = 0; i < count; ++i) {
+      for (int j = i + 1; j < count; ++j) {
+        RELOCO_UNSAFE("i and j are below count, the number of filled entries of ptrs") { EXPECT_NE(ptrs[i], ptrs[j]); }
+      }
     }
+    for (void *p : ptrs) {
+      RELOCO_UNSAFE("each pointer came from this heap's malloc and is freed once") { heap.free(p); }
+    }
+    EXPECT_EQ(TrackingUpstream::live_allocations, 0);
   }
-  for (void *p : ptrs) {
-    RELOCO_UNSAFE("@@REASON@@") { heap.free(p); }
-  }
-  EXPECT_EQ(TrackingUpstream::live_allocations, 0);
 }
 
 TEST_F(MallocAllocatorTest, WorksWithMutexLock) {
   malloc_allocator<mutex> mtx_heap(heap_ref(), default_arena_bytes);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = mtx_heap.malloc(32);
     ASSERT_TRUE(res.has_value());
     mtx_heap.free(res->ptr);
@@ -314,7 +347,8 @@ TEST_F(MallocAllocatorTest, WorksWithMutexLock) {
 
 TEST_F(MallocAllocatorTest, WorksWithSpinLock) {
   malloc_allocator<spin_lock> spin_heap(heap_ref(), default_arena_bytes);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = spin_heap.malloc(32);
     ASSERT_TRUE(res.has_value());
     spin_heap.free(res->ptr);
@@ -322,7 +356,8 @@ TEST_F(MallocAllocatorTest, WorksWithSpinLock) {
 }
 
 TEST_F(MallocAllocatorTest, WorksThroughTypeErasedAllocatorRef) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(40, 8);
     ASSERT_TRUE(res.has_value());
     ref.deallocate(res->ptr, res->size);

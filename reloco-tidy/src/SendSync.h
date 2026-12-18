@@ -60,8 +60,7 @@ private:
   bool field(Trait k, const clang::FieldDecl *f, std::string *why, int depth);
   std::optional<bool> stdClass(Trait k, const clang::CXXRecordDecl *rd, std::string *why, int depth);
   // A specialization of reloco::is_send / reloco::is_sync for the class: its value, when it can be evaluated.
-  std::optional<bool> declared(Trait k, const clang::CXXRecordDecl *rd, clang::QualType t, std::string *why,
-                               int depth);
+  std::optional<bool> declared(Trait k, const clang::CXXRecordDecl *rd, clang::QualType t, std::string *why, int depth);
   std::optional<bool> base(clang::QualType b, const Bindings &bind, std::string *why, int depth);
   std::optional<bool> expr(const clang::Expr *e, const Bindings &bind, std::string *why, int depth);
   bool deduce(clang::QualType written, clang::QualType actual, Bindings &bind);

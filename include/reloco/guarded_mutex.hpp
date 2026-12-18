@@ -52,7 +52,7 @@ class condvar;
  * -- only exclusive access is modeled, matching Rust's `Mutex<T>` (see
  * `mutex.hpp` directly for reader/writer locking without an owned value).
  */
-template <typename T, typename MutexT = mutex> class RELOCO_CAPABILITY("mutex") guarded_mutex {
+template <typename T, typename MutexT = mutex> class RELOCO_OWNER RELOCO_CAPABILITY("mutex") guarded_mutex {
   static_assert(is_send_v<T>, "guarded_mutex<T>: T must be Send (see send_sync.hpp) -- the mutex synchronizes every "
                               "access, matching Rust's `unsafe impl<T: Send> Sync for Mutex<T>`, but a value that is "
                               "unsound to transfer to another thread at all (e.g. rc<U>/weak_rc<U>) is still unsound "
@@ -88,7 +88,8 @@ public:
     mapped_guard &operator=(mapped_guard &&) = delete;
 
     ~mapped_guard() noexcept RELOCO_RELEASE() {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("mutex_ is null (moved from) or the mutex this guard took over from the guard it was mapped from, "
+                    "released once here") {
         if (mutex_ != nullptr)
           mutex_->unlock();
       }
@@ -96,7 +97,10 @@ public:
 
     [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(mutex_ != nullptr, "mapped_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return *value_; }
+      RELOCO_UNSAFE(
+          "mutex_ is not null (asserted above), so the lock is held and value_ points into the value it guards") {
+        return *value_;
+      }
     }
 
     [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -110,7 +114,8 @@ public:
   private:
     friend class guard;
     friend class condvar;
-    mapped_guard(MutexT *mutex, U *value) noexcept : mutex_(mutex), value_(value) {}
+    mapped_guard(MutexT *mutex RELOCO_LIFETIMEBOUND, U *value RELOCO_LIFETIMEBOUND) noexcept
+        : mutex_(mutex), value_(value) {}
     MutexT *mutex_;
     U *value_;
   };
@@ -128,7 +133,7 @@ public:
      * `g = cv.wait(g)` idiom, where the guard was moved out and is empty at assignment time. */
     guard &operator=(guard &&other) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       if (this != &other) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("cell_ is null (moved from) or the mutex this guard holds, released once before taking other's") {
           if (cell_ != nullptr)
             cell_->mutex_.unlock();
         }
@@ -140,7 +145,7 @@ public:
     guard &operator=(const guard &) = delete;
 
     ~guard() noexcept RELOCO_RELEASE() {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cell_ is null (moved from) or the mutex this guard holds, released once here") {
         if (cell_ != nullptr)
           cell_->mutex_.unlock();
       }
@@ -148,19 +153,28 @@ public:
 
     [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the mutex this guard holds, so no other "
+                    "guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the mutex this guard holds, so no other "
+                    "guard reaches the value") {
+        return &cell_->value_.get();
+      }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the mutex this guard holds, so no other "
+                    "guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -168,7 +182,10 @@ public:
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the mutex this guard holds, so no other "
+                    "guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] T &get_mut() const && = delete;
@@ -187,7 +204,9 @@ public:
     [[nodiscard]] mapped_guard<U>
     map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_NO_THREAD_SAFETY_ANALYSIS {
       RELOCO_ASSERT(cell_ != nullptr, "guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the mutex this guard holds, so no other "
+                    "guard reaches the value; the lock passes to the mapped guard (this guard is consumed), which "
+                    "keeps projected only while it holds it") {
         U &projected = std::forward<F>(f)(cell_->value_.get());
         mapped_guard<U> result(&cell_->mutex_, &projected);
         cell_ = nullptr;
@@ -198,7 +217,7 @@ public:
   private:
     friend class guarded_mutex;
     friend class condvar;
-    explicit guard(const guarded_mutex *cell) noexcept : cell_(cell) {}
+    explicit guard(const guarded_mutex *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const guarded_mutex *cell_;
   };
 
@@ -228,7 +247,7 @@ public:
    * @brief Blocks until the lock is acquired, then returns a `guard`
    * granting exclusive access to the protected value.
    */
-  [[nodiscard]] guard lock() const & noexcept RELOCO_ACQUIRE() {
+  [[nodiscard]] guard lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_ACQUIRE() {
     mutex_.lock();
     return guard(this);
   }
@@ -238,7 +257,7 @@ public:
    * `error::busy` if it is already held elsewhere, matching Rust's
    * `Mutex::try_lock() -> Result<MutexGuard<T>, TryLockError<...>>`.
    */
-  [[nodiscard]] result<guard> try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) {
+  [[nodiscard]] result<guard> try_lock() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
       return reloco::unexpected(error::busy);
     return guard(this);

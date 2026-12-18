@@ -16,6 +16,7 @@
 #include "detail/stable_sort.hpp"
 #include "error.hpp"
 #include "expected.hpp"
+#include "from_bytes.hpp"
 #include "iterator.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
@@ -83,7 +84,7 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
 
-    constexpr iterator(T *ptr, std::size_t remaining, std::size_t chunk_size) noexcept
+    constexpr iterator(T *ptr RELOCO_LIFETIMEBOUND, std::size_t remaining, std::size_t chunk_size) noexcept
         : m_ptr(ptr), m_remaining(remaining), m_chunk_size(chunk_size) {}
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept RELOCO_LIFETIMEBOUND {
@@ -117,7 +118,7 @@ public:
 
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
-  constexpr span_chunks(T *ptr, std::size_t size, std::size_t chunk_size) noexcept
+  constexpr span_chunks(T *ptr RELOCO_LIFETIMEBOUND, std::size_t size, std::size_t chunk_size) noexcept
       : m_ptr(ptr), m_size(size), m_chunk_size(chunk_size) {}
 
   [[nodiscard]] constexpr iterator begin() & noexcept RELOCO_LIFETIMEBOUND {
@@ -167,7 +168,10 @@ public:
     }
 
     constexpr iterator &operator++() & noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { ++m_ptr; }
+      RELOCO_UNSAFE("windows remain whenever the iterator is advanced (end() is never), so m_ptr moves at most to the "
+                    "last window start, inside the span") {
+        ++m_ptr;
+      }
       --m_remaining_windows;
       return *this;
     }
@@ -232,7 +236,8 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
 
-    constexpr iterator(T *ptr, std::size_t remaining, const Pred *same) noexcept
+    constexpr iterator(T *ptr RELOCO_LIFETIMEBOUND, std::size_t remaining,
+                       const Pred *same RELOCO_LIFETIMEBOUND) noexcept
         : m_ptr(ptr), m_remaining(remaining), m_same(same), m_run(run_length()) {}
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept RELOCO_LIFETIMEBOUND { return span<T>(m_ptr, m_run); }
@@ -262,7 +267,8 @@ public:
         return 0;
       }
       std::size_t n = 1;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("n < m_remaining, and m_remaining elements follow m_ptr in the span, so both m_ptr[n - 1] and "
+                    "m_ptr[n] are elements") {
         while (n < m_remaining && (*m_same)(m_ptr[n - 1], m_ptr[n])) {
           ++n;
         }
@@ -278,7 +284,7 @@ public:
 
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
-  constexpr span_chunk_by(T *ptr, std::size_t size, Pred same) noexcept
+  constexpr span_chunk_by(T *ptr RELOCO_LIFETIMEBOUND, std::size_t size, Pred same) noexcept
       : m_ptr(ptr), m_size(size), m_same(std::move(same)) {}
 
   [[nodiscard]] constexpr iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -308,7 +314,7 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
 
-    constexpr iterator(T *base, std::size_t remaining, std::size_t chunk_size) noexcept
+    constexpr iterator(T *base RELOCO_LIFETIMEBOUND, std::size_t remaining, std::size_t chunk_size) noexcept
         : m_base(base), m_remaining(remaining), m_chunk_size(chunk_size) {}
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept RELOCO_LIFETIMEBOUND {
@@ -341,7 +347,7 @@ public:
 
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
-  constexpr span_rchunks(T *ptr, std::size_t size, std::size_t chunk_size) noexcept
+  constexpr span_rchunks(T *ptr RELOCO_LIFETIMEBOUND, std::size_t size, std::size_t chunk_size) noexcept
       : m_ptr(ptr), m_size(size), m_chunk_size(chunk_size) {}
 
   [[nodiscard]] constexpr iterator begin() & noexcept RELOCO_LIFETIMEBOUND {
@@ -381,13 +387,16 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::forward_iterator_tag;
 
-    constexpr iterator(const span_split *owner, std::size_t lo, std::size_t hi, std::size_t pieces_left,
-                       bool done) noexcept
+    constexpr iterator(const span_split *owner RELOCO_LIFETIMEBOUND, std::size_t lo, std::size_t hi,
+                       std::size_t pieces_left, bool done) noexcept
         : m_owner(owner), m_lo(lo), m_hi(hi), m_pieces_left(pieces_left), m_done(done) {}
 
     [[nodiscard]] constexpr span<T> operator*() const noexcept RELOCO_LIFETIMEBOUND {
       const piece p = locate();
-      RELOCO_UNSAFE("@@REASON@@") { return span<T>(m_owner->m_ptr + p.start, p.end - p.start); }
+      RELOCO_UNSAFE("locate() returns start <= end <= m_hi, and m_hi is at most the owner's size, so the piece lies "
+                    "inside the owner's span") {
+        return span<T>(m_owner->m_ptr + p.start, p.end - p.start);
+      }
     }
 
     constexpr iterator &operator++() & noexcept {
@@ -432,7 +441,7 @@ public:
       }
       if constexpr (Reverse) {
         for (std::size_t i = m_hi; i > m_lo; --i) {
-          RELOCO_UNSAFE("@@REASON@@") {
+          RELOCO_UNSAFE("m_lo < i <= m_hi, and m_hi is at most the owner's size, so m_ptr[i - 1] is an element") {
             if (m_owner->m_pred(m_owner->m_ptr[i - 1])) {
               return piece{i, m_hi, m_lo, i - 1, false};
             }
@@ -440,7 +449,7 @@ public:
         }
       } else {
         for (std::size_t i = m_lo; i < m_hi; ++i) {
-          RELOCO_UNSAFE("@@REASON@@") {
+          RELOCO_UNSAFE("m_lo <= i < m_hi, and m_hi is at most the owner's size, so m_ptr[i] is an element") {
             if (m_owner->m_pred(m_owner->m_ptr[i])) {
               return piece{m_lo, i, i + 1, m_hi, false};
             }
@@ -460,7 +469,7 @@ public:
   RELOCO_BLOCK_RVALUE_ACCESS(T);
 
   /** @param max_pieces Upper bound on the number of pieces (`splitn`), `size_t(-1)` for unlimited. */
-  constexpr span_split(T *ptr, std::size_t size, Pred pred, std::size_t max_pieces) noexcept
+  constexpr span_split(T *ptr RELOCO_LIFETIMEBOUND, std::size_t size, Pred pred, std::size_t max_pieces) noexcept
       : m_ptr(ptr), m_size(size), m_pred(std::move(pred)), m_max_pieces(max_pieces) {}
 
   [[nodiscard]] constexpr iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -502,7 +511,8 @@ public:
    * @param ptr Pointer to the first element of the contiguous memory block.
    * @param size Number of elements in the buffer.
    */
-  constexpr span(T *ptr, std::size_t size) noexcept : m_ptr(ptr), m_size(ptr == nullptr ? 0 : size) {}
+  constexpr span(T *ptr RELOCO_LIFETIMEBOUND, std::size_t size) noexcept
+      : m_ptr(ptr), m_size(ptr == nullptr ? 0 : size) {}
 
   /**
    * @brief Constructs a span from a pointer pair (range).
@@ -514,7 +524,10 @@ public:
     RELOCO_ASSERT(last != nullptr || first == nullptr, "span end must not be null");
     if (first != nullptr && last != nullptr) {
       RELOCO_ASSERT(last >= first, "span end must not precede span begin");
-      RELOCO_UNSAFE("@@REASON@@") { m_size = static_cast<std::size_t>(last - first); }
+      RELOCO_UNSAFE("first and last are not null and last >= first (asserted above); callers of this constructor pass "
+                    "two pointers into one array") {
+        m_size = static_cast<std::size_t>(last - first);
+      }
     }
   }
 
@@ -525,7 +538,6 @@ public:
    */
   template <std::size_t N>
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr span(T (&arr RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS)[N]) noexcept : m_ptr(arr), m_size(N) {}
 
   /**
@@ -536,7 +548,6 @@ public:
    */
   template <typename U, std::enable_if_t<std::is_convertible_v<U (*)[], T (*)[]>, int> = 0>
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr span(const span<U> &other) noexcept : m_ptr(other.data()), m_size(other.size()) {}
 
   template <typename Container, typename = std::enable_if_t<
@@ -550,7 +561,6 @@ public:
                                     std::is_integral_v<decltype(std::declval<Container &>().size())>>>
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span. An empty container yields a
   // null pointer without calling data(), which reloco containers assert on when empty.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr span(Container &cont RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : m_ptr(cont.size() == 0 ? nullptr : cont.data()), m_size(cont.size()) {}
 
@@ -559,7 +569,6 @@ public:
                                     std::is_convertible_v<decltype(std::declval<const Container &>().data()), T *> &&
                                     std::is_integral_v<decltype(std::declval<const Container &>().size())>>>
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr span(const Container &cont RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : m_ptr(cont.size() == 0 ? nullptr : cont.data()), m_size(cont.size()) {}
 
@@ -582,8 +591,7 @@ public:
   template <typename U, std::size_t Extent>
     requires(std::is_convertible_v<U (*)[], T (*)[]>)
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
-  constexpr span(std::span<U, Extent> s) noexcept : m_ptr(s.data()), m_size(s.size()) {}
+  constexpr span(std::span<U, Extent> s RELOCO_LIFETIMEBOUND) noexcept : m_ptr(s.data()), m_size(s.size()) {}
 
   /**
    * @brief Implicit conversion operator to `std::span<T>`.
@@ -591,8 +599,9 @@ public:
    * buffer.
    */
   // mirrors std::span: implicit from arrays, containers and std::span, and to std::span.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
-  [[nodiscard]] constexpr operator std::span<T>() const & noexcept { return std::span<T>(m_ptr, m_size); }
+  [[nodiscard]] constexpr operator std::span<T>() const & noexcept {
+    RELOCO_UNSAFE("m_ptr and m_size describe this span's own range") { return std::span<T>(m_ptr, m_size); }
+  }
 
   operator std::span<T>() const && = delete;
   // std-interop-end
@@ -735,7 +744,7 @@ public:
    */
   [[nodiscard]] constexpr bool contains(const T &value) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (m_ptr[i] == value)
           return true;
       }
@@ -848,14 +857,14 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("lo <= mid < hi <= m_size, so m_ptr[mid] is an element") {
         if (less(m_ptr[mid], value))
           lo = mid + 1;
         else
           hi = mid;
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("lo < m_size is checked first, so m_ptr[lo] is an element") {
       if (lo < m_size && !less(value, m_ptr[lo]) && !less(m_ptr[lo], value))
         return optional<std::size_t>(lo);
     }
@@ -872,7 +881,7 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("lo <= mid < hi <= m_size, so m_ptr[mid] is an element") {
         if (key(m_ptr[mid]) < wanted) {
           lo = mid + 1;
         } else {
@@ -880,7 +889,7 @@ public:
         }
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("lo < m_size is checked first, so m_ptr[lo] is an element") {
       if (lo < m_size && !(wanted < key(m_ptr[lo]))) {
         return optional<std::size_t>(lo);
       }
@@ -937,7 +946,7 @@ public:
    */
   [[nodiscard]] constexpr T &operator[](std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(idx < m_size, "span index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return m_ptr[idx]; }
+    RELOCO_UNSAFE("idx < m_size (asserted above, never disabled)") { return m_ptr[idx]; }
   }
 
   /**
@@ -946,7 +955,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(std::size_t idx) const & noexcept RELOCO_LIFETIMEBOUND {
     if (idx >= m_size)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(m_ptr[idx]); }
+    RELOCO_UNSAFE("idx < m_size (checked above)") { return std::ref(m_ptr[idx]); }
   }
 
   /**
@@ -973,23 +982,27 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*m_ptr); }
+    RELOCO_UNSAFE("the span is not empty (checked above), so m_ptr points at an element") { return std::ref(*m_ptr); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(m_ptr[m_size - 1]); }
+    RELOCO_UNSAFE("the span is not empty (checked above), so m_size - 1 indexes an element") {
+      return std::ref(m_ptr[m_size - 1]);
+    }
   }
 
   [[nodiscard]] constexpr T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "front() called on empty span");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_ptr; }
+    RELOCO_UNSAFE("the span is not empty (asserted above), so m_ptr points at an element") { return *m_ptr; }
   }
 
   [[nodiscard]] constexpr T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty span");
-    RELOCO_UNSAFE("@@REASON@@") { return m_ptr[m_size - 1]; }
+    RELOCO_UNSAFE("the span is not empty (asserted above), so m_size - 1 indexes an element") {
+      return m_ptr[m_size - 1];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() const & noexcept
@@ -1046,8 +1059,8 @@ public:
    * @brief Returns a read-only byte view of the represented range.
    */
   [[nodiscard]] span<const std::byte> as_bytes() const & noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): byte view of the elements, within the span bounds.
-    RELOCO_UNSAFE("@@REASON@@") {
+    // Byte view of the elements, within the span bounds.
+    RELOCO_UNSAFE("the elements occupy size_bytes() bytes from m_ptr, and any object may be read as bytes") {
       return span<const std::byte>(reinterpret_cast<const std::byte *>(m_ptr), size_bytes());
     }
   }
@@ -1064,7 +1077,10 @@ public:
   template <typename U> [[nodiscard]] span<U> cast_to() const & noexcept RELOCO_LIFETIMEBOUND {
     static_assert(is_byte_like_v<U> || std::is_same_v<std::remove_cv_t<U>, std::remove_cv_t<T>>,
                   "cast_to<U> only views memory as a byte-like type; use unsafe_cast_to for other types");
-    RELOCO_UNSAFE("@@REASON@@") { return unsafe_cast_to<U>(); }
+    RELOCO_UNSAFE("U is byte-like or T itself (static_assert above), so the view covers the same bytes with types "
+                  "valid for any byte") {
+      return unsafe_cast_to<U>();
+    }
   }
 
   /**
@@ -1082,7 +1098,7 @@ public:
                   "cast_to requires trivially copyable element types");
     static_assert(sizeof(From) % sizeof(To) == 0, "sizeof(U) must divide sizeof(T)");
     static_assert(alignof(To) <= alignof(From), "U must not be more strictly aligned than T");
-    // NOLINTNEXTLINE(reloco-banned-construct): same bytes, smaller unit, count scaled accordingly.
+    // Same bytes, smaller unit, count scaled accordingly.
     return span<U>(reinterpret_cast<U *>(m_ptr), m_size * (sizeof(From) / sizeof(To)));
   }
 
@@ -1105,21 +1121,24 @@ public:
   /**
    * @brief Checked "upcast" for parsing: views a byte-like span as `U` elements. Fails with
    * `error::invalid_argument` if the data is not aligned for `U` or the byte count is not a multiple of
-   * `sizeof(U)`. `T` must be byte-like and `U` trivially copyable (const is preserved).
+   * `sizeof(U)`. `T` must be byte-like and `U` valid for every bit pattern (`is_from_bytes_v`); const is preserved.
    */
   template <typename U> [[nodiscard]] result<span<U>> try_cast_to() const noexcept {
     static_assert(is_byte_like_v<T>, "try_cast_to is for byte-like spans; use cast_to to go the other way");
-    static_assert(std::is_trivially_copyable_v<std::remove_cv_t<U>>, "try_cast_to requires a trivially copyable U");
+    static_assert(is_from_bytes_v<U>, "try_cast_to makes U values from bytes: U must be valid for every bit pattern "
+                                      "(reloco::is_from_bytes, zerocopy's FromBytes)");
     static_assert(!std::is_const_v<T> || std::is_const_v<U>, "try_cast_to cannot drop const");
     if (m_size % sizeof(U) != 0) {
       return reloco::unexpected(error::invalid_argument);
     }
-    // NOLINTNEXTLINE(reloco-banned-construct): alignment check on the address value.
+    // Alignment check on the address value.
     if (m_size != 0 && reinterpret_cast<std::uintptr_t>(m_ptr) % alignof(U) != 0) {
       return reloco::unexpected(error::invalid_argument);
     }
-    // NOLINTNEXTLINE(reloco-banned-construct): validated above; U is trivially copyable.
-    RELOCO_UNSAFE("@@REASON@@") { return span<U>(reinterpret_cast<U *>(m_ptr), m_size / sizeof(U)); }
+    RELOCO_UNSAFE("the byte count is a multiple of sizeof(U) and m_ptr is aligned for U (checked above), and every "
+                  "bit pattern is a U (is_from_bytes_v)") {
+      return span<U>(reinterpret_cast<U *>(m_ptr), m_size / sizeof(U));
+    }
   }
 
   /**
@@ -1148,7 +1167,7 @@ public:
    */
   template <typename Pred> [[nodiscard]] optional<std::size_t> position_if(Pred &&pred) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (pred(m_ptr[i]))
           return i;
       }
@@ -1169,7 +1188,7 @@ public:
     if (auto r = out->try_reserve(m_size); !r)
       return reloco::unexpected(r.error());
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (auto r = out->try_push_back(fn(m_ptr[i])); !r)
           return reloco::unexpected(r.error());
       }
@@ -1185,14 +1204,18 @@ public:
   /** @brief Rust `split_first`: the first element and the rest. The span must not be empty. */
   [[nodiscard]] constexpr std::pair<T &, span<T>> split_first() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "split_first() called on empty span");
-    RELOCO_UNSAFE("@@REASON@@") { return {*m_ptr, span<T>(pointer_at(1), m_size - 1)}; }
+    RELOCO_UNSAFE("the span is not empty (asserted above): m_ptr is its first element and the rest starts at index 1, "
+                  "at most m_size") {
+      return {*m_ptr, span<T>(pointer_at(1), m_size - 1)};
+    }
   }
 
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, span<T>>>
   try_split_first() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the span is not empty (checked above): m_ptr is its first element and the rest starts at index 1, "
+                  "at most m_size") {
       return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(*m_ptr), span<T>(pointer_at(1), m_size - 1));
     }
   }
@@ -1200,14 +1223,16 @@ public:
   /** @brief Rust `split_last`: the last element and everything before it. The span must not be empty. */
   [[nodiscard]] constexpr std::pair<T &, span<T>> split_last() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "split_last() called on empty span");
-    RELOCO_UNSAFE("@@REASON@@") { return {m_ptr[m_size - 1], span<T>(m_ptr, m_size - 1)}; }
+    RELOCO_UNSAFE("the span is not empty (asserted above): m_size - 1 indexes its last element") {
+      return {m_ptr[m_size - 1], span<T>(m_ptr, m_size - 1)};
+    }
   }
 
   [[nodiscard]] result<std::pair<std::reference_wrapper<T>, span<T>>>
   try_split_last() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the span is not empty (checked above): m_size - 1 indexes its last element") {
       return std::pair<std::reference_wrapper<T>, span<T>>(std::ref(m_ptr[m_size - 1]), span<T>(m_ptr, m_size - 1));
     }
   }
@@ -1316,7 +1341,7 @@ public:
     std::size_t hi = m_size;
     while (lo < hi) {
       const std::size_t mid = lo + (hi - lo) / 2;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("lo <= mid < hi <= m_size, so m_ptr[mid] is an element") {
         if (pred(m_ptr[mid]))
           lo = mid + 1;
         else
@@ -1344,7 +1369,7 @@ public:
   /** @brief Index of the last element for which `pred(element)` is true, or `nullopt`. */
   template <typename Pred> [[nodiscard]] optional<std::size_t> rposition_if(Pred &&pred) const noexcept {
     for (std::size_t i = m_size; i > 0; --i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("0 < i <= m_size (the loop bounds), so m_ptr[i - 1] is an element") {
         if (pred(m_ptr[i - 1]))
           return i - 1;
       }
@@ -1361,7 +1386,7 @@ public:
   template <typename Pred>
   [[nodiscard]] result<std::reference_wrapper<T>> try_find_if(Pred &&pred) const & noexcept RELOCO_LIFETIMEBOUND {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (pred(m_ptr[i]))
           return std::ref(m_ptr[i]);
       }
@@ -1375,7 +1400,7 @@ public:
   /** @brief `true` if `pred(element)` holds for every element (vacuously `true` when empty). */
   template <typename Pred> [[nodiscard]] bool all(Pred &&pred) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (!pred(m_ptr[i]))
           return false;
       }
@@ -1387,7 +1412,7 @@ public:
   template <typename Pred> [[nodiscard]] std::size_t count_if(Pred &&pred) const noexcept {
     std::size_t n = 0;
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (pred(m_ptr[i]))
           ++n;
       }
@@ -1407,12 +1432,13 @@ public:
       return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "i < m_size (the loop bound), so m_ptr[i] is an element of the span, and best is an earlier index") {
         if (!less(m_ptr[i], m_ptr[best]))
           best = i;
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(m_ptr[best]); }
+    RELOCO_UNSAFE("best is an index the loop visited, below m_size") { return std::ref(m_ptr[best]); }
   }
 
   /** @brief Rust `min_by`: the first minimal element under the strict weak order @p less, or `container_empty`. */
@@ -1422,12 +1448,13 @@ public:
       return reloco::unexpected(error::container_empty);
     std::size_t best = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "i < m_size (the loop bound), so m_ptr[i] is an element of the span, and best is an earlier index") {
         if (less(m_ptr[i], m_ptr[best]))
           best = i;
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(m_ptr[best]); }
+    RELOCO_UNSAFE("best is an index the loop visited, below m_size") { return std::ref(m_ptr[best]); }
   }
 
   /** @brief Rust `max_by_key`: the last element with the largest `key(element)` (compared with `<`). */
@@ -1460,14 +1487,15 @@ public:
     std::size_t lo = 0;
     std::size_t hi = 0;
     for (std::size_t i = 1; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "i < m_size (the loop bound), so m_ptr[i] is an element of the span, and lo and hi are earlier indexes") {
         if (m_ptr[i] < m_ptr[lo])
           lo = i;
         if (!(m_ptr[i] < m_ptr[hi]))
           hi = i;
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("lo and hi are indexes the loop visited (or 0 in a non-empty span), below m_size") {
       return std::pair<std::reference_wrapper<T>, std::reference_wrapper<T>>(std::ref(m_ptr[lo]), std::ref(m_ptr[hi]));
     }
   }
@@ -1480,7 +1508,7 @@ public:
   /** @brief `true` if no element is ordered before its predecessor under @p less. */
   template <typename Less> [[nodiscard]] bool is_sorted_by(Less less) const noexcept {
     for (std::size_t i = 1; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("1 <= i < m_size (the loop bounds), so m_ptr[i] and m_ptr[i - 1] are elements") {
         if (less(m_ptr[i], m_ptr[i - 1]))
           return false;
       }
@@ -1506,7 +1534,7 @@ public:
     static_assert(!std::is_const_v<T>, "select_nth_unstable requires a non-const span");
     RELOCO_ASSERT(nth < m_size, "select_nth_unstable index exceeds span size");
     std::nth_element(m_ptr, m_ptr + nth, m_ptr + m_size, less);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("nth < m_size (asserted above): the three parts are the elements before nth, nth, and after it") {
       return {span<T>(m_ptr, nth), m_ptr[nth], span<T>(pointer_at(nth + 1), m_size - nth - 1)};
     }
   }
@@ -1566,7 +1594,7 @@ public:
   template <typename F> void fill_with(F &&fn) const & noexcept {
     static_assert(!std::is_const_v<T>, "fill_with requires a non-const span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") { m_ptr[i] = fn(); }
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") { m_ptr[i] = fn(); }
     }
   }
 
@@ -1575,7 +1603,7 @@ public:
     static_assert(!std::is_const_v<T>, "swap_at requires a non-const span");
     RELOCO_ASSERT(a < m_size && b < m_size, "swap_at index out of bounds");
     using std::swap;
-    RELOCO_UNSAFE("@@REASON@@") { swap(m_ptr[a], m_ptr[b]); }
+    RELOCO_UNSAFE("a and b are below m_size (asserted above)") { swap(m_ptr[a], m_ptr[b]); }
   }
 
   [[nodiscard]] result<void> try_swap_at(std::size_t a, std::size_t b) const & noexcept {
@@ -1676,14 +1704,16 @@ public:
   /** @brief Calls `fn(element)` for every element, in order. */
   template <typename F> void for_each(F &&fn) const & noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") { fn(m_ptr[i]); }
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") { fn(m_ptr[i]); }
     }
   }
 
   /** @brief Rust `fold`: `acc = fn(std::move(acc), element)` over all elements; returns the final accumulator. */
   template <typename Acc, typename F> [[nodiscard]] Acc fold(Acc init, F &&fn) const noexcept {
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") { init = fn(std::move(init), m_ptr[i]); }
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
+        init = fn(std::move(init), m_ptr[i]);
+      }
     }
     return init;
   }
@@ -1699,7 +1729,7 @@ public:
   [[nodiscard]] int compare(const_view other) const noexcept {
     const std::size_t common = m_size < other.size() ? m_size : other.size();
     for (std::size_t i = 0; i < common; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < common, which is at most both sizes, so both elements exist") {
         if (m_ptr[i] < other.data()[i])
           return -1;
         if (other.data()[i] < m_ptr[i])
@@ -1717,7 +1747,7 @@ public:
   [[nodiscard]] bool is_ascii() const noexcept {
     static_assert(is_byte_like_v<T>, "is_ascii requires a byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         if (static_cast<unsigned char>(m_ptr[i]) >= 0x80)
           return false;
       }
@@ -1731,7 +1761,8 @@ public:
     if (other.size() != m_size)
       return false;
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span, and other has the same size "
+                    "(checked above)") {
         if (ascii_lower(static_cast<unsigned char>(m_ptr[i])) !=
             ascii_lower(static_cast<unsigned char>(other.data()[i])))
           return false;
@@ -1744,7 +1775,7 @@ public:
   void make_ascii_uppercase() const & noexcept {
     static_assert(is_byte_like_v<T> && !std::is_const_v<T>, "make_ascii_uppercase requires a non-const byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         const unsigned char c = static_cast<unsigned char>(m_ptr[i]);
         if (c >= 'a' && c <= 'z')
           m_ptr[i] = static_cast<std::remove_cv_t<T>>(static_cast<unsigned char>(c - ('a' - 'A')));
@@ -1756,7 +1787,7 @@ public:
   void make_ascii_lowercase() const & noexcept {
     static_assert(is_byte_like_v<T> && !std::is_const_v<T>, "make_ascii_lowercase requires a non-const byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < m_size (the loop bound), so m_ptr[i] is an element of the span") {
         m_ptr[i] = static_cast<std::remove_cv_t<T>>(ascii_lower(static_cast<unsigned char>(m_ptr[i])));
       }
     }

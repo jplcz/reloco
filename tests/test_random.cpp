@@ -47,16 +47,18 @@ TEST(RandomTest, JumpGivesDistinctDeterministicStreams) {
 }
 
 TEST(RandomTest, UniformBelowCoversRangeEvenly) {
-  reloco::xoshiro256ss rng(1);
-  std::array<int, 6> counts{};
-  static constexpr int draws = 60000;
-  for (int i = 0; i < draws; ++i)
-    ++counts[reloco::uniform_below(rng, 6)];
-  for (const int c : counts) {
-    EXPECT_GT(c, draws / 6 - 600);
-    EXPECT_LT(c, draws / 6 + 600);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    reloco::xoshiro256ss rng(1);
+    std::array<int, 6> counts{};
+    static constexpr int draws = 60000;
+    for (int i = 0; i < draws; ++i)
+      ++counts[reloco::uniform_below(rng, 6)];
+    for (const int c : counts) {
+      EXPECT_GT(c, draws / 6 - 600);
+      EXPECT_LT(c, draws / 6 + 600);
+    }
+    EXPECT_EQ(0u, reloco::uniform_below(rng, 1));
   }
-  EXPECT_EQ(0u, reloco::uniform_below(rng, 1));
 }
 
 TEST(RandomTest, UniformInHonoursInclusiveBoundsAndFullRanges) {
@@ -96,21 +98,23 @@ TEST(RandomTest, UniformUnitAndBernoulli) {
 }
 
 TEST(RandomTest, ShufflePermutesAndIsSeedDeterministic) {
-  std::array<int, 20> a{};
-  std::iota(a.begin(), a.end(), 0);
-  auto b = a;
-  reloco::xoshiro256ss r1(5);
-  reloco::xoshiro256ss r2(5);
-  reloco::shuffle(reloco::span<int>(a), r1);
-  reloco::shuffle(reloco::span<int>(b), r2);
-  EXPECT_EQ(a, b);
-  auto sorted = a;
-  std::sort(sorted.begin(), sorted.end());
-  for (int i = 0; i < 20; ++i)
-    EXPECT_EQ(i, sorted[static_cast<std::size_t>(i)]);
-  std::array<int, 20> identity{};
-  std::iota(identity.begin(), identity.end(), 0);
-  EXPECT_NE(identity, a);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::array<int, 20> a{};
+    std::iota(a.begin(), a.end(), 0);
+    auto b = a;
+    reloco::xoshiro256ss r1(5);
+    reloco::xoshiro256ss r2(5);
+    reloco::shuffle(reloco::span<int>(a), r1);
+    reloco::shuffle(reloco::span<int>(b), r2);
+    EXPECT_EQ(a, b);
+    auto sorted = a;
+    std::sort(sorted.begin(), sorted.end());
+    for (int i = 0; i < 20; ++i)
+      EXPECT_EQ(i, sorted[static_cast<std::size_t>(i)]);
+    std::array<int, 20> identity{};
+    std::iota(identity.begin(), identity.end(), 0);
+    EXPECT_NE(identity, a);
+  }
 }
 
 TEST(RandomTest, WorksAsUniformRandomBitGenerator) {

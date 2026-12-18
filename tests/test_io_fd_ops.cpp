@@ -4,6 +4,7 @@
 
 // The callback (C++17) forms of the descriptor operations.
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 
 #include <reloco/io/epoll_platform.hpp>
@@ -40,21 +41,27 @@ using reloco::span;
 
 namespace io = reloco::io;
 
-span<std::byte> bytes_of(std::string &s) noexcept {
-  return span<std::byte>(reinterpret_cast<std::byte *>(s.data()), s.size());
+span<std::byte> bytes_of(std::string &s RELOCO_LIFETIMEBOUND) noexcept {
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    return span<std::byte>(reinterpret_cast<std::byte *>(s.data()), s.size());
+  }
 }
-span<const std::byte> bytes_of(const std::string &s) noexcept {
-  return span<const std::byte>(reinterpret_cast<const std::byte *>(s.data()), s.size());
+span<const std::byte> bytes_of(const std::string &s RELOCO_LIFETIMEBOUND) noexcept {
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    return span<const std::byte>(reinterpret_cast<const std::byte *>(s.data()), s.size());
+  }
 }
 
 void make_nonblocking(int fd) { (void)::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK); }
 
 struct socket_pair {
-  int fds[2] = {-1, -1};
+  RELOCO_UNSAFE("the C interface: socketpair fills exactly two descriptors") int fds[2] = { -1, -1 };
   socket_pair() {
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
-      make_nonblocking(fds[0]);
-      make_nonblocking(fds[1]);
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
+        make_nonblocking(fds[0]);
+        make_nonblocking(fds[1]);
+      }
     }
   }
   socket_pair(const socket_pair &) = delete;
@@ -83,16 +90,19 @@ int nonblocking_tcp_socket() {
 }
 
 int listening_socket(sockaddr_in &addr) {
-  const int fd = nonblocking_tcp_socket();
-  addr = sockaddr_in{};
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(fd, 8) != 0) {
-    return -1;
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; casts recover the type the "
+                "test stored") {
+    const int fd = nonblocking_tcp_socket();
+    addr = sockaddr_in{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(fd, 8) != 0) {
+      return -1;
+    }
+    socklen_t len = sizeof(addr);
+    (void)::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
+    return fd;
   }
-  socklen_t len = sizeof(addr);
-  (void)::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
-  return fd;
 }
 
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
@@ -137,70 +147,77 @@ TYPED_TEST_SUITE(IoFdOpsTest, platforms, platform_names);
 } // namespace
 
 TYPED_TEST(IoFdOpsTest, ReadSomeCompletesOnReadiness) {
-  using reactor_type = typename TestFixture::reactor;
-  io::read_some_operation<reactor_type> rd(this->r);
-  std::string buf(16, '\0');
-  std::optional<result<std::size_t>> got;
-  io::async_read_some(rd, this->sp.a(), bytes_of(buf),
-                      [&got](result<std::size_t> n) noexcept { got.emplace(std::move(n)); });
-  EXPECT_TRUE(rd.busy());
-  (void)this->r.poll();
-  EXPECT_FALSE(got.has_value()); // nothing to read yet
-  ASSERT_EQ(::write(this->sp.b(), "hello", 5), 5);
-  EXPECT_TRUE(this->r.run());
-  ASSERT_TRUE(got.has_value());
-  ASSERT_TRUE(got->has_value());
-  EXPECT_EQ(got->value(), 5U);
-  EXPECT_EQ(buf.substr(0, 5), "hello");
-  EXPECT_FALSE(rd.busy());
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; values are checked present "
+                "before they are dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    io::read_some_operation<reactor_type> rd(this->r);
+    std::string buf(16, '\0');
+    std::optional<result<std::size_t>> got;
+    io::async_read_some(rd, this->sp.a(), bytes_of(buf),
+                        [&got](result<std::size_t> n) noexcept { got.emplace(std::move(n)); });
+    EXPECT_TRUE(rd.busy());
+    (void)this->r.poll();
+    EXPECT_FALSE(got.has_value()); // nothing to read yet
+    ASSERT_EQ(::write(this->sp.b(), "hello", 5), 5);
+    EXPECT_TRUE(this->r.run());
+    ASSERT_TRUE(got.has_value());
+    ASSERT_TRUE(got->has_value());
+    EXPECT_EQ(got->value(), 5U);
+    EXPECT_EQ(buf.substr(0, 5), "hello");
+    EXPECT_FALSE(rd.busy());
+  }
 }
 
 TYPED_TEST(IoFdOpsTest, AnImmediateResultIsPostedNeverInline) {
-  using reactor_type = typename TestFixture::reactor;
-  ASSERT_EQ(::write(this->sp.b(), "now", 3), 3);
-  io::read_some_operation<reactor_type> rd(this->r);
-  std::string buf(16, '\0');
-  bool ran = false;
-  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
-  EXPECT_FALSE(ran); // the data was there, but the handler waits for the reactor
-  EXPECT_EQ(this->r.poll().value_or(0), 1U);
-  EXPECT_TRUE(ran);
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    using reactor_type = typename TestFixture::reactor;
+    ASSERT_EQ(::write(this->sp.b(), "now", 3), 3);
+    io::read_some_operation<reactor_type> rd(this->r);
+    std::string buf(16, '\0');
+    bool ran = false;
+    io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&ran](result<std::size_t>) noexcept { ran = true; });
+    EXPECT_FALSE(ran); // the data was there, but the handler waits for the reactor
+    EXPECT_EQ(this->r.poll().value_or(0), 1U);
+    EXPECT_TRUE(ran);
+  }
 }
 
 TYPED_TEST(IoFdOpsTest, HandlersThatRestartDoNotRecurse) {
-  using reactor_type = typename TestFixture::reactor;
-  // Plenty of data: every read completes at once, and each handler starts the next read.
-  const std::string data(1000, 'd');
-  ASSERT_EQ(::write(this->sp.b(), data.data(), data.size()), static_cast<ssize_t>(data.size()));
-  this->sp.close_end(1);
-  io::read_some_operation<reactor_type> rd(this->r);
-  std::string one(1, '\0');
-  int depth = 0;
-  int max_depth = 0;
-  std::size_t total = 0;
-  struct reader {
-    io::read_some_operation<reactor_type> &rd;
-    int fd;
-    std::string &one;
-    int &depth;
-    int &max_depth;
-    std::size_t &total;
-    void next() noexcept {
-      io::async_read_some(rd, fd, bytes_of(one), [this](result<std::size_t> n) noexcept {
-        ++depth;
-        max_depth = depth > max_depth ? depth : max_depth;
-        if (n && n.value() > 0) {
-          total += n.value();
-          next();
-        }
-        --depth;
-      });
-    }
-  } rdr{rd, this->sp.a(), one, depth, max_depth, total};
-  rdr.next();
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(total, data.size());
-  EXPECT_EQ(max_depth, 1); // each handler returned before the next one ran
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    using reactor_type = typename TestFixture::reactor;
+    // Plenty of data: every read completes at once, and each handler starts the next read.
+    const std::string data(1000, 'd');
+    ASSERT_EQ(::write(this->sp.b(), data.data(), data.size()), static_cast<ssize_t>(data.size()));
+    this->sp.close_end(1);
+    io::read_some_operation<reactor_type> rd(this->r);
+    std::string one(1, '\0');
+    int depth = 0;
+    int max_depth = 0;
+    std::size_t total = 0;
+    struct reader {
+      io::read_some_operation<reactor_type> &rd;
+      int fd;
+      std::string &one;
+      int &depth;
+      int &max_depth;
+      std::size_t &total;
+      void next() noexcept {
+        io::async_read_some(rd, fd, bytes_of(one), [this](result<std::size_t> n) noexcept {
+          ++depth;
+          max_depth = depth > max_depth ? depth : max_depth;
+          if (n && n.value() > 0) {
+            total += n.value();
+            next();
+          }
+          --depth;
+        });
+      }
+    } rdr{rd, this->sp.a(), one, depth, max_depth, total};
+    rdr.next();
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(total, data.size());
+    EXPECT_EQ(max_depth, 1); // each handler returned before the next one ran
+  }
 }
 
 TYPED_TEST(IoFdOpsTest, ReadAllAndWriteAllMoveEverything) {
@@ -221,34 +238,38 @@ TYPED_TEST(IoFdOpsTest, ReadAllAndWriteAllMoveEverything) {
 }
 
 TYPED_TEST(IoFdOpsTest, ReadAllStopsShortAtEndOfFile) {
-  using reactor_type = typename TestFixture::reactor;
-  ASSERT_EQ(::write(this->sp.b(), "12345", 5), 5);
-  this->sp.close_end(1);
-  io::read_operation<reactor_type> rd(this->r);
-  std::string in(10, '\0');
-  std::size_t read = 0;
-  io::async_read(rd, this->sp.a(), bytes_of(in), [&read](result<std::size_t> n) noexcept { read = n.value_or(99); });
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(read, 5U);
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    using reactor_type = typename TestFixture::reactor;
+    ASSERT_EQ(::write(this->sp.b(), "12345", 5), 5);
+    this->sp.close_end(1);
+    io::read_operation<reactor_type> rd(this->r);
+    std::string in(10, '\0');
+    std::size_t read = 0;
+    io::async_read(rd, this->sp.a(), bytes_of(in), [&read](result<std::size_t> n) noexcept { read = n.value_or(99); });
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(read, 5U);
+  }
 }
 
 TYPED_TEST(IoFdOpsTest, CancelEndsAPendingReadAndTheNextOneWorks) {
-  using reactor_type = typename TestFixture::reactor;
-  io::read_some_operation<reactor_type> rd(this->r);
-  std::string buf(16, '\0');
-  error got = error::invalid_state;
-  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
-  (void)this->r.poll();
-  rd.cancel();
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(got, error::operation_canceled);
-  rd.cancel(); // nothing runs: does nothing
-  ASSERT_EQ(::write(this->sp.b(), "after", 5), 5);
-  std::size_t n = 0;
-  io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&n](result<std::size_t> v) noexcept { n = v.value_or(0); });
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(n, 5U);
-  EXPECT_EQ(buf.substr(0, 5), "after");
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    using reactor_type = typename TestFixture::reactor;
+    io::read_some_operation<reactor_type> rd(this->r);
+    std::string buf(16, '\0');
+    error got = error::invalid_state;
+    io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&got](result<std::size_t> n) noexcept { got = error_of(n); });
+    (void)this->r.poll();
+    rd.cancel();
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(got, error::operation_canceled);
+    rd.cancel(); // nothing runs: does nothing
+    ASSERT_EQ(::write(this->sp.b(), "after", 5), 5);
+    std::size_t n = 0;
+    io::async_read_some(rd, this->sp.a(), bytes_of(buf), [&n](result<std::size_t> v) noexcept { n = v.value_or(0); });
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(n, 5U);
+    EXPECT_EQ(buf.substr(0, 5), "after");
+  }
 }
 
 TYPED_TEST(IoFdOpsTest, CancelSignalEndsAPendingRead) {
@@ -357,8 +378,8 @@ void run_pool(const mt_reactor &r, int threads) {
 // Reads a stream to its end with one read_some_operation, restarting from each handler. After `stop` is emitted it
 // keeps reading without the signal: a cancelled read must have lost nothing.
 struct stream_reader {
-  stream_reader(const mt_reactor &reactor, int descriptor, const mt_reactor::cancel_signal &signal,
-                std::size_t threshold) noexcept
+  stream_reader(const mt_reactor &reactor RELOCO_LIFETIMEBOUND, int descriptor,
+                const mt_reactor::cancel_signal &signal RELOCO_LIFETIMEBOUND, std::size_t threshold) noexcept
       : rd(reactor), fd(descriptor), stop(signal), emit_after(threshold) {}
   void next() noexcept {
     auto handler = [this](result<std::size_t> n) noexcept {
@@ -393,38 +414,41 @@ struct stream_reader {
 } // namespace
 
 TEST(IoFdOpsThreads, ManyStreamsAndACancelLoseNoData) {
-  mt_reactor r;
-  ASSERT_TRUE(r.open());
-  mt_reactor::cancel_signal stop(r);
-  constexpr std::size_t streams = 8;
-  const std::string data(512U << 10U, 'm');
-  std::vector<std::unique_ptr<socket_pair>> pairs;
-  std::vector<std::unique_ptr<stream_reader>> readers;
-  std::vector<std::unique_ptr<io::write_operation<mt_reactor>>> writers;
-  std::atomic<std::size_t> written{0};
-  for (std::size_t i = 0; i < streams; ++i) {
-    pairs.push_back(std::make_unique<socket_pair>());
-    readers.push_back(std::make_unique<stream_reader>(r, pairs.back()->a(), stop, data.size() / 4));
-    writers.push_back(std::make_unique<io::write_operation<mt_reactor>>(r));
-    socket_pair &p = *pairs.back();
-    io::async_write(*writers.back(), p.b(), bytes_of(data), [&written, &p](result<std::size_t> n) noexcept {
-      written += n.value_or(0);
-      ::shutdown(p.b(), SHUT_WR); // end of file for the reader
-    });
-    readers.back()->next();
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    mt_reactor r;
+    ASSERT_TRUE(r.open());
+    mt_reactor::cancel_signal stop(r);
+    constexpr std::size_t streams = 8;
+    const std::string data(512U << 10U, 'm');
+    std::vector<std::unique_ptr<socket_pair>> pairs;
+    std::vector<std::unique_ptr<stream_reader>> readers;
+    std::vector<std::unique_ptr<io::write_operation<mt_reactor>>> writers;
+    std::atomic<std::size_t> written{0};
+    for (std::size_t i = 0; i < streams; ++i) {
+      pairs.push_back(std::make_unique<socket_pair>());
+      readers.push_back(std::make_unique<stream_reader>(r, pairs.back()->a(), stop, data.size() / 4));
+      writers.push_back(std::make_unique<io::write_operation<mt_reactor>>(r));
+      socket_pair &p = *pairs.back();
+      io::async_write(*writers.back(), p.b(), bytes_of(data), [&written, &p](result<std::size_t> n) noexcept {
+        written += n.value_or(0);
+        ::shutdown(p.b(), SHUT_WR); // end of file for the reader
+      });
+      readers.back()->next();
+    }
+    run_pool(r, 4);
+    EXPECT_EQ(written.load(), streams * data.size());
+    std::size_t received = 0;
+    int cancelled = 0;
+    for (const auto &rd : readers) {
+      received += rd->total;
+      cancelled += rd->cancelled ? 1 : 0;
+    }
+    EXPECT_EQ(received, streams * data.size());
+    EXPECT_TRUE(stop.emitted());
+    EXPECT_GT(cancelled, 0); // at least the emitting reader's next read
+    RecordProperty("streams_cancelled_mid_transfer", cancelled);
   }
-  run_pool(r, 4);
-  EXPECT_EQ(written.load(), streams * data.size());
-  std::size_t received = 0;
-  int cancelled = 0;
-  for (const auto &rd : readers) {
-    received += rd->total;
-    cancelled += rd->cancelled ? 1 : 0;
-  }
-  EXPECT_EQ(received, streams * data.size());
-  EXPECT_TRUE(stop.emitted());
-  EXPECT_GT(cancelled, 0); // at least the emitting reader's next read
-  RecordProperty("streams_cancelled_mid_transfer", cancelled);
 }
 
 #endif // RELOCO_IO_PLATFORM

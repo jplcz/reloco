@@ -23,12 +23,20 @@ namespace {
 struct counted {
   static inline long live = 0;
   int value;
-  explicit counted(int v) noexcept : value(v) { ++live; }
-  counted(const counted &other) noexcept : value(other.value) { ++live; }
-  counted(counted &&other) noexcept : value(other.value) { ++live; }
+  explicit counted(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { ++live; }
+  }
+  counted(const counted &other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { ++live; }
+  }
+  counted(counted &&other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { ++live; }
+  }
   counted &operator=(const counted &) = delete;
   counted &operator=(counted &&) = delete;
-  ~counted() { --live; }
+  ~counted() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { --live; }
+  }
 };
 
 // Allocations succeed until `budget` reaches zero (negative: unlimited).
@@ -41,143 +49,157 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<budget_allocator_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    if (budget == 0) {
-      return reloco::unexpected(reloco::error::allocation_failed);
-    }
-    if (budget > 0) {
-      --budget;
-    }
-    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    RELOCO_UNSAFE("the counting allocator returns malloc blocks, freed by its deallocate") {
-      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-      if (p == nullptr) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (budget == 0) {
         return reloco::unexpected(reloco::error::allocation_failed);
       }
-      ++outstanding;
-      return reloco::mem_block{p, bytes};
+      if (budget > 0) {
+        --budget;
+      }
+      // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+      RELOCO_UNSAFE("the counting allocator returns malloc blocks, freed by its deallocate") {
+        void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+        if (p == nullptr) {
+          return reloco::unexpected(reloco::error::allocation_failed);
+        }
+        ++outstanding;
+        return reloco::mem_block{p, bytes};
+      }
     }
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --outstanding;
-    RELOCO_UNSAFE("the tree passes back only blocks the counting allocator returned, each once") { std::free(p); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --outstanding;
+      RELOCO_UNSAFE("the tree passes back only blocks the counting allocator returned, each once") { std::free(p); }
+    }
   }
 };
 
 namespace {
 
 template <typename Map, typename Ref> void expect_same(const Map &map, const Ref &ref) {
-  ASSERT_EQ(map.size(), ref.size());
-  auto it = ref.begin();
-  for (const auto &entry : map) {
-    ASSERT_NE(it, ref.end());
-    ASSERT_EQ(entry.first, it->first);
-    ASSERT_EQ(entry.second.value, it->second);
-    ++it;
-  }
-  // And backwards, from end().
-  auto rit = ref.rbegin();
-  auto bit = map.end();
-  while (bit != map.begin()) {
-    --bit;
-    ASSERT_EQ(bit->first, rit->first);
-    ++rit;
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    ASSERT_EQ(map.size(), ref.size());
+    auto it = ref.begin();
+    for (const auto &entry : map) {
+      ASSERT_NE(it, ref.end());
+      ASSERT_EQ(entry.first, it->first);
+      ASSERT_EQ(entry.second.value, it->second);
+      ++it;
+    }
+    // And backwards, from end().
+    auto rit = ref.rbegin();
+    auto bit = map.end();
+    while (bit != map.begin()) {
+      --bit;
+      ASSERT_EQ(bit->first, rit->first);
+      ++rit;
+    }
   }
 }
 
 template <std::size_t B> void random_against_std_map(unsigned seed) {
-  using map_type = reloco::btree_map<int, counted, std::less<int>, B>;
-  reloco::allocator<budget_allocator_tag> alloc;
-  auto made = map_type::try_allocate(alloc.ref());
-  ASSERT_TRUE(made);
-  map_type &map = *made;
-  std::map<int, int> ref;
-  std::mt19937 rng(seed);
-  for (int step = 0; step < 20000; ++step) {
-    const int key = static_cast<int>(rng() % 2000);
-    switch (rng() % 8) {
-    case 0:
-    case 1:
-    case 2: {
-      auto r = map.try_insert(key, counted(key * 3));
-      const bool fresh = ref.emplace(key, key * 3).second;
-      ASSERT_EQ(r.has_value(), fresh);
-      if (!fresh) {
-        ASSERT_EQ(r.error(), error::already_exists);
-      }
-      break;
-    }
-    case 3:
-    case 4: {
-      auto r = map.try_remove(key);
-      ASSERT_EQ(r.has_value(), ref.erase(key) == 1);
-      break;
-    }
-    case 5: {
-      auto lb = map.lower_bound(key);
-      auto rlb = ref.lower_bound(key);
-      ASSERT_EQ(lb == map.end(), rlb == ref.end());
-      if (rlb != ref.end()) {
-        ASSERT_EQ(lb->first, rlb->first);
-      }
-      auto ub = map.upper_bound(key);
-      auto rub = ref.upper_bound(key);
-      ASSERT_EQ(ub == map.end(), rub == ref.end());
-      if (rub != ref.end()) {
-        ASSERT_EQ(ub->first, rub->first);
-      }
-      break;
-    }
-    case 6: {
-      if (rng() % 2 == 0) {
-        auto r = map.try_pop_first();
-        ASSERT_EQ(r.has_value(), !ref.empty());
-        if (r) {
-          ASSERT_EQ(r->first, ref.begin()->first);
-          ref.erase(ref.begin());
-        }
-      } else {
-        auto r = map.try_pop_last();
-        ASSERT_EQ(r.has_value(), !ref.empty());
-        if (r) {
-          ASSERT_EQ(r->first, ref.rbegin()->first);
-          ref.erase(std::prev(ref.end()));
-        }
-      }
-      break;
-    }
-    default: {
-      // A failed insertion leaves the map exactly as it was.
-      if (ref.count(key) == 0) {
-        budget = static_cast<long>(rng() % 3);
+  RELOCO_UNSAFE(
+      "test code: iterators stay within the containers the test built; pointers and iterators passed come from the "
+      "same live container; the test runs on one thread, and its file-level state is touched only by it") {
+    using map_type = reloco::btree_map<int, counted, std::less<int>, B>;
+    reloco::allocator<budget_allocator_tag> alloc;
+    auto made = map_type::try_allocate(alloc.ref());
+    ASSERT_TRUE(made);
+    map_type &map = *made;
+    std::map<int, int> ref;
+    std::mt19937 rng(seed);
+    for (int step = 0; step < 20000; ++step) {
+      const int key = static_cast<int>(rng() % 2000);
+      switch (rng() % 8) {
+      case 0:
+      case 1:
+      case 2: {
         auto r = map.try_insert(key, counted(key * 3));
-        budget = -1;
-        if (r) {
-          ref.emplace(key, key * 3);
-        } else {
-          ASSERT_EQ(r.error(), error::allocation_failed);
+        const bool fresh = ref.emplace(key, key * 3).second;
+        ASSERT_EQ(r.has_value(), fresh);
+        if (!fresh) {
+          ASSERT_EQ(r.error(), error::already_exists);
         }
+        break;
       }
-      break;
+      case 3:
+      case 4: {
+        auto r = map.try_remove(key);
+        ASSERT_EQ(r.has_value(), ref.erase(key) == 1);
+        break;
+      }
+      case 5: {
+        auto lb = map.lower_bound(key);
+        auto rlb = ref.lower_bound(key);
+        ASSERT_EQ(lb == map.end(), rlb == ref.end());
+        if (rlb != ref.end()) {
+          ASSERT_EQ(lb->first, rlb->first);
+        }
+        auto ub = map.upper_bound(key);
+        auto rub = ref.upper_bound(key);
+        ASSERT_EQ(ub == map.end(), rub == ref.end());
+        if (rub != ref.end()) {
+          ASSERT_EQ(ub->first, rub->first);
+        }
+        break;
+      }
+      case 6: {
+        if (rng() % 2 == 0) {
+          auto r = map.try_pop_first();
+          ASSERT_EQ(r.has_value(), !ref.empty());
+          if (r) {
+            ASSERT_EQ(r->first, ref.begin()->first);
+            ref.erase(ref.begin());
+          }
+        } else {
+          auto r = map.try_pop_last();
+          ASSERT_EQ(r.has_value(), !ref.empty());
+          if (r) {
+            ASSERT_EQ(r->first, ref.rbegin()->first);
+            ref.erase(std::prev(ref.end()));
+          }
+        }
+        break;
+      }
+      default: {
+        // A failed insertion leaves the map exactly as it was.
+        if (ref.count(key) == 0) {
+          budget = static_cast<long>(rng() % 3);
+          auto r = map.try_insert(key, counted(key * 3));
+          budget = -1;
+          if (r) {
+            ref.emplace(key, key * 3);
+          } else {
+            ASSERT_EQ(r.error(), error::allocation_failed);
+          }
+        }
+        break;
+      }
+      }
+      if (step % 997 == 0) {
+        expect_same(map, ref);
+        ASSERT_EQ(counted::live, static_cast<long>(ref.size()));
+      }
     }
-    }
-    if (step % 997 == 0) {
-      expect_same(map, ref);
-      ASSERT_EQ(counted::live, static_cast<long>(ref.size()));
-    }
+    expect_same(map, ref);
   }
-  expect_same(map, ref);
 }
 
 class BtreeTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    counted::live = 0;
-    budget = -1;
-    outstanding = 0;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      counted::live = 0;
+      budget = -1;
+      outstanding = 0;
+    }
   }
   void TearDown() override {
-    EXPECT_EQ(counted::live, 0);
-    EXPECT_EQ(outstanding, 0);
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      EXPECT_EQ(counted::live, 0);
+      EXPECT_EQ(outstanding, 0);
+    }
   }
 };
 
@@ -273,45 +295,49 @@ TEST_F(BtreeTest, RetainKeepsMatchingEntries) {
 }
 
 TEST_F(BtreeTest, CloneIsDeepAndIndependent) {
-  auto map = reloco::btree_map<int, counted, std::less<int>, 2>::try_create();
-  ASSERT_TRUE(map);
-  for (int i = 0; i < 300; ++i) {
-    ASSERT_TRUE(map->try_insert(i * 7 % 300, counted(i)));
-  }
-  auto copy = map->try_clone();
-  ASSERT_TRUE(copy);
-  EXPECT_EQ(counted::live, 600);
-  ASSERT_TRUE(map->try_remove(5));
-  EXPECT_TRUE(copy->contains(5));
-  EXPECT_EQ(copy->size(), 300U);
-  EXPECT_EQ(copy->height(), map->height());
-  auto a = map->begin();
-  auto b = copy->begin();
-  for (; b != copy->end(); ++b) {
-    if (b->first == 5) {
-      continue;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    auto map = reloco::btree_map<int, counted, std::less<int>, 2>::try_create();
+    ASSERT_TRUE(map);
+    for (int i = 0; i < 300; ++i) {
+      ASSERT_TRUE(map->try_insert(i * 7 % 300, counted(i)));
     }
-    ASSERT_EQ(a->first, b->first);
-    ASSERT_EQ(a->second.value, b->second.value);
-    ++a;
+    auto copy = map->try_clone();
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(counted::live, 600);
+    ASSERT_TRUE(map->try_remove(5));
+    EXPECT_TRUE(copy->contains(5));
+    EXPECT_EQ(copy->size(), 300U);
+    EXPECT_EQ(copy->height(), map->height());
+    auto a = map->begin();
+    auto b = copy->begin();
+    for (; b != copy->end(); ++b) {
+      if (b->first == 5) {
+        continue;
+      }
+      ASSERT_EQ(a->first, b->first);
+      ASSERT_EQ(a->second.value, b->second.value);
+      ++a;
+    }
   }
 }
 
 TEST_F(BtreeTest, CloneFailureLeavesNothingBehind) {
-  reloco::allocator<budget_allocator_tag> alloc;
-  auto map = reloco::btree_map<int, counted, std::less<int>, 2>::try_allocate(alloc.ref());
-  ASSERT_TRUE(map);
-  for (int i = 0; i < 200; ++i) {
-    ASSERT_TRUE(map->try_insert(i, counted(i)));
-  }
-  const long nodes = outstanding;
-  for (long allowed = 0; allowed < nodes; allowed += 7) {
-    budget = allowed;
-    auto copy = map->try_clone(alloc.ref());
-    budget = -1;
-    ASSERT_FALSE(copy);
-    EXPECT_EQ(outstanding, nodes);
-    EXPECT_EQ(counted::live, 200);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<budget_allocator_tag> alloc;
+    auto map = reloco::btree_map<int, counted, std::less<int>, 2>::try_allocate(alloc.ref());
+    ASSERT_TRUE(map);
+    for (int i = 0; i < 200; ++i) {
+      ASSERT_TRUE(map->try_insert(i, counted(i)));
+    }
+    const long nodes = outstanding;
+    for (long allowed = 0; allowed < nodes; allowed += 7) {
+      budget = allowed;
+      auto copy = map->try_clone(alloc.ref());
+      budget = -1;
+      ASSERT_FALSE(copy);
+      EXPECT_EQ(outstanding, nodes);
+      EXPECT_EQ(counted::live, 200);
+    }
   }
 }
 
@@ -333,25 +359,27 @@ TEST_F(BtreeTest, AppendMovesEverythingAndOverwritesCollisions) {
 }
 
 TEST_F(BtreeTest, AppendFailureKeepsBothValid) {
-  reloco::allocator<budget_allocator_tag> alloc;
-  using set_type = reloco::btree_set<int, std::less<int>, 2>;
-  auto a = set_type::try_allocate(alloc.ref());
-  auto b = set_type::try_allocate(alloc.ref());
-  ASSERT_TRUE(a);
-  ASSERT_TRUE(b);
-  for (int i = 0; i < 100; ++i) {
-    ASSERT_TRUE(b->try_insert(i));
-  }
-  budget = 5;
-  auto r = a->try_append(*b);
-  budget = -1;
-  ASSERT_FALSE(r);
-  EXPECT_EQ(a->size() + b->size(), 100U);
-  ASSERT_TRUE(a->try_append(*b));
-  EXPECT_EQ(a->size(), 100U);
-  int expected = 0;
-  for (int v : *a) {
-    ASSERT_EQ(v, expected++);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<budget_allocator_tag> alloc;
+    using set_type = reloco::btree_set<int, std::less<int>, 2>;
+    auto a = set_type::try_allocate(alloc.ref());
+    auto b = set_type::try_allocate(alloc.ref());
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(b);
+    for (int i = 0; i < 100; ++i) {
+      ASSERT_TRUE(b->try_insert(i));
+    }
+    budget = 5;
+    auto r = a->try_append(*b);
+    budget = -1;
+    ASSERT_FALSE(r);
+    EXPECT_EQ(a->size() + b->size(), 100U);
+    ASSERT_TRUE(a->try_append(*b));
+    EXPECT_EQ(a->size(), 100U);
+    int expected = 0;
+    for (int v : *a) {
+      ASSERT_EQ(v, expected++);
+    }
   }
 }
 

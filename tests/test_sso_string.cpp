@@ -183,7 +183,7 @@ TEST(SsoStringTest, ElementAccessTiers) {
   ASSERT_FALSE(at_bad);
   EXPECT_EQ(at_bad.error(), error::out_of_bounds);
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the string holds more than 2 characters (assigned above), so index 2 is in range") {
     EXPECT_EQ(s->unsafe_at(2), 'z');
     EXPECT_EQ(s->unsafe_front(), 'x');
     EXPECT_EQ(s->unsafe_back(), 'z');

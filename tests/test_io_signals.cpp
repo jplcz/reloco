@@ -47,18 +47,20 @@ protected:
 } // namespace
 
 TEST_F(IoSignalsTest, AsyncWaitGetsTheSignal) {
-  // Declared before the object whose callback captures it: the callback must not outlive it.
-  std::optional<result<int>> got;
-  io::signal_set<reactor> sigs(r);
-  ASSERT_TRUE(sigs.add(SIGUSR1));
-  sigs.async_wait([&got](result<int> signo) noexcept { got.emplace(signo); });
-  (void)r.poll();
-  EXPECT_FALSE(got.has_value());
-  ASSERT_EQ(::raise(SIGUSR1), 0);
-  EXPECT_TRUE(r.run()); // the wait was the only work
-  ASSERT_TRUE(got.has_value());
-  ASSERT_TRUE(got->has_value());
-  EXPECT_EQ(got->value(), SIGUSR1);
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    // Declared before the object whose callback captures it: the callback must not outlive it.
+    std::optional<result<int>> got;
+    io::signal_set<reactor> sigs(r);
+    ASSERT_TRUE(sigs.add(SIGUSR1));
+    sigs.async_wait([&got](result<int> signo) noexcept { got.emplace(signo); });
+    (void)r.poll();
+    EXPECT_FALSE(got.has_value());
+    ASSERT_EQ(::raise(SIGUSR1), 0);
+    EXPECT_TRUE(r.run()); // the wait was the only work
+    ASSERT_TRUE(got.has_value());
+    ASSERT_TRUE(got->has_value());
+    EXPECT_EQ(got->value(), SIGUSR1);
+  }
 }
 
 TEST_F(IoSignalsTest, SignalsWhileNobodyWaitsAreKept) {
@@ -101,25 +103,28 @@ TEST_F(IoSignalsTest, EverySetGetsEveryOccurrence) {
 }
 
 TEST_F(IoSignalsTest, TheLastRemoveRestoresThePreviousAction) {
-  struct ::sigaction sa{};
-  sa.sa_handler = &previous_handler;
-  (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
-  struct ::sigaction saved{};
-  ASSERT_EQ(::sigaction(SIGUSR2, &sa, &saved), 0);
-  previous_handler_runs = 0;
-  {
-    io::signal_set<reactor> a(r);
-    io::signal_set<reactor> b(r);
-    ASSERT_TRUE(a.add(SIGUSR2));
-    ASSERT_TRUE(b.add(SIGUSR2));
-    ASSERT_TRUE(a.remove(SIGUSR2));
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; pointer fields are set to "
+                "live objects the test made") {
+    struct ::sigaction sa{};
+    sa.sa_handler = &previous_handler;
+    (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
+    struct ::sigaction saved{};
+    ASSERT_EQ(::sigaction(SIGUSR2, &sa, &saved), 0);
+    previous_handler_runs = 0;
+    {
+      io::signal_set<reactor> a(r);
+      io::signal_set<reactor> b(r);
+      ASSERT_TRUE(a.add(SIGUSR2));
+      ASSERT_TRUE(b.add(SIGUSR2));
+      ASSERT_TRUE(a.remove(SIGUSR2));
+      ASSERT_EQ(::raise(SIGUSR2), 0);
+      EXPECT_EQ(previous_handler_runs.load(), 0); // b still has it
+      EXPECT_EQ(error_of(a.remove(SIGUSR2)), error::not_found);
+    } // b's destructor removes the last one
     ASSERT_EQ(::raise(SIGUSR2), 0);
-    EXPECT_EQ(previous_handler_runs.load(), 0); // b still has it
-    EXPECT_EQ(error_of(a.remove(SIGUSR2)), error::not_found);
-  } // b's destructor removes the last one
-  ASSERT_EQ(::raise(SIGUSR2), 0);
-  EXPECT_EQ(previous_handler_runs.load(), 1);
-  ASSERT_EQ(::sigaction(SIGUSR2, &saved, nullptr), 0);
+    EXPECT_EQ(previous_handler_runs.load(), 1);
+    ASSERT_EQ(::sigaction(SIGUSR2, &saved, nullptr), 0);
+  }
 }
 
 TEST_F(IoSignalsTest, RemovingASignalDropsItsPendingOccurrences) {
@@ -163,6 +168,8 @@ TEST_F(IoSignalsTest, WaitingWithNoSignalsFailsFromTheReactor) {
 TEST_F(IoSignalsTest, CancelEndsAPendingWait) {
   // Declared before the object whose callback captures it: the callback must not outlive it.
   error got = error{};
+  // Declared before the set that keeps a wait linked to it: the signal must outlive the set.
+  reactor::cancel_signal stop(r);
   io::signal_set<reactor> sigs(r);
   ASSERT_TRUE(sigs.add(SIGUSR1));
   sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); });
@@ -171,7 +178,6 @@ TEST_F(IoSignalsTest, CancelEndsAPendingWait) {
   EXPECT_TRUE(r.run());
   EXPECT_EQ(got, error::operation_canceled);
   // A cancel_signal works too.
-  reactor::cancel_signal stop(r);
   sigs.async_wait([&got](result<int> s) noexcept { got = error_of(s); }, stop);
   stop.emit();
   EXPECT_TRUE(r.run());

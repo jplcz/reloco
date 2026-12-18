@@ -115,7 +115,7 @@ public:
   /** @brief Null, using the default allocator for what is added to it later (see `json(allocator_ref)`). */
   json() noexcept : json(default_allocator()) {}
   /** @brief Null, with @p alloc for what is added to it later. */
-  explicit json(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  explicit json(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
   /**
    * @brief Null, with no allocator. Null, booleans and numbers need no memory, so they carry no allocator and never
    * touch `default_allocator()`: stored into a value (`try_set`, `try_push_back`, assignment), they take its
@@ -130,7 +130,7 @@ public:
       : type_(std::is_signed_v<I> ? json_type::number_integer : json_type::number_unsigned),
         word_(static_cast<std::uint64_t>(v)) {}
 #ifdef RELOCO_ENABLE_FLOAT
-  json(double v) noexcept : type_(json_type::number_float), word_(__builtin_bit_cast(std::uint64_t, v)) {}
+  json(double v) noexcept : type_(json_type::number_float), word_(reloco::bit_cast<std::uint64_t>(v)) {}
 #endif
 
   /** @brief A float given as the bits of a `double`. */
@@ -141,23 +141,23 @@ public:
     return j;
   }
   /** @brief An empty object; entries added later use @p alloc. */
-  [[nodiscard]] static json object(allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static json object(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     json j(alloc);
     j.type_ = json_type::object;
     return j;
   }
   /** @brief An empty array; elements added later use @p alloc. */
-  [[nodiscard]] static json array(allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static json array(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     json j(alloc);
     j.type_ = json_type::array;
     return j;
   }
   /** @brief A string (a copy of @p s, which must be valid UTF-8: `error::invalid_argument` otherwise). */
-  [[nodiscard]] static RELOCO_API result<json> try_string(string_view s,
-                                                          allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] static RELOCO_API result<json>
+  try_string(string_view s, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
   /** @brief A binary value (a copy of @p b). */
-  [[nodiscard]] static RELOCO_API result<json> try_binary(span<const std::byte> b,
-                                                          allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] static RELOCO_API result<json>
+  try_binary(span<const std::byte> b, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
 
   json(json &&other) noexcept { take(other); }
   /**
@@ -189,7 +189,7 @@ public:
   ~json() noexcept { release(); }
 
   /** @brief A deep copy using @p alloc. */
-  [[nodiscard]] RELOCO_API result<json> try_clone(allocator_ref alloc) const noexcept;
+  [[nodiscard]] RELOCO_API result<json> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept;
   /** @brief A deep copy using this value's allocator. */
   [[nodiscard]] result<json> try_clone() const noexcept { return try_clone(alloc_); }
 
@@ -225,7 +225,7 @@ public:
    * @brief The value as @p T: `bool`, an integer type (range-checked), `string_view`, `span<const std::byte>`
    * (binary), or with `RELOCO_ENABLE_FLOAT` `double` (from any number).
    */
-  template <typename T> [[nodiscard]] result<T> get() const & noexcept;
+  template <typename T> [[nodiscard]] result<T> get() const & noexcept RELOCO_LIFETIMEBOUND;
   template <typename T> result<T> get() const && = delete;
   /**
    * @brief `get<T>()` for a type `json_serialize.hpp` converts, with @p alloc for everything the result allocates
@@ -250,7 +250,8 @@ public:
   [[nodiscard]] result<void> get_to(T &out, data_path &where, allocator_ref alloc) const & noexcept;
   /** @brief The value of @p v, a type `json_serialize.hpp` can convert (described, hooked or built in). */
   template <typename T>
-  [[nodiscard]] static result<json> try_from(const T &v, allocator_ref alloc = default_allocator()) noexcept;
+  [[nodiscard]] static result<json> try_from(const T &v,
+                                             allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
   /** @brief The `double` bits of a float. */
   [[nodiscard]] result<std::uint64_t> float_bits() const noexcept {
     if (type_ != json_type::number_float) {
@@ -260,10 +261,10 @@ public:
   }
 
   /** @brief The entry @p key of an object, as a view (missing when absent or not an object). */
-  [[nodiscard]] json_cref operator[](string_view key) const & noexcept;
+  [[nodiscard]] json_cref operator[](string_view key) const & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Element @p index of an array, as a view (missing when out of range or not an array). */
-  [[nodiscard]] json_cref operator[](std::size_t index) const & noexcept;
-  [[nodiscard]] json_cref operator[](int index) const & noexcept;
+  [[nodiscard]] json_cref operator[](std::size_t index) const & noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] json_cref operator[](int index) const & noexcept RELOCO_LIFETIMEBOUND;
   json_cref operator[](string_view) const && = delete;
   json_cref operator[](std::size_t) const && = delete;
   json_cref operator[](int) const && = delete;
@@ -271,7 +272,8 @@ public:
   /** @brief The entry @p key, or @p fallback when it is absent or not a @p T. */
   template <typename T, std::enable_if_t<!std::is_convertible_v<T, string_view>, int> = 0>
   [[nodiscard]] T value(string_view key, T fallback) const noexcept;
-  [[nodiscard]] string_view value(string_view key, string_view fallback) const & noexcept;
+  [[nodiscard]] string_view value(string_view key,
+                                  string_view fallback RELOCO_LIFETIMEBOUND) const & noexcept RELOCO_LIFETIMEBOUND;
 
   [[nodiscard]] RELOCO_API bool contains(string_view key) const noexcept;
   /** @brief The entry @p key (`error::not_found`; `error::invalid_argument` if not an object). */
@@ -355,23 +357,24 @@ public:
   // ---- iteration -----------------------------------------------------------------------------------------------
 
   /** @brief The values of an array or object, in order (an empty range for anything else); `key()` on objects. */
-  [[nodiscard]] iterator begin() & noexcept;
+  [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] iterator end() & noexcept;
-  [[nodiscard]] const_iterator begin() const & noexcept;
+  [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] const_iterator end() const & noexcept;
   /** @brief Entries with `key()` and `value()`, for `for (auto e : j.items())`. */
-  [[nodiscard]] detail::json_item_range<false> items() & noexcept;
-  [[nodiscard]] detail::json_item_range<true> items() const & noexcept;
+  [[nodiscard]] detail::json_item_range<false> items() & noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] detail::json_item_range<true> items() const & noexcept RELOCO_LIFETIMEBOUND;
 
   // ---- conversion ----------------------------------------------------------------------------------------------
 
   /** @brief Parses JSON text (see `json_reader` for the rules). */
-  [[nodiscard]] static result<json> parse(string_view text, allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<json> parse(string_view text,
+                                          allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     return parse_with(text, alloc, detail::json_default_float_parser);
   }
   /** @brief Reads one CBOR item; trailing bytes are `error::bad_message`. */
   [[nodiscard]] static RELOCO_API result<json> from_cbor(span<const std::byte> bytes,
-                                                         allocator_ref alloc = default_allocator(),
+                                                         allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
                                                          json_cbor_tags tags = json_cbor_tags::error) noexcept;
 
   /** @brief Streams the value into @p w (which can carry more around it), returning `w.status()`. */
@@ -381,7 +384,7 @@ public:
   /** @brief JSON text, compact or with @p indent spaces per level, using this value's allocator. */
   [[nodiscard]] result<string> dump(int indent = -1) const noexcept { return dump(alloc_, indent); }
   /** @brief JSON text in a string using @p out_alloc. */
-  [[nodiscard]] result<string> dump(allocator_ref out_alloc, int indent = -1) const noexcept {
+  [[nodiscard]] result<string> dump(allocator_ref out_alloc RELOCO_LIFETIMEBOUND, int indent = -1) const noexcept {
     auto out = string::try_allocate(out_alloc);
     if (!out) {
       return out;
@@ -411,7 +414,7 @@ public:
   /** @brief The CBOR encoding. */
   [[nodiscard]] result<vector<std::byte>> to_cbor() const noexcept { return to_cbor(alloc_); }
   /** @brief The CBOR encoding, in a vector using @p out_alloc. */
-  [[nodiscard]] result<vector<std::byte>> to_cbor(allocator_ref out_alloc) const noexcept {
+  [[nodiscard]] result<vector<std::byte>> to_cbor(allocator_ref out_alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto out = vector<std::byte>::try_allocate(out_alloc);
     if (!out) {
       return out;
@@ -449,18 +452,18 @@ public:
    * already returned by `r.next()`. Stops after the value, leaving the reader at the event after it.
    */
   [[nodiscard]] static result<json> read_from(json_reader &r, const data_event &first,
-                                              allocator_ref alloc = default_allocator()) noexcept {
+                                              allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     return read_from_with(r, first, alloc, detail::json_default_float_parser);
   }
   [[nodiscard]] static RELOCO_API result<json> read_from(cbor_reader &r, const data_event &first,
-                                                         allocator_ref alloc = default_allocator(),
+                                                         allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
                                                          json_cbor_tags tags = json_cbor_tags::error) noexcept;
   [[nodiscard]] static RELOCO_API result<json> read_from_with(json_reader &r, const data_event &first,
-                                                              allocator_ref alloc,
+                                                              allocator_ref alloc RELOCO_LIFETIMEBOUND,
                                                               detail::json_float_parser parse_float) noexcept;
 
   /** @brief `parse` with an explicit float parser (null: non-integer numbers are unsupported). */
-  [[nodiscard]] static RELOCO_API result<json> parse_with(string_view text, allocator_ref alloc,
+  [[nodiscard]] static RELOCO_API result<json> parse_with(string_view text, allocator_ref alloc RELOCO_LIFETIMEBOUND,
                                                           detail::json_float_parser parse_float) noexcept;
 
 private:
@@ -472,15 +475,16 @@ private:
 
   void take(json &other) noexcept;
   RELOCO_API void release() noexcept;
-  [[nodiscard]] string_view text() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  [[nodiscard]] string_view text() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("private: callers call it on a text value, whose data_ holds size_ bytes of text this value owns (or "
+                  "null with size 0)") {
       return string_view(reinterpret_cast<const char *>(data_), static_cast<std::size_t>(size_));
     }
   }
-  [[nodiscard]] RELOCO_API detail::json_node *find(string_view key) const noexcept;
-  [[nodiscard]] RELOCO_API detail::json_node *node_at(std::size_t index) const noexcept;
-  [[nodiscard]] RELOCO_API result<detail::json_node *> append(string_view key, json &&v) noexcept;
-  [[nodiscard]] detail::json_node *first() const noexcept;
+  [[nodiscard]] RELOCO_API detail::json_node *find(string_view key) const noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] RELOCO_API detail::json_node *node_at(std::size_t index) const noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] RELOCO_API result<detail::json_node *> append(string_view key, json &&v) noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] detail::json_node *first() const noexcept RELOCO_LIFETIMEBOUND;
   [[nodiscard]] bool owns_memory() const noexcept { return data_ != nullptr || block_ != nullptr; }
 
   json_type type_ = json_type::null;
@@ -508,17 +512,18 @@ struct json_block {
 };
 
 /** @brief One entry: links, its key (stored right after the node; empty in arrays) and its value. */
-struct json_node {
+struct RELOCO_OWNER json_node {
   json_node *prev = nullptr;
   json_node *next = nullptr;
   json_block *parent = nullptr;
   std::size_t key_size = 0;
   json value;
 
-  json_node(json_block *p, string_view key, json &&v) noexcept : parent(p), key_size(key.size()), value(std::move(v)) {
+  json_node(json_block *p RELOCO_LIFETIMEBOUND, string_view key, json &&v) noexcept
+      : parent(p), key_size(key.size()), value(std::move(v)) {
     value.home_ = this;
   }
-  [[nodiscard]] string_view key() const noexcept {
+  [[nodiscard]] string_view key() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE(
         "the node's key is stored right after it, key_size bytes long, in the block new_node sized for both") {
       return string_view(reinterpret_cast<const char *>(this + 1), key_size);
@@ -595,13 +600,17 @@ private:
 };
 
 struct json_access {
-  [[nodiscard]] static const json *find(const json &j, string_view key) noexcept {
+  [[nodiscard]] static const json *find(const json &j RELOCO_LIFETIMEBOUND, string_view key) noexcept {
     json_node *n = j.find(key);
-    RELOCO_UNSAFE("@@REASON@@") { return n != nullptr ? &n->value : nullptr; }
+    RELOCO_UNSAFE("n is null or a node of j (find returns its own nodes), which outlives the result as j does") {
+      return n != nullptr ? &n->value : nullptr;
+    }
   }
-  [[nodiscard]] static const json *at(const json &j, std::size_t index) noexcept {
+  [[nodiscard]] static const json *at(const json &j RELOCO_LIFETIMEBOUND, std::size_t index) noexcept {
     json_node *n = j.node_at(index);
-    RELOCO_UNSAFE("@@REASON@@") { return n != nullptr ? &n->value : nullptr; }
+    RELOCO_UNSAFE("n is null or a node of j (node_at returns its own nodes), which outlives the result as j does") {
+      return n != nullptr ? &n->value : nullptr;
+    }
   }
 };
 
@@ -628,19 +637,28 @@ public:
     if (p_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(*p_); }
+    RELOCO_UNSAFE("p_ is not null (checked above) and is the value this reference borrows") { return std::cref(*p_); }
   }
 
   [[nodiscard]] json_type type() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->type() : json_type::null; }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr ? p_->type() : json_type::null;
+    }
   }
   [[nodiscard]] bool is_null() const noexcept { return type() == json_type::null; }
   [[nodiscard]] bool is_boolean() const noexcept { return type() == json_type::boolean; }
   [[nodiscard]] bool is_number() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->is_number(); }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr && p_->is_number();
+    }
   }
   [[nodiscard]] bool is_number_integer() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->is_number_integer(); }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr && p_->is_number_integer();
+    }
   }
   [[nodiscard]] bool is_number_float() const noexcept { return type() == json_type::number_float; }
   [[nodiscard]] bool is_string() const noexcept { return type() == json_type::text; }
@@ -648,17 +666,29 @@ public:
   [[nodiscard]] bool is_array() const noexcept { return type() == json_type::array; }
   [[nodiscard]] bool is_object() const noexcept { return type() == json_type::object; }
   [[nodiscard]] std::size_t size() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->size() : 0; }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr ? p_->size() : 0;
+    }
   }
   [[nodiscard]] bool contains(string_view key) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr && p_->contains(key); }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr && p_->contains(key);
+    }
   }
 
   [[nodiscard]] json_cref operator[](string_view key) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? (*p_)[key] : json_cref(); }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr ? (*p_)[key] : json_cref();
+    }
   }
   [[nodiscard]] json_cref operator[](std::size_t index) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? (*p_)[index] : json_cref(); }
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr ? (*p_)[index] : json_cref();
+    }
   }
   [[nodiscard]] json_cref operator[](int index) const noexcept {
     return index < 0 ? json_cref() : (*this)[static_cast<std::size_t>(index)];
@@ -668,18 +698,23 @@ public:
     if (p_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    RELOCO_UNSAFE("@@REASON@@") { return p_->template get<T>(); }
+    RELOCO_UNSAFE("p_ is not null (checked above) and is the value this reference borrows") {
+      return p_->template get<T>();
+    }
   }
   template <typename T, std::enable_if_t<!std::is_convertible_v<T, string_view>, int> = 0>
   [[nodiscard]] T value(string_view key, T fallback) const noexcept {
     return p_ != nullptr ? p_->value(key, fallback) : fallback;
   }
-  [[nodiscard]] string_view value(string_view key, string_view fallback) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return p_ != nullptr ? p_->value(key, fallback) : fallback; }
+  [[nodiscard]] string_view value(string_view key, string_view fallback RELOCO_LIFETIMEBOUND) const noexcept {
+    RELOCO_UNSAFE("p_ is null or the value this reference borrows (its constructor is RELOCO_LIFETIMEBOUND, and the "
+                  "private one takes a pointer into a value the caller borrows)") {
+      return p_ != nullptr ? p_->value(key, fallback) : fallback;
+    }
   }
 
 private:
-  explicit json_cref(const json *p) noexcept : p_(p) {}
+  explicit json_cref(const json *p RELOCO_LIFETIMEBOUND) noexcept : p_(p) {}
   friend class json;
   const json *p_ = nullptr;
 };
@@ -694,7 +729,10 @@ inline void json::take(json &other) noexcept {
   block_ = other.block_;
   alloc_ = other.alloc_;
   if (block_ != nullptr) {
-    RELOCO_UNSAFE("@@REASON@@") { block_->owner = this; }
+    RELOCO_UNSAFE(
+        "block_ was taken from other and is the block this value now owns; its owner link must follow the value") {
+      block_->owner = this;
+    }
   }
   other.type_ = json_type::null;
   other.word_ = 0;
@@ -704,7 +742,9 @@ inline void json::take(json &other) noexcept {
 }
 
 inline detail::json_node *json::first() const noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return block_ != nullptr ? block_->first : nullptr; }
+  RELOCO_UNSAFE("block_ is null or the block this value owns, whose first is null or its first node") {
+    return block_ != nullptr ? block_->first : nullptr;
+  }
 }
 
 inline json::iterator json::begin() & noexcept {
@@ -786,7 +826,7 @@ template <typename T> result<T> json::get() const & noexcept {
   } else if constexpr (std::is_same_v<T, double>) {
     switch (type_) {
     case json_type::number_float:
-      return __builtin_bit_cast(double, word_);
+      return reloco::bit_cast<double>(word_);
     case json_type::number_integer:
       return static_cast<double>(static_cast<std::int64_t>(word_));
     case json_type::number_unsigned:
@@ -806,7 +846,7 @@ T json::value(string_view key, T fallback) const noexcept {
   if (v == nullptr) {
     return fallback;
   }
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("v is not null (checked above) and is a value of this object, which outlives the call") {
     auto r = v->template get<T>();
     return r ? *r : fallback;
   }
@@ -814,7 +854,9 @@ T json::value(string_view key, T fallback) const noexcept {
 
 inline string_view json::value(string_view key, string_view fallback) const & noexcept {
   const json *v = detail::json_access::find(*this, key);
-  RELOCO_UNSAFE("@@REASON@@") { return v != nullptr && v->is_string() ? v->text() : fallback; }
+  RELOCO_UNSAFE("v is null or a value of this object; text() is called only on a string (checked first)") {
+    return v != nullptr && v->is_string() ? v->text() : fallback;
+  }
 }
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

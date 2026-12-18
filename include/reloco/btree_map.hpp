@@ -54,7 +54,7 @@ public:
   using typename base::size_type;
   using typename base::value_type;
 
-  [[nodiscard]] static result<btree_map> try_allocate(allocator_ref alloc) noexcept {
+  [[nodiscard]] static result<btree_map> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     auto res = base::try_allocate(alloc);
     if (!res)
       return reloco::unexpected(res.error());
@@ -66,7 +66,7 @@ public:
   /**
    * @brief Performs a deep copy of the map using a specific allocator.
    */
-  [[nodiscard]] result<btree_map> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<btree_map> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
       return reloco::unexpected(res.error());
@@ -107,8 +107,8 @@ public:
     // holds). Mutating just the mapped half cannot break that invariant,
     // exactly like flat_map::try_at's identical const_cast.
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this map is borrowed mutably here; its entries are non-const value_type objects, and only the "
+                  "mapped half, which the ordering and hashing ignore, is written through the result") {
       auto &mutable_pair = const_cast<value_type &>(found->get());
       return std::ref(mutable_pair.second);
     }
@@ -233,8 +233,10 @@ public:
   template <typename Pred> void retain(Pred &&pred) & noexcept {
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
+      RELOCO_UNSAFE("the map is borrowed mutably (c or this); its entries are non-const value_type objects, and only "
+                    "the mapped half, which the ordering and hashing ignore, is written through the result") {
+        return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      }
     });
   }
 
@@ -249,12 +251,14 @@ public:
 
     explicit mut_iterator(typename base::const_iterator it) noexcept : it_(it) {}
 
-    // NOLINTNEXTLINE(reloco-checked-operator): same contract as the wrapped tree iterator, which is not checked either
+    // Same contract as the wrapped tree iterator, which is not checked either
     [[nodiscard]] reference operator*() const noexcept {
       const auto &entry = *it_;
       // The mapped value is mutable by the API contract; only the key participates in ordering.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") { return reference(entry.first, const_cast<mapped_type &>(entry.second)); }
+      RELOCO_UNSAFE("the range_mut that made this iterator borrows the map mutably; entries are non-const value_type "
+                    "objects, and only the mapped half is handed out writable") {
+        return reference(entry.first, const_cast<mapped_type &>(entry.second));
+      }
     }
     mut_iterator &operator++() noexcept {
       ++it_;
@@ -362,13 +366,15 @@ struct container_ref_traits<btree_map<Key, Mapped, Compare, B>> {
     return &found_res->get();
   }
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
+  // Type-erased visitor context handed back to the visitor unchanged.
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
+      RELOCO_UNSAFE("the map is borrowed mutably (c or this); its entries are non-const value_type objects, and only "
+                    "the mapped half, which the ordering and hashing ignore, is written through the result") {
+        visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      }
     });
   }
 };

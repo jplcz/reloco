@@ -77,18 +77,25 @@ public:
 
   constexpr btree_const_iterator() noexcept = default;
   /** @brief At element @p index of @p n (`nullptr` for `end()`); @p root lets `--end()` find the last element. */
-  constexpr btree_const_iterator(const node *n, std::size_t index, const node *root) noexcept
+  constexpr btree_const_iterator(const node *n RELOCO_LIFETIMEBOUND, std::size_t index,
+                                 const node *root RELOCO_LIFETIMEBOUND) noexcept
       : node_(n), index_(index), root_(root) {}
 
-  [[nodiscard]] reference operator*() const noexcept {
+  [[nodiscard]] reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(node_ != nullptr, "dereferencing a B-tree end() iterator");
-    RELOCO_UNSAFE("@@REASON@@") { return *std::launder(reinterpret_cast<const T *>(node_->storage) + index_); }
+    RELOCO_UNSAFE(
+        "node_ is a live node of the tree this iterator borrows (begin() and find() are RELOCO_LIFETIMEBOUND), and the "
+        "tree cannot change while the borrow lives; index_ is below node_->count, so the slot holds a live T") {
+      return *std::launder(reinterpret_cast<const T *>(node_->storage) + index_);
+    }
   }
-  [[nodiscard]] pointer operator->() const noexcept { return &**this; }
+  [[nodiscard]] pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return &**this; }
 
   btree_const_iterator &operator++() noexcept {
     RELOCO_ASSERT(node_ != nullptr, "incrementing a B-tree end() iterator");
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node_ is a live node of the tree this iterator borrows (begin() and find() are "
+                  "RELOCO_LIFETIMEBOUND), and the tree cannot change while the borrow lives; a non-leaf node is an "
+                  "internal node, and child index_ + 1 is at most count, so it is live") {
       if (!node_->leaf) {
 
         const node *n = static_cast<const internal *>(node_)->children[index_ + 1];
@@ -102,7 +109,9 @@ public:
       }
     }
     ++index_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node_ is a live node of the tree this iterator borrows (begin() and find() are "
+                  "RELOCO_LIFETIMEBOUND), and the tree cannot change while the borrow lives; parent links of live "
+                  "nodes point at live nodes or are null at the root") {
       while (node_ != nullptr && index_ == node_->count) {
 
         index_ = node_->parent_index;
@@ -124,17 +133,23 @@ public:
     if (node_ == nullptr) {
       RELOCO_ASSERT(root_ != nullptr, "decrementing end() of an empty B-tree");
       const node *n = root_;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("n is a live node of the borrowed tree (root_ or a child of one); non-leaf nodes are internal with "
+                    "count + 1 live children") {
         while (!n->leaf) {
 
           n = static_cast<const internal *>(n)->children[n->count];
         }
       }
       node_ = n;
-      RELOCO_UNSAFE("@@REASON@@") { index_ = n->count - 1U; }
+      RELOCO_UNSAFE(
+          "n is the rightmost leaf of the borrowed tree, which holds at least one element when the tree is not empty") {
+        index_ = n->count - 1U;
+      }
       return *this;
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node_ is a live node of the tree this iterator borrows (begin() and find() are "
+                  "RELOCO_LIFETIMEBOUND), and the tree cannot change while the borrow lives; child index_ of an "
+                  "internal node is live, and every leaf of a non-empty tree holds an element") {
       if (!node_->leaf) {
 
         const node *n = static_cast<const internal *>(node_)->children[index_];
@@ -148,8 +163,14 @@ public:
       }
     }
     while (index_ == 0) {
-      RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(node_->parent != nullptr, "decrementing begin() of a B-tree"); }
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "node_ is a live node of the tree this iterator borrows (begin() and find() are RELOCO_LIFETIMEBOUND), and "
+          "the tree cannot change while the borrow lives; reading its parent link is a read of a live node") {
+        RELOCO_ASSERT(node_->parent != nullptr, "decrementing begin() of a B-tree");
+      }
+      RELOCO_UNSAFE(
+          "node_ is a live node of the tree this iterator borrows (begin() and find() are RELOCO_LIFETIMEBOUND), and "
+          "the tree cannot change while the borrow lives; the parent of a live non-root node is live") {
         index_ = node_->parent_index;
         node_ = node_->parent;
       }
@@ -178,7 +199,7 @@ private:
 };
 
 template <typename T, typename Compare, typename KeyOf, std::size_t B = btree_default_degree<T>()>
-class RELOCO_EXPORT btree_base {
+class RELOCO_OWNER RELOCO_EXPORT btree_base {
   static_assert(B >= 2 && 2 * B <= 0xFFFF, "B-tree minimum degree out of range");
   static_assert(std::is_nothrow_move_constructible_v<T>,
                 "B-tree elements move between nodes: they need a noexcept move constructor");
@@ -200,7 +221,7 @@ public:
   static constexpr std::size_t node_capacity = capacity;
 
   constexpr btree_base() noexcept = default;
-  constexpr explicit btree_base(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  constexpr explicit btree_base(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
   ~btree_base() { clear(); }
 
   btree_base(const btree_base &) = delete;
@@ -221,14 +242,16 @@ public:
     return *this;
   }
 
-  [[nodiscard]] static result<btree_base> try_allocate(allocator_ref alloc) noexcept { return btree_base(alloc); }
+  [[nodiscard]] static result<btree_base> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+    return btree_base(alloc);
+  }
   [[nodiscard]] static result<btree_base> try_create() noexcept { return try_allocate(default_allocator()); }
 
   /**
    * @brief Deep copy with @p alloc: copies the node structure as is, in O(n), with no comparisons. On failure the
    * partial copy is destroyed and the error returned.
    */
-  [[nodiscard]] result<btree_base> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<btree_base> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     btree_base copy(alloc);
     copy.comp_ = comp_;
     if (root_ == nullptr) {
@@ -244,7 +267,10 @@ public:
     node *dst = copy.root_;
     std::size_t next_child = 0;
     while (src != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "src walks the source tree, which this const member borrows (every node reachable from root_ is live and "
+          "owned by this tree, a non-leaf node is an internal node whose first count + 1 children are live, and a "
+          "node's first count slots hold live elements); dst is the copy's matching node, built just before") {
         if (!src->leaf && next_child <= src->count) {
           const node *src_child = child_of(src, next_child);
           auto child_copy = copy.try_copy_node(src_child, dst, next_child);
@@ -274,7 +300,8 @@ public:
   /// @brief Levels of nodes (0 when empty). Every leaf is at the same depth.
   [[nodiscard]] size_type height() const noexcept {
     size_type h = 0;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal node "
+                  "whose first count + 1 children are live, and a node's first count slots hold live elements") {
       for (const node *n = root_; n != nullptr; n = n->leaf ? nullptr : child_of(n, 0)) {
         ++h;
       }
@@ -288,13 +315,18 @@ public:
     bool descend = true;
     while (n != nullptr) {
       if (descend) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE(
+            "every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal node whose "
+            "first count + 1 children are live, and a node's first count slots hold live elements; clear builds no new "
+            "links, so the first missing child ends a partly built tree (see try_clone)") {
           while (!n->leaf && child_of(n, 0) != nullptr) {
             n = child_of(n, 0);
           }
         }
       }
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal "
+                    "node whose first count + 1 children are live, and a node's first count slots hold live elements; "
+                    "n is destroyed only after its children, and its parent link is read before") {
         node *parent = n->parent;
         const std::size_t index = n->parent_index;
         destroy_node(n);
@@ -375,7 +407,9 @@ public:
       return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the tree is not empty (checked above), and every node reachable from root_ is live and owned by "
+                  "this tree, a non-leaf node is an internal node whose first count + 1 children are live, and a "
+                  "node's first count slots hold live elements") {
       while (!n->leaf) {
         n = child_of(n, 0);
       }
@@ -388,7 +422,9 @@ public:
       return reloco::unexpected(error::container_empty);
     }
     node *n = root_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the tree is not empty (checked above), and every node reachable from root_ is live and owned by "
+                  "this tree, a non-leaf node is an internal node whose first count + 1 children are live, and a "
+                  "node's first count slots hold live elements; the rightmost leaf holds at least one element") {
       while (!n->leaf) {
         n = child_of(n, n->count);
       }
@@ -402,7 +438,8 @@ public:
     const_iterator best = end();
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = lower_index(n, key);
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal "
+                    "node whose first count + 1 children are live, and a node's first count slots hold live elements") {
         if (i < n->count) {
           best = const_iterator(n, i, root_);
           if (!comp_(key, key_at(n, i))) {
@@ -421,7 +458,8 @@ public:
     const_iterator best = end();
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = upper_index(n, key);
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal "
+                    "node whose first count + 1 children are live, and a node's first count slots hold live elements") {
         if (i < n->count) {
           best = const_iterator(n, i, root_);
         }
@@ -477,7 +515,9 @@ public:
       return end();
     }
     const node *n = root_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("root_ is not null here, and every node reachable from root_ is live and owned by this tree, a "
+                  "non-leaf node is an internal node whose first count + 1 children are live, and a node's first count "
+                  "slots hold live elements") {
       while (!n->leaf) {
         n = child_of(n, 0);
       }
@@ -523,7 +563,10 @@ public:
     const KeyOf key_of{};
     while (other.root_ != nullptr) {
       node *first = other.root_;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "first is a live node of other (every node reachable from root_ is live and owned by this tree, a non-leaf "
+          "node is an internal node whose first count + 1 children are live, and a node's first count slots hold live "
+          "elements); existing is a live position in this tree, found just above, whose slot holds a live T") {
         while (!first->leaf) {
           first = child_of(first, 0);
         }
@@ -594,22 +637,33 @@ private:
 
   // ---- node access ----
 
-  static T *slot(node *n, std::size_t i) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return std::launder(reinterpret_cast<T *>(n->storage) + i); }
+  static T *slot(node *n RELOCO_LIFETIMEBOUND, std::size_t i) noexcept {
+    RELOCO_UNSAFE("private: every caller passes a live node of this tree and i below capacity; the slot holds a T "
+                  "exactly when i < count") {
+      return std::launder(reinterpret_cast<T *>(n->storage) + i);
+    }
   }
-  static const T *slot(const node *n, std::size_t i) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return std::launder(reinterpret_cast<const T *>(n->storage) + i); }
+  static const T *slot(const node *n RELOCO_LIFETIMEBOUND, std::size_t i) noexcept {
+    RELOCO_UNSAFE("private: every caller passes a live node of this tree and i below capacity; the slot holds a T "
+                  "exactly when i < count") {
+      return std::launder(reinterpret_cast<const T *>(n->storage) + i);
+    }
   }
-  static node *child_of(node *n, std::size_t i) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<internal *>(n)->children[i]; }
+  static node *child_of(node *n RELOCO_LIFETIMEBOUND, std::size_t i) noexcept {
+    RELOCO_UNSAFE("private: every caller passes a live internal node (its leaf flag is false) and i at most count") {
+      return static_cast<internal *>(n)->children[i];
+    }
   }
-  static const node *child_of(const node *n, std::size_t i) noexcept {
+  static const node *child_of(const node *n RELOCO_LIFETIMEBOUND, std::size_t i) noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const internal *>(n)->children[i]; }
+    RELOCO_UNSAFE("private: every caller passes a live internal node (its leaf flag is false) and i at most count") {
+      return static_cast<const internal *>(n)->children[i];
+    }
   }
   static void set_child(node *n, std::size_t i, node *c) noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "private: every caller passes a live internal node, i at most count + 1 (below 2 * B), and a live child c") {
       static_cast<internal *>(n)->children[i] = c;
 
       c->parent = n;
@@ -617,23 +671,31 @@ private:
     }
   }
   /** @brief The tree owns its nodes; iterators only carry const pointers to them. */
-  static node *mutable_node(const node *n) noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): the node belongs to this (non-const) tree
-    RELOCO_UNSAFE("@@REASON@@") { return const_cast<node *>(n); }
+  static node *mutable_node(const node *n RELOCO_LIFETIMEBOUND) noexcept {
+    // The node belongs to this (non-const) tree
+    RELOCO_UNSAFE("private: every node reached through a const iterator of this tree was allocated mutable by "
+                  "allocate_node, and the caller holds the tree exclusively") {
+      return const_cast<node *>(n);
+    }
   }
-  static decltype(auto) key_at(const node *n, std::size_t i) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return KeyOf{}(*slot(n, i)); }
+  static decltype(auto) key_at(const node *n RELOCO_LIFETIMEBOUND, std::size_t i) noexcept {
+    RELOCO_UNSAFE("private: every caller passes a live node and i < count, so the slot holds a live T") {
+      return KeyOf{}(*slot(n, i));
+    }
   }
 
   /** @brief Moves element @p sj of @p src into empty slot @p dj of @p dst. */
   static void move_element(node *dst, std::size_t dj, node *src, std::size_t sj) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj))); }
-    RELOCO_UNSAFE("@@REASON@@") { slot(src, sj)->~T(); }
+    RELOCO_UNSAFE("private: callers pass a live source slot (sj < its count) and a destination slot holding no T (dj "
+                  "below capacity)") {
+      ::new (static_cast<void *>(slot(dst, dj))) T(std::move(*slot(src, sj)));
+    }
+    RELOCO_UNSAFE("private: the slot was live and its value has just been moved out") { slot(src, sj)->~T(); }
   }
 
   template <typename Key> std::size_t lower_index(const node *n, const Key &key) const noexcept {
     std::size_t lo = 0;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n is a live node of this tree, and every index below count holds a live T") {
       std::size_t hi = n->count;
       while (lo < hi) {
         const std::size_t mid = lo + (hi - lo) / 2;
@@ -649,7 +711,7 @@ private:
 
   template <typename Key> std::size_t upper_index(const node *n, const Key &key) const noexcept {
     std::size_t lo = 0;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n is a live node of this tree, and every index below count holds a live T") {
       std::size_t hi = n->count;
       while (lo < hi) {
         const std::size_t mid = lo + (hi - lo) / 2;
@@ -663,10 +725,11 @@ private:
     }
   }
 
-  template <typename Key> const_iterator find(const Key &key) const noexcept {
+  template <typename Key> const_iterator find(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {
     for (const node *n = root_; n != nullptr;) {
       const std::size_t i = lower_index(n, key);
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal "
+                    "node whose first count + 1 children are live, and a node's first count slots hold live elements") {
         if (i < n->count && !comp_(key, key_at(n, i))) {
           return const_iterator(n, i, root_);
         }
@@ -680,7 +743,8 @@ private:
 
   result<node *> allocate_node(bool leaf) noexcept {
     const std::size_t bytes = leaf ? sizeof(node) : sizeof(internal);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the block has room and alignment for the node type it is built as, and the node is freed by "
+                  "free_node with the same size") {
       auto block = alloc_.allocate(bytes, leaf ? alignof(node) : alignof(internal));
       if (!block) {
         return reloco::unexpected(block.error());
@@ -692,7 +756,8 @@ private:
   }
 
   void free_node(node *n) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n was allocated by allocate_node as the type its leaf flag names, through the same allocator, with "
+                  "the size freed here") {
       if (n->leaf) {
         n->~node();
         alloc_.deallocate(n, sizeof(node));
@@ -704,7 +769,7 @@ private:
   }
 
   void destroy_node(node *n) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n is a live node, and its first count slots hold live elements") {
       for (std::size_t i = 0; i < n->count; ++i) {
         slot(n, i)->~T();
       }
@@ -714,7 +779,8 @@ private:
 
   void free_list(node *&list) noexcept {
     while (list != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("list is a chain of spare nodes, linked through parent, each allocated by allocate_node and not in "
+                    "the tree") {
         node *next = list->parent;
         free_node(list);
         list = next;
@@ -730,7 +796,7 @@ private:
   static node *take_spare(node *&list) noexcept {
     RELOCO_ASSERT(list != nullptr, "B-tree insertion used more nodes than it allocated");
     node *n = list;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("list is not null (asserted above) and points at a spare node allocated by allocate_node") {
       list = n->parent;
       n->parent = nullptr;
       n->parent_index = 0;
@@ -741,7 +807,8 @@ private:
 
   /** @brief A copy of @p src's elements, attached as child @p index of @p parent (or as a root). */
   result<node *> try_copy_node(const node *src, node *parent, std::size_t index) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("src is a live node of the source tree; n is the node just allocated, whose slots are filled in "
+                  "order up to src->count") {
       auto made = allocate_node(src->leaf);
       if (!made) {
         return reloco::unexpected(made.error());
@@ -774,14 +841,18 @@ private:
     if (root_ == nullptr) {
       leaves = 1;
     } else {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("root_ is not null here, and every node reachable from root_ is live and owned by this tree, a "
+                    "non-leaf node is an internal node whose first count + 1 children are live, and a node's first "
+                    "count slots hold live elements") {
         if (root_->count == capacity) {
           ++internals; // a new root
         }
       }
       for (const node *n = root_; n != nullptr;) {
         const std::size_t i = lower_index(n, key);
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE(
+            "every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal node whose "
+            "first count + 1 children are live, and a node's first count slots hold live elements") {
           if (i < n->count && !comp_(key, key_at(n, i))) {
             return reloco::unexpected(error::already_exists);
           }
@@ -801,16 +872,18 @@ private:
         return reloco::unexpected(made.error());
       }
       node *&list = leaf ? plan.spare_leaves : plan.spare_internals;
-      RELOCO_UNSAFE("@@REASON@@") { (*made)->parent = list; }
+      RELOCO_UNSAFE("made holds a node just allocated, not yet in any list") { (*made)->parent = list; }
       list = *made;
     }
     return plan;
   }
 
   /** @brief Inserts @p value using the nodes in @p plan; cannot fail. */
-  value_type &commit_insert(insert_plan &plan, value_type &&value) noexcept {
+  value_type &commit_insert(insert_plan &plan, value_type &&value) noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the plan reserved a spare node for each split it counted, and every node reachable from root_ is "
+                  "live and owned by this tree, a non-leaf node is an internal node whose first count + 1 children are "
+                  "live, and a node's first count slots hold live elements") {
       if (root_ == nullptr) {
         root_ = take_spare(plan.spare_leaves);
         root_->leaf = true;
@@ -825,7 +898,10 @@ private:
     node *n = root_;
     for (;;) {
       std::size_t i = lower_index(n, key_of(value));
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "the plan reserved a spare node for each split it counted, and every node reachable from root_ is live and "
+          "owned by this tree, a non-leaf node is an internal node whose first count + 1 children are live, and a "
+          "node's first count slots hold live elements; the leaf has room, as every full node on the path was split") {
         if (n->leaf) {
 
           for (std::size_t j = n->count; j > i; --j) {
@@ -853,7 +929,9 @@ private:
   /** @brief Splits full child @p i of @p parent around its median, which moves up into @p parent. */
   void split_child(insert_plan &plan, node *parent, std::size_t i) noexcept {
     node *full = child_of(parent, i);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("full is a live full child of parent, and the plan reserved a spare node of its kind; every node "
+                  "reachable from root_ is live and owned by this tree, a non-leaf node is an internal node whose "
+                  "first count + 1 children are live, and a node's first count slots hold live elements") {
       node *right = take_spare(full->leaf ? plan.spare_leaves : plan.spare_internals);
       right->leaf = full->leaf;
       for (std::size_t j = 0; j < B - 1; ++j) {
@@ -882,7 +960,9 @@ private:
 
   /** @brief Removes element @p i of @p n and returns it, rebalancing upwards. */
   value_type remove_at(node *n, std::size_t i) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n is a live node of this tree and i < n->count; every node reachable from root_ is live and owned "
+                  "by this tree, a non-leaf node is an internal node whose first count + 1 children are live, and a "
+                  "node's first count slots hold live elements") {
       value_type out(std::move(*slot(n, i)));
       slot(n, i)->~T();
       if (!n->leaf) {
@@ -910,7 +990,9 @@ private:
   }
 
   void rebalance(node *n) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node reachable from root_ is live and owned by this tree, a non-leaf node is an internal node "
+                  "whose first count + 1 children are live, and a node's first count slots hold live elements; a "
+                  "non-root node has a live parent, and its siblings at k - 1 and k + 1 exist when k is in range") {
       while (n != root_ && n->count < B - 1) {
 
         node *parent = n->parent;
@@ -943,7 +1025,8 @@ private:
   void rotate_right(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("left and right are live adjacent children of parent, and right has room for one more element (it is "
+                  "below B - 1)") {
       for (std::size_t j = right->count; j > 0; --j) {
         move_element(right, j, right, j - 1U);
       }
@@ -956,7 +1039,8 @@ private:
       }
     }
     move_element(right, 0, parent, k);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("left holds at least B elements (checked by the caller), so it can give one, and parent slot k is "
+                  "free after the move above") {
       move_element(parent, k, left, left->count - 1U);
       --left->count;
       ++right->count;
@@ -967,9 +1051,12 @@ private:
   void rotate_left(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    RELOCO_UNSAFE("@@REASON@@") { move_element(left, left->count, parent, k); }
+    RELOCO_UNSAFE("left is below B - 1 elements, so it has room, and parent slot k holds a live T") {
+      move_element(left, left->count, parent, k);
+    }
     move_element(parent, k, right, 0);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "right holds at least B elements (checked by the caller), and its first slot was moved out just above") {
       if (!left->leaf) {
 
         set_child(left, left->count + 1U, child_of(right, 0));
@@ -989,7 +1076,8 @@ private:
   void merge(node *parent, std::size_t k) noexcept {
     node *left = child_of(parent, k);
     node *right = child_of(parent, k + 1U);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("left and right are adjacent live children with at most 2 * B - 2 elements together, so the merge "
+                  "fits in left") {
       const std::size_t base = left->count;
       move_element(left, base, parent, k);
       for (std::size_t j = 0; j < right->count; ++j) {

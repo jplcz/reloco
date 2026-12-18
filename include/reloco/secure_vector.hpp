@@ -92,7 +92,8 @@ public:
   // -------------------------------------------------------------------------
 
   /** @brief Constructs an empty secure vector using @p alloc. */
-  constexpr explicit secure_vector(allocator_ref alloc = default_allocator()) noexcept : data_(alloc) {}
+  constexpr explicit secure_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : data_(alloc) {}
 
   /** @brief Wipes every byte of the buffer (all `capacity()` elements), then frees it. */
   ~secure_vector() noexcept { wipe_storage(); }
@@ -113,7 +114,8 @@ public:
   secure_vector &operator=(const secure_vector &) = delete;
 
   /** @brief Fallible creation with room for @p initial_cap elements. */
-  [[nodiscard]] static result<secure_vector> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<secure_vector> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                          size_type initial_cap = 0) noexcept {
     secure_vector vec(alloc);
     if (initial_cap > 0) {
       if (auto res = vec.data_.try_reserve(initial_cap); !res) {
@@ -129,7 +131,8 @@ public:
   }
 
   /** @brief Copies @p items into a new secure buffer; any partial buffer is wiped if a later element fails. */
-  [[nodiscard]] static result<secure_vector> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<secure_vector> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                               span<const T> items) noexcept {
     auto vec = try_allocate(alloc, items.size());
     if (!vec) {
       return vec;
@@ -148,7 +151,7 @@ public:
   }
 
   /** @brief Fallible deep copy into a new secure buffer from @p alloc. */
-  [[nodiscard]] result<secure_vector> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<secure_vector> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     secure_vector clone(alloc);
     if (auto res = clone.copy_from(data_); !res) {
       return reloco::unexpected(res.error());
@@ -394,7 +397,7 @@ private:
 
   [[nodiscard]] result<void> append_all(const storage_t &source) noexcept {
     for (size_type i = 0; i < source.size(); ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < source.size() (loop condition), so unsafe_at(i) is a live element") {
         if (auto res = data_.try_push_back(source.unsafe_at(i)); !res) {
           return res;
         }

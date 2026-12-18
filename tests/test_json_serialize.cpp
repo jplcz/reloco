@@ -5,6 +5,7 @@
 // Class serialization (json_serialize.hpp): field macros, enum names, ADL hooks, json_adapter, built-in types,
 // the json value path and the streaming path, error locations, and allocation failures.
 
+#include "reloco/lifetime.hpp"
 #include <cstddef>
 #include <gtest/gtest.h>
 #include <reloco/btree_map.hpp>
@@ -58,7 +59,7 @@ public:
   secret() = default;
   secret(int k, reloco::string_view label) noexcept : key_(k) { (void)label_.try_append(label); }
   [[nodiscard]] int key() const noexcept { return key_; }
-  [[nodiscard]] reloco::string_view label() const noexcept { return label_.view(); }
+  [[nodiscard]] reloco::string_view label() const noexcept RELOCO_LIFETIMEBOUND { return label_.view(); }
 
 private:
   int key_ = 0;
@@ -80,30 +81,32 @@ reloco::result<void> to_json(json &out, const hooked &v) noexcept {
   return {};
 }
 reloco::result<void> from_json(const json &j, hooked &v) noexcept {
-  auto s = j.get<reloco::string_view>();
-  if (!s) {
-    return reloco::unexpected(s.error());
-  }
-  const std::string text(s.value().data(), s.value().size());
-  const auto comma = text.find(',');
-  if (comma == std::string::npos) {
-    return reloco::unexpected(error::invalid_argument);
-  }
-  const auto to_int = [](const std::string &digits) noexcept {
-    int n = 0;
-    bool negative = false;
-    for (const char c : digits) {
-      if (c == '-') {
-        negative = true;
-      } else {
-        n = n * 10 + (c - '0');
-      }
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    auto s = j.get<reloco::string_view>();
+    if (!s) {
+      return reloco::unexpected(s.error());
     }
-    return negative ? -n : n;
-  };
-  v.x = to_int(text.substr(0, comma));
-  v.y = to_int(text.substr(comma + 1));
-  return {};
+    const std::string text(s.value().data(), s.value().size());
+    const auto comma = text.find(',');
+    if (comma == std::string::npos) {
+      return reloco::unexpected(error::invalid_argument);
+    }
+    const auto to_int = [](const std::string &digits) noexcept {
+      int n = 0;
+      bool negative = false;
+      for (const char c : digits) {
+        if (c == '-') {
+          negative = true;
+        } else {
+          n = n * 10 + (c - '0');
+        }
+      }
+      return negative ? -n : n;
+    };
+    v.x = to_int(text.substr(0, comma));
+    v.y = to_int(text.substr(comma + 1));
+    return {};
+  }
 }
 
 struct leaf {
@@ -194,39 +197,46 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<budget_allocator_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    if (budget == 0) {
-      return reloco::unexpected(reloco::error::allocation_failed);
-    }
-    if (budget > 0) {
-      --budget;
-    }
-    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    RELOCO_UNSAFE("@@REASON@@") {
-      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-      if (p == nullptr) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (budget == 0) {
         return reloco::unexpected(reloco::error::allocation_failed);
       }
-      ++outstanding;
-      return reloco::mem_block{p, bytes};
+      if (budget > 0) {
+        --budget;
+      }
+      // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+      RELOCO_UNSAFE("a test allocator over malloc: it returns null for alignments malloc cannot give") {
+        void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+        if (p == nullptr) {
+          return reloco::unexpected(reloco::error::allocation_failed);
+        }
+        ++outstanding;
+        return reloco::mem_block{p, bytes};
+      }
     }
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --outstanding;
-    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --outstanding;
+      RELOCO_UNSAFE("p came from this allocator's malloc or realloc and is freed once") { std::free(p); }
+    }
   }
-  static reloco::result<reloco::mem_block> reallocate(void *p, std::size_t, std::size_t bytes, std::size_t) noexcept {
-    if (budget == 0) {
-      return reloco::unexpected(reloco::error::allocation_failed);
-    }
-    if (budget > 0) {
-      --budget;
-    }
-    RELOCO_UNSAFE("@@REASON@@") {
-      void *q = std::realloc(p, bytes); // only small alignments are used here
-      if (q == nullptr) {
+  static reloco::result<reloco::mem_block> reallocate(void *p RELOCO_LIFETIMEBOUND, std::size_t, std::size_t bytes,
+                                                      std::size_t) noexcept {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (budget == 0) {
         return reloco::unexpected(reloco::error::allocation_failed);
       }
-      return reloco::mem_block{q, bytes};
+      if (budget > 0) {
+        --budget;
+      }
+      RELOCO_UNSAFE("p came from this allocator's malloc; realloc keeps the small alignment this test uses") {
+        void *q = std::realloc(p, bytes); // only small alignments are used here
+        if (q == nullptr) {
+          return reloco::unexpected(reloco::error::allocation_failed);
+        }
+        return reloco::mem_block{q, bytes};
+      }
     }
   }
 };
@@ -238,7 +248,7 @@ template <int N> struct reloco::allocator_traits<counted_tag<N>> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
     // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("a test allocator over malloc: it returns null for alignments malloc cannot give") {
       void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
       if (p == nullptr) {
         return reloco::unexpected(reloco::error::allocation_failed);
@@ -248,11 +258,14 @@ template <int N> struct reloco::allocator_traits<counted_tag<N>> {
     }
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --counted_live<N>;
-    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --counted_live<N>;
+      RELOCO_UNSAFE("p came from this allocator's malloc or realloc and is freed once") { std::free(p); }
+    }
   }
-  static reloco::result<reloco::mem_block> reallocate(void *p, std::size_t, std::size_t bytes, std::size_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  static reloco::result<reloco::mem_block> reallocate(void *p RELOCO_LIFETIMEBOUND, std::size_t, std::size_t bytes,
+                                                      std::size_t) noexcept {
+    RELOCO_UNSAFE("p came from this allocator's malloc; realloc keeps the small alignment this test uses") {
       void *q = std::realloc(p, bytes);
       if (q == nullptr) {
         return reloco::unexpected(reloco::error::allocation_failed);
@@ -303,7 +316,11 @@ RELOCO_JSON_FIELDS(owner, name, tags, note, groups, pair, extra, mark)
 
 namespace {
 
-std::string str(reloco::string_view s) { return std::string(s.data(), s.size()); }
+std::string str(reloco::string_view s) {
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    return std::string(s.data(), s.size());
+  }
+}
 
 std::string dump(const json &j) {
   auto s = j.dump();
@@ -326,7 +343,9 @@ template <typename T> std::vector<std::byte> to_cbor(const T &v) {
   return out;
 }
 
-reloco::span<const std::byte> view(const std::vector<std::byte> &v) { return {v.data(), v.size()}; }
+reloco::span<const std::byte> view(const std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) {
+  return {v.data(), v.size()};
+}
 
 cfg::iface sample() {
   cfg::iface i;
@@ -368,8 +387,10 @@ void expect_sample(const cfg::iface &i) {
 class JsonSerializeTest : public ::testing::Test {
 protected:
   void TearDown() override {
-    budget = -1;
-    EXPECT_EQ(outstanding, 0);
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      budget = -1;
+      EXPECT_EQ(outstanding, 0);
+    }
   }
 };
 
@@ -423,23 +444,25 @@ TEST_F(JsonSerializeTest, StructToAndFromJsonValue) {
 }
 
 TEST_F(JsonSerializeTest, StreamsWithoutAJsonValue) {
-  EXPECT_EQ(to_text(sample()), sample_text);
-  cfg::iface i;
-  ASSERT_TRUE(reloco::read_json(reloco::string_view(sample_text.data(), sample_text.size()), i));
-  expect_sample(i);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    EXPECT_EQ(to_text(sample()), sample_text);
+    cfg::iface i;
+    ASSERT_TRUE(reloco::read_json(reloco::string_view(sample_text.data(), sample_text.size()), i));
+    expect_sample(i);
 
-  const auto cbor = to_cbor(sample());
-  cfg::iface c;
-  ASSERT_TRUE(reloco::read_cbor(view(cbor), c));
-  expect_sample(c);
-  // The CBOR is what the json value writes too, and the mac is a byte string there.
-  auto viaValue = json::try_from(sample());
-  ASSERT_TRUE(viaValue);
-  auto valueCbor = viaValue.value().to_cbor();
-  ASSERT_TRUE(valueCbor);
-  ASSERT_EQ(valueCbor.value().size(), cbor.size());
-  for (std::size_t k = 0; k < cbor.size(); ++k) {
-    EXPECT_EQ(valueCbor.value()[k], cbor[k]) << k;
+    const auto cbor = to_cbor(sample());
+    cfg::iface c;
+    ASSERT_TRUE(reloco::read_cbor(view(cbor), c));
+    expect_sample(c);
+    // The CBOR is what the json value writes too, and the mac is a byte string there.
+    auto viaValue = json::try_from(sample());
+    ASSERT_TRUE(viaValue);
+    auto valueCbor = viaValue.value().to_cbor();
+    ASSERT_TRUE(valueCbor);
+    ASSERT_EQ(valueCbor.value().size(), cbor.size());
+    for (std::size_t k = 0; k < cbor.size(); ++k) {
+      EXPECT_EQ(valueCbor.value()[k], cbor[k]) << k;
+    }
   }
 }
 
@@ -600,36 +623,38 @@ TEST_F(JsonSerializeTest, EscapedStringsAndViews) {
 }
 
 TEST_F(JsonSerializeTest, NestedTypesAndTheDepthLimit) {
-  std::string text = R"({"v":1,"kids":[{"v":2,"kids":[]},{"v":3,"kids":[{"v":4}]}]})";
-  cfg::tree t;
-  ASSERT_TRUE(reloco::read_json(reloco::string_view(text.data(), text.size()), t));
-  ASSERT_EQ(t.kids.size(), 2U);
-  EXPECT_EQ(t.kids[1].kids[0].v, 4);
-  EXPECT_EQ(to_text(t), text);
-  auto j = json::try_from(t);
-  ASSERT_TRUE(j);
-  auto back = j.value().get<cfg::tree>();
-  ASSERT_TRUE(back);
-  EXPECT_EQ(back.value().kids[1].kids[0].v, 4);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    std::string text = R"({"v":1,"kids":[{"v":2,"kids":[]},{"v":3,"kids":[{"v":4}]}]})";
+    cfg::tree t;
+    ASSERT_TRUE(reloco::read_json(reloco::string_view(text.data(), text.size()), t));
+    ASSERT_EQ(t.kids.size(), 2U);
+    EXPECT_EQ(t.kids[1].kids[0].v, 4);
+    EXPECT_EQ(to_text(t), text);
+    auto j = json::try_from(t);
+    ASSERT_TRUE(j);
+    auto back = j.value().get<cfg::tree>();
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back.value().kids[1].kids[0].v, 4);
 
-  // A type nested deeper than data_max_depth converts only while the data stays shallow.
-  using deep_t = cfg::nest<70>::type;
-  deep_t shallow;
-  ASSERT_TRUE(json::try_from(shallow)); // []
-  deep_t *p = &shallow;
-  auto fill = [](auto &self, auto &level, int depth) -> void {
-    using elem = typename std::remove_reference_t<decltype(level)>::value_type;
-    if constexpr (!std::is_same_v<elem, int>) {
-      ASSERT_TRUE(level.try_push_back(elem()));
-      if (depth > 0) {
-        self(self, level[0], depth - 1);
+    // A type nested deeper than data_max_depth converts only while the data stays shallow.
+    using deep_t = cfg::nest<70>::type;
+    deep_t shallow;
+    ASSERT_TRUE(json::try_from(shallow)); // []
+    deep_t *p = &shallow;
+    auto fill = [](auto &self, auto &level, int depth) -> void {
+      using elem = typename std::remove_reference_t<decltype(level)>::value_type;
+      if constexpr (!std::is_same_v<elem, int>) {
+        ASSERT_TRUE(level.try_push_back(elem()));
+        if (depth > 0) {
+          self(self, level[0], depth - 1);
+        }
       }
-    }
-  };
-  fill(fill, *p, 68);
-  EXPECT_EQ(json::try_from(shallow).error(), error::capacity_exceeded);
-  reloco::string out;
-  EXPECT_FALSE(reloco::write_json(shallow, out)); // the writer's own depth limit
+    };
+    fill(fill, *p, 68);
+    EXPECT_EQ(json::try_from(shallow).error(), error::capacity_exceeded);
+    reloco::string out;
+    EXPECT_FALSE(reloco::write_json(shallow, out)); // the writer's own depth limit
+  }
 }
 
 TEST_F(JsonSerializeTest, TypeErrors) {
@@ -682,87 +707,91 @@ void expect_owner_uses(const cfg::owner &o, reloco::allocator_ref a) {
 }
 
 TEST_F(JsonSerializeTest, AllocatorsPropagate) {
-  reloco::allocator<counted_tag<1>> doc_alloc;   // e.g. a fast work buffer for the document
-  reloco::allocator<counted_tag<2>> field_alloc; // where the caller's values go
-  const reloco::allocator_ref A = doc_alloc.ref();
-  const reloco::allocator_ref B = field_alloc.ref();
-  ASSERT_FALSE(A == B);
-  const char *text = R"({"name":"n","tags":["x","y"],"note":"hi","groups":{"g":[1,2]},"pair":["p","q"],)"
-                     R"("extra":{"k":[null,"v"]},"mark":"m"})";
-  {
-    auto doc = json::parse(text, A);
-    ASSERT_TRUE(doc);
-    expect_json_uses(doc.value(), A);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<counted_tag<1>> doc_alloc;   // e.g. a fast work buffer for the document
+    reloco::allocator<counted_tag<2>> field_alloc; // where the caller's values go
+    const reloco::allocator_ref A = doc_alloc.ref();
+    const reloco::allocator_ref B = field_alloc.ref();
+    ASSERT_FALSE(A == B);
+    const char *text = R"({"name":"n","tags":["x","y"],"note":"hi","groups":{"g":[1,2]},"pair":["p","q"],)"
+                       R"("extra":{"k":[null,"v"]},"mark":"m"})";
+    {
+      auto doc = json::parse(text, A);
+      ASSERT_TRUE(doc);
+      expect_json_uses(doc.value(), A);
 
-    // Into the caller's allocator, from the json value...
-    auto o = doc.value().get<cfg::owner>(B);
-    ASSERT_TRUE(o);
-    expect_owner_uses(o.value(), B);
-    EXPECT_EQ(str(o.value().pair[1].view()), "q");
+      // Into the caller's allocator, from the json value...
+      auto o = doc.value().get<cfg::owner>(B);
+      ASSERT_TRUE(o);
+      expect_owner_uses(o.value(), B);
+      EXPECT_EQ(str(o.value().pair[1].view()), "q");
 
-    // Without an allocator argument, the result shares the document's.
-    auto same = doc.value().get<cfg::owner>();
-    ASSERT_TRUE(same);
-    expect_owner_uses(same.value(), A);
+      // Without an allocator argument, the result shares the document's.
+      auto same = doc.value().get<cfg::owner>();
+      ASSERT_TRUE(same);
+      expect_owner_uses(same.value(), A);
 
-    // ...and straight from the text, replacing what the members held.
-    cfg::owner p;
-    ASSERT_TRUE(reloco::read_json(text, p, B));
-    expect_owner_uses(p, B);
-    ASSERT_TRUE(doc.value().get_to(p, B));
-    expect_owner_uses(p, B);
+      // ...and straight from the text, replacing what the members held.
+      cfg::owner p;
+      ASSERT_TRUE(reloco::read_json(text, p, B));
+      expect_owner_uses(p, B);
+      ASSERT_TRUE(doc.value().get_to(p, B));
+      expect_owner_uses(p, B);
 
-    // Writing to a json value uses the value's allocator throughout.
-    auto back = json::try_from(p, A);
-    ASSERT_TRUE(back);
-    expect_json_uses(back.value(), A);
-    EXPECT_EQ(back.value(), doc.value());
+      // Writing to a json value uses the value's allocator throughout.
+      auto back = json::try_from(p, A);
+      ASSERT_TRUE(back);
+      expect_json_uses(back.value(), A);
+      EXPECT_EQ(back.value(), doc.value());
+    }
+    EXPECT_EQ(counted_live<1>, 0);
+    EXPECT_EQ(counted_live<2>, 0);
+
+    // Without an allocator argument, a read uses default_allocator(); with one, that allocator.
+    reloco::inline_vector<reloco::string, 2> v;
+    ASSERT_TRUE(reloco::read_json(R"(["a"])", v));
+    EXPECT_TRUE(v[0].get_allocator() == reloco::default_allocator());
+    ASSERT_TRUE(reloco::read_json(R"(["a"])", v, B));
+    EXPECT_TRUE(v[0].get_allocator() == B);
+    v.clear();
+    EXPECT_EQ(counted_live<2>, 0);
   }
-  EXPECT_EQ(counted_live<1>, 0);
-  EXPECT_EQ(counted_live<2>, 0);
-
-  // Without an allocator argument, a read uses default_allocator(); with one, that allocator.
-  reloco::inline_vector<reloco::string, 2> v;
-  ASSERT_TRUE(reloco::read_json(R"(["a"])", v));
-  EXPECT_TRUE(v[0].get_allocator() == reloco::default_allocator());
-  ASSERT_TRUE(reloco::read_json(R"(["a"])", v, B));
-  EXPECT_TRUE(v[0].get_allocator() == B);
-  v.clear();
-  EXPECT_EQ(counted_live<2>, 0);
 }
 
 TEST_F(JsonSerializeTest, JsonValuesShareTheirDocumentsAllocator) {
-  reloco::allocator<counted_tag<3>> mine;
-  reloco::allocator<counted_tag<4>> other;
-  const reloco::allocator_ref A = mine.ref();
-  {
-    // Null, booleans and numbers carry no allocator, so they never need the default one.
-    EXPECT_FALSE(static_cast<bool>(json(5).get_allocator()));
-    EXPECT_FALSE(static_cast<bool>(json(nullptr).get_allocator()));
-    EXPECT_TRUE(json::try_from(5, A).value().get_allocator() == A);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<counted_tag<3>> mine;
+    reloco::allocator<counted_tag<4>> other;
+    const reloco::allocator_ref A = mine.ref();
+    {
+      // Null, booleans and numbers carry no allocator, so they never need the default one.
+      EXPECT_FALSE(static_cast<bool>(json(5).get_allocator()));
+      EXPECT_FALSE(static_cast<bool>(json(nullptr).get_allocator()));
+      EXPECT_TRUE(json::try_from(5, A).value().get_allocator() == A);
 
-    json doc = json::object(A);
-    auto list = doc.try_set("list", nullptr);
-    ASSERT_TRUE(list);
-    EXPECT_TRUE(list.value().get().get_allocator() == A); // took the document's allocator
-    ASSERT_TRUE(list.value().get().try_push_back(1));
-    ASSERT_TRUE(list.value().get().try_push_back(json::try_string("s", other.ref()).value())); // copied into A
-    list.value().get() = json(2); // assignment keeps the entry's allocator
-    EXPECT_TRUE(list.value().get().get_allocator() == A);
-    list.value().get() = nullptr;
-    ASSERT_TRUE(list.value().get().try_push_back("t"));
-    ASSERT_TRUE(doc.try_set("text", json::try_string("u", other.ref()).value()));
-    expect_json_uses(doc, A);
+      json doc = json::object(A);
+      auto list = doc.try_set("list", nullptr);
+      ASSERT_TRUE(list);
+      EXPECT_TRUE(list.value().get().get_allocator() == A); // took the document's allocator
+      ASSERT_TRUE(list.value().get().try_push_back(1));
+      ASSERT_TRUE(list.value().get().try_push_back(json::try_string("s", other.ref()).value())); // copied into A
+      list.value().get() = json(2); // assignment keeps the entry's allocator
+      EXPECT_TRUE(list.value().get().get_allocator() == A);
+      list.value().get() = nullptr;
+      ASSERT_TRUE(list.value().get().try_push_back("t"));
+      ASSERT_TRUE(doc.try_set("text", json::try_string("u", other.ref()).value()));
+      expect_json_uses(doc, A);
+      EXPECT_EQ(counted_live<4>, 0);
+
+      // dump() and to_cbor() can put their output elsewhere.
+      auto s = doc.dump(other.ref());
+      ASSERT_TRUE(s);
+      EXPECT_TRUE(s.value().get_allocator() == other.ref());
+      EXPECT_EQ(str(s.value().view()), R"({"list":["t"],"text":"u"})");
+    }
+    EXPECT_EQ(counted_live<3>, 0);
     EXPECT_EQ(counted_live<4>, 0);
-
-    // dump() and to_cbor() can put their output elsewhere.
-    auto s = doc.dump(other.ref());
-    ASSERT_TRUE(s);
-    EXPECT_TRUE(s.value().get_allocator() == other.ref());
-    EXPECT_EQ(str(s.value().view()), R"({"list":["t"],"text":"u"})");
   }
-  EXPECT_EQ(counted_live<3>, 0);
-  EXPECT_EQ(counted_live<4>, 0);
 }
 
 TEST_F(JsonSerializeTest, FixedPointWithoutFloatingPoint) {
@@ -861,23 +890,25 @@ TEST_F(JsonSerializeTest, FloatsWithoutFloatingPointAreWrittenInIntegerArithmeti
 }
 
 TEST_F(JsonSerializeTest, AllocationFailuresLeakNothing) {
-  reloco::allocator<budget_allocator_tag> alloc;
-  const cfg::iface v = sample();
-  bool done = false;
-  for (long allowed = 0; allowed < 40 && !done; ++allowed) {
-    budget = allowed;
-    auto j = json::try_from(v, alloc.ref());
-    budget = -1;
-    if (j) {
-      done = true;
-      auto d = j.value().dump();
-      ASSERT_TRUE(d) << reloco::error_name(d.error()) << " after " << allowed;
-      EXPECT_EQ(str(d.value().view()), sample_text);
-    } else {
-      EXPECT_EQ(j.error(), error::allocation_failed);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<budget_allocator_tag> alloc;
+    const cfg::iface v = sample();
+    bool done = false;
+    for (long allowed = 0; allowed < 40 && !done; ++allowed) {
+      budget = allowed;
+      auto j = json::try_from(v, alloc.ref());
+      budget = -1;
+      if (j) {
+        done = true;
+        auto d = j.value().dump();
+        ASSERT_TRUE(d) << reloco::error_name(d.error()) << " after " << allowed;
+        EXPECT_EQ(str(d.value().view()), sample_text);
+      } else {
+        EXPECT_EQ(j.error(), error::allocation_failed);
+      }
     }
+    EXPECT_TRUE(done);
   }
-  EXPECT_TRUE(done);
 }
 
 } // namespace

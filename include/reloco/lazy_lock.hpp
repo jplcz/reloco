@@ -70,6 +70,8 @@
 #include "once_lock.hpp"
 #include "send_sync.hpp"
 
+#include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -80,7 +82,7 @@ namespace reloco {
  * captured at construction time, matching Rust's stable
  * `std::sync::LazyLock<T, F>`. See the file-level documentation above.
  */
-template <typename T, typename F> class lazy_lock : private detail::requires_explicit_send_sync {
+template <typename T, typename F> class RELOCO_OWNER lazy_lock : private detail::requires_explicit_send_sync {
   static_assert(std::is_invocable_r_v<T, F &>, "lazy_lock<T, F>: F must be invocable as T()");
 
 public:
@@ -100,28 +102,27 @@ public:
    * first if this is the first call (from any thread; concurrent callers
    * block until it completes), matching Rust's `LazyLock`'s `Deref`.
    */
-  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("get() returns the address of the lock's initialized value, never null") { return *get(); }
-  }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
 
   /** @brief Same as `operator*`, for `->` member access. */
-  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(get()); }
 
   /**
-   * @brief Returns a pointer to the value, running the captured closure
-   * first if this is the first call. Never returns `nullptr`.
+   * @brief Returns the value, running the captured closure first if this is
+   * the first call. Rust's `LazyLock::force(&this)`.
    */
-  [[nodiscard]] const T *get() const & noexcept RELOCO_LIFETIMEBOUND {
-    return &cell_.get_or_init([this]() noexcept(std::is_nothrow_invocable_v<F &>) -> T { return f_(); });
+  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
+    return cell_.get_or_init([this]() noexcept(std::is_nothrow_invocable_v<F &>) -> T {
+      RELOCO_UNSAFE("the initializer runs at most once, inside get_or_init, as f_'s mark requires") { return f_(); }
+    });
   }
 
-  [[nodiscard]] const T *get() const && = delete;
+  [[nodiscard]] const T &get() const && = delete;
 
 private:
   RELOCO_UNSAFE("f_ runs at most once, inside cell_'s get_or_init, which excludes every other thread while it runs")
   mutable F f_;
-  RELOCO_UNSAFE("once_lock synchronizes its own initialization, and lends only shared references after it")
-  mutable once_lock<T> cell_;
+  once_lock<T> cell_;
 };
 
 /** @brief Deduction guide: `lazy_lock(f)` deduces `T` from `f`'s return

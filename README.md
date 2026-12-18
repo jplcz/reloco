@@ -24,11 +24,10 @@ call site where allocation-free, exception-free, and predictably-sized
 containers matter — but as a general-purpose safety layer, not tied to
 formatting.
 
-> **Safety checker.** Reloco ships `reloco-tidy`, a clang-tidy plugin that enforces its
-> safe-coding rules (no raw pointers or C arrays, `noexcept` everywhere, move-by-default,
-> `RELOCO_OUT` parameters, initialised locals, a Rust-style borrow check) in your own code
-> too, with opt-in regions and explicit exemptions. See the
-> **[safety checker documentation](docs/safety-checker.md)**.
+> **Safety checker.** Reloco ships `reloco-tidy`, a clang-tidy plugin that checks C++ by
+> Rust's memory-safety rules (borrows, moves, unsafe operations only inside
+> `RELOCO_UNSAFE("reason")`, initialization, Send/Sync) in your own code too. See the
+> **[reloco-tidy guide](docs/reloco-tidy.md)** and its **[rules](docs/reloco-tidy-rules.md)**.
 
 ### Why this exists
 
@@ -48,7 +47,7 @@ Start with the guide that matches what you are building:
 
 | Guide | Covers |
 |---|---|
-| [Safety checker](docs/safety-checker.md) | `reloco-tidy`: the clang-tidy plugin, its full rule set, exemptions, opt-in regions and the `RELOCO_*` annotation macros |
+| [Safety checker](docs/reloco-tidy.md) | `reloco-tidy`: building and running the clang-tidy plugin, unsafe code, hints and suppressions; the rules are in [reloco-tidy-rules.md](docs/reloco-tidy-rules.md) |
 | [Hardened containers](docs/hardened-containers.md) | Checked views and results, non-trapping access, assertion handling, and explicit security opt-out |
 | [Fallible construction](docs/fallible-construction.md) | The `try_create`/`try_allocate`/`try_construct`/`try_clone`/`try_clone_at` protocol and its `has_try_*` detection traits/concepts |
 | [Unique pointer](docs/unique-ptr.md) | `unique_ptr` (minimal, exact `T`) and `unique_polymorphic_ptr` (derived objects through a base handle, adoption) |
@@ -106,13 +105,12 @@ expose a consistent three-tier access convention:
   `reloco::expected<T, E>` and never trap; they are the default choice
   whenever an index, size, or pointer cannot be proven valid ahead of time.
 - **Explicit escape-hatch accessors** (`unsafe_at()`, `unsafe_front()`, ...)
-  skip all runtime checking. They are individually opt-in, are marked with
-  `RELOCO_UNSAFE_BUFFER_USAGE` so Clang's `-Wunsafe-buffer-usage` flags every
-  call site that has not been reviewed, and must be wrapped in
-  `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` to
-  suppress that diagnostic — turning "this call is unchecked" into something
-  visible in a diff and greppable across a codebase, rather than an implicit
-  property of using `[]` or a raw pointer.
+  skip all runtime checking. They are individually opt-in and marked
+  `RELOCO_UNSAFE("what callers must ensure")`, so reloco-tidy reports every
+  call site that is not inside a `RELOCO_UNSAFE("why it is sound") { ... }`
+  block — turning "this call is unchecked" into something visible in a diff
+  and greppable across a codebase, with its reason written next to it, rather
+  than an implicit property of using `[]` or a raw pointer.
 
 `reloco::value_ref<T>`/`reloco::value_ptr<T>` extend the same idea to
 borrowed references and pointers: they reject binding to prvalue temporaries
@@ -337,17 +335,15 @@ ctest --test-dir build --output-on-failure
 
 Strict GCC and Clang warnings are enabled by default for project targets.
 Public headers are compiled under C++17, C++20, and C++23 when supported by
-the active compiler. Clang's opt-in `-Wunsafe-buffer-usage` analysis uses a
-ratcheted diagnostic baseline:
+the active compiler. Unsafe code (raw pointers, unchecked accessors, aliasing
+casts) is checked by reloco-tidy's `reloco-unsafe` rule, which replaces Clang's
+`-Wunsafe-buffer-usage`.
+
+The safety checker plugin is built separately, with Clang (see [docs/reloco-tidy.md](docs/reloco-tidy.md)):
 
 ```bash
-./scripts/check-unsafe-buffer-usage.sh
-```
-
-The safety checker plugin is built separately (see [docs/safety-checker.md](docs/safety-checker.md)):
-
-```bash
-cmake -S tools/tidy -B build-tidy -G Ninja -DCMAKE_BUILD_TYPE=Release && ninja -C build-tidy
+cmake -S reloco-tidy -B build-reloco-tidy -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++-24
+ninja -C build-reloco-tidy
 ```
 
 ## License

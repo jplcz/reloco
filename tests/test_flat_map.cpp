@@ -33,24 +33,27 @@ TEST(FlatMapTest, AllocateWithCapacity) {
 }
 
 TEST(FlatMapTest, MaintainsSortedOrderByKey) {
-  auto map_res = reloco::flat_map<int, int>::try_create();
-  ASSERT_TRUE(map_res.has_value());
-  auto &map = *map_res;
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    auto map_res = reloco::flat_map<int, int>::try_create();
+    ASSERT_TRUE(map_res.has_value());
+    auto &map = *map_res;
 
-  ASSERT_TRUE(map.try_insert(30, 300).has_value());
-  ASSERT_TRUE(map.try_insert(10, 100).has_value());
-  ASSERT_TRUE(map.try_insert(20, 200).has_value());
-  ASSERT_TRUE(map.try_insert(5, 50).has_value());
+    ASSERT_TRUE(map.try_insert(30, 300).has_value());
+    ASSERT_TRUE(map.try_insert(10, 100).has_value());
+    ASSERT_TRUE(map.try_insert(20, 200).has_value());
+    ASSERT_TRUE(map.try_insert(5, 50).has_value());
 
-  EXPECT_EQ(map.size(), 4);
+    EXPECT_EQ(map.size(), 4);
 
-  int expected_keys[] = {5, 10, 20, 30};
-  std::size_t idx = 0;
+    int expected_keys[] = {5, 10, 20, 30};
+    std::size_t idx = 0;
 
-  for (auto it = map.begin(); it != map.end(); ++it, ++idx) {
-    RELOCO_UNSAFE("@@REASON@@") {
-      EXPECT_EQ(it->first, expected_keys[idx]);
-      EXPECT_EQ(it->second, expected_keys[idx] * 10);
+    for (auto it = map.begin(); it != map.end(); ++it, ++idx) {
+      RELOCO_UNSAFE(
+          "it lies in [begin(), end()) of the live container (the loop stops at end), so the dereference is in range") {
+        EXPECT_EQ(it->first, expected_keys[idx]);
+        EXPECT_EQ(it->second, expected_keys[idx] * 10);
+      }
     }
   }
 }

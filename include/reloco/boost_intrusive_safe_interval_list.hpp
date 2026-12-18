@@ -286,7 +286,8 @@ public:
    */
   void insert_sorted(T &target) noexcept {
     address_type node_start = start_of_(target);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the walk stays within [begin(), end()) of this list; target uses a safe hook, whose destructor "
+                  "traps while linked (see findings: plain hooks)") {
       for (auto it = this->begin(), last = this->end(); it != last; ++it) {
 
         if (start_of_(*it) > node_start) {
@@ -319,7 +320,8 @@ public:
    * `insert_sorted()`'s own `O(n)` reinsertion.
    */
   template <typename Resizer>
-  result<T *> try_resize(T &target, address_type new_start, address_type new_end, Resizer resizer) noexcept {
+  result<T *> try_resize(T &target RELOCO_LIFETIMEBOUND, address_type new_start, address_type new_end,
+                         Resizer resizer) noexcept {
     if (!(new_start < new_end))
       return reloco::unexpected(error::invalid_argument);
     // Read the functors through local references so the loop does not touch `this` while it is borrowed.
@@ -344,7 +346,8 @@ public:
    * current `start_of(node)` and only changes its end -- the common
    * "grow/shrink this mapping forward" case.
    */
-  template <typename Resizer> result<T *> try_resize(T &target, address_type new_end, Resizer resizer) noexcept {
+  template <typename Resizer>
+  result<T *> try_resize(T &target RELOCO_LIFETIMEBOUND, address_type new_end, Resizer resizer) noexcept {
     return try_resize(target, start_of_(target), new_end, static_cast<Resizer &&>(resizer));
   }
 
@@ -366,7 +369,8 @@ public:
    *
    * `O(n)`, same as `try_resize()` itself.
    */
-  template <typename Rebaser> result<T *> try_rebase(T &target, address_type new_start, Rebaser rebaser) noexcept {
+  template <typename Rebaser>
+  result<T *> try_rebase(T &target RELOCO_LIFETIMEBOUND, address_type new_start, Rebaser rebaser) noexcept {
     address_type size = static_cast<address_type>(end_of_(target) - start_of_(target));
     address_type new_end = static_cast<address_type>(new_start + size);
     if (new_end < new_start) // Overflow: the relocated range would wrap around.
@@ -390,9 +394,9 @@ public:
     if (it == this->end())
       return;
     auto next = it;
-    RELOCO_UNSAFE("@@REASON@@") { ++next; }
+    RELOCO_UNSAFE("it is not end() (checked above), so stepping forward stays within this list") { ++next; }
     while (next != this->end()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("next is not end() (loop condition) and it precedes it, so both name live elements of this list") {
         T &a = *it;
         T &b = *next;
         if (validator(a, b)) {

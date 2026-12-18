@@ -2,7 +2,9 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
+#include <reloco/cell.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
 #include <reloco/poll_task.hpp>
@@ -20,25 +22,28 @@ using reloco::task;
 using reloco::unexpected;
 
 // Manually completed event: awaiting it suspends until `fire()`.
+// Shared by the task that waits on it and the code that fires it: it changes through cells (Rust's `&self`).
 struct manual_event {
-  std::coroutine_handle<> waiter{};
-  bool fired = false;
+  reloco::cell<std::coroutine_handle<>> waiter{std::coroutine_handle<>{}};
+  reloco::cell<bool> fired{false};
 
-  bool await_ready() const noexcept { return fired; }
-  void await_suspend(std::coroutine_handle<> h) noexcept { waiter = h; }
+  bool await_ready() const noexcept { return fired.get(); }
+  void await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { waiter.set(h); }
   void await_resume() const noexcept {}
-  void fire() {
-    fired = true;
-    if (waiter)
-      std::exchange(waiter, {}).resume();
+  void fire() const {
+    fired.set(true);
+    if (auto w = waiter.replace(std::coroutine_handle<>{}))
+      w.resume();
   }
 };
 
 struct destructor_probe {
   int *counter;
-  explicit destructor_probe(int *c) noexcept : counter(c) {}
+  explicit destructor_probe(int *c RELOCO_LIFETIMEBOUND) noexcept : counter(c) {}
   destructor_probe(const destructor_probe &) = delete;
-  ~destructor_probe() { ++*counter; }
+  ~destructor_probe() {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { ++*counter; }
+  }
 };
 
 task<int> answer() { co_return 42; }
@@ -70,27 +75,31 @@ task<void> void_fail() {
   co_return;
 }
 
-task<int> wait_then(manual_event &ev, int v) {
+task<int> wait_then(const manual_event &ev, int v) {
   co_await ev;
   co_return v;
 }
 
 // Coroutines are free functions, not lambdas: a temporary capturing lambda
 // would be destroyed while its coroutine frame still refers to it.
-task<int> wait_then_plus_one(manual_event &ev) {
+task<int> wait_then_plus_one(const manual_event &ev) {
   auto inner = co_await wait_then(ev, 7);
   int v = co_await std::move(inner);
   co_return v + 1;
 }
 
-task<void> suspend_with_probe(manual_event *e, int *c) {
-  destructor_probe p(c);
-  co_await *e;
+task<void> suspend_with_probe(const manual_event *e, int *c) {
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made, which outlive the coroutine") {
+    destructor_probe p(c);
+    co_await *e;
+  }
 }
 
 task<int> set_flag_then_one(int *flag) {
-  *flag = 1;
-  co_return 1;
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made, which outlive the coroutine") {
+    *flag = 1;
+    co_return 1;
+  }
 }
 
 task<int> cleanup_on_error(int *counter) {
@@ -234,14 +243,15 @@ TEST_F(CoroutineTest, MoveTransfersOwnership) {
   EXPECT_EQ(b.take().value_or(0), 42);
 }
 
-// Leaf awaiter that publishes the scheduler's waker when it suspends.
+// Leaf awaiter that keeps the waker of the poll that suspended it.
 struct wake_awaiter {
-  reloco::waker_slot *slot;
   reloco::waker *saved;
   bool ready;
 
   bool await_ready() const noexcept { return ready; }
-  void await_suspend(std::coroutine_handle<>) noexcept { *saved = slot->current; }
+  template <typename P> void await_suspend(std::coroutine_handle<P> h) noexcept {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { *saved = reloco::current_waker(h); }
+  }
   void await_resume() const noexcept {}
 };
 
@@ -251,17 +261,19 @@ task<int> wait_on(wake_awaiter aw) {
 }
 
 TEST_F(CoroutineTest, PollTaskPendingThenReadyUsingWaker) {
-  int woken = 0;
-  reloco::waker outer([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
-  reloco::context cx(outer);
-  reloco::waker_slot slot;
-  reloco::waker saved;
-  reloco::poll_task<int> pt(wait_on(wake_awaiter{&slot, &saved, false}), &slot);
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointer fields are set to live objects the test "
+                "made; pointers point at live objects the test made") {
+    int woken = 0;
+    reloco::waker outer([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
+    reloco::context cx(outer);
+    reloco::waker saved;
+    reloco::poll_task<int> pt(wait_on(wake_awaiter{&saved, false}));
 
-  EXPECT_TRUE(pt.poll(cx).is_pending());
-  EXPECT_TRUE(saved.will_wake(outer));
-  saved.wake();
-  EXPECT_EQ(woken, 1);
+    EXPECT_TRUE(pt.poll(cx).is_pending());
+    EXPECT_TRUE(saved.will_wake(outer));
+    saved.wake();
+    EXPECT_EQ(woken, 1);
+  }
 }
 
 TEST_F(CoroutineTest, PollTaskReadyImmediately) {
@@ -278,23 +290,26 @@ TEST_F(CoroutineTest, PollTaskReadyImmediately) {
 // Suspends until woken from outside; the waker is saved so the test can fire it.
 struct park_awaiter {
   reloco::waker *saved;
-  reloco::waker current;
   bool await_ready() const noexcept { return false; }
-  void await_suspend(std::coroutine_handle<>) noexcept { *saved = current; }
+  template <typename P> void await_suspend(std::coroutine_handle<P> h) noexcept {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { *saved = reloco::current_waker(h); }
+  }
   void await_resume() const noexcept {}
 };
 
-task<void> park_then_count(reloco::static_executor<4> *ex, reloco::waker *saved, int *steps) {
-  ++*steps;
-  co_await park_awaiter{saved, ex->current_waker()};
-  ++*steps;
+task<void> park_then_count(reloco::waker *saved, int *steps) {
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made, which outlive the coroutine") {
+    ++*steps;
+    co_await park_awaiter{saved};
+    ++*steps;
+  }
 }
 
 TEST_F(CoroutineTest, ExecutorRunsTaskAndResumesAfterWake) {
-  reloco::static_executor<4> ex;
   reloco::waker saved;
   int steps = 0;
-  ASSERT_TRUE(ex.try_spawn(park_then_count(&ex, &saved, &steps)).has_value());
+  reloco::static_executor<4> ex; // declared last, dropped first: its tasks borrow the locals above
+  ASSERT_TRUE(ex.try_spawn(park_then_count(&saved, &steps)).has_value());
   EXPECT_EQ(ex.active(), 1u);
 
   EXPECT_EQ(ex.run_until_idle(), 1u);
@@ -308,9 +323,9 @@ TEST_F(CoroutineTest, ExecutorRunsTaskAndResumesAfterWake) {
 }
 
 TEST_F(CoroutineTest, ExecutorRejectsSpawnWhenFull) {
-  reloco::static_executor<1> ex;
   int steps = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  reloco::static_executor<1> ex; // declared last, dropped first: its tasks borrow the locals above
+  RELOCO_UNSAFE("steps outlives the executor's run, which completes every spawned task before the test returns") {
     auto first = ex.try_spawn([](int *n) -> task<void> {
       ++*n;
       co_return;
@@ -329,36 +344,40 @@ TEST_F(CoroutineTest, ExecutorRejectsSpawnWhenFull) {
 }
 
 TEST_F(CoroutineTest, TimerQueueWakesDueSleepersOnly) {
-  reloco::timer_queue<2> timers;
-  int woken = 0;
-  const reloco::waker w([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
-  ASSERT_TRUE(timers.try_register(10, w).has_value());
-  ASSERT_TRUE(timers.try_register(20, w).has_value());
-  EXPECT_EQ(timers.try_register(30, w).error(), error::capacity_exceeded);
-  EXPECT_EQ(*timers.next_deadline(), 10u);
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointers point at live objects the test made") {
+    reloco::timer_queue<2> timers;
+    int woken = 0;
+    const reloco::waker w([](void *d) noexcept { ++*static_cast<int *>(d); }, &woken);
+    ASSERT_TRUE(timers.try_register(10, w).has_value());
+    ASSERT_TRUE(timers.try_register(20, w).has_value());
+    EXPECT_EQ(timers.try_register(30, w).error(), error::capacity_exceeded);
+    EXPECT_EQ(*timers.next_deadline(), 10u);
 
-  EXPECT_EQ(timers.advance_to(9), 0u);
-  EXPECT_EQ(timers.advance_to(10), 1u);
-  EXPECT_EQ(woken, 1);
-  EXPECT_EQ(*timers.next_deadline(), 20u);
-  EXPECT_EQ(timers.advance_to(5), 0u); // the clock never goes backwards
-  EXPECT_EQ(timers.now(), 10u);
-  EXPECT_EQ(timers.advance_to(25), 1u);
-  EXPECT_FALSE(timers.next_deadline().has_value());
+    EXPECT_EQ(timers.advance_to(9), 0u);
+    EXPECT_EQ(timers.advance_to(10), 1u);
+    EXPECT_EQ(woken, 1);
+    EXPECT_EQ(*timers.next_deadline(), 20u);
+    EXPECT_EQ(timers.advance_to(5), 0u); // the clock never goes backwards
+    EXPECT_EQ(timers.now(), 10u);
+    EXPECT_EQ(timers.advance_to(25), 1u);
+    EXPECT_FALSE(timers.next_deadline().has_value());
+  }
 }
 
-task<void> sleeper(reloco::static_executor<4> *ex, reloco::timer_queue<4> *timers, std::uint64_t deadline, int *done) {
-  auto r = co_await reloco::sleep_until(*timers, ex->current_waker(), deadline);
-  if (r.has_value()) {
-    ++*done;
+task<void> sleeper(const reloco::timer_queue<4> *timers, std::uint64_t deadline, int *done) {
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made, which outlive the coroutine") {
+    auto r = co_await reloco::sleep_until(*timers, deadline);
+    if (r.has_value()) {
+      ++*done;
+    }
   }
 }
 
 TEST_F(CoroutineTest, SleepUntilResumesWhenClockReachesDeadline) {
-  reloco::static_executor<4> ex;
   reloco::timer_queue<4> timers;
   int done = 0;
-  ASSERT_TRUE(ex.try_spawn(sleeper(&ex, &timers, 100, &done)).has_value());
+  reloco::static_executor<4> ex; // declared last, dropped first: its tasks borrow the locals above
+  ASSERT_TRUE(ex.try_spawn(sleeper(&timers, 100, &done)).has_value());
   ex.run_until_idle();
   EXPECT_EQ(done, 0);
   EXPECT_EQ(timers.size(), 1u);
@@ -372,16 +391,18 @@ TEST_F(CoroutineTest, SleepUntilResumesWhenClockReachesDeadline) {
   EXPECT_EQ(ex.active(), 0u);
 }
 
-task<int> sleep_then_answer(reloco::static_executor<4> *ex, reloco::timer_queue<4> *timers) {
-  (void)co_await reloco::sleep_until(*timers, ex->current_waker(), 5);
-  co_return 42;
+task<int> sleep_then_answer(const reloco::timer_queue<4> *timers) {
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made, which outlive the coroutine") {
+    (void)co_await reloco::sleep_until(*timers, 5);
+    co_return 42;
+  }
 }
 
 TEST_F(CoroutineTest, BlockOnDrivesTimersThroughIdleCallback) {
-  reloco::static_executor<4> ex;
   reloco::timer_queue<4> timers;
   int idles = 0;
-  auto r = ex.block_on(sleep_then_answer(&ex, &timers), [&] {
+  reloco::static_executor<4> ex; // declared last, dropped first: its tasks borrow the locals above
+  auto r = ex.block_on(sleep_then_answer(&timers), [&] {
     ++idles;
     timers.advance_to(timers.now() + 2); // the "hardware timer" ticks while the executor is idle
   });

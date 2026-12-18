@@ -68,11 +68,13 @@ TEST(KernelBindTest, PartialAliasIsRejectedEvenWithOptIn) {
 }
 
 TEST(KernelBindTest, DifferentElementTypeAliasIsRejectedEvenWithOptIn) {
-  std::vector<int> a(8);
-  reloco::span<int> ints(a);
-  auto r = kernel::try_bind<brand_a>(kernel::allow_alias, 4, ints,
-                                     reloco::span<const unsigned>(reinterpret_cast<const unsigned *>(a.data()), 8));
-  ASSERT_FALSE(r.has_value());
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    std::vector<int> a(8);
+    reloco::span<int> ints(a);
+    auto r = kernel::try_bind<brand_a>(kernel::allow_alias, 4, ints,
+                                       reloco::span<const unsigned>(reinterpret_cast<const unsigned *>(a.data()), 8));
+    ASSERT_FALSE(r.has_value());
+  }
 }
 
 TEST(KernelBindTest, EmptyBindingWorks) {
@@ -88,17 +90,19 @@ TEST(KernelBindTest, EmptyBindingWorks) {
 }
 
 TEST(KernelBindTest, DomainIndexesAddressViews) {
-  std::vector<int> in{1, 2, 3, 4, 5, 6, 7};
-  std::vector<int> out(7, 0);
-  auto r = kernel::try_bind<brand_a>(7, reloco::span<int>(out), reloco::span<const int>(in));
-  ASSERT_TRUE(r.has_value());
-  auto k = r.value();
-  auto dst = k.view<0>();
-  auto src = k.view<1>();
-  for (auto i : k.domain())
-    dst(i) = src(i) * 2;
-  for (std::size_t i = 0; i < 7; ++i)
-    EXPECT_EQ(out[i], in[i] * 2);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> in{1, 2, 3, 4, 5, 6, 7};
+    std::vector<int> out(7, 0);
+    auto r = kernel::try_bind<brand_a>(7, reloco::span<int>(out), reloco::span<const int>(in));
+    ASSERT_TRUE(r.has_value());
+    auto k = r.value();
+    auto dst = k.view<0>();
+    auto src = k.view<1>();
+    for (auto i : k.domain())
+      dst(i) = src(i) * 2;
+    for (std::size_t i = 0; i < 7; ++i)
+      EXPECT_EQ(out[i], in[i] * 2);
+  }
 }
 
 TEST(KernelBindTest, BlocksAndTailCoverEverything) {
@@ -246,7 +250,9 @@ TEST(KernelBindDeathTest, IndexFromALargerRunIsCaughtWhenChecked) {
   for (auto i : rb.value().domain())
     indexes.push_back(i);
   auto small_view = rs.value().view<0>();
-  EXPECT_DEATH(small_view(indexes.back()) = 1, "");
+  RELOCO_UNSAFE("deliberately out of range: the death test checks that the access traps") {
+    EXPECT_DEATH(small_view(indexes.back()) = 1, "");
+  }
 }
 #endif
 

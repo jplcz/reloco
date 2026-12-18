@@ -85,7 +85,7 @@ protected:
   std::size_t cap_{0};
   std::size_t mask_{0};
 
-  constexpr spsc_ring_buffer(T *data, std::size_t capacity) noexcept
+  constexpr spsc_ring_buffer(T *data RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
       : data_(data), cap_(capacity), mask_(capacity - 1) {
     if (data || capacity) {
       RELOCO_ASSERT(capacity >= 2, "SPSC capacity must be at least 2");
@@ -232,7 +232,8 @@ public:
 
     static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
     static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("U is trivially copyable and a whole number of T long (static_asserts above), so its bytes read as "
+                  "sizeof(U)/sizeof(T) Ts of a trivially copyable type") {
       return try_write(span<const T>(reinterpret_cast<const T *>(&obj), sizeof(U) / sizeof(T)));
     }
   }
@@ -272,7 +273,10 @@ public:
 
     void commit(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        RELOCO_UNSAFE("@@REASON@@") { buf_->commit(count); }
+        RELOCO_UNSAFE(
+            "buf_ is not null (checked above) and is the ring this transaction was begun on, which it borrows") {
+          buf_->commit(count);
+        }
         buf_ = nullptr;
       }
     }
@@ -282,7 +286,10 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather write transaction.
    */
   [[nodiscard]] write_tx begin_write(size_type min_space = 1) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return write_tx(this, min_space); }
+    RELOCO_UNSAFE("the transaction borrows this ring (begin_write is lifetimebound), and its constructor takes the "
+                  "ring by pointer") {
+      return write_tx(this, min_space);
+    }
   }
 
   /**
@@ -528,7 +535,10 @@ public:
 
     void consume(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        RELOCO_UNSAFE("@@REASON@@") { buf_->consume(count); }
+        RELOCO_UNSAFE(
+            "buf_ is not null (checked above) and is the ring this transaction was begun on, which it borrows") {
+          buf_->consume(count);
+        }
         buf_ = nullptr;
       }
     }
@@ -538,7 +548,10 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather read transaction.
    */
   [[nodiscard]] read_tx begin_read(size_type min_elements = 1) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return read_tx(this, min_elements); }
+    RELOCO_UNSAFE("the transaction borrows this ring (begin_read is lifetimebound), and its constructor takes the ring "
+                  "by pointer") {
+      return read_tx(this, min_elements);
+    }
   }
 
   /**
@@ -613,7 +626,7 @@ public:
 
 private:
   friend class spsc_ring_buffer<T>;
-  explicit spsc_producer(spsc_ring_buffer<T> &ring) noexcept : ring_(&ring) {}
+  explicit spsc_producer(spsc_ring_buffer<T> &ring RELOCO_LIFETIMEBOUND) noexcept : ring_(&ring) {}
 
   spsc_ring_buffer<T> &ring() const noexcept {
     RELOCO_UNSAFE("ring_ is the ring split() borrowed exclusively, which outlives this handle; only this handle "
@@ -665,7 +678,7 @@ public:
 
 private:
   friend class spsc_ring_buffer<T>;
-  explicit spsc_consumer(spsc_ring_buffer<T> &ring) noexcept : ring_(&ring) {}
+  explicit spsc_consumer(spsc_ring_buffer<T> &ring RELOCO_LIFETIMEBOUND) noexcept : ring_(&ring) {}
 
   spsc_ring_buffer<T> &ring() const noexcept {
     RELOCO_UNSAFE("ring_ is the ring split() borrowed exclusively, which outlives this handle; only this handle "
@@ -706,13 +719,22 @@ template <typename T, std::size_t Capacity> class inline_spsc_ring_buffer : publ
 public:
   // ReSharper disable once CppPossiblyUninitializedMember
   constexpr inline_spsc_ring_buffer() noexcept // NOLINT(*-pro-type-member-init)
-      : spsc_ring_buffer<T>(reinterpret_cast<T *>(storage_), Capacity) {}
+      : spsc_ring_buffer<T>(slots(*this), Capacity) {}
 
   // STRICTLY DELETED: Moving stack arrays / atomics destroys thread safety.
   inline_spsc_ring_buffer(const inline_spsc_ring_buffer &) = delete;
   inline_spsc_ring_buffer &operator=(const inline_spsc_ring_buffer &) = delete;
   inline_spsc_ring_buffer(inline_spsc_ring_buffer &&) = delete;
   inline_spsc_ring_buffer &operator=(inline_spsc_ring_buffer &&) = delete;
+
+private:
+  // Static: the mem-initializer passes the slots' address to the base before storage_'s (trivial) initialization.
+  [[nodiscard]] static T *slots(inline_spsc_ring_buffer &self RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("only the address is taken: storage_ is aligned for T and spans Capacity slots, and the ring "
+                  "constructs a T in a slot before reading it") {
+      return reinterpret_cast<T *>(self.storage_);
+    }
+  }
 };
 
 /**
@@ -722,20 +744,31 @@ public:
 
 template <typename T> class outline_spsc_ring_buffer : public spsc_ring_buffer<T> {
 public:
+  /** @pre `memory` is aligned for `T` (checked by `RELOCO_ASSERT`) and outlives `*this`. */
   template <typename U>
-  constexpr explicit outline_spsc_ring_buffer(span<U> memory) noexcept
-      : spsc_ring_buffer<T>(const_cast<T *>(reinterpret_cast<const T *>(memory.data())),
-                            spsc_ring_buffer<T>::round_down_power_of_2((memory.size() * sizeof(U)) / sizeof(T))) {
-    // Raw memcpy over the ring's storage; ranges are bounded by the reserved capacity before use.
-
-    static_assert(!std::is_const_v<U>, "Requires a mutable span for writing");
-  }
+  constexpr explicit outline_spsc_ring_buffer(
+      span<U> memory RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : spsc_ring_buffer<T>(storage_of(memory),
+                            spsc_ring_buffer<T>::round_down_power_of_2((memory.size() * sizeof(U)) / sizeof(T))) {}
 
   // STRICTLY DELETED: Moving control blocks destroys thread safety.
   outline_spsc_ring_buffer(const outline_spsc_ring_buffer &) = delete;
   outline_spsc_ring_buffer &operator=(const outline_spsc_ring_buffer &) = delete;
   outline_spsc_ring_buffer(outline_spsc_ring_buffer &&) = delete;
   outline_spsc_ring_buffer &operator=(outline_spsc_ring_buffer &&) = delete;
+
+private:
+  template <typename U> static T *storage_of(const span<U> &memory) noexcept {
+    static_assert(!std::is_const_v<U>, "Requires a mutable span for writing");
+    static_assert(std::is_trivially_destructible_v<U>,
+                  "the ring reuses the memory: its old objects are never destroyed");
+    RELOCO_ASSERT(reinterpret_cast<std::uintptr_t>(memory.data()) % alignof(T) == 0,
+                  "outline_spsc_ring_buffer: memory is not aligned for T");
+    RELOCO_UNSAFE("memory is mutable, aligned for T (asserted above) and holds only trivially destructible objects; "
+                  "the ring constructs a T in a slot before reading it and stays within the rounded-down capacity") {
+      return reinterpret_cast<T *>(memory.data());
+    }
+  }
 };
 
 /**
@@ -758,7 +791,7 @@ public:
    * @brief Constructs an uninitialized, inert lock-free queue.
    * You MUST call `try_initialize` before using it.
    */
-  constexpr explicit heap_spsc_ring_buffer(allocator_ref alloc = default_allocator()) noexcept
+  constexpr explicit heap_spsc_ring_buffer(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : spsc_ring_buffer<T>(nullptr, 0), alloc_(alloc) {}
 
   /**

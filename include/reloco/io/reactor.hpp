@@ -121,11 +121,18 @@ struct single_threaded {};
 struct multi_threaded {};
 
 template <typename Platform, typename Threading = single_threaded> class basic_reactor;
+
+/** @brief Whether @p Reactor's callbacks may run on any of the threads that drive it, so they must be Send (checked
+ * by reloco-send-sync through RELOCO_REQUIRE_SEND_IF), as Rust requires `F: Send` of what a multi-threaded runtime
+ * runs. */
+template <typename Reactor>
+inline constexpr bool handlers_cross_threads = std::is_same_v<typename Reactor::threading_type, multi_threaded>;
 template <typename Reactor> class io_watch;
 template <typename Reactor> class io_timer;
 template <typename Reactor> class io_completion;
 template <typename Reactor> class io_poster;
 template <typename Reactor> class io_stopper;
+template <typename Reactor> class io_work_guard;
 template <typename Reactor> class io_strand;
 template <typename Reactor> class io_cancel_signal;
 template <typename Reactor> class io_cancel_slot;
@@ -172,21 +179,33 @@ struct concurrent_control<P, std::void_t<decltype(P::concurrent_control)>> : std
 template <typename Mutex> class RELOCO_POINTER lock_holder {
 public:
   explicit lock_holder(Mutex &m RELOCO_LIFETIMEBOUND) noexcept : mutex_(std::addressof(m)) {
-    RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
+    RELOCO_UNSAFE(
+        "mutex_ comes from the reference the holder borrows (RELOCO_LIFETIMEBOUND), so the mutex outlives the holder") {
+      mutex_->lock();
+    }
   }
   ~lock_holder() {
     if (held_) {
-      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
+      RELOCO_UNSAFE("mutex_ comes from the reference the holder borrows (RELOCO_LIFETIMEBOUND), so the mutex outlives "
+                    "the holder; held_ says it is locked") {
+        mutex_->unlock();
+      }
     }
   }
   lock_holder(const lock_holder &) = delete;
   lock_holder &operator=(const lock_holder &) = delete;
   void unlock() noexcept {
     held_ = false;
-    RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
+    RELOCO_UNSAFE("mutex_ comes from the reference the holder borrows (RELOCO_LIFETIMEBOUND), so the mutex outlives "
+                  "the holder; the holder holds the lock here") {
+      mutex_->unlock();
+    }
   }
   void lock() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
+    RELOCO_UNSAFE("mutex_ comes from the reference the holder borrows (RELOCO_LIFETIMEBOUND), so the mutex outlives "
+                  "the holder; the holder released it in unlock()") {
+      mutex_->lock();
+    }
     held_ = true;
   }
 
@@ -211,14 +230,12 @@ protected:
 
 private:
   template <typename, typename> friend class reloco::io::basic_reactor;
-  // NOLINTBEGIN(reloco-pointer-annotation)
   RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
                 "which runs on one thread)")
   mutable ready_node *head_{nullptr};
   RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
                 "which runs on one thread)")
   mutable ready_node *tail_{nullptr};
-  // NOLINTEND(reloco-pointer-annotation)
   RELOCO_UNSAFE("the strand's queue: changed only under the reactor's lock (a no-op lock on a single-threaded reactor, "
                 "which runs on one thread)")
   mutable bool busy_{false};
@@ -255,12 +272,15 @@ protected:
   // updates them through this. Sound because every member the reactor or an operation writes is `mutable`, and the
   // reactor's lock (or the atomic state word) serializes those writes.
 
-  template <typename T> [[nodiscard]] T &mut_as() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<T &>(const_cast<ready_node &>(*this)); }
+  template <typename T> [[nodiscard]] T &mut_as() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("every field the reactor writes through this is mutable, and its lock or the atomic state word "
+                  "serializes the writes; no node is created const-only (they are shared handles)") {
+      return static_cast<T &>(const_cast<ready_node &>(*this));
+    }
   }
 
   mutable std::atomic<std::uint32_t> state_{0};
-  const strand_base *strand_{nullptr}; // NOLINT(reloco-pointer-annotation)
+  const strand_base *strand_{nullptr};
 
 private:
   friend class reactor_core;
@@ -268,7 +288,6 @@ private:
 
   enum class place : std::uint8_t { none, local, strand, held };
 
-  // NOLINTBEGIN(reloco-pointer-annotation)
   const node_ops *ops_;
   RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
                 "lock on a single-threaded reactor, which runs on one thread)")
@@ -282,7 +301,6 @@ private:
   RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
                 "lock on a single-threaded reactor, which runs on one thread)")
   mutable frame_base *frame_{nullptr};
-  // NOLINTEND(reloco-pointer-annotation)
   RELOCO_UNSAFE("the node's links and state in the reactor's queues: changed only under the reactor's lock (a no-op "
                 "lock on a single-threaded reactor, which runs on one thread)")
   mutable place place_{place::none};
@@ -302,7 +320,8 @@ class reactor_core {
 public:
   using interrupt_fn = void (*)(void *ctx) noexcept;
 
-  constexpr reactor_core(interrupt_fn on_interrupt, void *ctx) noexcept : interrupt_(on_interrupt), ctx_(ctx) {}
+  constexpr reactor_core(interrupt_fn on_interrupt, void *ctx RELOCO_LIFETIMEBOUND) noexcept
+      : interrupt_(on_interrupt), ctx_(ctx) {}
   reactor_core(const reactor_core &) = delete;
   reactor_core &operator=(const reactor_core &) = delete;
 
@@ -334,7 +353,8 @@ public:
     ready_node *stack = incoming_.exchange(nullptr, std::memory_order_acquire);
     ready_node *chain = nullptr; // the stack is newest first: reverse it
     while (stack != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("take_incoming is the one taker: the exchange gave it every pushed node, which stays alive until "
+                    "removed from the queues (remove_node, under the lock)") {
         ready_node *next = stack->incoming_next_;
         stack->incoming_next_ = chain;
         chain = stack;
@@ -346,7 +366,6 @@ public:
   [[nodiscard]] bool has_incoming() const noexcept { return incoming_.load(std::memory_order_acquire) != nullptr; }
 
 private:
-  // NOLINTNEXTLINE(reloco-pointer-annotation)
   std::atomic<ready_node *> incoming_{nullptr};
   std::atomic<std::size_t> outstanding_{0};
   interrupt_fn interrupt_;
@@ -366,7 +385,8 @@ public:
   void notify(io_events events) const noexcept {
     // Read the core first: once mark_ready() publishes this watch, another thread may run it and destroy it.
     const value_ptr<detail::reactor_core> core = core_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("core_ is set by arm under the lock and kept while the watch is alive; mut_as as in ready_node: the "
+                  "state word and incoming link are atomic or written by the one pusher") {
       if (core && core->mark_ready(mut_as<watch_base>(), events.bits())) {
         core->interrupt();
       }
@@ -377,7 +397,9 @@ public:
   void deliver(io_events events) const noexcept {
     const value_ptr<detail::reactor_core> core = core_;
     if (core) {
-      RELOCO_UNSAFE("@@REASON@@") { (void)core->mark_ready(mut_as<watch_base>(), events.bits()); }
+      RELOCO_UNSAFE("as notify(): core_ points at the reactor this watch is armed on, which outlives it") {
+        (void)core->mark_ready(mut_as<watch_base>(), events.bits());
+      }
     }
   }
 
@@ -399,11 +421,14 @@ protected:
  *
  * Destroy a strand only after the objects on it (or after taking them off it).
  */
-template <typename Reactor> class io_strand final : public detail::strand_base {
+template <typename Reactor> class RELOCO_POINTER io_strand final : public detail::strand_base {
 public:
   explicit io_strand(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(reactor)) {}
   ~io_strand() {
-    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_strand(*this); }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; destroy_strand only unlinks this strand under the lock") {
+      reactor_->destroy_strand(*this);
+    }
   }
   io_strand(const io_strand &) = delete;
   io_strand &operator=(const io_strand &) = delete;
@@ -431,7 +456,11 @@ public:
   io_watch() noexcept : watch_base(ops) {}
   ~io_watch() {
     if (reactor_) {
-      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_watch(*this); }
+      RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                    "so the reactor outlives the handle; destroy_watch takes the watch out of every queue under the "
+                    "lock before it dies") {
+        reactor_->destroy_watch(*this);
+      }
     }
   }
   io_watch(const io_watch &) = delete;
@@ -444,7 +473,7 @@ public:
    * take the watch first (`f(const io_watch &self, io_events)`): a callback reaches its own watch through it, as it
    * cannot borrow the watch that holds it (Rust's borrow rules).
    */
-  template <typename F> void on_ready(F &&f) noexcept {
+  template <typename F> void on_ready(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_watch &, io_events>)
       handler_ = std::forward<F>(f);
     else
@@ -472,13 +501,21 @@ public:
     if (!reactor_) {
       return reloco::unexpected(error::invalid_state);
     }
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_->rearm_watch(mut_as<io_watch>(), what, nullopt); }
+    RELOCO_UNSAFE(
+        "the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+        "reactor outlives the handle; rearm_watch changes the watch's mutable registration under the lock") {
+      return reactor_->rearm_watch(mut_as<io_watch>(), what, nullopt);
+    }
   }
   [[nodiscard]] result<void> rearm(interest what, trigger how) const noexcept {
     if (!reactor_) {
       return reloco::unexpected(error::invalid_state);
     }
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_->rearm_watch(mut_as<io_watch>(), what, optional<trigger>(how)); }
+    RELOCO_UNSAFE(
+        "the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+        "reactor outlives the handle; rearm_watch changes the watch's mutable registration under the lock") {
+      return reactor_->rearm_watch(mut_as<io_watch>(), what, optional<trigger>(how));
+    }
   }
 
   /**
@@ -486,16 +523,26 @@ public:
    * callback running on another thread. @return Whether the watch was armed.
    */
   bool cancel() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->cancel_watch(mut_as<io_watch>()) : false; }
+    RELOCO_UNSAFE(
+        "the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+        "reactor outlives the handle; cancel_watch changes the watch's mutable registration under the lock") {
+      return reactor_ ? reactor_->cancel_watch(mut_as<io_watch>()) : false;
+    }
   }
 
   /** @brief Attached to a reactor (between `arm` and `cancel`), even if a oneshot fired. */
   [[nodiscard]] bool attached() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(attached_) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the flag is read under the lock") {
+      return reactor_ ? reactor_->read_locked(attached_) : false;
+    }
   }
   /** @brief Will run its callback on readiness. */
   [[nodiscard]] bool armed() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(armed_) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the flag is read under the lock") {
+      return reactor_ ? reactor_->read_locked(armed_) : false;
+    }
   }
 
   /** @brief The platform's per-watch state (a kernel wait-queue entry, a knote...). For platform glue. */
@@ -505,7 +552,8 @@ private:
   friend Reactor;
 
   static bool prepare(detail::ready_node &node, std::uint32_t pending) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type (io_watch::ops is "
+                  "installed only by io_watch); prepare runs under the reactor's lock") {
       auto &self = static_cast<io_watch &>(node);
       if (!self.attached_ || !self.armed_) {
         return false; // cancelled, or a oneshot that fired: readiness waits for rearm
@@ -523,13 +571,15 @@ private:
     }
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; the reactor runs one "
+                  "invocation of a node at a time") {
       auto &self = static_cast<io_watch &>(node);
       self.handler_(self, self.events_);
     }
   }
   static void finish(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; finish runs under the "
+                  "reactor's lock, and reactor_ is set while the watch is attached") {
       auto &self = static_cast<io_watch &>(node);
       if (self.attached_ && self.armed_ && self.trigger_ == trigger::level) {
         platform_type::repoll(self.reactor_->backend_, self);
@@ -583,7 +633,11 @@ public:
     strand_ = &s;
   }
   ~io_completion() {
-    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_completion(*this); }
+    RELOCO_UNSAFE(
+        "the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+        "reactor outlives the handle; destroy_completion takes it out of every queue under the lock before it dies") {
+      reactor_->destroy_completion(*this);
+    }
   }
   io_completion(const io_completion &) = delete;
   io_completion &operator=(const io_completion &) = delete;
@@ -594,7 +648,7 @@ public:
    * @brief The callback. Set it before the first `post`. It may take the completion (`f(const io_completion &self)`)
    * to post itself again: it cannot borrow the completion that holds it (Rust's borrow rules).
    */
-  template <typename F> void on_run(F &&f) noexcept {
+  template <typename F> void on_run(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_completion &>)
       handler_ = std::forward<F>(f);
     else
@@ -606,7 +660,9 @@ public:
   bool post() const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(handler_), "io: completion posted without a callback");
     // Nothing of *this is touched once mark_ready() publishes it: another thread may run it and destroy it.
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; mark_ready is lock-free, and nothing of *this is touched after it "
+                  "publishes the node") {
       detail::reactor_core &core = reactor_->core_;
       // Count the work before it becomes visible, so the reactor never sees it queued but uncounted.
       core.add_work();
@@ -625,18 +681,25 @@ public:
 
   /** @brief Takes back a post that has not run yet. @return Whether a post was taken back. */
   bool cancel() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_->cancel_completion(mut_as<io_completion>()); }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; cancel_completion unlinks it under the lock") {
+      return reactor_->cancel_completion(mut_as<io_completion>());
+    }
   }
 
 private:
   friend Reactor;
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { static_cast<io_completion &>(node).reactor_->core_.remove_work(); }
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type (io_completion::ops); "
+                  "reactor_ is bound before a completion can be posted") {
+      static_cast<io_completion &>(node).reactor_->core_.remove_work();
+    }
     return true;
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; the reactor runs one "
+                  "invocation of a node at a time") {
       auto &self = static_cast<io_completion &>(node);
       self.handler_(self);
     }
@@ -663,7 +726,7 @@ public:
 
 private:
   friend class io_completion<Reactor>;
-  explicit io_poster(const io_completion<Reactor> &c) noexcept : completion_(&c) {}
+  explicit io_poster(const io_completion<Reactor> &c RELOCO_LIFETIMEBOUND) noexcept : completion_(&c) {}
   const io_completion<Reactor> *completion_;
 };
 
@@ -677,7 +740,11 @@ public:
   io_timer() noexcept : ready_node(ops) {}
   ~io_timer() {
     if (reactor_) {
-      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_timer(*this); }
+      RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                    "so the reactor outlives the handle; destroy_timer takes it out of the schedule and the queues "
+                    "under the lock before it dies") {
+        reactor_->destroy_timer(*this);
+      }
     }
   }
   io_timer(const io_timer &) = delete;
@@ -687,7 +754,7 @@ public:
    * @brief The callback. It may take the timer (`f(const io_timer &self)`) to cancel or restart it: it cannot borrow
    * the timer that holds it (Rust's borrow rules).
    */
-  template <typename F> void on_expiry(F &&f) noexcept {
+  template <typename F> void on_expiry(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_timer &>)
       handler_ = std::forward<F>(f);
     else
@@ -718,16 +785,25 @@ public:
   /** @brief Stops the timer, including an expiry not yet dispatched. Does not wait for a callback running on
    * another thread. @return Whether a callback was still to come. */
   bool cancel() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->cancel_timer(mut_as<io_timer>()) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; cancel_timer unlinks it under the lock") {
+      return reactor_ ? reactor_->cancel_timer(mut_as<io_timer>()) : false;
+    }
   }
 
   /** @brief Started and not yet expired (a periodic timer stays pending until cancelled). */
   [[nodiscard]] bool pending() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(pending_) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the flag is read under the lock") {
+      return reactor_ ? reactor_->read_locked(pending_) : false;
+    }
   }
   /** @brief The next deadline. */
   [[nodiscard]] reloco::instant deadline() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(deadline_) : deadline_; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the deadline is read under the lock") {
+      return reactor_ ? reactor_->read_locked(deadline_) : deadline_;
+    }
   }
   /** @brief For a periodic timer, inside its callback: deadlines that passed without a run (0 when on time). */
   [[nodiscard]] std::uint64_t overruns() const noexcept { return overruns_; }
@@ -749,7 +825,8 @@ private:
   };
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type (io_timer::ops); "
+                  "prepare runs under the reactor's lock, which guards the overrun counts") {
       auto &self = static_cast<io_timer &>(node);
       self.overruns_ = self.queued_overruns_;
       self.queued_overruns_ = 0;
@@ -757,7 +834,8 @@ private:
     }
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; the reactor runs one "
+                  "invocation of a node at a time") {
       auto &self = static_cast<io_timer &>(node);
       self.handler_(self);
     }
@@ -806,12 +884,15 @@ private:
  *
  * The signal must outlive the slots connected to it.
  */
-template <typename Reactor> class io_cancel_signal final : public detail::ready_node {
+template <typename Reactor> class RELOCO_POINTER io_cancel_signal final : public detail::ready_node {
 public:
   explicit io_cancel_signal(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
       : ready_node(ops), reactor_(std::addressof(reactor)) {}
   ~io_cancel_signal() {
-    RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_signal(*this); }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; destroy_signal unlinks it under the lock before it dies") {
+      reactor_->destroy_signal(*this);
+    }
   }
   io_cancel_signal(const io_cancel_signal &) = delete;
   io_cancel_signal &operator=(const io_cancel_signal &) = delete;
@@ -823,7 +904,9 @@ public:
       return false;
     }
     // As in post(): nothing of *this is touched once it is published.
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; mark_ready is lock-free, and nothing of *this is touched after it "
+                  "publishes the node") {
       detail::reactor_core &core = reactor_->core_;
       if (core.mark_ready(mut_as<io_cancel_signal>(), 0)) {
         core.interrupt();
@@ -837,7 +920,10 @@ public:
   /** @brief Makes the signal usable again. Slots already queued by the last emit still run. Not concurrently
    * with `emit`. */
   void reset() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { reactor_->reset_signal(mut_as<io_cancel_signal>()); }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; reset_signal unlinks it under the lock") {
+      reactor_->reset_signal(mut_as<io_cancel_signal>());
+    }
   }
 
 private:
@@ -846,7 +932,8 @@ private:
 
   // Dispatching the signal itself runs no callback: it queues its slots (under the reactor's lock).
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type "
+                  "(io_cancel_signal::ops); prepare runs under the reactor's lock, which fan_out needs") {
       auto &self = static_cast<io_cancel_signal &>(node);
       self.reactor_->fan_out(self);
     }
@@ -859,11 +946,9 @@ private:
   RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<const Reactor> reactor_;
 
-  // NOLINTBEGIN(reloco-pointer-annotation)
   RELOCO_UNSAFE("the connected slots: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable io_cancel_slot<Reactor> *first_{nullptr}; // connected slots, under the reactor's lock
-  // NOLINTEND(reloco-pointer-annotation)
 
   mutable std::atomic<bool> emitted_{false};
 };
@@ -880,7 +965,11 @@ public:
   io_cancel_slot() noexcept : ready_node(ops) {}
   ~io_cancel_slot() {
     if (reactor_) {
-      RELOCO_UNSAFE("@@REASON@@") { reactor_->destroy_slot(*this); }
+      RELOCO_UNSAFE(
+          "the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+          "reactor outlives the handle; destroy_slot disconnects and unlinks it under the lock before it dies") {
+        reactor_->destroy_slot(*this);
+      }
     }
   }
   io_cancel_slot(const io_cancel_slot &) = delete;
@@ -890,7 +979,7 @@ public:
    * @brief The callback. Set it before connecting. It may take the slot (`f(const io_cancel_slot &self)`) to
    * disconnect it: it cannot borrow the slot that holds it (Rust's borrow rules).
    */
-  template <typename F> void on_cancel(F &&f) noexcept {
+  template <typename F> void on_cancel(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_cancel_slot &>)
       handler_ = std::forward<F>(f);
     else
@@ -903,18 +992,25 @@ public:
   /** @brief Connects to @p signal (moving from another signal if connected). If @p signal was already emitted, the
    * callback runs soon. */
   void connect(const io_cancel_signal<Reactor> &signal RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("signal is a live reference, and its reactor_ was bound by its constructor from a reference it "
+                  "captures; connect_slot links both under that reactor's lock") {
       signal.reactor_->connect_slot(mut_as<io_cancel_slot>(), signal.template mut_as<io_cancel_signal<Reactor>>());
     }
   }
   /** @brief Disconnects, dropping a callback queued but not yet run. Does not wait for a callback running on
    * another thread. @return Whether a callback was still to come. */
   bool disconnect() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->disconnect_slot(mut_as<io_cancel_slot>()) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; disconnect_slot unlinks it under the lock") {
+      return reactor_ ? reactor_->disconnect_slot(mut_as<io_cancel_slot>()) : false;
+    }
   }
 
   [[nodiscard]] bool connected() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reactor_ ? reactor_->read_locked(connected_) : false; }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the flag is read under the lock") {
+      return reactor_ ? reactor_->read_locked(connected_) : false;
+    }
   }
 
 private:
@@ -922,10 +1018,14 @@ private:
   template <typename> friend class io_cancel_signal;
 
   static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<io_cancel_slot &>(node).connected_; }
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type (io_cancel_slot::ops); "
+                  "prepare runs under the reactor's lock, which guards connected_") {
+      return static_cast<io_cancel_slot &>(node).connected_;
+    }
   }
   static void invoke(detail::ready_node &node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; the reactor runs one "
+                  "invocation of a node at a time") {
       auto &self = static_cast<io_cancel_slot &>(node);
       self.handler_(self);
     }
@@ -941,14 +1041,12 @@ private:
   RELOCO_UNSAFE("bound at the first use under the reactor's lock, and kept until the handle is destroyed")
   mutable value_ptr<io_cancel_signal<Reactor>> signal_{}; // the signal connected to; used only while connected
 
-  // NOLINTBEGIN(reloco-pointer-annotation)
   RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable io_cancel_slot *slot_prev_{nullptr};
   RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable io_cancel_slot *slot_next_{nullptr};
-  // NOLINTEND(reloco-pointer-annotation)
 
   RELOCO_UNSAFE("the slot's connection: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
@@ -991,12 +1089,18 @@ public:
   /** @brief Emits the signal at @p deadline. Restarting re-arms it: the signal and `expired()` are cleared. */
   void start_at(reloco::instant deadline) const noexcept {
     reset();
-    timer_.start_at(*reactor_, deadline);
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle (the timeout signal's constructor borrows it)") {
+      timer_.start_at(*reactor_, deadline);
+    }
   }
   /** @brief Emits the signal after @p d. */
   void start_after(duration d) const noexcept {
     reset();
-    RELOCO_UNSAFE("@@REASON@@") { timer_.start_after(*reactor_, d); }
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle (the timeout signal's constructor borrows it)") {
+      timer_.start_after(*reactor_, d);
+    }
   }
   /** @brief Stops the timer. The signal stays as it is (emitted if time already ran out). */
   void stop() const noexcept { (void)timer_.cancel(); }
@@ -1057,6 +1161,7 @@ public:
   using cancel_signal = io_cancel_signal<basic_reactor>;
   using cancel_slot = io_cancel_slot<basic_reactor>;
   using timeout_signal = io_timeout_signal<basic_reactor>;
+  using work_guard = io_work_guard<basic_reactor>;
 
   basic_reactor() noexcept = default;
   ~basic_reactor() {
@@ -1125,29 +1230,6 @@ public:
   void restart() const noexcept { stopped_.store(false, std::memory_order_release); }
   [[nodiscard]] bool stopped() const noexcept { return stopped_.load(std::memory_order_acquire); }
 
-  /** @brief Keeps `run` from returning for lack of work while it exists (work that will be posted later). */
-  class RELOCO_POINTER work_guard {
-  public:
-    explicit work_guard(const basic_reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)) {
-      RELOCO_UNSAFE("@@REASON@@") { reactor_->core_.add_work(); }
-    }
-    ~work_guard() { reset(); }
-    work_guard(const work_guard &) = delete;
-    work_guard &operator=(const work_guard &) = delete;
-    void reset() noexcept {
-      if (reactor_) {
-        RELOCO_UNSAFE("@@REASON@@") {
-          reactor_->core_.remove_work();
-          reactor_->core_.interrupt();
-        } // a run() waiting only because of this guard re-checks
-        reactor_ = nullptr;
-      }
-    }
-
-  private:
-    value_ptr<const basic_reactor> reactor_;
-  };
-
   /**
    * @brief The deadline of the earliest pending timer, if any.
    *
@@ -1173,6 +1255,7 @@ private:
   friend strand;
   friend cancel_signal;
   friend cancel_slot;
+  friend work_guard;
 
   struct frame : detail::frame_base {
     thread_id thread{};
@@ -1187,7 +1270,8 @@ private:
   static void interrupt_thunk(void *ctx) noexcept {
     // reactor_core calls the hook with the context it was given: this reactor, alive while the hook is set
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "ctx is the reactor that registered this thunk with its core_, and the core lives inside that reactor") {
       auto *self = static_cast<basic_reactor *>(ctx);
 
       if (self->open_) {
@@ -1203,7 +1287,8 @@ private:
 
   // ---- queues (lock held) ----
 
-  RELOCO_UNSAFE("callers pass a node not linked into any queue") void append_local(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node not linked into any queue")
+  void append_local(node &n RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     n.prev_ = tail_;
     n.next_ = nullptr;
     n.place_ = node::place::local;
@@ -1234,7 +1319,8 @@ private:
   }
   // Readiness that remove_node() took off the incoming stack while looking for its node: held back until the next
   // drain_incoming(), so that what became ready during a poll() pass still waits for the next pass.
-  RELOCO_UNSAFE("callers pass a node not linked into any queue") void append_held(node &n) const noexcept {
+  RELOCO_UNSAFE("callers pass a node not linked into any queue")
+  void append_held(node &n RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     n.prev_ = held_tail_;
     n.next_ = nullptr;
     n.place_ = node::place::held;
@@ -1293,7 +1379,8 @@ private:
   void hold_incoming() const noexcept {
     node *chain = core_.take_incoming();
     while (chain != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("take_incoming handed over these live nodes, each linked once through incoming_next_; append_held "
+                    "needs a node in no queue, which an incoming node is") {
         node *next = chain->incoming_next_;
         chain->incoming_next_ = nullptr;
         append_held(*chain);
@@ -1306,7 +1393,8 @@ private:
   void drain_incoming() const noexcept {
     hold_incoming();
     while (held_head_ != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("held_head_ is not null (the loop condition) and points at a live node in the held queue, under "
+                    "the reactor's lock") {
         node &n = *held_head_;
         unlink_held(n);
         append_local(n);
@@ -1343,7 +1431,8 @@ private:
   /** @brief Runs the oldest dispatchable node. Returns whether a callback ran. Lock held on entry and exit. */
   bool dispatch_one(guard &g) const noexcept {
     while (head_ != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("head_ is not null (the loop condition) and points at a live node in the local queue, under the "
+                    "reactor's lock") {
         node &n = *head_;
         unlink_local(n);
         if (n.running_) {
@@ -1445,7 +1534,8 @@ private:
   public:
     control_scope(const basic_reactor &r RELOCO_LIFETIMEBOUND, guard &) noexcept : r_(std::addressof(r)) {
       if constexpr (serialize_control) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("r_ comes from the reactor reference the scope borrows (RELOCO_LIFETIMEBOUND); the guard "
+                      "parameter proves the caller holds the lock these counters need") {
           ++r_->control_pending_;
           if (r_->polling_) {
 
@@ -1462,7 +1552,8 @@ private:
     }
     ~control_scope() {
       if constexpr (serialize_control) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE(
+            "r_ comes from the reactor reference the scope borrows, and the scope still holds the lock it was given") {
           if (--r_->control_pending_ == 0 && r_->idle_ != 0) {
             r_->idle_cv_.notify_one(); // someone waits in the platform again
           }
@@ -1500,7 +1591,8 @@ private:
     if (!w.handler_) {
       return reloco::unexpected(error::invalid_argument);
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("strand_ was set from a strand reference the watch captures (set_strand), so it is alive, and every "
+                  "strand is an io_strand of this reactor type") {
       RELOCO_ASSERT(w.strand_ == nullptr || static_cast<const strand &>(*w.strand_).reactor_.get() == this,
                     "io: strand of another reactor");
     }
@@ -1514,7 +1606,9 @@ private:
     w.armed_ = true;
     core_.add_work();
     if (auto r = Platform::attach(backend_, w, source, what, how); !r) {
-      RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(w); }
+      RELOCO_UNSAFE("w is a watch of this reactor (bound just above), so remove_node may take it out of the queues") {
+        (void)remove_node(w);
+      }
       w.attached_ = false;
       w.armed_ = false;
       core_.remove_work();
@@ -1547,7 +1641,7 @@ private:
     control_scope scope(*this, g);
     Platform::detach(backend_, w); // synchronous: no notify() after this
     await_wait_cycle(g);           // nor a deliver() from a wait already in progress
-    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(w); }
+    RELOCO_UNSAFE("w is a watch of this reactor (its reactor_ is this), under the lock") { (void)remove_node(w); }
     const bool was_armed = w.armed_;
     if (w.armed_) {
       core_.remove_work();
@@ -1563,12 +1657,14 @@ private:
   void destroy_watch(watch &w) const noexcept {
     guard g(lock_);
     (void)cancel_watch_locked(g, w);
-    RELOCO_UNSAFE("@@REASON@@") { settle(g, w, true); }
+    RELOCO_UNSAFE("w is a watch of this reactor (its destructor calls this through its reactor_), under the lock") {
+      settle(g, w, true);
+    }
   }
 
   bool cancel_completion(completion &c) const noexcept {
     guard g(lock_);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("c is a completion of this reactor (its reactor_ is this), under the lock") {
       if (remove_node(c)) {
         core_.remove_work();
         return true;
@@ -1578,7 +1674,8 @@ private:
   }
   void destroy_completion(completion &c) const noexcept {
     guard g(lock_);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "c is a completion of this reactor (its destructor calls this through its reactor_), under the lock") {
       if (remove_node(c)) {
         core_.remove_work();
       }
@@ -1586,7 +1683,7 @@ private:
     }
   }
 
-  void insert_timer(timer &t) const noexcept {
+  void insert_timer(timer &t RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     t.sequence_ = timer_sequence_++;
     const auto inserted = timers_.try_insert(t);
     RELOCO_ASSERT(inserted.has_value(), "io: timer keys are unique");
@@ -1596,12 +1693,14 @@ private:
   bool cancel_timer_locked(timer &t) const noexcept {
     bool was = false;
     if (t.pending_) {
-      RELOCO_UNSAFE("@@REASON@@") { timers_.erase(timers_.iterator_to(t)); }
+      RELOCO_UNSAFE("t is pending, so it is linked into timers_, which iterator_to requires") {
+        timers_.erase(timers_.iterator_to(t));
+      }
       t.pending_ = false;
       core_.remove_work();
       was = true;
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("t is a timer of this reactor (its reactor_ is this), under the lock") {
       if (remove_node(t)) { // an expiry queued, not yet run
         t.queued_overruns_ = 0;
         was = true;
@@ -1609,7 +1708,7 @@ private:
     }
     return was;
   }
-  void start_timer(timer &t, reloco::instant deadline, duration period) const noexcept {
+  void start_timer(timer &t RELOCO_LIFETIME_CAPTURE_BY_THIS, reloco::instant deadline, duration period) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(t.handler_), "io: timer started without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!t.reactor_ || t.reactor_.get() == this, "io: timer started on another reactor");
@@ -1631,14 +1730,17 @@ private:
   void destroy_timer(timer &t) const noexcept {
     guard g(lock_);
     (void)cancel_timer_locked(t);
-    RELOCO_UNSAFE("@@REASON@@") { settle(g, t, true); }
+    RELOCO_UNSAFE("t is a timer of this reactor (its destructor calls this through its reactor_), under the lock") {
+      settle(g, t, true);
+    }
   }
 
   // ---- cancellation (lock held where noted) ----
 
   /** @brief Lock held: queues every slot connected to @p sig that is not queued already. */
   void fan_out(cancel_signal &sig) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the signal's slots are live: a slot unlinks itself under the lock before it dies; first_ and "
+                  "slot_next_ change only under the lock") {
       for (cancel_slot *s = sig.first_; s != nullptr; s = s->slot_next_) {
 
         if (queue_slot(*s)) {
@@ -1647,16 +1749,20 @@ private:
       }
     }
   }
-  bool queue_slot(cancel_slot &s) const noexcept {
+  bool queue_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     const std::uint32_t old = s.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
     if ((old & node::queued_bit) == 0) {
-      RELOCO_UNSAFE("@@REASON@@") { append_local(s); }
+      RELOCO_UNSAFE(
+          "the queued bit was clear before this fetch_or set it, so s is in no queue and append_local may link it") {
+        append_local(s);
+      }
       return true;
     }
     return false;
   }
   void unlink_slot(cancel_slot &s) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("s is connected, so signal_ points at the live signal it is linked into; the links change only under "
+                  "the lock") {
       cancel_signal &sig = *s.signal_;
       if (s.slot_prev_ != nullptr) {
         s.slot_prev_->slot_next_ = s.slot_next_;
@@ -1676,9 +1782,9 @@ private:
       return false;
     }
     unlink_slot(s);
-    RELOCO_UNSAFE("@@REASON@@") { return remove_node(s); }
+    RELOCO_UNSAFE("s is a slot of this reactor (its reactor_ is this), under the lock") { return remove_node(s); }
   }
-  void connect_slot(cancel_slot &s, cancel_signal &sig) const noexcept {
+  void connect_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS, cancel_signal &sig) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!s.reactor_ || s.reactor_.get() == this, "io: slot of another reactor");
@@ -1688,7 +1794,10 @@ private:
     s.slot_prev_ = nullptr;
     s.slot_next_ = sig.first_;
     if (sig.first_ != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") { sig.first_->slot_prev_ = &s; }
+      RELOCO_UNSAFE(
+          "first_ is not null (checked above) and points at a live connected slot; links change only under the lock") {
+        sig.first_->slot_prev_ = &s;
+      }
     }
     sig.first_ = &s;
     s.connected_ = true;
@@ -1712,17 +1821,21 @@ private:
   void destroy_slot(cancel_slot &s) const noexcept {
     guard g(lock_);
     (void)disconnect_slot_locked(s);
-    RELOCO_UNSAFE("@@REASON@@") { settle(g, s, true); }
+    RELOCO_UNSAFE("s is a slot of this reactor (its destructor calls this through its reactor_), under the lock") {
+      settle(g, s, true);
+    }
   }
   void reset_signal(cancel_signal &sig) const noexcept {
     guard g(lock_);
-    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(sig); }
+    RELOCO_UNSAFE("sig is a signal of this reactor (its reactor_ is this), under the lock") { (void)remove_node(sig); }
     sig.emitted_.store(false, std::memory_order_release);
   }
   void destroy_signal(cancel_signal &sig) const noexcept {
     guard g(lock_);
     RELOCO_ASSERT(sig.first_ == nullptr, "io: cancel_signal destroyed with slots connected");
-    RELOCO_UNSAFE("@@REASON@@") { (void)remove_node(sig); }
+    RELOCO_UNSAFE("sig is a signal of this reactor (its destructor calls this through its reactor_), under the lock") {
+      (void)remove_node(sig);
+    }
   }
 
   void destroy_strand(strand &s) const noexcept {
@@ -1738,7 +1851,9 @@ private:
       if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
         return;
       }
-      RELOCO_UNSAFE("@@REASON@@") { timers_.erase(timers_.iterator_to(t)); }
+      RELOCO_UNSAFE("t is the earliest timer in timers_, so it is linked there, which iterator_to requires") {
+        timers_.erase(timers_.iterator_to(t));
+      }
       std::uint64_t late = 0;
       if (!t.period_.is_zero()) {
         // Periodic: the next deadline after `at`, counted from the last one; the passed ones are overruns.
@@ -1754,7 +1869,10 @@ private:
         t.queued_overruns_ += late + 1U; // the previous expiry has not run yet: this one joins it
       } else {
         t.queued_overruns_ = late;
-        RELOCO_UNSAFE("@@REASON@@") { append_local(t); }
+        RELOCO_UNSAFE(
+            "the queued bit was clear before this fetch_or set it, so t is in no queue and append_local may link it") {
+          append_local(t);
+        }
       }
     }
   }
@@ -1912,7 +2030,6 @@ private:
                 "reactor, which runs on one thread)")
   mutable timer_tree timers_;
 
-  // NOLINTBEGIN(reloco-pointer-annotation)
   RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable node *head_{nullptr};
@@ -1925,7 +2042,6 @@ private:
   RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable node *held_tail_{nullptr};
-  // NOLINTEND(reloco-pointer-annotation)
 
   RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
@@ -1959,6 +2075,34 @@ private:
 };
 
 /** @brief Stops a reactor from any thread (see `basic_reactor::stopper()`). */
+/** @brief Keeps `run` from returning for lack of work while it exists (work that will be posted later). The
+ * reactor's `work_guard`. */
+template <typename Reactor> class RELOCO_POINTER io_work_guard {
+public:
+  explicit io_work_guard(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)) {
+    RELOCO_UNSAFE(
+        "reactor_ comes from the reference the guard borrows (RELOCO_LIFETIMEBOUND); the work count is atomic") {
+      reactor_->core_.add_work();
+    }
+  }
+  ~io_work_guard() { reset(); }
+  io_work_guard(const io_work_guard &) = delete;
+  io_work_guard &operator=(const io_work_guard &) = delete;
+  void reset() noexcept {
+    if (reactor_) {
+      RELOCO_UNSAFE(
+          "reactor_ was bound from the reference the guard borrows, and reset runs once (it clears reactor_)") {
+        reactor_->core_.remove_work();
+        reactor_->core_.interrupt();
+      } // a run() waiting only because of this guard re-checks
+      reactor_ = nullptr;
+    }
+  }
+
+private:
+  value_ptr<const Reactor> reactor_;
+};
+
 template <typename Reactor> class RELOCO_POINTER io_stopper {
 public:
   /** @brief Makes every `run*` of the reactor return (see `basic_reactor::stop()`). */
@@ -1968,7 +2112,7 @@ public:
 
 private:
   friend Reactor;
-  explicit io_stopper(const Reactor &r) noexcept : reactor_(&r) {}
+  explicit io_stopper(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(&r) {}
   const Reactor *reactor_;
 };
 
@@ -1979,68 +2123,84 @@ namespace reloco {
 /** @brief A multi-threaded reactor and its objects are shared between the threads that run it; a single-threaded
  * one stays on its thread (neither Send nor Sync). */
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::basic_reactor<Platform, io::multi_threaded>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::basic_reactor<Platform, io::multi_threaded>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_watch<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_watch<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_timer<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_timer<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_completion<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_completion<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_strand<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_strand<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_cancel_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_cancel_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_cancel_slot<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_cancel_slot<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_send<io::io_timeout_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
-struct RELOCO_UNSAFE("a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
-                     "callback one invocation at a time; callers keep handlers Send (not yet checked)")
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_timeout_signal<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 
 template <typename Reactor>
@@ -2058,5 +2218,12 @@ template <typename Reactor>
 struct RELOCO_UNSAFE(
     "it only stops the reactor, which stop() does with an atomic store and an interrupt, in any context")
     is_sync<io::io_stopper<Reactor>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a guard only adds and removes work, atomically, on a multi-threaded reactor, which is Sync and "
+                     "outlives it (the guard borrows it)")
+    is_send<io::io_work_guard<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a guard's only const operation is none: shared access reads nothing")
+    is_sync<io::io_work_guard<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 
 } // namespace reloco

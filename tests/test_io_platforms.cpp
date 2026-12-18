@@ -39,14 +39,16 @@ struct test_pipe {
   int rd{-1};
   int wr{-1};
   test_pipe() {
-    int fds[2] = {-1, -1}; // NOLINT
-    // pipe writes exactly two ints, the size of fds
-    EXPECT_EQ(::pipe(fds), 0);
-    rd = fds[0];
-    wr = fds[1];
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      int fds[2] = {-1, -1}; // NOLINT
+      // pipe writes exactly two ints, the size of fds
+      EXPECT_EQ(::pipe(fds), 0);
+      rd = fds[0];
+      wr = fds[1];
 
-    (void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
-    (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
+      (void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
+      (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
+    }
   }
   ~test_pipe() {
     close_read();
@@ -54,15 +56,21 @@ struct test_pipe {
   }
   test_pipe(const test_pipe &) = delete;
   test_pipe &operator=(const test_pipe &) = delete;
-  void put(char c = 'x') const { EXPECT_EQ(::write(wr, &c, 1), 1); }
+  void put(char c = 'x') const {
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      EXPECT_EQ(::write(wr, &c, 1), 1);
+    }
+  }
   /** Reads everything; returns how many bytes. */
   std::size_t drain() const {
-    std::size_t n = 0;
-    char c = 0;
-    while (::read(rd, &c, 1) == 1) {
-      ++n;
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      std::size_t n = 0;
+      char c = 0;
+      while (::read(rd, &c, 1) == 1) {
+        ++n;
+      }
+      return n;
     }
-    return n;
   }
   void close_read() {
     if (rd >= 0) {

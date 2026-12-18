@@ -26,14 +26,16 @@ int shared_line = 0;
 bool shared_had_location = false;
 
 void record_impl(call_location_ref where) {
-  shared_had_location = where.has_value();
-  if (where.has_value()) {
-    const call_location loc = where.value();
-    shared_file = loc.file;
-    shared_line = loc.line;
-  } else {
-    shared_file = nullptr;
-    shared_line = 0;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    shared_had_location = where.has_value();
+    if (where.has_value()) {
+      const call_location loc = where.value();
+      shared_file = loc.file;
+      shared_line = loc.line;
+    } else {
+      shared_file = nullptr;
+      shared_line = 0;
+    }
   }
 }
 
@@ -77,42 +79,50 @@ TEST_F(CallLocationTest, CurrentCapturesThisFileAndSomeLine) {
 #if RELOCO_CALL_LOCATION_HAS_BUILTINS
 
 TEST_F(CallLocationTest, DefaultArgumentCapturesCallerLocation) {
-  const int call_line = __LINE__ + 1;
-  record();
-  EXPECT_TRUE(shared_had_location);
-  ASSERT_NE(shared_file, nullptr);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    const int call_line = __LINE__ + 1;
+    record();
+    EXPECT_TRUE(shared_had_location);
+    ASSERT_NE(shared_file, nullptr);
 
-  EXPECT_NE(std::strstr(shared_file, "test_call_location.cpp"), nullptr);
+    EXPECT_NE(std::strstr(shared_file, "test_call_location.cpp"), nullptr);
 
-  EXPECT_EQ(shared_line, call_line);
+    EXPECT_EQ(shared_line, call_line);
+  }
 }
 
 TEST_F(CallLocationTest, DefaultArgumentCapturesDistinctCallerLines) {
-  const int first_line = __LINE__ + 1;
-  record();
-  const int first_captured = shared_line;
-  const int second_line = __LINE__ + 1;
-  record();
-  const int second_captured = shared_line;
-  EXPECT_EQ(first_captured, first_line);
-  EXPECT_EQ(second_captured, second_line);
-  EXPECT_NE(first_captured, second_captured);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    const int first_line = __LINE__ + 1;
+    record();
+    const int first_captured = shared_line;
+    const int second_line = __LINE__ + 1;
+    record();
+    const int second_captured = shared_line;
+    EXPECT_EQ(first_captured, first_line);
+    EXPECT_EQ(second_captured, second_line);
+    EXPECT_NE(first_captured, second_captured);
+  }
 }
 
 #endif // RELOCO_CALL_LOCATION_HAS_BUILTINS
 
 TEST_F(CallLocationTest, ExplicitlyPassingNoneYieldsNoLocation) {
-  record(call_location_ref::none());
-  EXPECT_FALSE(shared_had_location);
-  EXPECT_EQ(shared_file, nullptr);
-  EXPECT_EQ(shared_line, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    record(call_location_ref::none());
+    EXPECT_FALSE(shared_had_location);
+    EXPECT_EQ(shared_file, nullptr);
+    EXPECT_EQ(shared_line, 0);
+  }
 }
 
 TEST_F(CallLocationTest, FixedSignatureExportForwardsNoLocation) {
-  record_no_location();
-  EXPECT_FALSE(shared_had_location);
-  EXPECT_EQ(shared_file, nullptr);
-  EXPECT_EQ(shared_line, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    record_no_location();
+    EXPECT_FALSE(shared_had_location);
+    EXPECT_EQ(shared_file, nullptr);
+    EXPECT_EQ(shared_line, 0);
+  }
 }
 
 TEST_F(CallLocationTest, DebugCallLocationRefIsSameTypeAsCallLocationRef) {
@@ -141,37 +151,47 @@ bool last_had_location = false;
 bool last_was_release_overload = false;
 
 void lock_impl(call_location_ref where) {
-  last_had_location = where.has_value();
-  last_was_release_overload = false;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    last_had_location = where.has_value();
+    last_was_release_overload = false;
+  }
 }
 
 void lock(debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) { lock_impl(where); }
 
 void lock(release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) {
-  (void)where;
-  lock_impl(call_location_ref::none());
-  last_was_release_overload = true;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    (void)where;
+    lock_impl(call_location_ref::none());
+    last_was_release_overload = true;
+  }
 }
 
 } // namespace
 
 TEST_F(CallLocationTest, OmittedArgumentCallResolvesToDebugOverloadByDefault) {
-  static_assert(RELOCO_CALL_LOCATION_DEBUG, "this test assumes the default RELOCO_CALL_LOCATION_DEBUG == 1");
-  lock();
-  EXPECT_FALSE(last_was_release_overload);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    static_assert(RELOCO_CALL_LOCATION_DEBUG, "this test assumes the default RELOCO_CALL_LOCATION_DEBUG == 1");
+    lock();
+    EXPECT_FALSE(last_was_release_overload);
 #if RELOCO_CALL_LOCATION_HAS_BUILTINS
-  EXPECT_TRUE(last_had_location);
+    EXPECT_TRUE(last_had_location);
 #endif
+  }
 }
 
 TEST_F(CallLocationTest, ExplicitDebugOverloadCallStillWorks) {
-  lock(debug_call_location_ref::none());
-  EXPECT_FALSE(last_was_release_overload);
-  EXPECT_FALSE(last_had_location);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    lock(debug_call_location_ref::none());
+    EXPECT_FALSE(last_was_release_overload);
+    EXPECT_FALSE(last_had_location);
+  }
 }
 
 TEST_F(CallLocationTest, ExplicitReleaseOverloadCallStillWorks) {
-  lock(release_call_location_ref::none());
-  EXPECT_TRUE(last_was_release_overload);
-  EXPECT_FALSE(last_had_location);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    lock(release_call_location_ref::none());
+    EXPECT_TRUE(last_was_release_overload);
+    EXPECT_FALSE(last_had_location);
+  }
 }

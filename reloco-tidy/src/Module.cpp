@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "AnnotationCheck.h"
+#include "AtomicContextCheck.h"
 #include "BorrowCheck.h"
 #include "SendSyncCheck.h"
 #include "StaticString.h"
@@ -21,6 +22,7 @@ class Module : public clang::tidy::ClangTidyModule {
 public:
   void addCheckFactories(clang::tidy::ClangTidyCheckFactories &f) override {
     f.registerCheck<AnnotationCheck>("reloco-annotation");
+    f.registerCheck<AtomicContextCheck>("reloco-atomic-context");
     f.registerCheck<BorrowCheck>("reloco-borrow");
     f.registerCheck<SendSyncCheck>("reloco-send-sync");
     f.registerCheck<StaticStringCheck>("reloco-static-string");

@@ -58,22 +58,24 @@ TEST(ScopeTest, SpawnedThreadResultIsRetrievableThroughJoin) {
 }
 
 TEST(ScopeTest, MultipleSpawnedThreadsCanBorrowDifferentStackLocals) {
-  std::vector<int> values(4, 0);
-  auto result = reloco::scope([&](reloco::thread_scope &s) {
-    std::vector<reloco::scoped_join_handle<void>> handles;
-    for (std::size_t i = 0; i < values.size(); ++i) {
-      auto handle = s.spawn([&values, i]() noexcept { values[i] = static_cast<int>(i) * 10; });
-      ASSERT_TRUE(handle);
-      handles.push_back(std::move(*handle));
-    }
-    for (auto &h : handles)
-      std::move(h).join();
-  });
-  ASSERT_TRUE(result);
-  EXPECT_EQ(values[0], 0);
-  EXPECT_EQ(values[1], 10);
-  EXPECT_EQ(values[2], 20);
-  EXPECT_EQ(values[3], 30);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> values(4, 0);
+    auto result = reloco::scope([&](reloco::thread_scope &s) {
+      std::vector<reloco::scoped_join_handle<void>> handles;
+      for (std::size_t i = 0; i < values.size(); ++i) {
+        auto handle = s.spawn([&values, i]() noexcept { values[i] = static_cast<int>(i) * 10; });
+        ASSERT_TRUE(handle);
+        handles.push_back(std::move(*handle));
+      }
+      for (auto &h : handles)
+        std::move(h).join();
+    });
+    ASSERT_TRUE(result);
+    EXPECT_EQ(values[0], 0);
+    EXPECT_EQ(values[1], 10);
+    EXPECT_EQ(values[2], 20);
+    EXPECT_EQ(values[3], 30);
+  }
 }
 
 TEST(ScopeTest, ScopedJoinHandleIsSendAndSync) {

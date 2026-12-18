@@ -50,12 +50,12 @@ template <typename T> class oneshot_receiver;
 
 template <typename T>
 [[nodiscard]] result<std::pair<oneshot_sender<T>, oneshot_receiver<T>>>
-oneshot_channel(allocator_ref alloc = default_allocator()) noexcept;
+oneshot_channel(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
 
 namespace detail {
 
 /** @brief State shared by the two ends, guarded by `guard`. */
-// NOLINTNEXTLINE(reloco-pointer-annotation): shared state owned through an atomically refcounted shared_ptr.
+// Shared state owned through an atomically refcounted shared_ptr.
 template <typename T> struct oneshot_shared {
   mutex guard;
   condition_variable ready;

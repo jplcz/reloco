@@ -53,7 +53,7 @@ public:
   mutex &operator=(const mutex &) = delete;
 
   void lock() & noexcept RELOCO_ACQUIRE() { sx_xlock(&handle_); }
-  void unlock() & noexcept RELOCO_RELEASE() { sx_xunlock(&handle_); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() & noexcept RELOCO_RELEASE() { sx_xunlock(&handle_); }
   [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return sx_try_xlock(&handle_) != 0; }
 
   [[nodiscard]] native_handle_type native_handle() & noexcept { return &handle_; }
@@ -73,7 +73,7 @@ public:
   recursive_mutex &operator=(const recursive_mutex &) = delete;
 
   void lock() & noexcept RELOCO_ACQUIRE() { mtx_lock(&handle_); }
-  void unlock() & noexcept RELOCO_RELEASE() { mtx_unlock(&handle_); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() & noexcept RELOCO_RELEASE() { mtx_unlock(&handle_); }
   [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return mtx_trylock(&handle_) != 0; }
 
   [[nodiscard]] native_handle_type native_handle() & noexcept { return &handle_; }
@@ -93,11 +93,11 @@ public:
   shared_mutex &operator=(const shared_mutex &) = delete;
 
   void lock() & noexcept RELOCO_ACQUIRE() { sx_xlock(&handle_); }
-  void unlock() & noexcept RELOCO_RELEASE() { sx_xunlock(&handle_); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() & noexcept RELOCO_RELEASE() { sx_xunlock(&handle_); }
   [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return sx_try_xlock(&handle_) != 0; }
 
   void lock_shared() & noexcept RELOCO_ACQUIRE_SHARED() { sx_slock(&handle_); }
-  void unlock_shared() & noexcept RELOCO_RELEASE_SHARED() { sx_sunlock(&handle_); }
+  RELOCO_UNSAFE("the calling thread holds the lock shared: releasing a lock it does not hold is undefined behaviour, or lets a writer into the data the lock guards") void unlock_shared() & noexcept RELOCO_RELEASE_SHARED() { sx_sunlock(&handle_); }
   [[nodiscard]] bool try_lock_shared() & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) {
     return sx_try_slock(&handle_) != 0;
   }

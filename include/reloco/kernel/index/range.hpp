@@ -34,7 +34,7 @@ public:
     using difference_type = std::ptrdiff_t;
 
     /** @brief The current proven index; must not be called on `end()`. */
-    // NOLINTNEXTLINE(reloco-checked-operator): bounded by the domain; checks opt-in
+    // Bounded by the domain; checks opt-in
     [[nodiscard]] constexpr proven_index<Tag> operator*() const noexcept {
       RELOCO_KERNEL_CHECK(cur_ < last_, "index_range: dereferenced an end iterator");
       return detail::index_access::make<Tag>(cur_);

@@ -57,16 +57,18 @@ struct legacy_request {
 ```cpp
 #include <reloco/shared_ptr.hpp>
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 void submit(legacy_request &req, reloco::shared_ptr<job> job) {
-  req.payload = job.unsafe_release();        // job is now empty; count unchanged
+  RELOCO_UNSAFE("the slot is empty: it takes the one reference job gives up") {
+    req.payload = job.unsafe_release(); // job is now empty; count unchanged
+  }
 }
 
 void complete(legacy_request &req) {
-  auto job = reloco::shared_ptr<job>::unsafe_adopt(req.payload);  // count unchanged
-  req.payload = RELOCO_SHARED_REF_INIT;      // slot no longer owns anything
-}                                            // job released here
-RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("the slot holds the one reference submit() released, adopted exactly once") {
+    auto job = reloco::shared_ptr<job>::unsafe_adopt(req.payload); // count unchanged
+    req.payload = RELOCO_SHARED_REF_INIT;                          // slot no longer owns anything
+  }                                                                // job released here
+}
 ```
 
 ### Rules
@@ -79,6 +81,6 @@ RELOCO_END_UNSAFE_BUFFER_USAGE
 - C code may read `ptr` while the slot owns a reference, but must never touch
   `block`.
 - `unsafe_adopt` must be given the same `T` the slot was released from.
-- Both functions are `RELOCO_UNSAFE_BUFFER_USAGE`, so call them inside an
-  unsafe block like the one above. An empty `shared_ptr` releases to
+- Both functions are marked `RELOCO_UNSAFE`, so call them inside a
+  `RELOCO_UNSAFE("reason")` block like the ones above. An empty `shared_ptr` releases to
   `{NULL, NULL}`, and adopting that yields an empty `shared_ptr`.

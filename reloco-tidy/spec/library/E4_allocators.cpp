@@ -28,8 +28,8 @@ void bad_free_into_another_allocator() {
   reloco::allocator_ref from;
   RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { from = arena.ref(); }
   reloco::allocator_ref to = reloco::default_allocator();
-  auto block = from.allocate(64, 8); // expect: reloco-unsafe-call-scope
-  to.deallocate(block->ptr, 64);     // expect: reloco-unsafe-call-scope
+  auto block = from.allocate(64, 8); // expect: reloco-unsafe
+  to.deallocate(block->ptr, 64);     // expect: reloco-unsafe
 }
 
 // case: good move_assign_across_allocators run

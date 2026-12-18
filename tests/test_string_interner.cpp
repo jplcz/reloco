@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <reloco/string_interner.hpp>
 
@@ -65,14 +66,19 @@ TEST(StringInternerTest, EmptyStringIsASymbolToo) {
 TEST(StringInternerTest, ViewsStayValidAcrossGrowthAndMoves) {
   reloco::string_interner in(reloco::default_allocator(), 256);
   const auto first = intern(in, "the-first-string");
-  const reloco::string_view first_view = in.resolve(first);
+  // The address as an integer (Rust: `as_ptr() as usize`), which borrows nothing: the text never moves.
+  std::uintptr_t first_address = 0;
+  {
+    const reloco::string_view text = in.resolve(first);
+    first_address = reinterpret_cast<std::uintptr_t>(text.data());
+  }
   for (int i = 0; i < 2000; ++i)
     (void)intern(in, reloco::string_view(std::to_string(i).c_str()));
   EXPECT_EQ(2001u, in.size());
   EXPECT_GT(in.text_bytes_reserved(), 256u);
   reloco::string_interner moved = std::move(in);
-  EXPECT_EQ(first_view.data(), moved.resolve(first).data()); // same address after the move
-  EXPECT_EQ(reloco::string_view("the-first-string"), first_view);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(moved.resolve(first).data()), first_address); // same address
+  EXPECT_EQ(reloco::string_view("the-first-string"), moved.resolve(first));
   const auto found = moved.find("1999");
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(reloco::string_view("1999"), moved.resolve(*found));

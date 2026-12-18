@@ -1,7 +1,8 @@
 # Atomic-context checking (`reloco-atomic-context`)
 
 `reloco-atomic-context` is a reloco-tidy check that finds **sleeping inside atomic context** and
-**atomic-only calls made outside it**, statically. Annotations live in
+**atomic-only calls made outside it**, statically, as Rust for Linux's klint does. Its rule, with reported
+and accepted examples, is T3 in [reloco-tidy-rules.md](reloco-tidy-rules.md). Annotations live in
 `<reloco/atomic_context.hpp>`; every macro expands to nothing when `clang::annotate` is unavailable.
 
 ## Rules
@@ -32,9 +33,6 @@
 | `RELOCO_ENTER_ATOMIC` / `RELOCO_LEAVE_ATOMIC` | function | Explicit depth +1 / -1 (`lock()` / `unlock()`). |
 | `RELOCO_ATOMIC_CALLBACK` | parameter | Callable argument runs atomic. |
 | `RELOCO_ATOMIC_TOKEN` | class | Proof-of-atomic-context parameter type. |
-| `RELOCO_ATOMIC_EXEMPT` | function | Suppress findings and sleep inference. |
-| `RELOCO_ACQUIRES(n)` / `RELOCO_RELEASES(n)` / `RELOCO_TRY_ACQUIRES(n)` / `RELOCO_LEGACY_LOCK` | function / type | Free-function and legacy lock support (see [lock-annotations.md](lock-annotations.md)). |
-| `RELOCO_LOCK_IMPL` | function | Lock implementation: may return with a lock held (see [lock-discipline.md](lock-discipline.md)). |
 
 ## Example
 
@@ -70,8 +68,9 @@ template <class F> void with_irq_off(F &&fn RELOCO_ATOMIC_CALLBACK);
 
 ## Exemptions
 
-`RELOCO_ATOMIC_EXEMPT` on the function, `// NOLINT(reloco-atomic-context)` on the line, or a
-reloco unsafe region.
+None by marker. As everywhere in reloco-tidy v2, unsafe code is checked too: a call that sleeps there
+sleeps all the same. A call that is known not to block in this configuration is silenced where it is
+made, with `// NOLINT(reloco-atomic-context): reason`. (v1's `RELOCO_ATOMIC_EXEMPT` is gone.)
 
 ## Limits
 

@@ -73,25 +73,27 @@ TEST(SlotMapTest, RemovedKeyStaysStaleAfterSlotReuse) {
 }
 
 TEST(SlotMapTest, RemovalKeepsOtherKeysValidAndValuesDense) {
-  reloco::slot_map<int> map;
-  std::vector<reloco::slot_key> keys;
-  for (int i = 0; i < 6; ++i)
-    keys.push_back(insert(map, i * 10));
-  EXPECT_TRUE(map.erase(keys[1]));
-  EXPECT_TRUE(map.erase(keys[4]));
-  EXPECT_EQ(4u, map.size());
-  for (int i : {0, 2, 3, 5})
-    EXPECT_EQ(i * 10, get(map, keys[static_cast<std::size_t>(i)]));
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    reloco::slot_map<int> map;
+    std::vector<reloco::slot_key> keys;
+    for (int i = 0; i < 6; ++i)
+      keys.push_back(insert(map, i * 10));
+    EXPECT_TRUE(map.erase(keys[1]));
+    EXPECT_TRUE(map.erase(keys[4]));
+    EXPECT_EQ(4u, map.size());
+    for (int i : {0, 2, 3, 5})
+      EXPECT_EQ(i * 10, get(map, keys[static_cast<std::size_t>(i)]));
 
-  std::multiset<int> seen;
-  for (const int v : map)
-    seen.insert(v);
-  EXPECT_EQ((std::multiset<int>{0, 20, 30, 50}), seen);
+    std::multiset<int> seen;
+    for (const int v : map)
+      seen.insert(v);
+    EXPECT_EQ((std::multiset<int>{0, 20, 30, 50}), seen);
 
-  // key_at maps every dense position back to a key that finds the same value.
-  const auto values = map.values();
-  for (std::size_t p = 0; p < map.size(); ++p)
-    EXPECT_EQ(values[p], get(map, map.key_at(p)));
+    // key_at maps every dense position back to a key that finds the same value.
+    const auto values = map.values();
+    for (std::size_t p = 0; p < map.size(); ++p)
+      EXPECT_EQ(values[p], get(map, map.key_at(p)));
+  }
 }
 
 TEST(SlotMapTest, ClearInvalidatesEveryKeyAndSlotsAreReused) {
@@ -124,26 +126,28 @@ TEST(SlotMapTest, HoldsMoveOnlyValuesAndMovesWhole) {
 }
 
 TEST(SlotMapTest, ManyInsertsAndRemovesAgreeWithModel) {
-  reloco::slot_map<std::uint32_t> map;
-  std::vector<std::pair<reloco::slot_key, std::uint32_t>> live;
-  std::vector<reloco::slot_key> dead;
-  std::uint32_t next = 0;
-  for (int round = 0; round < 2000; ++round) {
-    if (live.empty() || round % 3 != 0) {
-      live.emplace_back(insert(map, next), next);
-      ++next;
-    } else {
-      const std::size_t victim = static_cast<std::size_t>(round) % live.size();
-      EXPECT_TRUE(map.erase(live[victim].first));
-      dead.push_back(live[victim].first);
-      const auto last = live.back(); // swap-remove by index (Rust: Vec::swap_remove)
-      live[victim] = last;
-      live.pop_back();
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    reloco::slot_map<std::uint32_t> map;
+    std::vector<std::pair<reloco::slot_key, std::uint32_t>> live;
+    std::vector<reloco::slot_key> dead;
+    std::uint32_t next = 0;
+    for (int round = 0; round < 2000; ++round) {
+      if (live.empty() || round % 3 != 0) {
+        live.emplace_back(insert(map, next), next);
+        ++next;
+      } else {
+        const std::size_t victim = static_cast<std::size_t>(round) % live.size();
+        EXPECT_TRUE(map.erase(live[victim].first));
+        dead.push_back(live[victim].first);
+        const auto last = live.back(); // swap-remove by index (Rust: Vec::swap_remove)
+        live[victim] = last;
+        live.pop_back();
+      }
     }
+    EXPECT_EQ(live.size(), map.size());
+    for (const auto &[key, value] : live)
+      EXPECT_EQ(value, get(map, key));
+    for (const auto key : dead)
+      EXPECT_FALSE(map.contains(key));
   }
-  EXPECT_EQ(live.size(), map.size());
-  for (const auto &[key, value] : live)
-    EXPECT_EQ(value, get(map, key));
-  for (const auto key : dead)
-    EXPECT_FALSE(map.contains(key));
 }

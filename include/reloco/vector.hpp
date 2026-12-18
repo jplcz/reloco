@@ -34,7 +34,7 @@
  * misuse and stay active even when `NDEBUG` is defined, `try_at`/
  * `try_front`/`try_back` report failure through `reloco::result<...>`
  * instead of trapping, and `unsafe_at`/`unsafe_data` are
- * `RELOCO_UNSAFE_BUFFER_USAGE`-gated, debug-only-checked escape hatches.
+ * `RELOCO_UNSAFE`, debug-only-checked escape hatches.
  * There is no separately named `at()` -- `operator[]` itself is the
  * asserting/checked tier, matching `array<T,N>`/`span<T>`/`basic_string`.
  *
@@ -53,10 +53,9 @@
  * manage it (`allocator_ref::allocate`/`deallocate`/`expand_in_place`/
  * `reallocate`, `std::memmove`/`memcpy` for relocatable `T`): raw memory
  * management with no bounds-tracked alternative, exactly like
- * `allocator_ref`'s own operations (see `docs/extending.md`). The file's
- * `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
- * matching `allocator.hpp`/`unique_ptr.hpp`/`array.hpp`/`string.hpp`.
+ * `allocator_ref`'s own operations (see `docs/extending.md`). Those
+ * statements sit in narrow `RELOCO_UNSAFE("reason")` blocks, matching
+ * `allocator.hpp`/`unique_ptr.hpp`/`array.hpp`/`string.hpp`.
  */
 
 #include "alignment.hpp"
@@ -105,13 +104,16 @@ public:
   /**
    * @brief Constructs an empty vector using an optional allocator.
    */
-  constexpr explicit vector(allocator_ref alloc = default_allocator()) noexcept : base_t(alloc) {}
+  constexpr explicit vector(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept : base_t(alloc) {}
 
   /**
    * @brief Destructor. Automatically destroys elements and deallocates heap storage.
    */
   ~vector() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -119,14 +121,16 @@ public:
   // -------------------------------------------------------------------------
 
   vector(vector &&other) noexcept : base_t(other.get_allocator()) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is a "
+                  "different container of T (a move constructor), left empty") {
       this->move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
     }
   }
 
   vector &operator=(vector &&other) noexcept {
     if (this != &other) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is not "
+                    "this (checked above), and this was cleared or is replaced whole") {
         this->move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
       }
     }
@@ -144,7 +148,8 @@ public:
   /**
    * @brief Fallible allocation and reservation factory.
    */
-  [[nodiscard]] static result<vector> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<vector> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                   size_type initial_cap = 0) noexcept {
     vector vec(alloc);
     if (initial_cap > 0) {
       if (auto res = vec.try_reserve(initial_cap); !res) {
@@ -167,7 +172,8 @@ public:
    * `size() == count`, so it can be filled in place (e.g. by a C API writing into `data()`). `T` must be
    * default-constructible.
    */
-  [[nodiscard]] static result<vector> try_allocate_sized(allocator_ref alloc, size_type count) noexcept {
+  [[nodiscard]] static result<vector> try_allocate_sized(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                         size_type count) noexcept {
     auto vec = try_allocate(alloc, count);
     if (!vec) {
       return vec;
@@ -192,7 +198,8 @@ public:
    */
   [[nodiscard]] RELOCO_UNSAFE(
       "callers write every new element before reading it: the new elements are "
-      "uninitialized") static result<vector> try_allocate_for_overwrite(allocator_ref alloc, size_type count) noexcept {
+      "uninitialized") static result<vector> try_allocate_for_overwrite(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                        size_type count) noexcept {
     auto vec = try_allocate(alloc, count);
     if (!vec) {
       return vec;
@@ -214,7 +221,8 @@ public:
    * @brief Fallible factory that copies every element of @p items into a new vector (`T` must be
    * copy-constructible). The result owns its elements; @p items may point anywhere, including into another vector.
    */
-  [[nodiscard]] static result<vector> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<vector> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                        span<const T> items) noexcept {
     static_assert(std::is_copy_constructible_v<T>, "copying from a span requires a copy-constructible element type");
     auto vec = try_allocate(alloc, items.size());
     if (!vec) {
@@ -275,7 +283,7 @@ public:
   /**
    * @brief Fallible deep copy clone using a given allocator.
    */
-  [[nodiscard]] result<vector> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<vector> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     vector clone(alloc);
     if (this->size_ == 0)
       return clone;
@@ -288,7 +296,8 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("T's operation table is never null; clone_range copies this container's live elements into the "
+                  "clone's reserved, empty storage") {
       if (detail::get_operations_for<T>()->clone_range) {
 
         if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,

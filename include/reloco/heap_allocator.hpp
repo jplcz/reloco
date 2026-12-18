@@ -68,15 +68,19 @@ template <> struct allocator_traits<heap_allocator_tag> {
   /**
    * @brief Frees a block previously returned by `allocate`/`reallocate`.
    */
-  RELOCO_FREES(0) static RELOCO_API void deallocate(void *ptr, std::size_t) noexcept;
+  RELOCO_FREES(0)
+  RELOCO_UNSAFE(
+      "callers pass a block this allocator returned, with its size, and do not use it afterwards") static RELOCO_API
+      void deallocate(void *ptr, std::size_t) noexcept;
 
   /**
    * @brief Resizes a block in place when possible, falling back to a fresh
    * allocation plus copy otherwise.
    */
   RELOCO_FREES(0)
-  [[nodiscard]] static RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                               std::size_t alignment) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass null or a live block this allocator returned, with its size, and use only "
+                              "the result afterwards") static RELOCO_API result<mem_block> reallocate(
+      void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept;
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

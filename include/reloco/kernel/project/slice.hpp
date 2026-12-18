@@ -33,8 +33,10 @@ namespace reloco::kernel::detail {
 
 /** @brief Builds a projected view whose first element sits `offset` elements into the parent's storage. */
 template <class T, std::size_t R>
-[[nodiscard]] constexpr tensor_view<T, R> make_projection(span<T> parent_storage, std::size_t offset,
-                                                          const reloco::array<std::size_t, R> &ext,
+RELOCO_UNSAFE("callers pass, for a non-empty view, an offset below parent_storage.size() and extents and strides "
+              "that keep every element inside parent_storage")
+[[nodiscard]] constexpr tensor_view<T, R> make_projection(span<T> parent_storage RELOCO_LIFETIMEBOUND,
+                                                          std::size_t offset, const reloco::array<std::size_t, R> &ext,
                                                           const reloco::array<std::size_t, R> &str) noexcept {
   const shape<R> extents(ext);
   if (extents.empty()) // an empty view reaches nothing, so the storage and offset are irrelevant
@@ -42,7 +44,7 @@ template <class T, std::size_t R>
   RELOCO_KERNEL_CHECK(offset < parent_storage.size(), "projection: offset outside the parent storage");
 
   // The caller checked every index against the parent's shape, so offset < parent_storage.size().
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("this function's contract: a non-empty view's offset is below parent_storage.size()") {
     const span<T> rebased = parent_storage.unchecked_subspan(offset, parent_storage.size() - offset);
 
     return tensor_access::make(rebased, extents, dynamic_strides<R>(str));
@@ -73,7 +75,10 @@ template <std::size_t D, class T, std::size_t R, class S>
     str[d] = v.stride(d);
   }
   // When the result is non-empty, first < extent, so first * stride is within the parent's reach.
-  return detail::make_projection<T, R>(v.storage(), first * v.stride(D), ext, str);
+  RELOCO_UNSAFE("[first, first + count) lies in dimension D (checked above), so a non-empty slice starts inside v's "
+                "storage and stays within v's reach") {
+    return detail::make_projection<T, R>(v.storage(), first * v.stride(D), ext, str);
+  }
 }
 
 /**
@@ -99,7 +104,10 @@ template <std::size_t D, class T, std::size_t R, class S>
 
     ++out;
   }
-  return detail::make_projection<T, R - 1>(v.storage(), index * v.stride(D), ext, str);
+  RELOCO_UNSAFE(
+      "index < extent(D) (checked above), so the plane starts inside v's storage and stays within v's reach") {
+    return detail::make_projection<T, R - 1>(v.storage(), index * v.stride(D), ext, str);
+  }
 }
 
 /** @brief Row `r` of a view of rank >= 2: `try_index<0>`. */
@@ -138,7 +146,10 @@ template <class T, std::size_t R, class S>
     offset += origin[d] * v.stride(d);
     // for a non-empty block each term is below the parent's reach
   }
-  return detail::make_projection<T, R>(v.storage(), offset, ext, str);
+  RELOCO_UNSAFE("every dimension's block fits in v (checked in the loop), so a non-empty block starts inside v's "
+                "storage and stays within v's reach") {
+    return detail::make_projection<T, R>(v.storage(), offset, ext, str);
+  }
 }
 
 RELOCO_KERNEL_END

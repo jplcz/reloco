@@ -5,6 +5,7 @@
 #include "UninitCheck.h"
 
 #include "clang/AST/ParentMapContext.h"
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Analysis/CFG.h"
 
@@ -39,6 +40,12 @@ const Stmt *parentStmt(ASTContext &ctx, const Stmt *s, const Decl **decl = nullp
 bool mutableRef(QualType t) { return t->isLValueReferenceType() && !t.getNonReferenceType().isConstQualified(); }
 
 // What the expression `e`, which names the variable, does with it.
+// A member of a union, named directly (`u.m`, not `u.s.m`).
+bool unionField(const MemberExpr *me) {
+  const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+  return fd && fd->getParent()->isUnion() && !me->isArrow();
+}
+
 Use classify(ASTContext &ctx, const Expr *e) {
   const Stmt *child = e;
   bool member = false; // a member of the variable, not the variable itself
@@ -75,6 +82,11 @@ Use classify(ASTContext &ctx, const Expr *e) {
       if (llvm::isa<CXXMethodDecl>(me->getMemberDecl())) { // `x.f()`: a const member reads, others may write
         const auto *md = llvm::cast<CXXMethodDecl>(me->getMemberDecl());
         return md->isConst() ? Use::read : Use::borrow;
+      }
+      // Assigning a union variable's member assigns the whole union (the member becomes the active one).
+      if (!member && unionField(me)) {
+        child = p;
+        continue;
       }
       member = true;
       child = p;
@@ -261,6 +273,59 @@ void UninitCheck::checkConstructor(const CXXConstructorDecl *ctor, ASTContext &c
   }
 }
 
+// Rule C8: while a constructor or destructor runs, the object is only as derived as its class: a virtual call on
+// it, made there or in a member function it calls, dispatches to that class's version. When that version is pure,
+// there is nothing to run (undefined behaviour). Rust has no constructors: a trait object exists only once its value
+// is complete.
+void UninitCheck::checkConstructionDispatch(const CXXMethodDecl *special) {
+  const CXXRecordDecl *rd = special->getParent();
+  if (!rd->isPolymorphic())
+    return;
+  const SourceManager &sm = special->getASTContext().getSourceManager();
+  llvm::SmallPtrSet<const FunctionDecl *, 8> seen;
+  std::function<void(const FunctionDecl *, unsigned)> walk = [&](const FunctionDecl *fd, unsigned depth) {
+    if (!fd || depth > 8 || !seen.insert(fd).second)
+      return;
+    const FunctionDecl *def = nullptr;
+    if (!fd->hasBody(def) || !def)
+      return;
+    struct V : RecursiveASTVisitor<V> {
+      llvm::SmallVector<const CXXMemberCallExpr *, 8> calls;
+      bool VisitCXXMemberCallExpr(CXXMemberCallExpr *mc) {
+        const Expr *obj = mc->getImplicitObjectArgument();
+        const auto *me = llvm::dyn_cast<MemberExpr>(mc->getCallee()->IgnoreParens());
+        if (obj && llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts()) && me && !me->hasQualifier())
+          calls.push_back(mc);
+        return true;
+      }
+      bool TraverseLambdaExpr(LambdaExpr *) { return true; } // a closure may run later
+    } v;
+    v.TraverseStmt(def->getBody());
+    for (const CXXMemberCallExpr *mc : v.calls) {
+      const CXXMethodDecl *md = mc->getMethodDecl();
+      if (!md)
+        continue;
+      if (md->isVirtual()) {
+        // The version the call reaches in the class being built or destroyed.
+        const CXXMethodDecl *target = md->getCorrespondingMethodInClass(rd);
+        if (target && target->isPureVirtual()) {
+          if (!reported_.insert(sm.getExpansionLoc(mc->getExprLoc()).getRawEncoding()).second)
+            continue;
+          diag(mc->getExprLoc(), "%0 is pure in %1, and this call runs while %2 builds or destroys the object, "
+                                 "when it is only a %1: there is no %0 to call; do not reach virtual functions from "
+                                 "constructors and destructors")
+              << target << rd << special;
+          continue;
+        }
+        if (target && target != md)
+          md = target;
+      }
+      walk(md, depth + 1);
+    }
+  };
+  walk(special, 0);
+}
+
 void UninitCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isDefaulted())).bind("fn"), this);
 }
@@ -277,6 +342,8 @@ void UninitCheck::check(const MatchFinder::MatchResult &result) {
   regions_->collect(ctx);
   if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(fn))
     checkConstructor(ctor, ctx);
+  if (llvm::isa<CXXConstructorDecl>(fn) || llvm::isa<CXXDestructorDecl>(fn))
+    checkConstructionDispatch(llvm::cast<CXXMethodDecl>(fn));
 
   // The locals the analysis follows: declared without making their value determinate.
   llvm::DenseMap<const VarDecl *, unsigned> index;
@@ -317,7 +384,12 @@ void UninitCheck::check(const MatchFinder::MatchResult &result) {
   const bool unsafeFn = inUnsafeTier(fn);
   auto inUnsafe = [&](SourceLocation loc) { return unsafeFn || regions_->contains(sm, loc); };
   auto varOf = [&](const Expr *e) -> const VarDecl * {
-    if (const auto *dr = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParens()))
+    e = e->IgnoreParens();
+    // `u.m = v` on a union variable initializes it: the written member becomes the active one (Rust: writing a union
+    // field is safe).
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && unionField(me))
+      e = me->getBase()->IgnoreParenImpCasts();
+    if (const auto *dr = llvm::dyn_cast<DeclRefExpr>(e))
       if (const auto *vd = llvm::dyn_cast<VarDecl>(dr->getDecl()))
         if (index.count(vd))
           return vd;

@@ -66,7 +66,7 @@ namespace reloco {
  * borrowed).
  */
 template <typename T> struct cow_traits {
-  [[nodiscard]] static result<T> try_clone(allocator_ref alloc, const T &source) noexcept {
+  [[nodiscard]] static result<T> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND, const T &source) noexcept {
     return construction_helpers::try_clone<T>(alloc, source);
   }
 };
@@ -98,7 +98,8 @@ public:
    * @brief Borrows @p value, using @p alloc explicitly for any later
    * clone. The referenced object must outlive this `cow`.
    */
-  constexpr cow(const T &value RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, allocator_ref alloc) noexcept
+  constexpr cow(const T &value RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(std::addressof(value)), alloc_(alloc) {}
 
   /**
@@ -127,7 +128,9 @@ public:
       reset();
       alloc_ = other.alloc_;
       if (other.owned_) {
-        construct_owned(std::move(*other.owned_ptr()));
+        RELOCO_UNSAFE("other.owned_ says other's storage holds a live T, which is moved from here") {
+          construct_owned(std::move(*other.owned_ptr()));
+        }
         other.destroy_owned();
       } else {
         ptr_ = other.ptr_;

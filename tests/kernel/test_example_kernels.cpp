@@ -113,12 +113,14 @@ TEST(KernelExamplesTest, MovingSumMatchesScalar) {
 }
 
 TEST(KernelExamplesTest, MovingSumKnownValues) {
-  std::vector<std::int32_t> in{1, 2, 3, 4, 5};
-  std::vector<std::int64_t> out(5, 0);
-  ASSERT_TRUE(ke::moving_sum(span<std::int64_t>(out), span<const std::int32_t>(in), 3).has_value());
-  EXPECT_EQ(out[0], 6);
-  EXPECT_EQ(out[1], 9);
-  EXPECT_EQ(out[2], 12);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::int32_t> in{1, 2, 3, 4, 5};
+    std::vector<std::int64_t> out(5, 0);
+    ASSERT_TRUE(ke::moving_sum(span<std::int64_t>(out), span<const std::int32_t>(in), 3).has_value());
+    EXPECT_EQ(out[0], 6);
+    EXPECT_EQ(out[1], 9);
+    EXPECT_EQ(out[2], 12);
+  }
 }
 
 } // namespace

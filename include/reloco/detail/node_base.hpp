@@ -73,7 +73,10 @@ struct node_header {
   node_header *right = nullptr;
 
   [[nodiscard]] node_header *parent() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<node_header *>(parent_aux_ & ~aux_mask); }
+    RELOCO_UNSAFE("parent_aux_ holds a node_header pointer (or null) with the aux bit packed in its low bit, which "
+                  "nodes' pointer alignment leaves free; masking it off restores the pointer") {
+      return reinterpret_cast<node_header *>(parent_aux_ & ~aux_mask);
+    }
   }
   void set_parent(node_header *parent) noexcept {
     parent_aux_ = reinterpret_cast<std::uintptr_t>(parent) | (parent_aux_ & aux_mask);
@@ -133,17 +136,23 @@ public:
 
   /// @brief The payload storage belonging to @p node -- uninitialized
   /// bytes until the caller constructs a `T` there via `type_operations`.
+  RELOCO_UNSAFE("callers pass a node try_allocate_node made for type")
   [[nodiscard]] static void *payload_of(header *node, const type_metadata &type) noexcept {
 
     // codeql[cpp/suspicious-pointer-scaling] - False positive: payload_offset is intentionally in bytes
-    RELOCO_UNSAFE("@@REASON@@") { return std::launder(reinterpret_cast<std::byte *>(node) + payload_offset(type)); }
+    RELOCO_UNSAFE("this function's contract: node was made by try_allocate_node for type, so the payload sits "
+                  "payload_offset(type) bytes into its block") {
+      return std::launder(reinterpret_cast<std::byte *>(node) + payload_offset(type));
+    }
   }
 
   /// @brief `const`-qualified overload of `payload_of(header *, const type_metadata &)`.
+  RELOCO_UNSAFE("callers pass a node try_allocate_node made for type")
   [[nodiscard]] static const void *payload_of(const header *node, const type_metadata &type) noexcept {
 
     // codeql[cpp/suspicious-pointer-scaling] - False positive: payload_offset is intentionally in bytes
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: node was made by try_allocate_node for type, so the payload sits "
+                  "payload_offset(type) bytes into its block") {
       return std::launder(reinterpret_cast<const std::byte *>(node) + payload_offset(type));
     }
   }
@@ -151,18 +160,22 @@ public:
   /// @brief Recovers the node header from a pointer to its payload, i.e.
   /// the inverse of `payload_of()`: `header_of(payload_of(node, type),
   /// type) == node`.
+  RELOCO_UNSAFE("callers pass the payload of a node try_allocate_node made for type")
   [[nodiscard]] static header *header_of(void *payload, const type_metadata &type) noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: payload is a node's payload, so its header sits payload_offset(type) "
+                  "bytes before it, at the block's start") {
       return std::launder(
           reinterpret_cast<header *>(static_cast<void *>(static_cast<std::byte *>(payload) - payload_offset(type))));
     }
   }
 
   /// @brief `const`-qualified overload of `header_of(void *, const type_metadata &)`.
+  RELOCO_UNSAFE("callers pass the payload of a node try_allocate_node made for type")
   [[nodiscard]] static const header *header_of(const void *payload, const type_metadata &type) noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: payload is a node's payload, so its header sits payload_offset(type) "
+                  "bytes before it, at the block's start") {
       return std::launder(reinterpret_cast<const header *>(
           static_cast<const void *>(static_cast<const std::byte *>(payload) - payload_offset(type))));
     }
@@ -177,7 +190,8 @@ public:
    */
   [[nodiscard]] static result<header *> try_allocate_node(allocator_ref alloc, const type_metadata &type) noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the block is node_size(type) bytes aligned for both header and payload; the header is constructed "
+                  "at its start") {
       auto block = alloc.allocate(node_size(type), node_alignment(type));
 
       if (!block)

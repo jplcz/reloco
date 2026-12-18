@@ -30,7 +30,7 @@ which is built on these functions.
 | `to_byte_order<Order>(v)` / `from_byte_order<Order>(v)` | Host <-> `Order`; a no-op when `Order == native_byte_order` |
 | `try_load<T, Order>(bytes)` | Reads a `T` from the start of a byte span; `error::out_of_bounds` if too short |
 | `try_store<Order>(bytes, v)` | Writes `v` to the start of a byte span; `error::out_of_bounds` (nothing written) if too short |
-| `unsafe_load<T, Order>` / `unsafe_store<Order>` | Same without the always-on size check (debug assertion only); `RELOCO_UNSAFE_BUFFER_USAGE` |
+| `unsafe_load<T, Order>` / `unsafe_store<Order>` | Same without the always-on size check (debug assertion only); `RELOCO_UNSAFE` |
 
 ## Examples
 

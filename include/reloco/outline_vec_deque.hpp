@@ -63,7 +63,7 @@
 namespace reloco {
 
 template <typename T>
-class RELOCO_POINTER outline_vec_deque : public detail::typed_deque_base<T, detail::outline_deque_base> {
+class RELOCO_OWNER outline_vec_deque : public detail::typed_deque_base<T, detail::outline_deque_base> {
   using base_t = detail::typed_deque_base<T, detail::outline_deque_base>;
 
 public:
@@ -106,7 +106,10 @@ public:
    * caller-owned backing storage itself (it is not this object's to free).
    */
   ~outline_vec_deque() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   /**

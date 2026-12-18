@@ -16,14 +16,16 @@ namespace {
 namespace kernel = reloco::kernel;
 
 // A 3x4 matrix stored with a row stride of 5 (one padding element per row); element (r, c) holds 10 * r + c.
-struct padded_matrix {
+struct RELOCO_OWNER padded_matrix {
   std::vector<int> data = std::vector<int>(15, -1);
   padded_matrix() {
-    for (int r = 0; r < 3; ++r)
-      for (int c = 0; c < 4; ++c)
-        data[static_cast<std::size_t>(r * 5 + c)] = 10 * r + c;
+    RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+      for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c)
+          data[static_cast<std::size_t>(r * 5 + c)] = 10 * r + c;
+    }
   }
-  auto view() { return kernel::try_make_tensor<int, 2>(reloco::span<int>(data), {3, 4}, {5, 1}).value(); }
+  auto view() RELOCO_LIFETIMEBOUND { return kernel::try_make_tensor<int, 2>(reloco::span<int>(data), {3, 4}, {5, 1}).value(); }
 };
 
 TEST(KernelProjectTest, SliceKeepsRankAndMovesTheOrigin) {
@@ -70,17 +72,19 @@ TEST(KernelProjectTest, RowAndColumn) {
 }
 
 TEST(KernelProjectTest, ProjectionOfMutableViewWrites) {
-  padded_matrix m;
-  auto v = m.view();
-  auto col = kernel::try_column(v, 3);
-  ASSERT_TRUE(col.has_value());
-  auto c = col.value();
-  for (std::size_t i = 0; i < c.extent(0); ++i)
-    c.at(i) = 100;
-  EXPECT_EQ(m.data[3], 100);
-  EXPECT_EQ(m.data[8], 100);
-  EXPECT_EQ(m.data[13], 100);
-  EXPECT_EQ(m.data[4], -1);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    padded_matrix m;
+    auto v = m.view();
+    auto col = kernel::try_column(v, 3);
+    ASSERT_TRUE(col.has_value());
+    auto c = col.value();
+    for (std::size_t i = 0; i < c.extent(0); ++i)
+      c.at(i) = 100;
+    EXPECT_EQ(m.data[3], 100);
+    EXPECT_EQ(m.data[8], 100);
+    EXPECT_EQ(m.data[13], 100);
+    EXPECT_EQ(m.data[4], -1);
+  }
 }
 
 TEST(KernelProjectTest, TileSelectsABlock) {

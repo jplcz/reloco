@@ -90,7 +90,8 @@ public:
    * the fixed `Capacity` has been reached (or is about to be) but the
    * caller still wants a growable string.
    */
-  [[nodiscard]] result<basic_string<CharT, TraitsT>> try_to_string(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<basic_string<CharT, TraitsT>>
+  try_to_string(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     return basic_string<CharT, TraitsT>::try_allocate(alloc, view());
   }
 
@@ -358,7 +359,7 @@ public:
   /**
    * @brief Returns a null-terminated pointer suitable for C-string interop.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: this hands out a raw pointer with
+   * Marked `RELOCO_UNSAFE`: this hands out a raw pointer with
    * no bounds tracking of its own -- the caller must not read past the null
    * terminator or outlive `*this`.
    */
@@ -393,11 +394,11 @@ public:
 
   [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data_, size_); }
 
-  // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::string: implicit conversion to a string view.
+  // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator view_type() const & noexcept RELOCO_LIFETIMEBOUND { return view(); }
 
   // std-interop-begin: bridge to std::string_view
-  // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::string: implicit conversion to a string view.
+  // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator std::basic_string_view<CharT, TraitsT>() const & noexcept RELOCO_LIFETIMEBOUND {
     return std::basic_string_view<CharT, TraitsT>(data_, size_);
   }
@@ -446,7 +447,7 @@ private:
     return !sv.empty() && sv.data() >= data_ && sv.data() < data_ + size_;
   }
 
-  // NOLINTNEXTLINE(reloco-no-c-array): inline_string is the primitive fixed-capacity buffer itself.
+  // Inline_string is the primitive fixed-capacity buffer itself.
   RELOCO_UNSAFE("indexed only below size() + 1, which never exceeds Capacity + 1") CharT data_[Capacity + 1] {};
   size_type size_{0};
 };

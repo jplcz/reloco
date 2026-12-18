@@ -141,18 +141,20 @@ TEST(FaultInjectionPatternsTest, NthFiresOnlyOnExactHit) {
 }
 
 TEST(FaultInjectionPatternsTest, EveryNFiresPeriodically) {
-  RELOCO_FAULT_EVERY_N(fi, every_n_pattern_point, 2, [](int &v) { v = -1; });
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    RELOCO_FAULT_EVERY_N(fi, every_n_pattern_point, 2, [](int &v) { v = -1; });
 
-  int values[4] = {1, 2, 3, 4};
-  for (int &v : values)
-    RELOCO_FAULT_POINT_ARGS(every_n_pattern_point, v);
+    int values[4] = {1, 2, 3, 4};
+    for (int &v : values)
+      RELOCO_FAULT_POINT_ARGS(every_n_pattern_point, v);
 
-  EXPECT_EQ(1, values[0]);
-  EXPECT_EQ(-1, values[1]); // 2nd hit
-  EXPECT_EQ(3, values[2]);
-  EXPECT_EQ(-1, values[3]); // 4th hit
+    EXPECT_EQ(1, values[0]);
+    EXPECT_EQ(-1, values[1]); // 2nd hit
+    EXPECT_EQ(3, values[2]);
+    EXPECT_EQ(-1, values[3]); // 4th hit
 
-  EXPECT_EQ(4u, fi_period.call_count());
+    EXPECT_EQ(4u, fi_period.call_count());
+  }
 }
 
 TEST(FaultInjectionPatternsTest, ToggleFlipsExposedValue) {

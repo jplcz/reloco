@@ -38,7 +38,7 @@ public:
   /** @brief Takes one extent per dimension; the braces form `{rows, cols}` works too. */
   template <std::integral... E>
     requires(sizeof...(E) == Rank)
-  constexpr shape(E... extents) noexcept // NOLINT(reloco-explicit-conversion): needed for `{rows, cols}` braces
+  constexpr shape(E... extents) noexcept // Needed for `{rows, cols}` braces
       : extents_{static_cast<std::size_t>(extents)...} {}
 
   /** @brief Takes the extents as an array, outermost first. */
@@ -48,20 +48,22 @@ public:
   [[nodiscard]] constexpr std::size_t operator[](std::size_t d) const noexcept {
     RELOCO_ASSERT(d < Rank, "shape: dimension out of range");
 
-    RELOCO_UNSAFE("@@REASON@@") { return extents_.unchecked_at(d); } // d was just asserted
+    RELOCO_UNSAFE("d < Rank (asserted above, never disabled)") {
+      return extents_.unchecked_at(d);
+    } // d was just asserted
   }
 
   /** @brief Extent of dimension `D`, with the range verified at compile time (no run-time check). */
   template <std::size_t D> [[nodiscard]] constexpr std::size_t get() const noexcept {
     static_assert(D < Rank, "shape dimension out of range");
 
-    RELOCO_UNSAFE("@@REASON@@") { return extents_.unchecked_at(D); }
+    RELOCO_UNSAFE("D < Rank (static_assert above)") { return extents_.unchecked_at(D); }
   }
 
   /** @brief `true` if any extent is zero, i.e. the tensor has no elements. */
   [[nodiscard]] constexpr bool empty() const noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("d < Rank (loop bound)") {
       for (std::size_t d = 0; d < Rank; ++d) // d < Rank by the loop bound
         if (extents_.unchecked_at(d) == 0)
           return true;
@@ -77,7 +79,7 @@ public:
     std::size_t total = 1;
 
     for (std::size_t d = 0; d < Rank; ++d) { // d < Rank by the loop bound
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("d < Rank (loop bound)") {
         auto next = checked_mul(total, extents_.unchecked_at(d));
         if (!next)
           return reloco::unexpected(next.error());

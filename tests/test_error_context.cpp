@@ -12,14 +12,18 @@ using namespace reloco;
 
 namespace {
 std::string render(const error_chain<2> &chain) {
-  std::string out;
-  sink s;
-  s.ctx = &out;
-  s.write_fn = [](void *ctx, string_view sv) noexcept {
-    static_cast<std::string *>(ctx)->append(sv.data(), sv.size());
-  };
-  chain.write_to(s);
-  return out;
+  RELOCO_UNSAFE(
+      "test code: casts recover the type the test stored; pointer fields are set to live objects the test made; "
+      "pointers and iterators passed come from the same live container; pointers point at live objects the test made") {
+    std::string out;
+    sink s;
+    s.ctx = &out;
+    s.write_fn = [](void *ctx, string_view sv) noexcept {
+      static_cast<std::string *>(ctx)->append(sv.data(), sv.size());
+    };
+    chain.write_to(s);
+    return out;
+  }
 }
 
 result<int> parse(bool ok) {

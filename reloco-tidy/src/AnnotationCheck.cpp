@@ -6,6 +6,7 @@
 
 #include "clang/AST/Attr.h"
 #include "clang/AST/RecursiveASTVisitor.h"
+#include "clang/AST/StmtCXX.h"
 #include "clang/AST/TypeLoc.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
@@ -34,6 +35,70 @@ const FunctionDecl *patternOf(const FunctionDecl *fd) {
 const CXXRecordDecl *patternOf(const CXXRecordDecl *rd) {
   const CXXRecordDecl *p = rd->getTemplateInstantiationPattern();
   return p ? p : rd;
+}
+
+// Whether a parameter of the template pattern carries its borrows in a template argument: a `T`, or a class built
+// from one that is not itself a view (`optional<T>`, `Upstream`). Rust's `Skip<I>` borrows whatever `I` borrows with
+// no annotation; clang's lifetimebound cannot say "borrows if T does", so no hint is asked for. A view of `T`
+// (`span<T>`, a [[gsl::Pointer]] template) and a pointer always borrow, whatever `T` is.
+bool genericCarrier(QualType t) {
+  t = t.getNonReferenceType();
+  if (!t->isDependentType() || t->isPointerType())
+    return false;
+  if (const auto *ts = t->getAs<TemplateSpecializationType>())
+    if (const auto *ct = llvm::dyn_cast_or_null<ClassTemplateDecl>(ts->getTemplateName().getAsTemplateDecl()))
+      if (const CXXRecordDecl *rd = ct->getTemplatedDecl(); rd && rd->hasAttr<PointerAttr>())
+        return false;
+  return true;
+}
+
+// A raw pointer, or a plain struct of them (a C handle such as `{void *ptr; size_t size;}`): in an unsafe
+// function's signature it carries no lifetime, as `*mut T` in Rust.
+bool rawHandle(QualType t) {
+  if (t->isPointerType())
+    return true;
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  return rd && rd->hasDefinition() && rd->isCLike() && !rd->hasAttr<PointerAttr>() && !rd->hasAttr<OwnerAttr>();
+}
+
+// A forwarding reference (`U &&` of a function template's own parameter): what it keeps is decided by the type an
+// instantiation deduces, as `P: Pattern<'a>` in Rust; it takes a hint only where the result is the reference itself.
+bool forwardingParam(QualType t) {
+  if (const auto *pe = t->getAs<PackExpansionType>())
+    t = pe->getPattern();
+  const auto *r = t->getAs<RValueReferenceType>();
+  if (!r)
+    return false;
+  QualType pointee = r->getPointeeTypeAsWritten();
+  if (const auto *pe = pointee->getAs<PackExpansionType>())
+    pointee = pe->getPattern();
+  return !pointee.hasQualifiers() && pointee->getAs<TemplateTypeParmType>() != nullptr;
+}
+
+// The pattern's declared type of parameter @p i of @p fd; past a pack's expansion, the pack's own (dependent) type.
+QualType patternParamType(const FunctionDecl *fd, unsigned i) {
+  const FunctionDecl *p = patternOf(fd);
+  const unsigned n = p->getNumParams();
+  if (n == 0)
+    return fd->getParamDecl(i)->getType();
+  for (unsigned k = 0; k < n; ++k)
+    if (p->getParamDecl(k)->isParameterPack())
+      return i >= k ? p->getParamDecl(k)->getType() : p->getParamDecl(i)->getType();
+  return i < n ? p->getParamDecl(i)->getType() : fd->getParamDecl(i)->getType();
+}
+
+bool ownsMemory(Facts &facts, const CXXRecordDecl *rd, bool maybe, int depth = 0, bool ownOnly = false);
+bool linksThroughCall(Facts &facts, const CXXMethodDecl *md, unsigned i, int depth = 0);
+bool addressEscapes(const FunctionDecl *fd, unsigned i);
+// A member's body, or its template's where this translation unit never instantiates it (an unused copy constructor).
+const Stmt *bodyOrPattern(const FunctionDecl *fd) {
+  if (fd->hasBody())
+    return fd->getBody();
+  if (const FunctionDecl *pattern = fd->getTemplateInstantiationPattern(); pattern && pattern->hasBody())
+    return pattern->getBody();
+  if (const FunctionDecl *member = fd->getInstantiatedFromMemberFunction(); member && member->hasBody())
+    return member->getBody();
+  return nullptr;
 }
 
 void note(bool needed, bool justified, bool written, bool &n, bool &j, bool &w, bool &seen) {
@@ -91,6 +156,11 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     return;
   if (md && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()))
     return;
+  // A coroutine returning a [[clang::coro_lifetimebound]] type: clang takes every parameter (and the object) as
+  // lifetimebound, which is what the frame does (it keeps them all). The type is the hint.
+  if (const FunctionDecl *def = fd->getDefinition(); def && llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
+    if (const CXXRecordDecl *rd = fd->getReturnType()->getAsCXXRecordDecl(); rd && rd->hasAttr<CoroLifetimeBoundAttr>())
+      return;
   const bool ctor = llvm::isa<CXXConstructorDecl>(fd);
   const bool member = md && !md->isStatic() && !ctor && !llvm::isa<CXXDestructorDecl>(md);
   const bool result = facts_.carrier(fd->getReturnType());
@@ -102,6 +172,13 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
   // from the first declaration (a header declares, a source file defines), and must be true wherever it is written.
   const FunctionDecl *first = patternOf(fd)->getFirstDecl();
   const bool apart = first != patternOf(fd)->getDefinition();
+  // For what a result borrows, apart means in another file than the declaration (a library's source), which some
+  // callers do not see: a template's or an inline function's definition later in the same header is seen by every
+  // caller, as the body itself.
+  const FunctionDecl *definition = patternOf(fd)->getDefinition();
+  const SourceManager &sm = fd->getASTContext().getSourceManager();
+  const bool unseen = apart && (!definition || sm.getFileID(sm.getExpansionLoc(first->getLocation())) !=
+                                                   sm.getFileID(sm.getExpansionLoc(definition->getLocation())));
   for (unsigned i = 0; i < fd->getNumParams(); ++i) {
     const QualType pt = fd->getParamDecl(i)->getType();
     const bool ref = pt->isReferenceType();
@@ -113,56 +190,279 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     }
     // lifetimebound on a reference says the result refers to the argument itself; on a view by value, to what
     // the view refers to.
+    // A copy of a generic value keeps only what its type borrows: no hint (see genericCarrier).
+    const bool flows = itself || carried;
+    const QualType declared = patternParamType(fd, i);
+    if (genericCarrier(declared))
+      carried = false;
+    if (forwardingParam(declared) && !fd->getReturnType()->isReferenceType())
+      itself = false;
+    // A class value that owns memory (a Vec, an Rc, a json) is the callee's own after the move: clang's
+    // lifetimebound there would bind the argument object, which dies with the call. What such a value borrows (its
+    // allocator) is in its type, as `Vec<T, &'a A>` in Rust; a view by value ([[gsl::Pointer]]) takes the hint.
+    if (!ref)
+      if (const CXXRecordDecl *rd = pt->getAsCXXRecordDecl();
+          rd && !rd->hasAttr<PointerAttr>() &&
+          (rd->hasAttr<OwnerAttr>() || Facts::sharedOwner(rd) || ownsMemory(facts_, rd, true)))
+        carried = false;
     const bool frees = facts_.releasesParam(fd, i);
     Hint &r = h.releases[i];
     note(frees && apart, frees, Facts::declaredFrees(fd, i).value_or(false), r.needed, r.justified, r.written, r.seen);
     // A raw pointer in an unsafe function's signature carries no lifetime, as in Rust (Box::from_raw): what the
     // function does with it (adopting it) is its callers' duty. What it frees is its interface, checked above.
-    if (!hints || (pt->isPointerType() && inUnsafeTier(fd)))
+    if (!hints || (rawHandle(pt) && inUnsafeTier(fd)))
       continue;
     Hint &b = h.bound[i];
-    note(ref ? itself : carried, itself || carried, Facts::paramBound(fd, i), b.needed, b.justified, b.written, b.seen);
+    const bool inner = flows && !itself && !ctor && facts_.paramFlowsInner(fd, i);
+    b.inner |= inner;
+    b.unseen |= unseen;
+    note((ref ? itself : carried) && !inner, flows && !inner, Facts::paramBound(fd, i), b.needed, b.justified,
+         b.written, b.seen);
     if (member) {
       const bool storesItself = ref && facts_.storesParam(fd, i, true);
-      const bool storesCarried = facts_.storesParam(fd, i, false);
+      const bool storesFlow = facts_.storesParam(fd, i, false);
+      const bool storesCarried = storesFlow && !genericCarrier(patternParamType(fd, i));
       Hint &c = h.capture[i];
-      note(ref ? storesItself : storesCarried, storesItself || storesCarried, Facts::paramCapturedByThis(fd, i),
+      const bool linked = linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i));
+      note(ref ? storesItself : storesCarried, storesItself || storesFlow || linked, Facts::paramCapturedByThis(fd, i),
            c.needed, c.justified, c.written, c.seen);
     } else if (ctor && Facts::paramCapturedByThis(fd, i)) {
       // A constructor's lifetimebound says it all; capture_by(this) there is allowed when it is true.
       Hint &c = h.capture[i];
-      note(false, itself || carried, true, c.needed, c.justified, c.written, c.seen);
+      note(false, flows, true, c.needed, c.justified, c.written, c.seen);
     }
   }
-  namedLifetimes(fd, apart, hints);
+  namedLifetimes(fd, unseen, hints);
   if (member && hints) {
     const auto from = static_cast<int>(facts_.memberResult(md));
     const bool object = (from & static_cast<int>(Facts::ResultFrom::object)) != 0;
-    note(object && !returnsSelf(md), from != 0, Facts::thisBound(fd), h.boundThis.needed, h.boundThis.justified,
-         h.boundThis.written, h.boundThis.seen);
+    // An unsafe raw getter (`unsafe_data()`) carries no lifetime, as Vec::as_ptr's; lifetimebound there is allowed,
+    // not required: clang then still catches a pointer taken from a temporary.
+    const bool rawUnsafe = inUnsafeTier(md) && md->getReturnType()->isPointerType();
+    note(object && !returnsSelf(md), from != 0 || rawUnsafe, Facts::thisBound(fd), h.boundThis.needed,
+         h.boundThis.justified, h.boundThis.written, h.boundThis.seen);
   }
 }
 
 namespace {
 // The class owns memory reached through it: a member it releases (proven, or `maybe`: one reaching code that may
 // release it), or a member of an owning class.
-bool ownsMemory(Facts &facts, const CXXRecordDecl *rd, bool maybe, int depth = 0) {
+// Whether @p e names parameter @p p, through member accesses, derefs and casts (`w.x`, `*p`, `std::addressof(p)`).
+bool namesParam(const Expr *e, const ParmVarDecl *p) {
+  for (int depth = 0; e && depth < 12; ++depth) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto *d = llvm::dyn_cast<DeclRefExpr>(e))
+      return d->getDecl() == p;
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e))
+      e = me->getBase();
+    else if (const auto *dme = llvm::dyn_cast<CXXDependentScopeMemberExpr>(e)) // in a template's pattern
+      e = dme->isImplicitAccess() ? nullptr : dme->getBase();
+    else if (const auto *u = llvm::dyn_cast<UnaryOperator>(e))
+      e = u->getSubExpr();
+    else if (const auto *c = llvm::dyn_cast<CallExpr>(e); c && c->getNumArgs() == 1 && !llvm::isa<CXXMemberCallExpr>(c))
+      e = c->getArg(0); // std::addressof(p), a hook accessor `get(&p)`
+    else if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e))
+      e = mc->getImplicitObjectArgument(); // `p.template mut_as<U>()`
+    else if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e); oc && oc->getNumArgs() == 1)
+      e = oc->getArg(0); // `*cancel` of a pointer class
+    else if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e); ce && ce->getNumArgs() == 1)
+      e = ce->getArg(0); // copied into a by-value pointer class parameter
+    else if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+      e = m->getSubExpr();
+    else if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
+      e = bt->getSubExpr();
+    else
+      return false;
+  }
+  return false;
+}
+
+// A pointer, possibly wrapped on the way into a pointer class (`value_ptr<R>(this)`, `std::addressof(core_)`).
+bool pointerSource(const Expr *e, ASTContext &ctx) {
+  for (int depth = 0; e && depth < 6; ++depth) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+      e = m->getSubExpr();
+    else if (const auto *b = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
+      e = b->getSubExpr();
+    else if (const auto *f = llvm::dyn_cast<CXXFunctionalCastExpr>(e))
+      e = f->getSubExpr();
+    else if (const auto *c = llvm::dyn_cast<CXXConstructExpr>(e); c && c->getNumArgs() >= 1)
+      e = c->getArg(0);
+    else
+      return !e->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull) &&
+             (e->getType()->isPointerType() || llvm::isa<CXXThisExpr>(e));
+  }
+  return false;
+}
+
+// The callee stores into the members of its parameter @p k (`w.reactor_ = this`): it links that argument.
+bool storesIntoParam(const FunctionDecl *callee, unsigned k) {
+  if (!callee)
+    return false;
+  if (!callee->hasBody()) // not instantiated here: its template's body
+    if (const FunctionDecl *pattern = callee->getTemplateInstantiationPattern())
+      callee = pattern;
+  if (k >= callee->getNumParams() || !callee->getBody())
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *p;
+    bool found = false;
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      if (b->getOpcode() != BO_Assign)
+        return true;
+      const Expr *lhs = b->getLHS()->IgnoreParenImpCasts();
+      const Expr *base = nullptr;
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(lhs))
+        base = me->getBase();
+      else if (const auto *dme = llvm::dyn_cast<CXXDependentScopeMemberExpr>(lhs); dme && !dme->isImplicitAccess())
+        base = dme->getBase(); // `w.reactor_ = this` in a template's pattern
+      found |= base && namesParam(base, p) && pointerSource(b->getRHS(), p->getASTContext());
+      return !found;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *o) { // `w.reactor_ = this` through a pointer wrapper
+      if (o->getOperator() != OO_Equal || o->getNumArgs() != 2)
+        return true;
+      const auto *lhs = llvm::dyn_cast<MemberExpr>(o->getArg(0)->IgnoreParenImpCasts());
+      found |= lhs && namesParam(lhs->getBase(), p) && pointerSource(o->getArg(1), p->getASTContext());
+      return !found;
+    }
+  } v;
+  v.p = callee->getParamDecl(k);
+  v.TraverseStmt(callee->getBody());
+  return v.found;
+}
+
+// The object itself: `*this`, `this`, or an accessor of it (`mut_as<U>()`, `derived()`).
+bool selfArgument(const Expr *e) {
+  for (int depth = 0; e && depth < 6; ++depth) {
+    e = e->IgnoreParenImpCasts();
+    if (llvm::isa<CXXThisExpr>(e))
+      return true;
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref)
+      e = u->getSubExpr();
+    else if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e); mc && mc->getNumArgs() == 0)
+      e = mc->getImplicitObjectArgument();
+    else
+      return false;
+  }
+  return false;
+}
+
+// A member function hands its object and parameter @p i to a call that links them (`reactor.arm_watch(*this, ...)`
+// stores the reactor into the watch): the object keeps the parameter, as a Rust `fn arm(&'r self, r: &'r R)`.
+bool linksThroughCall(Facts &facts, const CXXMethodDecl *md, unsigned i, int depth) {
+  const FunctionDecl *pattern = patternOf(md);
+  if (!pattern || i >= pattern->getNumParams() || !pattern->getBody() || depth > 5)
+    return false;
+  const FunctionDecl *body = md->hasBody() ? md : pattern;
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    const ParmVarDecl *p;
+    int depth;
+    bool found = false;
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *callee = c->getDirectCallee();
+      if (!callee)
+        return true;
+      const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c);
+      bool involves = mc && namesParam(mc->getImplicitObjectArgument(), p);
+      for (const Expr *a : c->arguments())
+        involves |= namesParam(a, p);
+      if (!involves)
+        return true;
+      for (unsigned k = 0; k < c->getNumArgs() && k < callee->getNumParams() && !found; ++k)
+        found = selfArgument(c->getArg(k)) && storesIntoParam(callee, k);
+      // Handed to a function of this object or of one of its members (`outer_slot_.connect(outer)`,
+      // `start(h, std::addressof(cancel))`) that keeps it: the object keeps it through that member.
+      const auto *cm = llvm::dyn_cast<CXXMethodDecl>(callee);
+      const Expr *obj = mc ? mc->getImplicitObjectArgument() : nullptr;
+      if (!found && cm && !cm->isStatic() && obj &&
+          (llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts()) || rootedAtThis(obj->IgnoreParenImpCasts())))
+        for (unsigned k = 0; k < c->getNumArgs() && k < callee->getNumParams() && !found; ++k)
+          found = namesParam(c->getArg(k), p) &&
+                  (facts->storesParam(callee, k, true) || facts->storesParam(callee, k, false) ||
+                   linksThroughCall(*facts, cm, k, depth + 1) ||
+                   (inUnsafeTier(callee) && addressEscapes(callee->hasBody() ? callee : patternOf(callee), k)));
+      return !found;
+    }
+  } v;
+  v.facts = &facts;
+  v.depth = depth;
+  v.p = body->getParamDecl(i);
+  v.TraverseStmt(body->getBody());
+  return v.found;
+}
+
+// An unsafe function's parameter whose address is stored or handed on (`*last_ptr_ = &node`, a link helper's
+// `get(&node)`): what keeps it is the function's stated contract, as an unsafe Rust fn linking a raw node.
+bool addressEscapes(const FunctionDecl *fd, unsigned i) {
+  if (!fd->getBody() || i >= fd->getNumParams())
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *p;
+    bool found = false;
+    bool VisitUnaryOperator(UnaryOperator *u) {
+      found |= u->getOpcode() == UO_AddrOf && namesParam(u->getSubExpr(), p);
+      return !found;
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      if (const FunctionDecl *callee = c->getDirectCallee(); callee && isStd(callee, "addressof"))
+        found |= c->getNumArgs() == 1 && namesParam(c->getArg(0), p);
+      return !found;
+    }
+  } v;
+  v.p = fd->getParamDecl(i);
+  v.TraverseStmt(fd->getBody());
+  return v.found;
+}
+
+// std's inline value wrappers: what they own is what their type arguments own.
+bool stdValueWrapper(const CXXRecordDecl *rd) {
+  const IdentifierInfo *id = rd->getIdentifier();
+  if (!id)
+    return false;
+  const llvm::StringRef n = id->getName();
+  return n == "pair" || n == "tuple" || n == "optional" || n == "variant" || n == "expected";
+}
+
+bool ownsMemory(Facts &facts, const CXXRecordDecl *rd, bool maybe, int depth, bool ownOnly) {
   rd = rd->getDefinition();
   if (!rd || depth > 8)
     return false;
   for (const FieldDecl *f : rd->fields()) {
+    // ownOnly: what the class itself owns. A value of its type argument (`E m_error`, an optional's payload) owns
+    // what that type does, as Rust's `Err(E)`: the type argument's own hints say so.
+    if (ownOnly && genericValueField(f))
+      continue;
     if (maybe ? facts.mayOwnField(f) : facts.ownedField(f))
       return true;
     if (const CXXRecordDecl *frd = f->getType()->getAsCXXRecordDecl()) {
       const Facts::StdKind k = Facts::stdKind(frd);
+      // A standard value wrapper (`std::pair<span<T>, span<T>>`, an optional) holds its values inline: it owns
+      // what they own.
+      if (k == Facts::StdKind::owner && stdValueWrapper(frd)) {
+        if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(frd))
+          for (const TemplateArgument &arg : spec->getTemplateArgs().asArray())
+            if (arg.getKind() == TemplateArgument::Type)
+              if (const CXXRecordDecl *ard = arg.getAsType()->getAsCXXRecordDecl()) {
+                const Facts::StdKind ak = Facts::stdKind(ard);
+                if (((ak == Facts::StdKind::owner && !stdValueWrapper(ard)) || ak == Facts::StdKind::shared ||
+                     ak == Facts::StdKind::erased) ||
+                    (ak == Facts::StdKind::none && ownsMemory(facts, ard, maybe, depth + 1, ownOnly)))
+                  return true;
+              }
+        continue;
+      }
       if (k == Facts::StdKind::owner || k == Facts::StdKind::shared || k == Facts::StdKind::erased)
         return true;
-      if (k == Facts::StdKind::none && ownsMemory(facts, frd, maybe, depth + 1))
+      if (k == Facts::StdKind::none && ownsMemory(facts, frd, maybe, depth + 1, ownOnly))
         return true;
     }
   }
   for (const CXXBaseSpecifier &b : rd->bases())
-    if (const CXXRecordDecl *brd = b.getType()->getAsCXXRecordDecl(); brd && ownsMemory(facts, brd, maybe, depth + 1))
+    if (const CXXRecordDecl *brd = b.getType()->getAsCXXRecordDecl();
+        brd && ownsMemory(facts, brd, maybe, depth + 1, ownOnly))
       return true;
   return false;
 }
@@ -254,6 +554,23 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
             diag(r->getParamDecl(i)->getLocation(), "RELOCO_LT(%0) on %1 is named by no RELOCO_LT_RETURN of %2: "
                                                     "lifetimebound and lifetime_capture_by say what it keeps")
                 << n << r->getParamDecl(i) << fd;
+  for (unsigned i = 0; i < fd->getNumParams(); ++i) {
+    bool innerName = false;
+    for (const FunctionDecl *r : pattern->redecls())
+      if (i < r->getNumParams())
+        for (llvm::StringRef n : Facts::lifetimes(r->getParamDecl(i), "reloco_lt_inner:")) {
+          innerName = true;
+          if (!llvm::is_contained(names, n))
+            diag(r->getParamDecl(i)->getLocation(), "RELOCO_LT_INNER(%0) on %1 is named by no RELOCO_LT_RETURN of %2")
+                << n << r->getParamDecl(i) << fd;
+        }
+    // The name claims only the referents' borrows; a body that hands out the argument's own contradicts it.
+    if (innerName && pattern->getDefinition() && facts_.paramFlows(fd, i) && !facts_.paramFlowsInner(fd, i))
+      diag(fd->getParamDecl(i)->getLocation(), "%0 is tagged RELOCO_LT_INNER, but the result of %1 refers to %0 "
+                                               "itself or to what it refers to: name it with RELOCO_LT or mark it "
+                                               "lifetimebound")
+          << fd->getParamDecl(i) << fd;
+  }
   if (!facts_.carrier(fd->getReturnType())) {
     if (!names.empty())
       diag(first->getLocation(), "%0 is declared RELOCO_LT_RETURN, but its result carries no borrow") << first;
@@ -266,8 +583,12 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
       const bool self = member && Facts::thisLifetime(fd, n);
       const bool field = member && Facts::fieldLifetime(md->getParent(), n);
       bool param = false;
-      for (unsigned i = 0; i < fd->getNumParams(); ++i)
+      for (unsigned i = 0; i < fd->getNumParams(); ++i) {
         param |= Facts::paramLifetime(fd, i, n);
+        for (const FunctionDecl *r : pattern->redecls())
+          if (i < r->getNumParams())
+            param |= llvm::is_contained(Facts::lifetimes(r->getParamDecl(i), "reloco_lt_inner:"), n);
+      }
       if (!self && !field && !param)
         diag(first->getLocation(), "RELOCO_LT_RETURN(%0) on %1 names a lifetime no parameter, field or "
                                    "RELOCO_LT_THIS carries")
@@ -288,7 +609,9 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
     }
     return;
   }
-  if (apart && member && hints && facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows)
+  // Lifetimebound written instead (Rust's elision, borrowing the object) overstates the borrow, which is allowed: an
+  // allocator's blocks come from its own regions and from pools it borrows alike.
+  if (apart && member && hints && !Facts::thisBound(fd) && facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows)
     diag(first->getLocation(), "the result of %0 borrows what the object borrows, not the object; callers that see "
                                "only this declaration take it to borrow the object (Rust's elision): tag the field "
                                "RELOCO_LT(name) and %0 RELOCO_LT_RETURN(name)")
@@ -325,7 +648,11 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
   // Hands out references into itself (an owner), or is built from what it borrows (a pointer).
   bool handsOut = false;
   bool builtFromBorrow = false;
+  // A member of a class template this translation unit never instantiates: what it hands out is unknown here.
+  bool unknownHandsOut = false;
   for (const CXXMethodDecl *m : rd->methods()) {
+    if (!m->hasBody() && !m->isStatic() && m->getTemplateInstantiationPattern() && facts_.carrier(m->getReturnType()))
+      unknownHandsOut = true;
     if (!m->hasBody() || m->isStatic())
       continue;
     if (const auto *c = llvm::dyn_cast<CXXConstructorDecl>(m)) {
@@ -337,6 +664,17 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
       handsOut |= (static_cast<int>(facts_.memberResult(m)) & static_cast<int>(Facts::ResultFrom::object)) != 0;
     }
   }
+  // What a base hands out (a CRTP string base's view of the derived class's buffer) is the object's too: it
+  // justifies a written Owner, and requires none (the base is where the reference is made).
+  bool baseHandsOut = false;
+  rd->forallBases([&](const CXXRecordDecl *base) {
+    for (const CXXMethodDecl *m : base->methods())
+      if (m->hasBody() && !m->isStatic() && !llvm::isa<CXXConstructorDecl>(m) && !llvm::isa<CXXDestructorDecl>(m) &&
+          !returnsSelf(m) &&
+          (static_cast<int>(facts_.memberResult(m)) & static_cast<int>(Facts::ResultFrom::object)) != 0)
+        baseHandsOut = true;
+    return !baseHandsOut;
+  });
   ClassHints &h = classes_[patternOf(rd)];
   if (Facts::sharedOwner(rd)) {
     // The declaration is a promise; its shape is checked: copies retain, the destructor releases.
@@ -349,10 +687,12 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
       if (!from || !Facts::sharedOwner(from))
         continue;
       copyable = true;
-      retains |= c->hasBody() && actsThroughMember(c->getBody(), 0);
+      const Stmt *body = bodyOrPattern(c);
+      retains |= body && actsThroughMember(body, 0);
     }
     const CXXDestructorDecl *dtor = rd->getDestructor();
-    const bool releases = dtor && dtor->hasBody() && actsThroughMember(dtor->getBody(), 0);
+    const Stmt *dtorBody = dtor ? bodyOrPattern(dtor) : nullptr;
+    const bool releases = dtorBody && actsThroughMember(dtorBody, 0);
     h.sharedSeen = true;
     h.sharedCopies |= copyable;
     h.sharedRetains |= retains;
@@ -360,11 +700,111 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
   }
   // Owner tells clang that references handed out die with the object: true of inline storage (an array member)
   // as well; it is required only where the memory is reached indirectly.
-  note(built && owns && handsOut, mayOwn || handsOut, rd->hasAttr<OwnerAttr>(), h.owner.needed, h.owner.justified,
-       h.owner.written, h.owner.seen);
+  note(built && ownsMemory(facts_, rd, false, 0, true) && handsOut,
+       mayOwn || handsOut || baseHandsOut || unknownHandsOut, rd->hasAttr<OwnerAttr>(), h.owner.needed,
+       h.owner.justified, h.owner.written, h.owner.seen);
   note(built && carries && !mayOwn && builtFromBorrow, carries && !owns, rd->hasAttr<PointerAttr>(), h.pointer.needed,
        h.pointer.justified, h.pointer.written, h.pointer.seen);
 }
+
+namespace {
+// A result that hands out a reference: `T &`, `T *`, a view (`gsl::Pointer`, std's views, `reference_wrapper`), or a
+// wrapper of one (`result<reference_wrapper<T>>`, `optional<span<T>>`).
+bool handsOutReference(QualType t, int depth = 0) {
+  if (t->isReferenceType() || t->isPointerType())
+    return true;
+  if (depth > 3)
+    return false;
+  // In a template's pattern: `result<std::reference_wrapper<T>>`, `iterator_of<T>`.
+  if (const auto *ts = t->getAs<TemplateSpecializationType>()) {
+    if (const TemplateDecl *td = ts->getTemplateName().getAsTemplateDecl())
+      if (const auto *trd = llvm::dyn_cast_or_null<CXXRecordDecl>(td->getTemplatedDecl()))
+        if (trd->hasAttr<PointerAttr>() || Facts::stdKind(trd) == Facts::StdKind::view)
+          return true;
+    for (const TemplateArgument &arg : ts->template_arguments())
+      if (arg.getKind() == TemplateArgument::Type && handsOutReference(arg.getAsType(), depth + 1))
+        return true;
+  }
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  if (!rd)
+    return false;
+  if (rd->hasAttr<PointerAttr>() || Facts::stdKind(rd) == Facts::StdKind::view)
+    return true;
+  if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    for (const TemplateArgument &arg : spec->getTemplateArgs().asArray())
+      if (arg.getKind() == TemplateArgument::Type && handsOutReference(arg.getAsType(), depth + 1))
+        return true;
+  return false;
+}
+
+// Rust's elision: a method taking `&self` that returns a reference is tied to `self` by its signature, whatever its
+// body does (`[T; 0]::get` still returns `Option<&T>` borrowing the array). An object lifetimebound on such a result
+// is that elided signature written out, never a false claim.
+bool elidedToObject(const FunctionDecl *fd) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  if (!md || md->isStatic() || llvm::isa<CXXConstructorDecl>(md))
+    return false;
+  if (handsOutReference(md->getReturnType()))
+    return true;
+  // A generic result (`template <typename T> result<T> get() const &`): some instantiation may be a view of the
+  // object (`get<string_view>()`), as a Rust generic's signature holds for every type.
+  const FunctionDecl *pattern = patternOf(fd);
+  return pattern && pattern->getReturnType()->isDependentType();
+}
+} // namespace
+
+namespace {
+// The template's pattern passes parameter @p i to a call it cannot resolve (`data_.try_clone(alloc)` with `data_` of
+// a parameter type): some instantiation may keep it, as a Rust generic's signature holds for every type. Its hint is
+// the generic signature's.
+bool passedToDependentCall(const FunctionDecl *fd, unsigned i) {
+  const FunctionDecl *pattern = patternOf(fd);
+  if (!pattern || i >= pattern->getNumParams() || !pattern->getBody())
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *param;
+    bool found = false;
+    bool uses(const Expr *e) {
+      struct R : RecursiveASTVisitor<R> {
+        const ParmVarDecl *p;
+        bool hit = false;
+        int depth = 0;
+        bool VisitDeclRefExpr(DeclRefExpr *d) {
+          hit |= d->getDecl() == p;
+          // A local made from it (`const allocator_ref a = c.alloc ? c.alloc : fallback;`).
+          if (const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
+              !hit && vd && vd->isLocalVarDecl() && vd->getInit() && depth < 3) {
+            R inner;
+            inner.p = p;
+            inner.depth = depth + 1;
+            inner.TraverseStmt(const_cast<Expr *>(vd->getInit()));
+            hit = inner.hit;
+          }
+          return !hit;
+        }
+      } r;
+      r.p = param;
+      r.TraverseStmt(const_cast<Expr *>(e));
+      return r.hit;
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      if (!c->isTypeDependent() && c->getDirectCallee())
+        return true;
+      for (const Expr *a : c->arguments())
+        found |= uses(a);
+      return !found;
+    }
+    bool VisitCXXUnresolvedConstructExpr(CXXUnresolvedConstructExpr *c) {
+      for (const Expr *a : c->arguments())
+        found |= uses(a);
+      return !found;
+    }
+  } v;
+  v.param = pattern->getParamDecl(i);
+  v.TraverseStmt(pattern->getBody());
+  return v.found;
+}
+} // namespace
 
 void AnnotationCheck::onEndOfTranslationUnit() {
   for (auto &[fd, h] : functions_) {
@@ -379,7 +819,17 @@ void AnnotationCheck::onEndOfTranslationUnit() {
                                     : "the result may refer to %0: mark it lifetimebound (RELOCO_LIFETIMEBOUND) so "
                                       "clang sees the borrow")
             << p;
-      else if (b.seen && b.written && !b.justified)
+      else if (b.seen && b.inner && b.unseen && !b.written && !Facts::namedParamInner(fd, i))
+        diag(p->getLocation(), "the result carries what %0's referents borrow, and callers that see only this "
+                               "declaration cannot tell: tag it RELOCO_LT_INNER(name) and the function "
+                               "RELOCO_LT_RETURN(name)")
+            << p;
+      else if (b.seen && b.written && !b.justified && b.inner)
+        diag(p->getLocation(), "%0 is marked lifetimebound, but the result carries only what its referents borrow "
+                               "(an element copied out of it), not %0 itself: drop the mark (Rust: "
+                               "`&'t [T<'s>] -> R<'s>`)")
+            << p;
+      else if (b.seen && b.written && !b.justified && !passedToDependentCall(fd, i))
         diag(p->getLocation(), ctor ? "%0 is marked lifetimebound, but the object never keeps it"
                                     : "%0 is marked lifetimebound, but the result never refers to it")
             << p;
@@ -404,7 +854,7 @@ void AnnotationCheck::onEndOfTranslationUnit() {
       diag(first->getLocation(), "the result refers to the object: mark %0 lifetimebound (RELOCO_LIFETIMEBOUND "
                                  "after the parameter list) so clang sees the borrow")
           << first;
-    else if (t.seen && t.written && !t.justified)
+    else if (t.seen && t.written && !t.justified && !elidedToObject(fd))
       diag(first->getLocation(), "%0 is marked lifetimebound, but its result never refers to the object") << first;
   }
   for (auto &[rd, h] : classes_) {

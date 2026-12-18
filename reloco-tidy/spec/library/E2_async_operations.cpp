@@ -46,9 +46,9 @@ void bad_buffer_dies_before_completion() {
     reloco::vector<char> buf;
     for (int i = 0; i < 64; ++i)
       (void)buf.try_push_back('.');
-    r.submit(reloco::span<char>(buf)); // expect: reloco-borrow-check @dies
+    r.submit(reloco::span<char>(buf)); // expect: reloco-borrow @dies
   }
-  r.complete(); // expect: reloco-borrow-check @dies
+  r.complete(); // expect: reloco-borrow @dies
 }
 
 // case: good buffer_outlives_completion run
@@ -69,7 +69,7 @@ void bad_buffer_reallocated_while_pending() {
   e2::reactor r;
   r.submit(reloco::span<char>(buf));
   for (int i = 0; i < 64; ++i)
-    (void)buf.try_push_back('.'); // expect: reloco-borrow-check
+    (void)buf.try_push_back('.'); // expect: reloco-borrow
   r.complete();
 }
 
@@ -78,7 +78,7 @@ namespace e2_helper {
 inline void start_read(e2::reactor &r) noexcept {
   reloco::vector<char> buf;
   (void)buf.try_push_back('.');
-  r.submit(reloco::span<char>(buf)); // expect: reloco-escaping-local
+  r.submit(reloco::span<char>(buf)); // expect: reloco-borrow
 }
 } // namespace e2_helper
 void bad_local_buffer_submitted_by_helper() {

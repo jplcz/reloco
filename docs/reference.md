@@ -155,7 +155,7 @@ where, not a tutorial.
 | `lazy_cell.hpp` | `lazy_cell<T, F>` | Single-threaded lazily initialized value matching Rust's `std::cell::LazyCell<T, F>` (see [once-cell.md](once-cell.md)) |
 | `poll.hpp` | `poll<T>`, `is_future_v`, `future_output_t` | Rust `Poll<T>` and a `Future` trait: ready or pending (see [poll-waker.md](poll-waker.md)) |
 | `waker.hpp` | `waker`, `context` | Allocation-free wake callback and the polling context, matching Rust's `Waker`/`Context` |
-| `poll_task.hpp` | `poll_task<T>`, `waker_slot` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
+| `poll_task.hpp` | `poll_task<T>` | C++20 adapter that drives a `task<T>` through `poll(context&)` |
 | `executor.hpp` | `static_executor<N>` | C++20 fixed-capacity task executor: `try_spawn`, `run_until_idle`, `block_on` (see [executor.md](executor.md)) |
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
 | `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
@@ -190,7 +190,7 @@ where, not a tutorial.
 | `boost_intrusive_safe_interval_bs_set.hpp`, `boost_intrusive_safe_interval_avl_set.hpp` | `boost_intrusive::safe_interval_bs_set<T, StartOf, EndOf, Options...>`/`make_safe_interval_bs_set<T>(start_of, end_of)`/`bs_set_interval_start_compare<T, StartOf>`, `safe_interval_avl_set<T, StartOf, EndOf, Options...>`/`make_safe_interval_avl_set<T>(start_of, end_of)`/`avl_set_interval_start_compare<T, StartOf>` | Tree-based siblings of `safe_interval_list` above, built on `boost::intrusive::bs_set`/`avl_set` instead of `boost::intrusive::list`, offering the exact same API surface (`find_containing`, `find_overlap`, `find_gap`, `find_random_gap`, `for_each_gap`, `try_resize` (both overloads), `try_rebase`, `merge_adjacent`) plus a runtime `*_interval_start_compare` heterogeneous comparator (one distinct type per container family, to avoid an ODR clash if a program uses both; passed via `boost::intrusive::compare<>`) that orders by `StartOf` and also accepts a raw `Address` key, so `lower_bound`/`upper_bound`/`find` work directly against an address without constructing a dummy `T`; `insert_sorted(node)` returns `result<T*>` here (not `void`) since the tree's `insert_unique()` rejects a duplicate `start_of()` with `error::already_exists`; `find_containing()` and `insert_sorted()`/`try_resize()`/`try_rebase()`'s repositioning are `O(log n)` (vs. the list version's `O(n)`), while `find_overlap()`/`try_resize()`'s own overlap check/`merge_adjacent()` remain `O(n)` linear scans in both |
 | `fault_injection.hpp` | `fault_injector<Tag, Args...>`, `fault_armed<Tag, Args...>()`, `RELOCO_FAULT_POINT(Tag)`, `RELOCO_FAULT_POINT_ARGS(Tag, ...)`, `RELOCO_FAULT_TAG(name)`, `RELOCO_FAULT_INJECTOR(var, Tag, ...)` | Header-based, opt-in (`RELOCO_ENABLE_FAULT_INJECTION`) fault injection framework for deterministically reproducing concurrency races in single-threaded tests; caller-owned, stackable scoped control blocks, backed by unowned `tls_provider<void *, ...>` pointer(s) -- one shared TLS slot for the whole program by default, or one per `Tag` under `RELOCO_FAULT_INJECTION_UNLIMITED_TLS` -- the framework itself never allocates |
 | `fault_injection_patterns.hpp` | `RELOCO_FAULT_MUTATE`, `RELOCO_FAULT_SET`, `RELOCO_FAULT_SPY`, `RELOCO_FAULT_FIRE_N`, `RELOCO_FAULT_FIRE_ONCE`, `RELOCO_FAULT_WHEN`, `RELOCO_FAULT_SKIP_N`, `RELOCO_FAULT_NTH`, `RELOCO_FAULT_EVERY_N`, `RELOCO_FAULT_TOGGLE`, `RELOCO_FAULT_INCREMENT` | Convenience macros, built entirely on `fault_injection.hpp`'s own public/`detail` API, for common and more advanced fault-arming patterns: overwrite/mutate/toggle/nudge a single exposed value, count firings, fire only the first *N* times (or once) or only after skipping the first *N*, fire on exactly one or every *N*'th hit, or fire only when a predicate over the exposed arguments holds |
-| `lifetime.hpp` | `RELOCO_LIFETIMEBOUND`, `RELOCO_OWNER`, `RELOCO_POINTER`, `RELOCO_UNSAFE_BUFFER_USAGE`, ... | Compiler-specific lifetime/ownership/safe-buffers annotation macros |
+| `lifetime.hpp` | `RELOCO_LIFETIMEBOUND`, `RELOCO_OWNER`, `RELOCO_POINTER`, `RELOCO_UNSAFE`, ... | Compiler-specific lifetime/ownership/safe-buffers annotation macros |
 | `rvalue_safety.hpp` | `RELOCO_BLOCK_RVALUE_ACCESS` | Deletes rvalue accessors that would otherwise dangle past a temporary |
 | `reloco_config.hpp` | (user override header hook) | How to override library-wide defaults from `detail/porting/reloco_user_config.hpp` |
 
@@ -543,7 +543,7 @@ Element access follows the same checked/`try_*`/`unsafe_*` tri-tier
 convention as `string_view`/`span`/`array`: `operator[]`/`at()`/`front()`/
 `back()` assert; `try_at()`/`try_front()`/`try_back()` return
 `reloco::result<...>`; `unsafe_at()`/`unsafe_front()`/`unsafe_back()`/
-`unsafe_c_str()` are `RELOCO_UNSAFE_BUFFER_USAGE`-gated escape hatches.
+`unsafe_c_str()` are `RELOCO_UNSAFE` escape hatches.
 `data()` is always safe (points at a shared static null character when
 empty, never `nullptr`). `view()` and implicit conversions to
 `reloco::string_view`/`std::string_view` provide borrowed access; explicit
@@ -691,7 +691,7 @@ convention as `span`/`array`/`string`: `operator[]`/`front()`/`back()`
 assert (there is no separately named `at()` — `operator[]` itself is the
 checked tier); `try_at()`/`try_front()`/`try_back()` return
 `reloco::result<...>`; `unsafe_at()`/`unsafe_data()` are
-`RELOCO_UNSAFE_BUFFER_USAGE`-gated escape hatches. `data()`/`front()`/
+`RELOCO_UNSAFE` escape hatches. `data()`/`front()`/
 `back()` assert the vector is non-empty; `try_data()`/`try_front()`/
 `try_back()` fail with `error::container_empty` instead.
 
@@ -1143,7 +1143,7 @@ auto tx = q.begin_read();     // consumer thread
 
 Producer API: `write_slices(min_space)`, `commit(count)`,
 `try_write(span<const T>)`, `try_push(value)`, `try_write_object<U>`,
-`try_emplace<U>` (`RELOCO_UNSAFE_BUFFER_USAGE`-gated placement-new),
+`try_emplace<U>` (an unsafe placement-new, marked `RELOCO_UNSAFE`),
 `begin_write(min_space)` (returns a typestate-checked `write_tx`).
 
 Consumer API: `read_slices(min_elements)`, `consume(count)`,
@@ -2320,7 +2320,7 @@ Self-aliasing appends/inserts (e.g. `s.try_append(s.view())`) are handled
 correctly by temporarily materializing the overlapping source view, exactly
 as `basic_string` does. Read-only access follows the same checked/`try_*`/
 `unsafe_*` convention as `basic_string`/`string_view`, including a
-`RELOCO_UNSAFE_BUFFER_USAGE`-gated `unsafe_c_str()` for interop with
+`RELOCO_UNSAFE` `unsafe_c_str()` for interop with
 null-terminated-string APIs.
 
 Like the other fixed-capacity types, `basic_inline_string<Capacity, CharT,
@@ -2352,7 +2352,7 @@ Access follows the checked/fallible/unsafe convention used throughout
 reloco: `value()`/`operator*`/`operator->` use `RELOCO_ASSERT` to trap on
 empty access; `try_value()` returns `result<std::reference_wrapper<T>>` and
 `ok_or(error)` bridges directly into a `result<T>` pipeline; `unsafe_value()`/
-`unsafe_ptr()` are `RELOCO_UNSAFE_BUFFER_USAGE`-gated, debug-only-checked
+`unsafe_ptr()` are marked `RELOCO_UNSAFE`, debug-only-checked
 escape hatches. `emplace(...)` destroys any held value and constructs a new
 one in place, returning a borrowed reference to it.
 `reloco::is_trivially_relocatable<optional<T>>` follows `T`'s own
@@ -2487,8 +2487,8 @@ re-derived; only genuine gaps are added:
      pipeline. `as<T>()` is the `optional`-returning sibling of the same
      tier: like `std::get_if<T>(this)`, but bridges into
      `optional<std::reference_wrapper<T>>` instead of a raw pointer.
-  3. **Unsafe:** `unsafe_get<T>()` is explicitly gated behind
-     `RELOCO_UNSAFE_BUFFER_USAGE` and only checked via
+  3. **Unsafe:** `unsafe_get<T>()` is explicitly marked
+     `RELOCO_UNSAFE` and only checked via
      `RELOCO_DEBUG_ASSERT`, exactly like `optional<T>::unsafe_value()`.
 
 `reloco::overloaded<Fs...>` (with its deduction guide) -- the "ad-hoc
@@ -2573,7 +2573,7 @@ assert(f(1) == 2);
 ```
 
 `operator()` is the checked tier (`RELOCO_ASSERT`s if empty);
-`unsafe_invoke()` is the `RELOCO_UNSAFE_BUFFER_USAGE`-gated unsafe tier that
+`unsafe_invoke()` is the unsafe tier, marked `RELOCO_UNSAFE`, that
 skips the empty check. The class carries `-Wconsumed` typestate annotations
 (`RELOCO_CONSUMABLE`/`RELOCO_CALLABLE_WHEN`/`RELOCO_SET_TYPESTATE`) so Clang
 flags invoking a default-constructed or moved-from instance. Relocation
@@ -2716,7 +2716,7 @@ if (ptr)
 ```
 
 `operator*`/`operator->`/`get()` are checked (`RELOCO_ASSERT` on null);
-`unsafe_get()` skips that check and is `RELOCO_UNSAFE_BUFFER_USAGE`-gated.
+`unsafe_get()` skips that check and is marked `RELOCO_UNSAFE`.
 No copy constructor: use `T`'s own `try_clone`/`try_clone_at` explicitly for
 a deep copy. `reloco::is_trivially_relocatable<unique_ptr<T>>` is always
 `true`, regardless of `T` (see [Trivial relocation](relocatable.md)).
@@ -2788,7 +2788,7 @@ It stays alive across aliasing constructors and `*_pointer_cast`s, and `weak_ptr
 `default_allocator()`. `static_pointer_cast`/`dynamic_pointer_cast`/
 `const_pointer_cast`/`reinterpret_pointer_cast` mirror the `std::shared_ptr`
 casts. `operator*`/`operator->`/`get()` are checked; `unsafe_get()` skips
-the null check and is `RELOCO_UNSAFE_BUFFER_USAGE`-gated; `try_get()`
+the null check and is marked `RELOCO_UNSAFE`; `try_get()`
 returns `result<T *>`. `reloco::is_trivially_relocatable<shared_ptr<T>>`
 and `<weak_ptr<T>>` are always `true`, regardless of `T` (see
 [Trivial relocation](relocatable.md)).
@@ -3727,7 +3727,7 @@ Type-erased, two-word handle (`allocator_ref`) to an allocator backend
 described by a `Tag` + `allocator_traits<Tag>` specialization — no virtual
 base class, no vtable-carrying inheritance. Every operation
 (`allocate`/`deallocate`/`expand_in_place`/`reallocate`/`advise`) returns
-`reloco::result<T>` and is `RELOCO_UNSAFE_BUFFER_USAGE`-gated (raw sized
+`reloco::result<T>` and is marked `RELOCO_UNSAFE` (raw sized
 pointers, no bounds-tracked alternative). See
 [Extending reloco](extending.md) for how to add a new backend.
 
@@ -5511,14 +5511,14 @@ auto entry = config_path.get_or_try_init([]() -> reloco::result<reloco::string> 
   return load_config_path(); // returns result<string>
 });
 if (entry)
-  use_path(**entry);
+  use_path(entry.value().get());
 ```
 
 - `try_set(T)` -> `result<void>`: fails with `error::already_exists` if
   the cell is already initialized (matching Rust's `OnceLock::set`, minus
   recovering the rejected value -- reloco's single `error` enum carries no
   payload).
-- `get_or_try_init(F)` -> `result<T *>`, where `F` is invocable as
+- `get_or_try_init(F)` -> `result<std::reference_wrapper<const T>>`, where `F` is invocable as
   `result<T>()`: returns the existing value if already initialized,
   otherwise blocks concurrent callers while exactly one of them runs `F`
   and stores its result. If `F` fails, the cell reverts to empty so a
@@ -5528,8 +5528,10 @@ if (entry)
   `result<T>()`) and assumed to never fail: infallible convenience
   wrapper around `get_or_try_init`, matching Rust's stable
   `OnceLock::get_or_init`.
-- `get()`/`get_mut()` -> `const T *`/`T *`: `nullptr` if not yet
-  initialized, never blocking.
+- `try_get()`/`try_get_mut()` -> `result<std::reference_wrapper<const T>>`/
+  `result<std::reference_wrapper<T>>`: `error::not_initialized` if not yet
+  initialized, never blocking. `try_get_mut` takes the cell exclusively, as
+  Rust's `get_mut(&mut self)` does.
 - `take()` -> `result<T>`: resets the cell to empty and returns the
   previous value, failing with `error::not_initialized` if the cell was
   already empty (matching Rust's `OnceLock::take(&mut self)`, which
@@ -5905,10 +5907,10 @@ whether that object has since been recycled.
 A `-Wconsumed` typestate-tracked wrapper over `alignas(T) sizeof(T)` raw
 storage, mathematically preventing (on Clang) both reading before
 initialization and double-initialization without an intervening
-`destroy()`. Every accessor is additionally `RELOCO_UNSAFE_BUFFER_USAGE`-
-gated, since manual placement-new/explicit-destructor lifetime management
-is exactly the kind of code that `-Wunsafe-buffer-usage` exists to make
-visible at the call site.
+`destroy()`. Every accessor is additionally marked `RELOCO_UNSAFE`, since
+manual placement-new/explicit-destructor lifetime management is exactly the
+kind of code that reloco-tidy's `reloco-unsafe` rule makes visible, with a
+reason, at the call site.
 
 ```cpp
 reloco::uninit<TelemetryPacket> pkt; // starts in the 'consumed' (empty) state
@@ -6204,9 +6206,8 @@ injection](fault-injection.md) for the full guide.
 Compiler-feature-detected macros used throughout the library:
 `RELOCO_LIFETIMEBOUND` (Clang `[[clang::lifetimebound]]`),
 `RELOCO_OWNER`/`RELOCO_POINTER` (GSL owner/pointer annotations for static
-analyzers), `RELOCO_UNSAFE_BUFFER_USAGE`/`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
-`RELOCO_END_UNSAFE_BUFFER_USAGE` (Clang `-Wunsafe-buffer-usage` opt-in
-gating), and `RELOCO_BLOCK_RVALUE_ACCESS(Type)` (deletes a container's
+analyzers), `RELOCO_UNSAFE("reason")` (Rust's `unsafe`, on a block or a
+function, checked by [reloco-tidy](reloco-tidy.md)), and `RELOCO_BLOCK_RVALUE_ACCESS(Type)` (deletes a container's
 rvalue accessors so a borrow can never outlive a temporary). See
 [Lifetime safety](lifetime-safety.md).
 

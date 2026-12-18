@@ -2,8 +2,10 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule C8: a constructor or destructor does not call a virtual function of its own object, directly or through a
-// member it calls: the derived part does not exist yet (or any more), and a pure virtual has no body to run.
+// Rule C8: a constructor or destructor does not reach a pure virtual function of its own object, directly or
+// through a member it calls: the derived part does not exist yet (or any more), so the call dispatches to the class
+// being built, where a pure virtual has no body to run. (A call to a virtual with a body runs that class's version,
+// which is defined behaviour.)
 //
 // Rust:      no inheritance; a trait object exists only after its value is complete.
 // Prevents:  calling a pure virtual function (undefined behaviour: the program dies through the runtime's handler).
@@ -20,7 +22,7 @@ namespace c8 {
 struct task {
   task() { start(); }
   virtual ~task() = default;
-  void start() { sink(run()); } // expect: reloco-virtual-call-in-ctor
+  void start() { sink(run()); } // expect: reloco-uninit
   virtual long run() = 0;
 };
 struct job : task {
@@ -32,7 +34,7 @@ void bad_pure_virtual_from_constructor() { c8::job j; }
 // case: bad virtual_from_destructor
 namespace c8_dtor {
 struct task {
-  virtual ~task() { sink(done()); } // expect: reloco-virtual-call-in-ctor
+  virtual ~task() { sink(done()); } // expect: reloco-uninit
   virtual long done() = 0;
 };
 } // namespace c8_dtor

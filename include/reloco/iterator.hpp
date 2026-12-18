@@ -135,7 +135,7 @@ template <typename Item>
 [[nodiscard]] constexpr std::enable_if_t<!has_as_known_v<unwrapped_raw_t<Item>>,
                                          unwrap_return_t<Item> // <--- Replaces decltype(auto)
                                          >
-unwrap_item(Item &item) noexcept {
+unwrap_item(Item &item RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (is_reference_wrapper_v<std::remove_reference_t<Item>>) {
     return item.get();
   } else {
@@ -147,7 +147,7 @@ template <typename Item>
 [[nodiscard]] constexpr std::enable_if_t<has_as_known_v<unwrapped_raw_t<Item>>,
                                          unwrap_return_t<Item> // <--- Replaces decltype(auto)
                                          >
-unwrap_item(Item &item) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
+unwrap_item(Item &item RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
   if constexpr (is_reference_wrapper_v<std::remove_reference_t<Item>>) {
     return item.get().as_known();
   } else {
@@ -164,7 +164,7 @@ struct is_double_ended<T, std::void_t<decltype(std::declval<T &>().next_back_imp
 
 // Moves an owned item out, but copies the target of a `std::reference_wrapper`
 // (the element still belongs to the source container).
-template <typename Item> constexpr decltype(auto) forward_item(Item &item) noexcept {
+template <typename Item> constexpr decltype(auto) forward_item(Item &item RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (is_reference_wrapper_v<Item>) {
     return item.get();
   } else {
@@ -249,7 +249,10 @@ public:
     [[nodiscard]] reference operator*() noexcept RELOCO_LIFETIMEBOUND { return detail::unwrap_item(*current_); }
 
     cursor &operator++() & noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { current_ = owner_->next(); }
+      RELOCO_UNSAFE(
+          "owner_ is the adaptor whose begin() made this cursor (lifetimebound), alive while the cursor is used") {
+        current_ = owner_->next();
+      }
       return *this;
     }
 
@@ -263,7 +266,7 @@ public:
   private:
     friend class iterator_adaptor;
 
-    explicit cursor(Derived &owner) noexcept : owner_(&owner), current_(owner.next()) {}
+    explicit cursor(Derived &owner RELOCO_LIFETIMEBOUND) noexcept : owner_(&owner), current_(owner.next()) {}
 
     Derived *owner_{nullptr};
     optional<item_type> current_{};
@@ -718,7 +721,9 @@ public:
 
 private:
   [[nodiscard]] Derived &derived() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+    RELOCO_UNSAFE("iterator_adaptor is only a CRTP base: every object of it is the base of a Derived") {
+      return static_cast<Derived &>(*this);
+    }
   }
 };
 
@@ -751,7 +756,8 @@ public:
   [[nodiscard]] optional<item_type> next_impl() noexcept {
     if (current_ == last_)
       return optional<item_type>();
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("current_ != last_ (checked above); the pair came from a range through iter(), which borrows it, so "
+                  "it walks that range's elements") {
       item_type ref(*current_);
       ++current_;
       return ref;
@@ -766,7 +772,8 @@ public:
     if (current_ == last_) {
       return optional<item_type>();
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("current_ != last_ (checked above), so last_ can step back onto an element; the pair came from a "
+                  "range through iter(), which borrows it, so it walks that range's elements") {
       --last_;
       return item_type(*last_);
     }
@@ -785,12 +792,12 @@ private:
  * `range` were a temporary (see the file-level docs for the analogous
  * `begin()`/`end()` rvalue-blocking rationale).
  */
-template <typename Range> [[nodiscard]] auto iter(Range &range) noexcept {
+template <typename Range> [[nodiscard]] auto iter(Range &range RELOCO_LIFETIMEBOUND) noexcept {
   return range_iterator<decltype(range.begin())>(range.begin(), range.end());
 }
 
 /** @copydoc iter(Range&) */
-template <typename Range> [[nodiscard]] auto iter(const Range &range) noexcept {
+template <typename Range> [[nodiscard]] auto iter(const Range &range RELOCO_LIFETIMEBOUND) noexcept {
   return range_iterator<decltype(range.begin())>(range.begin(), range.end());
 }
 
@@ -1126,7 +1133,9 @@ public:
       if (current_.has_value()) {
         if (inner_it_ != inner_end_) {
           optional<item_type> item = take_current();
-          RELOCO_UNSAFE("@@REASON@@") { ++inner_it_; }
+          RELOCO_UNSAFE("inner_it_ != inner_end_ (checked above), and both iterate the inner range current_ holds") {
+            ++inner_it_;
+          }
           return item;
         }
         current_.reset();
@@ -1145,11 +1154,17 @@ private:
   // moves on); a trivially copyable owned range (an array of scalars) is copied from.
   optional<item_type> take_current() noexcept {
     if constexpr (detail::flatten_yields_references_v<Upstream> || std::is_trivially_copyable_v<inner_type>) {
-      RELOCO_UNSAFE("@@REASON@@") { return item_type(*inner_it_); }
+      RELOCO_UNSAFE(
+          "callers check inner_it_ != inner_end_, so inner_it_ is on an element of the inner range current_ holds") {
+        return item_type(*inner_it_);
+      }
     } else {
       static_assert(std::is_nothrow_move_constructible_v<item_type>,
                     "flatten: elements of a range held by value are moved out and must be nothrow-movable");
-      RELOCO_UNSAFE("@@REASON@@") { return item_type(std::move(*inner_it_)); }
+      RELOCO_UNSAFE("callers check inner_it_ != inner_end_, so inner_it_ is on an element of the inner range current_ "
+                    "holds; it is moved from once, then stepped past") {
+        return item_type(std::move(*inner_it_));
+      }
     }
   }
 

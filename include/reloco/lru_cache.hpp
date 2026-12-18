@@ -160,14 +160,18 @@ public:
     constexpr const_iterator() noexcept = default;
 
     [[nodiscard]] value_type operator*() const noexcept {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("nodes_ is the node table of the cache whose begin()/end() made this iterator (lifetimebound); "
+                    "operator[] and value() check idx_") {
         const node &n = nodes_->operator[](idx_).value();
         return value_type(n.key, n.value);
       }
     }
 
     const_iterator &operator++() & noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { idx_ = nodes_->operator[](idx_).value().next; }
+      RELOCO_UNSAFE("nodes_ is the node table of the cache whose begin() made this iterator (lifetimebound); "
+                    "operator[] and value() check idx_") {
+        idx_ = nodes_->operator[](idx_).value().next;
+      }
       return *this;
     }
     const_iterator operator++(int) noexcept {
@@ -185,7 +189,8 @@ public:
 
   private:
     friend class lru_cache;
-    const_iterator(const vector<optional<node>> *nodes, size_type idx) noexcept : nodes_(nodes), idx_(idx) {}
+    const_iterator(const vector<optional<node>> *nodes RELOCO_LIFETIMEBOUND, size_type idx) noexcept
+        : nodes_(nodes), idx_(idx) {}
 
     const vector<optional<node>> *nodes_ = nullptr;
     size_type idx_ = npos;
@@ -266,10 +271,10 @@ public:
 
   [[nodiscard]] result<lru_cache> try_clone() const noexcept { return try_clone(nodes_.get_allocator()); }
 
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] allocator_ref get_allocator() const & noexcept { return nodes_.get_allocator(); }
 
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] allocator_ref get_allocator() const && = delete;
 
   [[nodiscard]] size_type size() const noexcept { return index_.size(); }
@@ -404,8 +409,10 @@ public:
   }
 
   /** @brief Most- to least-recently-used iteration. Never promotes. */
-  [[nodiscard]] const_iterator begin() const noexcept { return const_iterator(&nodes_, head_); }
-  [[nodiscard]] const_iterator end() const noexcept { return const_iterator(&nodes_, npos); }
+  [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(&nodes_, head_); }
+  [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(&nodes_, npos); }
+  const_iterator begin() const && = delete;
+  const_iterator end() const && = delete;
 
 private:
   void list_unlink(size_type idx) noexcept {

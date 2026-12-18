@@ -182,7 +182,7 @@ namespace detail {
 [[nodiscard]] constexpr std::uint64_t type_id_name_key(const char *RELOCO_STATIC_STR name) noexcept {
   std::uint64_t h = UINT64_C(0xcbf29ce484222325);
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("name is a static registered type name, a NUL-terminated literal (RELOCO_STATIC_STR)") {
     for (; *name != '\0'; ++name) {
       h ^= static_cast<unsigned char>(*name);
       h *= UINT64_C(0x100000001b3);
@@ -212,14 +212,18 @@ struct type_id_ident {
   if (base.key == 0 || base.quals >= (UINT32_C(1) << 28))
     return {}; // unregistered base, or a chain too deep to encode: address identity
   const std::uint64_t h = (base.key ^ code) * UINT64_C(0x100000001b3);
-  RELOCO_UNSAFE("@@REASON@@") { return {h != 0 ? h : 1, base.name, base.quals * 8 + code}; }
+  RELOCO_UNSAFE(
+      "base.name is a static registered type name (or null for an unregistered base), carried along unchanged") {
+    return {h != 0 ? h : 1, base.name, base.quals * 8 + code};
+  }
 }
 
 /** @brief Compares two registered names (only reached when their keys already match). */
 [[nodiscard]] constexpr bool type_id_names_equal(const char *RELOCO_STATIC_STR a,
                                                  const char *RELOCO_STATIC_STR b) noexcept {
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("a and b are static registered type names, each NUL-terminated; the walk stops at a's end or the "
+                "first difference") {
     for (; *a != '\0' && *a == *b; ++a, ++b) {
     }
     const bool equal = *a == *b;
@@ -310,7 +314,9 @@ namespace detail {
  * registration of the qualified type itself (`RELOCO_TYPE_ID_NAME(const T, ...)`) takes precedence. */
 template <typename T> [[nodiscard]] constexpr type_id_ident type_id_ident_of() noexcept {
   if constexpr (type_id_name_key_of<type_id_tag<T>>::value != 0) {
-    RELOCO_UNSAFE("@@REASON@@") { return {type_id_name_key_of<type_id_tag<T>>::value, type_id_tag<T>::name(), 0}; }
+    RELOCO_UNSAFE("the tag's name() returns its static registered name") {
+      return {type_id_name_key_of<type_id_tag<T>>::value, type_id_tag<T>::name(), 0};
+    }
   } else if constexpr (std::is_lvalue_reference_v<T>) {
     return type_id_qualify(type_id_ident_of<std::remove_reference_t<T>>(), 4);
   } else if constexpr (std::is_rvalue_reference_v<T>) {
@@ -334,7 +340,7 @@ template <typename T> [[nodiscard]] constexpr type_id_ident type_id_ident_of() n
  * @brief Opaque, process-wide type identity established without RTTI,
  * matching Rust's `std::any::TypeId`. See the file-level docs for details.
  */
-// NOLINTNEXTLINE(reloco-pointer-annotation): identity token compared by address, never dereferenced.
+// Identity token compared by address, never dereferenced.
 class RELOCO_EXPORT type_id {
 public:
   /** @brief The "no type" sentinel: `operator bool()` is `false`, and it
@@ -384,13 +390,16 @@ public:
         return key_ < other.key_;
       if (quals_ != other.quals_)
         return quals_ < other.quals_;
-      const char *a = ident_;
-      const char *b = other.ident_;
+      bool less = false;
+      RELOCO_UNSAFE("both idents are NUL-terminated static names (non-zero keys); the walk stops at a's NUL or at the "
+                    "first difference, so it never passes b's NUL either") {
+        const char *a = ident_;
+        const char *b = other.ident_;
 
-      for (; *a != '\0' && *a == *b; ++a, ++b) {
+        for (; *a != '\0' && *a == *b; ++a, ++b) {
+        }
+        less = static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
       }
-      const bool less = static_cast<unsigned char>(*a) < static_cast<unsigned char>(*b);
-
       return less;
     }
     return std::less<const void *>{}(tag_, other.tag_);
@@ -422,19 +431,21 @@ public:
    * Purely a debugging aid: never participates in equality, ordering, or
    * hashing.
    */
-  // NOLINTNEXTLINE(reloco-ref-qualified-member): points at static storage, not at this object.
+  // Points at static storage, not at this object.
   [[nodiscard]] constexpr const char *RELOCO_STATIC_STR name() const & noexcept { return name_; }
 
 private:
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
-  constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name) noexcept : tag_(tag), name_(name) {}
+  // Identity token compared by address, never dereferenced.
+  constexpr explicit type_id(const void *tag RELOCO_LIFETIMEBOUND, const char *RELOCO_STATIC_STR name) noexcept
+      : tag_(tag), name_(name) {}
 #if RELOCO_TYPE_ID_BY_NAME
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
-  constexpr explicit type_id(const void *tag, const char *RELOCO_STATIC_STR name, detail::type_id_ident ident) noexcept
+  // Identity token compared by address, never dereferenced.
+  constexpr explicit type_id(const void *tag RELOCO_LIFETIMEBOUND, const char *RELOCO_STATIC_STR name,
+                             detail::type_id_ident ident) noexcept
       : tag_(tag), name_(name), ident_(ident.name), key_(ident.key), quals_(ident.quals) {}
 #endif
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): identity token compared by address, never dereferenced.
+  // Identity token compared by address, never dereferenced.
   const void *tag_{nullptr};
   const char *RELOCO_STATIC_STR name_{nullptr};
 #if RELOCO_TYPE_ID_BY_NAME

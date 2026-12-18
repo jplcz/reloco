@@ -12,18 +12,22 @@
 #include <vector>
 
 TEST(MutexTest, LockUnlockRoundTrips) {
-  reloco::mutex m;
-  m.lock();
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::mutex m;
+    m.lock();
+    m.unlock();
+  }
 }
 
 TEST(MutexTest, TryLockFailsWhileHeld) {
-  reloco::mutex m;
-  m.lock();
-  EXPECT_FALSE(m.try_lock());
-  m.unlock();
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::mutex m;
+    m.lock();
+    EXPECT_FALSE(m.try_lock());
+    m.unlock();
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
+  }
 }
 
 namespace {
@@ -31,8 +35,10 @@ namespace {
 struct locked_counter {
   void bump() const noexcept {
     m.lock();
-    RELOCO_UNSAFE("m is held: no other thread reaches n until it is released") { ++n.get(); }
-    m.unlock();
+    RELOCO_UNSAFE("m is held: no other thread reaches n until this thread releases it") {
+      ++n.get();
+      m.unlock();
+    }
   }
   reloco::mutex m;
   reloco::unsafe_cell<int> n{0};
@@ -60,13 +66,15 @@ TEST(MutexTest, MutualExclusionAcrossThreads) {
 }
 
 TEST(RecursiveMutexTest, SameThreadCanLockMultipleTimes) {
-  reloco::recursive_mutex m;
-  m.lock();
-  m.lock();
-  m.unlock();
-  m.unlock();
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::recursive_mutex m;
+    m.lock();
+    m.lock();
+    m.unlock();
+    m.unlock();
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
+  }
 }
 
 TEST(ErrorCheckingMutexTest, RelockingFromSameThreadFailsWithDeadlock) {
@@ -107,20 +115,24 @@ TEST(ErrorCheckingMutexTest, TryLockFromSameThreadFailsWhileHeld) {
 }
 
 TEST(SharedMutexTest, ExclusiveLockExcludesEverything) {
-  reloco::shared_mutex m;
-  m.lock();
-  EXPECT_FALSE(m.try_lock());
-  EXPECT_FALSE(m.try_lock_shared());
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    m.lock();
+    EXPECT_FALSE(m.try_lock());
+    EXPECT_FALSE(m.try_lock_shared());
+    m.unlock();
+  }
 }
 
 TEST(SharedMutexTest, MultipleReadersAllowedConcurrently) {
-  reloco::shared_mutex m;
-  m.lock_shared();
-  EXPECT_TRUE(m.try_lock_shared());
-  EXPECT_FALSE(m.try_lock());
-  m.unlock_shared();
-  m.unlock_shared();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    m.lock_shared();
+    EXPECT_TRUE(m.try_lock_shared());
+    EXPECT_FALSE(m.try_lock());
+    m.unlock_shared();
+    m.unlock_shared();
+  }
 }
 
 TEST(ConditionVariableTest, NotifyOneWakesWaitingThread) {
@@ -132,16 +144,14 @@ TEST(ConditionVariableTest, NotifyOneWakesWaitingThread) {
 
   auto scoped = reloco::scope([&m, &cv, &ready, &woke](reloco::thread_scope &s) noexcept {
     auto waiter = s.spawn([&m, &cv, &ready, &woke]() noexcept {
-      m.lock();
-      reloco::unique_lock<reloco::mutex> locker(m, reloco::adopt_lock);
+      reloco::unique_lock<reloco::mutex> locker(m);
       auto res = cv.wait(locker, [&]() { return ready.load(std::memory_order_relaxed); });
       ASSERT_TRUE(res);
       woke = true;
     });
     ASSERT_TRUE(waiter.has_value());
     {
-      m.lock();
-      reloco::unique_lock<reloco::mutex> locker(m, reloco::adopt_lock);
+      reloco::unique_lock<reloco::mutex> locker(m);
       ready.store(true, std::memory_order_relaxed);
     }
     cv.notify_one();
@@ -173,8 +183,7 @@ TEST(ConditionVariableTest, WaitForTimesOutWhenPredicateNeverBecomesTrue) {
   reloco::mutex m;
   reloco::condition_variable cv;
 
-  m.lock();
-  reloco::unique_lock<reloco::mutex> locker(m, reloco::adopt_lock);
+  reloco::unique_lock<reloco::mutex> locker(m);
   auto res = cv.wait_for(locker, reloco::duration::from_millis(20), []() { return false; });
   ASSERT_TRUE(res);
   EXPECT_FALSE(*res);
@@ -190,16 +199,15 @@ TEST(ConditionVariableTest, WaitForReturnsTrueWhenPredicateBecomesTrueBeforeTime
 
   auto scoped = reloco::scope([&m, &cv, &ready, &woke](reloco::thread_scope &s) noexcept {
     auto waiter = s.spawn([&m, &cv, &ready, &woke]() noexcept {
-      m.lock();
-      reloco::unique_lock<reloco::mutex> locker(m, reloco::adopt_lock);
-      auto res = cv.wait_for(locker, reloco::duration::from_secs(10), [&]() { return ready.load(std::memory_order_relaxed); });
+      reloco::unique_lock<reloco::mutex> locker(m);
+      auto res =
+          cv.wait_for(locker, reloco::duration::from_secs(10), [&]() { return ready.load(std::memory_order_relaxed); });
       ASSERT_TRUE(res);
       woke = *res;
     });
     ASSERT_TRUE(waiter.has_value());
     {
-      m.lock();
-      reloco::unique_lock<reloco::mutex> locker(m, reloco::adopt_lock);
+      reloco::unique_lock<reloco::mutex> locker(m);
       ready.store(true, std::memory_order_relaxed);
     }
     cv.notify_one();

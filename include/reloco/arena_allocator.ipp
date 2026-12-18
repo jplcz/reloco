@@ -65,7 +65,8 @@ RELOCO_API result<mem_block> arena_allocator_context::allocate(std::size_t bytes
 }
 
 RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes) const noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("this function's contract: ptr is a block this arena returned, with its size; only the last block is "
+                "reclaimed, when it ends at cursor_ in the current block") {
     auto *start = static_cast<std::byte *>(ptr);
 
     if (head_ != nullptr && start + bytes == cursor_ && start >= payload(head_)) {
@@ -77,7 +78,8 @@ RELOCO_API void arena_allocator_context::deallocate(void *ptr, std::size_t bytes
 
 RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *ptr, std::size_t old_size,
                                                                         std::size_t new_size) const noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("this function's contract: ptr is a live block this arena returned; it grows only when it ends at "
+                "cursor_ and fits before limit_") {
     auto *start = static_cast<std::byte *>(ptr);
 
     if (head_ != nullptr && start + old_size == cursor_ && new_size >= old_size &&
@@ -95,7 +97,8 @@ RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std:
                                                                  std::size_t alignment) const noexcept {
   if (ptr == nullptr)
     return allocate(new_size, alignment);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE(
+      "this function's contract: ptr is null (handled above) or a live block this arena returned, with its size") {
     auto *start = static_cast<std::byte *>(ptr);
     if (new_size <= old_size) {
 
@@ -117,7 +120,8 @@ RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std:
 }
 
 RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the blocks linked from head_ through prev are live blocks this arena took from upstream; each block "
+                "deeper than the mark is freed once") {
     while (head_ != nullptr && head_->depth > m.blocks) {
 
       detail::arena_block *prev = head_->prev;
@@ -131,11 +135,11 @@ RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
     limit_ = nullptr;
     return;
   }
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("head_ is not null here, and is a live block of this arena") {
     RELOCO_ASSERT(head_->depth == m.blocks, "arena_allocator::rewind: mark from another arena, or already reset");
   }
   limit_ = block_end(head_);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("head_ is not null here; limit_ was just set to its end, so the difference is its payload size") {
     RELOCO_ASSERT(m.offset <= static_cast<std::size_t>(limit_ - payload(head_)),
                   "arena_allocator::rewind: mark is out of range");
   }
@@ -149,7 +153,8 @@ RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {
 RELOCO_API void arena_allocator_context::reset() noexcept {
   if (head_ == nullptr)
     return;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the blocks linked from head_ through prev are live blocks this arena took from upstream; older blocks "
+                "are freed once and head_ kept") {
     detail::arena_block *older = head_->prev;
     while (older != nullptr) {
 
@@ -166,7 +171,8 @@ RELOCO_API void arena_allocator_context::reset() noexcept {
 
 RELOCO_API void arena_allocator_context::release() noexcept {
   while (head_ != nullptr) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the blocks linked from head_ through prev are live blocks this arena took from upstream; each is "
+                  "freed once, as the arena releases everything") {
       detail::arena_block *prev = head_->prev;
       free_block(head_);
       head_ = prev;
@@ -178,7 +184,7 @@ RELOCO_API void arena_allocator_context::release() noexcept {
 
 RELOCO_API std::size_t arena_allocator_context::bytes_reserved() const noexcept {
   std::size_t total = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the blocks linked from head_ through prev are live blocks this arena took from upstream") {
     for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
       total += block->size;
   }
@@ -187,7 +193,7 @@ RELOCO_API std::size_t arena_allocator_context::bytes_reserved() const noexcept 
 
 RELOCO_API std::size_t arena_allocator_context::block_count() const noexcept {
   std::size_t count = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the blocks linked from head_ through prev are live blocks this arena took from upstream") {
     for (const detail::arena_block *block = head_; block != nullptr; block = block->prev)
       ++count;
   }

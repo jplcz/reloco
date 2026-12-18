@@ -113,7 +113,6 @@ namespace reloco {
  * metadata at all.
  */
 // Embedded links into the tree; the hook is neither an owner nor a borrower of the nodes.
-// NOLINTNEXTLINE(reloco-pointer-annotation)
 template <typename T> struct intrusive_splay_tree_hook {
   T *parent = nullptr;
   T *left = nullptr;
@@ -176,7 +175,8 @@ public:
     bool went_left = false;
     while (cur != nullptr) {
       parent = cur;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its "
+                    "hook links parent and children; cur is not null (loop condition)") {
         if (less(key, keyOf(*cur))) {
           cur = hook_of(*cur).left;
           went_left = true;
@@ -190,13 +190,14 @@ public:
     }
 
     auto &hook = hook_of(node);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "node is not linked (asserted above), so its hook is free to take; parent is null or a node of this tree") {
       hook.parent = parent;
       hook.left = nullptr;
       hook.right = nullptr;
     }
     hook.linked = true;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("parent is null (empty tree) or the leaf found by the walk above, whose side went_left names") {
       if (parent == nullptr)
         this->root_ = &node;
       else if (went_left)
@@ -206,7 +207,7 @@ public:
     }
 
     ++this->size_;
-    RELOCO_UNSAFE("@@REASON@@") { splay(&node); }
+    RELOCO_UNSAFE("node was just linked into this tree, as splay requires") { splay(&node); }
     return {};
   }
 
@@ -221,7 +222,9 @@ public:
     T *found = find_and_splay(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*found); }
+    RELOCO_UNSAFE("found is not null (checked above) and is a node of this tree, borrowed with it") {
+      return std::ref(*found);
+    }
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) && = delete;
 
@@ -233,7 +236,9 @@ public:
     T *found = find_and_splay(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { unlink(*found); }
+    RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this tree, as unlink requires") {
+      unlink(*found);
+    }
     return {};
   }
 
@@ -242,7 +247,8 @@ public:
    * splays it to the root, then joins its left/right subtrees.
    * `RELOCO_ASSERT`s @p node is currently linked.
    */
-  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
+  void remove(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_splay_tree::remove: node is not linked");
     unlink(node);
   }
@@ -250,7 +256,8 @@ public:
 
   /** @brief Reference to the smallest element, splaying it to the root. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its hook "
+                  "links parent and children; the node is checked for null before use") {
       T *node = this->leftmost(this->root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -262,7 +269,8 @@ public:
 
   /** @brief Reference to the greatest element, splaying it to the root. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its hook "
+                  "links parent and children; the node is checked for null before use") {
       T *node = this->rightmost(this->root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -284,7 +292,8 @@ private:
     T *last = nullptr;
     while (cur != nullptr) {
       last = cur;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its "
+                    "hook links parent and children; cur is not null (loop condition)") {
         if (less(key, keyOf(*cur))) {
           cur = hook_of(*cur).left;
         } else if (less(keyOf(*cur), key)) {
@@ -295,7 +304,7 @@ private:
         }
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("last is null or the last node of this tree the walk visited, as splay requires") {
       if (last != nullptr)
         splay(last);
     }
@@ -360,7 +369,8 @@ private:
 
   // Called by `detail::intrusive_bst_base` (a friend) -- see this class's
   // `friend base_type;` declaration above.
-  RELOCO_UNSAFE("callers pass a node linked into this tree") void unlink(T &node) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
+  void unlink(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     splay(&node);
     T *left = hook_of(node).left;
     T *right = hook_of(node).right;

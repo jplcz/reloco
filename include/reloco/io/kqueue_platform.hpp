@@ -72,12 +72,10 @@ template <typename U> [[nodiscard]] inline watch_base *from_udata(U u) noexcept 
                                                 watch_base *watch) noexcept {
   struct ::kevent ev{};
   // The EVFILT_*, EV_* and NOTE_* constants are defined for these fields, so each fits its own field.
-  // NOLINTBEGIN(reloco-narrowing-flow)
   ev.ident = static_cast<decltype(ev.ident)>(ident);
   ev.filter = static_cast<decltype(ev.filter)>(filter);
   ev.flags = static_cast<decltype(ev.flags)>(flags);
   ev.fflags = static_cast<decltype(ev.fflags)>(fflags);
-  // NOLINTEND(reloco-narrowing-flow)
   ev.udata = to_udata<decltype(ev.udata)>(watch);
   return ev;
 }
@@ -85,7 +83,7 @@ template <typename U> [[nodiscard]] inline watch_base *from_udata(U u) noexcept 
 /** @brief A file descriptor as a kevent ident. Watches only take open descriptors, which are never negative. */
 [[nodiscard]] inline std::uintptr_t fd_ident(int fd) noexcept {
   RELOCO_DEBUG_ASSERT(fd >= 0, "io: negative file descriptor");
-  // NOLINTNEXTLINE(reloco-narrowing-flow): fd >= 0 (asserted above).
+  // Fd >= 0 (asserted above).
   return static_cast<std::uintptr_t>(fd);
 }
 

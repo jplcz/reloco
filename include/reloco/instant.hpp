@@ -203,12 +203,12 @@ struct posix_clock_tag {};
 template <> struct instant_clock_traits<posix_clock_tag> {
   [[nodiscard]] static duration now() noexcept {
     struct timespec ts{};
-    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_INSTANT_CLOCKID, &ts); }
+    RELOCO_UNSAFE("ts is a live local timespec the call writes") { clock_gettime(RELOCO_DETAIL_INSTANT_CLOCKID, &ts); }
     // time conversion: the value range is bounded by the surrounding normalisation (nanoseconds < 1e9, saturating
-    // seconds). NOLINTNEXTLINE(reloco-narrowing-flow)
+    // seconds).
     return duration::from_secs(static_cast<std::uint64_t>(ts.tv_sec)) +
            // time conversion: the value range is bounded by the surrounding normalisation (nanoseconds < 1e9,
-           // saturating seconds). NOLINTNEXTLINE(reloco-narrowing-flow)
+           // saturating seconds).
            duration::from_nanos(static_cast<std::uint64_t>(ts.tv_nsec));
   }
 };

@@ -454,27 +454,36 @@ struct context {
   void leave() noexcept { --depth; }
   void key(string_view k) noexcept {
     if (path != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") { path->prepend_key(k); }
+      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
+                    "null or the address of a data_path reference that lives through the call") {
+        path->prepend_key(k);
+      }
     }
   }
   void index(std::size_t i) noexcept {
     if (path != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") { path->prepend_index(i); }
+      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
+                    "null or the address of a data_path reference that lives through the call") {
+        path->prepend_index(i);
+      }
     }
   }
   /** @brief Drops a segment recorded ahead of a step that then succeeded (the path is empty until a failure). */
   void forget() noexcept {
     if (path != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") { path->clear(); }
+      RELOCO_UNSAFE("path is null (checked above, no path wanted) or the caller's data_path: the public wrappers pass "
+                    "null or the address of a data_path reference that lives through the call") {
+        path->clear();
+      }
     }
   }
 };
 
 /** @brief Opens a container level for the rest of a scope. */
-struct level {
+struct RELOCO_POINTER level {
   context &c;
   bool ok;
-  explicit level(context &ctx) noexcept : c(ctx), ok(ctx.enter()) {}
+  explicit level(context &ctx RELOCO_LIFETIMEBOUND) noexcept : c(ctx), ok(ctx.enter()) {}
   level(const level &) = delete;
   level &operator=(const level &) = delete;
   ~level() { c.leave(); }
@@ -508,8 +517,10 @@ template <typename T> [[nodiscard]] constexpr bool missing_ok() noexcept {
   return reloco_json_missing_ok(static_cast<const T *>(nullptr));
 }
 
-template <typename T> [[nodiscard]] string_view key_view(const T &k) noexcept { return string_view(k.view()); }
-template <typename T> [[nodiscard]] string_view as_view(const T &s) noexcept {
+template <typename T> [[nodiscard]] string_view key_view(const T &k RELOCO_LIFETIMEBOUND) noexcept {
+  return string_view(k.view());
+}
+template <typename T> [[nodiscard]] string_view as_view(const T &s RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (std::is_same_v<T, string_view>) {
     return s;
   } else {
@@ -558,7 +569,7 @@ template <typename T> [[nodiscard]] result<void> rebind(T &v, context &c) noexce
  * @brief A new value to read into (an element, a map entry, an `optional`'s value): allocator-aware types use the
  * caller's allocator, else @p fallback (the container's), else none. Never the default allocator.
  */
-template <typename T> [[nodiscard]] result<T> make(context &c, allocator_ref fallback) noexcept {
+template <typename T> [[nodiscard]] result<T> make(context &c, allocator_ref fallback RELOCO_LIFETIMEBOUND) noexcept {
   const allocator_ref a = c.alloc ? c.alloc : fallback;
   if constexpr (std::is_same_v<T, json>) {
     return result<T>(json(a));
@@ -593,7 +604,8 @@ inline allocator_ref json_target(const json &v, const context &c) noexcept {
   return c.alloc ? c.alloc : v.get_allocator();
 }
 
-template <typename S, typename U> [[nodiscard]] result<span<U>> resize_for(S &s, std::size_t n, context &c) noexcept {
+template <typename S, typename U>
+[[nodiscard]] result<span<U>> resize_for(S &s RELOCO_LIFETIMEBOUND, std::size_t n, context &c) noexcept {
   if constexpr (!is_fixed_array<S>::value) {
     if (auto r = rebind(s, c); !r) {
       return reloco::unexpected(r.error());
@@ -615,7 +627,7 @@ template <typename S, typename U> [[nodiscard]] result<span<U>> resize_for(S &s,
 }
 
 /** @brief The bytes of a byte container; empty without touching `data()`, which asserts on an empty container. */
-template <typename T> [[nodiscard]] span<const std::byte> bytes_of(const T &v) noexcept {
+template <typename T> [[nodiscard]] span<const std::byte> bytes_of(const T &v RELOCO_LIFETIMEBOUND) noexcept {
   if (v.size() == 0) {
     return {};
   }
@@ -655,7 +667,8 @@ inline result<std::size_t> decode_text(cbor_reader &, const data_event &e, span<
 
 /** @brief The text of a string event, decoded into @p scratch if needed; empty (matching nothing) if too long. */
 template <typename R, std::size_t N>
-[[nodiscard]] result<string_view> event_text(R &r, const data_event &e, array<char, N> &scratch) noexcept {
+[[nodiscard]] result<string_view> event_text(R &r, const data_event &e,
+                                             array<char, N> &scratch RELOCO_LIFETIMEBOUND) noexcept {
   if (!e.encoded) {
     return e.text();
   }
@@ -683,7 +696,8 @@ template <typename R> [[nodiscard]] result<void> skip_value(R &r, data_event e) 
   return {};
 }
 
-template <typename R> [[nodiscard]] result<json> json_from_stream(R &r, const data_event &e, allocator_ref a) noexcept {
+template <typename R>
+[[nodiscard]] result<json> json_from_stream(R &r, const data_event &e, allocator_ref a RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (std::is_same_v<R, cbor_reader>) {
     return json::read_from(r, e, a, json_cbor_tags::ignore);
   } else {
@@ -910,7 +924,8 @@ template <typename Rep, unsigned F> [[nodiscard]] std::uint64_t fx_to_double_bit
  * @brief @p raw with `F` fraction bits as the shortest decimal that reads back to it (`fx_parse`), always with a
  * fraction or `.0`. Returns the text, at the end of @p buf. 64-bit integer arithmetic only.
  */
-template <typename Rep, unsigned F> [[nodiscard]] string_view fx_format(Rep raw, array<char, 48> &buf) noexcept {
+template <typename Rep, unsigned F>
+[[nodiscard]] string_view fx_format(Rep raw, array<char, 48> &buf RELOCO_LIFETIMEBOUND) noexcept {
   bool negative = false;
   const std::uint64_t mag = fx_magnitude(raw, negative);
   std::uint64_t ip = F > 0 ? mag >> F : mag;
@@ -1487,38 +1502,36 @@ template <typename R, typename T> result<void> read_fields(R &r, T &v, context &
     if (k->kind != data_kind::text) {
       return reloco::unexpected(error::unsupported_operation); // CBOR map keys must be text
     }
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto key = event_text(r, *k, c.key_buf);
-      if (!key) {
-        return reloco::unexpected(key.error());
+    auto key = event_text(r, *k, c.key_buf);
+    if (!key) {
+      return reloco::unexpected(key.error());
+    }
+    auto val = r.next();
+    if (!val) {
+      return reloco::unexpected(val.error());
+    }
+    bool matched = false;
+    std::size_t index = 0;
+    result<void> status{};
+    reloco_json_fields(v, [&](string_view name, auto &m) noexcept {
+      if (name != *key) {
+        ++index;
+        return true;
       }
-      auto val = r.next();
-      if (!val) {
-        return reloco::unexpected(val.error());
-      }
-      bool matched = false;
-      std::size_t index = 0;
-      result<void> status{};
-      reloco_json_fields(v, [&](string_view name, auto &m) noexcept {
-        if (name != *key) {
-          ++index;
-          return true;
-        }
-        matched = true;
-        seen |= std::uint64_t{1} << index;
-        status = read(r, *val, m, c);
-        if (!status) {
-          c.key(name);
-        }
-        return false;
-      });
+      matched = true;
+      seen |= std::uint64_t{1} << index;
+      status = read(r, *val, m, c);
       if (!status) {
-        return status;
+        c.key(name);
       }
-      if (!matched) {
-        if (auto s = skip_value(r, *val); !s) {
-          return s;
-        }
+      return false;
+    });
+    if (!status) {
+      return status;
+    }
+    if (!matched) {
+      if (auto s = skip_value(r, *val); !s) {
+        return s;
       }
     }
   }
@@ -1608,7 +1621,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
 #ifdef RELOCO_ENABLE_FLOAT
     switch (e.kind) {
     case data_kind::float_bits:
-      v = static_cast<T>(__builtin_bit_cast(double, e.value));
+      v = static_cast<T>(reloco::bit_cast<double>(e.value));
       return {};
     case data_kind::integer:
       v = static_cast<T>(e.as_int64());
@@ -1622,7 +1635,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
       if (!bits) {
         return reloco::unexpected(bits.error());
       }
-      v = static_cast<T>(__builtin_bit_cast(double, *bits));
+      v = static_cast<T>(reloco::bit_cast<double>(*bits));
       return {};
     }
     default:
@@ -1636,13 +1649,11 @@ template <typename R, typename T> result<void> read(R &r, data_event e, T &v, co
       if (e.kind != data_kind::text) {
         return reloco::unexpected(error::invalid_argument);
       }
-      RELOCO_UNSAFE("@@REASON@@") {
-        auto name = event_text(r, e, c.key_buf);
-        if (!name) {
-          return reloco::unexpected(name.error());
-        }
-        return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
+      auto name = event_text(r, e, c.key_buf);
+      if (!name) {
+        return reloco::unexpected(name.error());
       }
+      return enum_value(*name, v) ? result<void>{} : result<void>(reloco::unexpected(error::invalid_argument));
     } else {
       std::underlying_type_t<T> u{};
       if (auto s = integer_from_event(e, u); !s) {
@@ -1817,10 +1828,16 @@ namespace detail::json_ser {
 template <typename T>
 [[nodiscard]] result<void> get_into(const json &j, T &out, data_path *where, allocator_ref a) noexcept {
   if (where != nullptr) {
-    RELOCO_UNSAFE("@@REASON@@") { where->clear(); }
+    RELOCO_UNSAFE("where is not null (checked above); detail: the public wrappers pass null or the address of a "
+                  "data_path reference that lives through the call") {
+      where->clear();
+    }
   }
   context c;
-  RELOCO_UNSAFE("@@REASON@@") { c.path = where; }
+  RELOCO_UNSAFE("detail: the public wrappers pass null or the address of a data_path reference that lives through the "
+                "call; c is local to this call") {
+    c.path = where;
+  }
   c.alloc = a;
   return from_dom(j, out, c);
 }
@@ -1887,10 +1904,16 @@ namespace detail::json_ser {
 template <typename R, typename T>
 [[nodiscard]] result<void> read_top(R &r, T &v, data_path *where, allocator_ref a) noexcept {
   if (where != nullptr) {
-    RELOCO_UNSAFE("@@REASON@@") { where->clear(); }
+    RELOCO_UNSAFE("where is not null (checked above); detail: the public wrappers pass null or the address of a "
+                  "data_path reference that lives through the call") {
+      where->clear();
+    }
   }
   context c;
-  RELOCO_UNSAFE("@@REASON@@") { c.path = where; }
+  RELOCO_UNSAFE("detail: the public wrappers pass null or the address of a data_path reference that lives through the "
+                "call; c is local to this call") {
+    c.path = where;
+  }
   c.alloc = a;
   auto e = r.next();
   if (!e) {

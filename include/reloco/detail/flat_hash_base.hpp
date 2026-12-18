@@ -105,18 +105,24 @@ public:
 
   constexpr flat_hash_const_iterator() noexcept = default;
 
+  RELOCO_UNSAFE(
+      "callers pass slot within [begin, end] of a table's slots, and end its end, alive while the iterator is used")
   flat_hash_const_iterator(const optional<T> *slot, const optional<T> *end) noexcept : slot_(slot), end_(end) {
     skip_empty();
   }
 
   [[nodiscard]] reference operator*() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return **slot_; }
+    RELOCO_ASSERT(slot_ != end_, "flat_hash iterator: dereference of end()");
+    RELOCO_UNSAFE("slot_ is before end_ (asserted above, never disabled) and skip_empty left it on a full slot of the "
+                  "table this iterator borrows") {
+      return **slot_;
+    }
   }
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   flat_hash_const_iterator &operator++() noexcept {
-
-    RELOCO_UNSAFE("@@REASON@@") { ++slot_; }
+    RELOCO_ASSERT(slot_ != end_, "flat_hash iterator: incrementing end()");
+    RELOCO_UNSAFE("slot_ is before end_ (asserted above, never disabled), so it steps to at most end_") { ++slot_; }
 
     skip_empty();
     return *this;
@@ -141,7 +147,7 @@ private:
 
     if (slot_ == end_)
       return;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("[slot_, end_) are slots of the table this iterator borrows, and the walk stops at end_") {
       while (slot_ != end_ && !slot_->has_value())
         ++slot_;
     }
@@ -157,7 +163,7 @@ private:
  * `KeyEqual`. See the file-level comment for the storage/deletion/growth
  * design.
  */
-template <typename T, typename Hash, typename KeyEqual, typename KeyOf> class RELOCO_EXPORT flat_hash_base {
+template <typename T, typename Hash, typename KeyEqual, typename KeyOf> class RELOCO_EXPORT RELOCO_OWNER flat_hash_base {
 public:
   using value_type = T;
   using key_type = std::decay_t<decltype(KeyOf{}(std::declval<const value_type &>()))>;
@@ -175,7 +181,8 @@ public:
   /// of two, like every larger capacity.
   static constexpr size_type min_capacity = 8;
 
-  constexpr explicit flat_hash_base(allocator_ref alloc = default_allocator()) noexcept : slots_(alloc) {}
+  constexpr explicit flat_hash_base(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : slots_(alloc) {}
 
   flat_hash_base(const flat_hash_base &) = delete;
   flat_hash_base &operator=(const flat_hash_base &) = delete;
@@ -192,7 +199,7 @@ public:
     return *this;
   }
 
-  [[nodiscard]] static result<flat_hash_base> try_allocate(allocator_ref alloc) noexcept {
+  [[nodiscard]] static result<flat_hash_base> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     return flat_hash_base(alloc);
   }
   [[nodiscard]] static result<flat_hash_base> try_create() noexcept { return try_allocate(default_allocator()); }
@@ -205,7 +212,7 @@ public:
    * way, and rehashing on clone means the clone never inherits a
    * degenerate probe-length history from the source.
    */
-  [[nodiscard]] result<flat_hash_base> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<flat_hash_base> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto cloned = try_allocate(alloc);
     if (!cloned)
       return reloco::unexpected(cloned.error());
@@ -334,13 +341,17 @@ public:
     if (capacity() == 0)
       return const_iterator();
 
-    return const_iterator(slots_.data(), slots_.data() + slots_.size());
+    RELOCO_UNSAFE("[data, data + size) is this table's slots, which the iterator borrows (lifetimebound)") {
+      return const_iterator(slots_.data(), slots_.data() + slots_.size());
+    }
   }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
     if (capacity() == 0)
       return const_iterator();
 
-    return const_iterator(slots_.data() + slots_.size(), slots_.data() + slots_.size());
+    RELOCO_UNSAFE("data + size is the end of this table's slots, which the iterator borrows (lifetimebound)") {
+      return const_iterator(slots_.data() + slots_.size(), slots_.data() + slots_.size());
+    }
   }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return end(); }
@@ -439,7 +450,8 @@ private:
     if (capacity() == 0)
       return npos;
     const KeyOf key_of{};
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("capacity() is not zero (checked above) and is a power of two with mask_ = capacity - 1, so every "
+                  "index & mask_ is below slots_.size()") {
       size_type index = hash_(key) & mask_;
       for (size_type probes = 0; probes <= mask_; ++probes) {
 

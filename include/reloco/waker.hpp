@@ -37,7 +37,7 @@ public:
   constexpr waker() noexcept = default;
 
   /** @brief Wraps `fn(data)`. `fn` must not be null. */
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): the data pointer is type-erased by design, like function_ref
+  // The data pointer is type-erased by design, like function_ref
   constexpr waker(wake_fn fn, void *data RELOCO_LIFETIMEBOUND) noexcept : fn_(fn), data_(data) {}
 
   /** @brief Requests that the owner of this waker polls its future again. */
@@ -64,7 +64,6 @@ public:
 
 private:
   wake_fn fn_ = nullptr;
-  // NOLINTNEXTLINE(reloco-no-raw-pointer)
   void *data_ = nullptr;
 };
 
@@ -75,7 +74,9 @@ public:
   explicit constexpr context(const waker &w RELOCO_LIFETIMEBOUND) noexcept : waker_(w) {}
 
   [[nodiscard]] constexpr const waker &get_waker() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return *waker_; }
+    RELOCO_UNSAFE("waker_ was taken from the constructor's waker, which is lifetimebound to this context") {
+      return *waker_;
+    }
   }
   [[nodiscard]] constexpr const waker &get_waker() const && = delete;
 

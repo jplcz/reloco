@@ -211,8 +211,7 @@ public:
   template <typename Container, std::enable_if_t<detail::is_collection_view_source<Container, T>::value, int> = 0>
   constexpr explicit collection_view(Container &c RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       // type-erased context carries const-ness separately; restored before use.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      : ctx_(const_cast<void *>(static_cast<const void *>(std::addressof(c)))), vtbl_(&s_vtbl<Container>) {}
+      : ctx_(erase(c)), vtbl_(&s_vtbl<Container>) {}
 
   /**
    * @brief Rejects rvalue/temporary container bindings.
@@ -351,7 +350,7 @@ protected:
    * @brief Returns the type-erased context pointer, for use by
    * @ref mutable_collection_view's own dispatch table.
    */
-  [[nodiscard]] void *context() const noexcept { return ctx_; }
+  [[nodiscard]] void *context() const noexcept RELOCO_LIFETIMEBOUND { return ctx_; }
 
 private:
   template <typename Container>
@@ -404,6 +403,13 @@ private:
       &size_entry<Container>,     &empty_entry<Container>,
       &for_each_entry<Container>, &at_entry<Container>,
       data_entry<Container>(),    collection_view_traits<std::remove_const_t<Container>>::is_random_access};
+
+  template <typename Container> [[nodiscard]] static void *erase(Container &c RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("this view's own entries only read through ctx_; mutable_collection_view, which writes through it, "
+                  "accepts only non-const containers (is_mutable_collection_view_source)") {
+      return const_cast<void *>(static_cast<const void *>(std::addressof(c)));
+    }
+  }
 
   void *ctx_ = nullptr;
   const vtable *vtbl_ = nullptr;
@@ -573,7 +579,7 @@ private:
   static void mutable_for_each_entry(const void *ctx, void *visitor_ctx,
                                      detail::collection_mutable_visit_fn<T> visit) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
-    // NOLINTNEXTLINE(reloco-banned-construct): type-erased context carries const-ness separately; restored before use.
+    // Type-erased context carries const-ness separately; restored before use.
     auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
     const size_type n = traits::size(container);
     for (size_type i = 0; i < n; ++i)
@@ -584,7 +590,7 @@ private:
   RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
   static T &mutable_at_entry(const void *ctx, size_type index) noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
-    // NOLINTNEXTLINE(reloco-banned-construct): type-erased context carries const-ness separately; restored before use.
+    // Type-erased context carries const-ness separately; restored before use.
     RELOCO_UNSAFE("callers pass the context of a mutable Container, made from a mutable container: only its constness "
                   "is restored") {
       auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
@@ -597,7 +603,6 @@ private:
     if constexpr (traits::has_data) {
       return +[](const void *ctx) noexcept -> T * {
         // type-erased context carries const-ness separately; restored before use.
-        // NOLINTNEXTLINE(reloco-banned-construct)
         RELOCO_UNSAFE("this entry is installed only in tables made for a mutable Container, which are called with the "
                       "context of such a container: only its constness is restored") {
           auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
@@ -634,10 +639,10 @@ template <typename T, std::size_t N> struct collection_view_traits<array<T, N>> 
 
   static std::size_t size(const array<T, N> &) noexcept { return N; }
   static bool empty(const array<T, N> &c) noexcept { return c.empty(); }
-  static T &at(array<T, N> &c, std::size_t index) noexcept { return c[index]; }
-  static const T &at(const array<T, N> &c, std::size_t index) noexcept { return c[index]; }
-  static T *data(array<T, N> &c) noexcept { return c.data(); }
-  static const T *data(const array<T, N> &c) noexcept { return c.data(); }
+  static T &at(array<T, N> &c RELOCO_LIFETIMEBOUND, std::size_t index) noexcept { return c[index]; }
+  static const T &at(const array<T, N> &c RELOCO_LIFETIMEBOUND, std::size_t index) noexcept { return c[index]; }
+  static T *data(array<T, N> &c RELOCO_LIFETIMEBOUND) noexcept { return c.data(); }
+  static const T *data(const array<T, N> &c RELOCO_LIFETIMEBOUND) noexcept { return c.data(); }
 };
 
 /**
@@ -675,16 +680,16 @@ template <typename T, std::size_t N> struct collection_view_traits<std::array<T,
 
   static std::size_t size(const std::array<T, N> &) noexcept { return N; }
   static bool empty(const std::array<T, N> &c) noexcept { return c.empty(); }
-  static T &at(std::array<T, N> &c, std::size_t index) noexcept {
+  static T &at(std::array<T, N> &c RELOCO_LIFETIMEBOUND, std::size_t index) noexcept {
     RELOCO_ASSERT(index < N, "collection_view: index out of bounds");
     RELOCO_UNSAFE("index is below N, asserted above") { return c[index]; }
   }
-  static const T &at(const std::array<T, N> &c, std::size_t index) noexcept {
+  static const T &at(const std::array<T, N> &c RELOCO_LIFETIMEBOUND, std::size_t index) noexcept {
     RELOCO_ASSERT(index < N, "collection_view: index out of bounds");
     RELOCO_UNSAFE("index is below N, asserted above") { return c[index]; }
   }
-  static T *data(std::array<T, N> &c) noexcept { return c.data(); }
-  static const T *data(const std::array<T, N> &c) noexcept { return c.data(); }
+  static T *data(std::array<T, N> &c RELOCO_LIFETIMEBOUND) noexcept { return c.data(); }
+  static const T *data(const std::array<T, N> &c RELOCO_LIFETIMEBOUND) noexcept { return c.data(); }
 };
 
 // std-interop-end

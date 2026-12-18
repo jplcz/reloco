@@ -29,7 +29,7 @@ template <std::size_t... P> [[nodiscard]] constexpr bool is_permutation_of_dimen
   reloco::array<bool, n> seen{};
 
   for (std::size_t i = 0; i < n; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < n = size of p and seen; p[i] < n is checked before it indexes seen") {
       if (p.unchecked_at(i) >= n || seen.unchecked_at(p.unchecked_at(i))) // p[i] < n is checked first
         return false;
       seen.unchecked_at(p.unchecked_at(i)) = true;
@@ -57,7 +57,7 @@ template <std::size_t... P, class T, std::size_t R, class S>
   reloco::array<std::size_t, R> str{};
 
   for (std::size_t d = 0; d < R; ++d) { // order[d] < R was proven at compile time
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("d < R (loop bound), and order[d] < R was proven at compile time (static_assert: a permutation)") {
       ext.unchecked_at(d) = v.extent(order.unchecked_at(d));
       str.unchecked_at(d) = v.stride(order.unchecked_at(d));
     }
@@ -83,7 +83,7 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   for (std::size_t d = 0; d < R; ++d) {
     if (d == A || d == B)
       continue;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("out counts the kept dimensions, at most R - 2, the size of ext and str; d < R") {
       ext.unchecked_at(out) = v.extent(d); // out < R - 2 here, since two dimensions are skipped
       str.unchecked_at(out) = v.stride(d);
     }
@@ -91,7 +91,7 @@ template <std::size_t A, std::size_t B, class T, std::size_t R, class S>
   }
   // Step i reaches i * stride(A) + i * stride(B), which a non-empty parent already reaches. With fewer than two
   // steps the stride is never multiplied by anything but zero, so 0 avoids an overflowing sum in an empty parent.
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("R - 2 indexes the last slot of ext and str, which hold R - 1 entries") {
     ext.unchecked_at(R - 2) = n;
     str.unchecked_at(R - 2) = n < 2 ? 0 : v.stride(A) + v.stride(B);
   }

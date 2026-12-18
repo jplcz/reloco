@@ -75,7 +75,9 @@ public:
 
   /** @brief Whether cancellation was requested. */
   [[nodiscard]] bool is_cancelled() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return source_ && source_->is_cancelled(); }
+    RELOCO_UNSAFE("source_ is null or the source that made this token, which keeps it alive while tokens exist") {
+      return source_ && source_->is_cancelled();
+    }
   }
 
   /** @brief `error::operation_canceled` once cancellation was requested; success otherwise. */
@@ -88,7 +90,9 @@ public:
   /** @brief Sleeps until cancellation. The token must be able to be cancelled, or this would never return. */
   RELOCO_MIGHT_SLEEP void wait() const noexcept {
     RELOCO_ASSERT(can_be_cancelled(), "cancellation_token::wait: a default token is never cancelled");
-    RELOCO_UNSAFE("@@REASON@@") { source_->cancelled_.wait(); }
+    RELOCO_UNSAFE("can_be_cancelled() (asserted above) means source_ is the live source that made this token") {
+      source_->cancelled_.wait();
+    }
   }
 
 #if RELOCO_DETAIL_INSTANT_HAS_NOW
@@ -97,7 +101,8 @@ public:
    * cancelled sleeps for the whole timeout.
    */
   [[nodiscard]] RELOCO_MIGHT_SLEEP bool wait_for(duration timeout) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "source_ is null (checked first) or the source that made this token, which keeps it alive while tokens exist") {
       if (source_)
         return source_->cancelled_.wait_for(timeout);
     }
@@ -108,7 +113,7 @@ public:
 
 private:
   friend class cancellation_source;
-  explicit cancellation_token(value_ptr<cancellation_source> source) noexcept : source_(source) {}
+  explicit cancellation_token(value_ptr<cancellation_source> source RELOCO_LIFETIMEBOUND) noexcept : source_(source) {}
 
   value_ptr<cancellation_source> source_;
 };

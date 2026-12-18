@@ -28,14 +28,17 @@ TEST(ObfuscatedStringTest, EmptyStringRoundTrips) {
 }
 
 TEST(ObfuscatedStringTest, CiphertextDoesNotContainPlaintext) {
-  static constexpr auto obf = reloco::obfuscated_string("super-secret-marker", UINT64_C(0x1234567890abcdef));
-  const auto *raw = reinterpret_cast<const char *>(&obf);
-  static constexpr char needle[] = "super-secret-marker";
   RELOCO_UNSAFE(
-      "This file compares raw byte contents with std::search/std::memcmp, which clang flags as "
-      "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp's tests do. "
-      "std::search is used instead of the non-portable (GNU/BSD-only) memmem() so this also builds with MSVC.") {
-    EXPECT_EQ(std::search(raw, raw + sizeof(obf), needle, needle + 20), raw + sizeof(obf));
+      "test code: casts recover the type the test stored; fixed test buffers are indexed within their bounds") {
+    static constexpr auto obf = reloco::obfuscated_string("super-secret-marker", UINT64_C(0x1234567890abcdef));
+    const auto *raw = reinterpret_cast<const char *>(&obf);
+    static constexpr char needle[] = "super-secret-marker";
+    RELOCO_UNSAFE(
+        "This file compares raw byte contents with std::search/std::memcmp, which clang flags as "
+        "-Wunsafe-buffer-usage-in-libc-call; treated as a single checked boundary like reloco/bytes.hpp's tests do. "
+        "std::search is used instead of the non-portable (GNU/BSD-only) memmem() so this also builds with MSVC.") {
+      EXPECT_EQ(std::search(raw, raw + sizeof(obf), needle, needle + 20), raw + sizeof(obf));
+    }
   }
 }
 

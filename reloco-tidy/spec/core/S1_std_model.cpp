@@ -294,3 +294,28 @@ void bad_forwarded_to_writing_constructor() {
   const auto b = std::make_unique<s1::bumper>(c); // expect: reloco-borrow
   RULES_UNSAFE("b owns a bumper: make_unique made it") { sink(a.read() + b->n); }
 }
+
+// An algorithm that writes to an output iterator returns that iterator: what it read from stays where it was.
+
+// case: good copy_result_is_the_output_iterator run
+void good_copy_result_is_the_output_iterator() {
+  std::string out;
+  auto it = std::back_inserter(out);
+  {
+    const std::string text = "abc";
+    it = std::copy(text.begin(), text.end(), it);
+  }
+  it = 'd'; // back_insert_iterator's assignment appends
+  sink(static_cast<int>(out.size()));
+}
+
+// case: bad find_result_is_the_input_iterator
+// find returns an iterator into the range it searched.
+void bad_find_result_is_the_input_iterator() {
+  std::string::const_iterator at{};
+  {
+    const std::string text = "xyz";
+    at = std::find(text.begin(), text.end(), 'x'); // expect: reloco-borrow
+  }
+  sink(at == std::string::const_iterator{});
+}

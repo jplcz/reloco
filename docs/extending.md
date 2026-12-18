@@ -31,9 +31,9 @@ specific implications for arena/slab backends, for wrapping a system
 allocator's own usable-size query, and for sanitizer builds.
 
 `allocator_ref`'s every operational method (`allocate`, `deallocate`,
-`expand_in_place`, `reallocate`, `advise`) is marked `RELOCO_UNSAFE_BUFFER_USAGE`
-and must be called from inside a `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
-`RELOCO_END_UNSAFE_BUFFER_USAGE` block (see `docs/lifetime-safety.md`),
+`expand_in_place`, `reallocate`, `advise`) is marked `RELOCO_UNSAFE`
+and must be called from inside a `RELOCO_UNSAFE("reason")` block (see
+`docs/reloco-tidy.md`),
 since raw memory management has no bounds-tracked alternative to opt into
 instead — unlike span/array, where only the `unsafe_*`-named subset carries
 that attribute. `can_expand_in_place()`/`can_reallocate()`/`can_advise()`/

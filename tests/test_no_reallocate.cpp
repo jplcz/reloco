@@ -28,7 +28,7 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<allocate_only_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("a test allocator over malloc: it returns null for alignments malloc cannot give") {
       void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
       if (p == nullptr) {
         return reloco::unexpected(reloco::error::allocation_failed);
@@ -38,8 +38,10 @@ template <> struct reloco::allocator_traits<allocate_only_tag> {
     }
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --outstanding;
-    RELOCO_UNSAFE("@@REASON@@") { std::free(p); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --outstanding;
+      RELOCO_UNSAFE("p came from this allocator's malloc and is freed once") { std::free(p); }
+    }
   }
 };
 
@@ -48,10 +50,16 @@ namespace {
 class NoReallocateTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    outstanding = 0;
-    ASSERT_FALSE(alloc.ref().can_reallocate());
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      outstanding = 0;
+      ASSERT_FALSE(alloc.ref().can_reallocate());
+    }
   }
-  void TearDown() override { EXPECT_EQ(outstanding, 0); }
+  void TearDown() override {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      EXPECT_EQ(outstanding, 0);
+    }
+  }
 
   reloco::allocator<allocate_only_tag> alloc;
 };
@@ -82,22 +90,24 @@ TEST_F(NoReallocateTest, VecDequeGrowsAcrossTheWrap) {
 }
 
 TEST_F(NoReallocateTest, StringsGrowAndShrink) {
-  auto s = reloco::string::try_allocate(alloc.ref());
-  ASSERT_TRUE(s);
-  auto sso = reloco::sso_string::try_allocate(alloc.ref());
-  ASSERT_TRUE(sso);
-  std::string expect;
-  for (int i = 0; i < 200; ++i) {
-    ASSERT_TRUE(s->try_append(reloco::string_view("abc")));
-    ASSERT_TRUE(sso->try_append(reloco::string_view("abc")));
-    expect += "abc";
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    auto s = reloco::string::try_allocate(alloc.ref());
+    ASSERT_TRUE(s);
+    auto sso = reloco::sso_string::try_allocate(alloc.ref());
+    ASSERT_TRUE(sso);
+    std::string expect;
+    for (int i = 0; i < 200; ++i) {
+      ASSERT_TRUE(s->try_append(reloco::string_view("abc")));
+      ASSERT_TRUE(sso->try_append(reloco::string_view("abc")));
+      expect += "abc";
+    }
+    EXPECT_EQ(std::string(s->data(), s->size()), expect);
+    EXPECT_EQ(std::string(sso->data(), sso->size()), expect);
+    ASSERT_TRUE(s->shrink_to_fit());
+    ASSERT_TRUE(sso->shrink_to_fit());
+    EXPECT_EQ(std::string(s->data(), s->size()), expect);
+    EXPECT_EQ(std::string(sso->data(), sso->size()), expect);
   }
-  EXPECT_EQ(std::string(s->data(), s->size()), expect);
-  EXPECT_EQ(std::string(sso->data(), sso->size()), expect);
-  ASSERT_TRUE(s->shrink_to_fit());
-  ASSERT_TRUE(sso->shrink_to_fit());
-  EXPECT_EQ(std::string(s->data(), s->size()), expect);
-  EXPECT_EQ(std::string(sso->data(), sso->size()), expect);
 }
 
 TEST_F(NoReallocateTest, RingBufferGrowsAcrossTheWrap) {

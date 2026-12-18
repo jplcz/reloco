@@ -110,7 +110,7 @@ public:
 
 protected:
   sparse_set_base() noexcept = default;
-  explicit sparse_set_base(allocator_ref alloc) noexcept : dense_(alloc), sparse_(alloc) {}
+  explicit sparse_set_base(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : dense_(alloc), sparse_(alloc) {}
 
   /** Appends @p key, which the caller checked is in range and not a member. */
   [[nodiscard]] result<void> push(Index key) noexcept {
@@ -134,7 +134,7 @@ class sparse_set : public detail::sparse_set_base<Index, vector<Index>, vector<I
   using base_t = detail::sparse_set_base<Index, vector<Index>, vector<Index>>;
 
 public:
-  explicit sparse_set(allocator_ref alloc = default_allocator()) noexcept : base_t(alloc) {}
+  explicit sparse_set(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept : base_t(alloc) {}
 
   /** @brief Adds @p key. `true` if it was added, `false` if it already was a member; an error only when growing
    * the storage failed (the set is then unchanged). */

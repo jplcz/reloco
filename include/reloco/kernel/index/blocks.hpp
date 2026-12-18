@@ -91,7 +91,7 @@ public:
     using value_type = block<B, Tag>;
     using difference_type = std::ptrdiff_t;
 
-    // NOLINTNEXTLINE(reloco-checked-operator): bounded by the domain; checks opt-in
+    // Bounded by the domain; checks opt-in
     [[nodiscard]] constexpr block<B, Tag> operator*() const noexcept {
       return block<B, Tag>(detail::index_access::key(), cur_ * B, extent_);
     }

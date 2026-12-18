@@ -140,7 +140,7 @@ public:
     auto it = this->upper_bound(address, this->key_comp());
     if (it == this->begin())
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("it is not begin() (checked above), so stepping back lands on an element of this set") {
       --it;
       if (address < end_of_(*it))
         return &*it;
@@ -225,7 +225,8 @@ public:
    * happen for malformed/overlapping input).
    */
   result<T *> insert_sorted(T &target) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("target uses a safe hook, whose destructor traps while linked, so a node cannot die while this set "
+                  "holds it (see findings: plain hooks)") {
       if (auto [it, inserted] = this->insert_unique(target); inserted)
         return &*it;
     }
@@ -250,7 +251,8 @@ public:
     }
     resizer(target, new_start, new_end);
     this->erase(this->iterator_to(target));
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("target was erased just above and is reinserted at its new key; its safe hook traps if it dies while "
+                  "linked (see findings: plain hooks)") {
       if (auto [it, inserted] = this->insert_unique(target); inserted)
         return &*it;
     }
@@ -310,9 +312,9 @@ public:
     if (it == this->end())
       return;
     auto next = it;
-    RELOCO_UNSAFE("@@REASON@@") { ++next; }
+    RELOCO_UNSAFE("it is not end() (checked above), so stepping forward stays within this set") { ++next; }
     while (next != this->end()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("next is not end() (loop condition) and it precedes it, so both name live elements of this set") {
         T &a = *it;
         T &b = *next;
         if (validator(a, b)) {

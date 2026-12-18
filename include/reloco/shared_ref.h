@@ -27,12 +27,10 @@ extern "C" {
 #endif
 
 /* A C struct: no initializers or C++ annotations; RELOCO_SHARED_REF_INIT and reloco::shared_ref manage it. */
-/* NOLINTBEGIN(reloco-pointer-annotation, reloco-member-init, reloco-no-raw-pointer) */
 struct reloco_shared_ref {
   void *ptr;   /* the object pointer; may be read by C while the slot owns a reference */
   void *block; /* opaque control block; NULL means the slot is empty */
 };
-/* NOLINTEND(reloco-pointer-annotation, reloco-member-init, reloco-no-raw-pointer) */
 
 /* Initializer for an empty slot: `struct reloco_shared_ref r = RELOCO_SHARED_REF_INIT;` */
 #define RELOCO_SHARED_REF_INIT {0, 0}

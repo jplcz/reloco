@@ -55,6 +55,15 @@ namespace detail {
   }                                                                                                                    \
   template <typename... Args> void name(Args &&...) const && = delete
 
+// A forwarded query whose result (a position, a count, a bool) borrows nothing.
+#define RELOCO_STRING_QUERY_(name)                                                                                     \
+  template <typename... Args>                                                                                          \
+  [[nodiscard]] auto name(Args &&...args) const & noexcept                                                             \
+      -> decltype(std::declval<view_type>().name(std::forward<Args>(args)...)) {                                       \
+    return view_of().name(std::forward<Args>(args)...);                                                                \
+  }                                                                                                                    \
+  template <typename... Args> void name(Args &&...) const && = delete
+
 /** @brief True for the owning strings built on `string_ops_base` (`string`, `sso_string`, `inline_string`). */
 template <typename T, typename = void> struct is_owning_string : std::false_type {};
 template <typename T>
@@ -107,19 +116,19 @@ public:
 
   // ---- read-only operations, forwarded to basic_string_view (continued) ----
 
-  RELOCO_STRING_FORWARD_(find);
-  RELOCO_STRING_FORWARD_(rfind);
-  RELOCO_STRING_FORWARD_(find_first_of);
-  RELOCO_STRING_FORWARD_(find_first_not_of);
-  RELOCO_STRING_FORWARD_(find_last_not_of);
-  RELOCO_STRING_FORWARD_(find_if);
-  RELOCO_STRING_FORWARD_(rfind_if);
-  RELOCO_STRING_FORWARD_(contains);
-  RELOCO_STRING_FORWARD_(count);
+  RELOCO_STRING_QUERY_(find);
+  RELOCO_STRING_QUERY_(rfind);
+  RELOCO_STRING_QUERY_(find_first_of);
+  RELOCO_STRING_QUERY_(find_first_not_of);
+  RELOCO_STRING_QUERY_(find_last_not_of);
+  RELOCO_STRING_QUERY_(find_if);
+  RELOCO_STRING_QUERY_(rfind_if);
+  RELOCO_STRING_QUERY_(contains);
+  RELOCO_STRING_QUERY_(count);
   RELOCO_STRING_FORWARD_(matches);
   RELOCO_STRING_FORWARD_(match_indices);
-  RELOCO_STRING_FORWARD_(starts_with);
-  RELOCO_STRING_FORWARD_(ends_with);
+  RELOCO_STRING_QUERY_(starts_with);
+  RELOCO_STRING_QUERY_(ends_with);
   RELOCO_STRING_FORWARD_(strip_prefix);
   RELOCO_STRING_FORWARD_(strip_suffix);
   RELOCO_STRING_FORWARD_(trim);
@@ -896,13 +905,17 @@ protected:
 
 private:
   [[nodiscard]] Derived &self() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+    RELOCO_UNSAFE("string_ops_base is only a CRTP base: every object of it is the base of a Derived") {
+      return static_cast<Derived &>(*this);
+    }
   }
   [[nodiscard]] const Derived &self() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<const Derived &>(*this); }
+    RELOCO_UNSAFE("string_ops_base is only a CRTP base: every object of it is the base of a Derived") {
+      return static_cast<const Derived &>(*this);
+    }
   }
   void self() const && = delete;
-  [[nodiscard]] view_type view_of() const noexcept { return self().view(); }
+  [[nodiscard]] view_type view_of() const noexcept RELOCO_LIFETIMEBOUND { return self().view(); }
 
   [[nodiscard]] bool aliases_self(view_type sv) const noexcept {
     const auto self_view = view_of();
@@ -917,11 +930,13 @@ private:
       error err;
       bool failed;
     };
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "st lives on this frame for the whole emit call, the only time the sink may call back with its address") {
       state st{&self(), error::invalid_state, false};
       const sink out{&st, [](void *ctx, reloco::string_view piece) noexcept {
-                       auto *stp = static_cast<state *>(ctx); // NOLINT(reloco-no-raw-pointer): sink ctx is type-erased
-                       RELOCO_UNSAFE("@@REASON@@") {
+                       auto *stp = static_cast<state *>(ctx); // Sink ctx is type-erased
+                       RELOCO_UNSAFE("ctx is the address of st, alive while emit runs (the sink is used only inside "
+                                     "this call); st.str is this string") {
                          if (stp->failed)
                            return;
                          if (auto r = stp->str->try_append(typename Derived::view_type(piece.data(), piece.size()));

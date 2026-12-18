@@ -61,8 +61,7 @@ subdirectory. Read-only adapters such as `hash_view`, `variant_view`, and the
 `value_ref` never needs its own "unsafe" tier: its invariant (constructed only
 from a valid lvalue, with no way to become null or dangle afterward) makes a
 null check provably redundant, so `operator*` dereferences through
-`value_ptr::unsafe_deref()` internally, wrapped in
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
+`value_ptr::unsafe_deref()` internally, inside a `RELOCO_UNSAFE("...")` block,
 rather than paying for `value_ptr`'s checked-tier null guard on every access.
 This is the same trade-off a hot-path caller makes explicitly with
 `unsafe_deref()`, just applied once, centrally, by a wrapper whose own type
@@ -102,17 +101,14 @@ if (device *raw = maybe.get()) {
 `RELOCO_DEBUG_ASSERT`, which compiles out entirely under `NDEBUG` (unless
 `RELOCO_DEBUG` is also defined), so it still catches bugs in debug and test
 builds but has zero overhead once the null check has already been proven
-elsewhere. It is additionally marked `RELOCO_UNSAFE_BUFFER_USAGE`, so under
-Clang's `-Wunsafe-buffer-usage` every call site must be wrapped in
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` —
-making each opt-out explicit and greppable, not just documented in a comment:
+elsewhere. It is also marked `RELOCO_UNSAFE`, so reloco-tidy requires every
+call site to be inside a `RELOCO_UNSAFE("why it is sound")` block — making each
+opt-out explicit, greppable and justified, not just documented in a comment:
 
 ```cpp
 reloco::value_ptr<device> ptr(&state);
 if (ptr) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  ptr.unsafe_deref().reset(); // already proven non-null just above
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  RELOCO_UNSAFE("ptr is not null, checked just above") { ptr.unsafe_deref().reset(); }
 }
 ```
 
@@ -136,7 +132,7 @@ and public C-style callback ABI fields remain raw pointers.
 | `RELOCO_LIFETIMEBOUND` | A returned or stored borrow cannot outlive the annotated source |
 | `RELOCO_OWNER` | The annotated type owns the storage reached through it |
 | `RELOCO_POINTER` | The annotated type is a non-owning pointer-like wrapper |
-| `RELOCO_UNSAFE_BUFFER_USAGE` | Marks a low-level function using intentionally unchecked buffer operations |
+| `RELOCO_UNSAFE("reason")` | Marks unsafe code, as Rust's `unsafe`: on a block, why it is sound; on a function, what its callers must ensure (see [reloco-tidy](reloco-tidy.md)) |
 | `RELOCO_LIFETIME_CAPTURE_BY(...)` | Declares that one or more named parameters retain a borrow |
 | `RELOCO_LIFETIME_CAPTURE_BY_THIS` | Declares that an object retains a constructor or member-function argument |
 | `RELOCO_NONNULL(...)` | Declares pointer parameters that must not be null |
@@ -476,22 +472,21 @@ under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use them only once
 `unconsumed` state (and, for pointers, non-null) is already established —
 for example, right after construction, or once `-Wconsumed` has statically
 proven it — and the checked accessor's overhead is unacceptable on a hot
-path. Like `value_ptr::unsafe_deref`, both are marked
-`RELOCO_UNSAFE_BUFFER_USAGE`, so every call site must be wrapped in
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`:
+path. Like `value_ptr::unsafe_deref`, both are marked `RELOCO_UNSAFE`, so
+every call site must be inside a `RELOCO_UNSAFE("why it is sound")` block:
 
 ```cpp
 reloco::checked_value<widget *> p(&some_widget);
 
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-p.unsafe_deref().render(); // already known unconsumed and non-null
-RELOCO_END_UNSAFE_BUFFER_USAGE
+RELOCO_UNSAFE("p was just built from a live widget: unconsumed and not null") {
+  p.unsafe_deref().render();
+}
 ```
 
 See `include/reloco/checked_value.hpp` and `tests/test_checked_value.cpp`
 for the full API (`take()`, `clone()`, `as_known()`) and worked examples.
 
-### `RELOCO_UNSAFE_BUFFER_USAGE` covers the whole library, not just these types
+### `RELOCO_UNSAFE` covers the whole library, not just these types
 
 The explicitly-unsafe tier described above is not unique to `value_ptr`,
 `value_ref`, and `checked_value`. Every pre-existing `unsafe_*` accessor in
@@ -500,11 +495,11 @@ the hardened containers — `array::unsafe_at`/`unsafe_front`/`unsafe_back`,
 `unsafe_back`/`unsafe_first`/`unsafe_last`, and
 `string_view::unsafe_front`/`unsafe_back`/`unsafe_substr`/`unsafe_data`/
 `unsafe_remove_prefix`/`unsafe_remove_suffix` — is also marked
-`RELOCO_UNSAFE_BUFFER_USAGE`. This makes the whole library's
-explicitly-unsafe tier uniformly enforced: an unwrapped call to *any*
-`unsafe_*` method, anywhere, is a Clang `-Wunsafe-buffer-usage` diagnostic,
-not just a documented convention. `scripts/check-unsafe-buffer-usage.sh` is
-the acceptance gate that keeps this at zero diagnostics.
+`RELOCO_UNSAFE`. This makes the whole library's explicitly-unsafe tier
+uniformly enforced: a call to *any* `unsafe_*` method outside a
+`RELOCO_UNSAFE` block, anywhere, is a reloco-tidy `reloco-unsafe` diagnostic,
+not just a documented convention. Running reloco-tidy over the library and
+tests with zero diagnostics is the acceptance gate.
 
 ### When not to use it
 
@@ -523,24 +518,11 @@ before adding it, so older Clang and AppleClang releases remain supported.
 These diagnostics are treated as errors when
 `JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS` is enabled.
 
-Clang's `-Wunsafe-buffer-usage` is a separate bounds-migration analysis. It is
-not part of the default warning set because reloco deliberately contains
-audited low-level buffer primitives. Use the unsafe-buffer annotation and
-pragma macros below when running that analysis separately.
-
-Run the current Clang migration check with:
-
-```bash
-./scripts/check-unsafe-buffer-usage.sh
-```
-
-The check covers the public headers in C++17, C++20, and C++23 modes. It
-always prints the full diagnostic report for each standard, plus a per-file
-warning-count summary, and fails if any standard produces more than
-`RELOCO_UNSAFE_BUFFER_MAX_WARNINGS` (default `0`) diagnostics — i.e. the
-headers must be entirely clean of unsafe-buffer-usage warnings by default.
-Raise `RELOCO_UNSAFE_BUFFER_MAX_WARNINGS` temporarily while migrating a
-batch of call sites.
+Unsafe code is checked by reloco-tidy, not by Clang's `-Wunsafe-buffer-usage`:
+its `reloco-unsafe` rule reports raw pointer dereference and arithmetic, C
+arrays, aliasing casts, union reads and calls to unsafe functions outside a
+`RELOCO_UNSAFE("reason")` block, and an empty reason. See
+[reloco-tidy](reloco-tidy.md) for how to run it.
 
 Use `RELOCO_LIFETIMEBOUND` on parameters or accessors whose result borrows
 from an input or from `*this`. Mark owning containers with `RELOCO_OWNER`
@@ -588,10 +570,10 @@ accessor convention together to a new container.
 
 ## Unsafe buffer boundaries
 
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE` and
-`RELOCO_END_UNSAFE_BUFFER_USAGE` delimit implementation regions that
-intentionally perform raw buffer operations under Clang's safe-buffer
-analysis. Keep these regions narrow and place checked public APIs around them.
+`RELOCO_UNSAFE("why it is sound") { ... }` blocks delimit the implementation
+statements that intentionally perform raw buffer operations. Keep each block
+as small as the operation it vouches for (never a whole file or class), and
+place checked public APIs around them.
 
 The implementations of `span` and `array` form the first such audited
 boundaries. Their public operations perform bounds and capacity checks, while

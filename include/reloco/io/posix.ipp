@@ -35,7 +35,7 @@ RELOCO_API int timeout_ms(reloco::instant now, const optional<reloco::instant> &
   if (ms > static_cast<std::uint64_t>(INT_MAX)) {
     return INT_MAX;
   }
-  // NOLINTNEXTLINE(reloco-narrowing-flow): ms <= INT_MAX was checked just above.
+  // Ms <= INT_MAX was checked just above.
   return static_cast<int>(ms);
 }
 
@@ -56,24 +56,30 @@ RELOCO_API result<void> make_nonblocking_cloexec(int fd) noexcept {
 // ---- posix_sync ----
 
 RELOCO_API posix_sync::mutex::mutex() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("m_ is this object's own storage, initialized here once before any use") {
     const int rc = ::pthread_mutex_init(&m_, nullptr);
     RELOCO_ASSERT(rc == 0, "io: pthread_mutex_init failed");
     (void)rc;
   }
 }
 RELOCO_API posix_sync::mutex::~mutex() {
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_mutex_destroy(&m_); }
+  RELOCO_UNSAFE("m_ is this object's own mutex, initialized in the constructor and destroyed only in the destructor; "
+                "no thread holds it when the object dies") {
+    (void)::pthread_mutex_destroy(&m_);
+  }
 }
 RELOCO_API void posix_sync::mutex::lock() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("m_ is this object's own mutex, initialized in the constructor and destroyed only in the destructor") {
     const int rc = ::pthread_mutex_lock(&m_);
     RELOCO_ASSERT(rc == 0, "io: pthread_mutex_lock failed");
     (void)rc;
   }
 }
 RELOCO_API void posix_sync::mutex::unlock() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_mutex_unlock(&m_); }
+  RELOCO_UNSAFE("m_ is this object's own mutex, initialized in the constructor and destroyed only in the destructor; "
+                "the reactor's Sync policy unlocks only a mutex it locked (an unchecked contract, see findings)") {
+    (void)::pthread_mutex_unlock(&m_);
+  }
 }
 
 RELOCO_API posix_sync::condition::condition() noexcept {
@@ -81,7 +87,8 @@ RELOCO_API posix_sync::condition::condition() noexcept {
   const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
 #else
   pthread_condattr_t attr{};
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE(
+      "attr is a local attribute object initialized here, and c_ is this object's own storage, initialized once") {
     (void)::pthread_condattr_init(&attr);
     (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     const int rc = ::pthread_cond_init(&c_, &attr);
@@ -92,12 +99,19 @@ RELOCO_API posix_sync::condition::condition() noexcept {
 }
 }
 RELOCO_API posix_sync::condition::~condition() {
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_destroy(&c_); }
+  RELOCO_UNSAFE("c_ is this object's own condition, initialized in the constructor and destroyed only in the "
+                "destructor; nobody waits on it when the object dies") {
+    (void)::pthread_cond_destroy(&c_);
+  }
 }
 
 RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::instant> &deadline) noexcept {
   if (!deadline.has_value()) {
-    RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_wait(&c_, &m.m_); }
+    RELOCO_UNSAFE(
+        "c_ is this object's own condition, initialized in the constructor and destroyed only in the destructor; the "
+        "reactor's Sync policy waits only while holding m (an unchecked contract, see findings)") {
+      (void)::pthread_cond_wait(&c_, &m.m_);
+    }
     return;
   }
   const optional<duration> left = detail::posix::remaining(reloco::instant::now(), deadline);
@@ -112,23 +126,31 @@ RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::ins
   (void)::pthread_cond_timedwait_relative_np(&c_, &m.m_, &rel);
 #else
   timespec at{};
-  RELOCO_UNSAFE("@@REASON@@") { (void)::clock_gettime(CLOCK_MONOTONIC, &at); }
+  RELOCO_UNSAFE("at is a local timespec the call writes") { (void)::clock_gettime(CLOCK_MONOTONIC, &at); }
   // The monotonic clock is never negative and tv_nsec is below a second, so these conversions keep their values;
   // a deadline centuries ahead could wrap tv_sec, which only shortens the wait (callers loop on spurious wakeups).
-  // NOLINTBEGIN(reloco-narrowing-flow)
   const std::uint64_t total = static_cast<std::uint64_t>(at.tv_nsec) + nanos % 1'000'000'000U;
   at.tv_sec = static_cast<decltype(at.tv_sec)>(static_cast<std::uint64_t>(at.tv_sec) + nanos / 1'000'000'000U +
                                                total / 1'000'000'000U);
   at.tv_nsec = static_cast<decltype(at.tv_nsec)>(total % 1'000'000'000U);
-  // NOLINTEND(reloco-narrowing-flow)
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_timedwait(&c_, &m.m_, &at); }
+  RELOCO_UNSAFE(
+      "c_ is this object's own condition, initialized in the constructor and destroyed only in the destructor; the "
+      "reactor's Sync policy waits only while holding m (an unchecked contract, see findings)") {
+    (void)::pthread_cond_timedwait(&c_, &m.m_, &at);
+  }
 #endif
 }
 RELOCO_API void posix_sync::condition::notify_one() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_signal(&c_); }
+  RELOCO_UNSAFE(
+      "c_ is this object's own condition, initialized in the constructor and destroyed only in the destructor") {
+    (void)::pthread_cond_signal(&c_);
+  }
 }
 RELOCO_API void posix_sync::condition::notify_all() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { (void)::pthread_cond_broadcast(&c_); }
+  RELOCO_UNSAFE(
+      "c_ is this object's own condition, initialized in the constructor and destroyed only in the destructor") {
+    (void)::pthread_cond_broadcast(&c_);
+  }
 }
 
 RELOCO_API result<void> posix_wakeup::open() noexcept {
@@ -186,7 +208,9 @@ RELOCO_API void posix_wakeup::signal() noexcept {
 
   do {
     // 8 bytes for an eventfd; a pipe takes them too.
-    RELOCO_UNSAFE("@@REASON@@") { n = ::write(write_fd_, &one, sizeof(one)); }
+    RELOCO_UNSAFE("one is a local 8-byte value, and write reads exactly sizeof(one) bytes from it") {
+      n = ::write(write_fd_, &one, sizeof(one));
+    }
   } while (n < 0 && errno == EINTR);
 
   errno = saved; // EAGAIN means it is readable already, which is all we want
@@ -197,7 +221,7 @@ RELOCO_API void posix_wakeup::drain() noexcept {
   // read writes at most sizeof(buf) bytes into buf
 
   for (;;) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array, and read writes at most sizeof(buf) bytes into it") {
       const ssize_t n = ::read(read_fd_, buf.data(), sizeof(buf));
       if (n > 0 && read_fd_ != write_fd_ && static_cast<std::size_t>(n) == sizeof(buf)) {
         continue; // a pipe may hold more

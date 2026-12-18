@@ -73,7 +73,8 @@ public:
    * has been reached (or is about to be) but the caller still wants a
    * growable set.
    */
-  [[nodiscard]] result<flat_set<T, Compare>> try_to_flat_set(allocator_ref alloc) const & noexcept {
+  [[nodiscard]] result<flat_set<T, Compare>>
+  try_to_flat_set(allocator_ref alloc RELOCO_LIFETIMEBOUND) const & noexcept {
     auto set_res = flat_set<T, Compare>::try_allocate(alloc, base::size());
     if (!set_res)
       return reloco::unexpected(set_res.error());
@@ -113,7 +114,7 @@ public:
    * Compare>`, consuming `*this` (which is left empty regardless of
    * success or failure).
    */
-  [[nodiscard]] result<flat_set<T, Compare>> try_to_flat_set(allocator_ref alloc) && noexcept {
+  [[nodiscard]] result<flat_set<T, Compare>> try_to_flat_set(allocator_ref alloc RELOCO_LIFETIMEBOUND) && noexcept {
     auto set_res = flat_set<T, Compare>::try_allocate(alloc, base::size());
     if (!set_res) {
       base::clear();
@@ -126,8 +127,8 @@ public:
       if (failed)
         return;
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("this set is consumed (an && member): each element is moved out once, and the set is cleared right "
+                    "after, destroying the moved-from elements") {
         auto ins_res = set.try_insert(std::move(const_cast<T &>(elem)));
         if (!ins_res) {
           failed = true;
@@ -191,17 +192,21 @@ struct container_ref_traits<inline_flat_set<T, Capacity, Compare>> {
       return nullptr;
     }
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
-    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
+    RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not change "
+                  "what the ordering or hash reads (see findings: set elements handed out writable)") {
+      return const_cast<element_type *>(&found_res->get());
+    }
   }
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
+  // Type-erased visitor context handed back to the visitor unchanged.
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
     c.for_each([visitor_ctx, visit](const T &val) noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+      RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not "
+                    "change what the ordering or hash reads (see findings: set elements handed out writable)") {
+        visit(visitor_ctx, val, const_cast<T &>(val));
+      }
     });
   }
 };

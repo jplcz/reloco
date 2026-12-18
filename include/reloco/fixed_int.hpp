@@ -194,7 +194,6 @@ public:
   template <typename T,
             typename = std::enable_if_t<(std::is_integral_v<T> && !std::is_same_v<T, bool>) || is_builtin_int128_v<T>>>
   // arithmetic type: implicit conversion from integers, like the built-in types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr wide_int(
       T value) noexcept { // NOLINT(*-explicit-constructor) -- deliberately implicit, matching native integer promotion
     if constexpr (sizeof(T) < sizeof(std::int32_t)) {
@@ -210,7 +209,6 @@ public:
   /** @brief Sign/zero-extends (per @p S) a narrower-or-equal-width `wide_int<M, S>` into this `wide_int`'s width. */
   template <std::size_t M, bool S, typename = std::enable_if_t<(M <= N)>>
   // arithmetic type: implicit conversion from integers, like the built-in types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr wide_int(const wide_int<M, S> &other) noexcept { // NOLINT(*-explicit-constructor)
     constexpr std::size_t other_limbs = M / 32;
     const std::uint32_t fill = (S && other.is_negative()) ? 0xFFFFFFFFU : 0U;
@@ -268,7 +266,7 @@ public:
     for (std::size_t i = 0; i < limb_count; ++i) {
 
       std::uint64_t sum = static_cast<std::uint64_t>(a.limbs_[i]) + b.limbs_[i] + carry;
-      // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+      // Intentional low-limb/bit extraction: wrap-around is the operation.
       result.limbs_[i] = static_cast<std::uint32_t>(sum);
       carry = sum >> 32;
     }
@@ -293,7 +291,7 @@ public:
       for (std::size_t j = 0; j + i < limb_count; ++j) {
 
         std::uint64_t prod = static_cast<std::uint64_t>(a.limbs_[i]) * b.limbs_[j] + result.limbs_[i + j] + carry;
-        // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+        // Intentional low-limb/bit extraction: wrap-around is the operation.
         result.limbs_[i + j] = static_cast<std::uint32_t>(prod);
         carry = prod >> 32;
       }
@@ -373,17 +371,16 @@ public:
     auto limb_shift = static_cast<std::ptrdiff_t>(shift / 32);
     unsigned bit_shift = shift % 32;
     for (std::size_t i = 0; i < limb_count; ++i) {
-      // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+      // Intentional low-limb/bit extraction: wrap-around is the operation.
       auto src_idx = static_cast<std::ptrdiff_t>(i) - limb_shift;
-      // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+      // Intentional low-limb/bit extraction: wrap-around is the operation.
 
       std::uint32_t cur = (src_idx >= 0) ? v.limbs_[static_cast<std::size_t>(src_idx)] : 0U;
-      // NOLINTNEXTLINE(reloco-narrowing-flow): intentional low-limb/bit extraction: wrap-around is the operation.
+      // Intentional low-limb/bit extraction: wrap-around is the operation.
       std::uint32_t prev = (src_idx - 1 >= 0) ? v.limbs_[static_cast<std::size_t>(src_idx - 1)] : 0U;
       result.limbs_[i] = (bit_shift == 0)
                              ? cur
                              // intentional low-limb/bit extraction: wrap-around is the operation.
-                             // NOLINTNEXTLINE(reloco-narrowing-flow)
                              : static_cast<std::uint32_t>((static_cast<std::uint64_t>(cur) << bit_shift) |
                                                           (static_cast<std::uint64_t>(prev) >> (32 - bit_shift)));
     }
@@ -411,7 +408,6 @@ public:
           (bit_shift == 0)
               ? cur
               // intentional low-limb/bit extraction: wrap-around is the operation.
-              // NOLINTNEXTLINE(reloco-narrowing-flow)
               : static_cast<std::uint32_t>((cur >> bit_shift) | (static_cast<std::uint64_t>(next) << (32 - bit_shift)));
     }
     return result;

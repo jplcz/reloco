@@ -86,13 +86,15 @@ struct RELOCO_EXPORT bytes_storage {
   std::size_t capacity;
   allocator_ref alloc;
 
-  constexpr bytes_storage(std::byte *d, std::size_t cap, allocator_ref a) noexcept : data(d), capacity(cap), alloc(a) {}
+  constexpr bytes_storage(std::byte *d, std::size_t cap, allocator_ref a RELOCO_LIFETIMEBOUND) noexcept
+      : data(d), capacity(cap), alloc(a) {}
 
   bytes_storage(const bytes_storage &) = delete;
   bytes_storage &operator=(const bytes_storage &) = delete;
 
   ~bytes_storage() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("data was allocated through alloc with capacity bytes, is freed once here, and no view outlives the "
+                  "storage (views share it through a refcount)") {
       if (data)
         alloc.deallocate(data, capacity);
     }
@@ -109,7 +111,7 @@ struct RELOCO_EXPORT bytes_storage {
  * is produced by `try_copy_from`, `slice`/`try_slice`, `split_to`,
  * `split_off`, or `bytes_mut::try_freeze`.
  */
-class RELOCO_POINTER bytes : private detail::requires_explicit_send_sync {
+class bytes : private detail::requires_explicit_send_sync {
 public:
   RELOCO_GENERATE_STATIC_OWNING_ITERATORS(const std::byte, ptr_, len_)
   RELOCO_GENERATE_ITER()
@@ -152,13 +154,19 @@ public:
 
   [[nodiscard]] std::byte operator[](std::size_t index) const noexcept {
     RELOCO_ASSERT(index < len_, "bytes: index out of range");
-    RELOCO_UNSAFE("@@REASON@@") { return ptr_[index]; }
+    RELOCO_UNSAFE("index < len_ (asserted above, never disabled); ptr_ points at len_ bytes inside the shared storage "
+                  "this view keeps alive (storage_)") {
+      return ptr_[index];
+    }
   }
 
   [[nodiscard]] result<std::byte> try_at(std::size_t index) const noexcept {
     if (index >= len_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return ptr_[index]; }
+    RELOCO_UNSAFE("index < len_ (checked above); ptr_ points at len_ bytes inside the shared storage this view keeps "
+                  "alive (storage_)") {
+      return ptr_[index];
+    }
   }
 
   /**
@@ -170,7 +178,10 @@ public:
     RELOCO_ASSERT(offset <= len_ && len <= len_ - offset, "bytes: slice out of range");
     bytes result;
     result.storage_ = storage_;
-    RELOCO_UNSAFE("@@REASON@@") { result.ptr_ = ptr_ + offset; }
+    RELOCO_UNSAFE(
+        "offset + len <= len_ (asserted above), so the new view lies inside this one; it shares the same storage") {
+      result.ptr_ = ptr_ + offset;
+    }
     result.len_ = len;
     return result;
   }
@@ -188,7 +199,7 @@ public:
   [[nodiscard]] bytes split_to(std::size_t at) & noexcept {
     RELOCO_ASSERT(at <= len_, "bytes: split_to out of range");
     bytes front = slice(0, at);
-    RELOCO_UNSAFE("@@REASON@@") { ptr_ += at; }
+    RELOCO_UNSAFE("at <= len_ (asserted above), so ptr_ stays inside the view") { ptr_ += at; }
     len_ -= at;
     return front;
   }
@@ -231,7 +242,8 @@ private:
 };
 
 [[nodiscard]] inline bool operator==(const bytes &lhs, const bytes &rhs) noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE(
+      "both views point at size() live bytes in storage they keep alive; memcmp runs only for a non-zero size") {
     return lhs.size() == rhs.size() && (lhs.size() == 0 || std::memcmp(lhs.data(), rhs.data(), lhs.size()) == 0);
   }
 }
@@ -245,10 +257,11 @@ private:
  */
 class RELOCO_OWNER bytes_mut {
 public:
-  constexpr explicit bytes_mut(allocator_ref alloc = default_allocator()) noexcept : alloc_(alloc) {}
+  constexpr explicit bytes_mut(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
+      : alloc_(alloc) {}
 
   ~bytes_mut() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("data_ is null or was allocated through alloc_ with capacity_ bytes, and is freed once here") {
       if (data_)
         alloc_.deallocate(data_, capacity_);
     }
@@ -263,7 +276,8 @@ public:
 
   bytes_mut &operator=(bytes_mut &&other) noexcept {
     if (this != &other) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("data_ is null or was allocated through alloc_ with capacity_ bytes, freed before this buffer "
+                    "takes other's") {
         if (data_)
           alloc_.deallocate(data_, capacity_);
       }
@@ -281,7 +295,8 @@ public:
   bytes_mut(const bytes_mut &) = delete;
   bytes_mut &operator=(const bytes_mut &) = delete;
 
-  [[nodiscard]] static result<bytes_mut> try_allocate(allocator_ref alloc, std::size_t initial_cap = 0) noexcept {
+  [[nodiscard]] static result<bytes_mut> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                      std::size_t initial_cap = 0) noexcept {
     bytes_mut buf(alloc);
     if (initial_cap > 0) {
       if (auto res = buf.try_reserve(initial_cap); !res)
@@ -304,7 +319,9 @@ public:
   [[nodiscard]] result<void> try_push(std::byte value) noexcept {
     if (auto res = try_reserve(1); !res)
       return reloco::unexpected(res.error());
-    RELOCO_UNSAFE("@@REASON@@") { data_[len_++] = value; }
+    RELOCO_UNSAFE("try_reserve(1) succeeded, so len_ < capacity_ and data_[len_] is inside the allocation") {
+      data_[len_++] = value;
+    }
     return {};
   }
 
@@ -316,21 +333,21 @@ public:
   [[nodiscard]] result<void> try_put_u8(std::uint8_t value) noexcept { return try_push(static_cast<std::byte>(value)); }
 
   [[nodiscard]] result<void> try_put_u16_le(std::uint16_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[2] = {static_cast<std::byte>(value & 0xff), static_cast<std::byte>((value >> 8) & 0xff)};
       return try_put_slice(span<const std::byte>(buf, 2));
     }
   }
 
   [[nodiscard]] result<void> try_put_u16_be(std::uint16_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[2] = {static_cast<std::byte>((value >> 8) & 0xff), static_cast<std::byte>(value & 0xff)};
       return try_put_slice(span<const std::byte>(buf, 2));
     }
   }
 
   [[nodiscard]] result<void> try_put_u32_le(std::uint32_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[4];
 
       for (std::size_t i = 0; i < 4; ++i)
@@ -341,7 +358,7 @@ public:
   }
 
   [[nodiscard]] result<void> try_put_u32_be(std::uint32_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[4];
 
       for (std::size_t i = 0; i < 4; ++i)
@@ -352,7 +369,7 @@ public:
   }
 
   [[nodiscard]] result<void> try_put_u64_le(std::uint64_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[8];
 
       for (std::size_t i = 0; i < 8; ++i)
@@ -363,7 +380,7 @@ public:
   }
 
   [[nodiscard]] result<void> try_put_u64_be(std::uint64_t value) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("buf is a local array of exactly the bytes the span covers") {
       std::byte buf[8];
 
       for (std::size_t i = 0; i < 8; ++i)
@@ -385,12 +402,16 @@ public:
 
   [[nodiscard]] std::byte &operator[](std::size_t index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < len_, "bytes_mut: index out of range");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
+    RELOCO_UNSAFE("index < len_ (asserted above, never disabled), and data_ holds len_ written bytes") {
+      return data_[index];
+    }
   }
 
   [[nodiscard]] const std::byte &operator[](std::size_t index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < len_, "bytes_mut: index out of range");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[index]; }
+    RELOCO_UNSAFE("index < len_ (asserted above, never disabled), and data_ holds len_ written bytes") {
+      return data_[index];
+    }
   }
 
   [[nodiscard]] const std::byte &operator[](std::size_t index) const && = delete;

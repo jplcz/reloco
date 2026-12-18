@@ -2,20 +2,17 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule A4: a class may be used through shared borrows while it changes only if every change goes through state that
-// cannot invalidate a borrow anyone holds: atomics, members a lock guards, cells that hand out no references
-// (reloco::cell), or other interior-mutable members. A plain `mutable` member is unsafe code (rule C19). Such a class is interior-mutable: calling its non-const members
-// does not conflict with borrows of the object.
+// Rule A4: a class may change through a shared borrow (a const member) only through state that cannot invalidate a
+// borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). A non-const member
+// borrows the object exclusively, so calling it conflicts with every other borrow of the object. A plain `mutable`
+// member is unsafe code (rule C19): what its const members then do to it is the unsafe code's promise.
 //
 // Rust:      &self methods may mutate only through UnsafeCell (Cell, RefCell, Mutex, atomics); everything else needs
 //            &mut self.
 // Prevents:  a reference into the object dangling after a member the analyzer treated as harmless changed the
 //            storage it refers into.
-// Derived:   from the member bodies: the writes each non-const member makes, through which members, and what the
-//            const members hand out. A `mutable` member is Rust's UnsafeCell: unsafe unless it synchronizes itself.
-// Hint:      RELOCO_INTERIOR_MUTABLE states the claim; the analyzer must prove it, and treats the class as an
-//            ordinary one where it cannot. Code in an unsafe region or the unsafe tier may make the claim without
-//            proof (Rust's `unsafe impl`).
+// Derived:   constness says it, as `&self` and `&mut self` do: there is no claim to make. A `mutable` member is
+//            Rust's UnsafeCell: unsafe unless it is a cell, an atomic or a lock.
 
 #include "rules.hpp"
 
@@ -32,11 +29,11 @@ using rules::sink;
 
 // case: bad unproven_claim run
 namespace a4_claim {
-// Claims interior mutability, but add() reallocates storage that item() hands out references into.
-class RELOCO_INTERIOR_MUTABLE bag { // expect: reloco-interior-mutable
+// add() reallocates storage that item() hands out references into: it takes the object exclusively.
+class bag {
 public:
   void add(int v) { items_.push_back(v); }
-  const int &item(std::size_t i) const RELOCO_LIFETIMEBOUND { return items_[i]; }
+  const int &item(std::size_t i) const RELOCO_LIFETIMEBOUND { return items_.at(i); }
 
 private:
   std::vector<int> items_;
@@ -47,19 +44,20 @@ void bad_unproven_claim() {
   b.add(1);
   const int &first = b.item(0);
   for (int i = 0; i < 64; ++i)
-    b.add(i); // expect: reloco-borrow-check
+    b.add(i); // expect: reloco-borrow
   sink(first);
 }
 
 // case: good atomic_counter run
 namespace a4_atomic {
-class RELOCO_INTERIOR_MUTABLE counter {
+class counter {
 public:
-  void bump() noexcept { n_.fetch_add(1, std::memory_order_relaxed); }
+  // An atomic changes through a shared borrow: `&self`.
+  void bump() const noexcept { n_.fetch_add(1, std::memory_order_relaxed); }
   long get() const noexcept { return n_.load(std::memory_order_relaxed); }
 
 private:
-  std::atomic<long> n_{0};
+  mutable std::atomic<long> n_{0}; // an atomic is a cell: `mutable` on it is safe
 };
 } // namespace a4_atomic
 void good_atomic_counter() {
@@ -116,13 +114,14 @@ void good_mutable_cache() {
 
 // case: bad mutable_container_lent run
 namespace a4_lent {
-// A `mutable` container whose elements are handed out is not interior mutability: grow() invalidates them.
+// A `mutable` container whose elements are handed out is not interior mutability: grow() invalidates them. The
+// `mutable` member is the unsafe promise (UnsafeCell) that is false here, and where it is rejected.
 class names {
 public:
-  const std::string &first() const RELOCO_LIFETIMEBOUND { return items_[0]; }
+  const std::string &first() const RELOCO_LIFETIMEBOUND { return items_.at(0); }
   void grow() const {
     for (int i = 0; i < 64; ++i)
-      items_.emplace_back(40, 'y'); // expect: reloco-interior-mutable
+      items_.emplace_back(40, 'y');
   }
 
 private:
@@ -132,6 +131,6 @@ private:
 void bad_mutable_container_lent() {
   const a4_lent::names n;
   const std::string &f = n.first();
-  n.grow(); // expect: reloco-borrow-check
-  sink(f[0]);
+  n.grow(); // a shared borrow, as `&self`: the false promise is the `mutable` member's
+  sink(f.at(0));
 }

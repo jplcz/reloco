@@ -17,7 +17,7 @@ from collections import defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-MEMORY_CHECKS = ["reloco-borrow", "reloco-static-string", "reloco-uninit", "reloco-unsafe"]
+MEMORY_CHECKS = ["reloco-borrow", "reloco-send-sync", "reloco-static-string", "reloco-uninit", "reloco-unsafe"]
 CASE = re.compile(r"^\s*//\s*case:\s*(?P<kind>bad|good)\s+(?P<name>\w+)")
 RULE = re.compile(r"^Rule (?P<id>[A-Z]\d+): ?(?P<text>.*)")
 FIELD = re.compile(r"^(?P<key>[A-Z][a-z]+):\s+(?P<text>.*)")
@@ -31,6 +31,7 @@ GROUPS = {
         "C": "Unsafe operations",
         "D": "Declarations and hints",
         "S": "Standard library",
+        "T": "Threads and atomic context",
         "X": "Exemptions",
     },
     "library": {
@@ -221,6 +222,9 @@ def render(sets: list[tuple[str, list[Rule]]], held: dict) -> str:
         "| `reloco-uninit` | locals used before they are initialized on every path |",
         "| `reloco-static-string` | static strings (RELOCO_STATIC_STR) given storage that is not static |",
         "| `reloco-annotation` | lifetime hints that are missing or say something the code does not do |",
+        "| `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |",
+        "| `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads "
+        "that are not Sync |",
         "",
     ]
     for label, rules in sets:

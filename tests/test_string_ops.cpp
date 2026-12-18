@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/inline_string.hpp>
 #include <reloco/span.hpp>
@@ -25,13 +26,17 @@ template <typename S> S make(reloco::string_view text) {
   return std::move(*r);
 }
 
-template <typename S> std::string str(const S &s) { return std::string(s.view().data(), s.view().size()); }
+template <typename S> std::string str(const S &s) {
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    return std::string(s.view().data(), s.view().size());
+  }
+}
 
 template <typename T> class StringOps : public ::testing::Test {};
 using StringTypes = ::testing::Types<reloco::string, reloco::sso_string, reloco::inline_string<256>>;
 TYPED_TEST_SUITE(StringOps, StringTypes, ::testing::internal::DefaultNameGenerator);
 
-reloco::span<const std::uint8_t> bytes_of(const std::uint8_t *p, std::size_t n) {
+reloco::span<const std::uint8_t> bytes_of(const std::uint8_t *p RELOCO_LIFETIMEBOUND, std::size_t n) {
   return reloco::span<const std::uint8_t>(p, n);
 }
 
@@ -233,47 +238,49 @@ TYPED_TEST(StringOps, HexBase64Url) {
 }
 
 TYPED_TEST(StringOps, Unicode) {
-  auto s = make<TypeParam>("");
-  ASSERT_TRUE(s.try_append_char32(U'A'));
-  ASSERT_TRUE(s.try_append_char32(0xE9));
-  ASSERT_TRUE(s.try_append_char32(0x20AC));
-  ASSERT_TRUE(s.try_append_char32(0x1F600));
-  EXPECT_EQ(str(s), "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
-  EXPECT_EQ(s.try_append_char32(0xD800).error(), error::invalid_argument);
-  EXPECT_EQ(s.try_append_char32(0x110000).error(), error::invalid_argument);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    auto s = make<TypeParam>("");
+    ASSERT_TRUE(s.try_append_char32(U'A'));
+    ASSERT_TRUE(s.try_append_char32(0xE9));
+    ASSERT_TRUE(s.try_append_char32(0x20AC));
+    ASSERT_TRUE(s.try_append_char32(0x1F600));
+    EXPECT_EQ(str(s), "A\xC3\xA9\xE2\x82\xAC\xF0\x9F\x98\x80");
+    EXPECT_EQ(s.try_append_char32(0xD800).error(), error::invalid_argument);
+    EXPECT_EQ(s.try_append_char32(0x110000).error(), error::invalid_argument);
 
-  auto v = make<TypeParam>("ok ");
-  ASSERT_TRUE(v.try_append_utf8("\xC3\xA9"));
-  EXPECT_EQ(v.try_append_utf8("\xC3").error(), error::invalid_argument);
-  EXPECT_EQ(str(v), "ok \xC3\xA9");
+    auto v = make<TypeParam>("ok ");
+    ASSERT_TRUE(v.try_append_utf8("\xC3\xA9"));
+    EXPECT_EQ(v.try_append_utf8("\xC3").error(), error::invalid_argument);
+    EXPECT_EQ(str(v), "ok \xC3\xA9");
 
-  auto l = make<TypeParam>("");
-  ASSERT_TRUE(l.try_append_utf8_lossy("a\xFF"
-                                      "b\xC3"
-                                      "c"));
-  EXPECT_EQ(str(l), "a\xEF\xBF\xBD"
-                    "b\xEF\xBF\xBD"
-                    "c");
+    auto l = make<TypeParam>("");
+    ASSERT_TRUE(l.try_append_utf8_lossy("a\xFF"
+                                        "b\xC3"
+                                        "c"));
+    EXPECT_EQ(str(l), "a\xEF\xBF\xBD"
+                      "b\xEF\xBF\xBD"
+                      "c");
 
-  const std::array<char16_t, 4> u16{u'a', 0xD83D, 0xDE00, 0x20AC};
-  auto w = make<TypeParam>("");
-  ASSERT_TRUE(w.try_append_utf16(reloco::span<const char16_t>(u16.data(), u16.size())));
-  EXPECT_EQ(str(w), "a\xF0\x9F\x98\x80\xE2\x82\xAC");
-  const std::array<char16_t, 1> lone{0xD83D};
-  EXPECT_EQ(w.try_append_utf16(reloco::span<const char16_t>(lone.data(), 1)).error(), error::invalid_argument);
-  EXPECT_EQ(str(w), "a\xF0\x9F\x98\x80\xE2\x82\xAC");
+    const std::array<char16_t, 4> u16{u'a', 0xD83D, 0xDE00, 0x20AC};
+    auto w = make<TypeParam>("");
+    ASSERT_TRUE(w.try_append_utf16(reloco::span<const char16_t>(u16.data(), u16.size())));
+    EXPECT_EQ(str(w), "a\xF0\x9F\x98\x80\xE2\x82\xAC");
+    const std::array<char16_t, 1> lone{0xD83D};
+    EXPECT_EQ(w.try_append_utf16(reloco::span<const char16_t>(lone.data(), 1)).error(), error::invalid_argument);
+    EXPECT_EQ(str(w), "a\xF0\x9F\x98\x80\xE2\x82\xAC");
 
-  auto length = w.try_utf16_length();
-  ASSERT_TRUE(length.has_value());
-  EXPECT_EQ(*length, 4u);
-  std::array<char16_t, 8> out{};
-  auto n = w.try_to_utf16_into(reloco::span<char16_t>(out.data(), out.size()));
-  ASSERT_TRUE(n);
-  EXPECT_EQ(*n, 4u);
-  EXPECT_EQ(out[1], 0xD83D);
-  EXPECT_EQ(out[2], 0xDE00);
-  EXPECT_EQ(out[3], 0x20AC);
-  EXPECT_EQ(w.try_to_utf16_into(reloco::span<char16_t>(out.data(), 2)).error(), error::out_of_bounds);
+    auto length = w.try_utf16_length();
+    ASSERT_TRUE(length.has_value());
+    EXPECT_EQ(*length, 4u);
+    std::array<char16_t, 8> out{};
+    auto n = w.try_to_utf16_into(reloco::span<char16_t>(out.data(), out.size()));
+    ASSERT_TRUE(n);
+    EXPECT_EQ(*n, 4u);
+    EXPECT_EQ(out[1], 0xD83D);
+    EXPECT_EQ(out[2], 0xDE00);
+    EXPECT_EQ(out[3], 0x20AC);
+    EXPECT_EQ(w.try_to_utf16_into(reloco::span<char16_t>(out.data(), 2)).error(), error::out_of_bounds);
+  }
 }
 
 namespace {
@@ -388,21 +395,23 @@ struct is_equality_comparable<A, B, std::void_t<decltype(std::declval<const A &>
 } // namespace
 
 TYPED_TEST(StringOps, ComparesTransparentlyWithEveryStringType) {
-  const auto s = make<TypeParam>("abc");
-  for (const char *text : {"abc", "abd"}) {
-    SCOPED_TRACE(text);
-    const bool equal = reloco::string_view(text) == "abc";
-    expect_compares(s, make<reloco::string>(text), equal);
-    expect_compares(s, make<reloco::sso_string>(text), equal);
-    expect_compares(s, make<reloco::inline_string<8>>(text), equal);
-    expect_compares(s, make<TypeParam>(text), equal);
-    expect_compares(s, reloco::string_view(text), equal);
-    expect_compares(s, std::string_view(text), equal);
-    expect_compares(s, std::string(text), equal);
-    expect_compares(s, text, equal);
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    const auto s = make<TypeParam>("abc");
+    for (const char *text : {"abc", "abd"}) {
+      SCOPED_TRACE(text);
+      const bool equal = reloco::string_view(text) == "abc";
+      expect_compares(s, make<reloco::string>(text), equal);
+      expect_compares(s, make<reloco::sso_string>(text), equal);
+      expect_compares(s, make<reloco::inline_string<8>>(text), equal);
+      expect_compares(s, make<TypeParam>(text), equal);
+      expect_compares(s, reloco::string_view(text), equal);
+      expect_compares(s, std::string_view(text), equal);
+      expect_compares(s, std::string(text), equal);
+      expect_compares(s, text, equal);
+    }
+    expect_compares(s, "abd", false); // a literal, not a pointer
+    expect_compares(make<TypeParam>(""), s, false);
   }
-  expect_compares(s, "abd", false); // a literal, not a pointer
-  expect_compares(make<TypeParam>(""), s, false);
 }
 
 TEST(StringViewCompare, FullOrderingAgainstViewsAndPointers) {

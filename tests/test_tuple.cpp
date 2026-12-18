@@ -71,9 +71,11 @@ TEST(TupleTest, ApplyForEachMap) {
 }
 
 TEST(TupleTest, RvalueMapMovesElements) {
-  reloco::tuple<std::unique_ptr<int>, std::unique_ptr<int>> t(std::make_unique<int>(1), std::make_unique<int>(2));
-  auto m = std::move(t).map([](std::unique_ptr<int> p) { return *p; });
-  EXPECT_EQ(m, (reloco::tuple<int, int>(1, 2)));
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    reloco::tuple<std::unique_ptr<int>, std::unique_ptr<int>> t(std::make_unique<int>(1), std::make_unique<int>(2));
+    auto m = std::move(t).map([](std::unique_ptr<int> p) { return *p; });
+    EXPECT_EQ(m, (reloco::tuple<int, int>(1, 2)));
+  }
 }
 
 TEST(TupleTest, ZipAppendPrependConcat) {
@@ -99,10 +101,12 @@ TEST(TupleTest, ZipAppendPrependConcat) {
 }
 
 TEST(TupleTest, MoveOnlyConcat) {
-  reloco::tuple<std::unique_ptr<int>> a(std::make_unique<int>(1));
-  auto c = std::move(a).append(std::make_unique<int>(2));
-  EXPECT_EQ(*c.get<0>(), 1);
-  EXPECT_EQ(*c.get<1>(), 2);
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    reloco::tuple<std::unique_ptr<int>> a(std::make_unique<int>(1));
+    auto c = std::move(a).append(std::make_unique<int>(2));
+    EXPECT_EQ(*c.get<0>(), 1);
+    EXPECT_EQ(*c.get<1>(), 2);
+  }
 }
 
 TEST(TupleTest, VisitAtRuntimeIndex) {

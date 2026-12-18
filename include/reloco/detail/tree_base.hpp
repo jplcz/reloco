@@ -217,14 +217,22 @@ public:
   constexpr tree_const_iterator(const node_header *node, const node_header *root) noexcept : node_(node), root_(root) {}
 
   [[nodiscard]] reference operator*() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_ASSERT(node_ != nullptr, "dereferencing a tree end() iterator");
+    RELOCO_UNSAFE("node_ is null or a live node of the tree this iterator borrows (begin() and find() are "
+                  "RELOCO_LIFETIMEBOUND); the tree cannot change while it lives; operator* asserts node_ is not null, "
+                  "and a node's payload holds a live T") {
       return *std::launder(static_cast<const T *>(node_base::payload_of(node_, metadata_for<T>)));
     }
   }
   [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   tree_const_iterator &operator++() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { node_ = bst_successor(node_); }
+    RELOCO_ASSERT(node_ != nullptr, "incrementing a tree end() iterator");
+    RELOCO_UNSAFE(
+        "node_ is null or a live node of the tree this iterator borrows (begin() and find() are RELOCO_LIFETIMEBOUND); "
+        "the tree cannot change while it lives; operator++ asserts node_ is not null") {
+      node_ = bst_successor(node_);
+    }
     return *this;
   }
   tree_const_iterator operator++(int) noexcept {
@@ -233,7 +241,10 @@ public:
     return tmp;
   }
   tree_const_iterator &operator--() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { node_ = node_ ? bst_predecessor(node_) : bst_rightmost(root_); }
+    RELOCO_UNSAFE("node_ is null or a live node of the tree this iterator borrows (begin() and find() are "
+                  "RELOCO_LIFETIMEBOUND); the tree cannot change while it lives; root_ is that tree's root") {
+      node_ = node_ ? bst_predecessor(node_) : bst_rightmost(root_);
+    }
     return *this;
   }
   tree_const_iterator operator--(int) noexcept {
@@ -326,7 +337,7 @@ template <typename T> struct range_end_inclusive<range_inclusive<T>> : std::true
 template <typename T> struct range_end_inclusive<range_to_inclusive<T>> : std::true_type {};
 
 template <typename T, typename Compare, typename KeyOf, typename Balance = unbalanced_policy>
-class RELOCO_EXPORT tree_base {
+class RELOCO_OWNER RELOCO_EXPORT tree_base {
   using header = node_header;
 
 public:
@@ -339,7 +350,7 @@ public:
   using const_iterator = tree_const_iterator<value_type>;
 
   constexpr tree_base() noexcept = default;
-  constexpr explicit tree_base(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  constexpr explicit tree_base(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
 
   ~tree_base() { clear(); }
 
@@ -362,7 +373,9 @@ public:
     return *this;
   }
 
-  [[nodiscard]] static result<tree_base> try_allocate(allocator_ref alloc) noexcept { return tree_base(alloc); }
+  [[nodiscard]] static result<tree_base> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
+    return tree_base(alloc);
+  }
   [[nodiscard]] static result<tree_base> try_create() noexcept { return try_allocate(default_allocator()); }
 
   /**
@@ -373,7 +386,7 @@ public:
    * policy. On any failure the partially built clone is destroyed and the
    * error returned.
    */
-  [[nodiscard]] result<tree_base> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<tree_base> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto cloned = try_allocate(alloc);
     if (!cloned)
       return reloco::unexpected(cloned.error());
@@ -391,7 +404,9 @@ public:
     while (src) {
       const header *src_child = nullptr;
       header **dst_slot = nullptr;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("src walks the source tree, which this const member borrows (every node reachable from root_ is a "
+                    "live node of this tree, allocated through alloc_ for T, with a live payload); dst is the copy's "
+                    "matching node, built just before") {
         if (src->left && !dst->left) {
 
           src_child = src->left;
@@ -404,7 +419,8 @@ public:
         }
       }
       if (!src_child) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("src and dst are matching live nodes; neither is a root here (the walk stops at the root), so "
+                      "both parents are live") {
           src = src->parent();
           dst = dst->parent();
         }
@@ -414,14 +430,15 @@ public:
       if (!child_copy)
         return reloco::unexpected(
             child_copy.error()); // `cloned` (partial, left/right-consistent) is torn down by its dtor
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("dst_slot points at a null child link of dst, a live node of the copy, and child_copy is a node "
+                    "just cloned and linked nowhere") {
         *dst_slot = *child_copy;
         (*child_copy)->set_parent(dst);
       }
       src = src_child;
       dst = *child_copy;
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the copy is complete: its nodes form a well-formed tree rooted at root_") {
       cloned->first_ = bst_leftmost(cloned->root_);
       cloned->last_ = bst_rightmost(cloned->root_);
     }
@@ -438,11 +455,17 @@ public:
 
   /// @brief Height of the tree (longest root-to-leaf node count, 0 when empty); `O(n)` diagnostic.
   [[nodiscard]] size_type height() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return bst_height(root_); }
+    RELOCO_UNSAFE("every node reachable from root_ is a live node of this tree, allocated through alloc_ for T, with a "
+                  "live payload") {
+      return bst_height(root_);
+    }
   }
 
   void clear() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { bst_clear(root_, alloc_, metadata_for<T>, *get_type_operations_for<T>()); }
+    RELOCO_UNSAFE("every node reachable from root_ is a live node of this tree, allocated through alloc_ for T, with a "
+                  "live payload; clear destroys each once and then forgets them") {
+      bst_clear(root_, alloc_, metadata_for<T>, *get_type_operations_for<T>());
+    }
     first_ = last_ = nullptr;
     size_ = 0;
   }
@@ -472,11 +495,15 @@ public:
       const key_type &current_key = key_of(value_of(current));
       if (comp_(key, current_key)) {
         parent = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->left;
+        }
         insert_left = true;
       } else if (comp_(current_key, key)) {
         parent = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->right;
+        }
         insert_left = false;
       } else {
         return reloco::unexpected(error::already_exists);
@@ -488,7 +515,8 @@ public:
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node was just allocated for T through alloc_: its payload holds nothing yet; on failure it is freed "
+                  "before anything links it") {
       auto ctor_res = construction_helpers::try_construct<T>(
           alloc_, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(value));
 
@@ -531,7 +559,9 @@ public:
     if (!node)
       return reloco::unexpected(error::not_found);
     unlink_node(node);
-    RELOCO_UNSAFE("@@REASON@@") { bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node); }
+    RELOCO_UNSAFE("node was found in this tree and just unlinked: its payload is live and nothing else reaches it") {
+      bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+    }
     --size_;
     return {};
   }
@@ -596,13 +626,19 @@ public:
    */
   template <typename Key>
   [[nodiscard]] const_iterator lower_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(lower_bound_node(key), root_); }
+    RELOCO_UNSAFE("every node reachable from root_ is a live node of this tree, allocated through alloc_ for T, with a "
+                  "live payload; the iterator borrows this tree (RELOCO_LIFETIMEBOUND)") {
+      return const_iterator(lower_bound_node(key), root_);
+    }
   }
 
   /** @brief First element whose key is greater than @p key (C++ `upper_bound`), or `end()`. */
   template <typename Key>
   [[nodiscard]] const_iterator upper_bound(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(upper_bound_node(key), root_); }
+    RELOCO_UNSAFE("every node reachable from root_ is a live node of this tree, allocated through alloc_ for T, with a "
+                  "live payload; the iterator borrows this tree (RELOCO_LIFETIMEBOUND)") {
+      return const_iterator(upper_bound_node(key), root_);
+    }
   }
 
   template <typename Key> auto lower_bound(const Key &) const && = delete;
@@ -647,16 +683,23 @@ public:
     } else if (last && comp_(key_of(value_of(last)), key_of(value_of(first)))) {
       first = last;
     }
-    RELOCO_UNSAFE("@@REASON@@") { return const_range(const_iterator(first, root_), const_iterator(last, root_)); }
+    RELOCO_UNSAFE("every node reachable from root_ is a live node of this tree, allocated through alloc_ for T, with a "
+                  "live payload; first and last are null or nodes of this tree; the range borrows it") {
+      return const_range(const_iterator(first, root_), const_iterator(last, root_));
+    }
   }
 
   template <typename R> auto range(const R &) const && = delete;
 
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(first_, root_); }
+    RELOCO_UNSAFE("first_ is null or this tree's leftmost node; the iterator borrows this tree") {
+      return const_iterator(first_, root_);
+    }
   }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(nullptr, root_); }
+    RELOCO_UNSAFE("end() is null, with root_ for operator--; the iterator borrows this tree") {
+      return const_iterator(nullptr, root_);
+    }
   }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return end(); }
@@ -683,7 +726,8 @@ public:
   template <typename Pred> void retain(Pred &&pred) & noexcept {
     header *node = first_;
     while (node) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("node is a live node of this tree; its successor is taken before it may be removed, and removing a "
+                    "node leaves the others' links valid") {
         header *next = bst_successor(node);
         if (!pred(std::as_const(value_of(node)))) {
           unlink_node(node);
@@ -707,10 +751,11 @@ public:
    * into `*this`'s tree, so this only touches `node_header` pointers (and,
    * on a collision, destroys/deallocates the one node being replaced).
    */
-  void append(tree_base &other) & noexcept {
+  void append(tree_base &other RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     header *node = other.first_;
     while (node) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("node is a live node of other; its successor is taken before it moves; its payload stays where it "
+                    "was allocated (same-allocator precondition not checked, see the findings)") {
         header *next = bst_successor(node);
         other.unlink_node(node);
         --other.size_;
@@ -773,7 +818,8 @@ private:
   /// dependent cache misses, and the next node is known before the comparison finishes.
   static void prefetch_children(const header *node) noexcept {
 #if defined(__GNUC__) || defined(__clang__)
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "node is a live node of this tree, so its child links can be read; prefetching a null link is harmless") {
       __builtin_prefetch(node->left);
       __builtin_prefetch(node->right);
     }
@@ -783,7 +829,7 @@ private:
   }
 
   /// Links the freshly inserted @p node's position into the cached `first_`/`last_` ends.
-  void note_inserted(header *node, const header *parent, bool inserted_left) noexcept {
+  void note_inserted(header *node RELOCO_LIFETIME_CAPTURE_BY_THIS, const header *parent, bool inserted_left) noexcept {
     if (!parent) {
       first_ = last_ = node;
     } else if (inserted_left && parent == first_) {
@@ -794,14 +840,15 @@ private:
   }
 
   /// Unlinks @p node from this tree, keeping the cached `first_`/`last_` ends valid.
-  void unlink_node(header *node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  void unlink_node(header *node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    RELOCO_UNSAFE("node is a live node of this tree, about to be unlinked; first_ and last_ are its leftmost and "
+                  "rightmost nodes") {
       if (node == first_)
         first_ = bst_successor(node);
       if (node == last_)
         last_ = bst_predecessor(node);
     }
-    RELOCO_UNSAFE("@@REASON@@") { Balance::unlink(root_, node); }
+    RELOCO_UNSAFE("node is a live node linked in the tree rooted at root_") { Balance::unlink(root_, node); }
   }
 
   /// @brief Allocates one unlinked node holding a clone of @p src's payload, with @p src's `aux` bit.
@@ -814,7 +861,8 @@ private:
       return reloco::unexpected(node_res.error());
     header *node = *node_res;
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node was just allocated for T through alloc: its payload holds nothing yet; on failure it is freed "
+                  "before anything links it") {
       auto ctor_res = construction_helpers::try_construct<T>(
           alloc, static_cast<T *>(node_base::payload_of(node, metadata_for<T>)), std::move(*value_copy));
 
@@ -827,21 +875,24 @@ private:
     }
   }
 
-  [[nodiscard]] static T &value_of(header *node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  [[nodiscard]] static T &value_of(header *node RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a live node of this tree, whose payload holds a live T") {
       return *std::launder(static_cast<T *>(node_base::payload_of(node, metadata_for<T>)));
     }
   }
-  [[nodiscard]] static const T &value_of(const header *node) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  [[nodiscard]] static const T &value_of(const header *node RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a live node of this tree, whose payload holds a live T") {
       return *std::launder(static_cast<const T *>(node_base::payload_of(node, metadata_for<T>)));
     }
   }
 
-  [[nodiscard]] value_type pop_node(header *node) noexcept {
+  [[nodiscard]] value_type pop_node(header *node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     value_type value(std::move(value_of(node)));
     unlink_node(node);
-    RELOCO_UNSAFE("@@REASON@@") { bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node); }
+    RELOCO_UNSAFE("node was just unlinked from this tree and its value moved out: nothing else reaches it, and it was "
+                  "allocated through alloc_") {
+      bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+    }
     --size_;
     return value;
   }
@@ -856,7 +907,7 @@ private:
    * to move nodes between trees without reallocating or reconstructing
    * `T`.
    */
-  void insert_node(header *node) noexcept {
+  void insert_node(header *node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     const KeyOf key_of{};
     const key_type &key = key_of(value_of(node));
     header *parent = nullptr;
@@ -866,15 +917,20 @@ private:
       const key_type &current_key = key_of(value_of(current));
       if (comp_(key, current_key)) {
         parent = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->left;
+        }
         insert_left = true;
       } else if (comp_(current_key, key)) {
         parent = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->right;
+        }
         insert_left = false;
       } else {
         unlink_node(current);
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE(
+            "current was just unlinked from this tree: nothing else reaches it, and it was allocated through alloc_") {
           bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), current);
         }
         --size_;
@@ -883,7 +939,7 @@ private:
       }
     }
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("node is unlinked, and parent is null or the live leaf position the descent found") {
       node->set_parent(parent);
       node->left = nullptr;
       node->right = nullptr;
@@ -895,47 +951,57 @@ private:
         parent->right = node;
     }
     note_inserted(node, parent, insert_left);
-    RELOCO_UNSAFE("@@REASON@@") { Balance::after_insert(root_, node); }
+    RELOCO_UNSAFE("node was just linked under parent, in the tree rooted at root_") {
+      Balance::after_insert(root_, node);
+    }
     ++size_;
   }
 
-  template <typename Key> [[nodiscard]] header *lower_bound_node(const Key &key) const noexcept {
+  template <typename Key> [[nodiscard]] header *lower_bound_node(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     header *result = nullptr;
     header *current = root_;
     while (current) {
       if (comp_(key_of(value_of(current)), key)) {
-        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->right;
+        }
       } else {
         result = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->left;
+        }
       }
     }
     return result;
   }
 
-  template <typename Key> [[nodiscard]] header *upper_bound_node(const Key &key) const noexcept {
+  template <typename Key> [[nodiscard]] header *upper_bound_node(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     header *result = nullptr;
     header *current = root_;
     while (current) {
       if (comp_(key, key_of(value_of(current)))) {
         result = current;
-        RELOCO_UNSAFE("@@REASON@@") { current = current->left; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->left;
+        }
       } else {
-        RELOCO_UNSAFE("@@REASON@@") { current = current->right; }
+        RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
+          current = current->right;
+        }
       }
     }
     return result;
   }
 
-  template <typename Key> [[nodiscard]] header *find_node(const Key &key) const noexcept {
+  template <typename Key> [[nodiscard]] header *find_node(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     header *current = root_;
     while (current) {
       prefetch_children(current);
       const key_type &current_key = key_of(value_of(current));
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("current is not null (the loop condition) and is a live node of this tree") {
         if (comp_(key, current_key))
           current = current->left;
         else if (comp_(current_key, key))

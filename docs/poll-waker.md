@@ -75,9 +75,9 @@ struct countdown {
 returns `ready(result<T>)` when it finishes, or `pending` if it suspended.
 
 A coroutine that suspends on something external needs the waker to be woken
-later. Pass a `waker_slot` to `poll_task`; every `poll` stores the context's
-waker there. A leaf awaiter that also holds the slot copies `slot->current`
-when it suspends and calls `wake()` when its event happens; the scheduler then
-polls again, which resumes the coroutine.
+later. Every `poll` resumes the task with the context's waker
+(`task::resume(waker)`), and tasks it awaits inherit it. A leaf awaiter copies
+`reloco::current_waker(handle)` in `await_suspend` and calls `wake()` when its
+event happens; the scheduler then polls again, which resumes the coroutine.
 
 Polling after the result has been delivered is a checked failure.

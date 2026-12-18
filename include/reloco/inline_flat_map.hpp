@@ -80,7 +80,8 @@ public:
    * when the fixed `Capacity` has been reached (or is about to be) but the
    * caller still wants a growable map.
    */
-  [[nodiscard]] result<flat_map<Key, Mapped, Compare>> try_to_flat_map(allocator_ref alloc) const & noexcept {
+  [[nodiscard]] result<flat_map<Key, Mapped, Compare>>
+  try_to_flat_map(allocator_ref alloc RELOCO_LIFETIMEBOUND) const & noexcept {
     auto map_res = flat_map<Key, Mapped, Compare>::try_allocate(alloc, base::size());
     if (!map_res)
       return reloco::unexpected(map_res.error());
@@ -120,7 +121,8 @@ public:
    * heap-allocated `flat_map<Key, Mapped, Compare>`, consuming `*this`
    * (which is left empty regardless of success or failure).
    */
-  [[nodiscard]] result<flat_map<Key, Mapped, Compare>> try_to_flat_map(allocator_ref alloc) && noexcept {
+  [[nodiscard]] result<flat_map<Key, Mapped, Compare>>
+  try_to_flat_map(allocator_ref alloc RELOCO_LIFETIMEBOUND) && noexcept {
     auto map_res = flat_map<Key, Mapped, Compare>::try_allocate(alloc, base::size());
     if (!map_res) {
       base::clear();
@@ -133,8 +135,8 @@ public:
       if (failed)
         return;
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("this map is borrowed mutably here; its entries are non-const value_type objects, and only the "
+                    "mapped half, which the ordering and hashing ignore, is written through the result") {
         auto &mutable_entry = const_cast<value_type &>(entry);
         auto ins_res = map.try_insert(std::move(mutable_entry.first), std::move(mutable_entry.second));
         if (!ins_res) {
@@ -181,8 +183,8 @@ public:
     if (!found)
       return reloco::unexpected(found.error());
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this map is borrowed mutably here; its entries are non-const value_type objects, and only the "
+                  "mapped half, which the ordering and hashing ignore, is written through the result") {
       auto &mutable_pair = const_cast<value_type &>(found->get());
       return std::ref(mutable_pair.second);
     }
@@ -257,8 +259,10 @@ public:
   template <typename Pred> void retain(Pred &&pred) & noexcept {
     base::retain([&pred](const value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") { return pred(entry.first, const_cast<mapped_type &>(entry.second)); }
+      RELOCO_UNSAFE("the map is borrowed mutably (c or this); its entries are non-const value_type objects, and only "
+                    "the mapped half, which the ordering and hashing ignore, is written through the result") {
+        return pred(entry.first, const_cast<mapped_type &>(entry.second));
+      }
     });
   }
 
@@ -303,13 +307,15 @@ struct container_ref_traits<inline_flat_map<Key, Mapped, Capacity, Compare>> {
     return &found_res->get();
   }
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
+  // Type-erased visitor context handed back to the visitor unchanged.
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     c.for_each([visitor_ctx, visit](const typename container_type::value_type &entry) noexcept {
       // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-      // NOLINTNEXTLINE(reloco-banned-construct)
-      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second)); }
+      RELOCO_UNSAFE("the map is borrowed mutably (c or this); its entries are non-const value_type objects, and only "
+                    "the mapped half, which the ordering and hashing ignore, is written through the result") {
+        visit(visitor_ctx, entry.first, const_cast<element_type &>(entry.second));
+      }
     });
   }
 };

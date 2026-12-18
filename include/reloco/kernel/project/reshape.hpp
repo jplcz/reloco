@@ -47,7 +47,9 @@ template <std::size_t N, class T, std::size_t R, class S>
     ext[d] = extents[d];
 
   if (*old_count == 0)
-    return detail::make_projection<T, N>(v.storage(), 0, ext, str);
+    RELOCO_UNSAFE("the view is empty (no elements), so make_projection reads neither offset nor storage") {
+      return detail::make_projection<T, N>(v.storage(), 0, ext, str);
+    }
 
   // Dense row-major: each non-trivial dimension's stride is the product of the extents after it.
   std::size_t running = 1;
@@ -62,7 +64,9 @@ template <std::size_t N, class T, std::size_t R, class S>
     str[d] = running;
     running *= extents[d];
   }
-  return detail::make_projection<T, N>(v.storage(), 0, ext, str);
+  RELOCO_UNSAFE("offset 0; the new extents and strides were checked above to reach exactly the elements v reaches") {
+    return detail::make_projection<T, N>(v.storage(), 0, ext, str);
+  }
 }
 
 /**
@@ -89,7 +93,10 @@ template <std::size_t N, class T, std::size_t R, class S>
     else if (v.extent(src) != 1)
       return reloco::unexpected(error::invalid_argument);
   }
-  return detail::make_projection<const T, N>(span<const T>(v.storage()), 0, ext, str);
+  RELOCO_UNSAFE("offset 0; each new dimension either takes v's stride for a matching extent or a zero stride "
+                "(broadcast, checked above), so every index reaches an element v reaches") {
+    return detail::make_projection<const T, N>(span<const T>(v.storage()), 0, ext, str);
+  }
 }
 
 RELOCO_KERNEL_END

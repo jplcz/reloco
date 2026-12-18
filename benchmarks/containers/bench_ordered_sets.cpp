@@ -53,15 +53,17 @@ std::vector<std::uint32_t> sorted_keys(std::size_t n) {
 
 // Distinct keys in random order: a Fisher-Yates shuffle of 0..n-1.
 std::vector<std::uint32_t> shuffled_keys(std::size_t n) {
-  auto keys = sorted_keys(n);
-  xorshift rng;
-  for (std::size_t i = n; i > 1; --i) {
-    const auto j = static_cast<std::size_t>(rng.next() % i);
-    const auto tmp = keys[i - 1];
-    keys[i - 1] = keys[j];
-    keys[j] = tmp;
+  RELOCO_UNSAFE("benchmark code: indexes stay within the sizes the benchmark set up") {
+    auto keys = sorted_keys(n);
+    xorshift rng;
+    for (std::size_t i = n; i > 1; --i) {
+      const auto j = static_cast<std::size_t>(rng.next() % i);
+      const auto tmp = keys[i - 1];
+      keys[i - 1] = keys[j];
+      keys[j] = tmp;
+    }
+    return keys;
   }
-  return keys;
 }
 
 template <class Fn> std::int64_t best_ns(Fn &&fn) {
@@ -129,25 +131,27 @@ std::int64_t bench_insert_erase(const std::vector<std::uint32_t> &keys, const st
 // Steady-state churn: a set of n elements where each step erases the oldest key and inserts a fresh one (the set
 // build itself is not timed). Reported per erase+insert pair.
 template <class Set> std::int64_t bench_churn(const std::vector<std::uint32_t> &keys, std::size_t n) {
-  std::int64_t best = INT64_MAX;
-  for (int r = 0; r < repetitions; ++r) {
-    auto set = make_set<Set>();
-    for (std::size_t i = 0; i < n; ++i) {
-      if (!set.try_insert(keys[i]))
-        std::abort();
+  RELOCO_UNSAFE("benchmark code: indexes stay within the sizes the benchmark set up") {
+    std::int64_t best = INT64_MAX;
+    for (int r = 0; r < repetitions; ++r) {
+      auto set = make_set<Set>();
+      for (std::size_t i = 0; i < n; ++i) {
+        if (!set.try_insert(keys[i]))
+          std::abort();
+      }
+      const auto start = std::chrono::steady_clock::now();
+      for (std::size_t i = 0; i < n; ++i) {
+        if (!set.try_remove(keys[i]) || !set.try_insert(keys[n + i]))
+          std::abort();
+      }
+      const auto stop = std::chrono::steady_clock::now();
+      asm volatile("" ::: "memory");
+      const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(stop - start).count();
+      if (ns < best)
+        best = ns;
     }
-    const auto start = std::chrono::steady_clock::now();
-    for (std::size_t i = 0; i < n; ++i) {
-      if (!set.try_remove(keys[i]) || !set.try_insert(keys[n + i]))
-        std::abort();
-    }
-    const auto stop = std::chrono::steady_clock::now();
-    asm volatile("" ::: "memory");
-    const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(stop - start).count();
-    if (ns < best)
-      best = ns;
+    return best;
   }
-  return best;
 }
 
 // Drains the set smallest-first (priority-queue style) through try_pop_first.
@@ -184,51 +188,56 @@ template <class Set> std::int64_t bench_iterate(const std::vector<std::uint32_t>
 }
 
 void print_row(const char *name, std::size_t n, std::int64_t tree, std::int64_t balanced, std::int64_t flat) {
-  const auto per_op = [n](std::int64_t total) {
-    return total < 0 ? -1LL : static_cast<long long>(total) / static_cast<long long>(n);
-  };
-  std::printf("  %-24s", name);
-  for (const auto ns : {tree, balanced, flat}) {
-    if (ns < 0)
-      std::printf(" %10s", "skipped");
-    else
-      std::printf(" %10lld", per_op(ns));
+  RELOCO_UNSAFE("benchmark code: buffers passed to C functions are live and sized for the call") {
+    const auto per_op = [n](std::int64_t total) {
+      return total < 0 ? -1LL : static_cast<long long>(total) / static_cast<long long>(n);
+    };
+    std::printf("  %-24s", name);
+    for (const auto ns : {tree, balanced, flat}) {
+      if (ns < 0)
+        std::printf(" %10s", "skipped");
+      else
+        std::printf(" %10lld", per_op(ns));
+    }
+    std::printf("\n");
   }
-  std::printf("\n");
 }
 
 void run(std::size_t n) {
-  const auto sorted = sorted_keys(n);
-  const auto random = shuffled_keys(n);
-  const bool tree_ok_sorted = n <= tree_set_sorted_limit;
+  RELOCO_UNSAFE("benchmark code: buffers passed to C functions are live and sized for the call") {
+    const auto sorted = sorted_keys(n);
+    const auto random = shuffled_keys(n);
+    const bool tree_ok_sorted = n <= tree_set_sorted_limit;
 
-  std::printf("n = %zu (ns per element, best of %d)\n", n, repetitions);
-  std::printf("  %-24s %10s %10s %10s\n", "", "tree_set", "set", "flat_set");
+    std::printf("n = %zu (ns per element, best of %d)\n", n, repetitions);
+    std::printf("  %-24s %10s %10s %10s\n", "", "tree_set", "set", "flat_set");
 
-  print_row("insert sorted", n, tree_ok_sorted ? bench_insert<reloco::tree_set<std::uint32_t>>(sorted) : -1,
-            bench_insert<reloco::set<std::uint32_t>>(sorted), bench_insert<reloco::flat_set<std::uint32_t>>(sorted));
-  print_row("insert random", n, bench_insert<reloco::tree_set<std::uint32_t>>(random),
-            bench_insert<reloco::set<std::uint32_t>>(random), bench_insert<reloco::flat_set<std::uint32_t>>(random));
-  print_row("lookup (random tree)", n, bench_lookup<reloco::tree_set<std::uint32_t>>(random, random),
-            bench_lookup<reloco::set<std::uint32_t>>(random, random),
-            bench_lookup<reloco::flat_set<std::uint32_t>>(random, random));
-  print_row("lookup (sorted-built)", n,
-            tree_ok_sorted ? bench_lookup<reloco::tree_set<std::uint32_t>>(sorted, random) : -1,
-            bench_lookup<reloco::set<std::uint32_t>>(sorted, random),
-            bench_lookup<reloco::flat_set<std::uint32_t>>(sorted, random));
-  print_row("insert+erase random", n, bench_insert_erase<reloco::tree_set<std::uint32_t>>(random, random),
-            bench_insert_erase<reloco::set<std::uint32_t>>(random, random),
-            bench_insert_erase<reloco::flat_set<std::uint32_t>>(random, random));
-  const auto churn_keys = shuffled_keys(2 * n);
-  print_row("churn (erase+insert)", n, bench_churn<reloco::tree_set<std::uint32_t>>(churn_keys, n),
-            bench_churn<reloco::set<std::uint32_t>>(churn_keys, n),
-            bench_churn<reloco::flat_set<std::uint32_t>>(churn_keys, n));
-  // flat_set's pop-from-front is O(n) per pop, so it is not part of this comparison.
-  print_row("drain (pop_first)", n, bench_drain<reloco::tree_set<std::uint32_t>>(random),
-            bench_drain<reloco::set<std::uint32_t>>(random), -1);
-  print_row("iterate (random tree)", n, bench_iterate<reloco::tree_set<std::uint32_t>>(random),
-            bench_iterate<reloco::set<std::uint32_t>>(random), bench_iterate<reloco::flat_set<std::uint32_t>>(random));
-  std::printf("\n");
+    print_row("insert sorted", n, tree_ok_sorted ? bench_insert<reloco::tree_set<std::uint32_t>>(sorted) : -1,
+              bench_insert<reloco::set<std::uint32_t>>(sorted), bench_insert<reloco::flat_set<std::uint32_t>>(sorted));
+    print_row("insert random", n, bench_insert<reloco::tree_set<std::uint32_t>>(random),
+              bench_insert<reloco::set<std::uint32_t>>(random), bench_insert<reloco::flat_set<std::uint32_t>>(random));
+    print_row("lookup (random tree)", n, bench_lookup<reloco::tree_set<std::uint32_t>>(random, random),
+              bench_lookup<reloco::set<std::uint32_t>>(random, random),
+              bench_lookup<reloco::flat_set<std::uint32_t>>(random, random));
+    print_row("lookup (sorted-built)", n,
+              tree_ok_sorted ? bench_lookup<reloco::tree_set<std::uint32_t>>(sorted, random) : -1,
+              bench_lookup<reloco::set<std::uint32_t>>(sorted, random),
+              bench_lookup<reloco::flat_set<std::uint32_t>>(sorted, random));
+    print_row("insert+erase random", n, bench_insert_erase<reloco::tree_set<std::uint32_t>>(random, random),
+              bench_insert_erase<reloco::set<std::uint32_t>>(random, random),
+              bench_insert_erase<reloco::flat_set<std::uint32_t>>(random, random));
+    const auto churn_keys = shuffled_keys(2 * n);
+    print_row("churn (erase+insert)", n, bench_churn<reloco::tree_set<std::uint32_t>>(churn_keys, n),
+              bench_churn<reloco::set<std::uint32_t>>(churn_keys, n),
+              bench_churn<reloco::flat_set<std::uint32_t>>(churn_keys, n));
+    // flat_set's pop-from-front is O(n) per pop, so it is not part of this comparison.
+    print_row("drain (pop_first)", n, bench_drain<reloco::tree_set<std::uint32_t>>(random),
+              bench_drain<reloco::set<std::uint32_t>>(random), -1);
+    print_row("iterate (random tree)", n, bench_iterate<reloco::tree_set<std::uint32_t>>(random),
+              bench_iterate<reloco::set<std::uint32_t>>(random),
+              bench_iterate<reloco::flat_set<std::uint32_t>>(random));
+    std::printf("\n");
+  }
 }
 
 // ---- string/string maps -----------------------------------------------------------------------------------------
@@ -256,18 +265,20 @@ reloco::string clone_string(const reloco::string &str) {
 }
 
 std::vector<str_entry> make_entries(const std::vector<std::uint32_t> &order) {
-  std::vector<str_entry> entries;
-  entries.reserve(order.size());
-  for (const auto id : order) {
-    char key[17];
-    char value[25];
-    RELOCO_UNSAFE("snprintf is given the size of each destination array and writes at most that many bytes") {
-      std::snprintf(key, sizeof key, "%016u", id);
-      std::snprintf(value, sizeof value, "value-%018u", id);
+  RELOCO_UNSAFE("benchmark code: fixed test buffers are indexed within their bounds") {
+    std::vector<str_entry> entries;
+    entries.reserve(order.size());
+    for (const auto id : order) {
+      char key[17];
+      char value[25];
+      RELOCO_UNSAFE("snprintf is given the size of each destination array and writes at most that many bytes") {
+        std::snprintf(key, sizeof key, "%016u", id);
+        std::snprintf(value, sizeof value, "value-%018u", id);
+      }
+      entries.push_back(str_entry{make_string(key, 16), make_string(value, 24)});
     }
-    entries.push_back(str_entry{make_string(key, 16), make_string(value, 24)});
+    return entries;
   }
-  return entries;
 }
 
 template <class Map> Map make_map() {
@@ -331,30 +342,32 @@ template <class Map> std::int64_t bench_map_iterate(const std::vector<str_entry>
 }
 
 void run_maps(std::size_t n) {
-  using tree_m = reloco::tree_map<reloco::string, reloco::string>;
-  using bal_m = reloco::map<reloco::string, reloco::string>;
-  using flat_m = reloco::flat_map<reloco::string, reloco::string>;
+  RELOCO_UNSAFE("benchmark code: buffers passed to C functions are live and sized for the call") {
+    using tree_m = reloco::tree_map<reloco::string, reloco::string>;
+    using bal_m = reloco::map<reloco::string, reloco::string>;
+    using flat_m = reloco::flat_map<reloco::string, reloco::string>;
 
-  const auto sorted = make_entries(sorted_keys(n));
-  const auto random = make_entries(shuffled_keys(n));
-  const bool tree_ok_sorted = n <= tree_set_sorted_limit;
+    const auto sorted = make_entries(sorted_keys(n));
+    const auto random = make_entries(shuffled_keys(n));
+    const bool tree_ok_sorted = n <= tree_set_sorted_limit;
 
-  std::printf("string/string maps, n = %zu (ns per element, best of %d)\n", n, repetitions);
-  std::printf("  %-24s %10s %10s %10s\n", "", "tree_map", "map", "flat_map");
+    std::printf("string/string maps, n = %zu (ns per element, best of %d)\n", n, repetitions);
+    std::printf("  %-24s %10s %10s %10s\n", "", "tree_map", "map", "flat_map");
 
-  print_row("insert sorted", n, tree_ok_sorted ? bench_map_insert<tree_m>(sorted) : -1, bench_map_insert<bal_m>(sorted),
-            bench_map_insert<flat_m>(sorted));
-  print_row("insert random", n, bench_map_insert<tree_m>(random), bench_map_insert<bal_m>(random),
-            bench_map_insert<flat_m>(random));
-  print_row("lookup (random tree)", n, bench_map_lookup<tree_m>(random, random),
-            bench_map_lookup<bal_m>(random, random), bench_map_lookup<flat_m>(random, random));
-  print_row("lookup (sorted-built)", n, tree_ok_sorted ? bench_map_lookup<tree_m>(sorted, random) : -1,
-            bench_map_lookup<bal_m>(sorted, random), bench_map_lookup<flat_m>(sorted, random));
-  print_row("insert+erase random", n, bench_map_insert_erase<tree_m>(random, random),
-            bench_map_insert_erase<bal_m>(random, random), bench_map_insert_erase<flat_m>(random, random));
-  print_row("iterate (random tree)", n, bench_map_iterate<tree_m>(random), bench_map_iterate<bal_m>(random),
-            bench_map_iterate<flat_m>(random));
-  std::printf("\n");
+    print_row("insert sorted", n, tree_ok_sorted ? bench_map_insert<tree_m>(sorted) : -1,
+              bench_map_insert<bal_m>(sorted), bench_map_insert<flat_m>(sorted));
+    print_row("insert random", n, bench_map_insert<tree_m>(random), bench_map_insert<bal_m>(random),
+              bench_map_insert<flat_m>(random));
+    print_row("lookup (random tree)", n, bench_map_lookup<tree_m>(random, random),
+              bench_map_lookup<bal_m>(random, random), bench_map_lookup<flat_m>(random, random));
+    print_row("lookup (sorted-built)", n, tree_ok_sorted ? bench_map_lookup<tree_m>(sorted, random) : -1,
+              bench_map_lookup<bal_m>(sorted, random), bench_map_lookup<flat_m>(sorted, random));
+    print_row("insert+erase random", n, bench_map_insert_erase<tree_m>(random, random),
+              bench_map_insert_erase<bal_m>(random, random), bench_map_insert_erase<flat_m>(random, random));
+    print_row("iterate (random tree)", n, bench_map_iterate<tree_m>(random), bench_map_iterate<bal_m>(random),
+              bench_map_iterate<flat_m>(random));
+    std::printf("\n");
+  }
 }
 
 } // namespace

@@ -34,11 +34,13 @@
 #endif
 
 TEST(SO_TEST_SUITE, PointerSlotIsShared) {
-  int target = 0;
-  a_set_pointer(&target);
-  EXPECT_EQ(&target, b_get_pointer());
-  a_set_pointer(nullptr);
-  EXPECT_EQ(nullptr, b_get_pointer());
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    int target = 0;
+    a_set_pointer(&target);
+    EXPECT_EQ(&target, b_get_pointer());
+    a_set_pointer(nullptr);
+    EXPECT_EQ(nullptr, b_get_pointer());
+  }
 }
 
 TEST(SO_TEST_SUITE, RecordSlotIsShared) {
@@ -47,16 +49,18 @@ TEST(SO_TEST_SUITE, RecordSlotIsShared) {
 }
 
 TEST(SO_TEST_SUITE, SlotStaysPerThread) {
-  a_set_record(11);
-  int marker = 0;
-  a_set_pointer(&marker);
-  // The worker borrows nothing: it hands back what it saw.
-  auto worker = reloco::spawn([]() noexcept { return std::make_pair(b_get_record(), b_get_pointer() == nullptr); });
-  ASSERT_TRUE(worker.has_value());
-  const auto [seen, pointer_is_null] = std::move(*worker).join();
-  EXPECT_EQ(1, seen); // the record's default, not this thread's 11
-  EXPECT_TRUE(pointer_is_null);
-  a_set_pointer(nullptr);
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    a_set_record(11);
+    int marker = 0;
+    a_set_pointer(&marker);
+    // The worker borrows nothing: it hands back what it saw.
+    auto worker = reloco::spawn([]() noexcept { return std::make_pair(b_get_record(), b_get_pointer() == nullptr); });
+    ASSERT_TRUE(worker.has_value());
+    const auto [seen, pointer_is_null] = std::move(*worker).join();
+    EXPECT_EQ(1, seen); // the record's default, not this thread's 11
+    EXPECT_TRUE(pointer_is_null);
+    a_set_pointer(nullptr);
+  }
 }
 
 TEST(SO_TEST_SUITE, PerCpuBlockIsShared) {
@@ -78,60 +82,66 @@ TEST(SO_TEST_SUITE, SlotIndexAndTableAreShared) {
 }
 
 TEST(SO_TEST_SUITE, MaskedPointerCrossesModules) {
-  int target = 0;
-  EXPECT_EQ(&target, b_unmask(a_mask(&target)));
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    int target = 0;
+    EXPECT_EQ(&target, b_unmask(a_mask(&target)));
+  }
 }
 
 TEST(SO_TEST_SUITE, UnparkThroughOneModuleWakesParkInAnother) {
-  // Written by the worker, read here: inside the lock that guards it, as Rust's Mutex<Option<Thread>>.
-  reloco::guarded_mutex<reloco::optional<reloco::thread_handle>> handle;
-  std::atomic<bool> ready{false};
-  std::atomic<bool> woke_in_time{false};
-  auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto worker = s.spawn([&]() noexcept {
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    // Written by the worker, read here: inside the lock that guards it, as Rust's Mutex<Option<Thread>>.
+    reloco::guarded_mutex<reloco::optional<reloco::thread_handle>> handle;
+    std::atomic<bool> ready{false};
+    std::atomic<bool> woke_in_time{false};
+    auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      auto worker = s.spawn([&]() noexcept {
+        {
+          auto g = handle.lock();
+          a_current_thread(&*g);
+        }
+        ready.store(true, std::memory_order_release);
+        // Woken by the unpark below long before the timeout, unless plugin b
+        // parks on a different parker than the handle plugin a handed out. The
+        // unpark may also land first; then the pending token returns at once.
+        const auto start = reloco::instant::now();
+        (void)b_park_for(5000);
+        woke_in_time.store(reloco::instant::now() - start < reloco::duration::from_millis(4000),
+                           std::memory_order_release);
+      });
+      ASSERT_TRUE(worker.has_value());
+      while (!ready.load(std::memory_order_acquire))
+        reloco::this_thread::yield();
       {
         auto g = handle.lock();
-        a_current_thread(&*g);
+        ASSERT_TRUE(g->has_value());
+        RELOCO_UNSAFE("g holds a value: checked above") { (*g)->unpark(); }
       }
-      ready.store(true, std::memory_order_release);
-      // Woken by the unpark below long before the timeout, unless plugin b
-      // parks on a different parker than the handle plugin a handed out. The
-      // unpark may also land first; then the pending token returns at once.
-      const auto start = reloco::instant::now();
-      (void)b_park_for(5000);
-      woke_in_time.store(reloco::instant::now() - start < reloco::duration::from_millis(4000),
-                         std::memory_order_release);
+      std::move(*worker).join();
     });
-    ASSERT_TRUE(worker.has_value());
-    while (!ready.load(std::memory_order_acquire))
-      reloco::this_thread::yield();
-    {
-      auto g = handle.lock();
-      ASSERT_TRUE(g->has_value());
-      RELOCO_UNSAFE("g holds a value: checked above") { (*g)->unpark(); }
-    }
-    std::move(*worker).join();
-  });
-  ASSERT_TRUE(worker_scope.has_value());
-  EXPECT_TRUE(woke_in_time.load(std::memory_order_acquire));
+    ASSERT_TRUE(worker_scope.has_value());
+    EXPECT_TRUE(woke_in_time.load(std::memory_order_acquire));
+  }
 }
 
 TEST(SO_TEST_SUITE, RegisteredTypeIdIsShared) {
-  reloco::type_id a_shared, a_local, a_ref, b_shared, b_local, b_ref;
-  a_type_ids(&a_shared, &a_local, &a_ref);
-  b_type_ids(&b_shared, &b_local, &b_ref);
-  EXPECT_NE(a_local, a_ref);
-  EXPECT_EQ(reloco::type_id_of<so_test::cross_module_fault>(), a_shared);
-  EXPECT_EQ(a_shared, b_shared);
-  EXPECT_EQ(a_shared.hash(), b_shared.hash());
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    reloco::type_id a_shared, a_local, a_ref, b_shared, b_local, b_ref;
+    a_type_ids(&a_shared, &a_local, &a_ref);
+    b_type_ids(&b_shared, &b_local, &b_ref);
+    EXPECT_NE(a_local, a_ref);
+    EXPECT_EQ(reloco::type_id_of<so_test::cross_module_fault>(), a_shared);
+    EXPECT_EQ(a_shared, b_shared);
+    EXPECT_EQ(a_shared.hash(), b_shared.hash());
 #if RELOCO_TYPE_ID_BY_NAME
-  EXPECT_EQ(a_local, b_local);
-  EXPECT_EQ(a_local.hash(), b_local.hash());
-  EXPECT_EQ(a_ref, b_ref); // qualified forms of a registered type match across modules too
-  EXPECT_EQ(a_ref.hash(), b_ref.hash());
+    EXPECT_EQ(a_local, b_local);
+    EXPECT_EQ(a_local.hash(), b_local.hash());
+    EXPECT_EQ(a_ref, b_ref); // qualified forms of a registered type match across modules too
+    EXPECT_EQ(a_ref.hash(), b_ref.hash());
 #else
-  EXPECT_NE(a_local, b_local); // two TU-local types: address identity keeps them apart
+    EXPECT_NE(a_local, b_local); // two TU-local types: address identity keeps them apart
 #endif
+  }
 }
 
 TEST(SO_TEST_SUITE, FaultArmedHereFiresInPlugin) {

@@ -12,12 +12,18 @@ namespace {
 class StackAllocatorTest : public ::testing::Test {
 protected:
   // Provide a fixed 256-byte arena aligned to max_align_t for all tests
-  alignas(std::max_align_t) std::byte arena[256];
+  RELOCO_UNSAFE("raw arena bytes, handed to the allocator with their size")
+  alignas(std::max_align_t) std::byte arena[256] = {};
 
-  stack_allocator alloc{stack_allocator_context(arena, sizeof(arena))};
-  allocator_ref ref{alloc.ref()};
+  stack_allocator alloc;
+  allocator_ref ref;
 
-  void SetUp() override { alloc.context()->reset(); }
+  RELOCO_UNSAFE("arena is a member declared before alloc, so it outlives it; the fixture and ref stay on one thread")
+  StackAllocatorTest() : alloc{stack_allocator_context(arena, sizeof(arena))}, ref{alloc.ref()} {}
+
+  void SetUp() override {
+    RELOCO_UNSAFE("no block of the arena is live when a test starts") { alloc.context()->reset(); }
+  }
 };
 
 TEST_F(StackAllocatorTest, CapabilitiesDetectedCorrectly) {
@@ -29,7 +35,8 @@ TEST_F(StackAllocatorTest, CapabilitiesDetectedCorrectly) {
 }
 
 TEST_F(StackAllocatorTest, BasicAllocation) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 4);
     ASSERT_TRUE(res.has_value());
 
@@ -45,7 +52,8 @@ TEST_F(StackAllocatorTest, BasicAllocation) {
 
 TEST_F(StackAllocatorTest, AlignmentRespectsBoundaries) {
   // Force offset to something unaligned
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto first = ref.allocate(1, 1);
     ASSERT_TRUE(first.has_value());
 
@@ -61,7 +69,8 @@ TEST_F(StackAllocatorTest, AlignmentRespectsBoundaries) {
 
 TEST_F(StackAllocatorTest, OutOfMemoryFailsGracefully) {
   // Try to allocate more than the entire arena
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(512, 8);
     ASSERT_FALSE(res.has_value());
     EXPECT_EQ(res.error(), error::allocation_failed);
@@ -78,7 +87,8 @@ TEST_F(StackAllocatorTest, OutOfMemoryFailsGracefully) {
 }
 
 TEST_F(StackAllocatorTest, ExpandInPlaceLastAllocation) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 8);
     ASSERT_TRUE(res.has_value());
 
@@ -93,7 +103,8 @@ TEST_F(StackAllocatorTest, ExpandInPlaceLastAllocation) {
 }
 
 TEST_F(StackAllocatorTest, ExpandInPlaceFailsForNonLastAllocation) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto block1 = ref.allocate(16, 8);
     ASSERT_TRUE(block1.has_value());
 
@@ -113,7 +124,8 @@ TEST_F(StackAllocatorTest, ExpandInPlaceFailsForNonLastAllocation) {
 }
 
 TEST_F(StackAllocatorTest, ExpandInPlaceFailsWhenOutOfMemory) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(128, 8);
     ASSERT_TRUE(res.has_value());
 
@@ -125,7 +137,8 @@ TEST_F(StackAllocatorTest, ExpandInPlaceFailsWhenOutOfMemory) {
 }
 
 TEST_F(StackAllocatorTest, DeallocateIsNoOpButSafe) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 8);
     ASSERT_TRUE(res.has_value());
 
@@ -140,7 +153,8 @@ TEST_F(StackAllocatorTest, DeallocateIsNoOpButSafe) {
 
 TEST_F(StackAllocatorTest, ResetReclaimsMemory) {
   // Exhaust the arena
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(256, 1);
     ASSERT_TRUE(res.has_value());
 
@@ -158,7 +172,8 @@ TEST_F(StackAllocatorTest, ResetReclaimsMemory) {
 }
 
 TEST_F(StackAllocatorTest, UnsupportedOperationsReturnError) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 8);
     ASSERT_TRUE(res.has_value());
 

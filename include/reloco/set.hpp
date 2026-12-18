@@ -64,7 +64,7 @@ public:
   using typename base::size_type;
   using typename base::value_type;
 
-  [[nodiscard]] static result<set> try_allocate(allocator_ref alloc) noexcept {
+  [[nodiscard]] static result<set> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     auto res = base::try_allocate(alloc);
     if (!res)
       return reloco::unexpected(res.error());
@@ -76,7 +76,7 @@ public:
   /**
    * @brief Performs a deep copy of the set using a specific allocator.
    */
-  [[nodiscard]] result<set> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<set> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto res = base::try_clone(alloc);
     if (!res)
       return reloco::unexpected(res.error());
@@ -133,17 +133,21 @@ template <typename T, typename Compare> struct container_ref_traits<set<T, Compa
       return nullptr;
     }
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
-    RELOCO_UNSAFE("@@REASON@@") { return const_cast<element_type *>(&found_res->get()); }
+    RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not change "
+                  "what the ordering or hash reads (see findings: set elements handed out writable)") {
+      return const_cast<element_type *>(&found_res->get());
+    }
   }
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): type-erased visitor context handed back to the visitor unchanged.
+  // Type-erased visitor context handed back to the visitor unchanged.
   static void for_each(container_type &c, void *visitor_ctx,
                        void (*visit)(void *, const key_type &, element_type &) noexcept) noexcept {
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
-    // NOLINTNEXTLINE(reloco-banned-construct)
     c.for_each([visitor_ctx, visit](const T &val) noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { visit(visitor_ctx, val, const_cast<T &>(val)); }
+      RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not "
+                    "change what the ordering or hash reads (see findings: set elements handed out writable)") {
+        visit(visitor_ctx, val, const_cast<T &>(val));
+      }
     });
   }
 };

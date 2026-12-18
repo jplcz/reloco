@@ -54,7 +54,7 @@ public:
   using underlying_type = bits_type;
 
   constexpr flag_set() noexcept = default;
-  // NOLINTNEXTLINE(reloco-explicit-conversion): a single flag is a set of one, as in Rust's bitflags.
+  // A single flag is a set of one, as in Rust's bitflags.
   constexpr flag_set(E flag) noexcept : bits_(static_cast<bits_type>(flag)) {
     RELOCO_ASSERT((bits_ & static_cast<bits_type>(~ALL)) == 0, "flag outside the declared mask of valid bits");
   }

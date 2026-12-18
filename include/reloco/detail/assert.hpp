@@ -32,7 +32,7 @@ inline void default_assert_handler(const char *expr, const char *file, int line,
   (void)msg;
 #else
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("fprintf with a literal format and NUL-terminated strings from the assert macro") {
     std::fprintf(stderr, "[RELOCO ASSERT] Failure: %s\nAt: %s:%d\nMessage: %s\n", expr, file, line, msg);
   }
 
@@ -41,7 +41,10 @@ inline void default_assert_handler(const char *expr, const char *file, int line,
 
 inline assert_handler_t &get_handler_ptr() {
   static assert_handler_t handler = default_assert_handler;
-  RELOCO_UNSAFE("@@REASON@@") { return handler; }
+  RELOCO_UNSAFE("handler is a function-local static: written only by set_assert_handler (not synchronized, see "
+                "findings), read when an assert fails") {
+    return handler;
+  }
 }
 
 } // namespace detail

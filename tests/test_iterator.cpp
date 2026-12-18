@@ -64,15 +64,17 @@ TEST(IteratorTest, FilterKeepsOnlyMatching) {
 }
 
 TEST(IteratorTest, EnumeratePairsIndexAndItem) {
-  std::vector<std::string> v{"a", "b", "c"};
-  auto e = reloco::iter(v).enumerate();
-  std::size_t expected_index = 0;
-  while (auto item = e.next()) {
-    EXPECT_EQ(item->first, expected_index);
-    EXPECT_EQ(item->second.get(), v[expected_index]);
-    ++expected_index;
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::string> v{"a", "b", "c"};
+    auto e = reloco::iter(v).enumerate();
+    std::size_t expected_index = 0;
+    while (auto item = e.next()) {
+      EXPECT_EQ(item->first, expected_index);
+      EXPECT_EQ(item->second.get(), v[expected_index]);
+      ++expected_index;
+    }
+    EXPECT_EQ(expected_index, 3u);
   }
-  EXPECT_EQ(expected_index, 3u);
 }
 
 TEST(IteratorTest, TakeLimitsCount) {
@@ -92,14 +94,16 @@ TEST(IteratorTest, SkipDiscardsPrefix) {
 }
 
 TEST(IteratorTest, ZipStopsAtShorterSide) {
-  std::vector<int> nums{1, 2, 3, 4};
-  std::vector<std::string> names{"a", "b"};
-  std::vector<std::pair<int, std::string>> out;
-  for (auto pair : reloco::iter(nums).zip(reloco::iter(names)))
-    out.emplace_back(pair.first.get(), pair.second.get());
-  EXPECT_EQ(out.size(), 2u);
-  EXPECT_EQ(out[0], (std::pair<int, std::string>{1, "a"}));
-  EXPECT_EQ(out[1], (std::pair<int, std::string>{2, "b"}));
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> nums{1, 2, 3, 4};
+    std::vector<std::string> names{"a", "b"};
+    std::vector<std::pair<int, std::string>> out;
+    for (auto pair : reloco::iter(nums).zip(reloco::iter(names)))
+      out.emplace_back(pair.first.get(), pair.second.get());
+    EXPECT_EQ(out.size(), 2u);
+    EXPECT_EQ(out[0], (std::pair<int, std::string>{1, "a"}));
+    EXPECT_EQ(out[1], (std::pair<int, std::string>{2, "b"}));
+  }
 }
 
 TEST(IteratorTest, ChainConcatenatesBothSides) {
@@ -321,28 +325,32 @@ TEST(IteratorTest, FlatMapOverOwnedRangesYieldsValues) {
 
 // Ranges that live elsewhere are flattened into references to their elements.
 TEST(IteratorTest, FlattenOverReferencedRangesYieldsReferences) {
-  std::vector<std::vector<int>> vv{{1, 2}, {3}};
-  auto it = reloco::iter(vv).flatten();
-  auto first = it.next();
-  ASSERT_TRUE(first.has_value());
-  EXPECT_EQ(&first->get(), &vv[0][0]);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::vector<int>> vv{{1, 2}, {3}};
+    auto it = reloco::iter(vv).flatten();
+    auto first = it.next();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(&first->get(), &vv[0][0]);
+  }
 }
 
 // A span the function returns views someone else's elements: they are referred to, never moved from.
 TEST(IteratorTest, FlatMapOverSpansReferencesElements) {
-  std::vector<std::string> words{std::string(40, 'x'), std::string(40, 'y')};
-  std::vector<int> picks{0, 1};
-  std::vector<std::string> out;
-  reloco::iter(picks)
-      .flat_map([&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); })
-      .for_each([&](const std::string &w) { out.push_back(w); });
-  EXPECT_EQ(out, words);
-  auto it = reloco::iter(picks).flat_map(
-      [&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); });
-  auto first = it.next();
-  ASSERT_TRUE(first.has_value());
-  EXPECT_EQ(&first->get(), &words[0]);
-  EXPECT_EQ(words[0], std::string(40, 'x')); // still there: not moved from
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::string> words{std::string(40, 'x'), std::string(40, 'y')};
+    std::vector<int> picks{0, 1};
+    std::vector<std::string> out;
+    reloco::iter(picks)
+        .flat_map([&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); })
+        .for_each([&](const std::string &w) { out.push_back(w); });
+    EXPECT_EQ(out, words);
+    auto it = reloco::iter(picks).flat_map(
+        [&words](int i) { return reloco::span<std::string>(&words[static_cast<std::size_t>(i)], 1); });
+    auto first = it.next();
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(&first->get(), &words[0]);
+    EXPECT_EQ(words[0], std::string(40, 'x')); // still there: not moved from
+  }
 }
 
 TEST(IteratorTest, StepBySkipsElements) {
@@ -386,15 +394,17 @@ TEST(IteratorTest, IntersperseOfSingleElementYieldsNoSeparator) {
 }
 
 TEST(IteratorTest, WindowsYieldsOverlappingFixedSizeSlices) {
-  std::vector<int> v{1, 2, 3, 4, 5};
-  std::vector<reloco::array<int, 3>> out;
-  reloco::iter(v).map([](int x) { return x; }).windows<3>().for_each([&](const reloco::array<int, 3> &a) {
-    out.push_back(a);
-  });
-  ASSERT_EQ(out.size(), 3u);
-  EXPECT_EQ(out[0], (reloco::array<int, 3>{1, 2, 3}));
-  EXPECT_EQ(out[1], (reloco::array<int, 3>{2, 3, 4}));
-  EXPECT_EQ(out[2], (reloco::array<int, 3>{3, 4, 5}));
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> v{1, 2, 3, 4, 5};
+    std::vector<reloco::array<int, 3>> out;
+    reloco::iter(v).map([](int x) { return x; }).windows<3>().for_each([&](const reloco::array<int, 3> &a) {
+      out.push_back(a);
+    });
+    ASSERT_EQ(out.size(), 3u);
+    EXPECT_EQ(out[0], (reloco::array<int, 3>{1, 2, 3}));
+    EXPECT_EQ(out[1], (reloco::array<int, 3>{2, 3, 4}));
+    EXPECT_EQ(out[2], (reloco::array<int, 3>{3, 4, 5}));
+  }
 }
 
 TEST(IteratorTest, WindowsShorterThanNYieldsNothing) {

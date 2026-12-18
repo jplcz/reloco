@@ -126,7 +126,7 @@ public:
   /** @brief Takes exactly `dynamic_count` runtime strides, in dimension order. */
   template <std::integral... V>
     requires(sizeof...(V) == dynamic_count)
-  constexpr strides(V... values) noexcept // NOLINT(reloco-explicit-conversion): needed for `{stride, 1}` braces
+  constexpr strides(V... values) noexcept // Needed for `{stride, 1}` braces
       : base(reloco::array<std::size_t, dynamic_count>{static_cast<std::size_t>(values)...}) {}
 
   /** @brief Takes the runtime strides as an array (one entry per `dynamic_stride`). */

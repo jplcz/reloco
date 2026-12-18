@@ -131,7 +131,7 @@ template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(consumed) [[nodiscard
   friend class epoch_handle<T>;
   T *m_ptr;
 
-  constexpr explicit epoch_guard(T *p) noexcept RELOCO_RETURN_TYPESTATE(consumed) : m_ptr(p) {}
+  constexpr explicit epoch_guard(T *p RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(consumed) : m_ptr(p) {}
 
 public:
   epoch_guard(const epoch_guard &) = delete;
@@ -152,7 +152,10 @@ public:
    */
   T &get() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_ptr; }
+    RELOCO_UNSAFE("m_ptr is not null (asserted above): the object lock() found at its expected epoch, whose storage "
+                  "outlives the handle (its constructor's contract)") {
+      return *m_ptr;
+    }
   }
 
   /**
@@ -161,7 +164,10 @@ public:
    */
   const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_ptr; }
+    RELOCO_UNSAFE("m_ptr is not null (asserted above): the object lock() found at its expected epoch, whose storage "
+                  "outlives the handle (its constructor's contract)") {
+      return *m_ptr;
+    }
   }
 
   const T &get() const && = delete;
@@ -184,7 +190,7 @@ public:
  *
  * @tparam T The object type (must inherit from epoch_trackable).
  */
-template <typename T> class [[nodiscard]] epoch_handle {
+template <typename T> class RELOCO_POINTER [[nodiscard]] epoch_handle {
   static_assert(std::is_base_of_v<epoch_trackable, T>, "T must inherit from reloco::epoch_trackable");
 
 public:
@@ -194,7 +200,10 @@ public:
   /**
    * @brief Snapshots the memory address and its exact generation at this moment in time.
    */
-  constexpr explicit epoch_handle(T &obj) noexcept : m_target(&obj), m_expected_epoch(obj.current_epoch()) {}
+  RELOCO_UNSAFE("callers pass an object whose storage outlives every handle to it (a static pool slot, never freed), "
+                "and order lock() and the guard's use with every recycle of the slot (see the concurrency notes)")
+  constexpr explicit epoch_handle(T &obj RELOCO_LIFETIMEBOUND) noexcept
+      : m_target(&obj), m_expected_epoch(obj.current_epoch()) {}
 
   /**
    * @brief Attempts to safely resolve the handle.
@@ -202,7 +211,8 @@ public:
    */
   [[nodiscard]] epoch_guard<T> lock() const noexcept {
     // Deterministic O(1) Check: Is the memory still holding OUR generation?
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("m_target is null or an object whose storage outlives this handle (the constructor's contract), so "
+                  "reading its epoch is sound even after it was recycled") {
       if (m_target && m_target->current_epoch() == m_expected_epoch) {
         return epoch_guard<T>{m_target};
       }

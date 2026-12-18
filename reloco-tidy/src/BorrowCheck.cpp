@@ -23,6 +23,7 @@
 #include "Facts.h"
 #include "Mir.h"
 
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
 
@@ -30,6 +31,8 @@
 #include "llvm/ADT/DenseSet.h"
 
 #include <cstdlib>
+#include <functional>
+#include <optional>
 #include <set>
 
 using namespace clang;
@@ -39,7 +42,10 @@ namespace reloco::tidy {
 
 namespace {
 
-using LoanSet = std::set<LoanId>;
+// A loan a local holds, and the slot of the local's value it is held in (Rust's lifetime parameter of a struct;
+// null: no slot known, which every slot selector matches).
+using Held = std::pair<LoanId, const clang::FieldDecl *>;
+using LoanSet = std::set<Held>;
 
 struct State {
   std::vector<LoanSet> holds;        // per local: the loans it may hold
@@ -72,7 +78,7 @@ bool overlap(const Place &a, const Place &b) {
 
 class Analysis {
 public:
-  Analysis(const Body &body, BorrowCheck &check) : body_(body), check_(check) {}
+  Analysis(const Body &body, BorrowCheck &check, Facts &facts) : body_(body), check_(check), facts_(facts) {}
 
   void run() {
     const size_t nb = body_.blocks.size();
@@ -161,21 +167,27 @@ private:
   LoanSet resolve(const Sources &src, const State &s) const {
     LoanSet out;
     for (const Source &x : src) {
+      LoanSet got;
       switch (x.kind) {
       case Source::loan:
-        out.insert(x.id);
+        got.insert({x.id, nullptr});
         break;
       case Source::copy:
-        out.insert(s.holds[x.id].begin(), s.holds[x.id].end());
+        got = s.holds[x.id];
         break;
       case Source::copyStrong:
-        for (LoanId l : s.holds[x.id])
-          out.insert(body_.loans[l].weak ? body_.loans[l].strongTwin : l);
+        for (auto [l, slot] : s.holds[x.id])
+          got.insert({body_.loans[l].weak ? body_.loans[l].strongTwin : l, slot});
         break;
       case Source::deref:
-        for (LoanId l : s.holds[x.id])
-          carried(l, s, out, 0);
+        for (auto [l, slot] : s.holds[x.id])
+          carried(l, s, got, 0);
         break;
+      }
+      for (auto [l, slot] : got) {
+        if (x.select && slot && slot != x.select && facts_.slotOf(x.selectIn, slot))
+          continue; // held in another slot of the value: not what the result reads
+        out.insert({l, x.into ? x.into : x.keepSlots ? slot : nullptr});
       }
     }
     return out;
@@ -192,7 +204,7 @@ private:
       out.insert(held.begin(), held.end());
       return;
     }
-    for (LoanId inner : held)
+    for (auto [inner, slot] : held)
       carried(inner, s, out, depth + 1);
   }
 
@@ -206,12 +218,16 @@ private:
       break;
     case Op::assign:
       s.holds[op.local] = strengthen(op, resolve(op.sources, s));
+      if (liveAfter)
+        selfBorrow(op, s.holds[op.local], *liveAfter);
       s.from[op.local].reset();
       derive(op, s);
       s.moved.reset(op.local);
       break;
     case Op::assignPartial: {
       LoanSet add = strengthen(op, resolve(op.sources, s));
+      if (liveAfter)
+        selfBorrow(op, add, *liveAfter);
       if (liveAfter && body_.locals[op.local].staticOnly)
         notStatic(op, add);
       s.holds[op.local].insert(add.begin(), add.end());
@@ -239,8 +255,8 @@ private:
     if (!op.strong && !body_.locals[op.local].escapes)
       return loans;
     LoanSet out;
-    for (LoanId l : loans)
-      out.insert(body_.loans[l].weak ? body_.loans[l].strongTwin : l);
+    for (auto [l, slot] : loans)
+      out.insert({body_.loans[l].weak ? body_.loans[l].strongTwin : l, slot});
     return out;
   }
 
@@ -268,14 +284,14 @@ private:
   // A write through `op.place.root`: everything it borrows is written.
   void conflictsThrough(const Op &op, const State &s, const llvm::BitVector &live) {
     const unsigned r = op.place.root;
-    for (LoanId target : s.holds[r]) {
+    for (auto [target, targetSlot] : s.holds[r]) {
       const Loan &t = body_.loans[target];
       if (t.weak)
         continue;
       for (unsigned l : live.set_bits()) {
         if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s))
           continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value
-        for (LoanId id : s.holds[l]) {
+        for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || !overlap(loan.place, t.place))
             continue;
@@ -297,7 +313,7 @@ private:
     for (unsigned l : live.set_bits()) {
       if (s.moved.test(l))
         continue; // its borrows moved on with its value
-      for (LoanId id : s.holds[l]) {
+      for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
         if (loan.weak || !overlap(loan.place, op.place))
           continue;
@@ -315,7 +331,7 @@ private:
     for (unsigned l : live.set_bits()) {
       if (l == op.local || s.moved.test(l))
         continue;
-      for (LoanId id : s.holds[l]) {
+      for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
         if (loan.place.root != op.local || loan.place.deref)
           continue;
@@ -325,18 +341,83 @@ private:
           check_.diag(loan.origin, "'%0' does not live long enough: this borrow escapes the function through %1")
               << body_.locals[op.local].name() << body_.locals[l].name();
         else
-          check_.diag(loan.origin,
-                      "'%0' does not live long enough: '%1' still uses this borrow after it is destroyed")
+          check_.diag(loan.origin, "'%0' does not live long enough: '%1' still uses this borrow after it is destroyed")
               << body_.locals[op.local].name() << body_.locals[l].name();
         if (op.loc.isValid())
           check_.diag(op.loc, "destroyed here", DiagnosticIDs::Note);
       }
     }
+    impliedOutlives(op, s, live);
+  }
+
+  // Rust's implied bound: a borrow of what holds a borrow (`&'a Alloc<'b>`) needs both alive ('b: 'a). A live local
+  // that borrows a local holding a loan of the one destroyed still uses that loan, however many borrows away.
+  void impliedOutlives(const Op &op, const State &s, const llvm::BitVector &live) {
+    const unsigned n = static_cast<unsigned>(s.holds.size());
+    // through[m]: the loan of the destroyed local that m holds, directly or through a borrow of another such local.
+    std::vector<std::optional<LoanId>> through(n);
+    for (unsigned m = 0; m < n; ++m)
+      if (m != op.local)
+        for (auto [id, slot] : s.holds[m])
+          if (body_.loans[id].place.root == op.local && !body_.loans[id].place.deref) {
+            through[m] = id;
+            break;
+          }
+    for (bool grew = true; grew;) {
+      grew = false;
+      for (unsigned m = 0; m < n; ++m) {
+        if (through[m] || m == op.local)
+          continue;
+        for (auto [id, slot] : s.holds[m])
+          if (auto via = through[body_.loans[id].place.root]; via && body_.loans[id].place.root != m) {
+            through[m] = via;
+            grew = true;
+            break;
+          }
+      }
+    }
+    for (unsigned l : live.set_bits()) {
+      if (l == op.local || s.moved.test(l))
+        continue;
+      for (auto [id, slot] : s.holds[l]) {
+        const unsigned via = body_.loans[id].place.root;
+        if (via == op.local || !through[via] || via == l)
+          continue;
+        const Loan &loan = body_.loans[*through[via]];
+        if (!reported_.insert(loan.origin.getRawEncoding()).second)
+          continue;
+        check_.diag(loan.origin, "'%0' does not live long enough: '%1' still uses a borrow of '%2', which holds "
+                                 "this borrow, after it is destroyed")
+            << body_.locals[op.local].name() << body_.locals[l].name() << body_.locals[via].name();
+        if (op.loc.isValid())
+          check_.diag(op.loc, "destroyed here", DiagnosticIDs::Note);
+        break;
+      }
+    }
+  }
+
+  // A value that holds a borrow of the object it is stored in (a callable capturing itself by reference): Rust
+  // rejects the assignment, as the object is written while that borrow lives in it.
+  template <typename Set> void selfBorrow(const Op &op, const Set &loans, const llvm::BitVector &live) {
+    // One member of `*this` borrowing another is rule B9's, judged on the class.
+    if (!live.test(op.local) || body_.locals[op.local].isThis)
+      return;
+    for (auto [id, slot] : loans) {
+      const Loan &loan = body_.loans[id];
+      if (loan.place.root != op.local || loan.place.deref)
+        continue;
+      if (!reported_.insert(loan.origin.getRawEncoding()).second)
+        continue;
+      check_.diag(loan.origin, "'%0' is assigned a value that borrows '%0' itself: the borrow lives as long as the "
+                               "object, so it can never be used or changed again")
+          << body_.locals[op.local].name();
+      return;
+    }
   }
 
   // Loans handed to what lives as long as the program: only a global's may be (Rust's 'static bound).
   template <typename Set> void notStatic(const Op &op, const Set &loans) {
-    for (LoanId id : loans) {
+    for (auto [id, slot] : loans) {
       const Loan &loan = body_.loans[id];
       const Local &root = body_.locals[loan.place.root];
       if (const auto *vd = llvm::dyn_cast_or_null<VarDecl>(root.decl); vd && vd->hasGlobalStorage())
@@ -358,6 +439,7 @@ private:
 
   const Body &body_;
   BorrowCheck &check_;
+  Facts &facts_;
   std::vector<llvm::BitVector> liveIn_, liveOut_;
   std::vector<State> in_;
   llvm::DenseSet<uint64_t> reported_;
@@ -367,15 +449,384 @@ private:
 
 void BorrowCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit())).bind("fn"), this);
+  finder->addMatcher(cxxRecordDecl(isDefinition(), unless(isImplicit())).bind("rec"), this);
+}
+
+namespace {
+// The member a store writes: `this->x`, `this->x.y`, `x[i]` of the object.
+const FieldDecl *storedMember(const Expr *e) {
+  const FieldDecl *f = nullptr;
+  for (e = e->IgnoreParenImpCasts();;) {
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+      e = as->getBase()->IgnoreParenImpCasts();
+      continue;
+    }
+    const auto *me = llvm::dyn_cast<MemberExpr>(e);
+    if (!me)
+      return nullptr;
+    if (const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
+      f = fd;
+    const Expr *base = me->getBase()->IgnoreParenImpCasts();
+    if (llvm::isa<CXXThisExpr>(base))
+      return f;
+    if (me->isArrow())
+      return nullptr;
+    e = base;
+  }
+}
+} // namespace
+
+namespace {
+// `e` names member `y` of the object itself (`y`, `y.z`, `y[i]` of an array member), not through a pointer.
+bool namesMember(const Expr *e, const FieldDecl *y) {
+  for (e = e->IgnoreParenImpCasts();;) {
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+      const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(as->getBase()->IgnoreParens());
+      if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay)
+        return false;
+      e = decay->getSubExpr()->IgnoreParenImpCasts();
+      continue;
+    }
+    const auto *me = llvm::dyn_cast<MemberExpr>(e);
+    if (!me || me->isArrow() != llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts()))
+      return false;
+    const Expr *base = me->getBase()->IgnoreParenImpCasts();
+    if (llvm::isa<CXXThisExpr>(base))
+      return me->getMemberDecl() == y;
+    if (me->getMemberDecl()->getType()->isReferenceType())
+      return false;
+    e = base;
+  }
+}
+} // namespace
+
+// The value of `e` refers to member `y`'s own storage: its address, its decayed array, a reference to it kept by a
+// constructor or a function, or a member result that refers to it. A copy of `y`'s value does not: that refers to
+// what `y` refers to.
+bool BorrowCheck::borrowsMember(const Expr *e, const FieldDecl *y, int depth) {
+  if (!e || depth > 8)
+    return false;
+  e = e->IgnoreParens();
+  if (const auto *c = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+    if (c->getCastKind() == CK_ArrayToPointerDecay)
+      return namesMember(c->getSubExpr(), y);
+    return borrowsMember(c->getSubExpr(), y, depth + 1);
+  }
+  if (const auto *c = llvm::dyn_cast<CastExpr>(e))
+    return borrowsMember(c->getSubExpr(), y, depth + 1);
+  if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(e))
+    return borrowsMember(m->getSubExpr(), y, depth + 1);
+  if (const auto *b = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
+    return borrowsMember(b->getSubExpr(), y, depth + 1);
+  if (const auto *w = llvm::dyn_cast<ExprWithCleanups>(e))
+    return borrowsMember(w->getSubExpr(), y, depth + 1);
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_AddrOf)
+    return namesMember(u->getSubExpr(), y);
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e))
+    return borrowsMember(co->getTrueExpr(), y, depth + 1) || borrowsMember(co->getFalseExpr(), y, depth + 1);
+  if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e); bo && bo->isAdditiveOp())
+    return borrowsMember(bo->getLHS(), y, depth + 1) || borrowsMember(bo->getRHS(), y, depth + 1);
+  // An argument bound to a reference the callee keeps, or that carries such a borrow on.
+  auto argBorrows = [&](const FunctionDecl *fd, unsigned i, const Expr *arg) {
+    if (!fd || i >= fd->getNumParams())
+      return false;
+    if (fd->getParamDecl(i)->getType()->isReferenceType() && namesMember(arg, y) && facts_.paramFlows(fd, i, true))
+      return true;
+    return facts_.paramFlows(fd, i, false) && borrowsMember(arg, y, depth + 1);
+  };
+  if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e)) {
+    for (unsigned i = 0; i < ce->getNumArgs(); ++i)
+      if (argBorrows(ce->getConstructor(), i, ce->getArg(i)))
+        return true;
+    return false;
+  }
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
+    const CXXMethodDecl *md = mc->getMethodDecl();
+    const Expr *obj = mc->getImplicitObjectArgument();
+    if (md && obj && namesMember(obj, y) &&
+        (static_cast<int>(facts_.memberResult(md)) & static_cast<int>(Facts::ResultFrom::object)))
+      return true;
+    for (unsigned i = 0; md && i < mc->getNumArgs(); ++i)
+      if (argBorrows(md, i, mc->getArg(i)))
+        return true;
+    return false;
+  }
+  if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
+    const FunctionDecl *fd = c->getDirectCallee();
+    unsigned skip = 0;
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(c); oc && llvm::isa_and_nonnull<CXXMethodDecl>(fd)) {
+      skip = 1; // the object is argument 0
+      if (namesMember(oc->getArg(0), y) && (static_cast<int>(facts_.memberResult(llvm::cast<CXXMethodDecl>(fd))) &
+                                            static_cast<int>(Facts::ResultFrom::object)))
+        return true;
+    }
+    for (unsigned i = skip; fd && i < c->getNumArgs(); ++i)
+      if (argBorrows(fd, i - skip, c->getArg(i)))
+        return true;
+    return false;
+  }
+  if (const auto *il = llvm::dyn_cast<InitListExpr>(e)) {
+    for (const Expr *i : il->inits())
+      if (borrowsMember(i, y, depth + 1))
+        return true;
+    return false;
+  }
+  return false;
+}
+
+void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
+  if (rd->isLambda() || rd->isDependentContext() || rd->isUnion())
+    return;
+  llvm::SmallVector<const FieldDecl *, 8> fields(rd->fields());
+  if (fields.size() < 2)
+    return;
+  // Moving or copying the object moves the borrower, not what it borrows (Rust: a self-referential struct needs Pin).
+  // A copy or move the compiler writes copies the borrow as it is; one the class writes may re-point it (as
+  // sso_string's does to its own inline buffer), and is judged as code.
+  bool movable = false;
+  for (const CXXConstructorDecl *c : rd->ctors())
+    movable |= c->isCopyOrMoveConstructor() && !c->isDeleted() && !c->isUserProvided();
+  for (const CXXMethodDecl *m : rd->methods())
+    movable |=
+        (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && !m->isDeleted() && !m->isUserProvided();
+  movable |= (rd->needsImplicitCopyConstructor() && !rd->defaultedCopyConstructorIsDeleted()) ||
+             (rd->needsImplicitMoveConstructor() && !rd->defaultedMoveConstructorIsDeleted());
+  const SourceManager &sm = rd->getASTContext().getSourceManager();
+  auto report = [&](const FieldDecl *x, const FieldDecl *y, SourceLocation at) {
+    if (!at.isValid() || !memberReported_.insert(sm.getExpansionLoc(at).getRawEncoding()).second)
+      return;
+    if (x->getFieldIndex() < y->getFieldIndex())
+      diag(at, "%0 keeps a borrow of %1, which is declared after it: members are destroyed in reverse order, so %1 "
+               "is gone while %0 still uses it; declare %1 first")
+          << x << y;
+    else if (movable)
+      diag(at, "%0 keeps a borrow of %1 of the same object, but %2 can be moved or copied: the copy would still "
+               "borrow the original's %1; delete its copy and move operations (pin it)")
+          << x << y << rd;
+  };
+  for (const FieldDecl *y : fields) {
+    // A reference or pointer member lends what it refers to, not itself.
+    if (y->getType()->isReferenceType() || y->getType()->isPointerType())
+      continue;
+    auto check = [&](const FieldDecl *x, const Expr *init) {
+      if (x && x != y && init && facts_.carrier(x->getType()) && borrowsMember(init, y, 0))
+        report(x, y, init->getBeginLoc());
+    };
+    for (const FieldDecl *x : fields)
+      if (x->hasInClassInitializer())
+        check(x, x->getInClassInitializer());
+    for (const CXXMethodDecl *m : rd->methods()) {
+      if (!m->hasBody() || m->isStatic() || llvm::isa<CXXDestructorDecl>(m))
+        continue;
+      if (const auto *c = llvm::dyn_cast<CXXConstructorDecl>(m)) {
+        if (c->isCopyOrMoveConstructor())
+          continue;
+        for (const CXXCtorInitializer *init : c->inits())
+          if (init->isWritten())
+            check(init->getMember(), init->getInit());
+      }
+      struct V : RecursiveASTVisitor<V> {
+        Facts *facts;
+        std::function<void(const FieldDecl *, const Expr *)> check;
+        bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+        bool VisitBinaryOperator(BinaryOperator *b) {
+          if (b->getOpcode() == BO_Assign)
+            check(storedMember(b->getLHS()), b->getRHS());
+          return true;
+        }
+        bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
+          const Expr *obj = c->getImplicitObjectArgument();
+          const FieldDecl *x = obj && !obj->getType()->isPointerType() ? storedMember(obj) : nullptr;
+          const CXXMethodDecl *md = c->getMethodDecl();
+          if (x && md)
+            for (unsigned i = 0; i < c->getNumArgs() && i < md->getNumParams(); ++i)
+              if (facts->storesParam(md, i, false) || facts->storesParam(md, i, true))
+                check(x, c->getArg(i));
+          return true;
+        }
+        bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+          if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
+            check(storedMember(c->getArg(0)), c->getArg(1));
+          return true;
+        }
+      } v;
+      v.facts = &facts_;
+      v.check = check;
+      v.TraverseStmt(m->getBody());
+    }
+  }
+}
+
+namespace {
+// The member `e` names on `base` (`base.m`, or `m` on this when `base` is null).
+const FieldDecl *memberOn(const Expr *e, const ParmVarDecl *base) {
+  const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+  if (!me)
+    return nullptr;
+  const Expr *b = me->getBase()->IgnoreParenImpCasts();
+  const bool ok =
+      base ? (llvm::isa<DeclRefExpr>(b) && llvm::cast<DeclRefExpr>(b)->getDecl() == base) : llvm::isa<CXXThisExpr>(b);
+  return ok ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+}
+
+// The pointer members a destructor releases: `delete m`, `delete[] m`, or `m` handed to a function that frees
+// (free, deallocate, dealloc, release, destroy...).
+llvm::SmallPtrSet<const FieldDecl *, 4> releasedMembers(const CXXDestructorDecl *dd) {
+  llvm::SmallPtrSet<const FieldDecl *, 4> out;
+  if (!dd || !dd->hasBody())
+    return out;
+  struct V : RecursiveASTVisitor<V> {
+    llvm::SmallPtrSet<const FieldDecl *, 4> *out;
+    void take(const Expr *e) {
+      if (const FieldDecl *f = memberOn(e, nullptr); f && f->getType()->isPointerType())
+        out->insert(f);
+    }
+    bool VisitCXXDeleteExpr(CXXDeleteExpr *d) {
+      take(d->getArgument());
+      return true;
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (!fd || !fd->getIdentifier())
+        return true;
+      const llvm::StringRef n = fd->getName();
+      if (n == "free" || n.contains("dealloc") || n.starts_with("release") || n.starts_with("destroy"))
+        for (const Expr *a : c->arguments())
+          take(a);
+      return true;
+    }
+  } v;
+  v.out = &out;
+  v.TraverseStmt(dd->getBody());
+  return out;
+}
+
+// Whether `body` names `o.m` anywhere (an exchange, a swap, a reset of the source).
+bool namesSourceMember(const Stmt *body, const ParmVarDecl *o, const FieldDecl *m) {
+  if (!body)
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *o;
+    const FieldDecl *m;
+    bool found = false;
+    bool VisitMemberExpr(MemberExpr *me) {
+      found |= memberOn(me, o) == m;
+      return !found;
+    }
+  } v;
+  v.o = o;
+  v.m = m;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  return v.found;
+}
+} // namespace
+
+// Rule C6: a class whose destructor releases a member owns it. The compiler's memberwise copy would make two
+// owners (Rust: a Drop type cannot be Copy, E0184), and a move that copies the member without taking it from the
+// source leaves both owning it (Rust: a moved-from value is never dropped).
+void BorrowCheck::checkOwner(const CXXRecordDecl *rd) {
+  if (rd->isLambda() || rd->isDependentContext() || rd->isUnion())
+    return;
+  const auto released = releasedMembers(rd->getDestructor());
+  if (released.empty())
+    return;
+  const SourceManager &sm = rd->getASTContext().getSourceManager();
+  auto once = [&](SourceLocation at) {
+    return at.isValid() && memberReported_.insert(sm.getExpansionLoc(at).getRawEncoding()).second;
+  };
+  const FieldDecl *m = *released.begin();
+  bool memberwiseCopy = (rd->needsImplicitCopyConstructor() && !rd->defaultedCopyConstructorIsDeleted()) ||
+                        (rd->needsImplicitCopyAssignment() && !rd->hasUserDeclaredMoveConstructor() &&
+                         !rd->hasUserDeclaredMoveAssignment());
+  for (const CXXConstructorDecl *c : rd->ctors())
+    memberwiseCopy |= c->isCopyConstructor() && !c->isDeleted() && !c->isUserProvided() && !c->isImplicit();
+  for (const CXXMethodDecl *md : rd->methods())
+    memberwiseCopy |= md->isCopyAssignmentOperator() && !md->isDeleted() && !md->isUserProvided() && !md->isImplicit();
+  if (memberwiseCopy && once(rd->getLocation()))
+    diag(rd->getLocation(), "%0 releases %1 in its destructor, but the compiler copies it member by member: the copy "
+                            "would own %1 too, and both would release it; delete its copy operations or write them")
+        << rd << m;
+  // A move the class writes must take each released member from the source.
+  auto movedWithoutTaking = [&](const ParmVarDecl *o, const FieldDecl *f, const Expr *copiedFrom, const Stmt *rest) {
+    return memberOn(copiedFrom, o) == f && !namesSourceMember(rest, o, f);
+  };
+  for (const CXXConstructorDecl *c : rd->ctors()) {
+    if (!c->isMoveConstructor() || !c->isUserProvided() || !c->hasBody() || c->getNumParams() != 1)
+      continue;
+    const ParmVarDecl *o = c->getParamDecl(0);
+    for (const CXXCtorInitializer *init : c->inits()) {
+      const FieldDecl *f = init->getMember();
+      if (!f || !released.count(f) || !init->getInit())
+        continue;
+      if (movedWithoutTaking(o, f, init->getInit(), c->getBody()) && once(init->getSourceLocation()))
+        diag(init->getSourceLocation(), "%0 is copied from the source, which still owns it after the move: both "
+                                        "objects release it; take it (std::exchange(%1.%0, nullptr))")
+            << f << o;
+    }
+  }
+}
+
+namespace {
+// `std::unique_ptr<T>` with the default deleter: the pointee type it deletes as.
+const CXXRecordDecl *uniquePointee(QualType t) {
+  const auto *spec = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+  if (!spec || !spec->isInStdNamespace() || !spec->getIdentifier() || spec->getName() != "unique_ptr")
+    return nullptr;
+  const TemplateArgumentList &args = spec->getTemplateArgs();
+  if (args.size() < 2 || args[0].getKind() != TemplateArgument::Type)
+    return nullptr;
+  const auto *del = args[1].getAsType()->getAsCXXRecordDecl();
+  if (!del || !del->isInStdNamespace() || !del->getIdentifier() || del->getName() != "default_delete")
+    return nullptr;
+  return args[0].getAsType()->getAsCXXRecordDecl();
+}
+} // namespace
+
+// Rule C7: an owner deletes its object as the type it was created as. `unique_ptr<Base>` taking a `Derived` deletes
+// it through Base's destructor, which must then be virtual (Rust: `Box<dyn Trait>` always drops through the vtable).
+// shared_ptr, rc and unique_polymorphic_ptr keep the creating type's deleter and are not affected.
+void BorrowCheck::checkOwnerConversions(const FunctionDecl *fn) {
+  struct V : RecursiveASTVisitor<V> {
+    BorrowCheck *check;
+    void conversion(const CXXRecordDecl *to, const Expr *from, SourceLocation at) {
+      const CXXRecordDecl *src = from ? uniquePointee(from->getType().getNonReferenceType()) : nullptr;
+      if (!to || !src || src == to || !to->hasDefinition() || !src->hasDefinition() || !src->isDerivedFrom(to))
+        return;
+      const CXXDestructorDecl *dd = to->getDestructor();
+      if (dd && dd->isVirtual())
+        return;
+      check->diag(at, "a %0 becomes an owner of %1, which deletes it as %1, but %1's destructor is not virtual: the "
+                      "%0 part is never destroyed; give %1 a virtual destructor, or keep owning it as %0")
+          << src << to;
+    }
+    bool VisitCXXConstructExpr(CXXConstructExpr *ce) {
+      if (ce->getNumArgs() >= 1)
+        conversion(uniquePointee(ce->getType()), ce->getArg(0), ce->getBeginLoc());
+      return true;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *oc) {
+      if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2)
+        conversion(uniquePointee(oc->getArg(0)->getType()), oc->getArg(1), oc->getOperatorLoc());
+      return true;
+    }
+  } v;
+  v.check = this;
+  v.TraverseStmt(fn->getBody());
 }
 
 void BorrowCheck::check(const MatchFinder::MatchResult &result) {
+  if (const auto *rd = result.Nodes.getNodeAs<CXXRecordDecl>("rec")) {
+    checkMembers(rd);
+    checkOwner(rd);
+    return;
+  }
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
   if (!fn || !fn->hasBody() || fn->isDependentContext() || fn->isTemplateInstantiation())
     return;
   const SourceManager &sm = *result.SourceManager;
   if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())))
     return;
+  checkOwnerConversions(fn);
   Body body;
   if (!lower(fn, *result.Context, facts_, body))
     return;
@@ -383,7 +834,7 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
     llvm::errs() << fn->getQualifiedNameAsString() << ":\n";
     dump(body, sm);
   }
-  Analysis(body, *this).run();
+  Analysis(body, *this, facts_).run();
 }
 
 } // namespace reloco::tidy

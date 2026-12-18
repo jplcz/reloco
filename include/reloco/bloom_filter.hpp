@@ -50,8 +50,9 @@ public:
    * @brief A filter sized for @p expected_items values at @p bits_per_item bits each (default 10, about 1% false
    * positives), with the number of hashes that minimizes false positives for that size.
    */
-  [[nodiscard]] static result<bloom_filter> try_create(std::size_t expected_items, std::uint32_t bits_per_item = 10,
-                                                       allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<bloom_filter>
+  try_create(std::size_t expected_items, std::uint32_t bits_per_item = 10,
+             allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     if (bits_per_item == 0)
       return reloco::unexpected(error::invalid_argument);
     const std::size_t items = expected_items == 0 ? 1 : expected_items;
@@ -67,8 +68,9 @@ public:
   }
 
   /** @brief A filter of exactly @p bit_count bits (rounded up to a multiple of 64) using @p hash_count hashes. */
-  [[nodiscard]] static result<bloom_filter> try_create_with(std::size_t bit_count, std::uint32_t hash_count,
-                                                            allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<bloom_filter>
+  try_create_with(std::size_t bit_count, std::uint32_t hash_count,
+                  allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     if (bit_count == 0 || hash_count == 0 || hash_count > max_hash_count)
       return reloco::unexpected(error::invalid_argument);
     if (bit_count > SIZE_MAX - 63)

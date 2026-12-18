@@ -81,7 +81,7 @@ public:
   using value_type = typename Op::value_type;
 
   fd_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, Op op,
-             value_ptr<const typename Reactor::cancel_signal> cancel) noexcept
+             value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(r)), fd_(fd), op_(std::move(op)), cancel_(cancel) {}
   fd_awaiter(const fd_awaiter &) = delete;
   fd_awaiter &operator=(const fd_awaiter &) = delete;
@@ -90,7 +90,8 @@ public:
   ~fd_awaiter() = default;
 
   [[nodiscard]] bool await_ready() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("cancel_ is null or the signal the async_* function took by lifetimebound reference, which outlives "
+                  "this awaiter") {
       if (cancel_ && cancel_->emitted()) {
         outcome_ = reloco::unexpected(error::operation_canceled);
         return true;
@@ -103,14 +104,18 @@ public:
     return false;
   }
 
-  bool await_suspend(std::coroutine_handle<> h) noexcept {
+  bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
     watch_.on_ready([this](io_events) noexcept { on_ready(); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); }
+      RELOCO_UNSAFE("cancel_ is not null (checked above) and outlives this awaiter; the slot disconnects when the "
+                    "awaiter settles or dies") {
+        slot_.connect(*cancel_);
+      }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
       if (auto armed = watch_.arm(*reactor_, fd_, Op::wanted, trigger::oneshot); !armed && decide()) {
         outcome_ = reloco::unexpected(armed.error());
         (void)slot_.disconnect();
@@ -286,5 +291,24 @@ async_connect(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, const SockAddr &add
 }
 
 } // namespace reloco::io
+
+namespace reloco {
+
+template <typename Platform, typename Op>
+struct RELOCO_UNSAFE(
+    "under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+    "a time: state_ and wait_sync's countdown decide which side touches the plain fields, and the "
+    "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes was "
+    "checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_send<io::fd_awaiter<io::basic_reactor<Platform, io::multi_threaded>, Op>> : std::true_type {};
+template <typename Platform, typename Op>
+struct RELOCO_UNSAFE(
+    "under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+    "a time: state_ and wait_sync's countdown decide which side touches the plain fields, and the "
+    "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes was "
+    "checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_sync<io::fd_awaiter<io::basic_reactor<Platform, io::multi_threaded>, Op>> : std::true_type {};
+
+} // namespace reloco
 
 #endif // RELOCO_HAS_COROUTINES && RELOCO_IO_HAS_POSIX

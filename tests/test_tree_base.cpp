@@ -202,13 +202,15 @@ TEST(TreeBaseTest, ClearEmptiesTheTree) {
 }
 
 TEST(TreeBaseTest, DestructorDestroysNonTrivialElements) {
-  auto tree = string_set::try_create();
-  ASSERT_TRUE(tree);
-  for (const char *s : {"delta", "alpha", "charlie", "bravo"}) {
-    ASSERT_TRUE(tree->try_insert(std::string(s)));
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    auto tree = string_set::try_create();
+    ASSERT_TRUE(tree);
+    for (const char *s : {"delta", "alpha", "charlie", "bravo"}) {
+      ASSERT_TRUE(tree->try_insert(std::string(s)));
+    }
+    std::vector<std::string> collected(tree->begin(), tree->end());
+    EXPECT_EQ(collected, (std::vector<std::string>{"alpha", "bravo", "charlie", "delta"}));
   }
-  std::vector<std::string> collected(tree->begin(), tree->end());
-  EXPECT_EQ(collected, (std::vector<std::string>{"alpha", "bravo", "charlie", "delta"}));
 }
 
 TEST(TreeBaseTest, MoveConstructionTransfersOwnership) {

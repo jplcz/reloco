@@ -96,8 +96,24 @@ the specific types it ships that are unsound to transfer or share:
 
 ## Where it is actually checked
 
-Neither trait is consulted automatically by any reloco container or
-algorithm — like `is_trivially_relocatable`, they exist as a customization
+reloco-tidy's `reloco-send-sync` checks every argument of a parameter marked `RELOCO_REQUIRE_SEND` or
+`RELOCO_REQUIRE_SYNC` (`spawn`, `thread_scope::spawn`, `allocator_ref`'s context). A template that crosses threads
+only in some instantiations states the bound with `RELOCO_REQUIRE_SEND_IF(cond)`, which the check reads per
+instantiation: an io reactor's callbacks must be Send only when the reactor is `multi_threaded`
+(`on_run(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>))`), as Rust bounds a generic impl with
+`where F: Send`. A function whose own parameter carries the bound may pass that parameter on to another bounded
+one without a second check: its callers were checked.
+
+Coroutines (rule T4) are checked as Rust checks futures. A suspension moves a coroutine to another thread when its
+awaiter's `await_suspend` takes the handle with `RELOCO_REQUIRE_SEND` (or `_IF`), or when it awaits a task whose
+coroutine may finish on another thread, derived from that coroutine's body. Everything alive across such a
+suspension must be Send. A coroutine whose body callers cannot see declares where it finishes
+(`RELOCO_MAY_MIGRATE`, `RELOCO_MAY_MIGRATE_IF(cond)`, `RELOCO_STAYS_ON_THREAD`), and so does a task parameter
+that is awaited; the definition, and every caller, are checked against the declaration. A task given to a thread
+boundary is Send when the parameters of the coroutine that made it are.
+
+At compile time, neither trait is consulted automatically by any reloco
+container or algorithm — like `is_trivially_relocatable`, they exist as a customization
 point for *callers* to assert on at whatever API boundary crosses a thread.
 `reloco::guarded_mutex<T, MutexT>` (see `guarded_mutex.hpp`) is the one
 place reloco itself does this today:

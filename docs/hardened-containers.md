@@ -186,17 +186,15 @@ visible in review.
 Every `unsafe_*` method across the library (`array`, `span`, `string_view`,
 `string`, `vector`, `inline_vector`, `flat_set`, `basic_inline_string`,
 `optional`, `value_ptr`, `shared_ptr`/`unique_ptr`, and `checked_value`) is
-additionally marked `RELOCO_UNSAFE_BUFFER_USAGE` (see `reloco/lifetime.hpp`).
-Under Clang's `-Wunsafe-buffer-usage`, any unwrapped call site is a compiler
-diagnostic — callers must wrap the call in
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` to
-make the opt-out explicit and greppable, not just documented in a comment:
+additionally marked `RELOCO_UNSAFE("what callers must ensure")` (see
+`reloco/lifetime.hpp`). reloco-tidy reports any call site outside a
+`RELOCO_UNSAFE("why it is sound")` block, which makes the opt-out explicit,
+greppable and justified, not just documented in a comment:
 
 ```cpp
 if (!field.empty()) {
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  const char first = field.unsafe_front();
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  char first;
+  RELOCO_UNSAFE("field is not empty, checked above") { first = field.unsafe_front(); }
   consume(first);
 }
 ```

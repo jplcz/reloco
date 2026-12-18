@@ -37,15 +37,15 @@ public:
    */
   template <typename U, std::enable_if_t<!std::is_lvalue_reference_v<U>, int> = 0> constexpr value_ref(U &&) = delete;
 
-  [[nodiscard]] constexpr T *get() const noexcept RELOCO_LIFETIMEBOUND { return m_ptr.get(); }
+  [[nodiscard]] constexpr T *get() const noexcept { return m_ptr.get(); }
 
   // value_ref only asserts; nothing proves the referent outlives it: reading through it is unsafe, as dereferencing
   // a raw pointer is (Rust's *const T). Prefer a plain reference, span, unique_ptr or rc.
   RELOCO_UNSAFE("callers ensure the referent is still alive")
-  [[nodiscard]] constexpr T &operator*() const noexcept RELOCO_LIFETIMEBOUND { return m_ptr.unsafe_deref(); }
+  [[nodiscard]] constexpr T &operator*() const noexcept { return m_ptr.unsafe_deref(); }
 
   RELOCO_UNSAFE("callers ensure the referent is still alive")
-  [[nodiscard]] constexpr T *operator->() const noexcept RELOCO_LIFETIMEBOUND { return m_ptr.get(); }
+  [[nodiscard]] constexpr T *operator->() const noexcept { return m_ptr.get(); }
 
   /**
    * @brief Returns the nullable pointer representation of this borrow.

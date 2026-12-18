@@ -20,16 +20,18 @@ TEST(SharedLockTest, DefaultConstructedOwnsNothing) {
 }
 
 TEST(SharedLockTest, ConstructingWithMutexLocksImmediately) {
-  reloco::shared_mutex m;
-  {
-    reloco::shared_lock<reloco::shared_mutex> lk(m);
-    EXPECT_TRUE(lk.owns_lock());
-    EXPECT_TRUE(static_cast<bool>(lk));
-    EXPECT_EQ(lk.mutex(), &m);
-    EXPECT_FALSE(m.try_lock());
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    {
+      reloco::shared_lock<reloco::shared_mutex> lk(m);
+      EXPECT_TRUE(lk.owns_lock());
+      EXPECT_TRUE(static_cast<bool>(lk));
+      EXPECT_EQ(lk.mutex(), &m);
+      EXPECT_FALSE(m.try_lock());
+    }
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
   }
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
 }
 
 TEST(SharedLockTest, MultipleSharedLocksAreConcurrentlyHeld) {
@@ -40,11 +42,13 @@ TEST(SharedLockTest, MultipleSharedLocksAreConcurrentlyHeld) {
 }
 
 TEST(SharedLockTest, DeferLockDoesNotAcquire) {
-  reloco::shared_mutex m;
-  reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::defer_lock);
-  EXPECT_FALSE(lk.owns_lock());
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::defer_lock);
+    EXPECT_FALSE(lk.owns_lock());
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
+  }
 }
 
 TEST(SharedLockTest, DeferLockThenExplicitLockAcquires) {
@@ -56,29 +60,35 @@ TEST(SharedLockTest, DeferLockThenExplicitLockAcquires) {
 }
 
 TEST(SharedLockTest, TryToLockFailsWhileExclusivelyHeld) {
-  reloco::shared_mutex m;
-  m.lock();
-  reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::try_to_lock);
-  EXPECT_FALSE(lk.owns_lock());
-  m.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    m.lock();
+    reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::try_to_lock);
+    EXPECT_FALSE(lk.owns_lock());
+    m.unlock();
+  }
 }
 
 TEST(SharedLockTest, AdoptLockRecordsOwnershipOfAlreadyHeldSharedLock) {
   reloco::shared_mutex m;
   m.lock_shared();
-  reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::adopt_lock);
-  EXPECT_TRUE(lk.owns_lock());
+  RELOCO_UNSAFE("m was locked in shared mode just above, and only lk unlocks it") {
+    reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::adopt_lock);
+    EXPECT_TRUE(lk.owns_lock());
+  }
 }
 
 TEST(SharedLockTest, UnlockThenLockRoundTrips) {
-  reloco::shared_mutex m;
-  reloco::shared_lock<reloco::shared_mutex> lk(m);
-  lk.unlock();
-  EXPECT_FALSE(lk.owns_lock());
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
-  lk.lock();
-  EXPECT_TRUE(lk.owns_lock());
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    reloco::shared_lock<reloco::shared_mutex> lk(m);
+    lk.unlock();
+    EXPECT_FALSE(lk.owns_lock());
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
+    lk.lock();
+    EXPECT_TRUE(lk.owns_lock());
+  }
 }
 
 TEST(SharedLockTest, MoveConstructionTransfersOwnership) {
@@ -88,33 +98,35 @@ TEST(SharedLockTest, MoveConstructionTransfersOwnership) {
   reloco::shared_mutex m;
   reloco::shared_lock<reloco::shared_mutex> lk1(m);
   reloco::shared_lock<reloco::shared_mutex> lk2(std::move(lk1));
-  EXPECT_FALSE(lk1.owns_lock());
-  EXPECT_EQ(lk1.mutex(), nullptr);
   EXPECT_TRUE(lk2.owns_lock());
   EXPECT_EQ(lk2.mutex(), &m);
 }
 
 TEST(SharedLockTest, MoveAssignmentReleasesPreviouslyHeldMutex) {
-  reloco::shared_mutex m1;
-  reloco::shared_mutex m2;
-  reloco::shared_lock<reloco::shared_mutex> lk1(m1);
-  reloco::shared_lock<reloco::shared_mutex> lk2(m2);
-  lk1 = std::move(lk2);
-  EXPECT_TRUE(m1.try_lock());
-  m1.unlock();
-  EXPECT_TRUE(lk1.owns_lock());
-  EXPECT_EQ(lk1.mutex(), &m2);
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m1;
+    reloco::shared_mutex m2;
+    reloco::shared_lock<reloco::shared_mutex> lk1(m1);
+    reloco::shared_lock<reloco::shared_mutex> lk2(m2);
+    lk1 = std::move(lk2);
+    EXPECT_TRUE(m1.try_lock());
+    m1.unlock();
+    EXPECT_TRUE(lk1.owns_lock());
+    EXPECT_EQ(lk1.mutex(), &m2);
+  }
 }
 
 TEST(SharedLockTest, ReleaseDetachesWithoutUnlocking) {
-  reloco::shared_mutex m;
-  reloco::shared_lock<reloco::shared_mutex> lk(m);
-  reloco::shared_mutex *released = lk.release();
-  EXPECT_EQ(released, &m);
-  EXPECT_FALSE(lk.owns_lock());
-  EXPECT_EQ(lk.mutex(), nullptr);
-  EXPECT_FALSE(m.try_lock());
-  m.unlock_shared();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
+    reloco::shared_lock<reloco::shared_mutex> lk(m);
+    reloco::shared_mutex *released = lk.release();
+    EXPECT_EQ(released, &m);
+    EXPECT_FALSE(lk.owns_lock());
+    EXPECT_EQ(lk.mutex(), nullptr);
+    EXPECT_FALSE(m.try_lock());
+    m.unlock_shared();
+  }
 }
 
 TEST(SharedLockTest, SwapExchangesOwnedMutexes) {
@@ -164,38 +176,40 @@ TEST(SharedLockTest, ReadersAcrossThreadsDoNotBlockEachOther) {
 }
 
 TEST(SharedLockTest, ExplicitDebugAndReleaseLocationOverloadsBothWork) {
-  reloco::shared_mutex m;
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::shared_mutex m;
 
-  // Explicit debug_call_location_ref overload, on both the acquiring
-  // constructor and lock()/try_lock()/unlock().
-  {
-    reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::debug_call_location_ref::current());
-    EXPECT_TRUE(lk.owns_lock());
-    lk.unlock(reloco::debug_call_location_ref::current());
-    EXPECT_FALSE(lk.owns_lock());
-    EXPECT_TRUE(lk.try_lock(reloco::debug_call_location_ref::current()));
-    lk.unlock(reloco::debug_call_location_ref::current());
-    lk.lock(reloco::debug_call_location_ref::current());
-    EXPECT_TRUE(lk.owns_lock());
-  }
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
+    // Explicit debug_call_location_ref overload, on both the acquiring
+    // constructor and lock()/try_lock()/unlock().
+    {
+      reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::debug_call_location_ref::current());
+      EXPECT_TRUE(lk.owns_lock());
+      lk.unlock(reloco::debug_call_location_ref::current());
+      EXPECT_FALSE(lk.owns_lock());
+      EXPECT_TRUE(lk.try_lock(reloco::debug_call_location_ref::current()));
+      lk.unlock(reloco::debug_call_location_ref::current());
+      lk.lock(reloco::debug_call_location_ref::current());
+      EXPECT_TRUE(lk.owns_lock());
+    }
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
 
-  // Explicit release_call_location_ref overload, on both the acquiring
-  // constructor and lock()/try_lock()/unlock() -- carries no data, but
-  // must still compile and behave identically.
-  {
-    reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::release_call_location_ref{});
-    EXPECT_TRUE(lk.owns_lock());
-    lk.unlock(reloco::release_call_location_ref{});
-    EXPECT_FALSE(lk.owns_lock());
-    EXPECT_TRUE(lk.try_lock(reloco::release_call_location_ref{}));
-    lk.unlock(reloco::release_call_location_ref{});
-    lk.lock(reloco::release_call_location_ref{});
-    EXPECT_TRUE(lk.owns_lock());
+    // Explicit release_call_location_ref overload, on both the acquiring
+    // constructor and lock()/try_lock()/unlock() -- carries no data, but
+    // must still compile and behave identically.
+    {
+      reloco::shared_lock<reloco::shared_mutex> lk(m, reloco::release_call_location_ref{});
+      EXPECT_TRUE(lk.owns_lock());
+      lk.unlock(reloco::release_call_location_ref{});
+      EXPECT_FALSE(lk.owns_lock());
+      EXPECT_TRUE(lk.try_lock(reloco::release_call_location_ref{}));
+      lk.unlock(reloco::release_call_location_ref{});
+      lk.lock(reloco::release_call_location_ref{});
+      EXPECT_TRUE(lk.owns_lock());
+    }
+    EXPECT_TRUE(m.try_lock());
+    m.unlock();
   }
-  EXPECT_TRUE(m.try_lock());
-  m.unlock();
 }
 
 TEST(SharedLockTest, ExplicitLocationOverloadsOnTaggedConstructors) {

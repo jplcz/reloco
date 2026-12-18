@@ -163,7 +163,7 @@ TEST(VariantTest, TryGetMutableReferenceCanModifyActiveAlternative) {
 TEST(VariantTest, UnsafeGetReturnsActiveAlternative) {
   variant<int, std::string> v(9);
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("v holds an int (assigned above), which unsafe_get<int> requires") {
     EXPECT_EQ(v.unsafe_get<int>(), 9);
     EXPECT_EQ(std::as_const(v).unsafe_get<int>(), 9);
 

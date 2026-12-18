@@ -45,6 +45,7 @@
  */
 
 #include "array.hpp"
+#include "bit_ops.hpp"
 #include "data_event.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -156,7 +157,7 @@ struct cbor_float_encoding {
 /** @brief Streams CBOR items to a `data_sink`. See the file comment. */
 class RELOCO_POINTER cbor_writer {
 public:
-  explicit cbor_writer(data_sink sink) noexcept : sink_(sink) {}
+  explicit cbor_writer(data_sink sink RELOCO_LIFETIMEBOUND) noexcept : sink_(sink) {}
 
   RELOCO_API cbor_writer &null() noexcept;
   RELOCO_API cbor_writer &undefined() noexcept;
@@ -186,7 +187,7 @@ public:
   RELOCO_API cbor_writer &simple(std::uint8_t v) noexcept;
 
 #ifdef RELOCO_ENABLE_FLOAT
-  cbor_writer &floating(double v) noexcept { return float_bits(__builtin_bit_cast(std::uint64_t, v)); }
+  cbor_writer &floating(double v) noexcept { return float_bits(reloco::bit_cast<std::uint64_t>(v)); }
   cbor_writer &value(double v) noexcept { return floating(v); }
 #endif
 

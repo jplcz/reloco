@@ -4,26 +4,28 @@
 using namespace reloco;
 
 TEST(VecDequeTest, SpanFactoriesAppendAssignAndRejectAliasing) {
-  const int src[] = {1, 2, 3};
-  auto d = vec_deque<int>::try_create_from(span<const int>(src, 3));
-  ASSERT_TRUE(d);
-  ASSERT_EQ(d->size(), 3u);
-  ASSERT_TRUE(d->try_append(span<const int>(src, 2)));
-  EXPECT_EQ(d->size(), 5u);
-  EXPECT_EQ((*d)[4], 2);
-  ASSERT_TRUE(d->try_assign(span<const int>(src, 1)));
-  ASSERT_EQ(d->size(), 1u);
-  // Wrap the ring, then verify a span into its storage is refused and the deque is untouched.
-  ASSERT_TRUE(d->try_pop_front());
-  for (int i = 0; i < 3; ++i)
-    ASSERT_TRUE(d->try_push_back(i));
-  auto slices = std::as_const(*d).as_slices();
-  EXPECT_EQ(d->try_append(slices.first).error(), error::invalid_argument);
-  EXPECT_EQ(d->try_assign(slices.first).error(), error::invalid_argument);
-  EXPECT_EQ(d->size(), 3u);
-  auto from_span = span<const int>(src, 3).try_to_vector<vec_deque<int>>();
-  ASSERT_TRUE(from_span);
-  EXPECT_EQ(from_span->size(), 3u);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const int src[] = {1, 2, 3};
+    auto d = vec_deque<int>::try_create_from(span<const int>(src, 3));
+    ASSERT_TRUE(d);
+    ASSERT_EQ(d->size(), 3u);
+    ASSERT_TRUE(d->try_append(span<const int>(src, 2)));
+    EXPECT_EQ(d->size(), 5u);
+    EXPECT_EQ((*d)[4], 2);
+    ASSERT_TRUE(d->try_assign(span<const int>(src, 1)));
+    ASSERT_EQ(d->size(), 1u);
+    // Wrap the ring, then verify a span into its storage is refused and the deque is untouched.
+    ASSERT_TRUE(d->try_pop_front());
+    for (int i = 0; i < 3; ++i)
+      ASSERT_TRUE(d->try_push_back(i));
+    auto slices = std::as_const(*d).as_slices();
+    EXPECT_EQ(d->try_append(slices.first).error(), error::invalid_argument);
+    EXPECT_EQ(d->try_assign(slices.first).error(), error::invalid_argument);
+    EXPECT_EQ(d->size(), 3u);
+    auto from_span = span<const int>(src, 3).try_to_vector<vec_deque<int>>();
+    ASSERT_TRUE(from_span);
+    EXPECT_EQ(from_span->size(), 3u);
+  }
 }
 
 TEST(VecDequeTest, BasicPushAndPop) {
@@ -136,7 +138,11 @@ struct Tracker {
   int val;
 
   // Normal constructor: Creates a new logical instance
-  Tracker(int v) : val(v) { live_instances++; }
+  Tracker(int v) : val(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      live_instances++;
+    }
+  }
 
   Tracker(const Tracker &) = delete;
   Tracker &operator=(const Tracker &) = delete;
@@ -146,16 +152,20 @@ struct Tracker {
 
   // Move assignment: Destroys current life (if any), transfers new one
   Tracker &operator=(Tracker &&other) noexcept {
-    if (val != -1)
-      live_instances--;
-    val = other.val;
-    other.val = -1;
-    return *this;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (val != -1)
+        live_instances--;
+      val = other.val;
+      other.val = -1;
+      return *this;
+    }
   }
 
   ~Tracker() {
-    if (val != -1)
-      live_instances--;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (val != -1)
+        live_instances--;
+    }
   }
 };
 } // namespace
@@ -166,34 +176,36 @@ template <> struct is_trivially_relocatable<Tracker> : std::false_type {};
 } // namespace reloco
 
 TEST(VecDequeTest, NonTrivialRelocationAndGrowth) {
-  live_instances = 0; // Reset for this test
-  {
-    auto deque_res = vec_deque<Tracker>::try_create(2);
-    ASSERT_TRUE(deque_res.has_value());
-    auto &d = *deque_res;
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    live_instances = 0; // Reset for this test
+    {
+      auto deque_res = vec_deque<Tracker>::try_create(2);
+      ASSERT_TRUE(deque_res.has_value());
+      auto &d = *deque_res;
 
-    ASSERT_TRUE(d.try_emplace_back(1).has_value());
-    ASSERT_TRUE(d.try_emplace_back(2).has_value());
+      ASSERT_TRUE(d.try_emplace_back(1).has_value());
+      ASSERT_TRUE(d.try_emplace_back(2).has_value());
 
-    ASSERT_TRUE(d.try_pop_front().has_value());     // pop 1
-    ASSERT_TRUE(d.try_emplace_back(3).has_value()); // physically wrapped now: [3, 2]
+      ASSERT_TRUE(d.try_pop_front().has_value());     // pop 1
+      ASSERT_TRUE(d.try_emplace_back(3).has_value()); // physically wrapped now: [3, 2]
 
-    EXPECT_EQ(live_instances, 2);
+      EXPECT_EQ(live_instances, 2);
 
-    // Pushing a 3rd element will force a reallocation.
-    // The type-erased `try_reserve_base` must linearize the ring buffer
-    // using `move_range` instead of `memcpy` because Tracker is not trivially relocatable.
-    ASSERT_TRUE(d.try_emplace_back(4).has_value());
+      // Pushing a 3rd element will force a reallocation.
+      // The type-erased `try_reserve_base` must linearize the ring buffer
+      // using `move_range` instead of `memcpy` because Tracker is not trivially relocatable.
+      ASSERT_TRUE(d.try_emplace_back(4).has_value());
 
-    EXPECT_EQ(d.size(), 3);
-    EXPECT_EQ(d[0].val, 2);
-    EXPECT_EQ(d[1].val, 3);
-    EXPECT_EQ(d[2].val, 4);
+      EXPECT_EQ(d.size(), 3);
+      EXPECT_EQ(d[0].val, 2);
+      EXPECT_EQ(d[1].val, 3);
+      EXPECT_EQ(d[2].val, 4);
 
-    EXPECT_EQ(live_instances, 3); // Ensures no leaks and no double-frees
+      EXPECT_EQ(live_instances, 3); // Ensures no leaks and no double-frees
+    }
+    // Deque destroyed
+    EXPECT_EQ(live_instances, 0);
   }
-  // Deque destroyed
-  EXPECT_EQ(live_instances, 0);
 }
 
 TEST(VecDequeTest, FallibleCloning) {

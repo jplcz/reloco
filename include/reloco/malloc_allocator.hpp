@@ -92,6 +92,7 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "pool_allocator.hpp" // for null_mutex
+#include "unique_lock.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -184,7 +185,8 @@ public:
    *   directly" path the way `bucket_allocator` has, since every arena is
    *   tracked and coalesced/released uniformly regardless of size.
    */
-  constexpr malloc_allocator_context(allocator_ref upstream, std::size_t default_arena_bytes) noexcept
+  constexpr malloc_allocator_context(allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                                     std::size_t default_arena_bytes) noexcept
       : upstream_(upstream), default_arena_bytes_(default_arena_bytes) {
     RELOCO_ASSERT(default_arena_bytes_ >= detail::malloc_overhead * 4,
                   "malloc_allocator: default_arena_bytes is too small to be useful");
@@ -204,7 +206,8 @@ public:
   ~malloc_allocator_context() noexcept {
     auto *arena = arena_list_;
     while (arena != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every arena on arena_list_ was allocated through upstream_ with its total_size bytes; each is "
+                    "freed once, as the context ends and no block outlives it (blocks are borrowed from the context)") {
         auto *next = arena->next;
         upstream_.deallocate(arena, arena->total_size);
         arena = next;
@@ -226,14 +229,16 @@ public:
     const std::size_t needed = required_block_size(alignment, bytes);
 
     for (;;) {
-      lock_.lock();
+      unique_lock<Lock> locked(lock_);
       auto *blk = find_free_block(needed);
       if (blk != nullptr) {
-        RELOCO_UNSAFE("@@REASON@@") { carve(blk, needed); }
-        lock_.unlock();
+        RELOCO_UNSAFE("blk is a free block of at least needed bytes, found under lock_ just above, as carve requires") {
+          carve(blk, needed);
+        }
+        locked.unlock();
         return finalize_block(blk, alignment, bytes);
       }
-      lock_.unlock();
+      locked.unlock();
 
       // Kernel-style "unlock, allocate, relock": never call into the
       // (potentially slow/blocking) upstream allocator while holding
@@ -246,14 +251,16 @@ public:
   }
 
   /** @brief `free(ptr)`: releases a block without needing its size. A `nullptr` is a no-op. */
+  RELOCO_UNSAFE("callers pass null or a live block this context returned, and do not use it afterwards")
   void free(void *ptr) noexcept {
     if (ptr == nullptr)
       return;
 
     auto *hdr = header_from_user_ptr(ptr);
 
-    lock_.lock();
-    RELOCO_UNSAFE("@@REASON@@") {
+    unique_lock<Lock> locked(lock_);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                  "the header and its neighbors are read and merged under lock_") {
       std::size_t size = hdr->size();
       auto *block_start = reinterpret_cast<std::byte *>(hdr);
 
@@ -289,7 +296,7 @@ public:
       // free-listing it, matching this allocator's transient-heap use case
       // (see the file docs).
       if (auto *arena = find_and_unlink_whole_arena(hdr); arena != nullptr) {
-        lock_.unlock();
+        locked.unlock();
 
         upstream_.deallocate(arena, arena->total_size);
 
@@ -297,7 +304,7 @@ public:
       }
 
       push_free(hdr);
-      lock_.unlock();
+      locked.unlock();
     }
   }
 
@@ -308,13 +315,14 @@ public:
    * `allocator_traits`'s shape -- the real capacity is read from the
    * block's own header.
    */
-  [[nodiscard]] result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/,
-                                                        std::size_t new_size) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this context returned")
+      result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/, std::size_t new_size) noexcept {
     auto *hdr = header_from_user_ptr(ptr);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                  "the block's extent is read and grown under lock_") {
       auto *user_ptr = static_cast<std::byte *>(ptr);
 
-      lock_.lock();
+      unique_lock<Lock> locked(lock_);
       auto capacity_of = [&]() noexcept -> std::size_t {
         return static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() - detail::malloc_footer_size -
                                         user_ptr);
@@ -331,7 +339,7 @@ public:
 
         auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
         if (next->in_use()) {
-          lock_.unlock();
+          locked.unlock();
           return reloco::unexpected(error::allocation_failed);
         }
         grown += next->size();
@@ -347,7 +355,7 @@ public:
 
       write_footer(hdr);
       const std::size_t capacity = capacity_of();
-      lock_.unlock();
+      locked.unlock();
       return capacity;
     }
   }
@@ -361,15 +369,18 @@ public:
    * always read back from the block's own header, never from a caller-
    * supplied value.
    */
-  [[nodiscard]] result<mem_block> try_reallocate(void *ptr, std::size_t /*old_size*/, std::size_t new_size,
-                                                 std::size_t alignment) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this context returned, and use only the result afterwards")
+      result<mem_block> try_reallocate(void *ptr, std::size_t /*old_size*/, std::size_t new_size,
+                                       std::size_t alignment) noexcept {
     if (ptr == nullptr)
       return try_memalign(alignment, new_size);
 
     // In-place growth never moves the pointer, so it only helps if the
     // existing pointer already satisfies the requested alignment.
     if (reinterpret_cast<std::uintptr_t>(ptr) % alignment == 0) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "ptr is a live block of this context (this function's contract) and already aligned (checked above)") {
         if (auto grown = try_expand_in_place(ptr, 0, new_size); grown)
           return mem_block{ptr, *grown};
       }
@@ -379,7 +390,10 @@ public:
     auto new_block = try_memalign(alignment, new_size);
     if (!new_block)
       return new_block;
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size); }
+    RELOCO_UNSAFE("new_block holds at least new_size bytes, and ptr's block holds old_capacity: the copy covers the "
+                  "smaller of the two") {
+      std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size);
+    }
     free(ptr);
     return new_block;
   }
@@ -395,8 +409,10 @@ private:
     return detail::malloc_allocator_align_up(raw, alignof(std::max_align_t));
   }
 
+  RELOCO_UNSAFE("callers pass a live block this context returned")
   [[nodiscard]] static detail::malloc_block_header *header_from_user_ptr(void *ptr) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                  "the size word right before the user pointer stores its offset from the header") {
       auto *p = static_cast<std::byte *>(ptr);
 
       const std::size_t offset = *(reinterpret_cast<std::size_t *>(p) - 1);
@@ -404,19 +420,21 @@ private:
     }
   }
 
+  RELOCO_UNSAFE("callers pass a live block this context returned")
   [[nodiscard]] std::size_t capacity_of_locked(void *ptr) noexcept {
-    lock_.lock();
+    unique_lock<Lock> locked(lock_);
     auto *hdr = header_from_user_ptr(ptr);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                  "hdr is its header, read under lock_") {
       const std::size_t capacity = static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
                                                             detail::malloc_footer_size - static_cast<std::byte *>(ptr));
-      lock_.unlock();
+      locked.unlock();
       return capacity;
     }
   }
 
   static void write_footer(detail::malloc_block_header *hdr) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("callers pass a header of a block in an arena, whose footer slot lies inside that block") {
       auto *footer = reinterpret_cast<detail::malloc_block_footer *>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
                                                                      detail::malloc_footer_size);
       footer->size_and_flag = hdr->size_and_flag;
@@ -446,8 +464,9 @@ private:
   // deterministic, matching this codebase's other allocators'
   // preference for predictable, easy-to-audit search behavior over
   // micro-optimized (segregated-free-list/binning) alternatives.
-  [[nodiscard]] detail::malloc_block_header *find_free_block(std::size_t required_block_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  [[nodiscard]] detail::malloc_block_header *
+  find_free_block(std::size_t required_block_size) noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("the free list links only free blocks of this context's arenas, walked under lock_") {
       for (auto *b = free_list_; b != nullptr; b = b->next_free) {
 
         if (b->size() >= required_block_size)
@@ -487,9 +506,10 @@ private:
   // block, writes the back-offset word immediately before it, and
   // returns the resulting mem_block (whose size reflects the block's
   // *actual* remaining capacity, which may exceed `bytes`).
-  [[nodiscard]] static mem_block finalize_block(detail::malloc_block_header *blk, std::size_t alignment,
-                                                std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+  [[nodiscard]] static mem_block finalize_block(detail::malloc_block_header *blk RELOCO_LIFETIMEBOUND,
+                                                std::size_t alignment, std::size_t bytes) noexcept {
+    RELOCO_UNSAFE("blk is a block just carved for this request, large enough for the alignment padding, the offset "
+                  "word and bytes") {
       auto *block_start = reinterpret_cast<std::byte *>(blk);
 
       auto *payload_start = block_start + detail::malloc_header_size;
@@ -499,6 +519,8 @@ private:
 
       RELOCO_DEBUG_ASSERT(user_ptr + bytes <= payload_end,
                           "malloc_allocator: carved block is too small for the requested size/alignment");
+      static_cast<void>(bytes); // read only by the debug assertion above
+      static_cast<void>(payload_end);
 
       *(reinterpret_cast<std::size_t *>(user_ptr) - 1) = static_cast<std::size_t>(user_ptr - block_start);
       return mem_block{user_ptr, static_cast<std::size_t>(payload_end - user_ptr)};
@@ -511,7 +533,8 @@ private:
   // can release it to upstream_; otherwise returns nullptr and leaves
   // arena_list_ untouched.
   RELOCO_UNSAFE("callers pass a free block header of this context")
-  [[nodiscard]] detail::malloc_arena_header *find_and_unlink_whole_arena(detail::malloc_block_header *hdr) noexcept {
+  [[nodiscard]] detail::malloc_arena_header *
+  find_and_unlink_whole_arena(detail::malloc_block_header *hdr) noexcept RELOCO_LIFETIMEBOUND {
     auto *block_addr = reinterpret_cast<std::byte *>(hdr);
     detail::malloc_arena_header *prev = nullptr;
     for (auto *arena = arena_list_; arena != nullptr; arena = arena->next) {
@@ -542,7 +565,8 @@ private:
     const std::size_t arena_bytes =
         sizeof(detail::malloc_arena_header) + 2 * detail::malloc_min_block_size + wanted_payload;
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("arena_bytes covers the arena header, the sentinels and the payload; the new arena is linked into "
+                  "arena_list_ under lock_") {
       auto arena_res = upstream_.allocate(arena_bytes, alignof(std::max_align_t));
       if (!arena_res)
         return reloco::unexpected(arena_res.error());
@@ -570,12 +594,12 @@ private:
       tail_sentinel->set(detail::malloc_min_block_size, true);
       write_footer(tail_sentinel);
 
-      lock_.lock();
+      unique_lock<Lock> locked(lock_);
       arena_hdr->next = arena_list_;
       arena_hdr->total_size = actual_bytes;
       arena_list_ = arena_hdr;
       push_free(big_block);
-      lock_.unlock();
+      locked.unlock();
       return {};
     }
   }
@@ -597,21 +621,39 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_memalign(alignment, bytes); }
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
+      return ctx->try_memalign(alignment, bytes);
+    }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ctx->free(ptr); }
+    RELOCO_UNSAFE("ctx is the context this handle was built from; the caller passes a block from it "
+                  "(allocator_ref::deallocate's contract)") {
+      ctx->free(ptr);
+    }
   }
 
-  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                           std::size_t new_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_expand_in_place(ptr, old_size, new_size); }
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
+      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                   std::size_t new_size) noexcept {
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from; the caller passes a block from it (allocator_ref's contract)") {
+      return ctx->try_expand_in_place(ptr, old_size, new_size);
+    }
   }
 
-  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                    std::size_t new_size, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->try_reallocate(ptr, old_size, new_size, alignment); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only "
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx,
+                                                                   void *ptr, std::size_t old_size,
+                                                                   std::size_t new_size,
+                                                                   std::size_t alignment) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from; the caller passes a block from it, or null "
+                  "(allocator_ref's contract)") {
+      return ctx->try_reallocate(ptr, old_size, new_size, alignment);
+    }
   }
 
   // NOTE: `advise` is intentionally omitted (no partial-range usage advice
@@ -641,7 +683,7 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
  */
 template <typename Lock = null_mutex> class RELOCO_OWNER malloc_allocator {
 public:
-  constexpr malloc_allocator(allocator_ref upstream, std::size_t default_arena_bytes) noexcept
+  constexpr malloc_allocator(allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t default_arena_bytes) noexcept
       : context_(upstream, default_arena_bytes) {}
 
   malloc_allocator(const malloc_allocator &) = delete;

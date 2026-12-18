@@ -33,9 +33,8 @@
  * fails with `error::unsupported_operation` if the captured callable is not
  * `std::is_nothrow_copy_constructible_v`.
  *
- * Like `allocator.hpp`/`unique_ptr.hpp`, this file's `namespace reloco` body
- * is wrapped in `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
- * `RELOCO_END_UNSAFE_BUFFER_USAGE`: the vtable functions placement-new/
+ * Like `allocator.hpp`/`unique_ptr.hpp`, this file keeps its raw operations
+ * in narrow `RELOCO_UNSAFE("reason")` blocks: the vtable functions placement-new/
  * placement-destroy directly into raw storage (the inline buffer or an
  * allocator block), which has no bounds-tracked alternative. The public API
  * itself never exposes a raw pointer or caller-supplied storage.
@@ -100,10 +99,14 @@ public:
       }
       f.vtable_ = &c_pointer_vtable_factory<decayed_f>::instance;
     } else if constexpr (sizeof(decayed_f) <= soo_capacity && alignof(decayed_f) <= alignof(std::max_align_t)) {
-      RELOCO_UNSAFE("@@REASON@@") { new (&f.storage_.buffer) decayed_f(std::forward<F>(func)); }
+      RELOCO_UNSAFE(
+          "the buffer fits decayed_f in size and alignment (checked by the if constexpr) and holds no object yet") {
+        new (&f.storage_.buffer) decayed_f(std::forward<F>(func));
+      }
       f.vtable_ = &object_vtable_factory<decayed_f>::soo_instance;
     } else {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the block holds sizeof(decayed_f) bytes aligned for it; the heap table installed with it destroys "
+                    "the object and frees the block once") {
         auto block = alloc.allocate(sizeof(decayed_f), alignof(decayed_f));
         if (!block)
           return reloco::unexpected(block.error());
@@ -312,7 +315,8 @@ private:
           }
         },
         [](storage *src, storage *dest) noexcept {
-          RELOCO_UNSAFE("@@REASON@@") {
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live F; dest's buffer is empty "
+                        "and fits F") {
             new (dest->buffer) F(std::move(*reinterpret_cast<F *>(static_cast<void *>(src->buffer))));
           }
           RELOCO_UNSAFE("the F in src's buffer was just moved from: destroyed once here") {
@@ -328,7 +332,8 @@ private:
         },
         [](const storage *src, storage *dest) noexcept {
           if constexpr (std::is_nothrow_copy_constructible_v<F>) {
-            RELOCO_UNSAFE("@@REASON@@") {
+            RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live F; dest's buffer is "
+                          "empty and fits F") {
               new (dest->buffer) F(*reinterpret_cast<const F *>(static_cast<const void *>(src->buffer)));
             }
           } else {
@@ -348,7 +353,10 @@ private:
               "this table is installed only over storage whose heap_ptr holds a live F, destroyed once here") {
             static_cast<F *>(s->heap_ptr)->~F();
           }
-          RELOCO_UNSAFE("@@REASON@@") { alloc.deallocate(s->heap_ptr, sizeof(F)); }
+          RELOCO_UNSAFE(
+              "heap_ptr is the block alloc gave for this F, whose object was destroyed just above; it is freed once") {
+            alloc.deallocate(s->heap_ptr, sizeof(F));
+          }
         },
         [](storage *src, storage *dest) noexcept {
           RELOCO_UNSAFE("src's heap_ptr is the live F this table describes: its ownership moves to dest") {

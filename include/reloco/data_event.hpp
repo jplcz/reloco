@@ -91,7 +91,9 @@ struct RELOCO_POINTER data_event {
   [[nodiscard]] string_view text() const noexcept {
 
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): bytes of UTF-8 text viewed as characters
-    RELOCO_UNSAFE("@@REASON@@") { return string_view(reinterpret_cast<const char *>(raw.data()), raw.size()); }
+    RELOCO_UNSAFE("raw holds the event's text bytes; viewing bytes as chars of the same size reads them as written") {
+      return string_view(reinterpret_cast<const char *>(raw.data()), raw.size());
+    }
   }
   /** @brief The bytes of a `bytes` event that is not `encoded`. */
   [[nodiscard]] constexpr span<const std::byte> bytes() const noexcept { return raw; }
@@ -160,7 +162,9 @@ struct data_bit_stack {
 static_assert(data_max_depth <= 64, "data_bit_stack holds one bit per level");
 
 /** @brief Bytes of @p text, for passing text to a `data_sink`. */
-[[nodiscard]] inline span<const std::byte> data_text_bytes(string_view text) noexcept { return text.as_bytes(); }
+[[nodiscard]] inline span<const std::byte> data_text_bytes(string_view text RELOCO_LIFETIMEBOUND) noexcept {
+  return text.as_bytes();
+}
 
 } // namespace detail
 

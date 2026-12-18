@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/markers.hpp>
 
@@ -11,11 +12,17 @@
 namespace {
 struct counted {
   int *live;
-  explicit counted(int *l) noexcept : live(l) { ++*live; }
-  counted(counted &&other) noexcept : live(other.live) { ++*live; }
+  explicit counted(int *l RELOCO_LIFETIMEBOUND) noexcept : live(l) {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { ++*live; }
+  }
+  counted(counted &&other) noexcept : live(other.live) {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { ++*live; }
+  }
   counted(const counted &) = delete;
   counted &operator=(const counted &) = delete;
-  ~counted() noexcept { --*live; }
+  ~counted() noexcept {
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") { --*live; }
+  }
 };
 
 struct tag_a {};
@@ -36,11 +43,13 @@ TEST(ManuallyDropTest, ScopeExitDoesNotDestroy) {
 }
 
 TEST(ManuallyDropTest, DropDestroysOnce) {
-  int live = 0;
-  reloco::manually_drop<counted> value(&live);
-  EXPECT_EQ(value->live, &live);
-  value.drop();
-  EXPECT_EQ(live, 0);
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    int live = 0;
+    reloco::manually_drop<counted> value(&live);
+    EXPECT_EQ(value->live, &live);
+    value.drop();
+    EXPECT_EQ(live, 0);
+  }
 }
 
 TEST(ManuallyDropTest, IntoInnerReturnsOwnedValue) {

@@ -94,7 +94,8 @@ public:
   /** @brief Allocates a fresh `wait_group` with one outstanding handle
    * (this one). Fails with the allocator's own error on allocation
    * failure. */
-  [[nodiscard]] static result<wait_group> try_create(allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<wait_group>
+  try_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     auto state = try_allocate_combined_shared<detail::wait_group_state>(alloc);
     if (!state)
       return reloco::unexpected(state.error());

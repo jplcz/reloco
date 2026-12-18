@@ -99,7 +99,6 @@ namespace reloco {
  * `nullptr` always means "black, no child/parent here".
  */
 // Embedded links into the tree; the hook is neither an owner nor a borrower of the nodes.
-// NOLINTNEXTLINE(reloco-pointer-annotation)
 template <typename T> struct intrusive_rbtree_hook {
   T *parent = nullptr;
   T *left = nullptr;
@@ -159,7 +158,8 @@ public:
     bool went_left = false;
     while (cur != nullptr) {
       parent = cur;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its "
+                    "hook links parent and children; cur is not null (loop condition)") {
         if (less(key, keyOf(*cur))) {
           cur = hook_of(*cur).left;
           went_left = true;
@@ -173,14 +173,15 @@ public:
     }
 
     auto &hook = hook_of(node);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "node is not linked (asserted on entry), so its hook is free to take; parent is null or a node of this tree") {
       hook.parent = parent;
       hook.left = nullptr;
       hook.right = nullptr;
     }
     hook.red = true;
     hook.linked = true;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("parent is null (empty tree) or the leaf found by the walk above, whose side went_left names") {
       if (parent == nullptr)
         this->root_ = &node;
       else if (went_left)
@@ -203,7 +204,8 @@ private:
 
   // Called by `detail::intrusive_bst_base` (a friend) -- see this class's
   // `friend base_type;` declaration above.
-  RELOCO_UNSAFE("callers pass a node linked into this tree") void unlink(T &node) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
+  void unlink(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     T *z = &node;
     T *y = z;
     bool y_original_red = hook_of(*y).red;

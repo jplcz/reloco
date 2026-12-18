@@ -28,13 +28,15 @@ static_assert(!reloco::try_convertible<const int *, int *>);
 static_assert(!reloco::try_convertible<std::uint8_t, color>);
 
 TEST(ConversionsTest, SpanToArray) {
-  const int src[3] = {1, 2, 3};
-  auto ok = reloco::try_from<reloco::array<int, 3>>(reloco::span<const int>(src));
-  ASSERT_TRUE(ok);
-  EXPECT_EQ(ok->data_[2], 3);
-  auto bad = reloco::try_from<reloco::array<int, 2>>(reloco::span<const int>(src));
-  ASSERT_FALSE(bad);
-  EXPECT_EQ(bad.error(), reloco::error::invalid_argument);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const int src[3] = {1, 2, 3};
+    auto ok = reloco::try_from<reloco::array<int, 3>>(reloco::span<const int>(src));
+    ASSERT_TRUE(ok);
+    EXPECT_EQ(ok->data_[2], 3);
+    auto bad = reloco::try_from<reloco::array<int, 2>>(reloco::span<const int>(src));
+    ASSERT_FALSE(bad);
+    EXPECT_EQ(bad.error(), reloco::error::invalid_argument);
+  }
 }
 
 TEST(ConversionsTest, VectorToArrayMovesElements) {
@@ -52,20 +54,22 @@ TEST(ConversionsTest, VectorToArrayMovesElements) {
 }
 
 TEST(ConversionsTest, ArrayAndSpanToVectors) {
-  reloco::array<int, 3> a{{7, 8, 9}};
-  auto v = reloco::try_from<reloco::vector<int>>(a);
-  ASSERT_TRUE(v);
-  ASSERT_EQ(v->size(), 3u);
-  EXPECT_EQ((*v)[2], 9);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    reloco::array<int, 3> a{{7, 8, 9}};
+    auto v = reloco::try_from<reloco::vector<int>>(a);
+    ASSERT_TRUE(v);
+    ASSERT_EQ(v->size(), 3u);
+    EXPECT_EQ((*v)[2], 9);
 
-  const int src[2] = {1, 2};
-  auto iv = reloco::try_from<reloco::inline_vector<int, 4>>(reloco::span<const int>(src));
-  ASSERT_TRUE(iv);
-  EXPECT_EQ(iv->size(), 2u);
+    const int src[2] = {1, 2};
+    auto iv = reloco::try_from<reloco::inline_vector<int, 4>>(reloco::span<const int>(src));
+    ASSERT_TRUE(iv);
+    EXPECT_EQ(iv->size(), 2u);
 
-  auto full = reloco::try_from<reloco::inline_vector<int, 2>>(a);
-  ASSERT_FALSE(full);
-  EXPECT_EQ(full.error(), reloco::error::capacity_exceeded);
+    auto full = reloco::try_from<reloco::inline_vector<int, 2>>(a);
+    ASSERT_FALSE(full);
+    EXPECT_EQ(full.error(), reloco::error::capacity_exceeded);
+  }
 }
 
 TEST(ConversionsTest, StringViewToOwningStrings) {

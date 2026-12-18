@@ -74,22 +74,29 @@ TEST(SLOT_OWNERSHIP_SUITE, NonTrivialValueSetHereIsReadByOwner) {
 }
 
 TEST(SLOT_OWNERSHIP_SUITE, PerCpuBlockIsTheOwners) {
-  cpu_slot::get().hits = 3;
+  {
+    const slot_ownership::no_migration pinned;
+    cpu_slot::get().hits = 3;
+  }
   EXPECT_EQ(3, slot_ownership::owner_cpu_hits());
 }
 
 TEST(SLOT_OWNERSHIP_SUITE, SingletonIsTheOwners) {
-  auto instance = reloco::fallible_singleton<slot_ownership::settings>::instance();
-  ASSERT_TRUE(instance.has_value());
-  (*instance)->level = 4;
-  EXPECT_EQ(*instance, slot_ownership::owner_settings());
-  EXPECT_EQ(4, slot_ownership::owner_settings()->level);
+  RELOCO_UNSAFE("tests run on one thread, holding the instance only through this pointer") {
+    auto instance = reloco::fallible_singleton<slot_ownership::settings>::instance();
+    ASSERT_TRUE(instance.has_value());
+    (*instance)->level = 4;
+    EXPECT_EQ(*instance, slot_ownership::owner_settings());
+    EXPECT_EQ(4, slot_ownership::owner_settings()->level);
+  }
 }
 
 TEST(SLOT_OWNERSHIP_SUITE, AtomicSingletonIsTheOwners) {
-  auto instance = reloco::atomic_fallible_singleton<slot_ownership::registry>::instance();
-  ASSERT_TRUE(instance.has_value());
-  EXPECT_EQ(*instance, slot_ownership::owner_registry());
+  RELOCO_UNSAFE("tests run on one thread, holding the instance only through this pointer") {
+    auto instance = reloco::atomic_fallible_singleton<slot_ownership::registry>::instance();
+    ASSERT_TRUE(instance.has_value());
+    EXPECT_EQ(*instance, slot_ownership::owner_registry());
+  }
 }
 
 TEST(SLOT_OWNERSHIP_SUITE, SlotIndexIsTheOwners) {

@@ -44,13 +44,13 @@
  *
  * Every fallible entry point returns `reloco::result<T>` (see `error.hpp`).
  *
- * Like `allocator.hpp`/`unique_ptr.hpp`, this file's `namespace reloco` body
- * is wrapped in `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
- * `RELOCO_END_UNSAFE_BUFFER_USAGE`: the control blocks placement-new/
+ * Like `allocator.hpp`/`unique_ptr.hpp`, this file keeps its raw operations
+ * in narrow `RELOCO_UNSAFE("reason")` blocks: the control blocks placement-new/
  * placement-destroy directly into raw allocator storage, which has no
  * bounds-tracked alternative. The public `shared_ptr`/`weak_ptr` API itself
- * never exposes a raw pointer or caller-supplied storage and is not
- * `RELOCO_UNSAFE_BUFFER_USAGE`, except for `unsafe_get()`.
+ * never exposes a raw pointer or caller-supplied storage and is not marked
+ * `RELOCO_UNSAFE`, except for `unsafe_get()`, `unsafe_release()` and
+ * `unsafe_adopt()`.
  */
 
 #include "construction_helpers.hpp"
@@ -134,12 +134,13 @@ struct RELOCO_EXPORT sp_control_block {
 // Object and control block live in two separate allocator blocks: the
 // object's storage is freed as soon as the last `shared_ptr` releases it,
 // independently of any surviving `weak_ptr`.
-// NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
+// Control blocks reference their object/allocator by design.
 template <typename T> struct sp_control_block_separate final : sp_control_block {
   T *ptr_;
   allocator_ref alloc_;
 
-  sp_control_block_separate(T *ptr, allocator_ref alloc) noexcept : ptr_(ptr), alloc_(alloc) {}
+  RELOCO_UNSAFE("adopts ptr: callers pass a T constructed in a block from alloc that nothing else owns")
+  sp_control_block_separate(T *ptr, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : ptr_(ptr), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -160,16 +161,16 @@ template <typename T> struct sp_control_block_separate final : sp_control_block 
 // Object storage is embedded directly in the control block: a single
 // allocation, but the whole block (object bytes included) stays alive until
 // the last `weak_ptr` also releases it.
-// NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
+// Control blocks reference their object/allocator by design.
 template <typename T> struct sp_control_block_combined final : sp_control_block {
-  // NOLINTNEXTLINE(reloco-no-c-array): raw aligned storage for in-place construction of T.
+  // Raw aligned storage for in-place construction of T.
   RELOCO_UNSAFE("raw storage for the shared value, alive while the strong count is not zero")
   alignas(T) std::byte storage_[sizeof(T)];
   allocator_ref alloc_;
 
-  explicit sp_control_block_combined(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  explicit sp_control_block_combined(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
 
-  // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
+  // Aliasing/in-place storage cast required by the control-block design.
   T *object() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("storage_ is sized and aligned for a T; callers use the pointer only while the strong count keeps "
                   "the T alive") {
@@ -199,7 +200,7 @@ public:
   explicit sp_deleter_storage(D &&deleter) noexcept : D(std::move(deleter)) {}
   D &get() & noexcept RELOCO_LIFETIMEBOUND { return *this; }
 };
-template <typename D> class sp_deleter_storage<D, false> {
+template <typename D> class RELOCO_OWNER sp_deleter_storage<D, false> {
 public:
   explicit sp_deleter_storage(D &&deleter) noexcept : deleter_(std::move(deleter)) {}
   D &get() & noexcept RELOCO_LIFETIMEBOUND { return deleter_; }
@@ -211,13 +212,13 @@ private:
 // Separate control block with a user deleter. `AllocatedByUs == false` is adoption: the deleter alone releases the
 // object. `AllocatedByUs == true` is construct-with-deleter: the deleter runs first as a finalizer, then the object is
 // destroyed and its storage is returned to the allocator it came from.
-// NOLINTNEXTLINE(reloco-pointer-annotation): control blocks reference their object/allocator by design.
+// Control blocks reference their object/allocator by design.
 template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_deleter final : sp_control_block {
   T *ptr_;
   sp_deleter_storage<D> deleter_;
   allocator_ref alloc_;
 
-  sp_control_block_deleter(T *ptr, D &&deleter, allocator_ref alloc) noexcept
+  sp_control_block_deleter(T *ptr RELOCO_LIFETIMEBOUND, D &&deleter, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(ptr), deleter_(std::move(deleter)), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
@@ -259,7 +260,6 @@ public:
 
   constexpr shared_ptr() noexcept = default;
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr shared_ptr(std::nullptr_t) noexcept {}
 
   shared_ptr(const shared_ptr &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
@@ -273,7 +273,6 @@ public:
   /** @brief Converting copy from a compatible `shared_ptr<U>`. */
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   shared_ptr(const shared_ptr<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE(
         "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
@@ -298,7 +297,6 @@ public:
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr shared_ptr(shared_ptr<U> &&other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     other.ptr_ = nullptr;
     other.block_ = nullptr;
@@ -449,7 +447,9 @@ public:
   template <typename U> bool owner_before(const weak_ptr<U> &other) const noexcept { return block_ < other.block_; }
 
 private:
-  constexpr shared_ptr(detail::sp_control_block *block, T *ptr) noexcept : ptr_(ptr), block_(block) {}
+  RELOCO_UNSAFE("adopts one shared count of block: callers took it, and ptr is the object block manages")
+  constexpr shared_ptr(detail::sp_control_block *block RELOCO_LIFETIMEBOUND, T *ptr) noexcept
+      : ptr_(ptr), block_(block) {}
 
   T *ptr_{nullptr};
   detail::sp_control_block *block_{nullptr};
@@ -514,7 +514,6 @@ public:
   constexpr weak_ptr() noexcept = default;
 
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_ptr(const shared_ptr<T> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE(
         "block_ is null or the live control block other holds a strong count in, and other outlives this call") {
@@ -532,7 +531,6 @@ public:
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   weak_ptr(const weak_ptr<U> &other) noexcept : ptr_(other.ptr_), block_(other.block_) {
     RELOCO_UNSAFE("block_ is null or the control block other holds a weak count in, and other outlives this call") {
       if (block_ != nullptr)
@@ -597,7 +595,9 @@ public:
       if (!block_->try_add_shared())
         return reloco::unexpected(error::pointer_expired);
     }
-    return shared_ptr<T>(block_, ptr_);
+    RELOCO_UNSAFE("the shared count was taken just above; ptr_ is the object block_ manages") {
+      return shared_ptr<T>(block_, ptr_);
+    }
   }
 
   [[nodiscard]] std::size_t use_count() const noexcept {
@@ -711,7 +711,8 @@ private:
  * `weak_ptr`) releases it.
  */
 template <typename T, typename... Args>
-[[nodiscard]] result<shared_ptr<T>> try_allocate_shared(allocator_ref alloc, Args &&...args) noexcept {
+[[nodiscard]] result<shared_ptr<T>> try_allocate_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                        Args &&...args) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     auto object_block = alloc.allocate(sizeof(T), alignof(T));
@@ -766,7 +767,8 @@ template <typename T, typename D> constexpr void check_shared_deleter() noexcept
  * caller's responsibility: it may run on whichever thread releases the last reference.
  */
 template <typename T, typename D>
-[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc, T *ptr, D deleter) noexcept {
+[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                     T *ptr RELOCO_LIFETIMEBOUND, D deleter) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     detail::check_shared_deleter<T, D>();
@@ -789,7 +791,8 @@ template <typename T, typename D>
 }
 
 /** @brief `try_adopt_shared` using the process-wide default allocator for the control block. */
-template <typename T, typename D> [[nodiscard]] result<shared_ptr<T>> try_adopt_shared(T *ptr, D deleter) noexcept {
+template <typename T, typename D>
+[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(T *ptr RELOCO_LIFETIMEBOUND, D deleter) noexcept {
   return try_adopt_shared<T>(default_allocator(), ptr, std::move(deleter));
 }
 
@@ -803,8 +806,8 @@ template <typename T, typename D> [[nodiscard]] result<shared_ptr<T>> try_adopt_
  * for `try_adopt_shared`. On failure everything allocated so far is released and `deleter` is not invoked.
  */
 template <typename T, typename D, typename... Args>
-[[nodiscard]] result<shared_ptr<T>> try_allocate_shared_with_deleter(allocator_ref alloc, D deleter,
-                                                                     Args &&...args) noexcept {
+[[nodiscard]] result<shared_ptr<T>> try_allocate_shared_with_deleter(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                     D deleter, Args &&...args) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     detail::check_shared_deleter<T, D>();
@@ -842,7 +845,8 @@ template <typename T, typename D, typename... Args>
  * like `std::make_shared`. Recommended default.
  */
 template <typename T, typename... Args>
-[[nodiscard]] result<shared_ptr<T>> try_allocate_combined_shared(allocator_ref alloc, Args &&...args) noexcept {
+[[nodiscard]] result<shared_ptr<T>> try_allocate_combined_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                 Args &&...args) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     using control_block_t = detail::sp_control_block_combined<T>;
@@ -892,11 +896,12 @@ template <typename T, typename... Args>
 
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)")
-shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other) noexcept {
+shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOUND) noexcept {
   return shared_ptr<T>(other, static_cast<T *>(other.get()));
 }
 
-template <typename T, typename U> shared_ptr<T> dynamic_pointer_cast(const shared_ptr<U> &other) noexcept {
+template <typename T, typename U>
+shared_ptr<T> dynamic_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOUND) noexcept {
   if (auto *ptr = dynamic_cast<T *>(other.get()))
     RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns") { return shared_ptr<T>(other, ptr); }
   return shared_ptr<T>();
@@ -911,7 +916,7 @@ shared_ptr<T> const_pointer_cast(const shared_ptr<U> &other) noexcept {
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T")
 shared_ptr<T> reinterpret_pointer_cast(const shared_ptr<U> &other) noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): aliasing/in-place storage cast required by the control-block design.
+  // Aliasing/in-place storage cast required by the control-block design.
   return shared_ptr<T>(other, reinterpret_cast<T *>(other.get()));
 }
 

@@ -167,7 +167,8 @@ void StaticStringCheck::registerMatchers(MatchFinder *finder) {
 }
 
 void StaticStringCheck::require(const Expr *value, QualType into, const SourceManager &sm, bool marked) {
-  if (!value || !(marked || isStaticString(into)) || isStaticValue(value))
+  // A template's own pattern is checked in its instantiations, where the types are known.
+  if (!value || value->isInstantiationDependent() || !(marked || isStaticString(into)) || isStaticValue(value))
     return;
   const SourceLocation at = value->getBeginLoc();
   if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at))

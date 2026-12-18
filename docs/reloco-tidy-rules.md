@@ -20,6 +20,8 @@ other check off.
 | `reloco-uninit` | locals used before they are initialized on every path |
 | `reloco-static-string` | static strings (RELOCO_STATIC_STR) given storage that is not static |
 | `reloco-annotation` | lifetime hints that are missing or say something the code does not do |
+| `reloco-atomic-context` | calls that may sleep in atomic context, and atomic-only calls outside it |
+| `reloco-send-sync` | values moved to another thread that are not Send, and values shared between threads that are not Sync |
 
 ## Core rules
 
@@ -27,32 +29,36 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
-| [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, static-string, uninit, unsafe | 8 bad, 8 good | 16 of 16 |
-| [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, static-string, uninit, unsafe | 8 bad, 7 good | 15 of 15 |
-| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, static-string, uninit, unsafe | 16 bad, 13 good | 29 of 29 |
-| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
-| [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, static-string, uninit, unsafe | 7 bad, 3 good | 10 of 10 |
-| [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, static-string, uninit, unsafe | 7 bad, 4 good | 11 of 11 |
-| [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, static-string, uninit, unsafe | 4 bad, 2 good | 6 of 6 |
-| [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
-| [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, static-string, uninit, unsafe | 3 bad, 4 good | 7 of 7 |
-| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, static-string, uninit, unsafe | 8 bad, 3 good | 11 of 11 |
-| [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
+| [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good | 17 of 17 |
+| [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 7 good | 15 of 15 |
+| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 16 bad, 13 good | 29 of 29 |
+| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
+| [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 5 good | 13 of 13 |
+| [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 4 good | 11 of 11 |
+| [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 2 good | 6 of 6 |
+| [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
+| [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 4 good | 7 of 7 |
+| [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
+| [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 4 good | 13 of 13 |
+| [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 4 good | 8 of 8 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
-| [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 7 bad, 6 good | 13 of 13 |
+| [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
 | [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 8 bad, 5 good | 13 of 13 |
 | [C15](#core-c15-uninitialized) | A variable is initialized before it is used, on every path. | uninit, unsafe | 12 bad, 9 good | 21 of 21 |
 | [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 3 bad, 4 good | 7 of 7 |
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good | 9 of 9 |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 8 bad, 3 good | 11 of 11 |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 3 good | 6 of 6 |
-| [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 9 bad, 8 good | 17 of 17 |
-| [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 2 good | 4 of 4 |
+| [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 12 bad, 19 good | 31 of 31 |
+| [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good | 5 of 5 |
 | [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 7 bad, 4 good | 11 of 11 |
-| [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, static-string, uninit, unsafe | 18 bad, 9 good | 27 of 27 |
+| [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 4 bad, 4 good | 8 of 8 |
+| [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 9 good | 27 of 27 |
 | [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 5 bad, 4 good | 9 of 9 |
-| [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, static-string, uninit, unsafe | 6 bad, 8 good | 14 of 14 |
-| [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
+| [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 10 good | 18 of 18 |
+| [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
+| [T3](#core-t3-atomic-context) | Nothing sleeps in atomic context, and what needs atomic context runs only in it. | atomic-context | 19 bad, 12 good | 31 of 31 |
+| [T4](#core-t4-coroutines) | What a coroutine holds across a suspension that may resume it on another thread is Send. | send-sync | 11 bad, 7 good | 18 of 18 |
 
 ## Library rules
 
@@ -60,40 +66,40 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
-| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, static-string, uninit, unsafe | 5 bad, 5 good | 1 of 10 |
-| [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, static-string, uninit, unsafe | 5 bad, 6 good | 3 of 11 |
-| [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, static-string, uninit, unsafe | 4 bad, 3 good | 2 of 7 |
-| [A4](#library-a4-interior-mutability) | A class may be used through shared borrows while it changes only if every change goes through state that cannot invalidate a borrow anyone holds: atomics, members a lock guards, cells that hand out no references (reloco::cell), or other interior-mutable members. | borrow, static-string, uninit, unsafe | 2 bad, 3 good | 0 of 5 |
-| [A5](#library-a5-exclusive-members) | In an interior-mutable class, a member that destroys, replaces or moves out state that a const member hands out references into needs the object exclusively: no borrow of the object may be alive when it is called. | borrow, static-string, uninit, unsafe | 2 bad, 2 good | 0 of 4 |
-| [B1](#library-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer, iterator or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path; while a mutable borrow is alive, the object may not be used through any other path. | borrow, static-string, uninit, unsafe | 18 bad, 4 good | 1 of 22 |
-| [B2](#library-b2-aliased-arguments) | An argument passed for mutation may not alias another argument of the same call (including the object a member is called on). | borrow, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
-| [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, static-string, uninit, unsafe | 9 bad, 5 good | 0 of 14 |
-| [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
-| [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, static-string, uninit, unsafe | 3 bad, 1 good | 0 of 4 |
-| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, static-string, uninit, unsafe | 7 bad, 3 good | 1 of 10 |
-| [B7](#library-b7-closures) | A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1). | borrow, static-string, uninit, unsafe | 3 bad, 3 good | 1 of 6 |
-| [B8](#library-b8-destructor-use) | Destroying an object uses what its destructor reaches. | borrow, static-string, uninit, unsafe | 1 bad, 2 good | 0 of 3 |
-| [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, static-string, uninit, unsafe | 2 bad, 2 good | 0 of 4 |
-| [B10](#library-b10-lending-iterators) | An item that refers into the iterator producing it (its buffer, or the inner range it holds) is a borrow of the iterator: the next call to next() mutates the iterator, so the previous item may not be used after it. | borrow, static-string, uninit, unsafe | 2 bad, 3 good | 0 of 5 |
-| [B11](#library-b11-ownership) | Every heap object has exactly one owner at a time, and an owner may not be destroyed or replaced while code it owns is running. | borrow, static-string, uninit, unsafe | 3 bad, 2 good | 0 of 5 |
-| [C1](#library-c1-initialization) | No value is read before it is initialised: locals, members, and objects filled through out-parameters. | borrow, static-string, uninit, unsafe | 4 bad, 2 good | 6 of 6 |
-| [C2](#library-c2-bounds) | Every element access is in bounds: an index the analyzer proves in range, or an access that checks it. | borrow, static-string, uninit, unsafe | 4 bad, 3 good | 2 of 7 |
-| [C3](#library-c3-size-arithmetic) | Arithmetic that produces a size, an index or an allocation length may not silently overflow, wrap or narrow. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 1 of 3 |
-| [C4](#library-c4-empty-access) | An object that may be empty (a nullable pointer, an optional, an expected, a moved-from owner) is dereferenced only where it is known to hold a value, or through an access that checks. | borrow, static-string, uninit, unsafe | 2 bad, 2 good | 0 of 4 |
-| [C5](#library-c5-type-confusion) | Memory is read only as the type it holds: no reinterpret_cast or C cast between unrelated object types, no unchecked downcast, no union member read other than the one last written. | borrow, static-string, uninit, unsafe | 3 bad, 1 good | 0 of 4 |
-| [C6](#library-c6-copied-owner) | A class that releases a resource in its destructor may not be copied by the compiler's memberwise copy: its copy operations are deleted or written to duplicate the resource, and its move operations leave the source without it. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 0 of 3 |
-| [C7](#library-c7-polymorphic-destruction) | An object is destroyed as the type it was created as. | borrow, static-string, uninit, unsafe | 1 bad, 2 good | 0 of 3 |
-| [C8](#library-c8-construction-dispatch) | A constructor or destructor does not call a virtual function of its own object, directly or through a member it calls: the derived part does not exist yet (or any more), and a pure virtual has no body to run. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 1 of 3 |
-| [C9](#library-c9-static-lifetime) | An object with static storage is used only while it is alive: not before its dynamic initialisation ran, not after its destructor ran at exit. | borrow, static-string, uninit, unsafe | 1 bad, 1 good | 0 of 2 |
-| [D1](#library-d1-send-sync) | Only values that are safe to move to another thread (Send) cross a thread boundary, and an object reached from several threads at once must be safe to share (Sync): every change to it is atomic or under a lock. | borrow, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
-| [D2](#library-d2-thread-borrows) | A thread may borrow a local only inside a scope, which joins it before the scope returns. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
-| [D3](#library-d3-guarded-data) | Data a lock protects is reached only while that lock is held: through the guard, and no reference or pointer into it outlives the guard. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
-| [D4](#library-d4-globals) | A mutable object with static storage is reached by every thread, so it must be Sync: an atomic, a lock, or state guarded by one. | borrow, static-string, uninit, unsafe | 1 bad, 1 good | 2 of 2 |
-| [E1](#library-e1-pinning) | An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. | borrow, static-string, uninit, unsafe | 2 bad, 1 good | 0 of 3 |
-| [E2](#library-e2-async-operations) | A buffer or object handed to an operation that completes later (a reactor read, a timer callback, a submitted request) is borrowed until the operation completes or its cancellation is confirmed, not only until the call that started it returns. | borrow, static-string, uninit, unsafe | 3 bad, 1 good | 1 of 4 |
-| [E3](#library-e3-coroutines) | A coroutine frame outlives the call that created it. | borrow, static-string, uninit, unsafe | 2 bad, 2 good | 0 of 4 |
-| [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, static-string, uninit, unsafe | 1 bad, 2 good | 2 of 3 |
-| [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block or function. | borrow, static-string, uninit, unsafe | 3 bad, 3 good | 4 of 6 |
+| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 5 good | 10 of 10 |
+| [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 6 good | 11 of 11 |
+| [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
+| [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
+| [A5](#library-a5-exclusive-members) | A member that destroys, replaces or moves out state that a const member hands out references into takes the object exclusively (non-const): no borrow of the object may be alive when it is called. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
+| [B1](#library-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer, iterator or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path; while a mutable borrow is alive, the object may not be used through any other path. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 4 good | 22 of 22 |
+| [B2](#library-b2-aliased-arguments) | An argument passed for mutation may not alias another argument of the same call (including the object a member is called on). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
+| [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
+| [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
+| [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
+| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 3 good | 10 of 10 |
+| [B7](#library-b7-closures) | A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
+| [B8](#library-b8-destructor-use) | Destroying an object uses what its destructor reaches. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
+| [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
+| [B10](#library-b10-lending-iterators) | An item that refers into the iterator producing it (its buffer, or the inner range it holds) is a borrow of the iterator: the next call to next() mutates the iterator, so the previous item may not be used after it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
+| [B11](#library-b11-ownership) | Every heap object has exactly one owner at a time, and an owner may not be destroyed or replaced while code it owns is running. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
+| [C1](#library-c1-initialization) | No value is read before it is initialised: locals, members, and objects filled through out-parameters. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 2 good | 6 of 6 |
+| [C2](#library-c2-bounds) | Every element access in safe code checks its index. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good | 7 of 7 |
+| [C3](#library-c3-size-arithmetic) | A size, an index or an allocation length computed wrongly (wrapped, truncated) cannot reach memory it does not own: the accesses that use it check their bounds (C2), so the wrong size fails there. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [C4](#library-c4-empty-access) | An object that may be empty (a nullable pointer, an optional, an expected, a moved-from owner) is dereferenced only where it is known to hold a value, or through an access that checks. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
+| [C5](#library-c5-type-confusion) | Memory is read only as the type it holds. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
+| [C6](#library-c6-copied-owner) | A class that releases a resource in its destructor may not be copied by the compiler's memberwise copy: its copy operations are deleted or written to duplicate the resource, and its move operations leave the source without it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [C7](#library-c7-polymorphic-destruction) | An object is destroyed as the type it was created as. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
+| [C8](#library-c8-construction-dispatch) | A constructor or destructor does not reach a pure virtual function of its own object, directly or through a member it calls: the derived part does not exist yet (or any more), so the call dispatches to the class being built, where a pure virtual has no body to run. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [C9](#library-c9-static-lifetime) | An object with static storage is used only while it is alive: not before its dynamic initialisation ran, not after its destructor ran at exit. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 1 good | 2 of 2 |
+| [D1](#library-d1-send-sync) | Only values that are safe to move to another thread (Send) cross a thread boundary, and an object reached from several threads at once must be safe to share (Sync): every change to it is atomic or under a lock. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 9 good | 19 of 19 |
+| [D2](#library-d2-thread-borrows) | A thread may borrow a local only inside a scope, which joins it before the scope returns. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [D3](#library-d3-guarded-data) | Data a lock protects is reached only while that lock is held: through the guard, and no reference or pointer into it outlives the guard. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [D4](#library-d4-globals) | A mutable object with static storage is reached by every thread, so it must be Sync: an atomic, a lock, or state guarded by one. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 1 good | 2 of 2 |
+| [E1](#library-e1-pinning) | An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [E2](#library-e2-async-operations) | A buffer or object handed to an operation that completes later (a reactor read, a timer callback, a submitted request) is borrowed until the operation completes or its cancellation is confirmed, not only until the call that started it returns. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
+| [E3](#library-e3-coroutines) | A coroutine frame outlives the call that created it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
+| [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
+| [X1](#library-x1-exemptions) | The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block or function. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 
 ## Core rules: Borrows that escape
 
@@ -106,7 +112,7 @@ A function whose result borrows an argument lends that argument to the caller: t
 - **Rust:** fn first<'a>(v: &'a Vec<T>) -> &'a T; a result type without lifetimes borrows nothing.
 - **Prevents:** use after free of a result that refers into a temporary or a dead local.
 - **Derived:** from the callee's body: which arguments each `return` refers into, through the calls it makes.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/A1_returned_alias.cpp`
 
 Reported (`reference_result_outlives_argument`):
@@ -134,7 +140,7 @@ void good_result_borrows_other_argument() {
 }
 ```
 
-All cases: bad: `reference_result_outlives_argument`, `reference_result_of_temporary`, `result_through_helper`, `view_result_outlives_argument`, `adaptor_outlives_iterated_vector`, `copy_out_of_reference_outlives_vector`, `converted_pointer_outlives_target`, `watcher_outlives_counter`; good: `result_borrows_other_argument`, `owned_result_outlives_argument`, `owner_of_copy_outlives_temporary`, `scalar_result_of_temporary`, `adaptor_copies_temporary_iterator`, `copy_out_of_reference_to_temporary`, `converted_pointer_outlives_source_reset`, `watcher_within_counter_scope`.
+All cases: bad: `reference_result_outlives_argument`, `reference_result_of_temporary`, `result_through_helper`, `view_result_outlives_argument`, `adaptor_outlives_iterated_vector`, `copy_out_of_reference_outlives_vector`, `converted_pointer_outlives_target`, `watcher_outlives_counter`, `hinted_result_outlives_object`; good: `result_borrows_other_argument`, `owned_result_outlives_argument`, `owner_of_copy_outlives_temporary`, `scalar_result_of_temporary`, `adaptor_copies_temporary_iterator`, `copy_out_of_reference_to_temporary`, `converted_pointer_outlives_source_reset`, `watcher_within_counter_scope`.
 
 <a id="core-a2-stored-borrow"></a>
 
@@ -145,7 +151,7 @@ A constructor or member function that stores a borrow carried by a parameter int
 - **Rust:** struct Cursor<'a> { at: &'a str }; fn watch(&mut self, s: &'a str).
 - **Prevents:** the object reaching through a pointer, view or callback whose target died.
 - **Derived:** from the body: a member initialiser or assignment of a value that flows from the parameter, or a construction in place into a member (`new (&member) T(...)`, as optional and expected do). An aggregate stores what its members are initialised with.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/A2_stored_borrow.cpp`
 
 Reported (`constructor_stores_temporary`):
@@ -185,7 +191,7 @@ Mutable borrows (Rust's exclusivity, kept where breaking it is a memory error):
 - **Rust:** "cannot borrow `v` as mutable because it is also borrowed as immutable".
 - **Prevents:** use after free and stale reads when a mutation reallocates, destroys or replaces what a borrow refers to.
 - **Derived:** which calls mutate from constness; what a result borrows from the callee (Rust's elision until summaries exist: a member function's result borrows its object).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B1_conflicting_access.cpp`
 
 Reported (`ref_then_push`):
@@ -223,7 +229,7 @@ An argument the callee may change may not alias another argument of the same cal
 - **Rust:** "cannot borrow `v` as immutable because it is also borrowed as mutable" in `v.extend(&v)`; a value copied out before the call is fine (two-phase borrows: `v.push(v[0])`).
 - **Prevents:** a callee reading memory it frees or moves through the other parameter.
 - **Derived:** which parameters the callee writes, from its body (Facts::writesParam, writesObject).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B2_aliased_arguments.cpp`
 
 Reported (`element_of_the_vector_it_grows`):
@@ -262,7 +268,7 @@ An outlives error may be reported where the borrow is created or where it is use
 - **Rust:** "`x` does not live long enough", "temporary value dropped while borrowed".
 - **Prevents:** use after scope, use after free.
 - **Derived:** scopes and temporaries from the code; what a value borrows from how it was made.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B3_outlives.cpp`
 
 Reported (`pointer_to_inner_scope`):
@@ -290,7 +296,7 @@ void good_pointer_within_scope() {
 }
 ```
 
-All cases: bad: `pointer_to_inner_scope`, `reference_to_temporary_member`, `c_str_of_temporary`, `view_of_vector_in_inner_scope`, `struct_field_outlives_target`, `reference_member_to_temporary`, `loop_keeps_pointer_to_iteration_local`; good: `pointer_within_scope`, `temporary_used_in_full_expression`, `reference_member_to_local`.
+All cases: bad: `pointer_to_inner_scope`, `reference_to_temporary_member`, `c_str_of_temporary`, `view_of_vector_in_inner_scope`, `struct_field_outlives_target`, `reference_member_to_temporary`, `loop_keeps_pointer_to_iteration_local`, `item_of_a_view_outlives_the_storage`; good: `pointer_within_scope`, `temporary_used_in_full_expression`, `reference_member_to_local`, `item_of_a_temporary_view`, `view_built_from_a_temporary_view`.
 
 <a id="core-b4-escape"></a>
 
@@ -303,7 +309,7 @@ The report is where the escaping borrow is taken.
 - **Rust:** "returns a reference to data owned by the current function", "borrowed data escapes outside of function", "`x` does not live long enough" for a store into a longer-lived place.
 - **Prevents:** use after return.
 - **Derived:** what the escaping value borrows (A1, A2, B6, B7); the locals and by-value parameters die when the function returns, and what outlives it is used after that.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B4_escape.cpp`
 
 Reported (`return_ref_to_local`):
@@ -341,7 +347,7 @@ An object that was moved from may not be used again until it is assigned; a borr
 - **Rust:** "borrow of moved value", "cannot move out of `x` because it is borrowed".
 - **Prevents:** dereferencing the empty state a move leaves behind; reading through a borrow of contents that moved.
 - **Derived:** moves from std::move / std::forward and from passing to by-value or rvalue-reference parameters.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B5_use_after_move.cpp`
 
 Reported (`use_after_move`):
@@ -376,7 +382,7 @@ A value that carries borrows passes them on to whatever keeps it, and still uses
 - **Rust:** Vec<T, &'a Heap>; Box<T>, String and Box<dyn Error> borrow nothing; drop is a use (drop check).
 - **Prevents:** a destructor or later use reaching a dead allocator, arena or callback target.
 - **Derived:** a pointer member is owned when the class releases it (delete, or passed to a function that does, through accessors and deleters); any other pointer or reference member is a borrow.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B6_carriers.cpp`
 
 Reported (`buffer_used_after_its_heap`):
@@ -414,7 +420,7 @@ A closure refers to what it captures by reference for as long as the closure (or
 - **Rust:** closures borrow their captures; calling an FnMut needs &mut access to what it captured.
 - **Prevents:** calling a closure after a captured local died; a call invalidating a reference into a capture.
 - **Derived:** captures and the closure body.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/B7_closures.cpp`
 
 Reported (`closure_outlives_capture`):
@@ -446,6 +452,47 @@ void good_closure_captures_copy() {
 
 All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `result_of_call_outlives_mutation`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `mutation_between_calls`.
 
+<a id="core-b12-struct-lifetimes"></a>
+
+### B12: Struct lifetimes
+
+A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output.
+
+- **Rust:** struct Pair<'a, 'b> { a: &'a mut [i32], b: &'b [i32] } with fn first(&self) -> &'a [i32]: one lifetime parameter per borrow, each tracked on its own.
+- **Prevents:** nothing more than B1 and B3 do; without it, every part of the value seems to borrow everything.
+- **Derived:** where a constructor (or a function returning the value) keeps each argument, down to the leaf member (a reference, pointer or view) that holds it; which leaf a member function's result reads from.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Spec:** `reloco-tidy/spec/core/B12_struct_lifetimes.cpp`
+
+Reported (`change_the_borrowed_part_while_it_is_read`):
+
+```cpp
+void bad_change_the_borrowed_part_while_it_is_read() {
+  toy::vec<int> out = b12::filled(2);
+  toy::vec<int> in = b12::filled(2);
+  const auto p = b12::both(out, in);
+  const auto src = p.second();
+  in.push(7); // expect: reloco-borrow
+  sink(src[0]);
+}
+```
+
+Accepted (`write_one_part_while_reading_another`):
+
+```cpp
+void good_write_one_part_while_reading_another() {
+  toy::vec<int> out = b12::filled(2);
+  toy::vec<int> in = b12::filled(2);
+  const auto p = b12::both(out, in);
+  const auto dst = p.first();
+  const auto src = p.second();
+  dst[0] = src[1];
+  sink(src[0]);
+}
+```
+
+All cases: bad: `change_the_borrowed_part_while_it_is_read`, `part_outlives_what_it_borrows`, `two_views_of_one_part`; good: `write_one_part_while_reading_another`, `parts_of_a_copy_keep_their_borrows`.
+
 ## Core rules: Unsafe operations
 
 <a id="core-c10-raw-allocation"></a>
@@ -454,11 +501,13 @@ All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `resul
 
 Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. They are trivial to misuse (a double free, the wrong form of delete, freeing what the code does not own, leaking on an early return) and nothing can check them, so they belong to owner types, written as unsafe code; safe code allocates through those owners.
 
+Not code:  a coroutine's frame allocation and release, which the compiler writes around the body, as it writes a Rust async fn's state machine.
+
 - **Rust:** Box::new is safe; std::alloc::alloc / dealloc and Box::from_raw are `unsafe`.
 - **Prevents:** double free, mismatched release, release of memory the code does not own.
 - **Also:** calling into the unsafe tier is unsafe code, as calling an `unsafe fn` is in Rust.
 - **Exempt:** unsafe code: a RELOCO_UNSAFE("reason") block or function (rule C12). Unsafe code is still borrow-checked; the analyzer trusts only what it allows: a class that releases a member owns it (B6).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/C10_raw_allocation.cpp`
 
 Reported (`naked_new_and_delete`):
@@ -481,7 +530,7 @@ void good_through_owner_types() {
 }
 ```
 
-All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`.
+All cases: bad: `naked_new_and_delete`, `array_new_and_delete`, `allocation_functions`, `c_allocator`, `placement_new`, `buffer_usage_region_is_not_unsafe_code`, `safe_code_calls_unsafe_tier`, `unsafe_block_is_still_borrow_checked`, `raw_new_in_coroutine_body`; good: `through_owner_types`, `inside_unsafe_block`, `unsafe_tier_function`, `coroutine_frame_is_not_code`.
 
 <a id="core-c11-static-string"></a>
 
@@ -492,7 +541,7 @@ A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives fo
 - **Rust:** &'static str: "borrowed value does not live long enough ... argument requires that `s` is borrowed for `'static`".
 - **Prevents:** a name or message pointer that outlives the buffer it was taken from.
 - **Declared:** by the mark, which the check proves; nothing else makes a pointer static.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/C11_static_string.cpp`
 
 Reported (`buffer_passed_as_static_string`):
@@ -527,7 +576,7 @@ void good_literals_and_static_objects() {
 }
 ```
 
-All cases: bad: `buffer_passed_as_static_string`, `local_array_returned_as_static_string`, `assigned_from_plain_pointer`; good: `literals_and_static_objects`, `static_string_outlives_its_holder`, `unsafe_code_vouches_for_its_value`.
+All cases: bad: `buffer_passed_as_static_string`, `local_array_returned_as_static_string`, `assigned_from_plain_pointer`, `template_returns_plain_pointer_as_static`; good: `literals_and_static_objects`, `static_string_outlives_its_holder`, `unsafe_code_vouches_for_its_value`, `template_container_of_static_strings`.
 
 <a id="core-c12-unsafe-blocks"></a>
 
@@ -571,7 +620,7 @@ All cases: bad: `pointer_arithmetic`, `subscripts_the_language_does_not_bound`, 
 
 A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. Raw pointers and C arrays are unsafe field types, and so is a class with a public field of one (the unsafety propagates outward). Outside the field's own class, writing it is unsafe code: assigning, incrementing, calling a non-const member, handing out a mutable reference or address, or initializing it in an aggregate with a value other than null. Reading it is safe (using what it points to is unsafe already). Inside its class the members keep the invariant, so a safe member may rely on it, as Vec's methods rely on its private pointer.
 
-C arrays carry no bounds: declaring one outside unsafe code is unsafe code too. reloco::array and span carry theirs, and so does a reference to an array, `T (&a)[N]`, which stays safe. A member may carry the mark itself, `RELOCO_UNSAFE("why") T items_[N];`, since a member cannot sit in a block.
+C arrays carry no bounds: declaring one outside unsafe code is unsafe code too. reloco::array and span carry theirs, and so does a reference to an array, `T (&a)[N]`, which stays safe. A member may carry the mark itself, `RELOCO_UNSAFE("why") T items_[N];`, since a member cannot sit in a block. Such a marked public field states the invariant its class keeps (reloco::array's storage): touching that field stays unsafe, but it does not make its class an unsafe field type, so writing a whole value of the class is safe.
 
 - **Rust:** unsafe fields (RFC 3458), privacy as the boundary of an unsafe invariant; [T; N] and slices carry their length.
 - **Prevents:** a dangling or wild pointer planted from outside into a type whose methods trust it; unbounded buffers.
@@ -600,7 +649,7 @@ void good_read_public_pointer_field_and_set_other_fields(c13::holder &h) {
 }
 ```
 
-All cases: bad: `assign_public_pointer_field`, `mutable_reference_to_public_pointer_field`, `aggregate_init_of_public_pointer_field`, `assign_class_with_public_pointer_field`, `write_through_nested_public_fields`, `c_array_local`, `c_array_member_and_parameter`; good: `read_public_pointer_field_and_set_other_fields`, `members_of_the_class_set_it`, `private_pointer_behind_safe_methods`, `write_in_unsafe_block`, `marked_c_array_member`, `c_array_in_unsafe_block`.
+All cases: bad: `assign_public_pointer_field`, `mutable_reference_to_public_pointer_field`, `aggregate_init_of_public_pointer_field`, `assign_class_with_public_pointer_field`, `write_through_nested_public_fields`, `c_array_local`, `c_array_member_and_parameter`, `write_marked_pointer_field_from_outside`; good: `read_public_pointer_field_and_set_other_fields`, `members_of_the_class_set_it`, `private_pointer_behind_safe_methods`, `write_in_unsafe_block`, `marked_c_array_member`, `c_array_in_unsafe_block`, `assign_class_whose_unsafe_field_is_marked`.
 
 <a id="core-c14-aliasing"></a>
 
@@ -849,6 +898,8 @@ The lifetime hints other tools read say what the code does. Clang's dangling che
 - [[gsl::Owner]]: the class owns memory and hands out references into it. Allowed, not required, on a class that hands out references into storage it holds inline.
 - [[gsl::Pointer]]: the class borrows what it is built from.
 
+Generic:   a copy of a template-typed value (`T`, `optional<T>`, an `Upstream` iterator) keeps only what its type borrows, as Rust's `Skip<I>` borrows what `I` does: no hint, since lifetimebound cannot say "if T borrows". A kept reference, a pointer, or a [[gsl::Pointer]] template of `T` (a span) always borrows.
+
 - **Rust:** lifetime parameters and elision, written where the compiler cannot infer them.
 - **Prevents:** dangling the compiler could have caught, and false alarms from hints that overstate.
 - **Derived:** from the same facts the borrow check uses; a template is judged over its instantiations.
@@ -867,7 +918,7 @@ Accepted (`result_refers_to_marked_parameter`):
 const int &d1_first_marked(const d1::vec &v [[clang::lifetimebound]]) { return v[0]; }
 ```
 
-All cases: bad: `result_refers_to_unmarked_parameter`, `marked_parameter_never_returned`, `view_by_value_returned_unmarked`, `member_result_refers_to_object_unmarked`, `stored_argument_unmarked`, `constructor_keeps_unmarked_argument`, `borrowing_class_not_marked_pointer`, `pointer_mark_on_class_that_borrows_nothing`, `owning_class_not_marked_owner`; good: `result_refers_to_marked_parameter`, `view_by_value_returned_marked`, `template_marked_over_its_instantiations`, `member_result_marked_and_assignment_unmarked`, `copies_and_moves_take_no_hint`, `stored_argument_marked`, `inline_storage_may_be_marked_owner`, `owning_class_marked_owner`.
+All cases: bad: `result_refers_to_unmarked_parameter`, `marked_parameter_never_returned`, `view_by_value_returned_unmarked`, `member_result_refers_to_object_unmarked`, `stored_argument_unmarked`, `constructor_keeps_unmarked_argument`, `borrowing_class_not_marked_pointer`, `pointer_mark_on_class_that_borrows_nothing`, `owning_class_not_marked_owner`, `generic_class_keeps_reference_unmarked`, `generic_view_of_t_kept_unmarked`, `forwarded_reference_returned_unmarked`; good: `result_refers_to_marked_parameter`, `view_by_value_returned_marked`, `template_marked_over_its_instantiations`, `member_result_marked_and_assignment_unmarked`, `copies_and_moves_take_no_hint`, `stored_argument_marked`, `inline_storage_may_be_marked_owner`, `owning_class_marked_owner`, `generic_value_copied_needs_no_hint`, `view_subview_borrows_what_the_view_borrows`, `unsafe_raw_result_carries_no_lifetime`, `forwarded_value_needs_no_hint`, `owner_taken_by_value_needs_no_hint`, `call_through_borrowed_pointer_borrows_its_target`, `pointer_to_object_kept_through_a_wrapper`, `copy_of_the_object_does_not_borrow_it`, `item_of_a_borrowed_range_is_not_the_adaptor`, `definition_later_in_the_same_file_is_seen`, `value_moved_out_needs_no_hint`.
 
 <a id="core-d2-shared-owner"></a>
 
@@ -905,7 +956,7 @@ void good_copy_outlives_reset_of_original() {
 }
 ```
 
-All cases: bad: `pointer_from_last_owner_outlives_reset`, `copy_that_does_not_retain`; good: `copy_outlives_reset_of_original`, `converted_copy_outlives_reset_of_original`.
+All cases: bad: `pointer_from_last_owner_outlives_reset`, `copy_that_does_not_retain`; good: `copy_outlives_reset_of_original`, `converted_copy_outlives_reset_of_original`, `co_owner_outlives_its_source`.
 
 <a id="core-d3-frees"></a>
 
@@ -945,6 +996,55 @@ void good_stream_within_file_scope() {
 
 All cases: bad: `blob_outlives_box_that_frees_it`, `stream_outlives_file_that_closes_it`, `hinted_signature_borrows_what_it_names`, `free_apart_from_its_declaration_not_declared`, `declared_free_that_frees_nothing`, `free_index_past_the_parameters`, `blob_outlives_box_that_frees_it_through_a_handle`; good: `stream_within_file_scope`, `hinted_signature_borrows_only_what_it_names`, `free_declared_where_callers_see_it`, `fresh_blob_outlives_the_handle_that_made_it`.
 
+<a id="core-d4-named-lifetimes"></a>
+
+### D4: Named lifetimes
+
+Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`.
+
+- RELOCO_LT(a) on a field: the field holds the borrow named `a`.
+- RELOCO_LT_RETURN(a) on a function: its result borrows `a`; RELOCO_LT_THIS(a) names the object itself.
+- The object itself and parameters are said by lifetimebound, which clang reads too.
+
+Required:  on a declaration whose definition is in another file (a library's source): its callers see only the declaration. Elsewhere the body is seen and the borrow derived; a name the body contradicts is reported. Honored:   a written name binds callers, as a Rust signature does: it can only add a borrow.
+
+- **Rust:** explicit lifetime parameters, written where elision (the result borrows `self`) would be wrong.
+- **Prevents:** false alarms when the object dies before its input (elision overstates), and dangling results when the input dies first (no hint at all understates).
+- **Checks:** `reloco-annotation`, `reloco-borrow`
+- **Spec:** `reloco-tidy/spec/core/D4_named_lifetimes.cpp`
+
+Reported (`unseen_result_borrows_input_unnamed`):
+
+```cpp
+namespace d4 {
+class plain_reader {
+public:
+  explicit plain_reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  const char *peek() const; // expect: reloco-annotation
+
+private:
+  const char *at_;
+};
+} // namespace d4
+```
+
+Accepted (`unseen_result_borrows_named_input`):
+
+```cpp
+namespace d4 {
+class reader {
+public:
+  explicit reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  D4_LT_RETURN(input) const char *peek() const;
+
+private:
+  const char *at_ D4_LT(input);
+};
+} // namespace d4
+```
+
+All cases: bad: `unseen_result_borrows_input_unnamed`, `named_result_outlives_its_input`, `named_return_misses_the_object`, `field_name_no_result_uses`; good: `unseen_result_borrows_named_input`, `named_result_outlives_its_reader`, `result_borrows_input_and_object`, `elided_borrow_of_the_object_overstates`.
+
 ## Core rules: Standard library
 
 <a id="core-s1-std-model"></a>
@@ -960,7 +1060,7 @@ The standard library follows the same rules as user code, from stated facts inst
 - **Rust:** Vec, String, BTreeMap, Option, Box, Rc / Weak, &str, &[T].
 - **Prevents:** iterator and reference invalidation, views of dead strings, dangling get() results.
 - **Stated:** reloco-tidy's StdModel; the rest of namespace std is derived from its bodies.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/S1_std_model.cpp`
 
 Reported (`element_reference_then_push_back`):
@@ -1029,7 +1129,7 @@ void good_checked_element_access(std::vector<int> &v, std::map<int, int> &m, con
 
 All cases: bad: `unchecked_element_access`, `members_taking_an_iterator`, `nullable_dereference`, `constructors_that_trust_a_pointer`, `iterator_steps`; good: `checked_element_access`, `checked_nullable_access`, `literals_and_containers_make_views`, `range_for_and_algorithms`.
 
-## Core rules: Other
+## Core rules: Threads and atomic context
 
 <a id="core-t1-send-sync"></a>
 
@@ -1041,7 +1141,7 @@ What moves to another thread is Send, and what threads share by reference is Syn
 - **Prevents:** data races: a raw pointer or a non-atomic count reached from two threads, a `mutable` cache changed through shared access, a lock released on another thread.
 - **Derived:** scalars are both; a raw pointer is neither unless its class owns the pointee (then it is the pointee, and neither when the pointee is polymorphic); `const T &` is Send when T is Sync, `T &` when T is Send; a class is what its members and bases are, and a `mutable` member is Sync only when its type synchronizes itself (atomics, mutexes); a closure is what its captures are, a by-reference capture being mutable when the body writes it.
 - **Declared:** a specialization of reloco::is_send / reloco::is_sync, or RELOCO_SEND / RELOCO_SYNC on a class, is an unsafe impl (rule C16) and replaces the derivation; RELOCO_NOT_SEND is a negative impl.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/T1_send_sync.cpp`
 
 Reported (`raw_pointer_to_thread`):
@@ -1069,7 +1169,7 @@ void good_owner_moved_to_thread() {
 }
 ```
 
-All cases: bad: `raw_pointer_to_thread`, `type_erased_callable_to_thread`, `unsynchronized_mutable_shared`, `shared_ptr_to_unsynchronized`, `lock_guard_to_thread`, `declared_impl_does_not_cover_another_instantiation`; good: `owner_moved_to_thread`, `synchronized_mutable_shared`, `atomic_shared`, `shared_ptr_to_synchronized`, `declared_send`, `string_moved_to_thread`, `declared_impl_for_one_instantiation`, `non_const_member_needs_only_send`.
+All cases: bad: `raw_pointer_to_thread`, `type_erased_callable_to_thread`, `unsynchronized_mutable_shared`, `shared_ptr_to_unsynchronized`, `lock_guard_to_thread`, `declared_impl_does_not_cover_another_instantiation`, `callback_of_multi_threaded_loop`, `callback_through_front_end`; good: `owner_moved_to_thread`, `synchronized_mutable_shared`, `atomic_shared`, `shared_ptr_to_synchronized`, `declared_send`, `string_moved_to_thread`, `declared_impl_for_one_instantiation`, `non_const_member_needs_only_send`, `callback_of_single_threaded_loop`, `send_callback_of_multi_threaded_loop`.
 
 <a id="core-t2-thread-borrows"></a>
 
@@ -1080,7 +1180,7 @@ A thread borrows only what outlives it. What a free-running thread takes (std::t
 - **Rust:** std::thread::spawn<F: Send + 'static>; std::thread::scope for borrowing threads. A destructor that joins cannot make borrowing sound, because safe code can leak the handle (the 2015 "leakpocalypse").
 - **Prevents:** a thread reading a local after its scope ended; data races between a thread and its spawner.
 - **Declared:** RELOCO_REQUIRE_STATIC on a parameter, the bound a thread-spawning function states (Rust's 'static).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/core/T2_thread_borrows.cpp`
 
 Reported (`thread_borrows_local`):
@@ -1105,6 +1205,81 @@ void good_thread_takes_copies(const std::string &s) {
 
 All cases: bad: `thread_borrows_local`, `thread_borrows_what_a_parameter_refers_to`, `scope_thread_borrows_a_local_of_the_scope`, `spawner_writes_what_a_scoped_thread_borrows`, `thread_container_borrows`; good: `thread_takes_copies`, `thread_uses_a_global`, `scope_borrows_what_outlives_it`, `scoped_threads_share_reads`.
 
+<a id="core-t3-atomic-context"></a>
+
+### T3: Atomic context
+
+Nothing sleeps in atomic context, and what needs atomic context runs only in it. Atomic context is held while interrupts or preemption are off or a spinlock is held: a call that may block there deadlocks or stalls the CPU, and per-CPU data read outside it may belong to another CPU by the time it is used.
+
+Constructing one turns interrupts off until the end of the enclosing block.
+
+A proof that the caller holds atomic context.
+
+Every member of a class marked as sleeping sleeps.
+
+A lock extended by derivation or composition stays an atomic lock.
+
+- **Rust:** Rust for Linux's klint, which tracks the preemption count statically; the kernel's might_sleep() and lockdep, which check it at run time.
+- **Prevents:** sleeping with a spinlock held or interrupts off (deadlock, scheduling while atomic); per-CPU data used after the task migrated.
+- **Derived:** a function sleeps when it calls one that sleeps, through every body the analysis sees. The depth is tracked over each path: an atomic scope object holds it until its destructor runs, a guard over an atomic lock is such a scope, and a lock wrapping or deriving from an atomic lock is one.
+- **Declared:** RELOCO_MIGHT_SLEEP on what blocks and RELOCO_ATOMIC_ONLY on what needs atomic context, for the leaf functions whose bodies cannot show it; RELOCO_ATOMIC_SCOPE, RELOCO_ATOMIC_LOCK, RELOCO_ATOMIC_GUARD, RELOCO_ENTER_ATOMIC / RELOCO_LEAVE_ATOMIC, RELOCO_ATOMIC_TOKEN, RELOCO_ATOMIC_ENTRY and RELOCO_ATOMIC_CALLBACK for where atomic context begins and ends. No marker exempts a call: one that sleeps only in another configuration is silenced at the call with NOLINT and the reason.
+- **Checks:** `reloco-atomic-context`
+- **Spec:** `reloco-tidy/spec/core/T3_atomic_context.cpp`
+
+Reported (`sleep_in_scope`):
+
+```cpp
+void bad_sleep_in_scope() noexcept {
+  irq_guard g;
+  block_on_io(); // expect: reloco-atomic-context
+}
+```
+
+Accepted (`sleep_outside_scope`):
+
+```cpp
+void good_sleep_outside_scope() noexcept { block_on_io(); }
+```
+
+All cases: bad: `sleep_in_scope`, `member_of_sleeping_class`, `scope_on_one_path`, `early_return_keeps_scope`, `atomic_only_unprotected`, `atomic_only_sleeps`, `calls_atomic_only_function`, `interrupt_handler_sleeps`, `between_enter_and_leave`, `token_sleeps`, `atomic_callback_sleeps`, `lambda_created_in_scope`, `sleeps_transitively`, `contradictory_markers`, `guard_over_spin`, `direct_spin`, `guard_over_derived_spin`, `guard_over_wrapped_spin`, `sleep_in_loop_after_scope_from_earlier_iteration`; good: `sleep_outside_scope`, `scope_ended`, `atomic_only_guarded`, `atomic_only_caller`, `enter_leave`, `with_token`, `atomic_callback`, `callee_does_not_sleep`, `guard_over_plain_mutex`, `after_spin_unlock`, `guard_over_wrapped_mutex`, `silenced_with_reason`.
+
+<a id="core-t4-coroutines"></a>
+
+### T4: Coroutines
+
+What a coroutine holds across a suspension that may resume it on another thread is Send. Alive across a suspension are the coroutine's parameters (and its object), every local in scope and the temporaries of the statement: C++ destroys them only after the coroutine resumed.
+
+- **Rust:** a future spawned on a multi-threaded runtime must be Send, which the compiler derives from what the async body holds across each .await.
+- **Prevents:** a value tied to one thread (a pointer into its data, an unsynchronized count) used from another after the coroutine moved there.
+- **Derived:** a suspension moves the coroutine when its awaiter hands the handle to another thread, which the handle parameter of await_suspend states as any thread boundary does (RELOCO_REQUIRE_SEND, and its Send-ness is checked inside await_suspend), or when it awaits a task whose coroutine may finish on another thread, derived from that coroutine's body. A task handed to a thread boundary is Send when its coroutine's parameters are: it is lazy, so they are all its frame holds.
+- **Declared:** a coroutine whose body is not visible states whether it may finish on another thread (RELOCO_MAY_MIGRATE, RELOCO_MAY_MIGRATE_IF(cond), RELOCO_STAYS_ON_THREAD); a declaration the visible body contradicts is reported.
+- **Checks:** `reloco-send-sync`
+- **Spec:** `reloco-tidy/spec/core/T4_coroutines.cpp`
+
+Reported (`local_across_pool_hop`):
+
+```cpp
+task bad_local_across_pool_hop(const pool &p) {
+  long n = 0;
+  const local_ref r{&n};
+  co_await to_pool{p}; // expect: reloco-send-sync
+  sink(read(r));
+}
+```
+
+Accepted (`local_across_loop_hop`): The loop resumes the coroutine on its own thread.
+
+```cpp
+task good_local_across_loop_hop(const local_loop &l) {
+  long n = 0;
+  const local_ref r{&n};
+  co_await to_loop{l};
+  sink(read(r));
+}
+```
+
+All cases: bad: `local_across_pool_hop`, `parameter_across_pool_hop`, `temporary_across_pool_hop`, `child_finishes_elsewhere`, `undeclared_child`, `declared_migrating_child`, `declaration_contradicts_body`, `unknown_task_awaited`, `unbounded_task_parameter`, `spawn_with_thread_bound_parameter`, `awaiter_hides_its_boundary`; good: `local_across_loop_hop`, `local_scope_ends_before_hop`, `synchronized_reference_across_pool_hop`, `child_stays`, `declared_staying_child`, `unknown_task_bounded`, `spawn_with_send_parameters`.
+
 ## Library rules: Borrowing types
 
 <a id="library-a1-returned-alias"></a>
@@ -1118,22 +1293,22 @@ Hint:      RELOCO_LIFETIMEBOUND must be written where the body returns a borrow,
 - **Rust:** fn first<'a>(v: &'a Vec<T>) -> &'a T, with lifetime elision for the obvious cases.
 - **Prevents:** use after free of a result that refers into a temporary or a dead local.
 - **Derived:** from the body: what each `return` refers into, including views and objects that carry a borrow (a container built from an allocator handle). Callers are checked against what the body does.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`, `reloco-annotation`
 - **Spec:** `reloco-tidy/spec/library/A1_returned_alias.cpp`
 
 Reported (`accessor_without_hint`):
 
 ```cpp
 namespace a1_accessor {
-struct box {
+struct RELOCO_OWNER box {
   std::vector<int> items{1, 2, 3};
-  const std::vector<int> &get() const { return items; } // expect: reloco-lifetime-annotations
+  const std::vector<int> &get() const { return items; } // expect: reloco-annotation
 };
 inline box make_box() { return box{}; }
 } // namespace a1_accessor
 void bad_accessor_without_hint() {
   long t = 0;
-  for (int v : a1_accessor::make_box().get()) // expect: reloco-borrow-check
+  for (int v : a1_accessor::make_box().get()) // expect: reloco-borrow
     t += v;
   sink(t);
 }
@@ -1143,7 +1318,7 @@ Accepted (`accessor_with_hint`):
 
 ```cpp
 namespace a1_accessor_ok {
-struct box {
+struct RELOCO_OWNER box {
   std::vector<int> items{1, 2, 3};
   const std::vector<int> &get() const RELOCO_LIFETIMEBOUND { return items; }
 };
@@ -1171,7 +1346,7 @@ Hint:      RELOCO_LIFETIME_CAPTURE_BY_THIS (or RELOCO_LIFETIMEBOUND on a constru
 - **Rust:** struct Parser<'a> { input: &'a str } — storing a borrow gives the type a lifetime; fn set(&mut self, cb: impl FnMut() + 'a) ties the callback's captures to the object.
 - **Prevents:** the object reaching through a pointer, view, allocator handle or callback whose target died.
 - **Derived:** from the body: a member initialiser or assignment of the parameter (or of a view, closure or container built from it) into a member, or passing it to a member's constructor or method that stores it. Holds for every class, not only those already marked RELOCO_POINTER. Elements of a container template (`push_back(T)`) are not parameters here: the container carries what its elements borrow (rule B6).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`, `reloco-annotation`
 - **Spec:** `reloco-tidy/spec/library/A2_stored_borrow.cpp`
 
 Reported (`pointer_member_without_hint`):
@@ -1180,13 +1355,17 @@ Reported (`pointer_member_without_hint`):
 namespace a2_ptr {
 struct RELOCO_POINTER cursor {
   const std::string *text_;
-  explicit cursor(const std::string &t) : text_(&t) {} // expect: reloco-lifetime-annotations
-  char first() const { return (*text_)[0]; }
+  explicit cursor(const std::string &t) : text_(&t) {} // expect: reloco-annotation
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 } // namespace a2_ptr
 void bad_pointer_member_without_hint() {
-  const a2_ptr::cursor c(std::string(40, 'x'));
-  sink(c.first()); // expect: reloco-borrow-check
+  const a2_ptr::cursor c(std::string(40, 'x')); // expect: reloco-borrow @dies
+  sink(c.first()); // expect: reloco-borrow @dies
 }
 ```
 
@@ -1197,7 +1376,11 @@ namespace a2_ptr_ok {
 struct RELOCO_POINTER cursor {
   const std::string *text_;
   explicit cursor(const std::string &t RELOCO_LIFETIMEBOUND) : text_(&t) {}
-  char first() const { return (*text_)[0]; }
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 } // namespace a2_ptr_ok
 void good_pointer_member_with_hint() {
@@ -1220,15 +1403,17 @@ Hint:      RELOCO_POINTER (borrows) or RELOCO_OWNER (owns through a pointer) mus
 - **Rust:** a struct with a reference field must declare a lifetime parameter: struct View<'a> { s: &'a [i32] }.
 - **Prevents:** reading through a field after its target died, in an object the analyzer would otherwise treat as an independent value.
 - **Derived:** from the field types. A type-erased carrier (a container holding an allocator handle, a function wrapper holding a closure) does not make the type a borrower statically; its borrows follow each object (B6). A class that frees what a field points to in its destructor owns it.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`, `reloco-annotation`
 - **Spec:** `reloco-tidy/spec/library/A3_borrowing_type.cpp`
 
 Reported (`span_field_without_hint`):
 
 ```cpp
 namespace a3_span {
-struct view_box { // expect: reloco-pointer-annotation
+struct view_box { // expect: reloco-annotation
   reloco::span<int> s;
+  view_box() noexcept = default;
+  explicit view_box(reloco::vector<int> &v RELOCO_LIFETIMEBOUND) noexcept : s(v) {}
 };
 } // namespace a3_span
 void bad_span_field_without_hint() {
@@ -1237,9 +1422,9 @@ void bad_span_field_without_hint() {
     reloco::vector<int> v;
     for (int i = 0; i < 8; ++i)
       (void)v.try_push_back(i);
-    b.s = reloco::span<int>(v);
+    b = a3_span::view_box(v); // expect: reloco-borrow @dies
   }
-  sink(b.s[0]); // expect: reloco-borrow-check
+  sink(b.s[0]); // expect: reloco-borrow @dies
 }
 ```
 
@@ -1249,14 +1434,14 @@ Accepted (`span_field_hinted`):
 namespace a3_span_ok {
 struct RELOCO_POINTER view_box {
   reloco::span<int> s;
+  explicit view_box(reloco::vector<int> &v RELOCO_LIFETIMEBOUND) noexcept : s(v) {}
 };
 } // namespace a3_span_ok
 void good_span_field_hinted() {
   reloco::vector<int> v;
   for (int i = 0; i < 8; ++i)
     (void)v.try_push_back(i);
-  a3_span_ok::view_box b;
-  b.s = reloco::span<int>(v);
+  const a3_span_ok::view_box b(v);
   sink(b.s[0]);
 }
 ```
@@ -1267,25 +1452,23 @@ All cases: bad: `span_field_without_hint`, `nested_borrower_without_hint`, `temp
 
 ### A4: Interior mutability
 
-A class may be used through shared borrows while it changes only if every change goes through state that cannot invalidate a borrow anyone holds: atomics, members a lock guards, cells that hand out no references (reloco::cell), or other interior-mutable members. A plain `mutable` member is unsafe code (rule C19). Such a class is interior-mutable: calling its non-const members does not conflict with borrows of the object.
-
-Hint:      RELOCO_INTERIOR_MUTABLE states the claim; the analyzer must prove it, and treats the class as an ordinary one where it cannot. Code in an unsafe region or the unsafe tier may make the claim without proof (Rust's `unsafe impl`).
+A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). A non-const member borrows the object exclusively, so calling it conflicts with every other borrow of the object. A plain `mutable` member is unsafe code (rule C19): what its const members then do to it is the unsafe code's promise.
 
 - **Rust:** &self methods may mutate only through UnsafeCell (Cell, RefCell, Mutex, atomics); everything else needs &mut self.
 - **Prevents:** a reference into the object dangling after a member the analyzer treated as harmless changed the storage it refers into.
-- **Derived:** from the member bodies: the writes each non-const member makes, through which members, and what the const members hand out. A `mutable` member is Rust's UnsafeCell: unsafe unless it synchronizes itself.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** constness says it, as `&self` and `&mut self` do: there is no claim to make. A `mutable` member is Rust's UnsafeCell: unsafe unless it is a cell, an atomic or a lock.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/A4_interior_mutability.cpp`
 
 Reported (`unproven_claim`):
 
 ```cpp
 namespace a4_claim {
-// Claims interior mutability, but add() reallocates storage that item() hands out references into.
-class RELOCO_INTERIOR_MUTABLE bag { // expect: reloco-interior-mutable
+// add() reallocates storage that item() hands out references into: it takes the object exclusively.
+class bag {
 public:
   void add(int v) { items_.push_back(v); }
-  const int &item(std::size_t i) const RELOCO_LIFETIMEBOUND { return items_[i]; }
+  const int &item(std::size_t i) const RELOCO_LIFETIMEBOUND { return items_.at(i); }
 
 private:
   std::vector<int> items_;
@@ -1296,7 +1479,7 @@ void bad_unproven_claim() {
   b.add(1);
   const int &first = b.item(0);
   for (int i = 0; i < 64; ++i)
-    b.add(i); // expect: reloco-borrow-check
+    b.add(i); // expect: reloco-borrow
   sink(first);
 }
 ```
@@ -1305,13 +1488,14 @@ Accepted (`atomic_counter`):
 
 ```cpp
 namespace a4_atomic {
-class RELOCO_INTERIOR_MUTABLE counter {
+class counter {
 public:
-  void bump() noexcept { n_.fetch_add(1, std::memory_order_relaxed); }
+  // An atomic changes through a shared borrow: `&self`.
+  void bump() const noexcept { n_.fetch_add(1, std::memory_order_relaxed); }
   long get() const noexcept { return n_.load(std::memory_order_relaxed); }
 
 private:
-  std::atomic<long> n_{0};
+  mutable std::atomic<long> n_{0}; // an atomic is a cell: `mutable` on it is safe
 };
 } // namespace a4_atomic
 void good_atomic_counter() {
@@ -1328,39 +1512,38 @@ All cases: bad: `unproven_claim`, `mutable_container_lent`; good: `atomic_counte
 
 ### A5: Exclusive members
 
-In an interior-mutable class, a member that destroys, replaces or moves out state that a const member hands out references into needs the object exclusively: no borrow of the object may be alive when it is called.
-
-Hint:      RELOCO_EXCLUSIVE must be written on such a member; calls to it then conflict with every borrow of the object, as a non-const call on an ordinary class does.
+A member that destroys, replaces or moves out state that a const member hands out references into takes the object exclusively (non-const): no borrow of the object may be alive when it is called. A const member that does it through a `mutable` member breaks the promise that member makes, and the `mutable` member is unsafe code.
 
 - **Rust:** OnceCell::get(&self) -> Option<&T>, but OnceCell::take(&mut self) -> Option<T>.
 - **Prevents:** a reference from get() dangling after take() or reset() destroyed the value.
-- **Derived:** from the bodies: the member destroys or moves from a member whose contents another member returns a borrow of.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** constness: a non-const call conflicts with every borrow of the object.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/A5_exclusive_members.cpp`
 
 Reported (`take_without_exclusive`):
 
 ```cpp
 namespace a5_cell {
-class RELOCO_INTERIOR_MUTABLE slot {
+// take() destroys what get() hands out, so it takes the slot exclusively, as Rust's `take(&mut self)`.
+class slot {
 public:
-  void set(std::vector<int> v) const { value_.emplace(std::move(v)); }
-  const std::vector<int> *get() const RELOCO_LIFETIMEBOUND { return value_ ? &*value_ : nullptr; }
-  std::vector<int> take() const { // expect: reloco-interior-mutable
-    std::vector<int> out = std::move(*value_);
+  void set(std::vector<int> v) { value_.emplace(std::move(v)); }
+  const std::vector<int> &get() const RELOCO_LIFETIMEBOUND { return value_.value(); }
+  std::vector<int> take() {
+    std::vector<int> out = std::move(value_.value());
     value_.reset();
     return out;
   }
 
 private:
-  mutable std::optional<std::vector<int>> value_;
+  std::optional<std::vector<int>> value_;
 };
 } // namespace a5_cell
 void bad_take_without_exclusive() {
   a5_cell::slot s;
   s.set(std::vector<int>(8, 7));
-  const int &first = (*s.get())[0];
-  (void)s.take(); // expect: reloco-borrow-check
+  const int &first = s.get().at(0);
+  (void)s.take(); // expect: reloco-borrow
   sink(first);
 }
 ```
@@ -1371,10 +1554,10 @@ Accepted (`library_once_cell_take_after_use`):
 void good_library_once_cell_take_after_use() {
   reloco::once_cell<std::string> cell;
   (void)cell.try_set(std::string(40, 'x'));
-  const std::string *p = cell.get();
-  sink((*p)[0]);
+  const std::string &p = cell.try_get().value().get();
+  sink(p.at(0));
   auto taken = cell.take();
-  sink(taken ? (*taken)[0] : 0);
+  sink(taken ? taken.value().at(0) : 0);
 }
 ```
 
@@ -1391,7 +1574,7 @@ While a borrow of an object is alive (a reference, pointer, iterator or view int
 - **Rust:** "cannot borrow `v` as mutable because it is also borrowed as immutable".
 - **Prevents:** use after free and stale reads when a mutation reallocates, destroys or replaces what a borrow refers to.
 - **Derived:** which calls mutate comes from constness and the callee's body (A4/A5 refine it for interior-mutable classes); what a result borrows comes from A1.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B1_conflicting_access.cpp`
 
 Reported (`vector_ref_then_push`):
@@ -1399,9 +1582,9 @@ Reported (`vector_ref_then_push`):
 ```cpp
 void bad_vector_ref_then_push() {
   std::vector<int> v(1, 7);
-  int &r = v[0];
+  int &r = v.at(0);
   for (int i = 0; i < 64; ++i)
-    v.push_back(i); // expect: reloco-borrow-check
+    v.push_back(i); // expect: reloco-borrow
   sink(r);
 }
 ```
@@ -1413,7 +1596,7 @@ void good_vector_push_then_ref() {
   std::vector<int> v(1, 7);
   for (int i = 0; i < 64; ++i)
     v.push_back(i);
-  int &r = v[0];
+  int &r = v.at(0);
   sink(r);
 }
 ```
@@ -1429,7 +1612,7 @@ An argument passed for mutation may not alias another argument of the same call 
 - **Rust:** "cannot borrow `v` as immutable because it is also borrowed as mutable" in v.extend(&v).
 - **Prevents:** a callee reading from memory it is reallocating or destroying through the other parameter.
 - **Derived:** aliasing from the places the arguments designate; mutation from constness of the parameters.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B2_aliased_arguments.cpp`
 
 Reported (`push_all_to_itself`):
@@ -1463,7 +1646,7 @@ A borrow may not be used after the object it borrows is destroyed: at the end of
 - **Rust:** "`x` does not live long enough", "temporary value dropped while borrowed".
 - **Prevents:** use after scope, use after free.
 - **Derived:** scopes and temporaries from the code; what each value borrows from A1, A2 and B6.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B3_outlives.cpp`
 
 Reported (`pointer_to_inner_scope`):
@@ -1473,9 +1656,9 @@ void bad_pointer_to_inner_scope() {
   const std::string *p = nullptr;
   {
     const std::string s(40, 'x');
-    p = &s;
+    p = &s; // expect: reloco-borrow @dies
   }
-  sink((*p)[0]); // expect: reloco-borrow-check
+  RULES_UNSAFE("assumes p is still valid: the borrow check shows it is not") { sink(p->at(0)); } // expect: reloco-borrow @dies
 }
 ```
 
@@ -1485,8 +1668,10 @@ Accepted (`intrusive_node_outlives_list`):
 void good_intrusive_node_outlives_list() {
   b3::list_node linked(1);
   b3::node_list list;
-  list.push_front(linked);
-  sink(list.front()->value);
+  RULES_UNSAFE("linked outlives the list, declared after it") {
+    list.push_front(linked);
+    sink(list.front()->value);
+  }
 }
 ```
 
@@ -1503,7 +1688,7 @@ The report is where the escaping borrow is taken.
 - **Rust:** "returns a reference to data owned by the current function", "borrowed data escapes outside of function".
 - **Prevents:** use after return.
 - **Derived:** from the body: what the returned or stored value borrows (A1, B6), and which parameters the signature lends (A1, A2).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B4_escape.cpp`
 
 Reported (`return_ref_to_local`):
@@ -1541,7 +1726,7 @@ An object that was moved from may not be used again until it is assigned or rese
 - **Rust:** "borrow of moved value".
 - **Prevents:** dereferencing the null or empty state a move leaves behind, and reading through a borrow of an object whose contents moved away.
 - **Derived:** moves from std::move/std::forward and from by-value parameters that take ownership.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B5_use_after_move.cpp`
 
 Reported (`unique_after_move`):
@@ -1550,7 +1735,9 @@ Reported (`unique_after_move`):
 void bad_unique_after_move() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> other = std::move(p);
-  sink(static_cast<long>(p->size())); // expect: reloco-use-after-move
+  RULES_UNSAFE("assumes p is not null: the borrow check shows it was moved from") {
+    sink(static_cast<long>(p->size())); // expect: reloco-borrow
+  }
 }
 ```
 
@@ -1561,7 +1748,9 @@ void good_unique_reassigned_after_move() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> other = std::move(p);
   p = std::make_unique<std::string>(10, 'y');
-  sink(static_cast<long>(p->size() + other->size()));
+  RULES_UNSAFE("p was assigned just above and other took p's first value: neither is null") {
+    sink(static_cast<long>(p->size() + other->size()));
+  }
 }
 ```
 
@@ -1576,7 +1765,7 @@ A value that carries borrows passes them on to whatever keeps it. A container of
 - **Rust:** Vec<&'a str>, Box<dyn Fn() + 'a>, Vec<T, &'a Arena>, impl Future + 'a.
 - **Prevents:** a container, callback registry or executor reaching a dead object through a stored element.
 - **Derived:** what a value carries from how it is built (B6 is how A1/A2 see through values); what a call keeps from the callee (A2) or, for a container template, from the element parameter.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B6_carriers.cpp`
 
 Reported (`vector_of_views_outlives_strings`):
@@ -1586,9 +1775,9 @@ void bad_vector_of_views_outlives_strings() {
   std::vector<std::string_view> views;
   {
     const std::string s(40, 'x');
-    views.push_back(s);
+    views.push_back(s); // expect: reloco-borrow @dies
   }
-  sink(views[0][0]); // expect: reloco-borrow-check
+  sink(views.at(0).at(0)); // expect: reloco-borrow @dies
 }
 ```
 
@@ -1599,7 +1788,7 @@ void good_vector_of_views_inside_scope() {
   const std::string s(40, 'x');
   std::vector<std::string_view> views;
   views.push_back(s);
-  sink(views[0][0]);
+  sink(views.at(0).at(0));
 }
 ```
 
@@ -1614,7 +1803,7 @@ A closure borrows what it captures by reference for as long as the closure lives
 - **Rust:** closures borrow their captures; calling an FnMut needs &mut access to what it captured.
 - **Prevents:** calling a closure after a captured local died; a call invalidating a reference into a capture.
 - **Derived:** captures and the closure body.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B7_closures.cpp`
 
 Reported (`std_function_outlives_capture`):
@@ -1624,9 +1813,9 @@ void bad_std_function_outlives_capture() {
   std::function<long()> f;
   {
     std::string s(40, 'x');
-    f = [&s]() { return static_cast<long>(s.size()); };
+    f = [&s]() { return static_cast<long>(s.size()); }; // expect: reloco-borrow @dies
   }
-  sink(f()); // expect: reloco-borrow-check
+  sink(f()); // expect: reloco-borrow @dies
 }
 ```
 
@@ -1654,7 +1843,7 @@ Destroying an object uses what its destructor reaches. An object whose destructo
 - **Rust:** drop check: a value whose Drop may touch borrowed data must not outlive it.
 - **Prevents:** a destructor freeing into, or unlinking from, an object destroyed earlier in the same scope.
 - **Derived:** from the destructor bodies (whether they reach the borrowed object); trivial destructors and those that only free their own memory use nothing.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B8_destructor_use.cpp`
 
 Reported (`container_destroyed_after_its_allocator`):
@@ -1663,10 +1852,10 @@ Reported (`container_destroyed_after_its_allocator`):
 void bad_container_destroyed_after_its_allocator() {
   std::optional<reloco::vector<int>> keep;
   reloco::malloc_allocator<> heap{reloco::default_allocator(), 64 * 1024};
-  keep.emplace(heap.ref()); // expect: reloco-borrow-check
+  RULES_UNSAFE("the allocator and the container built from it stay on this thread") { keep.emplace(heap.ref()); } // expect: reloco-borrow
   for (int i = 0; i < 8; ++i)
-    (void)keep->try_push_back(i);
-  sink((*keep)[0]);
+    (void)keep.value().try_push_back(i);
+  sink(keep.value()[0]);
 } // `heap` is destroyed first; then `keep`'s vector returns its memory to it
 ```
 
@@ -1676,10 +1865,10 @@ Accepted (`container_destroyed_before_its_allocator`):
 void good_container_destroyed_before_its_allocator() {
   reloco::malloc_allocator<> heap{reloco::default_allocator(), 64 * 1024};
   std::optional<reloco::vector<int>> keep;
-  keep.emplace(heap.ref());
+  RULES_UNSAFE("the allocator and the container built from it stay on this thread") { keep.emplace(heap.ref()); }
   for (int i = 0; i < 8; ++i)
-    (void)keep->try_push_back(i);
-  sink((*keep)[0]);
+    (void)keep.value().try_push_back(i);
+  sink(keep.value()[0]);
 }
 ```
 
@@ -1694,7 +1883,7 @@ Within one object, a member that borrows another member must be declared after i
 - **Rust:** self-referential structs cannot be built without Pin; field drop order follows declaration order.
 - **Prevents:** a member's destructor freeing into an allocator member destroyed before it; a moved object reaching into the moved-from (or freed) original.
 - **Derived:** which member initialisers and member bodies make one member borrow another (A2, B6); whether the class is movable or copyable.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B9_member_order.cpp`
 
 Reported (`allocator_member_declared_after`):
@@ -1708,16 +1897,18 @@ struct cache {
   std::optional<reloco::vector<int>> v_;
   reloco::malloc_allocator<> heap_{reloco::default_allocator(), 64 * 1024};
   void init() noexcept {
-    v_.emplace(heap_.ref()); // expect: reloco-member-order
+    RULES_UNSAFE("the cache and the vector built from its allocator stay on this thread") { v_.emplace(heap_.ref()); } // expect: reloco-borrow
     for (int i = 0; i < 8; ++i)
-      (void)v_->try_push_back(i);
+      (void)v_.value().try_push_back(i);
   }
 };
 } // namespace b9_order
 void bad_allocator_member_declared_after() {
   auto c = std::make_unique<b9_order::cache>();
-  c->init();
-  sink((*c->v_)[0]);
+  RULES_UNSAFE("c was made just above: it is not null") {
+    c->init();
+    sink(c->v_.value()[0]);
+  }
 }
 ```
 
@@ -1732,16 +1923,18 @@ struct cache {
   reloco::malloc_allocator<> heap_{reloco::default_allocator(), 64 * 1024};
   std::optional<reloco::vector<int>> v_;
   void init() noexcept {
-    v_.emplace(heap_.ref());
+    RULES_UNSAFE("the cache and the vector built from its allocator stay on this thread") { v_.emplace(heap_.ref()); }
     for (int i = 0; i < 8; ++i)
-      (void)v_->try_push_back(i);
+      (void)v_.value().try_push_back(i);
   }
 };
 } // namespace b9_order_ok
 void good_allocator_member_declared_first() {
   auto c = std::make_unique<b9_order_ok::cache>();
-  c->init();
-  sink((*c->v_)[0]);
+  RULES_UNSAFE("c was made just above: it is not null") {
+    c->init();
+    sink(c->v_.value()[0]);
+  }
 }
 ```
 
@@ -1756,7 +1949,7 @@ An item that refers into the iterator producing it (its buffer, or the inner ran
 - **Rust:** lending iterators: fn next<'a>(&'a mut self) -> Option<Self::Item<'a>>.
 - **Prevents:** reading an item after the iterator reallocated or replaced the storage it refers into.
 - **Derived:** from next()'s body: whether the returned item refers into the iterator's own members.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B10_lending_iterators.cpp`
 
 Reported (`item_used_after_next`):
@@ -1765,8 +1958,8 @@ Reported (`item_used_after_next`):
 void bad_item_used_after_next() {
   b10::line_reader r;
   auto first = r.next();
-  auto second = r.next(); // expect: reloco-lending-iterator|reloco-borrow-check
-  sink(first->front() + second->front());
+  auto second = r.next(); // expect: reloco-borrow
+  sink(first.value().at(0) + second.value().at(0));
 }
 ```
 
@@ -1776,9 +1969,9 @@ Accepted (`item_used_before_next`):
 void good_item_used_before_next() {
   b10::line_reader r;
   auto first = r.next();
-  sink(first->front());
+  sink(first.value().at(0));
   auto second = r.next();
-  sink(second->front());
+  sink(second.value().at(0));
 }
 ```
 
@@ -1793,7 +1986,7 @@ Every heap object has exactly one owner at a time, and an owner may not be destr
 - **Rust:** Box has one owner; a closure cannot overwrite the Box<dyn FnMut> it is called through (the call holds &mut to it).
 - **Prevents:** double free from two owners of one pointer; a callable destroying its own state mid-call.
 - **Derived:** owners from the owning types and from what a body passes to an owning constructor; self-reset from the closure body and the wrapper it is stored in.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/B11_ownership.cpp`
 
 Reported (`second_owner_from_get`):
@@ -1801,8 +1994,10 @@ Reported (`second_owner_from_get`):
 ```cpp
 void bad_second_owner_from_get() {
   auto p = std::make_unique<std::string>(40, 'x');
-  std::unique_ptr<std::string> second(p.get()); // expect: reloco-double-owner|reloco-borrow-check
-  sink(static_cast<long>(second->size()));
+  std::unique_ptr<std::string> second(p.get()); // expect: reloco-unsafe
+  RULES_UNSAFE("second owns the string p does: this is the double owner the rule rejects") {
+    sink(static_cast<long>(second->size()));
+  }
 }
 ```
 
@@ -1812,7 +2007,7 @@ Accepted (`ownership_moved`):
 void good_ownership_moved() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> second = std::move(p);
-  sink(static_cast<long>(second->size()));
+  RULES_UNSAFE("second took p's string, made just above: it is not null") { sink(static_cast<long>(second->size())); }
 }
 ```
 
@@ -1829,7 +2024,7 @@ No value is read before it is initialised: locals, members, and objects filled t
 - **Rust:** definite initialisation: `let x; if c { x = 1 } use(x)` is rejected; every field is set by the constructor expression.
 - **Prevents:** reading indeterminate memory (a garbage pointer, index or size).
 - **Derived:** definite assignment along every path from the declaration to each read. A declaration without an initialiser is fine when every path assigns it before the first read.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C1_initialization.cpp`
 
 Reported (`local_read_on_some_path`):
@@ -1864,23 +2059,21 @@ All cases: bad: `local_read_on_some_path`, `member_without_initialiser`, `out_pa
 
 ### C2: Bounds
 
-Every element access is in bounds: an index the analyzer proves in range, or an access that checks it. Raw pointer arithmetic and C arrays, which carry no bounds, belong to unsafe code.
+Every element access in safe code checks its index. An access that does not (std operator[], data()[i], raw pointer arithmetic) and C arrays, which carry no bounds, belong to unsafe code, however well the index is guarded around them.
 
-Hint:      RELOCO_CHECKED on an operator that checks its argument.
-
-- **Rust:** indexing panics when out of range; get_unchecked and pointer offsets are unsafe.
+- **Rust:** indexing panics when out of range; get_unchecked, pointer offsets and C arrays behind raw pointers are unsafe.
 - **Prevents:** buffer overflow and underflow.
-- **Derived:** value ranges of indices (loop bounds, comparisons with size()); which operators check (their bodies).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** which accessors check (their bodies, the standard library's table).
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C2_bounds.cpp`
 
 Reported (`c_array_overflow`):
 
 ```cpp
 void bad_c_array_overflow() {
-  int a[4] = {1, 2, 3, 4}; // expect: reloco-no-c-array
+  int a[4] = {1, 2, 3, 4}; // expect: reloco-unsafe
   for (int i = 0; i <= 4; ++i)
-    sink(a[i]);
+    sink(a[i]); // expect: reloco-unsafe
 }
 ```
 
@@ -1900,12 +2093,12 @@ All cases: bad: `c_array_overflow`, `negative_index`, `unchecked_operator`, `ind
 
 ### C3: Size arithmetic
 
-Arithmetic that produces a size, an index or an allocation length may not silently overflow, wrap or narrow.
+A size, an index or an allocation length computed wrongly (wrapped, truncated) cannot reach memory it does not own: the accesses that use it check their bounds (C2), so the wrong size fails there. Signed overflow and the other arithmetic UB trap at run time (the trap flags reloco builds with), not in this checker.
 
-- **Rust:** overflow panics in debug builds; wrapping and truncation are spelled (wrapping_mul, `as`, try_from).
+- **Rust:** `as` truncates silently and release builds wrap; memory safety comes from checked indexing.
 - **Prevents:** an allocation smaller than the writes that follow it.
-- **Derived:** value ranges along the flow from the inputs to the size.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** the unchecked accesses (C2) that would let a wrong size through.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C3_size_arithmetic.cpp`
 
 Reported (`truncated_length`):
@@ -1913,11 +2106,11 @@ Reported (`truncated_length`):
 ```cpp
 void bad_truncated_length() {
   const std::size_t count = 70000 + rules::zero();
-  const auto len = static_cast<std::uint16_t>(count); // expect: reloco-narrowing-flow
+  const auto len = static_cast<std::uint16_t>(count); // truncates: the buffer is smaller than count
   std::vector<char> buf(len);
   char *p = buf.data();
   for (std::size_t i = 0; i < count; ++i)
-    p[i] = 'x';
+    p[i] = 'x'; // expect: reloco-unsafe
 }
 ```
 
@@ -1944,8 +2137,8 @@ An object that may be empty (a nullable pointer, an optional, an expected, a mov
 
 - **Rust:** Option<T> must be matched or unwrapped; unwrap() panics instead of reading garbage.
 - **Prevents:** null dereference, reading an empty optional's storage.
-- **Derived:** emptiness from the code: a check on the path (`if (p)`, `has_value()`), construction from a value, or a checked accessor (RELOCO_CHECKED) that stops the program.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** which accessors check (their bodies, the standard library's table): an unchecked one (std::unique_ptr and std::optional `*`) belongs to unsafe code, however well it is guarded, as in Rust.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C4_empty_access.cpp`
 
 Reported (`unchecked_nullable_owner`):
@@ -1953,7 +2146,7 @@ Reported (`unchecked_nullable_owner`):
 ```cpp
 void bad_unchecked_nullable_owner() {
   auto p = c4::maybe(rules::zero_int());
-  sink(*p); // expect: reloco-checked-operator
+  sink(*p); // expect: reloco-unsafe
 }
 ```
 
@@ -1961,7 +2154,8 @@ Accepted (`checked_nullable_owner`):
 
 ```cpp
 void good_checked_nullable_owner() {
-  auto p = c4::maybe(rules::zero_int());
+  // reloco::unique_ptr's operator* asserts, as Rust's unwrap() panics.
+  auto p = c4::maybe_checked(rules::zero_int());
   if (p)
     sink(*p);
 }
@@ -1973,12 +2167,12 @@ All cases: bad: `unchecked_nullable_owner`, `unchecked_std_optional`; good: `che
 
 ### C5: Type confusion
 
-Memory is read only as the type it holds: no reinterpret_cast or C cast between unrelated object types, no unchecked downcast, no union member read other than the one last written.
+Memory is read only as the type it holds. A reinterpret_cast or C cast between unrelated object types, an unchecked downcast and a union member read belong to unsafe code; safe code uses a variant's checked access.
 
 - **Rust:** transmute and raw pointer casts are unsafe; enums carry their tag.
 - **Prevents:** type confusion: reading an integer as a pointer, a base as a larger derived object.
-- **Derived:** casts and union accesses in the code; downcasts are checked by the dynamic type (variant index, dynamic_cast result) or proven by construction.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** casts and union reads in the code (writing a union member is safe and initializes the union, as in Rust); checked access through the dynamic type (variant index, dynamic_cast result).
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C5_type_confusion.cpp`
 
 Reported (`reinterpret_to_larger_type`):
@@ -1986,8 +2180,8 @@ Reported (`reinterpret_to_larger_type`):
 ```cpp
 void bad_reinterpret_to_larger_type() {
   auto s = std::make_unique<c5::shape>();
-  auto *sq = reinterpret_cast<c5::square *>(s.get()); // expect: reloco-banned-construct
-  sink(static_cast<long>(sq->name.size()));
+  auto *sq = reinterpret_cast<c5::square *>(s.get()); // expect: reloco-unsafe
+  sink(static_cast<long>(sq->name.size()));            // expect: reloco-unsafe
 }
 ```
 
@@ -1996,8 +2190,8 @@ Accepted (`variant_checked_access`):
 ```cpp
 void good_variant_checked_access() {
   reloco::variant<long, std::string> v(std::string(40, 'x'));
-  if (const auto *s = std::get_if<std::string>(&v))
-    sink(static_cast<long>(s->size()));
+  if (auto s = v.try_get<std::string>())
+    sink(static_cast<long>(s.value().get().size()));
 }
 ```
 
@@ -2009,24 +2203,24 @@ All cases: bad: `reinterpret_to_larger_type`, `wrong_static_downcast`, `union_re
 
 A class that releases a resource in its destructor may not be copied by the compiler's memberwise copy: its copy operations are deleted or written to duplicate the resource, and its move operations leave the source without it.
 
-- **Rust:** Box<T> is not Copy; Clone is written by hand; a moved-from value is never dropped.
+- **Rust:** a Drop type cannot be Copy (E0184); Clone is written by hand; a moved-from value is never dropped. The raw allocation and release are unsafe code, as in Rust.
 - **Prevents:** double free and use after free through two objects that both own one resource.
 - **Derived:** from the destructor body (it releases a member) and the copy and move operations the class has.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C6_copied_owner.cpp`
 
 Reported (`implicitly_copyable_owner`):
 
 ```cpp
 namespace c6_owner {
-class RELOCO_OWNER buffer { // expect: reloco-rule-of-five
+class RELOCO_OWNER buffer { // expect: reloco-borrow
 public:
-  buffer() : data_(new int[16]()) {}
-  ~buffer() { delete[] data_; }
-  int first() const { return data_[0]; }
+  buffer() { RULES_UNSAFE("data_ is released once, by the destructor") { data_ = new int[16](); } }
+  ~buffer() { RULES_UNSAFE("data_ is null or the array the constructor allocated") { delete[] data_; } }
+  int first() const { RULES_UNSAFE("data_ holds 16 ints") { return data_[0]; } }
 
 private:
-  int *data_;
+  int *data_ = nullptr;
 };
 } // namespace c6_owner
 void bad_implicitly_copyable_owner() {
@@ -2045,7 +2239,7 @@ Accepted (`move_only_owner`):
 namespace c6_owner_ok {
 class RELOCO_OWNER buffer {
 public:
-  buffer() : data_(new int[16]()) {}
+  buffer() { RULES_UNSAFE("data_ is released once, by the destructor") { data_ = new int[16](); } }
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
   buffer(buffer &&o) noexcept : data_(std::exchange(o.data_, nullptr)) {}
@@ -2053,11 +2247,11 @@ public:
     std::swap(data_, o.data_);
     return *this;
   }
-  ~buffer() { delete[] data_; }
-  int first() const { return data_[0]; }
+  ~buffer() { RULES_UNSAFE("data_ is null or the array the constructor allocated") { delete[] data_; } }
+  int first() const { RULES_UNSAFE("data_ holds 16 ints") { return data_[0]; } }
 
 private:
-  int *data_;
+  int *data_ = nullptr;
 };
 } // namespace c6_owner_ok
 void good_move_only_owner() {
@@ -2077,15 +2271,15 @@ An object is destroyed as the type it was created as. Deleting (or owning throug
 
 - **Rust:** Box<dyn Trait> always drops through the vtable.
 - **Prevents:** freeing with the wrong size, skipping the derived destructor (its members leak or stay registered).
-- **Derived:** conversions of an owning pointer from derived to base, and whether the base destructor is virtual.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** conversions of std::unique_ptr from derived to base, and whether the base destructor is virtual (shared_ptr and reloco's owners keep the creating type's deleter).
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C7_polymorphic_destruction.cpp`
 
 Reported (`delete_through_non_virtual_base`):
 
 ```cpp
 namespace c7 {
-struct base { // expect: reloco-polymorphic-delete @owner
+struct base {
   int id = 1;
 };
 struct derived : base {
@@ -2093,8 +2287,8 @@ struct derived : base {
 };
 } // namespace c7
 void bad_delete_through_non_virtual_base() {
-  std::unique_ptr<c7::base> p = std::make_unique<c7::derived>(); // expect: reloco-polymorphic-delete @owner
-  sink(p->id);
+  std::unique_ptr<c7::base> p = std::make_unique<c7::derived>(); // expect: reloco-borrow
+  RULES_UNSAFE("p was just made from make_unique, so it is not null") { sink(p->id); }
 }
 ```
 
@@ -2112,7 +2306,7 @@ struct derived : base {
 } // namespace c7_ok
 void good_delete_through_virtual_base() {
   std::unique_ptr<c7_ok::base> p = std::make_unique<c7_ok::derived>();
-  sink(p->id);
+  RULES_UNSAFE("p was just made from make_unique, so it is not null") { sink(p->id); }
 }
 ```
 
@@ -2122,14 +2316,14 @@ All cases: bad: `delete_through_non_virtual_base`; good: `delete_through_virtual
 
 ### C8: Construction dispatch
 
-A constructor or destructor does not call a virtual function of its own object, directly or through a member it calls: the derived part does not exist yet (or any more), and a pure virtual has no body to run.
+A constructor or destructor does not reach a pure virtual function of its own object, directly or through a member it calls: the derived part does not exist yet (or any more), so the call dispatches to the class being built, where a pure virtual has no body to run. (A call to a virtual with a body runs that class's version, which is defined behaviour.)
 
 The bad cases end in "pure virtual method called", not a sanitizer report, so they are not run.
 
 - **Rust:** no inheritance; a trait object exists only after its value is complete.
 - **Prevents:** calling a pure virtual function (undefined behaviour: the program dies through the runtime's handler).
 - **Derived:** calls on `this` reachable from constructor and destructor bodies.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C8_construction_dispatch.cpp`
 
 Reported (`pure_virtual_from_constructor`):
@@ -2139,7 +2333,7 @@ namespace c8 {
 struct task {
   task() { start(); }
   virtual ~task() = default;
-  void start() { sink(run()); } // expect: reloco-virtual-call-in-ctor
+  void start() { sink(run()); } // expect: reloco-uninit
   virtual long run() = 0;
 };
 struct job : task {
@@ -2168,12 +2362,12 @@ All cases: bad: `pure_virtual_from_constructor`, `virtual_from_destructor`; good
 
 ### C9: Static lifetime
 
-An object with static storage is used only while it is alive: not before its dynamic initialisation ran, not after its destructor ran at exit. Statics are constant-initialised, or are atomics and locks.
+An object with static storage is used only while it is alive: not before its dynamic initialisation ran, not after its destructor ran at exit. Safe code uses only statics that are constant, or are atomics, locks and cells built for sharing; any other mutable static is reached in unsafe code, as Rust's `static mut`.
 
 - **Rust:** statics are const-initialised and never dropped; lazy ones (LazyLock) are never dropped either.
 - **Prevents:** use of a static before construction (initialisation order across translation units) or after destruction (destruction order at exit).
-- **Derived:** whether a static's initialiser is a constant expression and its destructor trivial.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** whether a static is constant or of a sharing type (atomic, lock, once/lazy cell).
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/C9_static_lifetime.cpp`
 
 Reported (`static_used_after_destruction`):
@@ -2181,15 +2375,15 @@ Reported (`static_used_after_destruction`):
 ```cpp
 namespace c9 {
 inline std::vector<int> &registry() {
-  static std::vector<int> r; // expect: reloco-mutable-global
-  return r;
+  static std::vector<int> r;
+  return r; // expect: reloco-unsafe
 }
 struct logger {
   ~logger() { registry().push_back(1); } // runs at exit, after `r` (constructed later) was destroyed
 };
 } // namespace c9
 void bad_static_used_after_destruction() {
-  static c9::logger l; // expect: reloco-mutable-global
+  static c9::logger l; // its destructor runs at exit and reaches registry() through the unsafe use above
   c9::registry().push_back(0);
   sink(static_cast<long>(c9::registry().size()));
 }
@@ -2200,8 +2394,8 @@ Accepted (`constant_initialised_static`):
 ```cpp
 namespace c9_ok {
 inline int lookup(int i) {
-  static constexpr int table[4] = {1, 2, 3, 4}; // NOLINT(reloco-no-c-array): constant table
-  return table[i & 3];
+  static constexpr reloco::array<int, 4> table{1, 2, 3, 4};
+  return table[static_cast<std::size_t>(i & 3)];
 }
 } // namespace c9_ok
 void good_constant_initialised_static() { sink(c9_ok::lookup(2)); }
@@ -2220,7 +2414,7 @@ Only values that are safe to move to another thread (Send) cross a thread bounda
 - **Rust:** the Send and Sync traits, inferred from the fields.
 - **Prevents:** data races (a torn or stale read of a size or a pointer becomes an out-of-bounds or freed access).
 - **Derived:** from the fields: atomics, locks and types whose members are Sync are Sync; a plain mutable object shared by reference is not. RELOCO_SEND / RELOCO_SYNC on a class state a claim the fields must support or unsafe code must justify. An allocator_ref is Send and Sync, so it is built only from a Sync allocator context: an unsynchronized one (an arena, a null_mutex lock) gives one only unsafely.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/D1_send_sync.cpp`
 
 Reported (`shared_plain_counter`): The thread borrows the counter exclusively until the scope ends: the body's own changes conflict with it.
@@ -2257,7 +2451,7 @@ void good_shared_atomic_counter() {
 }
 ```
 
-All cases: bad: `shared_plain_counter`, `borrow_into_unscoped_thread`, `unsynchronized_context_behind_a_safe_handle`; good: `shared_atomic_counter`, `moved_into_thread`, `locked_allocator_shared_by_threads`.
+All cases: bad: `shared_plain_counter`, `borrow_into_unscoped_thread`, `unsynchronized_context_behind_a_safe_handle`, `unsynchronized_capture_in_multi_threaded_callback`, `unsynchronized_capture_in_multi_threaded_operation_handler`, `thread_bound_reference_across_multi_threaded_sleep`, `child_on_multi_threaded_reactor_moves_the_parent`, `when_all_over_a_child_that_moves`, `migrating_task_on_single_threaded_reactor`, `thread_bound_parameter_spawned_on_multi_threaded_reactor`; good: `shared_atomic_counter`, `moved_into_thread`, `locked_allocator_shared_by_threads`, `unsynchronized_capture_in_single_threaded_callback`, `atomic_capture_in_multi_threaded_callback`, `thread_bound_reference_across_single_threaded_sleep`, `owned_values_across_multi_threaded_sleep`, `staying_task_on_single_threaded_reactor`, `send_parameter_spawned_on_multi_threaded_reactor`.
 
 <a id="library-d2-thread-borrows"></a>
 
@@ -2268,7 +2462,7 @@ A thread may borrow a local only inside a scope, which joins it before the scope
 - **Rust:** thread::spawn requires F: Send + 'static; thread::scope lets threads borrow locals because it joins them.
 - **Prevents:** a thread reading or writing a local after its scope ended.
 - **Derived:** a parameter marked RELOCO_REQUIRE_STATIC takes no borrow of a local; a scope keeps what its threads borrow (RELOCO_KEEPS_BORROWS) until it ends.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/D2_thread_borrows.cpp`
 
 Reported (`handle_outlives_borrowed_local`):
@@ -2319,7 +2513,7 @@ Hint:      RELOCO_GUARDED_BY(lock) on members, for Clang's -Wthread-safety.
 - **Rust:** Mutex<T> hands out T only through MutexGuard, whose deref borrows the guard.
 - **Prevents:** data races on the protected state.
 - **Derived:** a guard's accessors borrow the guard (A1); threads that share an object share it as const (D1, D2).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/D3_guarded_data.cpp`
 
 Reported (`reference_outlives_guard`):
@@ -2372,7 +2566,7 @@ A mutable object with static storage is reached by every thread, so it must be S
 - **Rust:** static mut is unsafe to touch, at each use; a plain static must be Sync.
 - **Prevents:** data races on global state.
 - **Derived:** the type of the static (D1).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/D4_globals.cpp`
 
 Reported (`plain_global_from_two_threads`):
@@ -2419,10 +2613,10 @@ All cases: bad: `plain_global_from_two_threads`; good: `atomic_global_from_two_t
 
 An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. A type that holds its own address is non-movable, or its move fixes the address up.
 
-- **Rust:** Pin<&mut T> for !Unpin types; self-referential types cannot be moved once pinned.
+- **Rust:** Pin<&mut T> for !Unpin types; self-referential types cannot be moved once pinned; safe code keeps an index instead of a pointer into itself, and a move that re-points the address is unsafe code.
 - **Prevents:** reaching the moved-from or destroyed original through a stale self-pointer or registration.
 - **Derived:** members initialised from the object's own address or its other members (`cur_(buf_)`); moves and copies of objects other code has borrowed (B1); the class's move and copy operations.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/E1_pinning.cpp`
 
 Reported (`self_pointer_survives_move`):
@@ -2431,12 +2625,14 @@ Reported (`self_pointer_survives_move`):
 namespace e1_self {
 struct RELOCO_POINTER cursor_buffer {
   reloco::array<char, 16> buf_{};
-  char *cur_ = buf_.data(); // expect: reloco-member-order|reloco-pinned
-  void put(char c) { *cur_++ = c; }
+  char *cur_ = buf_.data(); // expect: reloco-borrow
+  void put(char c) {
+    RULES_UNSAFE("cur_ points into buf_, which has room for every put the test makes") { *cur_++ = c; }
+  }
 };
 } // namespace e1_self
 void bad_self_pointer_survives_move() {
-  auto a = std::make_unique<e1_self::cursor_buffer>();
+  auto a = reloco::unique_ptr<e1_self::cursor_buffer>::try_create().value();
   a->put('x');
   e1_self::cursor_buffer b = std::move(*a); // b.cur_ still points into *a
   a.reset();
@@ -2454,14 +2650,20 @@ struct RELOCO_POINTER cursor_buffer {
   cursor_buffer() = default;
   cursor_buffer(const cursor_buffer &) = delete;
   cursor_buffer &operator=(const cursor_buffer &) = delete;
-  cursor_buffer(cursor_buffer &&o) noexcept : buf_(o.buf_), cur_(buf_.data() + (o.cur_ - o.buf_.data())) {}
+  cursor_buffer(cursor_buffer &&o) noexcept : buf_(o.buf_) {
+    RULES_UNSAFE("o.cur_ points into o.buf_; the same offset into the copied buf_ is in bounds") {
+      cur_ = buf_.data() + (o.cur_ - o.buf_.data());
+    }
+  }
   cursor_buffer &operator=(cursor_buffer &&) = delete;
   ~cursor_buffer() = default;
-  void put(char c) { *cur_++ = c; }
+  void put(char c) {
+    RULES_UNSAFE("cur_ points into buf_, which has room for every put the test makes") { *cur_++ = c; }
+  }
 };
 } // namespace e1_fix
 void good_self_pointer_fixed_on_move() {
-  auto a = std::make_unique<e1_fix::cursor_buffer>();
+  auto a = reloco::unique_ptr<e1_fix::cursor_buffer>::try_create().value();
   a->put('x');
   e1_fix::cursor_buffer b = std::move(*a);
   a.reset();
@@ -2480,7 +2682,7 @@ A buffer or object handed to an operation that completes later (a reactor read, 
 - **Rust:** completion-based I/O takes ownership of the buffer (io_uring's owned buffers); a borrowed buffer must outlive the future that uses it.
 - **Prevents:** the operation writing into, or reading from, memory that was freed in the meantime.
 - **Derived:** the submitting call keeps its argument (A2, B6); the borrow ends at completion or confirmed cancellation, which the operation object's lifetime tracks.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/E2_async_operations.cpp`
 
 Reported (`buffer_dies_before_completion`):
@@ -2492,9 +2694,9 @@ void bad_buffer_dies_before_completion() {
     reloco::vector<char> buf;
     for (int i = 0; i < 64; ++i)
       (void)buf.try_push_back('.');
-    r.submit(reloco::span<char>(buf)); // expect: reloco-borrow-check @dies
+    r.submit(reloco::span<char>(buf)); // expect: reloco-borrow @dies
   }
-  r.complete(); // expect: reloco-borrow-check @dies
+  r.complete(); // expect: reloco-borrow @dies
 }
 ```
 
@@ -2518,12 +2720,12 @@ All cases: bad: `buffer_dies_before_completion`, `buffer_reallocated_while_pendi
 
 ### E3: Coroutines
 
-A coroutine frame outlives the call that created it. What the frame refers to must outlive the frame: reference parameters (B6), and the captures of a lambda coroutine, which live in the closure object rather than in the frame. A borrow of state other tasks can change may not be held across a suspension point.
+A coroutine frame outlives the call that created it. What the frame refers to must outlive the frame: reference parameters (B6), and the captures of a lambda coroutine, which live in the closure object rather than in the frame. A task borrows its reference arguments for its whole life, so two tasks may share state only through a cell, whose borrows end before the task suspends.
 
-- **Rust:** async blocks borrow what they capture for the life of the future; a RefCell borrow held across .await panics when another task borrows.
+- **Rust:** async blocks borrow what they capture for the life of the future; two futures cannot hold `&mut` and `&` of the same value; shared state goes through RefCell, whose borrow held across .await panics.
 - **Prevents:** a resumed coroutine reading a dead closure or a dead argument; reading through a reference another task invalidated while this one was suspended.
-- **Derived:** frames from coroutine bodies; what is shared with other tasks from how the task was spawned (its reference and pointer arguments).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Derived:** frames from coroutine bodies; what a task borrows from its reference parameters.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/E3_coroutines.cpp`
 
 Reported (`lambda_coroutine_captures_die`):
@@ -2532,8 +2734,8 @@ Reported (`lambda_coroutine_captures_die`):
 void bad_lambda_coroutine_captures_die() {
   reloco::static_executor<1> ex;
   // The closure is a temporary: it dies at the end of the statement, and the frame refers to its captures.
-  (void)ex.try_spawn([s = std::string(40, 'x')]() -> reloco::task<void> { // expect: reloco-borrow-check
-    sink(s[0]);
+  (void)ex.try_spawn([s = std::string(40, 'x')]() -> reloco::task<void> { // expect: reloco-borrow
+    sink(s.at(0));
     co_return;
   }());
   ex.run_until_idle();
@@ -2546,7 +2748,7 @@ Accepted (`coroutine_takes_argument_by_value`):
 void good_coroutine_takes_argument_by_value() {
   reloco::static_executor<1> ex;
   (void)ex.try_spawn([](std::string s) -> reloco::task<void> {
-    sink(s[0]); // a parameter lives in the frame
+    sink(s.at(0)); // a parameter lives in the frame
     co_return;
   }(std::string(40, 'x')));
   ex.run_until_idle();
@@ -2564,7 +2766,7 @@ Memory is returned to the allocator that handed it out. Safe code never pairs al
 - **Rust:** Box<T, A> and Vec<T, A> keep their allocator; Allocator::deallocate is unsafe.
 - **Prevents:** freeing into the wrong heap, which corrupts it or frees memory still in use.
 - **Derived:** calls to unsafe-tier allocation functions outside unsafe code (X1); container operations are checked by running them (the good cases).
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/E4_allocators.cpp`
 
 Reported (`free_into_another_allocator`):
@@ -2575,8 +2777,8 @@ void bad_free_into_another_allocator() {
   reloco::allocator_ref from;
   RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { from = arena.ref(); }
   reloco::allocator_ref to = reloco::default_allocator();
-  auto block = from.allocate(64, 8); // expect: reloco-unsafe-call-scope
-  to.deallocate(block->ptr, 64);     // expect: reloco-unsafe-call-scope
+  auto block = from.allocate(64, 8); // expect: reloco-unsafe
+  to.deallocate(block->ptr, 64);     // expect: reloco-unsafe
 }
 ```
 
@@ -2611,7 +2813,7 @@ The one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") 
 
 - **Rust:** unsafe blocks and unsafe fn; the borrow checker runs inside both.
 - **Derived:** nothing: the mark is the only annotation the analyzer trusts without checking.
-- **Checks:** `reloco-borrow`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
 - **Spec:** `reloco-tidy/spec/library/X1_exemptions.cpp`
 
 Reported (`unsafe_block_is_still_borrow_checked`):
@@ -2619,7 +2821,7 @@ Reported (`unsafe_block_is_still_borrow_checked`):
 ```cpp
 void bad_unsafe_block_is_still_borrow_checked() {
   std::vector<int> v(1, 7);
-  const int &r = v[0];
+  const int &r = v.at(0);
   RELOCO_UNSAFE("wrongly assumes push_back keeps r valid") {
     v.push_back(8); // expect: reloco-borrow
   }

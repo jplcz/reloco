@@ -87,23 +87,41 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     int max_fd = b.wakeup.fd();
     // the FD_* macros index into the sets
 
-    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.read_set); }
-    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.write_set); }
-    RELOCO_UNSAFE("@@REASON@@") { FD_ZERO(&b.except_set); }
-    RELOCO_UNSAFE("@@REASON@@") { FD_SET(b.wakeup.fd(), &b.read_set); }
+    RELOCO_UNSAFE("the set is a member of this backend, and FD_ZERO clears exactly its storage") {
+      FD_ZERO(&b.read_set);
+    }
+    RELOCO_UNSAFE("the set is a member of this backend, and FD_ZERO clears exactly its storage") {
+      FD_ZERO(&b.write_set);
+    }
+    RELOCO_UNSAFE("the set is a member of this backend, and FD_ZERO clears exactly its storage") {
+      FD_ZERO(&b.except_set);
+    }
+    RELOCO_UNSAFE(
+        "open refused a wakeup descriptor at or above FD_SETSIZE (checked there), so FD_SET indexes inside the set") {
+      FD_SET(b.wakeup.fd(), &b.read_set);
+    }
     for (std::size_t i = 0; i < n; ++i) {
       const auto &e = b.table.entry_at(i);
       if (!e.enabled) {
         continue;
       }
       if (e.wanted.any_of(io_events::readable())) {
-        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.read_set); }
+        RELOCO_UNSAFE("arm refused descriptors at or above FD_SETSIZE (checked when registered), so FD_SET indexes "
+                      "inside the set") {
+          FD_SET(e.fd, &b.read_set);
+        }
       }
       if (e.wanted.any_of(io_events::writable())) {
-        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.write_set); }
+        RELOCO_UNSAFE("arm refused descriptors at or above FD_SETSIZE (checked when registered), so FD_SET indexes "
+                      "inside the set") {
+          FD_SET(e.fd, &b.write_set);
+        }
       }
       if (e.wanted.any_of(io_events::priority())) {
-        RELOCO_UNSAFE("@@REASON@@") { FD_SET(e.fd, &b.except_set); }
+        RELOCO_UNSAFE("arm refused descriptors at or above FD_SETSIZE (checked when registered), so FD_SET indexes "
+                      "inside the set") {
+          FD_SET(e.fd, &b.except_set);
+        }
       }
       max_fd = e.fd > max_fd ? e.fd : max_fd;
     }
@@ -118,7 +136,8 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_select_pl
     }
     // the fd sets hold only descriptors below FD_SETSIZE, and max_fd is the largest of them
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the sets and tv are this call's live objects, holding only descriptors below FD_SETSIZE, and max_fd "
+                  "is the largest of them") {
       const int rc = ::select(max_fd + 1, &b.read_set, &b.write_set, &b.except_set, left.has_value() ? &tv : nullptr);
 
       if (rc < 0) {

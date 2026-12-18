@@ -465,6 +465,10 @@ RELOCO_API json_writer &json_writer::float_bits(std::uint64_t double_bits) noexc
     n = *r;
   } else {
     n = format_float_(double_bits, buf.as_span());
+    if (n > buf.size()) { // a custom formatter claimed more characters than it was given
+      fail(error::capacity_exceeded);
+      return *this;
+    }
   }
   if (n == 0) {
     return null(); // NaN and infinities have no JSON form

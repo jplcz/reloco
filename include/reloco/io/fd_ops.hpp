@@ -87,7 +87,7 @@ namespace detail::fd {
 /** @brief A byte count from a system call that succeeded (`n >= 0`). */
 [[nodiscard]] inline std::size_t to_count(ssize_t n) noexcept {
   RELOCO_DEBUG_ASSERT(n >= 0, "io: negative byte count");
-  // NOLINTNEXTLINE(reloco-narrowing-flow): only called for n >= 0 (asserted above).
+  // Only called for n >= 0 (asserted above).
   return static_cast<std::size_t>(n);
 }
 
@@ -103,13 +103,17 @@ public:
 
   [[nodiscard]] int fd() const noexcept { return fd_; }
 
-  read_some_op(int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : fd_(fd), buf_(buf) {}
+  read_some_op(int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : fd_(fd), buf_(buf) {}
 
   [[nodiscard]] optional<result<std::size_t>> attempt() noexcept {
     for (;;) {
       ssize_t n = 0;
       // read writes at most buf_.size() bytes into buf_
-      RELOCO_UNSAFE("@@REASON@@") { n = ::read(fd_, buf_.data(), buf_.size()); }
+      RELOCO_UNSAFE(
+          "buf_ is the caller's span, borrowed for the operation, and read writes at most buf_.size() bytes into it") {
+        n = ::read(fd_, buf_.data(), buf_.size());
+      }
       if (n >= 0) {
         return result<std::size_t>(to_count(n));
       }
@@ -136,14 +140,18 @@ public:
 
   [[nodiscard]] int fd() const noexcept { return fd_; }
 
-  read_all_op(int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : fd_(fd), buf_(buf) {}
+  read_all_op(int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : fd_(fd), buf_(buf) {}
 
   [[nodiscard]] optional<result<std::size_t>> attempt() noexcept {
     while (done_ < buf_.size()) {
       const span<std::byte> rest = buf_.subspan(done_);
       ssize_t n = 0;
       // read writes at most rest.size() bytes into rest
-      RELOCO_UNSAFE("@@REASON@@") { n = ::read(fd_, rest.data(), rest.size()); }
+      RELOCO_UNSAFE("rest is inside buf_, the caller's span borrowed for the operation, and read writes at most "
+                    "rest.size() bytes") {
+        n = ::read(fd_, rest.data(), rest.size());
+      }
       if (n == 0) {
         break; // end of file: a short count
       }
@@ -204,7 +212,7 @@ public:
 
   [[nodiscard]] int fd() const noexcept { return writer_.fd(); }
 
-  write_some_op(int fd, span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+  write_some_op(int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : writer_(fd), data_(data) {}
 
   [[nodiscard]] optional<result<std::size_t>> attempt() noexcept {
@@ -236,7 +244,7 @@ public:
 
   [[nodiscard]] int fd() const noexcept { return writer_.fd(); }
 
-  write_all_op(int fd, span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+  write_all_op(int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : writer_(fd), data_(data) {}
 
   [[nodiscard]] optional<result<std::size_t>> attempt() noexcept {
@@ -323,7 +331,9 @@ public:
       int rc = 0;
       // addr_ holds a socket address of len_ bytes, one of the families async_connect accepts
 
-      RELOCO_UNSAFE("@@REASON@@") { rc = ::connect(fd_, reinterpret_cast<const sockaddr *>(&addr_), len_); }
+      RELOCO_UNSAFE("addr_ holds a socket address of len_ bytes, one of the families async_connect accepts") {
+        rc = ::connect(fd_, reinterpret_cast<const sockaddr *>(&addr_), len_);
+      }
 
       if (rc == 0) {
         return result<void>();
@@ -339,7 +349,9 @@ public:
     int rc = 0;
     // err and len are live locals of the sizes getsockopt is told
 
-    RELOCO_UNSAFE("@@REASON@@") { rc = ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len); }
+    RELOCO_UNSAFE("err and len are live locals of the sizes getsockopt is told") {
+      rc = ::getsockopt(fd_, SOL_SOCKET, SO_ERROR, &err, &len);
+    }
 
     if (rc != 0) {
       return result<void>(reloco::unexpected(detail::posix::last_error()));
@@ -417,7 +429,9 @@ public:
   void cancel() noexcept { request_cancel(); }
 
   /** @brief Starts @p op; the `async_*` functions call this. @p handler gets the outcome on the reactor. */
-  template <typename Handler> void start(Op op, Handler &&handler, value_ptr<const cancel_signal> cancel) noexcept {
+  template <typename Handler>
+  void start(Op op, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+             value_ptr<const cancel_signal> cancel) noexcept {
     static_assert(std::is_nothrow_invocable_v<Handler &, result<value_type>>,
                   "io: the handler must be callable noexcept with result<T>");
     RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
@@ -426,7 +440,8 @@ public:
     op_.emplace(std::move(op));
     cancel_requested_.store(false, std::memory_order_relaxed);
     state_.store(attempting, std::memory_order_release); // the caller tries first
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("cancel is null or the signal the async_* caller passed by reference with capture_by_this, which "
+                  "outlives the operation") {
       if (cancel && cancel->emitted()) {
         settle(reloco::unexpected(error::operation_canceled));
         return;
@@ -438,7 +453,10 @@ public:
     }
     state_.store(idle, std::memory_order_release);
     if (cancel) {
-      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel); } // runs soon if emitted meanwhile
+      RELOCO_UNSAFE("cancel is not null (checked above) and is the signal the async_* caller passed, which outlives "
+                    "the operation; the slot disconnects when the operation settles or dies") {
+        slot_.connect(*cancel);
+      } // runs soon if emitted meanwhile
     }
     const int fd = op_->fd();
     const result<void> armed =
@@ -457,7 +475,8 @@ public:
 
   /** @brief Ends at once with @p e, through @p handler on the reactor, like any other outcome: for an operation
    * that cannot even start. */
-  template <typename Handler> void fail(Handler &&handler, error e) noexcept {
+  template <typename Handler>
+  void fail(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>), error e) noexcept {
     static_assert(std::is_nothrow_invocable_v<Handler &, result<value_type>>,
                   "io: the handler must be callable noexcept with result<T>");
     RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
@@ -480,7 +499,9 @@ private:
       (void)watch_.cancel();
     }
     armed_fd_ = fd;
-    RELOCO_UNSAFE("@@REASON@@") { return watch_.arm(*reactor_, fd, Op::wanted, trigger::oneshot); }
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this operation") {
+      return watch_.arm(*reactor_, fd, Op::wanted, trigger::oneshot);
+    }
   }
 
   [[nodiscard]] bool decide() noexcept {
@@ -583,13 +604,13 @@ template <typename Reactor> using connect_operation = fd_operation<Reactor, deta
 /** @brief Reads what is available, at most `buf.size()` bytes; the handler gets the count (0: end of file). */
 template <typename Reactor, typename Handler>
 void async_read_some(read_some_operation<Reactor> &op, int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                     Handler &&handler) noexcept {
+                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::read_some_op(fd, buf), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_read_some(read_some_operation<Reactor> &op, int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                     Handler &&handler,
+                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                      const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::read_some_op(fd, buf), std::forward<Handler>(handler), std::addressof(cancel));
@@ -598,13 +619,13 @@ void async_read_some(read_some_operation<Reactor> &op, int fd, span<std::byte> b
 /** @brief Reads until @p buf is full or the end of file; the handler gets the count (short only at end of file). */
 template <typename Reactor, typename Handler>
 void async_read(read_operation<Reactor> &op, int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler) noexcept {
+                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::read_all_op(fd, buf), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_read(read_operation<Reactor> &op, int fd, span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler,
+                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::read_all_op(fd, buf), std::forward<Handler>(handler), std::addressof(cancel));
@@ -613,13 +634,15 @@ void async_read(read_operation<Reactor> &op, int fd, span<std::byte> buf RELOCO_
 /** @brief Writes as much of @p data as fits; the handler gets the count. */
 template <typename Reactor, typename Handler>
 void async_write_some(write_some_operation<Reactor> &op, int fd,
-                      span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op), Handler &&handler) noexcept {
+                      span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
+                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::write_some_op(fd, data), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_write_some(write_some_operation<Reactor> &op, int fd,
-                      span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op), Handler &&handler,
+                      span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
+                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                       const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::write_some_op(fd, data), std::forward<Handler>(handler), std::addressof(cancel));
@@ -628,13 +651,13 @@ void async_write_some(write_some_operation<Reactor> &op, int fd,
 /** @brief Writes all of @p data; the handler gets `data.size()`. */
 template <typename Reactor, typename Handler>
 void async_write(write_operation<Reactor> &op, int fd, span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
-                 Handler &&handler) noexcept {
+                 Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::write_all_op(fd, data), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_write(write_operation<Reactor> &op, int fd, span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
-                 Handler &&handler,
+                 Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::write_all_op(fd, data), std::forward<Handler>(handler), std::addressof(cancel));
@@ -643,12 +666,14 @@ void async_write(write_operation<Reactor> &op, int fd, span<const std::byte> dat
 /** @brief Accepts a connection on the listening socket @p fd; the handler gets the new descriptor (non-blocking,
  * close-on-exec), which it then owns. */
 template <typename Reactor, typename Handler>
-void async_accept(accept_operation<Reactor> &op, int fd, Handler &&handler) noexcept {
+void async_accept(accept_operation<Reactor> &op, int fd,
+                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::accept_op(fd), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
-void async_accept(accept_operation<Reactor> &op, int fd, Handler &&handler,
+void async_accept(accept_operation<Reactor> &op, int fd,
+                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::accept_op(fd), std::forward<Handler>(handler), std::addressof(cancel));
@@ -657,13 +682,15 @@ void async_accept(accept_operation<Reactor> &op, int fd, Handler &&handler,
 /** @brief Connects the non-blocking socket @p fd to @p addr (a `sockaddr_in`, `sockaddr_in6`, ...; copied); the
  * handler runs when the connection is established, or with its error. */
 template <typename Reactor, typename SockAddr, typename Handler>
-void async_connect(connect_operation<Reactor> &op, int fd, const SockAddr &addr, Handler &&handler) noexcept {
+void async_connect(connect_operation<Reactor> &op, int fd, const SockAddr &addr,
+                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), std::forward<Handler>(handler),
            nullptr);
 }
 template <typename Reactor, typename SockAddr, typename Handler>
-void async_connect(connect_operation<Reactor> &op, int fd, const SockAddr &addr, Handler &&handler,
+void async_connect(connect_operation<Reactor> &op, int fd, const SockAddr &addr,
+                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                    const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), std::forward<Handler>(handler),
@@ -671,5 +698,20 @@ void async_connect(connect_operation<Reactor> &op, int fd, const SockAddr &addr,
 }
 
 } // namespace reloco::io
+
+namespace reloco {
+
+template <typename Platform, typename Op>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the operation's steps run on whichever thread drives it, one at "
+                     "a time: state_ decides which side touches the plain fields, the handler is Send (start and the "
+                     "async_* functions require it), and reactor_ borrows the reactor, which is Sync and outlives it")
+    is_send<io::fd_operation<io::basic_reactor<Platform, io::multi_threaded>, Op>> : std::true_type {};
+template <typename Platform, typename Op>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the operation's steps run on whichever thread drives it, one at "
+                     "a time: state_ decides which side touches the plain fields, the handler is Send (start and the "
+                     "async_* functions require it), and reactor_ borrows the reactor, which is Sync and outlives it")
+    is_sync<io::fd_operation<io::basic_reactor<Platform, io::multi_threaded>, Op>> : std::true_type {};
+
+} // namespace reloco
 
 #endif // RELOCO_IO_HAS_POSIX

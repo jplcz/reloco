@@ -86,7 +86,8 @@ namespace reloco {
  * `intrusive_splay_tree` containers alike.
  */
 template <typename Container, typename Pred>
-[[nodiscard]] extract_if_iterator<Container, Pred> extract_if(Container &container, Pred pred) noexcept {
+[[nodiscard]] extract_if_iterator<Container, Pred> extract_if(Container &container RELOCO_LIFETIMEBOUND,
+                                                              Pred pred) noexcept {
   return extract_if_iterator<Container, Pred>(container, static_cast<Pred &&>(pred));
 }
 

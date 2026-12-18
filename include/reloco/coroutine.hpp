@@ -44,6 +44,7 @@
 #include "expected.hpp"
 
 #include "lifetime.hpp"
+#include "waker.hpp"
 #include <coroutine>
 #include <cstddef>
 #include <new>
@@ -75,7 +76,8 @@ public:
   // plain operator delete the compiler must call from the ramp's cleanup
   // path, and that diagnostic lands in user code where it cannot be silenced.
   RELOCO_CORO_NOINLINE static void *operator new(std::size_t size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the default allocator is a process-wide Sync context; the frame is released through the sized "
+                  "operator delete below") {
       auto block = default_allocator().allocate(size, alignof(std::max_align_t));
       return block ? block.value().ptr : nullptr;
     }
@@ -83,17 +85,19 @@ public:
 
   // Sized form: the compiler passes the frame size, so no header is stored.
   RELOCO_CORO_NOINLINE static void operator delete(void *frame, std::size_t size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("frame is null or the frame operator new above took from the default allocator, and the compiler "
+                  "passes its size") {
       if (frame)
         default_allocator().deallocate(frame, size);
     }
   }
 
-  void set_continuation(std::coroutine_handle<> cont) noexcept { cont_ = cont; }
+  void set_continuation(std::coroutine_handle<> cont RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { cont_ = cont; }
 
   // The task this one is currently awaiting (if any), so `task::resume()` can restart the innermost suspended
   // coroutine instead of the outermost one.
-  void set_child(std::coroutine_handle<> handle, coro_promise_base *promise) noexcept {
+  void set_child(std::coroutine_handle<> handle RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                 coro_promise_base *promise RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     child_handle_ = handle;
     child_promise_ = promise;
   }
@@ -104,13 +108,19 @@ public:
   [[nodiscard]] std::coroutine_handle<> child_handle() const noexcept { return child_handle_; }
   [[nodiscard]] coro_promise_base *child_promise() const noexcept { return child_promise_; }
 
+  // The waker of the poll in progress (Rust's `Context`): set by whoever resumes the task, inherited by the tasks
+  // it awaits, read by leaf awaitables through `reloco::current_waker(handle)`.
+  void set_waker(const waker &w) noexcept { waker_ = w; }
+  [[nodiscard]] waker current_waker() const noexcept { return waker_; }
+
 protected:
   [[nodiscard]] std::coroutine_handle<> continuation() const noexcept { return cont_ ? cont_ : std::noop_coroutine(); }
 
 private:
   std::coroutine_handle<> cont_{};
   std::coroutine_handle<> child_handle_{};
-  coro_promise_base *child_promise_ = nullptr; // NOLINT(reloco-raw-pointer-member): non-owning link to a child frame
+  coro_promise_base *child_promise_ = nullptr; // Non-owning link to a child frame
+  waker waker_;
 };
 
 // Everything except `return_value`/`return_void`, which a promise must not
@@ -122,7 +132,7 @@ public:
   task_promise_core(const task_promise_core &) = delete;
   task_promise_core &operator=(const task_promise_core &) = delete;
   ~task_promise_core() {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("r_ holds a constructed result exactly when has_ is set, and is destroyed once here") {
       if (has_)
         r_.~result<T>();
     }
@@ -152,7 +162,10 @@ public:
     task_promise_core *self;
     bool await_ready() const noexcept { return r.has_value(); }
     std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { return self->abandon(r.error()); }
+      RELOCO_UNSAFE(
+          "self is the promise whose await_transform built this awaiter; the awaiter lives in its suspended frame") {
+        return self->abandon(r.error());
+      }
     }
     U await_resume() noexcept {
       if constexpr (!std::is_void_v<U>)
@@ -165,21 +178,30 @@ public:
     task_promise_core *self;
     bool await_ready() const noexcept { return false; }
     std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept {
-      RELOCO_UNSAFE("@@REASON@@") { return self->abandon(err); }
+      RELOCO_UNSAFE(
+          "self is the promise whose await_transform built this awaiter; the awaiter lives in its suspended frame") {
+        return self->abandon(err);
+      }
     }
     void await_resume() const noexcept {}
   };
 
-  template <typename U> try_awaiter<U> await_transform(result<U> &&r) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return try_awaiter<U>{std::move(r), this}; }
+  template <typename U> try_awaiter<U> await_transform(result<U> &&r) noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "the awaiter is built inside this promise's own co_await and lives in its frame, so this outlives it") {
+      return try_awaiter<U>{std::move(r), this};
+    }
   }
 
-  fail_awaiter await_transform(reloco::unexpected<error> &&err) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return fail_awaiter{err.value(), this}; }
+  fail_awaiter await_transform(reloco::unexpected<error> &&err) noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "the awaiter is built inside this promise's own co_await and lives in its frame, so this outlives it") {
+      return fail_awaiter{err.value(), this};
+    }
   }
 
   // Any other awaitable (e.g. another task, a user event) is awaited as is.
-  template <typename A> A &&await_transform(A &&a) & noexcept { return static_cast<A &&>(a); }
+  template <typename A> A &&await_transform(A &&a RELOCO_LIFETIMEBOUND) & noexcept { return static_cast<A &&>(a); }
 
   // ---- state ------------------------------------------------------------
 
@@ -188,12 +210,15 @@ public:
   result<T> take() noexcept {
     if (!has_)
       return reloco::unexpected(error::invalid_state);
-    RELOCO_UNSAFE("@@REASON@@") { return std::move(r_); }
+    RELOCO_UNSAFE("has_ is set (checked above), so r_ holds a constructed result") { return std::move(r_); }
   }
 
 protected:
   template <typename... Args> void emplace_result(Args &&...args) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { new (&r_) result<T>(std::forward<Args>(args)...); }
+    RELOCO_UNSAFE("the result is stored once per coroutine: by return_value/return_void at its end, or by abandon, "
+                  "after which the frame is never resumed; so r_ is not yet constructed") {
+      new (&r_) result<T>(std::forward<Args>(args)...);
+    }
     has_ = true;
   }
 
@@ -283,20 +308,31 @@ public:
   /** @brief True once a result (value or error) is available, or if frame allocation failed. */
   [[nodiscard]] bool done() const noexcept { return !h_ || h_.promise().finished(); }
 
-  /** @brief Runs the coroutine until it next suspends or finishes. No-op if already done. */
-  void resume() noexcept {
+  /**
+   * @brief Runs the coroutine until it next suspends or finishes (Rust's `Future::poll`). No-op if already done.
+   * @p w is the waker of this poll: the task and every task it is awaiting see it through
+   * `reloco::current_waker(handle)`, so a leaf awaitable can keep a copy and wake the task later.
+   */
+  void resume(const waker &w) noexcept {
     if (done()) {
       return;
     }
     // A task awaiting another task is suspended inside the innermost one; resume that frame.
     std::coroutine_handle<> target = h_;
-    RELOCO_UNSAFE("@@REASON@@") {
-      for (detail::coro_promise_base *p = &h_.promise(); p->child_handle(); p = p->child_promise()) {
+    RELOCO_UNSAFE("h_ is a live handle (done() checked above); each child link is set by await_suspend while the child "
+                  "frame is suspended inside it") {
+      detail::coro_promise_base *p = &h_.promise();
+      p->set_waker(w);
+      for (; p->child_handle(); p = p->child_promise()) {
         target = p->child_handle();
+        p->child_promise()->set_waker(w);
       }
     }
     target.resume();
   }
+
+  /** @brief `resume` with a no-op waker: for a caller that resumes the task by hand rather than on a wake. */
+  void resume() noexcept { resume(waker()); }
 
   /**
    * @brief Moves the outcome out; call after `done()`.
@@ -311,11 +347,12 @@ public:
 
   struct awaiter {
     task t;
-    detail::coro_promise_base *parent_promise = nullptr; // NOLINT(reloco-raw-pointer-member): non-owning link
+    detail::coro_promise_base *parent_promise = nullptr; // Non-owning link
     bool await_ready() const noexcept { return t.done(); }
     template <typename P> std::coroutine_handle<> await_suspend(std::coroutine_handle<P> parent) noexcept {
       t.h_.promise().set_continuation(parent);
       if constexpr (std::is_base_of_v<detail::coro_promise_base, P>) {
+        t.h_.promise().set_waker(parent.promise().current_waker()); // the awaited task runs in the parent's poll
         parent.promise().set_child(t.h_, &t.h_.promise());
         parent_promise = &parent.promise();
       }
@@ -323,7 +360,10 @@ public:
     }
     result<T> await_resume() noexcept {
       if (parent_promise != nullptr) {
-        RELOCO_UNSAFE("@@REASON@@") { parent_promise->clear_child(); }
+        RELOCO_UNSAFE("parent_promise was set in await_suspend to the awaiting coroutine's promise, which is running "
+                      "this await_resume") {
+          parent_promise->clear_child();
+        }
       }
       return t.take();
     }
@@ -350,9 +390,23 @@ private:
   error err_ = error::invalid_state;
 };
 
+/**
+ * @brief The waker of the poll that is running the task suspending on @p h (Rust's `cx.waker()`): what a leaf
+ * awaitable keeps, in `await_suspend`, to wake the task when its event happens. A copy: copies are free.
+ * Only a `reloco::task` coroutine has one.
+ */
+template <typename P> [[nodiscard]] waker current_waker(std::coroutine_handle<P> h) noexcept {
+  static_assert(std::is_base_of_v<detail::coro_promise_base, P>,
+                "current_waker: only a reloco::task coroutine carries the waker of its poll");
+  return h.promise().current_waker();
+}
+
 namespace detail {
 template <typename T, typename D> RELOCO_CORO_WRAPPER task<T> task_promise_core<T, D>::get_return_object() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this))); }
+  RELOCO_UNSAFE("*this is the promise of a coroutine of type D (task_promise_core is only a base of D), so "
+                "from_promise gets its frame") {
+    return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this)));
+  }
 }
 template <typename T> RELOCO_CORO_WRAPPER task<T> task_promise<T>::get_return_object_on_allocation_failure() noexcept {
   return task<T>(error::allocation_failed);

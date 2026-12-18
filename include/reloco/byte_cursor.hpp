@@ -60,7 +60,7 @@ public:
   constexpr byte_reader() noexcept = default;
 
   /** @brief Reads from the start of `data`. */
-  constexpr explicit byte_reader(span<const std::byte> data) noexcept : data_(data) {}
+  constexpr explicit byte_reader(span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept : data_(data) {}
 
   /** @brief Total size of the viewed buffer. */
   [[nodiscard]] constexpr std::size_t size() const noexcept { return data_.size(); }
@@ -113,7 +113,10 @@ public:
     static_assert(is_wire_integer_v<T>, "byte_reader reads integers and enums only");
     if (remaining() < sizeof(T))
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return unsafe_load<T, Order>(tail(0, sizeof(T))); }
+    RELOCO_UNSAFE(
+        "remaining() >= sizeof(T) (checked above), so tail(0, sizeof(T)) holds exactly the bytes unsafe_load reads") {
+      return unsafe_load<T, Order>(tail(0, sizeof(T)));
+    }
   }
 
   /** @brief Reads and consumes an integer/enum in `Order`. */
@@ -250,7 +253,7 @@ public:
       if (shift < 64 && (byte & 0x40U) != 0)
         value |= ~std::uint64_t{0} << shift;
       pos_ = cursor;
-      // NOLINTNEXTLINE(reloco-narrowing-flow): two's-complement reinterpretation of the decoded bits.
+      // Two's-complement reinterpretation of the decoded bits.
       return static_cast<std::int64_t>(value);
     }
   }
@@ -278,7 +281,7 @@ public:
   constexpr byte_writer() noexcept = default;
 
   /** @brief Writes from the start of `buffer`. */
-  constexpr explicit byte_writer(span<std::byte> buffer) noexcept : data_(buffer) {}
+  constexpr explicit byte_writer(span<std::byte> buffer RELOCO_LIFETIMEBOUND) noexcept : data_(buffer) {}
 
   /** @brief Size of the underlying buffer. */
   [[nodiscard]] constexpr std::size_t capacity() const noexcept { return data_.size(); }
@@ -403,7 +406,7 @@ public:
     std::size_t length = 0;
     bool more = true;
     while (more) {
-      // NOLINTNEXTLINE(reloco-narrowing-flow): two's-complement reinterpretation to read the low bits.
+      // Two's-complement reinterpretation to read the low bits.
       auto chunk = static_cast<unsigned>(static_cast<std::uint64_t>(value) & 0x7FU);
       value >>= 7; // arithmetic shift: keeps the sign
       const bool sign_bit_set = (chunk & 0x40U) != 0;

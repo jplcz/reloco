@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/array.hpp>
 #include <reloco/byte_cursor.hpp>
@@ -17,14 +18,16 @@ using reloco::byte_order;
 template <std::size_t N> struct buffer {
   reloco::array<std::byte, N> storage{};
 
-  [[nodiscard]] reloco::span<std::byte> mut() noexcept { return reloco::span<std::byte>(storage.data(), N); }
-  [[nodiscard]] reloco::span<const std::byte> view() const noexcept {
+  [[nodiscard]] reloco::span<std::byte> mut() noexcept RELOCO_LIFETIMEBOUND {
+    return reloco::span<std::byte>(storage.data(), N);
+  }
+  [[nodiscard]] reloco::span<const std::byte> view() const noexcept RELOCO_LIFETIMEBOUND {
     return reloco::span<const std::byte>(storage.data(), N);
   }
 };
 
 reloco::span<const std::byte> bytes_of(const std::initializer_list<unsigned char> &list,
-                                       reloco::array<std::byte, 16> &store) {
+                                       reloco::array<std::byte, 16> &store RELOCO_LIFETIMEBOUND) {
   std::size_t i = 0;
   for (unsigned char c : list)
     store[i++] = static_cast<std::byte>(c);
@@ -253,21 +256,23 @@ TEST(ByteWriterTest, ReserveAndPatchLengthPrefix) {
 }
 
 TEST(ByteWriterTest, Leb128RoundTrip) {
-  buffer<64> buf;
-  reloco::byte_writer w(buf.mut());
-  const std::uint64_t unsigned_values[] = {0, 1, 127, 128, 624485, 0xFFFFFFFFFFFFFFFFULL};
-  const std::int64_t signed_values[] = {0, 1, -1, 63, 64, -64, -65, -123456, INT64_MAX, INT64_MIN};
-  for (auto v : unsigned_values)
-    ASSERT_TRUE(w.try_write_uleb128(v).has_value());
-  for (auto v : signed_values)
-    ASSERT_TRUE(w.try_write_sleb128(v).has_value());
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    buffer<64> buf;
+    reloco::byte_writer w(buf.mut());
+    const std::uint64_t unsigned_values[] = {0, 1, 127, 128, 624485, 0xFFFFFFFFFFFFFFFFULL};
+    const std::int64_t signed_values[] = {0, 1, -1, 63, 64, -64, -65, -123456, INT64_MAX, INT64_MIN};
+    for (auto v : unsigned_values)
+      ASSERT_TRUE(w.try_write_uleb128(v).has_value());
+    for (auto v : signed_values)
+      ASSERT_TRUE(w.try_write_sleb128(v).has_value());
 
-  reloco::byte_reader r(w.written());
-  for (auto v : unsigned_values)
-    EXPECT_EQ(r.try_read_uleb128().value(), v);
-  for (auto v : signed_values)
-    EXPECT_EQ(r.try_read_sleb128().value(), v);
-  EXPECT_TRUE(r.at_end());
+    reloco::byte_reader r(w.written());
+    for (auto v : unsigned_values)
+      EXPECT_EQ(r.try_read_uleb128().value(), v);
+    for (auto v : signed_values)
+      EXPECT_EQ(r.try_read_sleb128().value(), v);
+    EXPECT_TRUE(r.at_end());
+  }
 }
 
 TEST(ByteWriterTest, Leb128KnownEncoding) {

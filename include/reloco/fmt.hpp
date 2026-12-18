@@ -93,7 +93,6 @@ struct RELOCO_EXPORT RELOCO_POINTER sink {
   void push_back(char c) const noexcept { put(c); }
 
   // Output-iterator idiom (`*it = c`): returns the sink itself, nothing is indexed.
-  // NOLINTNEXTLINE(reloco-checked-operator)
   [[nodiscard]] constexpr sink &operator*() noexcept { return *this; }
 
   template <typename T> constexpr sink &operator=(T value) noexcept {
@@ -103,6 +102,35 @@ struct RELOCO_EXPORT RELOCO_POINTER sink {
 
   constexpr sink &operator++() noexcept { return *this; }
   constexpr sink operator++(int) noexcept { return *this; }
+
+  /**
+   * @brief A sink that writes into @p target through @p Write, as Rust's `&mut dyn Write` does: safe code builds
+   * it, and the sink borrows @p target.
+   *
+   * @tparam Write A member function of `T`, `void (T::*)(reloco::string_view) noexcept` (`const` for a `const T`),
+   * or a function `void (*)(T &, reloco::string_view) noexcept`.
+   * @example return reloco::sink::to<&span_sink::append>(*this);
+   */
+  template <auto Write, typename T> [[nodiscard]] static sink to(T &target RELOCO_LIFETIMEBOUND) noexcept {
+    static_assert(std::is_nothrow_invocable_v<decltype(Write), T &, reloco::string_view>,
+                  "sink::to: Write must be callable noexcept with (T &, reloco::string_view)");
+    RELOCO_UNSAFE("ctx is target's address, which the sink borrows (RELOCO_LIFETIMEBOUND), and write_fn is the "
+                  "trampoline that casts it back to T, the type it was taken as") {
+      return sink{const_cast<void *>(static_cast<const void *>(std::addressof(target))), &write_to<Write, T>};
+    }
+  }
+
+private:
+  template <auto Write, typename T> static void write_to(void *ctx, reloco::string_view sv) noexcept {
+    RELOCO_UNSAFE("only sink::to stores this trampoline, beside the address of a T") {
+      T &target = *static_cast<T *>(ctx);
+      if constexpr (std::is_member_function_pointer_v<decltype(Write)>) {
+        (target.*Write)(sv);
+      } else {
+        Write(target, sv);
+      }
+    }
+  }
 };
 
 /**

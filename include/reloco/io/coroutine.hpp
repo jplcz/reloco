@@ -23,7 +23,12 @@
  *
  * Each awaitable holds the reactor objects it needs (a watch, a timer, a completion, a cancel slot) inside itself,
  * that is inside the coroutine frame: waiting allocates nothing. The coroutine is resumed from the reactor
- * callback, on whichever thread runs it, and keeps running there until it next suspends.
+ * callback, on whichever thread runs it, and keeps running there until it next suspends. With `multi_threaded` the
+ * coroutine therefore moves between threads and must be Send, as Rust requires of a future spawned on a
+ * multi-threaded runtime: nothing it holds across a `co_await` may be tied to one thread (an `rc`, a lock guard, a
+ * raw pointer into thread-local data). reloco-tidy checks it (rule T4): each awaiter here states on its handle
+ * parameter that a multi-threaded reactor resumes the coroutine on another thread, and what the coroutine holds
+ * across that `co_await` must be Send.
  *
  * Every wait takes an optional `cancel_signal`. If the signal is emitted (before or during the wait), the wait
  * ends with `error::operation_canceled` and its watch or timer is cancelled. A signal can be shared by every wait of
@@ -64,7 +69,7 @@ namespace detail {
  */
 class wait_sync {
 public:
-  void set_handle(std::coroutine_handle<> h) noexcept { handle_ = h; }
+  void set_handle(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { handle_ = h; }
 
   /** @brief The event side: true for the first event only. */
   [[nodiscard]] bool claim() noexcept { return !claimed_.exchange(true, std::memory_order_acq_rel); }
@@ -97,21 +102,26 @@ public:
   using source_type = typename Reactor::platform_type::source_type;
 
   ready_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, source_type source, interest what,
-                value_ptr<const typename Reactor::cancel_signal> cancel) noexcept
+                value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(r)), source_(source), what_(what), cancel_(cancel) {}
   ready_awaiter(const ready_awaiter &) = delete;
   ready_awaiter &operator=(const ready_awaiter &) = delete;
 
   [[nodiscard]] bool await_ready() const noexcept { return false; }
 
-  bool await_suspend(std::coroutine_handle<> h) noexcept {
+  bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
     watch_.on_ready([this](io_events ev) noexcept { on_ready(ev); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); } // runs soon if already emitted
+      RELOCO_UNSAFE(
+          "cancel_ is not null (checked above) and is the signal wait_ready/sleep_until took by lifetimebound "
+          "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
+        slot_.connect(*cancel_);
+      } // runs soon if already emitted
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
       if (auto armed = watch_.arm(*reactor_, source_, what_, trigger::oneshot); !armed && sync_.claim()) {
         outcome_ = reloco::unexpected(armed.error());
         (void)slot_.disconnect();
@@ -172,21 +182,28 @@ ready_awaiter<Reactor> wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND,
 template <typename Reactor> class [[nodiscard]] RELOCO_POINTER sleep_awaiter {
 public:
   sleep_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
-                value_ptr<const typename Reactor::cancel_signal> cancel) noexcept
+                value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(r)), deadline_(deadline), cancel_(cancel) {}
   sleep_awaiter(const sleep_awaiter &) = delete;
   sleep_awaiter &operator=(const sleep_awaiter &) = delete;
 
   [[nodiscard]] bool await_ready() const noexcept { return false; }
 
-  bool await_suspend(std::coroutine_handle<> h) noexcept {
+  bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
     timer_.on_expiry([this]() noexcept { on_expiry(); });
     if (cancel_) {
       slot_.on_cancel([this]() noexcept { on_cancel(); });
-      RELOCO_UNSAFE("@@REASON@@") { slot_.connect(*cancel_); }
+      RELOCO_UNSAFE(
+          "cancel_ is not null (checked above) and is the signal wait_ready/sleep_until took by lifetimebound "
+          "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
+        slot_.connect(*cancel_);
+      }
     }
-    RELOCO_UNSAFE("@@REASON@@") { timer_.start_at(*reactor_, deadline_); }
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
+      timer_.start_at(*reactor_, deadline_);
+    }
     return sync_.finish_setup();
   }
 
@@ -253,7 +270,8 @@ public:
   schedule_awaiter &operator=(const schedule_awaiter &) = delete;
 
   [[nodiscard]] bool await_ready() const noexcept { return false; }
-  void await_suspend(std::coroutine_handle<> h) noexcept {
+  void await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     completion_.on_run([h]() noexcept { h.resume(); });
     (void)completion_.post(); // nothing of *this afterwards: it may already have run
   }
@@ -292,7 +310,7 @@ template <typename Reactor, typename Inner> class [[nodiscard]] RELOCO_POINTER t
 public:
   template <typename Make>
   timeout_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make &make,
-                  value_ptr<const typename Reactor::cancel_signal> outer) noexcept
+                  value_ptr<const typename Reactor::cancel_signal> outer RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(r)), deadline_(deadline), outer_(outer), signal_(r), inner_(make(signal_)) {}
   timeout_awaiter(const timeout_awaiter &) = delete;
   timeout_awaiter &operator=(const timeout_awaiter &) = delete;
@@ -305,15 +323,23 @@ public:
       expired_.store(true, std::memory_order_release);
       (void)signal_.emit();
     });
-    RELOCO_UNSAFE("@@REASON@@") { timer_.start_at(*reactor_, deadline_); }
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
+      timer_.start_at(*reactor_, deadline_);
+    }
     if (outer_) {
       outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
-      RELOCO_UNSAFE("@@REASON@@") { outer_slot_.connect(*outer_); }
+      RELOCO_UNSAFE("outer_ is not null (checked above) and is the signal timeout took by lifetimebound reference, "
+                    "which outlives this awaiter") {
+        outer_slot_.connect(*outer_);
+      }
     }
     return inner_.await_ready();
   }
 
-  template <typename H> decltype(auto) await_suspend(H h) noexcept { return inner_.await_suspend(h); }
+  template <typename H>
+  decltype(auto) await_suspend(H h RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+    return inner_.await_suspend(h);
+  }
 
   /** @brief The wrapped awaitable's result, with `operation_canceled` turned into `timed_out` when the deadline
    * passed first. */
@@ -400,7 +426,10 @@ struct ignore_result {
 };
 
 template <typename Reactor, typename T, typename Done>
-detached run_detached(const Reactor &r, reloco::task<T> t, Done done) noexcept {
+detached run_detached(const Reactor &r,
+                      reloco::task<T> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
+                          RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>),
+                      Done done RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   typename Reactor::work_guard guard(r); // run() keeps going while the task lives, whatever it waits for
   co_await schedule(r);                  // start on the reactor
   auto outcome = co_await std::move(t);
@@ -415,7 +444,10 @@ detached run_detached(const Reactor &r, reloco::task<T> t, Done done) noexcept {
  * @return `allocation_failed` if the frame could not be allocated (the task is then dropped unrun).
  */
 template <typename Reactor, typename T, typename Done = detail::ignore_result>
-result<void> spawn(const Reactor &r, reloco::task<T> t, Done done = {}) noexcept {
+result<void> spawn(const Reactor &r,
+                   reloco::task<T> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
+                       RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>),
+                   Done done RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>) = {}) noexcept {
   static_assert(std::is_nothrow_invocable_v<Done &, result<T> &&>,
                 "io::spawn: `done` must be callable noexcept with result<T>");
   if (!detail::run_detached(r, std::move(t), std::move(done)).started) {
@@ -432,7 +464,7 @@ namespace detail {
  * parent. */
 class join_counter {
 public:
-  void start(std::coroutine_handle<> parent, std::size_t children) noexcept {
+  void start(std::coroutine_handle<> parent RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t children) noexcept {
     parent_ = parent;
     pending_.store(children + 1, std::memory_order_relaxed);
   }
@@ -450,8 +482,18 @@ private:
   std::atomic<std::size_t> pending_{0};
 };
 
-template <std::size_t I, typename State, typename T> detached when_all_child(State &st, reloco::task<T> t) noexcept {
-  auto r = co_await std::move(t);
+/**
+ * @brief A task `when_all` or `when_any` hands to the child coroutine that runs it. The child cannot see where the
+ * task was made; the `co_await` on the group could, and checked every task Send where one of them may finish on
+ * another thread (rule T4). This type carries that to the child.
+ */
+template <typename Task> struct joined_task {
+  Task task;
+};
+
+template <std::size_t I, typename State, typename T>
+detached when_all_child(State &st, joined_task<reloco::task<T>> t) noexcept {
+  auto r = co_await std::move(t.task);
   st.results.template get<I>() = std::move(r);
   st.join.arrive();
 }
@@ -474,7 +516,7 @@ public:
   ~when_all_awaiter() = default;
 
   [[nodiscard]] bool await_ready() const noexcept { return sizeof...(T) == 0; }
-  bool await_suspend(std::coroutine_handle<> parent) noexcept {
+  bool await_suspend(std::coroutine_handle<> parent RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     state_.join.start(parent, sizeof...(T));
     start_all(std::index_sequence_for<T...>{});
     return state_.join.setup_done();
@@ -484,7 +526,7 @@ public:
 private:
   template <std::size_t... I> void start_all(std::index_sequence<I...>) noexcept { (start<I>(), ...); }
   template <std::size_t I> void start() noexcept {
-    if (!detail::when_all_child<I>(state_, std::move(tasks_.template get<I>())).started) {
+    if (!detail::when_all_child<I>(state_, detail::joined_task{std::move(tasks_.template get<I>())}).started) {
       state_.results.template get<I>() = reloco::unexpected(error::allocation_failed);
       state_.join.arrive();
     }
@@ -525,12 +567,16 @@ template <typename Signal, typename T> struct RELOCO_POINTER when_any_state {
   join_counter join{};
 };
 
-template <typename State, typename T> detached when_any_child(State &st, reloco::task<T> t, std::size_t i) noexcept {
-  auto r = co_await std::move(t);
+template <typename State, typename T>
+detached when_any_child(State &st, joined_task<reloco::task<T>> t, std::size_t i) noexcept {
+  auto r = co_await std::move(t.task);
   std::size_t expected = State::none;
   if (st.winner.compare_exchange_strong(expected, i, std::memory_order_acq_rel)) {
     st.value = std::move(r);
-    RELOCO_UNSAFE("@@REASON@@") { (void)st.signal->emit(); } // tell the others to stop
+    RELOCO_UNSAFE("st.signal is the signal when_any_awaiter's constructor took by lifetimebound reference; the awaiter "
+                  "waits on st.join until every child has arrived") {
+      (void)st.signal->emit();
+    } // tell the others to stop
   }
   st.join.arrive();
 }
@@ -552,12 +598,12 @@ public:
   ~when_any_awaiter() = default;
 
   [[nodiscard]] bool await_ready() const noexcept { return false; }
-  bool await_suspend(std::coroutine_handle<> parent) noexcept {
+  bool await_suspend(std::coroutine_handle<> parent RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     state_.join.start(parent, N);
     for (std::size_t i = 0; i < N; ++i) {
       // i stays below the number of tasks, the size of tasks_
 
-      if (!detail::when_any_child(state_, std::move(tasks_[i]), i).started) {
+      if (!detail::when_any_child(state_, detail::joined_task{std::move(tasks_[i])}, i).started) {
         state_.join.arrive();
       }
     }
@@ -597,5 +643,49 @@ when_any_awaiter<Signal, T, 1 + sizeof...(More)> when_any(Signal &stop RELOCO_LI
 }
 
 } // namespace reloco::io
+
+namespace reloco {
+
+template <typename Task>
+struct RELOCO_UNSAFE("made only by when_all and when_any from the tasks they were given; where one of them may finish "
+                     "on another thread, the co_await on the group checked every task Send as it was made (rule T4)")
+    is_send<io::detail::joined_task<Task>> : std::true_type {};
+template <typename... T>
+struct RELOCO_UNSAFE("each child writes only its own result slot, before it arrives at the atomic join counter; the "
+                     "parent reads them after the count reaches zero, and its co_await checked them Send as the value "
+                     "it yields; the parent handle is the awaiting coroutine, checked at that co_await (rule T4)")
+    is_send<io::detail::when_all_state<T...>> : std::true_type {};
+template <typename Signal, typename T>
+struct RELOCO_UNSAFE("the winner is picked by an atomic exchange and only it writes value, before it arrives at the "
+                     "atomic join counter; the parent reads it after the count reaches zero, and its co_await checked "
+                     "it Send as the value it yields, and the signal Send as an argument (rule T4)")
+    is_send<io::detail::when_any_state<Signal, T>> : std::true_type {};
+
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_send<io::ready_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_sync<io::ready_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_send<io::sleep_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_sync<io::sleep_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+
+} // namespace reloco
 
 #endif // RELOCO_HAS_COROUTINES

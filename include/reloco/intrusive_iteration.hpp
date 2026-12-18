@@ -11,7 +11,8 @@ namespace reloco {
 template <typename Container, typename T> class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) isolated_node_tx {
 public:
   // Takes ownership of the statically allocated node
-  explicit constexpr isolated_node_tx(T &node, Container &container) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+  explicit constexpr isolated_node_tx(T &node RELOCO_LIFETIMEBOUND, Container &container RELOCO_LIFETIMEBOUND) noexcept
+      RELOCO_RETURN_TYPESTATE(unconsumed)
       : m_node(&node), m_container(&container) {}
 
   // Move-only semantics. Banned copy to prevent topological cloning.
@@ -42,7 +43,10 @@ public:
       RELOCO_SET_TYPESTATE(consumed) {
     RELOCO_ASSERT(m_node != nullptr, "relink_to: Called on consumed transaction");
     RELOCO_ASSERT(&container != m_container, "relink_to: Trying to mutate original container");
-    RELOCO_UNSAFE("@@REASON@@") { inserter(container, *m_node); }
+    RELOCO_UNSAFE("m_node is not null (asserted above): an unlinked node this transaction took from its container, "
+                  "linked into a different one (asserted) exactly once") {
+      inserter(container, *m_node);
+    }
     m_node = nullptr; // Node is safely handed off. Consume the typestate.
   }
 
@@ -57,14 +61,20 @@ public:
   // Safe read-only access to the payload
   const T &get() const & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
+    RELOCO_UNSAFE("m_node is not null (asserted above): the unlinked node this transaction holds, alive (intrusive "
+                  "nodes are owned outside the container)") {
+      return *m_node;
+    }
   }
 
   const T &get() const && = delete;
 
   T &get_mut() & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
+    RELOCO_UNSAFE("m_node is not null (asserted above): the unlinked node this transaction holds, alive (intrusive "
+                  "nodes are owned outside the container)") {
+      return *m_node;
+    }
   }
 
   isolated_node_tx &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
@@ -101,11 +111,12 @@ class RELOCO_POINTER extract_if_iterator
   Pred m_pred;
 
 public:
-  extract_if_iterator(Container &c, Pred p) noexcept
+  extract_if_iterator(Container &c RELOCO_LIFETIMEBOUND, Pred p) noexcept
       : m_container(&c), m_curr(c.begin()), m_pred(static_cast<Pred &&>(p)) {}
 
   [[nodiscard]] optional<isolated_node_tx<Container, typename Container::value_type>> next_impl() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("m_container is the container this iterator borrows; m_curr walks its [begin, end), and erase hands "
+                  "back the next position before the unlinked item is yielded") {
       while (m_curr != m_container->end()) {
         auto &item = *m_curr;
 

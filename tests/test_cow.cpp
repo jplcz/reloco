@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <reloco/cow.hpp>
 #include <reloco/string.hpp>
@@ -41,8 +42,10 @@ int tracked::clone_count = 0;
 
 template <> struct reloco::cow_traits<tracked> {
   static reloco::result<tracked> try_clone(reloco::allocator_ref, const tracked &source) noexcept {
-    ++tracked::clone_count;
-    return tracked{source.value};
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++tracked::clone_count;
+      return tracked{source.value};
+    }
   }
 };
 
@@ -78,11 +81,17 @@ TEST(CowTest, ToMutClonesOnFirstMutationAndLeavesSourceUntouched) {
 TEST(CowTest, ToMutOnAlreadyOwnedIsANoOpBeyondTheReference) {
   string s = make_string("y");
   cow<string> c(std::move(s));
-  auto mut_ref1 = c.to_mut();
-  ASSERT_TRUE(mut_ref1.has_value());
-  auto mut_ref2 = c.to_mut();
-  ASSERT_TRUE(mut_ref2.has_value());
-  EXPECT_EQ(&mut_ref1.value().get(), &mut_ref2.value().get());
+  // Addresses as integers, as Rust's `as_ptr() as usize`: they borrow nothing, so the two exclusive borrows
+  // never overlap.
+  std::uintptr_t first = 0;
+  {
+    auto mut_ref = c.to_mut();
+    ASSERT_TRUE(mut_ref.has_value());
+    first = reinterpret_cast<std::uintptr_t>(&mut_ref.value().get());
+  }
+  auto mut_ref = c.to_mut();
+  ASSERT_TRUE(mut_ref.has_value());
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&mut_ref.value().get()), first);
 }
 
 TEST(CowTest, IntoOwnedFromBorrowedClones) {
@@ -145,13 +154,15 @@ TEST(CowTest, WorksWithNothrowCopyConstructibleValueTypes) {
 }
 
 TEST(CowTest, CustomCowTraitsSpecializationIsUsedForCloning) {
-  tracked::clone_count = 0;
-  tracked t{5};
-  cow<tracked> c(t);
-  EXPECT_EQ(tracked::clone_count, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    tracked::clone_count = 0;
+    tracked t{5};
+    cow<tracked> c(t);
+    EXPECT_EQ(tracked::clone_count, 0);
 
-  auto mut_ref = c.to_mut();
-  ASSERT_TRUE(mut_ref.has_value());
-  EXPECT_EQ(tracked::clone_count, 1);
-  EXPECT_EQ(mut_ref.value().get().value, 5);
+    auto mut_ref = c.to_mut();
+    ASSERT_TRUE(mut_ref.has_value());
+    EXPECT_EQ(tracked::clone_count, 1);
+    EXPECT_EQ(mut_ref.value().get().value, 5);
+  }
 }

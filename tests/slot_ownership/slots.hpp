@@ -9,6 +9,7 @@
 
 #pragma once
 
+#include <reloco/atomic_context.hpp>
 #include <reloco/fallible_singleton.hpp>
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/tls_provider.hpp>
@@ -19,6 +20,16 @@
 
 namespace slot_ownership {
 
+// What a kernel caller does before touching per-CPU data (disable preemption). Under the hosted per-CPU models a
+// thread never changes CPU, so there is nothing to disable: the scope only tells reloco-atomic-context where the
+// atomic section is.
+struct RELOCO_ATOMIC_SCOPE no_migration {
+  no_migration() noexcept {}
+  ~no_migration() noexcept {}
+  no_migration(const no_migration &) = delete;
+  no_migration &operator=(const no_migration &) = delete;
+};
+
 struct pointer_tag {};
 struct value_tag {};
 struct record_tag {};
@@ -27,7 +38,7 @@ struct cpu_tag {};
 // Bigger than a pointer and non-trivial: the pthread model's heap-allocated
 // specialization, and dynamic TLS initialization under the thread_local model.
 struct record {
-  std::int64_t values[4] = {0, 0, 0, 0};
+  RELOCO_UNSAFE("a fixed payload, indexed within its four values") std::int64_t values[4] = { 0, 0, 0, 0 };
   record() noexcept {} // NOLINT(modernize-use-equals-default): deliberately non-trivial
 };
 

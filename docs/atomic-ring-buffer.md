@@ -94,7 +94,7 @@ all.
 | `try_write(span<const T>)` | Bulk write; fails with `error::capacity_exceeded` if it doesn't fit |
 | `try_push(value)` | Single-element write (Rust `push`) |
 | `try_write_object<U>(obj)` | Writes a trivially copyable `U` across possibly two chunks, zero-copy |
-| `try_emplace<U>(args...)` | `RELOCO_UNSAFE_BUFFER_USAGE`-gated placement-new directly into the queue's memory, bypassing the stack entirely (like Rust's `MaybeUninit` placement) |
+| `try_emplace<U>(args...)` | Placement-new (marked `RELOCO_UNSAFE`) directly into the queue's memory, bypassing the stack entirely (like Rust's `MaybeUninit` placement) |
 
 ### The `write_tx` RAII transaction
 

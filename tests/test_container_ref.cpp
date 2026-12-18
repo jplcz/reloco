@@ -108,13 +108,15 @@ TEST(ContainerRefTest, TryEraseAtReportsOutOfBoundsIndex) {
 }
 
 TEST(ContainerRefTest, AtAccessesAndMutatesExistingElement) {
-  std::vector<int> v{1, 2, 3};
-  mutable_container_ref<int> ref(v);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> v{1, 2, 3};
+    mutable_container_ref<int> ref(v);
 
-  static_assert(std::is_same_v<decltype(ref.at(0)), int &>);
-  EXPECT_EQ(ref.at(1), 2);
-  ref.at(1) = 20;
-  EXPECT_EQ(v[1], 20);
+    static_assert(std::is_same_v<decltype(ref.at(0)), int &>);
+    EXPECT_EQ(ref.at(1), 2);
+    ref.at(1) = 20;
+    EXPECT_EQ(v[1], 20);
+  }
 }
 
 TEST(ContainerRefTest, TryAtReportsOutOfBounds) {

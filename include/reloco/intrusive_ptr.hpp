@@ -35,13 +35,13 @@
  *
  * Every fallible entry point returns `reloco::result<T>` (see `error.hpp`).
  *
- * Like `rc.hpp`, this file's `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`: the
+ * Like `rc.hpp`, this file keeps its raw operations in narrow
+ * `RELOCO_UNSAFE("reason")` blocks: the
  * factory placement-news into raw allocator storage, and the final release
  * destroys and deallocates it. The public `intrusive_ptr` API never exposes
  * caller-supplied storage; the only raw-pointer entry points
  * (`unsafe_adopt`, `unsafe_retain`, `unsafe_release`, `unsafe_get`) are
- * `RELOCO_UNSAFE_BUFFER_USAGE`.
+ * marked `RELOCO_UNSAFE`.
  */
 
 #include "construction_helpers.hpp"
@@ -207,14 +207,12 @@ public:
 
   constexpr intrusive_ptr() noexcept = default;
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr intrusive_ptr(std::nullptr_t) noexcept {}
 
   intrusive_ptr(const intrusive_ptr &other) noexcept : ptr_(other.ptr_) { retain(); }
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   intrusive_ptr(const intrusive_ptr<U> &other) noexcept : ptr_(other.ptr_) {
     retain();
   }
@@ -223,7 +221,6 @@ public:
 
   template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *>>>
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr intrusive_ptr(intrusive_ptr<U> &&other) noexcept : ptr_(other.ptr_) {
     other.ptr_ = nullptr;
   }
@@ -331,7 +328,7 @@ public:
   }
 
 private:
-  constexpr explicit intrusive_ptr(T *ptr) noexcept : ptr_(ptr) {}
+  constexpr explicit intrusive_ptr(T *ptr RELOCO_LIFETIMEBOUND) noexcept : ptr_(ptr) {}
 
   void retain() const noexcept {
     RELOCO_UNSAFE("ptr_ is null or an object this pointer's reference keeps alive") {
@@ -402,7 +399,7 @@ template <typename T, typename U>
  * the copy is a fresh, unowned object.
  */
 template <typename Derived, typename Counter = atomic_refcount>
-// NOLINTNEXTLINE(reloco-pointer-annotation): records the allocator it was created from, by design.
+// Records the allocator it was created from, by design.
 class intrusive_ref_counted : private detail::intrusive_ref_counted_tag {
 public:
   /** @brief `true` when the count is atomic; drives `is_send`/`is_sync`. */
@@ -465,14 +462,14 @@ private:
   template <typename T> static void destroy_impl(const intrusive_ref_counted &self) noexcept {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
       const allocator_ref alloc = self.alloc_;
-      // NOLINTNEXTLINE(reloco-banned-construct): allocated mutable, seen const only via the release hook.
+      // Allocated mutable, seen const only via the release hook.
       T *obj = const_cast<T *>(static_cast<const T *>(&self));
       obj->~T();
       alloc.deallocate(obj, sizeof(T));
     }
   }
 
-  template <typename T> void bind_allocation(allocator_ref alloc) noexcept {
+  template <typename T> void bind_allocation(allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     alloc_ = alloc;
     destroy_ = &destroy_impl<T>;
   }

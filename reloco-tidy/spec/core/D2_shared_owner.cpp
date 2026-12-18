@@ -49,6 +49,8 @@ public:
     count_ = nullptr;
   }
   T *get() const [[clang::lifetimebound]] { return ptr_; }
+  // A new co-owner, as Rc::clone: it shares, it does not borrow the original, so it takes no lifetimebound.
+  shared share() const { return *this; }
 
 private:
   void drop() {
@@ -104,3 +106,12 @@ private:
   long *p_;
 };
 } // namespace d2
+
+// case: good co_owner_outlives_its_source run
+void good_co_owner_outlives_its_source() {
+  d2::shared<d2::base> kept = [] {
+    const d2::shared<d2::base> a(new d2::base);
+    return a.share();
+  }();
+  sink(kept.get()->value);
+}

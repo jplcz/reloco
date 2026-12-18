@@ -122,10 +122,13 @@ namespace detail {
  * @brief `constexpr` FNV-1a over a string, seeded with @p seed, used to
  * fold `__FILE__`/`__TIME__` into the per-literal compile-time key.
  */
-[[nodiscard]] constexpr uint64_t obfuscation_fnv1a(const char *str, size_t len, uint64_t seed) noexcept {
+template <size_t N> [[nodiscard]] constexpr uint64_t obfuscation_fnv1a(const char (&str)[N], uint64_t seed) noexcept {
+  constexpr size_t len = N - 1; // the literal's terminator is not hashed
   uint64_t hash = seed ^ UINT64_C(0xcbf29ce484222325);
   for (size_t i = 0; i < len; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") { hash ^= static_cast<unsigned char>(str[i]); }
+    RELOCO_UNSAFE("i < len = N - 1 (loop condition), inside the literal str refers to") {
+      hash ^= static_cast<unsigned char>(str[i]);
+    }
     hash *= UINT64_C(0x100000001b3);
   }
   return hash;
@@ -177,7 +180,7 @@ public:
 
   ~obfuscated_decrypted_view() noexcept {
     volatile char *raw = plain_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("raw points at this view's own N-character buffer, and i < N") {
       for (size_t i = 0; i < N; ++i)
         raw[i] = '\0';
     }
@@ -244,7 +247,7 @@ public:
     // or elide, forcing a genuine runtime load-XOR-visit every time.
     const volatile uint8_t *ciphertext = data_;
     const size_t n = size();
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ciphertext points at this string's own n bytes, and i < n") {
       for (size_t i = 0; i < n; ++i)
         visit(static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(seed_, i)));
     }
@@ -275,7 +278,7 @@ public:
    * `RELOCO_OBFUSCATED_STR`.
    */
   constexpr obfuscated_string(const char (&str)[N], uint64_t seed) noexcept : seed_(seed) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < N (loop condition), inside str and data_, both N long") {
       for (size_t i = 0; i < N; ++i)
         data_[i] =
             static_cast<uint8_t>(static_cast<unsigned char>(str[i]) ^ security::detail::obfuscation_key_byte(seed, i));
@@ -337,7 +340,7 @@ inline obfuscated_decrypted_view<N>::obfuscated_decrypted_view(const obfuscated_
   // genuine runtime load-XOR-store sequence every time, regardless of
   // optimization level.
   const volatile uint8_t *ciphertext = src.data_;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("ciphertext points at src's own N bytes and plain_ holds N characters, and i < N") {
     for (size_t i = 0; i < N; ++i)
       plain_[i] = static_cast<char>(ciphertext[i] ^ security::detail::obfuscation_key_byte(src.seed_, i));
   }
@@ -354,8 +357,8 @@ template <size_t N> obfuscated_string(const char (&)[N], uint64_t) -> obfuscated
  * not for direct use.
  */
 #define RELOCO_DETAIL_OBFUSCATED_SEED()                                                                                \
-  (::reloco::security::detail::obfuscation_fnv1a(__FILE__, sizeof(__FILE__) - 1, static_cast<uint64_t>(__LINE__)) ^    \
-   ::reloco::security::detail::obfuscation_fnv1a(__TIME__, sizeof(__TIME__) - 1, 0))
+  (::reloco::security::detail::obfuscation_fnv1a(__FILE__, static_cast<uint64_t>(__LINE__)) ^                          \
+   ::reloco::security::detail::obfuscation_fnv1a(__TIME__, 0))
 
 /**
  * @def RELOCO_OBFUSCATED_STR(str_literal)

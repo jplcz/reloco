@@ -29,11 +29,13 @@ TEST(AtomicOpsTest, FetchMaxLeavesValueUnchangedWhenNotGreater) {
 }
 
 TEST(AtomicOpsTest, FetchMaxWorksOnPointers) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  int arr[4] = {};
-  std::atomic<int *> a{&arr[0]};
-  EXPECT_EQ(fetch_max(a, &arr[2]), &arr[0]);
-  EXPECT_EQ(a.load(), &arr[2]);
+    int arr[4] = {};
+    std::atomic<int *> a{&arr[0]};
+    EXPECT_EQ(fetch_max(a, &arr[2]), &arr[0]);
+    EXPECT_EQ(a.load(), &arr[2]);
+  }
 }
 
 TEST(AtomicOpsTest, FetchMinReturnsPreviousValueAndLowersWhenSmaller) {

@@ -15,8 +15,8 @@
  *    `RELOCO_ASSERT` to trap safely if empty.
  * 2. **Fallible:** `try_value()` returns `result<reference_wrapper<T>>`, and
  *    `ok_or(error)` bridges the optional directly into a `result<T>` pipeline.
- * 3. **Unsafe:** `unsafe_value()` and `unsafe_ptr()` are explicitly gated
- *    behind `RELOCO_UNSAFE_BUFFER_USAGE` and only checked via `RELOCO_DEBUG_ASSERT`.
+ * 3. **Unsafe:** `unsafe_value()` and `unsafe_ptr()` are explicitly marked
+ *    `RELOCO_UNSAFE` and only checked via `RELOCO_DEBUG_ASSERT`.
  *
  * **Move semantics deliberately diverge from `std::optional<T>`:** moving
  * out of a `reloco::optional<T>` (move-construction or move-assignment)
@@ -82,7 +82,7 @@ public:
       detail::poison_memory_region(std::addressof(value_), sizeof(T));
     }
   }
-  // NOLINTNEXTLINE(reloco-explicit-conversion): nullopt converts to an empty optional implicitly, as in std.
+  // Nullopt converts to an empty optional implicitly, as in std.
   RELOCO_SANITIZER_CONSTEXPR optional_storage(nullopt_t) noexcept : has_value_(false) {
     RELOCO_UNSAFE("value_ holds no live T (has_value_ is false): only its address is taken, to mark the storage "
                   "unreadable under ASan") {
@@ -192,7 +192,6 @@ protected:
   }
 
   // discriminated by the engaged flag; storage for the active alternative only, never type-punned.
-  // NOLINTNEXTLINE(reloco-banned-low-level)
   union {
     char dummy_;
     T value_;
@@ -241,7 +240,7 @@ template <> struct optional_move_assign_gate<false> {
 } // namespace detail
 
 template <typename T>
-class optional
+class RELOCO_OWNER optional
     : private detail::optional_storage<T>,
       private detail::optional_copy_ctor_gate<std::is_copy_constructible_v<T>>,
       private detail::optional_move_ctor_gate<std::is_move_constructible_v<T>>,
@@ -254,16 +253,13 @@ public:
 
   RELOCO_SANITIZER_CONSTEXPR optional() noexcept : storage() {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   RELOCO_SANITIZER_CONSTEXPR optional(nullopt_t) noexcept : storage() {}
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr optional(const T &value) noexcept(std::is_nothrow_copy_constructible_v<T>)
       : storage(std::in_place, value) {}
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr optional(T &&value) noexcept(std::is_nothrow_move_constructible_v<T>)
       : storage(std::in_place, std::move(value)) {}
 
@@ -379,7 +375,7 @@ public:
   /** @copydoc expect(const char *) & */
   [[nodiscard]] T &&expect(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
-    return std::move(value_);
+    RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::move(value_); }
   }
 
   [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
@@ -404,7 +400,7 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const T>> try_value() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       return reloco::unexpected(error::not_found);
-    return std::cref(value_);
+    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return std::cref(value_); }
   }
 
   /**
@@ -420,8 +416,10 @@ public:
   }
 
   [[nodiscard]] result<T> ok_or(error e) && noexcept(std::is_nothrow_move_constructible_v<T>) {
-    if (has_value_)
-      return std::move(value_);
+    RELOCO_UNSAFE("value_ is read only where has_value_ says it is live") {
+      if (has_value_)
+        return std::move(value_);
+    }
     return reloco::unexpected(e);
   }
 
@@ -720,7 +718,6 @@ public:
    */
   template <typename U = T>
   // the previous value is returned for convenience; discarding it is a legitimate use.
-  // NOLINTNEXTLINE(reloco-must-use-result)
   optional replace(U &&value) & noexcept(std::is_nothrow_constructible_v<T, U &&> &&
                                          std::is_nothrow_move_constructible_v<T>) {
     // `o.replace(*o)` would build the new value from the old one after take() moved it out.

@@ -206,11 +206,11 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
+  // Native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
@@ -235,11 +235,11 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
+  // Native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
@@ -262,17 +262,17 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_API void unlock() const & noexcept RELOCO_RELEASE();
 
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() const & noexcept RELOCO_ACQUIRE_SHARED();
 
-  RELOCO_API void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED();
+  RELOCO_UNSAFE("the calling thread holds the lock shared: releasing a lock it does not hold is undefined behaviour, or lets a writer into the data the lock guards") RELOCO_API void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED();
 
   [[nodiscard]] RELOCO_API bool try_lock_shared() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true);
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
+  // Native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &handle_; }
 
 private:
@@ -307,7 +307,8 @@ public:
   RELOCO_MIGHT_SLEEP result<void> wait(unique_lock<mutex> &locker, Predicate pred) const & noexcept {
     if (!locker.owns_lock())
       return reloco::unexpected(error::not_locked);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("locker owns its mutex (checked above), so cond_ waits on a locked mutex, as pthread_cond_wait "
+                  "requires; cond_ is this object's own, initialized in its constructor") {
       while (!pred())
         pthread_cond_wait(&cond_, locker.mutex()->native_handle());
     }
@@ -329,11 +330,14 @@ public:
       return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
-    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now); }
+    RELOCO_UNSAFE("now is a live local timespec the call writes") {
+      clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
+    }
     struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
 
     while (!pred()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "locker owns its mutex (checked above) and deadline is a live local; cond_ is this object's own condition") {
         int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
         if (rc == ETIMEDOUT)
           break;
@@ -355,9 +359,12 @@ public:
       return reloco::unexpected(error::not_locked);
 
     struct timespec now{};
-    RELOCO_UNSAFE("@@REASON@@") { clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now); }
+    RELOCO_UNSAFE("now is a live local timespec the call writes") {
+      clock_gettime(RELOCO_DETAIL_MUTEX_COND_CLOCKID, &now);
+    }
     const struct timespec deadline = detail::add_timespec(now, duration_cast<struct timespec>(timeout));
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "locker owns its mutex (checked above) and deadline is a live local; cond_ is this object's own condition") {
       const int rc = pthread_cond_timedwait(&cond_, locker.mutex()->native_handle(), &deadline);
       RELOCO_ASSERT(rc == 0 || rc == ETIMEDOUT, "pthread_cond_timedwait failed");
       return rc != ETIMEDOUT;
@@ -368,7 +375,7 @@ public:
 
   RELOCO_API void notify_all() const & noexcept;
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
+  // Native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return &cond_; }
 
 private:
@@ -427,7 +434,7 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
   [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
@@ -451,7 +458,7 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
   [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
@@ -475,13 +482,15 @@ public:
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock() const & noexcept RELOCO_ACQUIRE();
 
-  void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() const & noexcept RELOCO_RELEASE() { handle_.unlock(); }
 
   [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return handle_.try_lock(); }
 
   RELOCO_MIGHT_SLEEP RELOCO_API void lock_shared() const & noexcept RELOCO_ACQUIRE_SHARED();
 
-  void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED() { handle_.unlock_shared(); }
+  RELOCO_UNSAFE("the calling thread holds the lock shared: releasing a lock it does not hold is undefined behaviour, or lets a writer into the data the lock guards") void unlock_shared() const & noexcept RELOCO_RELEASE_SHARED() {
+    handle_.unlock_shared();
+  }
 
   [[nodiscard]] bool try_lock_shared() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) {
     return handle_.try_lock_shared();
@@ -629,7 +638,7 @@ public:
 
   [[nodiscard]] RELOCO_API bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true);
 
-  // NOLINTNEXTLINE(reloco-no-raw-pointer): native handle of the OS primitive, for interop with platform APIs.
+  // Native handle of the OS primitive, for interop with platform APIs.
   [[nodiscard]] native_handle_type native_handle() & noexcept RELOCO_LIFETIMEBOUND { return mutex_.native_handle(); }
 
 private:

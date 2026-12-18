@@ -99,7 +99,7 @@ TEST(OnceTest, UnsafeResetAllowsTheClosureToRunAgain) {
   flag.call_once([&] { ++calls; });
   EXPECT_TRUE(flag.is_completed());
 
-  RELOCO_UNSAFE("@@REASON@@") { flag.unsafe_reset(); }
+  RELOCO_UNSAFE("no other thread uses flag, and no call_once on it is in progress") { flag.unsafe_reset(); }
 
   EXPECT_FALSE(flag.is_completed());
 
@@ -112,7 +112,7 @@ TEST(OnceTest, UnsafeResetOnANotYetCompletedFlagIsANoop) {
   reloco::once flag;
   EXPECT_FALSE(flag.is_completed());
 
-  RELOCO_UNSAFE("@@REASON@@") { flag.unsafe_reset(); }
+  RELOCO_UNSAFE("no other thread uses flag, and no call_once on it is in progress") { flag.unsafe_reset(); }
 
   EXPECT_FALSE(flag.is_completed());
 

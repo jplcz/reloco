@@ -35,6 +35,7 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
   std::size_t capacity;
   std::size_t offset = 0;
 
+  RELOCO_UNSAFE("callers pass size bytes of writable memory at ptr that nothing else uses while the context lives")
   RELOCO_SANITIZER_CONSTEXPR stack_allocator_context(void *ptr RELOCO_LIFETIME_CAPTURE_BY_THIS,
                                                      std::size_t size) noexcept
       : buffer(static_cast<std::byte *>(ptr)), capacity(size) {
@@ -64,8 +65,10 @@ template <> struct allocator_traits<stack_allocator_tag> {
     // Stack allocator doesn't free individual blocks. Reclaimed via reset() on the context.
   }
 
-  [[nodiscard]] static RELOCO_API result<std::size_t>
-  expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept;
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass a live block this allocator returned, with its current size") static RELOCO_API
+      result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                          std::size_t new_size) noexcept;
 
   // NOTE: `reallocate` and `advise` are intentionally omitted.
   // allocator_ref::can_reallocate() and can_advise() will detect their absence

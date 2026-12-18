@@ -86,7 +86,7 @@ public:
 
   /** @brief An empty arena; the first allocation takes the first block. */
   explicit arena_allocator_context(std::size_t block_size = default_block_size,
-                                   allocator_ref upstream = default_allocator()) noexcept
+                                   allocator_ref upstream RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : upstream_(upstream), block_size_(block_size < 256 ? 256 : block_size) {}
 
   arena_allocator_context(const arena_allocator_context &) = delete;
@@ -111,25 +111,33 @@ public:
   ~arena_allocator_context() { release(); }
 
   /** @brief Bump-allocates @p bytes at @p alignment, taking a new block when the current one is full. */
-  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) const noexcept;
+  [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes,
+                                                      std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
 
   /** @brief Rolls the bump pointer back when @p ptr is the most recent allocation; otherwise does nothing. */
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   RELOCO_API void deallocate(void *ptr, std::size_t bytes) const noexcept;
 
   /** @brief Grows the most recent allocation in place, if the current block has room. */
-  [[nodiscard]] RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
-                                                               std::size_t new_size) const noexcept;
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size")
+      RELOCO_API result<std::size_t> expand_in_place(void *ptr, std::size_t old_size,
+                                                     std::size_t new_size) const noexcept;
 
   /** @brief Resizes @p ptr: in place when it is the most recent allocation and fits, else into a new allocation
    * (copying `min(old_size, new_size)` bytes). */
-  [[nodiscard]] RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                        std::size_t alignment) const noexcept;
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards")
+      RELOCO_API result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
+                                              std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
 
   /** @brief The current position, for a later `rewind`. */
   [[nodiscard]] arena_mark mark() const noexcept {
     if (head_ == nullptr)
       return arena_mark{};
-    RELOCO_UNSAFE("@@REASON@@") { return arena_mark{head_->depth, static_cast<std::size_t>(cursor_ - payload(head_))}; }
+    RELOCO_UNSAFE("head_ is not null (checked above) and is the current block; cursor_ lies between its payload start "
+                  "and its end") {
+      return arena_mark{head_->depth, static_cast<std::size_t>(cursor_ - payload(head_))};
+    }
   }
 
   /** @brief Returns to @p m: frees every block taken after it and everything allocated since. */
@@ -148,14 +156,18 @@ public:
   [[nodiscard]] RELOCO_API std::size_t block_count() const noexcept;
 
 private:
-  [[nodiscard]] static std::byte *payload(detail::arena_block *block) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block); }
+  [[nodiscard]] static std::byte *payload(detail::arena_block *block RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a live block of this arena, whose payload follows its header") {
+      return reinterpret_cast<std::byte *>(block) + sizeof(detail::arena_block);
+    }
   }
-  [[nodiscard]] static std::byte *block_end(detail::arena_block *block) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<std::byte *>(block) + block->size; }
+  [[nodiscard]] static std::byte *block_end(detail::arena_block *block RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("private: callers pass a live block of this arena, which spans size bytes from its start") {
+      return reinterpret_cast<std::byte *>(block) + block->size;
+    }
   }
   RELOCO_FREES(0) void free_block(detail::arena_block *block) noexcept;
-  void enter(detail::arena_block *block) const noexcept;
+  void enter(detail::arena_block *block RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept;
 
   allocator_ref upstream_;
   std::size_t block_size_;
@@ -172,21 +184,39 @@ template <> struct allocator_traits<arena_allocator_tag> {
 
   [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->allocate(bytes, alignment); }
+    RELOCO_UNSAFE(
+        "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
+      return ctx->allocate(bytes, alignment);
+    }
   }
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { ctx->deallocate(ptr, bytes); }
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a block from it (this function's contract)") {
+      ctx->deallocate(ptr, bytes);
+    }
   }
 
-  [[nodiscard]] static result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                           std::size_t new_size) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->expand_in_place(ptr, old_size, new_size); }
+  [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
+      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+                                   std::size_t new_size) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes a live block from it (this function's contract)") {
+      return ctx->expand_in_place(ptr, old_size, new_size);
+    }
   }
 
-  [[nodiscard]] static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
-                                                    std::size_t new_size, std::size_t alignment) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return ctx->reallocate(ptr, old_size, new_size, alignment); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only "
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx,
+                                                                   void *ptr, std::size_t old_size,
+                                                                   std::size_t new_size,
+                                                                   std::size_t alignment) noexcept {
+    RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
+                  "contract); the caller passes null or a live block from it (this function's contract)") {
+      return ctx->reallocate(ptr, old_size, new_size, alignment);
+    }
   }
 };
 

@@ -91,39 +91,47 @@ TEST(AllocatorTest, HeapBackendAllocatesReallocatesAndDeallocates) {
 }
 
 TEST(AllocatorTest, StatefulArenaBackendViaOwningWrapper) {
-  alignas(64) std::byte storage[256];
-  reloco::allocator<arena_allocator_tag> arena{arena_allocator_context{storage, sizeof(storage)}};
-  reloco::allocator_ref ref;
-  RELOCO_UNSAFE("ref and the arena stay on this thread") { ref = arena.ref(); }
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; pointer fields are set to live objects "
+                "the test made") {
+    alignas(64) std::byte storage[256] = {};
+    reloco::allocator<arena_allocator_tag> arena{arena_allocator_context{storage, sizeof(storage)}};
+    reloco::allocator_ref ref;
+    RELOCO_UNSAFE("ref and the arena stay on this thread") { ref = arena.ref(); }
 
-  RELOCO_UNSAFE("the test frees each block it allocates once, through the same allocator, with the size it was given") {
-    auto a1 = ref.allocate(16, 8);
-    ASSERT_TRUE(a1);
+    RELOCO_UNSAFE(
+        "the test frees each block it allocates once, through the same allocator, with the size it was given") {
+      auto a1 = ref.allocate(16, 8);
+      ASSERT_TRUE(a1);
 
-    ASSERT_TRUE(ref.can_expand_in_place());
-    auto grown = ref.expand_in_place(a1->ptr, 16, 32);
-    ASSERT_TRUE(grown);
-    EXPECT_EQ(*grown, 32u);
+      ASSERT_TRUE(ref.can_expand_in_place());
+      auto grown = ref.expand_in_place(a1->ptr, 16, 32);
+      ASSERT_TRUE(grown);
+      EXPECT_EQ(*grown, 32u);
 
-    EXPECT_FALSE(ref.can_reallocate());
-    EXPECT_FALSE(ref.can_advise());
+      EXPECT_FALSE(ref.can_reallocate());
+      EXPECT_FALSE(ref.can_advise());
 
-    ref.deallocate(a1->ptr, 32);
+      ref.deallocate(a1->ptr, 32);
+    }
   }
 }
 
 TEST(AllocatorTest, StatefulBackendCanBindACallerOwnedContextDirectly) {
-  alignas(64) std::byte storage[256];
-  arena_allocator_context ctx{storage, sizeof(storage)};
-  reloco::allocator_ref ref;
-  RELOCO_UNSAFE("ref and ctx stay on this thread") {
-    ref = reloco::allocator_ref::unsynchronized(arena_allocator_tag{}, ctx);
-  }
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; pointer fields are set to live objects "
+                "the test made") {
+    alignas(64) std::byte storage[256] = {};
+    arena_allocator_context ctx{storage, sizeof(storage)};
+    reloco::allocator_ref ref;
+    RELOCO_UNSAFE("ref and ctx stay on this thread") {
+      ref = reloco::allocator_ref::unsynchronized(arena_allocator_tag{}, ctx);
+    }
 
-  RELOCO_UNSAFE("the test frees each block it allocates once, through the same allocator, with the size it was given") {
-    auto a = ref.allocate(8, 8);
-    ASSERT_TRUE(a);
-    ref.deallocate(a->ptr, 8);
+    RELOCO_UNSAFE(
+        "the test frees each block it allocates once, through the same allocator, with the size it was given") {
+      auto a = ref.allocate(8, 8);
+      ASSERT_TRUE(a);
+      ref.deallocate(a->ptr, 8);
+    }
   }
 }
 

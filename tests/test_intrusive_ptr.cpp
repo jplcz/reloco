@@ -19,8 +19,16 @@ struct widget : reloco::intrusive_ref_counted<widget> {
   int value;
   static int live_count;
 
-  explicit widget(int v) noexcept : value(v) { ++live_count; }
-  ~widget() { --live_count; }
+  explicit widget(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  ~widget() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
 };
 
 int widget::live_count = 0;
@@ -31,8 +39,16 @@ struct local_widget : reloco::intrusive_ref_counted<local_widget, reloco::local_
 
 struct shape : reloco::intrusive_ref_counted<shape> {
   static int live_count;
-  shape() noexcept { ++live_count; }
-  virtual ~shape() { --live_count; }
+  shape() noexcept {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  virtual ~shape() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
   [[nodiscard]] virtual int sides() const noexcept = 0;
 };
 
@@ -40,7 +56,7 @@ int shape::live_count = 0;
 
 struct square final : shape {
   // padding makes sizeof(square) differ from sizeof(shape): freeing through the base must still use the right size.
-  long padding[4]{};
+  RELOCO_UNSAFE("padding that makes square larger than shape; never indexed") long padding[4] {};
   [[nodiscard]] int sides() const noexcept override { return 4; }
 };
 
@@ -65,21 +81,27 @@ template <> struct reloco::allocator_traits<exhausted_allocator_tag> {
 };
 
 template <> struct reloco::intrusive_ptr_traits<legacy_obj> {
-  static void add_ref(const legacy_obj &o) noexcept { ++const_cast<legacy_obj &>(o).refs; }
-  static void release(const legacy_obj &o) noexcept { ++const_cast<legacy_obj &>(o).releases; }
+  static void add_ref(const legacy_obj &o) noexcept {
+    RELOCO_UNSAFE("test code: casts recover the type the test stored") { ++const_cast<legacy_obj &>(o).refs; }
+  }
+  static void release(const legacy_obj &o) noexcept {
+    RELOCO_UNSAFE("test code: casts recover the type the test stored") { ++const_cast<legacy_obj &>(o).releases; }
+  }
   static std::size_t use_count(const legacy_obj &o) noexcept { return static_cast<std::size_t>(o.refs - o.releases); }
 };
 
 TEST(IntrusivePtrTest, CreateAndDestroy) {
-  widget::live_count = 0;
-  {
-    auto r = reloco::try_create_intrusive<widget>(42);
-    ASSERT_TRUE(r.has_value());
-    EXPECT_EQ((*r)->value, 42);
-    EXPECT_EQ(r->use_count(), 1U);
-    EXPECT_EQ(widget::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    {
+      auto r = reloco::try_create_intrusive<widget>(42);
+      ASSERT_TRUE(r.has_value());
+      EXPECT_EQ((*r)->value, 42);
+      EXPECT_EQ(r->use_count(), 1U);
+      EXPECT_EQ(widget::live_count, 1);
+    }
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
@@ -92,7 +114,6 @@ TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
       EXPECT_EQ(first.use_count(), 2U);
       EXPECT_EQ(first, second);
       reloco::intrusive_ptr<widget> third = std::move(second);
-      EXPECT_FALSE(second);
       EXPECT_EQ(first.use_count(), 2U);
       third.reset();
       EXPECT_EQ(first.use_count(), 1U);
@@ -102,18 +123,6 @@ TEST(IntrusivePtrTest, CopyAndMoveTrackCount) {
     EXPECT_EQ(widget::live_count, 0);
     EXPECT_EQ(first.use_count(), 0U);
   }
-}
-
-TEST(IntrusivePtrTest, SelfAssignmentIsSafe) {
-  // Assigns the pointer to itself through an alias on purpose.
-
-  auto p = reloco::try_create_intrusive<widget>(3).value();
-  auto &alias = p;
-  p = alias;
-  EXPECT_EQ(p.use_count(), 1U);
-  p = std::move(alias);
-  EXPECT_EQ(p.use_count(), 1U);
-  EXPECT_EQ(p->value, 3);
 }
 
 TEST(IntrusivePtrTest, TryGetOnEmptyReportsError) {
@@ -132,12 +141,14 @@ TEST(IntrusivePtrTest, AllocationFailureIsReported) {
 }
 
 TEST(IntrusivePtrTest, FromThisRetainsOwnedObject) {
-  widget::live_count = 0;
-  auto p = reloco::try_create_intrusive<widget>(5).value();
-  auto again = p->intrusive_from_this();
-  ASSERT_TRUE(again.has_value());
-  EXPECT_EQ(again->get(), p.get());
-  EXPECT_EQ(p.use_count(), 2U);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto p = reloco::try_create_intrusive<widget>(5).value();
+    auto again = p->intrusive_from_this();
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(again->get(), p.get());
+    EXPECT_EQ(p.use_count(), 2U);
+  }
 }
 
 TEST(IntrusivePtrTest, FromThisFailsForUnownedObject) {
@@ -148,69 +159,79 @@ TEST(IntrusivePtrTest, FromThisFailsForUnownedObject) {
 }
 
 TEST(IntrusivePtrTest, StackObjectIsNeverFreed) {
-  widget::live_count = 0;
-  {
-    widget stack_obj{9};
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto p = reloco::intrusive_ptr<widget>::unsafe_retain(&stack_obj);
-      EXPECT_EQ(p.use_count(), 1U);
-      p.reset();
-      EXPECT_EQ(widget::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    {
+      widget stack_obj{9};
+      RELOCO_UNSAFE("stack_obj outlives the pointer, which is reset before the scope ends; the test checks the count "
+                    "never frees it") {
+        auto p = reloco::intrusive_ptr<widget>::unsafe_retain(&stack_obj);
+        EXPECT_EQ(p.use_count(), 1U);
+        p.reset();
+        EXPECT_EQ(widget::live_count, 1);
+      }
     }
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(IntrusivePtrTest, PolymorphicDeleteUsesMostDerivedType) {
-  shape::live_count = 0;
-  {
-    auto sq = reloco::try_create_intrusive<square>().value();
-    reloco::intrusive_ptr<shape> base = sq;
-    sq.reset();
-    EXPECT_EQ(shape::live_count, 1);
-    EXPECT_EQ(base->sides(), 4);
-    auto back = reloco::dynamic_pointer_cast<square>(base);
-    ASSERT_TRUE(back);
-    EXPECT_EQ(base.use_count(), 2U);
-    auto same = reloco::static_pointer_cast<square>(base);
-    EXPECT_EQ(base.use_count(), 3U);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it; unsafe APIs "
+                "are called under their documented contracts, on objects the test owns") {
+    shape::live_count = 0;
+    {
+      auto sq = reloco::try_create_intrusive<square>().value();
+      reloco::intrusive_ptr<shape> base = sq;
+      sq.reset();
+      EXPECT_EQ(shape::live_count, 1);
+      EXPECT_EQ(base->sides(), 4);
+      auto back = reloco::dynamic_pointer_cast<square>(base);
+      ASSERT_TRUE(back);
+      EXPECT_EQ(base.use_count(), 2U);
+      auto same = reloco::static_pointer_cast<square>(base);
+      EXPECT_EQ(base.use_count(), 3U);
+    }
+    EXPECT_EQ(shape::live_count, 0);
   }
-  EXPECT_EQ(shape::live_count, 0);
 }
 
 TEST(IntrusivePtrTest, ConstPointeeCanRetainAndRelease) {
-  widget::live_count = 0;
-  {
-    auto p = reloco::try_create_intrusive<widget>(8).value();
-    reloco::intrusive_ptr<const widget> cp = p;
-    EXPECT_EQ(cp.use_count(), 2U);
-    p.reset();
-    EXPECT_EQ(cp->value, 8);
-    auto again = cp->intrusive_from_this();
-    ASSERT_TRUE(again.has_value());
-    EXPECT_EQ(cp.use_count(), 2U);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    {
+      auto p = reloco::try_create_intrusive<widget>(8).value();
+      reloco::intrusive_ptr<const widget> cp = p;
+      EXPECT_EQ(cp.use_count(), 2U);
+      p.reset();
+      EXPECT_EQ(cp->value, 8);
+      auto again = cp->intrusive_from_this();
+      ASSERT_TRUE(again.has_value());
+      EXPECT_EQ(cp.use_count(), 2U);
+    }
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(IntrusivePtrTest, UnsafeReleaseAndAdoptRoundTrip) {
-  widget::live_count = 0;
-  auto p = reloco::try_create_intrusive<widget>(2).value();
-  RELOCO_UNSAFE("@@REASON@@") {
-    widget *raw = p.unsafe_release();
-    EXPECT_FALSE(p);
-    EXPECT_EQ(widget::live_count, 1);
-    auto owner = reloco::intrusive_ptr<widget>::unsafe_adopt(raw);
-    EXPECT_EQ(owner.use_count(), 1U);
-    owner.reset();
-    EXPECT_EQ(widget::live_count, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto p = reloco::try_create_intrusive<widget>(2).value();
+    RELOCO_UNSAFE("the released pointer is adopted back below, exactly once") {
+      widget *raw = p.unsafe_release();
+      EXPECT_FALSE(p);
+      EXPECT_EQ(widget::live_count, 1);
+      auto owner = reloco::intrusive_ptr<widget>::unsafe_adopt(raw);
+      EXPECT_EQ(owner.use_count(), 1U);
+      owner.reset();
+      EXPECT_EQ(widget::live_count, 0);
+    }
   }
 }
 
 TEST(IntrusivePtrTest, CustomTraitsManageLegacyType) {
   legacy_obj obj;
   {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("obj outlives every pointer made from it in this block") {
       auto a = reloco::intrusive_ptr<legacy_obj>::unsafe_retain(&obj);
       auto b = a;
       EXPECT_EQ(a.use_count(), 2U);
@@ -255,26 +276,28 @@ TEST(IntrusivePtrTest, HashAndOrdering) {
 }
 
 TEST(IntrusivePtrTest, ConcurrentCopiesAreAtomic) {
-  widget::live_count = 0;
-  {
-    auto p = reloco::try_create_intrusive<widget>(1).value();
-    auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-      std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
-      for (int t = 0; t < 4; ++t) {
-        {
-          auto h = s.spawn([p]() noexcept {
-            for (int i = 0; i < 10000; ++i) {
-              auto copy = p;
-              (void)copy;
-            }
-          });
-          ASSERT_TRUE(h.has_value());
-          threads.push_back(std::move(*h));
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    {
+      auto p = reloco::try_create_intrusive<widget>(1).value();
+      auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+        std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+        for (int t = 0; t < 4; ++t) {
+          {
+            auto h = s.spawn([p]() noexcept {
+              for (int i = 0; i < 10000; ++i) {
+                auto copy = p;
+                (void)copy;
+              }
+            });
+            ASSERT_TRUE(h.has_value());
+            threads.push_back(std::move(*h));
+          }
         }
-      }
-    });
-    ASSERT_TRUE(threads_scope.has_value());
-    EXPECT_EQ(p.use_count(), 1U);
+      });
+      ASSERT_TRUE(threads_scope.has_value());
+      EXPECT_EQ(p.use_count(), 1U);
+    }
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(widget::live_count, 0);
 }

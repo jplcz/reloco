@@ -81,7 +81,7 @@ public:
    * `isolated_node_tx` ready to be routed via
    * `relink_to()`/`release_to()` (`intrusive_iteration.hpp`).
    */
-  template <typename Pred> [[nodiscard]] auto extract_if(Pred pred) noexcept {
+  template <typename Pred> [[nodiscard]] auto extract_if(Pred pred) noexcept RELOCO_LIFETIMEBOUND {
     return ::reloco::extract_if(*this, static_cast<Pred &&>(pred));
   }
 
@@ -90,10 +90,10 @@ public:
    * (`iterator.hpp`): a Rust-style pull iterator over this list's
    * elements, ready for `.map()`/`.filter()`/`.for_each()`/....
    */
-  [[nodiscard]] auto iter() noexcept { return ::reloco::iter(*this); }
+  [[nodiscard]] auto iter() noexcept RELOCO_LIFETIMEBOUND { return ::reloco::iter(*this); }
 
   /** @copydoc iter() */
-  [[nodiscard]] auto iter() const noexcept { return ::reloco::iter(*this); }
+  [[nodiscard]] auto iter() const noexcept RELOCO_LIFETIMEBOUND { return ::reloco::iter(*this); }
 };
 
 } // namespace reloco::boost_intrusive

@@ -91,23 +91,41 @@ struct RELOCO_EXPORT type_operations {
  */
 
 struct RELOCO_EXPORT trivial_type_operations {
+  RELOCO_UNSAFE(
+      "callers pass dest: uninitialized storage of type.element_size bytes, and src: a live object of the type")
   static result<void> clone_one(const type_metadata &type, allocator_ref, void *dest, const void *src) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(dest, src, type.element_size); }
+    RELOCO_UNSAFE("this function's contract: dest holds element_size uninitialized bytes and src a live object of a "
+                  "trivially copyable type") {
+      std::memcpy(dest, src, type.element_size);
+    }
     return {};
   } // namespace reloco::detail
 
+  RELOCO_UNSAFE("callers pass dest: uninitialized storage of type.element_size bytes, and value_ptr: null or a live "
+                "object of the type")
   static result<void> copy_construct_one(const type_metadata &type, allocator_ref, void *dest,
                                          const void *value_ptr) noexcept {
     if (!value_ptr) {
-      RELOCO_UNSAFE("@@REASON@@") { std::memset(dest, 0, type.element_size); }
+      RELOCO_UNSAFE("this function's contract: dest holds element_size uninitialized bytes; all-zero bytes are a value "
+                    "of a trivial type built from no value") {
+        std::memset(dest, 0, type.element_size);
+      }
     } else {
-      RELOCO_UNSAFE("@@REASON@@") { std::memcpy(dest, value_ptr, type.element_size); }
+      RELOCO_UNSAFE("this function's contract: dest holds element_size uninitialized bytes and value_ptr a live object "
+                    "of a trivially copyable type") {
+        std::memcpy(dest, value_ptr, type.element_size);
+      }
     }
     return {};
   }
 
+  RELOCO_UNSAFE("callers pass to: uninitialized storage of type.element_size bytes, and from: a live object of the "
+                "type, which they treat as gone afterwards")
   static void relocate_one(const type_metadata &type, void *to, const void *from) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { std::memcpy(to, from, type.element_size); }
+    RELOCO_UNSAFE("this function's contract: to holds element_size uninitialized bytes and from a live trivially "
+                  "relocatable object, treated as gone afterwards") {
+      std::memcpy(to, from, type.element_size);
+    }
   }
 };
 
@@ -133,7 +151,10 @@ template <typename T, typename = void> struct destroy_one_resolver {
   static constexpr auto get() noexcept {
     if constexpr (!std::is_trivially_destructible_v<T>) {
       return [](const type_metadata &, void *data) noexcept {
-        RELOCO_UNSAFE("@@REASON@@") { static_cast<T *>(data)->~T(); }
+        RELOCO_UNSAFE(
+            "this entry is stored only in T's type_metadata table, whose callers pass a live T, destroyed once") {
+          static_cast<T *>(data)->~T();
+        }
       };
     } else {
       return nullptr;
@@ -148,7 +169,8 @@ template <typename T, typename = void> struct clone_one_resolver {
     } else if constexpr (is_try_cloneable_v<T> && std::is_nothrow_move_constructible_v<T>) {
       // try_clone_at relocates the clone into place, so pinned types are not cloneable here.
       return [](const type_metadata &, allocator_ref alloc, void *dest, const void *src) noexcept -> result<void> {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("this entry is stored only in T's type_metadata table, whose callers pass dest as uninitialized "
+                      "storage for a T and src as a live T") {
           return construction_helpers::try_clone_at(alloc, static_cast<T *>(dest), *static_cast<const T *>(src));
         }
       };
@@ -165,7 +187,8 @@ template <typename T> struct copy_construct_one_resolver {
     } else {
       return
           [](const type_metadata &, allocator_ref alloc, void *dest, const void *value_ptr) noexcept -> result<void> {
-            RELOCO_UNSAFE("@@REASON@@") {
+            RELOCO_UNSAFE("this entry is stored only in T's type_metadata table, whose callers pass dest as "
+                          "uninitialized storage for a T and value_ptr as null or a live T") {
               T *ptr = static_cast<T *>(dest);
               if (!value_ptr) {
                 // --- Path A: Default construction ---
@@ -198,7 +221,8 @@ template <typename T> struct relocate_one_resolver {
       return static_cast<decltype(&trivial_type_operations::relocate_one)>(nullptr);
     } else {
       return [](const type_metadata &, void *to, const void *from) noexcept {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("this entry is stored only in T's type_metadata table, whose callers pass to as uninitialized "
+                      "storage for a T and from as a live T, which they treat as gone afterwards") {
           T *d = static_cast<T *>(to);
           T *s = const_cast<T *>(static_cast<const T *>(from));
           new (d) T(std::move(*s));

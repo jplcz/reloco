@@ -34,6 +34,7 @@ public:
 
 private:
   void checkConstructor(const clang::CXXConstructorDecl *ctor, clang::ASTContext &ctx);
+  void checkConstructionDispatch(const clang::CXXMethodDecl *special);
   // The type's default initialization leaves some of it indeterminate. Memoized per class.
   bool indeterminate(clang::QualType t);
   llvm::DenseMap<const clang::RecordDecl *, bool> records_;

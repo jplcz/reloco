@@ -129,7 +129,7 @@ public:
       RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
         c = &cells_[pos & mask_];
       }
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("c points at cells_[pos & mask_], a live cell of this queue") {
         const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
         const auto diff = static_cast<std::ptrdiff_t>(seq - pos);
         if (diff == 0) {
@@ -148,7 +148,10 @@ public:
     RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
       ::new (static_cast<void *>(c->storage)) T(std::forward<Args>(args)...);
     }
-    RELOCO_UNSAFE("@@REASON@@") { c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release); }
+    RELOCO_UNSAFE("c is the cell this push claimed (the CAS on the enqueue position above), so publishing its sequence "
+                  "is this call's alone") {
+      c->sequence.store(pos + 1 - (pos & mask_), std::memory_order_release);
+    }
     return {};
   }
 
@@ -166,7 +169,7 @@ public:
       RELOCO_UNSAFE("The cells pointer and placement new/destroy on cell storage are the queue's raw-memory core.") {
         c = &cells_[pos & mask_];
       }
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("c points at cells_[pos & mask_], a live cell of this queue") {
         const std::size_t seq = c->sequence.load(std::memory_order_acquire) + (pos & mask_);
         const auto diff = static_cast<std::ptrdiff_t>(seq - (pos + 1));
         if (diff == 0) {
@@ -182,7 +185,8 @@ public:
       }
     }
     RELOCO_FAULT_POINT_ARGS(fault::mpmc_pop_release, pos);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this pop claimed c (the CAS on the dequeue position above) and its sequence says a pushed T is in "
+                  "its storage, moved out once here") {
       T *element = std::launder(reinterpret_cast<T *>(c->storage));
       result<T> out(std::move(*element));
       element->~T();
@@ -211,7 +215,8 @@ public:
   [[nodiscard]] bool empty_approx() const noexcept { return size_approx() == 0; }
 
 protected:
-  constexpr mpmc_queue(cell_type *cells, std::size_t capacity) noexcept : cells_(cells), mask_(capacity - 1) {
+  constexpr mpmc_queue(cell_type *cells RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
+      : cells_(cells), mask_(capacity - 1) {
     if (cells != nullptr) {
       RELOCO_ASSERT(capacity >= 2 && is_power_of_two(capacity), "mpmc_queue capacity must be a power of 2, >= 2");
     }
@@ -231,12 +236,12 @@ protected:
   }
 
   /** @brief Points the queue at @p cells (heap queue initialization; before any other use). */
-  void attach(cell_type *cells, std::size_t capacity) noexcept {
+  void attach(cell_type *cells RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t capacity) noexcept {
     cells_ = cells;
     mask_ = capacity - 1;
   }
 
-  [[nodiscard]] cell_type *cells() const noexcept { return cells_; }
+  [[nodiscard]] cell_type *cells() const noexcept RELOCO_LIFETIMEBOUND { return cells_; }
 
 private:
   alignas(cache_line_size) mutable std::atomic<std::size_t> enqueue_pos_{0};
@@ -258,7 +263,7 @@ template <typename T, std::size_t Capacity> class inline_mpmc_queue : public mpm
   // Mutable: pushes and pops are const (shared, as Rust's ArrayQueue::push takes &self) and write the cells.
   RELOCO_UNSAFE("indexed only by a position masked below Capacity; each cell's sequence hands it to one thread at a "
                 "time")
-  mutable mpmc_queue_cell<T> storage_[Capacity] {};
+  mutable mpmc_queue_cell<T> storage_[Capacity]{};
 
 public:
   constexpr inline_mpmc_queue() noexcept : mpmc_queue<T>(storage_, Capacity) {}
@@ -278,7 +283,7 @@ public:
 template <typename T> class outline_mpmc_queue : public mpmc_queue<T> {
 public:
   /** @brief Fewer than 2 cells give an unusable queue (capacity 0; every operation fails). */
-  explicit outline_mpmc_queue(span<mpmc_queue_cell<T>> cells) noexcept
+  explicit outline_mpmc_queue(span<mpmc_queue_cell<T>> cells RELOCO_LIFETIMEBOUND) noexcept
       : mpmc_queue<T>(floor_power_of_two(cells.size()) != 0 ? cells.data() : nullptr,
                       floor_power_of_two(cells.size())) {
     for (std::size_t i = 0; i < floor_power_of_two(cells.size()); ++i) {
@@ -317,7 +322,7 @@ template <typename T> class RELOCO_OWNER heap_mpmc_queue : public mpmc_queue<T> 
 public:
   using size_type = typename mpmc_queue<T>::size_type;
 
-  constexpr explicit heap_mpmc_queue(allocator_ref alloc = default_allocator()) noexcept
+  constexpr explicit heap_mpmc_queue(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : mpmc_queue<T>(nullptr, 0), alloc_(alloc) {}
 
   /**

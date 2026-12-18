@@ -33,16 +33,18 @@ struct cache {
   std::optional<reloco::vector<int>> v_;
   reloco::malloc_allocator<> heap_{reloco::default_allocator(), 64 * 1024};
   void init() noexcept {
-    v_.emplace(heap_.ref()); // expect: reloco-member-order
+    RULES_UNSAFE("the cache and the vector built from its allocator stay on this thread") { v_.emplace(heap_.ref()); } // expect: reloco-borrow
     for (int i = 0; i < 8; ++i)
-      (void)v_->try_push_back(i);
+      (void)v_.value().try_push_back(i);
   }
 };
 } // namespace b9_order
 void bad_allocator_member_declared_after() {
   auto c = std::make_unique<b9_order::cache>();
-  c->init();
-  sink((*c->v_)[0]);
+  RULES_UNSAFE("c was made just above: it is not null") {
+    c->init();
+    sink(c->v_.value()[0]);
+  }
 }
 
 // case: good allocator_member_declared_first run
@@ -54,29 +56,35 @@ struct cache {
   reloco::malloc_allocator<> heap_{reloco::default_allocator(), 64 * 1024};
   std::optional<reloco::vector<int>> v_;
   void init() noexcept {
-    v_.emplace(heap_.ref());
+    RULES_UNSAFE("the cache and the vector built from its allocator stay on this thread") { v_.emplace(heap_.ref()); }
     for (int i = 0; i < 8; ++i)
-      (void)v_->try_push_back(i);
+      (void)v_.value().try_push_back(i);
   }
 };
 } // namespace b9_order_ok
 void good_allocator_member_declared_first() {
   auto c = std::make_unique<b9_order_ok::cache>();
-  c->init();
-  sink((*c->v_)[0]);
+  RULES_UNSAFE("c was made just above: it is not null") {
+    c->init();
+    sink(c->v_.value()[0]);
+  }
 }
 
 // case: bad movable_self_reference run
 namespace b9_move {
 struct pooled {
   reloco::arena_allocator arena_{reloco::arena_allocator_context(1024)};
-  reloco::vector<int> v_{arena_.ref()}; // expect: reloco-member-order
+  RULES_UNSAFE("the arena and the vector built from it stay on this thread")
+  reloco::vector<int> v_{arena_.ref()}; // expect: reloco-borrow
 };
 } // namespace b9_move
 void bad_movable_self_reference() {
   auto a = std::make_unique<b9_move::pooled>();
-  (void)a->v_.try_push_back(1);
-  b9_move::pooled b = std::move(*a);
+  b9_move::pooled b;
+  RULES_UNSAFE("a was made just above: it is not null") {
+    (void)a->v_.try_push_back(1);
+    b = std::move(*a);
+  }
   a.reset();
   for (int i = 0; i < 64; ++i)
     (void)b.v_.try_push_back(i);
@@ -90,12 +98,15 @@ struct pooled {
   pooled(pooled &&) = delete;
   pooled &operator=(pooled &&) = delete;
   reloco::arena_allocator arena_{reloco::arena_allocator_context(1024)};
+  RULES_UNSAFE("the arena and the vector built from it stay on this thread")
   reloco::vector<int> v_{arena_.ref()};
 };
 } // namespace b9_pinned
 void good_pinned_self_reference() {
   auto a = std::make_unique<b9_pinned::pooled>();
-  for (int i = 0; i < 64; ++i)
-    (void)a->v_.try_push_back(i);
-  sink(a->v_[0]);
+  RULES_UNSAFE("a was made just above: it is not null") {
+    for (int i = 0; i < 64; ++i)
+      (void)a->v_.try_push_back(i);
+    sink(a->v_[0]);
+  }
 }

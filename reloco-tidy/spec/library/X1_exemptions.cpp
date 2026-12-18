@@ -28,7 +28,7 @@ void good_unsafe_block_permits_raw_dereference() {
 // case: bad unsafe_block_is_still_borrow_checked
 void bad_unsafe_block_is_still_borrow_checked() {
   std::vector<int> v(1, 7);
-  const int &r = v[0];
+  const int &r = v.at(0);
   RELOCO_UNSAFE("wrongly assumes push_back keeps r valid") {
     v.push_back(8); // expect: reloco-borrow
   }
@@ -60,7 +60,7 @@ inline int unsafe_read(const int *p) {
 void good_nolint_with_reason() {
   std::vector<int> v(1, 7);
   v.reserve(16);
-  const int &r = v[0];
+  const int &r = v.at(0);
   v.push_back(8); // NOLINT(reloco-borrow): capacity reserved above, push_back cannot reallocate
   sink(r);
 }

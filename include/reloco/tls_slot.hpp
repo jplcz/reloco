@@ -130,9 +130,11 @@ private:
   static constexpr std::uint8_t state_initializing = 1;
   static constexpr std::uint8_t state_ready = 2;
 
-  // NOLINTNEXTLINE(reloco-banned-construct): storage_ holds a T whenever state_ is ready.
+  // Storage_ holds a T whenever state_ is ready.
   [[nodiscard]] T &object() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return *std::launder(reinterpret_cast<T *>(storage_)); }
+    RELOCO_UNSAFE("private: called only where state_ is ready, so storage_ holds the T this slot constructed") {
+      return *std::launder(reinterpret_cast<T *>(storage_));
+    }
   }
 
   template <typename Access, typename F> [[nodiscard]] auto try_with_impl(init_fn init, F &&f) & noexcept {
@@ -181,7 +183,7 @@ private:
     }
   }
 
-  // NOLINTNEXTLINE(reloco-no-c-array): the slot must be zero-valid and constructible in raw zeroed memory.
+  // The slot must be zero-valid and constructible in raw zeroed memory.
   RELOCO_UNSAFE("raw storage for the thread's value, alive while the slot says it is constructed")
   alignas(T) unsigned char storage_[sizeof(T)] = {};
   std::uint8_t state_ = state_empty;

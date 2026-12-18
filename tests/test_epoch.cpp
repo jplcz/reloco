@@ -38,41 +38,45 @@ TEST(EpochTest, InitialStateAndBump) {
 }
 
 TEST(EpochTest, SuccessfulLock) {
-  RtosTask task(100);
-  task.priority = 5;
+  RELOCO_UNSAFE("task is a local that outlives every handle to it, and the test runs on one thread") {
+    RtosTask task(100);
+    task.priority = 5;
 
-  // Create a safe handle targeting generation 1
-  const reloco::epoch_handle<RtosTask> handle(task);
-  EXPECT_FALSE(handle.is_empty());
+    // Create a safe handle targeting generation 1
+    const reloco::epoch_handle<RtosTask> handle(task);
+    EXPECT_FALSE(handle.is_empty());
 
-  // Lock the handle
-  auto guard = handle.lock();
+    // Lock the handle
+    auto guard = handle.lock();
 
-  // The memory has not been recycled, so it must be alive
-  EXPECT_TRUE(guard.is_alive());
+    // The memory has not been recycled, so it must be alive
+    EXPECT_TRUE(guard.is_alive());
 
-  if (guard.is_alive()) {
-    EXPECT_EQ(guard.get().id, 100);
-    EXPECT_EQ(guard->priority, 5); // Test arrow operator syntactic sugar
+    if (guard.is_alive()) {
+      EXPECT_EQ(guard.get().id, 100);
+      EXPECT_EQ(guard->priority, 5); // Test arrow operator syntactic sugar
+    }
   }
 }
 
 TEST(EpochTest, StaleLockPreventionABA) {
-  RtosTask task(999);
+  RELOCO_UNSAFE("task is a local that outlives every handle to it, and the test runs on one thread") {
+    RtosTask task(999);
 
-  // Snapshot the handle (Epoch is 1)
-  const reloco::epoch_handle<RtosTask> handle(task);
+    // Snapshot the handle (Epoch is 1)
+    const reloco::epoch_handle<RtosTask> handle(task);
 
-  // Simulate the memory pool recycling the object
-  // In a real system, uninit<T> would destroy the old task and placement-new
-  // a fresh one, incrementing the epoch.
-  task.bump_epoch(); // Epoch is now 2
+    // Simulate the memory pool recycling the object
+    // In a real system, uninit<T> would destroy the old task and placement-new
+    // a fresh one, incrementing the epoch.
+    task.bump_epoch(); // Epoch is now 2
 
-  // Attempt to lock the old handle
-  const auto guard = handle.lock();
+    // Attempt to lock the old handle
+    const auto guard = handle.lock();
 
-  // The handle MUST be rejected because the generation changed!
-  EXPECT_FALSE(guard.is_alive());
+    // The handle MUST be rejected because the generation changed!
+    EXPECT_FALSE(guard.is_alive());
+  }
 }
 
 TEST(EpochTest, WrapAroundSkipsZero) {
@@ -95,15 +99,17 @@ TEST(EpochTest, EmptyHandleResolution) {
 }
 
 TEST(EpochTest, HandleReset) {
-  RtosTask task(7);
-  reloco::epoch_handle<RtosTask> handle(task);
+  RELOCO_UNSAFE("task is a local that outlives every handle to it, and the test runs on one thread") {
+    RtosTask task(7);
+    reloco::epoch_handle<RtosTask> handle(task);
 
-  EXPECT_FALSE(handle.is_empty());
-  handle.reset();
-  EXPECT_TRUE(handle.is_empty());
+    EXPECT_FALSE(handle.is_empty());
+    handle.reset();
+    EXPECT_TRUE(handle.is_empty());
 
-  const auto guard = handle.lock();
-  EXPECT_FALSE(guard.is_alive());
+    const auto guard = handle.lock();
+    EXPECT_FALSE(guard.is_alive());
+  }
 }
 
 // ============================================================================

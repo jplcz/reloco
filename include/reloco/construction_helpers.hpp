@@ -25,8 +25,8 @@
  * constructed shells on failure -- raw memory management with no
  * bounds-tracked alternative, exactly like `allocator_ref`'s own operations
  * (see `docs/extending.md`). Like `allocator_ref`, both are marked
- * `RELOCO_UNSAFE_BUFFER_USAGE` and must be called from inside a
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` block.
+ * `RELOCO_UNSAFE` and must be called from inside a `RELOCO_UNSAFE("reason")`
+ * block.
  * `try_allocate` and `try_clone` only ever return a newly constructed value
  * (never write through a caller-supplied pointer) and are not gated.
  */
@@ -109,7 +109,7 @@ struct RELOCO_EXPORT construction_helpers {
             typename = std::enable_if_t<has_try_clone_allocator_aware_v<T> || has_try_clone_self_contained_v<T> ||
                                         has_try_allocate_v<T, const T &> || has_try_create_v<T, const T &> ||
                                         std::is_copy_constructible_v<T>>>
-  static result<T> try_clone(allocator_ref alloc, const T &source) noexcept;
+  static result<T> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND, const T &source) noexcept;
 
   /**
    * @brief Performs a fallible deep-copy directly into uninitialized
@@ -165,7 +165,7 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
     return {};
   } else {
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       new (storage) T(std::forward<Args>(args)...);
       return {};
@@ -218,7 +218,7 @@ construction_helpers::try_allocate(allocator_ref alloc, Args &&...args) noexcept
     return result<T>(std::move(shell));
   } else {
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       return result<T>(T(std::forward<Args>(args)...));
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
@@ -259,7 +259,7 @@ result<T> construction_helpers::try_clone(allocator_ref alloc, const T &source) 
     static_assert(std::is_copy_constructible_v<T>,
                   "reloco::try_clone requires T to be copy constructible or implement a custom clone protocol.");
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       return result<T>(T(source));
     } catch (std::bad_alloc &) { // std-interop-ok: translate libstdc++'s thrown bad_alloc at the one exception boundary
@@ -296,7 +296,7 @@ result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage,
     if (!res)
       return reloco::unexpected(res.error());
 #if RELOCO_HAS_EXCEPTIONS
-    // NOLINTNEXTLINE(reloco-banned-construct): boundary adapter: converts std/user exceptions into reloco::error.
+    // Boundary adapter: converts std/user exceptions into reloco::error.
     try {
       new (storage) T(std::move(*res));
       return {};

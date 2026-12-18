@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 
 #include <reloco/io/epoll_platform.hpp>
@@ -49,14 +50,16 @@ struct test_pipe {
   int rd{-1};
   int wr{-1};
   test_pipe() {
-    int fds[2] = {-1, -1}; // NOLINT
-    // pipe writes exactly two ints, the size of fds
-    EXPECT_EQ(::pipe(fds), 0);
-    rd = fds[0];
-    wr = fds[1];
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      int fds[2] = {-1, -1}; // NOLINT
+      // pipe writes exactly two ints, the size of fds
+      EXPECT_EQ(::pipe(fds), 0);
+      rd = fds[0];
+      wr = fds[1];
 
-    (void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
-    (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
+      (void)::fcntl(rd, F_SETFL, ::fcntl(rd, F_GETFL) | O_NONBLOCK);
+      (void)::fcntl(wr, F_SETFL, ::fcntl(wr, F_GETFL) | O_NONBLOCK);
+    }
   }
   ~test_pipe() {
     ::close(rd);
@@ -65,8 +68,10 @@ struct test_pipe {
   test_pipe(const test_pipe &) = delete;
   test_pipe &operator=(const test_pipe &) = delete;
   void put() const {
-    const char c = 'x';
-    EXPECT_EQ(::write(wr, &c, 1), 1);
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      const char c = 'x';
+      EXPECT_EQ(::write(wr, &c, 1), 1);
+    }
   }
 };
 
@@ -118,14 +123,10 @@ protected:
     RELOCO_ASSERT(made.has_value(), "io threads test: out of memory");
     return std::move(*made);
   }
-  static const reactor &deref(const reloco::shared_ptr<reactor> &p) noexcept {
-    RELOCO_UNSAFE("p is not null: make_reactor asserts it") { return *p; }
-  }
+  static const reactor &deref(const reloco::shared_ptr<reactor> &p RELOCO_LIFETIMEBOUND) noexcept { return *p; }
 
   // Opened before it is shared: open() needs the reactor alone.
-  static bool open(reloco::shared_ptr<reactor> &p) noexcept {
-    RELOCO_UNSAFE("p is not null: make_reactor asserts it") { return (*p).open().has_value(); }
-  }
+  static bool open(reloco::shared_ptr<reactor> &p) noexcept { return (*p).open().has_value(); }
 
   reloco::shared_ptr<reactor> shared_ = make_reactor();
   bool opened_ = open(shared_);
@@ -173,41 +174,44 @@ public:
 TYPED_TEST_SUITE(IoThreadsTest, platforms, platform_names);
 
 TYPED_TEST(IoThreadsTest, PostsFromManyThreadsAllRunOnce) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  constexpr int completions = 16;
-  constexpr int rounds = 500;
-  std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
-  for (int i = 0; i < completions; ++i) {
-    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
-    cs.back()->on_run([&runs]() noexcept { runs.fetch_add(1); });
-  }
-  std::atomic<int> posted{0};
-  auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
-    for (int p = 0; p < 4; ++p) {
-      {
-        auto h = s.spawn([&cs, &posted, p]() noexcept {
-          for (int k = 0; k < rounds; ++k) {
-            for (int i = p; i < completions; i += 4) {
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    constexpr int completions = 16;
+    constexpr int rounds = 500;
+    std::atomic<int> runs{0};
+    std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
+    for (int i = 0; i < completions; ++i) {
+      cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
+      cs.back()->on_run([&runs]() noexcept { runs.fetch_add(1); });
+    }
+    std::atomic<int> posted{0};
+    auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
+      for (int p = 0; p < 4; ++p) {
+        {
+          auto h = s.spawn([&cs, &posted, p]() noexcept {
+            for (int k = 0; k < rounds; ++k) {
+              for (int i = p; i < completions; i += 4) {
 
-              if (cs[static_cast<std::size_t>(i)]->post()) {
-                posted.fetch_add(1);
+                if (cs[static_cast<std::size_t>(i)]->post()) {
+                  posted.fetch_add(1);
+                }
               }
             }
-          }
-        });
-        ASSERT_TRUE(h.has_value());
-        posters.push_back(std::move(*h));
+          });
+          ASSERT_TRUE(h.has_value());
+          posters.push_back(std::move(*h));
+        }
       }
-    }
-  });
-  ASSERT_TRUE(posters_scope.has_value());
-  // Coalescing: each successful post runs exactly once.
-  EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
-  EXPECT_EQ(runs.load(), posted.load());
-  this->stop_threads();
+    });
+    ASSERT_TRUE(posters_scope.has_value());
+    // Coalescing: each successful post runs exactly once.
+    EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
+    EXPECT_EQ(runs.load(), posted.load());
+    this->stop_threads();
+  }
 }
 
 TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
@@ -259,118 +263,127 @@ TYPED_TEST(IoThreadsTest, OneObjectNeverRunsConcurrently) {
 }
 
 TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  typename reactor_type::strand s(this->r);
-  overlap_detector d;
-  std::atomic<int> runs{0};
-  constexpr int n = 8;
-  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
-  for (int i = 0; i < n; ++i) {
-    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r, s));
-    cs.back()->on_run([&d, &runs]() noexcept {
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    typename reactor_type::strand s(this->r);
+    overlap_detector d;
+    std::atomic<int> runs{0};
+    constexpr int n = 8;
+    std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
+    for (int i = 0; i < n; ++i) {
+      cs.push_back(std::make_unique<typename reactor_type::completion>(this->r, s));
+      cs.back()->on_run([&d, &runs]() noexcept {
+        d.enter();
+        std::this_thread::yield();
+        d.leave();
+        runs.fetch_add(1);
+      });
+    }
+    // A timer on the strand too.
+    typename reactor_type::timer t;
+    t.set_strand(s);
+    std::atomic<int> ticks{0};
+    t.on_expiry([&d, &ticks]() noexcept {
       d.enter();
-      std::this_thread::yield();
       d.leave();
-      runs.fetch_add(1);
+      ticks.fetch_add(1);
     });
-  }
-  // A timer on the strand too.
-  typename reactor_type::timer t;
-  t.set_strand(s);
-  std::atomic<int> ticks{0};
-  t.on_expiry([&d, &ticks]() noexcept {
-    d.enter();
-    d.leave();
-    ticks.fetch_add(1);
-  });
-  t.start_periodic(this->r, duration::from_micros(200));
-  std::atomic<int> posted{0};
-  auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
-    for (int p = 0; p < 4; ++p) {
-      {
-        auto h = s.spawn([&cs, &posted]() noexcept {
-          for (int k = 0; k < 1000; ++k) {
-            for (auto &c : cs) {
-              if (c->post()) {
-                posted.fetch_add(1);
+    t.start_periodic(this->r, duration::from_micros(200));
+    std::atomic<int> posted{0};
+    auto posters_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
+      for (int p = 0; p < 4; ++p) {
+        {
+          auto h = s.spawn([&cs, &posted]() noexcept {
+            for (int k = 0; k < 1000; ++k) {
+              for (auto &c : cs) {
+                if (c->post()) {
+                  posted.fetch_add(1);
+                }
               }
             }
-          }
-        });
-        ASSERT_TRUE(h.has_value());
-        posters.push_back(std::move(*h));
+          });
+          ASSERT_TRUE(h.has_value());
+          posters.push_back(std::move(*h));
+        }
       }
-    }
-  });
-  ASSERT_TRUE(posters_scope.has_value());
-  EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
-  (void)t.cancel();
-  this->stop_threads();
-  EXPECT_GE(runs.load(), n);
-  EXPECT_EQ(runs.load(), posted.load());
-  EXPECT_EQ(d.overlaps.load(), 0);
+    });
+    ASSERT_TRUE(posters_scope.has_value());
+    EXPECT_TRUE(this->eventually([&runs, &posted] { return runs.load() == posted.load(); }));
+    (void)t.cancel();
+    this->stop_threads();
+    EXPECT_GE(runs.load(), n);
+    EXPECT_EQ(runs.load(), posted.load());
+    EXPECT_EQ(d.overlaps.load(), 0);
+  }
 }
 
 TYPED_TEST(IoThreadsTest, DestroyWaitsForACallbackRunningElsewhere) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  std::atomic<bool> started{false};
-  std::atomic<bool> finished{false};
-  auto c = std::make_unique<typename reactor_type::completion>(this->r);
-  c->on_run([&started, &finished]() noexcept {
-    started.store(true);
-    std::this_thread::sleep_for(std::chrono::milliseconds(50));
-    finished.store(true);
-  });
-  c->post();
-  ASSERT_TRUE(this->eventually([&started] { return started.load(); }));
-  c.reset(); // blocks until the callback returned
-  EXPECT_TRUE(finished.load());
-  this->stop_threads();
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    std::atomic<bool> started{false};
+    std::atomic<bool> finished{false};
+    auto c = std::make_unique<typename reactor_type::completion>(this->r);
+    c->on_run([&started, &finished]() noexcept {
+      started.store(true);
+      std::this_thread::sleep_for(std::chrono::milliseconds(50));
+      finished.store(true);
+    });
+    c->post();
+    ASSERT_TRUE(this->eventually([&started] { return started.load(); }));
+    c.reset(); // blocks until the callback returned
+    EXPECT_TRUE(finished.load());
+    this->stop_threads();
+  }
 }
 
 TYPED_TEST(IoThreadsTest, CallbacksMayDestroyTheirOwnObject) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  constexpr int n = 200;
-  std::atomic<int> destroyed{0};
-  std::vector<typename reactor_type::completion *> cs;
-  for (int i = 0; i < n; ++i) {
-    auto *c = new typename reactor_type::completion(this->r); // NOLINT: deleted by its own callback
-    c->on_run([c, &destroyed]() noexcept {
-      auto &count = destroyed; // the captures live in *c: copy what is needed before deleting it
-      delete c;                // NOLINT
-      count.fetch_add(1);
-    });
-    cs.push_back(c);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    constexpr int n = 200;
+    std::atomic<int> destroyed{0};
+    std::vector<typename reactor_type::completion *> cs;
+    for (int i = 0; i < n; ++i) {
+      auto *c = new typename reactor_type::completion(this->r); // NOLINT: deleted by its own callback
+      c->on_run([&destroyed](const typename reactor_type::completion &self) noexcept {
+        auto &count = destroyed; // the captures live in self: copy what is needed before deleting it
+        delete &self;            // NOLINT: the test made it with new, and nothing touches it afterwards
+        count.fetch_add(1);
+      });
+      cs.push_back(c);
+    }
+    for (auto *c : cs) {
+      c->post();
+    }
+    EXPECT_TRUE(this->eventually([&destroyed] { return destroyed.load() == n; }));
+    this->stop_threads();
   }
-  for (auto *c : cs) {
-    c->post();
-  }
-  EXPECT_TRUE(this->eventually([&destroyed] { return destroyed.load() == n; }));
-  this->stop_threads();
 }
 
 TYPED_TEST(IoThreadsTest, CancelAndDestroyWatchesWhileThreadsWait) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  test_pipe p;
-  p.put(); // always readable: every armed watch is reported in every wait
-  std::atomic<int> runs{0};
-  for (int i = 0; i < 300; ++i) {
-    auto w = std::make_unique<typename reactor_type::watch>();
-    w->on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
-    // A fresh watch every time: epoll and kqueue take one watch per descriptor, and the previous one is gone.
-    ASSERT_TRUE(w->arm(this->r, p.rd, io_events::readable()));
-    if (i % 3 == 0) {
-      std::this_thread::yield();
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    test_pipe p;
+    p.put(); // always readable: every armed watch is reported in every wait
+    std::atomic<int> runs{0};
+    for (int i = 0; i < 300; ++i) {
+      auto w = std::make_unique<typename reactor_type::watch>();
+      w->on_ready([&runs](io_events) noexcept { runs.fetch_add(1); });
+      // A fresh watch every time: epoll and kqueue take one watch per descriptor, and the previous one is gone.
+      ASSERT_TRUE(w->arm(this->r, p.rd, io_events::readable()));
+      if (i % 3 == 0) {
+        std::this_thread::yield();
+      }
+      w.reset(); // cancel + wait for a running callback; a wait in progress must not deliver to it afterwards
     }
-    w.reset(); // cancel + wait for a running callback; a wait in progress must not deliver to it afterwards
+    this->stop_threads();
+    SUCCEED() << runs.load() << " callbacks";
   }
-  this->stop_threads();
-  SUCCEED() << runs.load() << " callbacks";
 }
 
 TYPED_TEST(IoThreadsTest, WatchArmedFromAnotherThreadIsSeen) {
@@ -403,35 +416,38 @@ TYPED_TEST(IoThreadsTest, TimerStartedFromAnotherThreadWakesTheWaiter) {
 }
 
 TYPED_TEST(IoThreadsTest, AllThreadsReturnWhenOutOfWork) {
-  using reactor_type = typename TestFixture::reactor;
-  std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
-  for (int i = 0; i < 32; ++i) {
-    cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
-    cs.back()->on_run([&runs]() noexcept {
-      std::this_thread::sleep_for(std::chrono::microseconds(100));
-      runs.fetch_add(1);
-    });
-    cs.back()->post();
-  }
-  std::atomic<std::size_t> total{0};
-  auto ts_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    std::vector<reloco::scoped_join_handle<void>> ts; // a dropped handle joins: keep them to run together
-    for (int i = 0; i < thread_count; ++i) {
-      {
-        auto h = s.spawn([&r = this->r, &total]() noexcept {
-          auto n = r.run(); // no guard: returns once everything ran
-          ASSERT_TRUE(n.has_value());
-          total.fetch_add(*n);
-        });
-        ASSERT_TRUE(h.has_value());
-        ts.push_back(std::move(*h));
-      }
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    std::atomic<int> runs{0};
+    std::vector<std::unique_ptr<typename reactor_type::completion>> cs;
+    for (int i = 0; i < 32; ++i) {
+      cs.push_back(std::make_unique<typename reactor_type::completion>(this->r));
+      cs.back()->on_run([&runs]() noexcept {
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        runs.fetch_add(1);
+      });
+      cs.back()->post();
     }
-  });
-  ASSERT_TRUE(ts_scope.has_value());
-  EXPECT_EQ(runs.load(), 32);
-  EXPECT_EQ(total.load(), 32U);
+    std::atomic<std::size_t> total{0};
+    auto ts_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> ts; // a dropped handle joins: keep them to run together
+      for (int i = 0; i < thread_count; ++i) {
+        {
+          auto h = s.spawn([&r = this->r, &total]() noexcept {
+            auto n = r.run(); // no guard: returns once everything ran
+            ASSERT_TRUE(n.has_value());
+            total.fetch_add(*n);
+          });
+          ASSERT_TRUE(h.has_value());
+          ts.push_back(std::move(*h));
+        }
+      }
+    });
+    ASSERT_TRUE(ts_scope.has_value());
+    EXPECT_EQ(runs.load(), 32);
+    EXPECT_EQ(total.load(), 32U);
+  }
 }
 
 TYPED_TEST(IoThreadsTest, StopWakesEveryThread) {
@@ -445,23 +461,26 @@ TYPED_TEST(IoThreadsTest, StopWakesEveryThread) {
 
 #if RELOCO_IO_HAS_POSIX
 TYPED_TEST(IoThreadsTest, CancelSignalFromAnotherThread) {
-  using reactor_type = typename TestFixture::reactor;
-  this->start_threads();
-  constexpr int n = 64;
-  typename reactor_type::cancel_signal sig(this->r);
-  std::atomic<int> runs{0};
-  std::vector<std::unique_ptr<typename reactor_type::cancel_slot>> slots;
-  for (int i = 0; i < n; ++i) {
-    slots.push_back(std::make_unique<typename reactor_type::cancel_slot>());
-    slots.back()->on_cancel([&runs]() noexcept { runs.fetch_add(1); });
-    slots.back()->connect(sig);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    using reactor_type = typename TestFixture::reactor;
+    this->start_threads();
+    constexpr int n = 64;
+    typename reactor_type::cancel_signal sig(this->r);
+    std::atomic<int> runs{0};
+    std::vector<std::unique_ptr<typename reactor_type::cancel_slot>> slots;
+    for (int i = 0; i < n; ++i) {
+      slots.push_back(std::make_unique<typename reactor_type::cancel_slot>());
+      slots.back()->on_cancel([&runs]() noexcept { runs.fetch_add(1); });
+      slots.back()->connect(sig);
+    }
+    std::thread emitter([&sig] { EXPECT_TRUE(sig.emit()); });
+    emitter.join();
+    EXPECT_TRUE(this->eventually([&runs] { return runs.load() == n; }));
+    // Destroying slots while others may still be running is safe.
+    slots.clear();
+    this->stop_threads();
+    EXPECT_EQ(runs.load(), n);
   }
-  std::thread emitter([&sig] { EXPECT_TRUE(sig.emit()); });
-  emitter.join();
-  EXPECT_TRUE(this->eventually([&runs] { return runs.load() == n; }));
-  // Destroying slots while others may still be running is safe.
-  slots.clear();
-  this->stop_threads();
-  EXPECT_EQ(runs.load(), n);
 }
 #endif

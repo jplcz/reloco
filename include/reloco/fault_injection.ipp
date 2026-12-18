@@ -38,7 +38,9 @@ using fault_root_slot = tls_provider<void *, fault_root_tag>;
 RELOCO_API fault_node *fault_root_head() noexcept {
   auto current = fault_root_slot::get();
   RELOCO_ASSERT(current.has_value(), "reloco::fault_injection: TLS slot unavailable");
-  return static_cast<fault_node *>(tls_slot_value(*current));
+  RELOCO_UNSAFE("the root slot holds null or the head node this thread set, which is live (injectors pop in order)") {
+    return static_cast<fault_node *>(tls_slot_value(*current));
+  }
 }
 
 RELOCO_API void fault_root_set_head(fault_node *head) noexcept {

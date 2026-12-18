@@ -33,7 +33,7 @@ struct pointer_like<
     P, std::enable_if_t<!std::is_pointer_v<P> && std::is_pointer_v<decltype(std::declval<const P &>().get())>>> {
   static constexpr bool value = true;
   using target = std::remove_pointer_t<decltype(std::declval<const P &>().get())>;
-  static constexpr target *raw(const P &p) noexcept { return p.get(); }
+  static constexpr target *raw(const P &p RELOCO_LIFETIMEBOUND) noexcept { return p.get(); }
 };
 
 template <typename P> inline constexpr bool is_pointer_like_v = pointer_like<P>::value;

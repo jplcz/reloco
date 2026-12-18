@@ -255,7 +255,7 @@ private:
    * module (see this file's docs). */
   [[nodiscard]] static T &slot() noexcept;
 
-  // NOLINTNEXTLINE(reloco-mutable-global): per-thread storage is the purpose of this provider; no cross-thread sharing.
+  // Per-thread storage is the purpose of this provider; no cross-thread sharing.
   static inline thread_local T instance_ = {};
 };
 
@@ -271,7 +271,10 @@ namespace pt_helpers {
  * `error::resource_exhausted` (matching `thread_pthread.ipp`'s own
  * `pthread_create` failure mapping) instead of asserting. */
 [[nodiscard]] inline result<void> create_key(pthread_key_t &key, void (*deleter)(void *)) noexcept {
-  const int rc = pthread_key_create(&key, deleter);
+  int rc = 0;
+  RELOCO_UNSAFE("key is a live pthread_key_t the call writes; deleter is null or a function taking the stored value") {
+    rc = pthread_key_create(&key, deleter);
+  }
   if (rc != 0)
     return reloco::unexpected(error::resource_exhausted);
   return {};
@@ -280,7 +283,10 @@ namespace pt_helpers {
 [[nodiscard]] inline void *get(pthread_key_t key) noexcept { return pthread_getspecific(key); }
 
 inline void set(pthread_key_t key, void *p) noexcept {
-  const int rc = pthread_setspecific(key, p);
+  int rc = 0;
+  RELOCO_UNSAFE("pthread stores the pointer value only; its meaning belongs to the caller") {
+    rc = pthread_setspecific(key, p);
+  }
   RELOCO_ASSERT(rc == 0, "pthread_setspecific failed");
 }
 
@@ -317,7 +323,6 @@ private:
   static inline futex_word state_ = empty;
   static inline pthread_key_t key_ = 0;
   static inline bool key_create_failed_ = false;
-  static inline void (*deleter_)(void *) = nullptr;
 };
 
 template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)(void *)) noexcept {
@@ -327,9 +332,11 @@ template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)
       std::uint32_t expected = empty;
       if (state_.compare_exchange_strong(expected, initializing, std::memory_order_acq_rel,
                                          std::memory_order_acquire)) {
-        deleter_ = deleter;
-        auto created = pt_helpers::create_key(key_, deleter_);
-        key_create_failed_ = !created.has_value();
+        RELOCO_UNSAFE("this thread won the empty -> initializing exchange, so it alone writes key_ and "
+                      "key_create_failed_ until it publishes ready (release); readers load ready (acquire) first") {
+          auto created = pt_helpers::create_key(key_, deleter);
+          key_create_failed_ = !created.has_value();
+        }
         state_.store(ready, std::memory_order_release);
         futex_wake_all(state_);
         break;
@@ -340,12 +347,20 @@ template <typename Tag> result<void> tls_key_holder<Tag>::ensure(void (*deleter)
       futex_wait(state_, initializing);
     }
   }
-  if (key_create_failed_)
+  bool failed = false;
+  RELOCO_UNSAFE("state_ is ready (acquired above), so key_create_failed_ is written and never changes again") {
+    failed = key_create_failed_;
+  }
+  if (failed)
     return reloco::unexpected(error::resource_exhausted);
   return {};
 }
 
-template <typename Tag> pthread_key_t tls_key_holder<Tag>::key() noexcept { return key_; }
+template <typename Tag> pthread_key_t tls_key_holder<Tag>::key() noexcept {
+  RELOCO_UNSAFE("callers call ensure() first, which acquires ready, so key_ is written and never changes again") {
+    return key_;
+  }
+}
 
 } // namespace detail
 
@@ -362,7 +377,10 @@ template <typename T, typename Tag, typename Enable> struct tls_provider<T *, Ta
     auto ensured = key_holder::ensure(nullptr);
     if (!ensured)
       return reloco::unexpected(ensured.error());
-    return static_cast<T *>(detail::pt_helpers::get(key_holder::key()));
+    RELOCO_UNSAFE("the key was created by ensure() above, and this thread's value for it is null or what this "
+                  "specialization stored: a T * set() stored") {
+      return static_cast<T *>(detail::pt_helpers::get(key_holder::key()));
+    }
   }
 
   /** @brief Same failure mode as `get()`. */
@@ -388,7 +406,8 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
    * allocation fails (only possible the first time this thread calls
    * `get()`/`set()` for this `Tag`).
    */
-  [[nodiscard]] static result<std::reference_wrapper<T>> get(allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<std::reference_wrapper<T>>
+  get(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(&deleter);
     if (!ensured)
       return reloco::unexpected(ensured.error());
@@ -400,7 +419,11 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
       ptr = *created;
       detail::pt_helpers::set(key_holder::key(), ptr);
     }
-    return std::ref(static_cast<record *>(ptr)->value);
+    RELOCO_UNSAFE(
+        "the key was created by ensure() above, and this thread's value for it is null or what this specialization "
+        "stored: a live record this thread allocated, freed only by deleter() at thread exit") {
+      return std::ref(static_cast<record *>(ptr)->value);
+    }
   }
 
   /** @brief Same failure modes as `get()`. */
@@ -410,7 +433,11 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
       return reloco::unexpected(ensured.error());
     void *ptr = detail::pt_helpers::get(key_holder::key());
     if (ptr) {
-      static_cast<record *>(ptr)->value = std::move(value);
+      RELOCO_UNSAFE(
+          "the key was created by ensure() above, and this thread's value for it is null or what this specialization "
+          "stored: a live record this thread allocated, freed only by deleter() at thread exit") {
+        static_cast<record *>(ptr)->value = std::move(value);
+      }
       return {};
     }
     auto created = allocate_record(alloc, std::move(value));
@@ -434,20 +461,26 @@ private:
   };
 
   template <typename... Args>
-  [[nodiscard]] static result<void *> allocate_record(allocator_ref alloc, Args &&...args) noexcept {
-    auto block = alloc.allocate(sizeof(record), alignof(record));
-    if (!block)
-      return reloco::unexpected(block.error());
-    auto *rec = ::new (block->ptr) record{alloc, T(std::forward<Args>(args)...)};
-    return static_cast<void *>(rec);
+  [[nodiscard]] static result<void *> allocate_record(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                      Args &&...args) noexcept {
+    RELOCO_UNSAFE("block is fresh, sized and aligned for a record; deleter() destroys and frees it through the "
+                  "allocator stored in it") {
+      auto block = alloc.allocate(sizeof(record), alignof(record));
+      if (!block)
+        return reloco::unexpected(block.error());
+      return static_cast<void *>(::new (block->ptr) record{alloc, T(std::forward<Args>(args)...)});
+    }
   }
 
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   static void deleter(void *p) noexcept {
-    auto *rec = static_cast<record *>(p);
-    allocator_ref alloc = rec->alloc;
-    rec->~record();
-    alloc.deallocate(rec, sizeof(record));
+    RELOCO_UNSAFE("pthread calls this once per thread with the non-null record this specialization allocated for "
+                  "it; the allocator is copied out before the record is destroyed") {
+      auto *rec = static_cast<record *>(p);
+      allocator_ref alloc = rec->alloc;
+      rec->~record();
+      alloc.deallocate(rec, sizeof(record));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 };
@@ -463,7 +496,10 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && detail::tl
       return reloco::unexpected(ensured.error());
     T value{};
     void *ptr = detail::pt_helpers::get(key_holder::key());
-    std::memcpy(&value, &ptr, sizeof(T));
+    RELOCO_UNSAFE("T is trivial and no larger than a pointer (tls_can_fit_in_pointer_v): copies its bytes out of the "
+                  "pointer-sized value set() packed") {
+      std::memcpy(&value, &ptr, sizeof(T));
+    }
     return value;
   }
 
@@ -473,7 +509,10 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && detail::tl
     if (!ensured)
       return reloco::unexpected(ensured.error());
     void *ptr = nullptr;
-    std::memcpy(&ptr, &value, sizeof(T));
+    RELOCO_UNSAFE("T is trivial and no larger than a pointer (tls_can_fit_in_pointer_v): packs its bytes into a "
+                  "pointer-sized value pthread only stores") {
+      std::memcpy(&ptr, &value, sizeof(T));
+    }
     detail::pt_helpers::set(key_holder::key(), ptr);
     return {};
   }
@@ -524,7 +563,12 @@ private:
   static inline T instance_ = {};
 };
 
-template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { return instance_; }
+template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept {
+  RELOCO_UNSAFE("RELOCO_TLS_MODEL_SINGLE is chosen only for single-threaded targets, so no other thread reaches "
+                "instance_ (not checked: see the per_cpu_provider finding)") {
+    return instance_;
+  }
+}
 
 #else
 #error "RELOCO_TLS_MODEL not set properly"

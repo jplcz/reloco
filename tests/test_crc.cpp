@@ -23,26 +23,28 @@ std::vector<std::uint8_t> sample_bytes(std::size_t n) {
 }
 
 template <typename P> void check_engine() {
-  using bitwise = reloco::crc<P>;
-  using table = reloco::crc<P, reloco::crc_mode::table>;
-  const auto data = sample_bytes(1000);
-  const reloco::span<const std::uint8_t> all(data.data(), data.size());
-  const auto expected = bitwise::compute(all);
-  EXPECT_EQ(expected, table::compute(all));
-  // Incremental, in uneven pieces, equals one-shot.
-  bitwise running;
-  running.update(all.first(1)).update(all.subspan(1, 99));
-  for (std::size_t i = 100; i < 200; ++i)
-    running.update_byte(data[i]);
-  running.update(all.subspan(200));
-  EXPECT_EQ(expected, running.value());
-  // Resuming from a published value continues the same computation.
-  const auto head = bitwise::compute(all.first(333));
-  EXPECT_EQ(expected, bitwise::resume(head).update(all.subspan(333)).value());
-  EXPECT_EQ(expected, table::resume(head).update(all.subspan(333)).value());
-  // reset() starts over; the empty input has the catalogue's init^xorout form.
-  running.reset();
-  EXPECT_EQ(bitwise().value(), running.value());
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    using bitwise = reloco::crc<P>;
+    using table = reloco::crc<P, reloco::crc_mode::table>;
+    const auto data = sample_bytes(1000);
+    const reloco::span<const std::uint8_t> all(data.data(), data.size());
+    const auto expected = bitwise::compute(all);
+    EXPECT_EQ(expected, table::compute(all));
+    // Incremental, in uneven pieces, equals one-shot.
+    bitwise running;
+    running.update(all.first(1)).update(all.subspan(1, 99));
+    for (std::size_t i = 100; i < 200; ++i)
+      running.update_byte(data[i]);
+    running.update(all.subspan(200));
+    EXPECT_EQ(expected, running.value());
+    // Resuming from a published value continues the same computation.
+    const auto head = bitwise::compute(all.first(333));
+    EXPECT_EQ(expected, bitwise::resume(head).update(all.subspan(333)).value());
+    EXPECT_EQ(expected, table::resume(head).update(all.subspan(333)).value());
+    // reset() starts over; the empty input has the catalogue's init^xorout form.
+    running.reset();
+    EXPECT_EQ(bitwise().value(), running.value());
+  }
 }
 
 } // namespace
@@ -60,11 +62,13 @@ TEST(CrcTest, EveryPresetAgreesAcrossModesPiecesAndResume) {
 }
 
 TEST(CrcTest, AcceptsEveryByteLikeInput) {
-  const reloco::string_view text("123456789");
-  EXPECT_EQ(0xCBF43926u, reloco::crc32::compute(reloco::span<const char>(text)));
-  const std::byte bytes[] = {std::byte{'1'}, std::byte{'2'}, std::byte{'3'}, std::byte{'4'}, std::byte{'5'},
-                             std::byte{'6'}, std::byte{'7'}, std::byte{'8'}, std::byte{'9'}};
-  EXPECT_EQ(0xE3069283u, reloco::crc32c::compute(reloco::span<const std::byte>(bytes)));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const reloco::string_view text("123456789");
+    EXPECT_EQ(0xCBF43926u, reloco::crc32::compute(reloco::span<const char>(text)));
+    const std::byte bytes[] = {std::byte{'1'}, std::byte{'2'}, std::byte{'3'}, std::byte{'4'}, std::byte{'5'},
+                               std::byte{'6'}, std::byte{'7'}, std::byte{'8'}, std::byte{'9'}};
+    EXPECT_EQ(0xE3069283u, reloco::crc32c::compute(reloco::span<const std::byte>(bytes)));
+  }
 }
 
 TEST(CrcTest, UsableInConstantExpressions) {

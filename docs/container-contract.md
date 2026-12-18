@@ -34,16 +34,16 @@ attribute.
 #include "detail/assert.hpp"   // RELOCO_ASSERT / RELOCO_DEBUG_ASSERT
 #include "error.hpp"            // reloco::error
 #include "expected.hpp"         // reloco::result<T>
-#include "lifetime.hpp"         // RELOCO_LIFETIMEBOUND / RELOCO_OWNER / RELOCO_POINTER / RELOCO_UNSAFE_BUFFER_USAGE
+#include "lifetime.hpp"         // RELOCO_LIFETIMEBOUND / RELOCO_OWNER / RELOCO_POINTER / RELOCO_UNSAFE
 #include "rvalue_safety.hpp"    // RELOCO_BLOCK_RVALUE_ACCESS
 #include <functional>            // std::reference_wrapper / std::ref / std::cref
 ```
 
-Wrap the raw pointer-arithmetic implementation of the container's
-`namespace reloco` body in
-`RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` (see
-`array.hpp`, `span.hpp`, `string.hpp`, `vector.hpp`); this is orthogonal to
-the per-accessor `RELOCO_UNSAFE_BUFFER_USAGE` attribute below.
+Wrap each raw pointer-arithmetic statement of the implementation in its own
+narrow `RELOCO_UNSAFE("why it is sound") { ... }` block (see `array.hpp`,
+`span.hpp`, `vector.hpp`), never the whole `namespace reloco` body; this is
+separate from marking the unsafe accessors themselves `RELOCO_UNSAFE("what
+callers must ensure")`, below.
 
 ## Class declaration template
 
@@ -167,23 +167,23 @@ swap the bounds check as needed (e.g. non-empty vs. in-range).
     return data_;
   }
 
-  // ---- explicitly-unsafe tier: RELOCO_UNSAFE_BUFFER_USAGE, RELOCO_DEBUG_ASSERT only ----
+  // ---- explicitly-unsafe tier: RELOCO_UNSAFE, RELOCO_DEBUG_ASSERT only ----
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "my_container index out of bounds");
-    return data_[index];
+    return data_[index]; // inside an unsafe function: its callers vouch for the index
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T &unsafe_at(size_type index) const & noexcept
+  [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(index < size_, "my_container index out of bounds");
     return data_[index];
   }
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") T *unsafe_data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "my_container has no data");
     return data_;
   }
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(!empty(), "my_container has no data");
     return data_;
   }
@@ -244,7 +244,7 @@ borrow:
   [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data_, size_); }
   view_type view() const && = delete;
 
-  [[nodiscard]] RELOCO_UNSAFE_BUFFER_USAGE const_pointer unsafe_c_str() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] RELOCO_UNSAFE("callers read only up to the terminator") const_pointer unsafe_c_str() const & noexcept RELOCO_LIFETIMEBOUND {
     return data_;
   }
   const_pointer unsafe_c_str() const && = delete;
@@ -302,9 +302,9 @@ would otherwise infer `"unknown"`.
 - [ ] Constructors/setters that capture a borrow into the object use
       `RELOCO_LIFETIME_CAPTURE_BY_THIS`/`RELOCO_LIFETIME_CAPTURE_BY(...)`.
 - [ ] `unsafe_*` accessors use `RELOCO_DEBUG_ASSERT`, never `RELOCO_ASSERT`,
-      and are `RELOCO_UNSAFE_BUFFER_USAGE`-gated.
+      and are marked `RELOCO_UNSAFE("what callers must ensure")`.
 - [ ] Move-only/use-after-move wrappers carry the `-Wconsumed` typestate
       annotations.
-- [ ] Validate with `./scripts/check-unsafe-buffer-usage.sh` (0 diagnostics
-      across C++17/20/23) and a `clang++-24` build/test run — annotation
+- [ ] Validate with reloco-tidy (0 diagnostics) and a `clang++-24`
+      build/test run — annotation
       correctness only shows up as Clang diagnostics, never as a GCC error.

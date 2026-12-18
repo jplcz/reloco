@@ -30,7 +30,7 @@ reported. Then pick the container or primitive you need.
 - [Hardened containers](hardened-containers.md)
 - [Lifetime safety](lifetime-safety.md)
 - [Fallible construction](fallible-construction.md)
-- [Safety checker (`reloco-tidy`)](safety-checker.md)
+- [Safety checker (`reloco-tidy`)](reloco-tidy.md)
 - [reloco-tidy rules](reloco-tidy-rules.md)
 - [Container contract](container-contract.md)
 - [Extending reloco](extending.md)

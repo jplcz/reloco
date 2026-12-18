@@ -73,7 +73,8 @@ inline constexpr std::size_t no_slot = ~std::size_t{0};
 
 /** @brief Takes a registry slot for @p wake, which `wake.signal()` is called on when one of the slot's signals
  * arrives. `capacity_exceeded` when all `RELOCO_IO_MAX_SIGNAL_SETS` slots are taken. */
-[[nodiscard]] RELOCO_API result<std::size_t> attach(posix_wakeup &wake) noexcept;
+[[nodiscard]] RELOCO_UNSAFE("callers detach the slot before wake is destroyed or moved: the registry keeps its address")
+    RELOCO_API result<std::size_t> attach(posix_wakeup &wake) noexcept;
 /** @brief Removes every signal of @p slot and frees it; returns once no signal handler still uses it. */
 RELOCO_API void detach(std::size_t slot) noexcept;
 /** @brief Adds @p signo to @p slot, installing the process-wide handler for it if no slot had it. */
@@ -90,15 +91,20 @@ public:
   using value_type = int;
   static constexpr io_events wanted = io_events::readable();
 
-  wait_op(posix_wakeup &wake RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t slot) noexcept : wake_(&wake), slot_(slot) {}
+  wait_op(posix_wakeup &wake RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t slot) noexcept
+      : wake_(&wake), slot_(slot) {}
 
   [[nodiscard]] int fd() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return wake_->fd(); }
+    RELOCO_UNSAFE("wake_ was captured from a live wakeup that outlives this operation (capture_by_this)") {
+      return wake_->fd();
+    }
   }
 
   [[nodiscard]] optional<result<int>> attempt() noexcept {
     // Drain first, then look: a signal counted after the look also wakes the descriptor after the drain.
-    RELOCO_UNSAFE("@@REASON@@") { wake_->drain(); }
+    RELOCO_UNSAFE("wake_ was captured from a live wakeup that outlives this operation (capture_by_this)") {
+      wake_->drain();
+    }
     if (auto signo = take(slot_); signo.has_value()) {
       return result<int>(*signo);
     }
@@ -137,7 +143,11 @@ public:
       if (auto opened = wake_.open(); !opened) {
         return opened;
       }
-      auto slot = detail::sig::attach(wake_);
+      result<std::size_t> slot = reloco::unexpected(error::invalid_state);
+      RELOCO_UNSAFE("wake_ is a member of this set, which cannot move and detaches the slot in clear() before it "
+                    "is destroyed") {
+        slot = detail::sig::attach(wake_);
+      }
       if (!slot) {
         wake_.close();
         return reloco::unexpected(slot.error());
@@ -165,12 +175,13 @@ public:
 
   /** @brief Waits for the next signal: @p handler gets its number, on the reactor. Add a signal first
    * (`invalid_state` otherwise). */
-  template <typename Handler> void async_wait(Handler &&handler) noexcept {
+  template <typename Handler>
+  void async_wait(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     start(std::forward<Handler>(handler), nullptr);
   }
   /** @brief `async_wait` that ends with `operation_canceled` when @p cancel is emitted. */
   template <typename Handler>
-  void async_wait(Handler &&handler,
+  void async_wait(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     start(std::forward<Handler>(handler), std::addressof(cancel));
   }
@@ -181,7 +192,9 @@ public:
   [[nodiscard]] bool busy() const noexcept { return op_.busy(); }
 
   [[nodiscard]] const Reactor &reactor() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return *reactor_; }
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this set") {
+      return *reactor_;
+    }
   }
   const Reactor &reactor() const && = delete;
 
@@ -189,7 +202,8 @@ private:
   template <typename> friend struct detail::sig_access;
 
   template <typename Handler>
-  void start(Handler &&handler, value_ptr<const typename Reactor::cancel_signal> cancel) noexcept {
+  void start(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+             value_ptr<const typename Reactor::cancel_signal> cancel) noexcept {
     if (slot_ == detail::sig::no_slot) {
       op_.fail(std::forward<Handler>(handler), error::invalid_state); // nothing to wait for
       return;
@@ -207,12 +221,26 @@ private:
 namespace detail {
 /** @brief What `wait_signal` needs from a set. */
 template <typename Reactor> struct sig_access {
-  static posix_wakeup &wake(signal_set<Reactor> &s) noexcept { return s.wake_; }
+  static posix_wakeup &wake(signal_set<Reactor> &s RELOCO_LIFETIMEBOUND) noexcept { return s.wake_; }
   static std::size_t slot(const signal_set<Reactor> &s) noexcept { return s.slot_; }
 };
 } // namespace detail
 
 } // namespace reloco::io
+
+namespace reloco {
+
+template <typename Platform>
+struct RELOCO_UNSAFE("a set is descriptors, a registry index and a multi-threaded fd_operation, whose callbacks run "
+                     "on whichever thread drives the reactor anyway; reactor_ borrows the Sync reactor, which "
+                     "outlives the set")
+    is_send<io::signal_set<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("every member that changes a set is non-const; shared access only reads busy() (an atomic of "
+                     "the multi-threaded fd_operation) and reactor_, a borrow of the Sync reactor")
+    is_sync<io::signal_set<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+
+} // namespace reloco
 
 #if RELOCO_HAS_COROUTINES
 

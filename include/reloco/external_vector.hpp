@@ -39,7 +39,8 @@ public:
   /**
    * @brief Binds the vector to an uninitialized memory buffer.
    */
-  constexpr explicit external_vector(span<T> data RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : data_(data) {}
+  constexpr explicit external_vector(span<T> data RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : data_(data) {}
 
   // Delete copy semantics to prevent unsafe constructs
   external_vector(const external_vector &) = delete;
@@ -58,7 +59,9 @@ public:
   [[nodiscard]] result<void> try_push_back(const T &value) & noexcept {
     if (size_ >= capacity())
       return reloco::unexpected(error::capacity_exceeded);
-    data_.unsafe_at(size_) = value;
+    RELOCO_UNSAFE("size_ < capacity(), checked above: the slot is inside the bound span") {
+      data_.unsafe_at(size_) = value;
+    }
     size_++;
     return {};
   }
@@ -66,7 +69,9 @@ public:
   [[nodiscard]] result<void> try_push_back(T &&value) & noexcept {
     if (size_ >= capacity())
       return reloco::unexpected(error::capacity_exceeded);
-    data_.unsafe_at(size_) = std::move(value);
+    RELOCO_UNSAFE("size_ < capacity(), checked above: the slot is inside the bound span") {
+      data_.unsafe_at(size_) = std::move(value);
+    }
     size_++;
     return {};
   }
@@ -111,38 +116,38 @@ public:
 
   [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "external_vector index out of bounds");
-    return data_.unsafe_at(index);
+    RELOCO_UNSAFE("index < size_, asserted above") { return data_.unsafe_at(index); }
   }
   [[nodiscard]] const T &operator[](size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(index < size_, "external_vector index out of bounds");
-    return data_.unsafe_at(index);
+    RELOCO_UNSAFE("index < size_, asserted above") { return data_.unsafe_at(index); }
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_at(0);
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_at(0); }
   }
   [[nodiscard]] const T &front() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_at(0);
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_at(0); }
   }
 
   [[nodiscard]] T &back() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_at(size_ - 1);
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_at(size_ - 1); }
   }
   [[nodiscard]] const T &back() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_at(size_ - 1);
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_at(size_ - 1); }
   }
 
   [[nodiscard]] T *data() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_data();
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_data(); }
   }
   [[nodiscard]] const T *data() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "external_vector is empty");
-    return data_.unsafe_data();
+    RELOCO_UNSAFE("the vector is not empty, asserted above") { return data_.unsafe_data(); }
   }
 
   // ---- fallible tier: reloco::result instead of trapping ----
@@ -150,37 +155,37 @@ public:
   [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(data_.unsafe_at(index));
+    RELOCO_UNSAFE("index < size_, checked above") { return std::ref(data_.unsafe_at(index)); }
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    return std::cref(data_.unsafe_at(index));
+    RELOCO_UNSAFE("index < size_, checked above") { return std::cref(data_.unsafe_at(index)); }
   }
 
   [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::ref(data_.unsafe_at(0));
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return std::ref(data_.unsafe_at(0)); }
   }
   [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return std::cref(data_.unsafe_at(0));
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return std::cref(data_.unsafe_at(0)); }
   }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return data_.unsafe_data();
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return data_.unsafe_data(); }
   }
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    return data_.unsafe_data();
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return data_.unsafe_data(); }
   }
 
-  // ---- explicitly-unsafe tier: RELOCO_UNSAFE_BUFFER_USAGE, RELOCO_DEBUG_ASSERT only ----
+  // ---- explicitly-unsafe tier: RELOCO_UNSAFE, RELOCO_DEBUG_ASSERT only ----
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
       RELOCO_LIFETIMEBOUND {

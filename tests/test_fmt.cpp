@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/fmt.hpp>
 
@@ -16,11 +17,23 @@ struct point {
 
 struct undecorated {};
 
-void append_sink(void *ctx, reloco::string_view sv) noexcept {
-  static_cast<std::string *>(ctx)->append(sv.data(), sv.size());
+void append_to(std::string &out, reloco::string_view sv) noexcept {
+  RELOCO_UNSAFE("sv's data and size describe one live range") { out.append(sv.data(), sv.size()); }
 }
 
-reloco::sink make_string_sink(std::string &out) noexcept { return reloco::sink{&out, &append_sink}; }
+reloco::sink make_string_sink(std::string &out RELOCO_LIFETIMEBOUND) noexcept {
+  return reloco::sink::to<&append_to>(out);
+}
+
+// A sink over an object, through one of its member functions.
+class counter {
+public:
+  void count(reloco::string_view sv) noexcept { total_ += sv.size(); }
+  [[nodiscard]] std::size_t total() const noexcept { return total_; }
+
+private:
+  std::size_t total_ = 0;
+};
 
 } // namespace
 
@@ -78,12 +91,15 @@ TEST(FmtTest, SinkWriteIsNoOpWithoutWriteFn) {
 }
 
 TEST(FmtTest, SinkWriteIgnoresEmptyView) {
-  bool called = false;
-  reloco::sink s;
-  s.ctx = &called;
-  s.write_fn = [](void *ctx, reloco::string_view) noexcept { *static_cast<bool *>(ctx) = true; };
-  s.write(reloco::string_view{});
-  EXPECT_FALSE(called);
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; pointer fields are set to live objects the test "
+                "made; pointers point at live objects the test made") {
+    bool called = false;
+    reloco::sink s;
+    s.ctx = &called;
+    s.write_fn = [](void *ctx, reloco::string_view) noexcept { *static_cast<bool *>(ctx) = true; };
+    s.write(reloco::string_view{});
+    EXPECT_FALSE(called);
+  }
 }
 
 TEST(FmtTest, SinkPushBackSupportsBackInserterStyleUsage) {
@@ -92,4 +108,21 @@ TEST(FmtTest, SinkPushBackSupportsBackInserterStyleUsage) {
   s.push_back('a');
   s.push_back('b');
   EXPECT_EQ(out, "ab");
+}
+
+TEST(FmtTest, SinkToMemberFunction) {
+  counter c;
+  const reloco::sink out = reloco::sink::to<&counter::count>(c);
+  out.write("abc");
+  out.put('d');
+  out.write("");
+  EXPECT_EQ(c.total(), 4U);
+}
+
+TEST(FmtTest, SinkToFunction) {
+  std::string s;
+  const reloco::sink out = make_string_sink(s);
+  out.write("hello");
+  out.put('!');
+  EXPECT_EQ(s, "hello!");
 }

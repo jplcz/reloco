@@ -116,7 +116,11 @@ public:
 
   [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(m_node != nullptr, "dereferenced end() iterator");
-    RELOCO_UNSAFE("@@REASON@@") { return *m_node; }
+    RELOCO_UNSAFE(
+        "m_node is null or a node of the tree this iterator borrows (begin() and the bounds are RELOCO_LIFETIMEBOUND); "
+        "the tree cannot change while it lives; operator* asserts m_node is not null") {
+      return *m_node;
+    }
   }
   [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(m_node != nullptr, "dereferenced end() iterator");
@@ -125,7 +129,11 @@ public:
 
   intrusive_bst_iterator &operator++() & noexcept {
     RELOCO_ASSERT(m_node != nullptr, "reloco::detail::intrusive_bst_iterator: incrementing an end() iterator");
-    RELOCO_UNSAFE("@@REASON@@") { m_node = successor(m_node); }
+    RELOCO_UNSAFE(
+        "m_node is null or a node of the tree this iterator borrows (begin() and the bounds are RELOCO_LIFETIMEBOUND); "
+        "the tree cannot change while it lives; operator++ asserts m_node is not null") {
+      m_node = successor(m_node);
+    }
     return *this;
   }
   intrusive_bst_iterator operator++(int) noexcept {
@@ -134,7 +142,10 @@ public:
     return tmp;
   }
   intrusive_bst_iterator &operator--() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { m_node = m_node != nullptr ? predecessor(m_node) : rightmost(m_root); }
+    RELOCO_UNSAFE("m_node is null or a node of the tree this iterator borrows (begin() and the bounds are "
+                  "RELOCO_LIFETIMEBOUND); the tree cannot change while it lives; m_root is that tree's root") {
+      m_node = m_node != nullptr ? predecessor(m_node) : rightmost(m_root);
+    }
     return *this;
   }
   intrusive_bst_iterator operator--(int) noexcept {
@@ -231,13 +242,25 @@ public:
   bool empty() const && = delete;
 
   [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(leftmost(root_), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(leftmost(root_), root_);
+    }
   }
   [[nodiscard]] iterator end() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(nullptr, root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(nullptr, root_);
+    }
   }
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(leftmost(root_), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return const_iterator(leftmost(root_), root_);
+    }
   }
   [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return const_iterator(nullptr, root_); }
   [[nodiscard]] const_iterator cbegin() const & noexcept RELOCO_LIFETIMEBOUND { return begin(); }
@@ -262,7 +285,7 @@ public:
 
   /** @brief Builds an iterator pointing at @p node, currently linked into *this* tree. */
   RELOCO_UNSAFE("callers pass a node linked into this tree")
-  [[nodiscard]] iterator iterator_to(T &node) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] iterator iterator_to(T &node RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
     return iterator(&node, root_);
   }
@@ -286,7 +309,8 @@ public:
    * cursor directly off of this return value instead of needing a separate
    * lookahead step.
    */
-  RELOCO_UNSAFE("callers pass an iterator of this tree") iterator erase(iterator pos) & noexcept RELOCO_LIFETIMEBOUND {
+  RELOCO_UNSAFE("callers pass an iterator of this tree")
+  iterator erase(iterator pos RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -308,7 +332,7 @@ public:
    * because only the single erased node's links change.
    */
   RELOCO_UNSAFE("callers pass a range of this tree")
-  iterator erase(iterator first, iterator last) & noexcept RELOCO_LIFETIMEBOUND {
+  iterator erase(iterator first, iterator last RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     while (first != last) {
       T &node = *first;
       ++first;
@@ -333,7 +357,11 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { return std::ref(*found); }
+    RELOCO_UNSAFE("found is not null (checked above), and every node linked in this tree is an element try_insert "
+                  "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                  "well-formed tree rooted at root_") {
+      return std::ref(*found);
+    }
   }
   template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) const && = delete;
 
@@ -347,7 +375,11 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") { derived().unlink(*found); }
+    RELOCO_UNSAFE("found is not null (checked above), and every node linked in this tree is an element try_insert "
+                  "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                  "well-formed tree rooted at root_") {
+      derived().unlink(*found);
+    }
     return {};
   }
 
@@ -364,7 +396,8 @@ public:
 
   /** @brief Reference to the smallest element, without removing it. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_first() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *node = leftmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -375,7 +408,8 @@ public:
 
   /** @brief Reference to the greatest element, without removing it. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_last() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *node = rightmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -386,7 +420,9 @@ public:
 
   /** @brief Unlinks and returns the smallest element. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_first() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the node is "
+                  "unlinked before it is returned, and its owner still holds it") {
       T *node = leftmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -397,7 +433,9 @@ public:
 
   /** @brief Unlinks and returns the greatest element. Fails with `error::container_empty`. */
   [[nodiscard]] result<std::reference_wrapper<T>> try_pop_last() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the node is "
+                  "unlinked before it is returned, and its owner still holds it") {
       T *node = rightmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
@@ -413,10 +451,18 @@ public:
    * Plain walk, never restructures.
    */
   template <typename K> [[nodiscard]] iterator lower_bound(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(lower_bound_ptr(key), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(lower_bound_ptr(key), root_);
+    }
   }
   template <typename K> [[nodiscard]] const_iterator lower_bound(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(lower_bound_ptr(key), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return const_iterator(lower_bound_ptr(key), root_);
+    }
   }
   template <typename K> iterator lower_bound(const K &key) && = delete;
   template <typename K> const_iterator lower_bound(const K &key) const && = delete;
@@ -428,10 +474,18 @@ public:
    * Plain walk, never restructures.
    */
   template <typename K> [[nodiscard]] iterator upper_bound(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(upper_bound_ptr(key), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(upper_bound_ptr(key), root_);
+    }
   }
   template <typename K> [[nodiscard]] const_iterator upper_bound(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(upper_bound_ptr(key), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return const_iterator(upper_bound_ptr(key), root_);
+    }
   }
   template <typename K> iterator upper_bound(const K &key) && = delete;
   template <typename K> const_iterator upper_bound(const K &key) const && = delete;
@@ -455,7 +509,11 @@ public:
       return {end(), end()};
     T *first = left_closed ? lower_bound_ptr(lo) : upper_bound_ptr(lo);
     T *last = right_closed ? upper_bound_ptr(hi) : lower_bound_ptr(hi);
-    RELOCO_UNSAFE("@@REASON@@") { return {iterator(first, root_), iterator(last, root_)}; }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; first and last "
+                  "are null or nodes of this tree; the range borrows it") {
+      return {iterator(first, root_), iterator(last, root_)};
+    }
   }
   template <typename K>
   [[nodiscard]] std::pair<const_iterator, const_iterator>
@@ -482,7 +540,7 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass an iterator of this tree")
-  iterator erase_and_dispose(iterator pos, Disposer disposer) & noexcept {
+  iterator erase_and_dispose(iterator pos RELOCO_LIFETIMEBOUND, Disposer disposer) & noexcept {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase_and_dispose: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -503,7 +561,7 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of this tree")
-  iterator erase_and_dispose(iterator first, iterator last, Disposer disposer) & noexcept {
+  iterator erase_and_dispose(iterator first, iterator last RELOCO_LIFETIMEBOUND, Disposer disposer) & noexcept {
     while (first != last) {
       T &node = *first;
       ++first;
@@ -540,7 +598,9 @@ public:
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("found is not null (checked above), and every node linked in this tree is an element try_insert "
+                  "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                  "well-formed tree rooted at root_; the disposer gets the node once it is unlinked") {
       derived().unlink(*found);
       disposer(*found);
     }
@@ -560,7 +620,10 @@ public:
   template <typename Disposer> void clear_and_dispose(Disposer disposer) noexcept {
     T *node = root_;
     while (node != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "node is not null (the loop condition), and every node linked in this tree is an element try_insert borrowed "
+          "(RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a well-formed tree "
+          "rooted at root_; each node is reached once and unlinked before the disposer runs") {
         auto &hook = hook_of(*node);
         if (hook.left != nullptr) {
           T *left = hook.left;
@@ -636,7 +699,9 @@ public:
 
   /** @brief `splice(source, source.begin(), source.end())` -- moves every node of @p source into *this*. */
   size_type splice(Derived &source) & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return splice(source, source.begin(), source.end()); }
+    RELOCO_UNSAFE("begin() and end() of source are positions of source, as splice requires") {
+      return splice(source, source.begin(), source.end());
+    }
   }
   size_type splice(Derived &source) && = delete;
 
@@ -742,7 +807,11 @@ public:
    */
   template <typename K, typename EndOf>
   [[nodiscard]] iterator find_containing(const K &addr, EndOf end_of) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(find_containing_ptr(addr, end_of), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(find_containing_ptr(addr, end_of), root_);
+    }
   }
   template <typename K, typename EndOf>
   [[nodiscard]] const_iterator find_containing(const K &addr, EndOf end_of) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -763,7 +832,11 @@ public:
    */
   template <typename K, typename EndOf>
   [[nodiscard]] iterator find_overlap(const K &lo, const K &hi, EndOf end_of) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(find_overlap_ptr(lo, hi, end_of), root_); }
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the iterator "
+                  "borrows this tree") {
+      return iterator(find_overlap_ptr(lo, hi, end_of), root_);
+    }
   }
   template <typename K, typename EndOf>
   [[nodiscard]] const_iterator find_overlap(const K &lo, const K &hi,
@@ -807,7 +880,8 @@ public:
     key_type cursor = lo;
 
     T *at_or_after_lo = lower_bound_ptr(lo);
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
       if (before != nullptr && less(cursor, end_of(*before)))
         cursor = end_of(*before); // a range starting before lo still extends into it
@@ -934,7 +1008,9 @@ protected:
     const KeyOf keyOf{};
     T *cur = root_;
     while (cur != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cur is not null (the loop condition), and every node linked in this tree is an element try_insert "
+                    "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                    "well-formed tree rooted at root_") {
         if (less(key, keyOf(*cur)))
           cur = hook_of(*cur).left;
         else if (less(keyOf(*cur), key))
@@ -952,7 +1028,9 @@ protected:
     T *cur = root_;
     T *result_node = nullptr;
     while (cur != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cur is not null (the loop condition), and every node linked in this tree is an element try_insert "
+                    "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                    "well-formed tree rooted at root_") {
         if (!less(keyOf(*cur), key)) { // keyOf(*cur) >= key
           result_node = cur;
           cur = hook_of(*cur).left;
@@ -970,7 +1048,9 @@ protected:
     T *cur = root_;
     T *result_node = nullptr;
     while (cur != nullptr) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cur is not null (the loop condition), and every node linked in this tree is an element try_insert "
+                    "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
+                    "well-formed tree rooted at root_") {
         if (less(key, keyOf(*cur))) { // key < keyOf(*cur)
           result_node = cur;
           cur = hook_of(*cur).left;
@@ -994,7 +1074,8 @@ protected:
   [[nodiscard]] T *find_containing_ptr(const K &addr, EndOf end_of) const & noexcept {
     const Compare less{};
     T *at_or_after = upper_bound_ptr(addr); // first node with key > addr
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *candidate = at_or_after != nullptr ? predecessor(at_or_after) : rightmost(root_);
       if (candidate != nullptr && less(addr, end_of(*candidate)))
         return candidate;
@@ -1017,7 +1098,8 @@ protected:
       return nullptr;
     const KeyOf keyOf{};
     T *at_or_after_lo = lower_bound_ptr(lo); // first node with key >= lo
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                  "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *before = at_or_after_lo != nullptr ? predecessor(at_or_after_lo) : rightmost(root_);
       if (before != nullptr && less(lo, end_of(*before)))
         return before; // starts before lo, but still extends past it
@@ -1031,8 +1113,11 @@ protected:
   size_type size_ = 0;
 
 private:
-  [[nodiscard]] Derived &derived() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<Derived &>(*this); }
+  [[nodiscard]] Derived &derived() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "the CRTP contract: Derived derives from this base and is the only class that does so for its instantiation") {
+      return static_cast<Derived &>(*this);
+    }
   }
   [[nodiscard]] const Derived &derived() const & noexcept { return static_cast<const Derived &>(*this); }
 };

@@ -51,8 +51,8 @@
  *      the `optional`-returning sibling of the same tier -- like
  *      `std::get_if<T>(this)`, but bridges into
  *      `optional<std::reference_wrapper<T>>` instead of a raw pointer.
- *   3. **Unsafe:** `unsafe_get<T>()` is explicitly gated behind
- *      `RELOCO_UNSAFE_BUFFER_USAGE` and only checked via
+ *   3. **Unsafe:** `unsafe_get<T>()` is explicitly marked
+ *      `RELOCO_UNSAFE` and only checked via
  *      `RELOCO_DEBUG_ASSERT`, exactly like `optional<T>::unsafe_value()`.
  */
 

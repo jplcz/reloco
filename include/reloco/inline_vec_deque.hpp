@@ -45,8 +45,8 @@
  *
  * Like `inline_vector.hpp`, this file performs raw pointer arithmetic and
  * placement-new/-delete into its own byte buffer with no bounds-tracked
- * alternative, so its `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`.
+ * alternative, so those statements sit in narrow
+ * `RELOCO_UNSAFE("reason")` blocks.
  */
 
 #include "alignment.hpp"
@@ -89,7 +89,8 @@ public:
   using typename base_t::size_type;
   using typename base_t::value_type;
 
-  constexpr inline_vec_deque() noexcept : base_t(this->storage_bytes_, Capacity) {}
+  constexpr inline_vec_deque() noexcept
+      : base_t(detail::inline_vector_storage<T, Capacity>::inline_slots(*this), Capacity) {}
 
   /// Copies @p items; `error::capacity_exceeded` if more than `Capacity` elements (`T` must be copy-constructible).
   [[nodiscard]] static result<inline_vec_deque> try_create_from(span<const T> items) noexcept {
@@ -101,8 +102,10 @@ public:
   inline_vec_deque(const inline_vec_deque &) = delete;
   inline_vec_deque &operator=(const inline_vec_deque &) = delete;
 
-  inline_vec_deque(inline_vec_deque &&other) noexcept : base_t(this->storage_bytes_, Capacity) {
-    RELOCO_UNSAFE("@@REASON@@") {
+  inline_vec_deque(inline_vec_deque &&other) noexcept
+      : base_t(detail::inline_vector_storage<T, Capacity>::inline_slots(*this), Capacity) {
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; other is a "
+                  "different deque of T (a move constructor), left empty") {
       base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
     }
   }
@@ -110,7 +113,8 @@ public:
   inline_vec_deque &operator=(inline_vec_deque &&other) noexcept {
     if (this != &other) {
       this->clear();
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; other is not "
+                    "this (checked above), and this was cleared") {
         base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
       }
     }
@@ -118,7 +122,10 @@ public:
   }
 
   ~inline_vec_deque() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // ---- fallible cloning (see concepts.hpp) ----
@@ -136,7 +143,7 @@ public:
 
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops is T's operation table, never null") {
       if (!ops->clone_range)
         return reloco::unexpected(error::unsupported_operation);
     }
@@ -144,7 +151,8 @@ public:
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s1 is the first slice of this deque's live elements, "
+                    "copied to the start of clone's empty storage") {
         auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
         if (!cr1)
           return reloco::unexpected(cr1.error());
@@ -153,7 +161,7 @@ public:
     }
 
     if (!s2.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s2 is the second slice, copied right after s1's copies") {
         auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
         if (!cr2)
           return reloco::unexpected(cr2.error());
@@ -192,7 +200,7 @@ public:
    * reached (or is about to be) but the caller still wants a growable
    * deque.
    */
-  [[nodiscard]] result<vec_deque<T>> try_to_vec_deque(allocator_ref alloc) const & noexcept {
+  [[nodiscard]] result<vec_deque<T>> try_to_vec_deque(allocator_ref alloc RELOCO_LIFETIMEBOUND) const & noexcept {
     auto deque_res = vec_deque<T>::try_allocate(alloc, this->size());
     if (!deque_res)
       return reloco::unexpected(deque_res.error());
@@ -222,7 +230,7 @@ public:
    * `vec_deque<T>`, consuming `*this` (which is left empty regardless of
    * success or failure).
    */
-  [[nodiscard]] result<vec_deque<T>> try_to_vec_deque(allocator_ref alloc) && noexcept {
+  [[nodiscard]] result<vec_deque<T>> try_to_vec_deque(allocator_ref alloc RELOCO_LIFETIMEBOUND) && noexcept {
     auto deque_res = vec_deque<T>::try_allocate(alloc, this->size());
     if (!deque_res) {
       this->clear();

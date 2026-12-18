@@ -15,6 +15,11 @@
 #include "rules.hpp"
 
 #include <reloco/arena_allocator.hpp>
+#include <reloco/array.hpp>
+#include <reloco/cell.hpp>
+#include <reloco/io/coroutine.hpp>
+#include <reloco/io/epoll_platform.hpp>
+#include <reloco/io/fd_ops.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/scope.hpp>
 #include <reloco/thread.hpp>
@@ -102,4 +107,128 @@ void bad_unsynchronized_context_behind_a_safe_handle() {
   reloco::vector<int> v(a);
   (void)v.try_push_back(1);
   sink(v.size());
+}
+
+// A multi-threaded reactor runs its callbacks on whichever thread drives it, so a callback must be Send (Rust:
+// a multi-threaded runtime spawns only `F: Send`); a single-threaded one keeps them on its own thread.
+using mt_reactor = reloco::io::basic_reactor<reloco::io::epoll_platform, reloco::io::multi_threaded>;
+using st_reactor = reloco::io::basic_reactor<reloco::io::epoll_platform, reloco::io::single_threaded>;
+
+// case: bad unsynchronized_capture_in_multi_threaded_callback
+// The callback shares a cell with the code that set it up: a cell is not Sync.
+void bad_unsynchronized_capture_in_multi_threaded_callback(const mt_reactor &r) {
+  reloco::cell<long> hits(0);
+  mt_reactor::completion c(r);
+  c.on_run([&hits]() noexcept { hits.set(hits.get() + 1); }); // expect: reloco-send-sync
+  (void)c.post();
+  sink(hits.get());
+}
+
+// case: good unsynchronized_capture_in_single_threaded_callback
+void good_unsynchronized_capture_in_single_threaded_callback(const st_reactor &r) {
+  reloco::cell<long> hits(0);
+  st_reactor::completion c(r);
+  c.on_run([&hits]() noexcept { hits.set(hits.get() + 1); });
+  (void)c.post();
+  sink(hits.get());
+}
+
+// case: good atomic_capture_in_multi_threaded_callback
+void good_atomic_capture_in_multi_threaded_callback(const mt_reactor &r) {
+  std::atomic<long> hits{0};
+  mt_reactor::completion c(r);
+  c.on_run([&hits]() noexcept { hits.fetch_add(1); });
+  (void)c.post();
+  sink(hits.load());
+}
+
+// case: bad unsynchronized_capture_in_multi_threaded_operation_handler
+// The async_* functions carry the same bound, checked where they are called.
+void bad_unsynchronized_capture_in_multi_threaded_operation_handler(const mt_reactor &r, int fd) {
+  reloco::cell<long> got(0);
+  reloco::io::read_some_operation<mt_reactor> op(r);
+  reloco::array<std::byte, 16> buf{};
+  reloco::io::async_read_some(op, fd, reloco::span<std::byte>(buf),
+                              [&got](reloco::result<std::size_t> n) noexcept { // expect: reloco-send-sync
+                                got.set(n.has_value() ? static_cast<long>(*n) : -1);
+                              });
+  sink(got.get());
+}
+
+// A coroutine awaiting a multi-threaded reactor resumes on whichever thread drives it (rule T4): what it holds
+// across that co_await must be Send, as Rust requires of a future a multi-threaded runtime polls.
+namespace d1 {
+inline reloco::task<void> hops(const mt_reactor &re) {
+  (void)co_await reloco::io::sleep_for(re, reloco::duration::from_millis(1));
+}
+inline reloco::task<void> naps(const st_reactor &re) {
+  (void)co_await reloco::io::sleep_for(re, reloco::duration::from_millis(1));
+}
+inline reloco::task<void> counts(const reloco::cell<long> &c) {
+  sink(c.get());
+  co_return;
+}
+inline reloco::task<void> counts_to(long n) {
+  sink(n);
+  co_return;
+}
+} // namespace d1
+
+// case: bad thread_bound_reference_across_multi_threaded_sleep
+reloco::task<void> bad_thread_bound_reference_across_multi_threaded_sleep(const mt_reactor &re) {
+  reloco::cell<long> hits(0);
+  const reloco::cell<long> &view = hits;
+  (void)co_await reloco::io::sleep_for(re, reloco::duration::from_millis(1)); // expect: reloco-send-sync
+  sink(view.get());
+}
+
+// case: good thread_bound_reference_across_single_threaded_sleep
+reloco::task<void> good_thread_bound_reference_across_single_threaded_sleep(const st_reactor &re) {
+  reloco::cell<long> hits(0);
+  const reloco::cell<long> &view = hits;
+  (void)co_await reloco::io::sleep_for(re, reloco::duration::from_millis(1));
+  sink(view.get());
+}
+
+// case: good owned_values_across_multi_threaded_sleep
+reloco::task<void> good_owned_values_across_multi_threaded_sleep(const mt_reactor &re) {
+  reloco::cell<long> hits(0);
+  (void)co_await reloco::io::sleep_for(re, reloco::duration::from_millis(1));
+  sink(hits.get());
+}
+
+// case: bad child_on_multi_threaded_reactor_moves_the_parent
+reloco::task<void> bad_child_on_multi_threaded_reactor_moves_the_parent(const mt_reactor &re) {
+  reloco::cell<long> hits(0);
+  const reloco::cell<long> &view = hits;
+  co_await d1::hops(re); // expect: reloco-send-sync
+  sink(view.get());
+}
+
+// case: bad when_all_over_a_child_that_moves
+reloco::task<void> bad_when_all_over_a_child_that_moves(const mt_reactor &re) {
+  reloco::cell<long> hits(0);
+  const reloco::cell<long> &view = hits;
+  (void)co_await reloco::io::when_all(d1::hops(re)); // expect: reloco-send-sync
+  sink(view.get());
+}
+
+// case: bad migrating_task_on_single_threaded_reactor
+// A single-threaded reactor keeps its tasks on its thread, so the task must finish there.
+void bad_migrating_task_on_single_threaded_reactor(const st_reactor &st, const mt_reactor &mt) {
+  (void)reloco::io::spawn(st, d1::hops(mt)); // expect: reloco-send-sync
+}
+
+// case: good staying_task_on_single_threaded_reactor
+void good_staying_task_on_single_threaded_reactor(const st_reactor &st) { (void)reloco::io::spawn(st, d1::naps(st)); }
+
+// case: bad thread_bound_parameter_spawned_on_multi_threaded_reactor
+void bad_thread_bound_parameter_spawned_on_multi_threaded_reactor(const mt_reactor &mt) {
+  reloco::cell<long> hits(0);
+  (void)reloco::io::spawn(mt, d1::counts(hits)); // expect: reloco-send-sync
+}
+
+// case: good send_parameter_spawned_on_multi_threaded_reactor
+void good_send_parameter_spawned_on_multi_threaded_reactor(const mt_reactor &mt) {
+  (void)reloco::io::spawn(mt, d1::counts_to(3));
 }

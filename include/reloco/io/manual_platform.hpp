@@ -60,7 +60,6 @@ struct manual_platform {
   /** @brief A watch's hook into a source: the wait-queue entry. */
   struct RELOCO_POINTER watch_data {
 
-    // NOLINTNEXTLINE(reloco-pointer-annotation)
     watch_data *next{nullptr};
 
     value_ptr<watch_base> watch{};
@@ -126,7 +125,8 @@ public:
     std::size_t n = 0;
     // the watch list links only registered watches, each unlinked before it is destroyed
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the watch list links only attached watches, each unlinked by detach before it goes away; "
+                  "~manual_source asserts the list is empty") {
       for (const manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
         ++n;
       }
@@ -141,7 +141,8 @@ private:
   void wake(io_events events) noexcept {
     // the watch list links only registered watches, each unlinked before it is destroyed
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the watch list links only attached watches, each unlinked by detach before it goes away; "
+                  "~manual_source asserts the list is empty") {
       for (manual_platform::watch_data *e = first_; e != nullptr; e = e->next) {
 
         if (io_events::filter(events, e->wanted).any_of(events)) {
@@ -151,12 +152,13 @@ private:
     }
   }
 
-  void hook(manual_platform::watch_data &entry) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { entry.next = first_; }
+  void hook(manual_platform::watch_data &entry RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    RELOCO_UNSAFE("entry is an attached watch's data, linked once by attach") { entry.next = first_; }
     first_ = &entry;
   }
   void unhook(manual_platform::watch_data &entry) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the watch list links only attached watches, each unlinked by detach before it goes away; "
+                  "~manual_source asserts the list is empty") {
       for (manual_platform::watch_data **link = &first_; *link != nullptr; link = &(*link)->next) {
 
         if (*link == &entry) {
@@ -167,7 +169,6 @@ private:
       }
     }
   }
-  // NOLINTNEXTLINE(reloco-pointer-annotation)
   manual_platform::watch_data *first_{nullptr};
 
   io_events state_{};
@@ -182,7 +183,8 @@ result<void> manual_platform::attach(backend_type &, Watch &w, source_type sourc
   d.watch = std::addressof(static_cast<watch_base &>(w));
   d.source = source;
   d.wanted = what;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("source is not null (checked above) and is a source that ~manual_source asserts outlives its attached "
+                "watches; d is linked once") {
     source->hook(d);
     const io_events ready = io_events::filter(source->state_, what);
     if (!ready.empty()) {
@@ -196,7 +198,8 @@ template <typename Watch>
 result<void> manual_platform::modify(backend_type &, Watch &w, interest what, trigger) noexcept {
   watch_data &d = w.platform_data();
   d.wanted = what;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the watch is attached (the platform interface's contract), so d.source is the source it attached to, "
+                "which ~manual_source asserts outlives its watches") {
     const io_events ready = io_events::filter(d.source->state_, what);
     if (!ready.empty()) {
       w.notify(ready);
@@ -209,14 +212,17 @@ template <typename Watch> void manual_platform::detach(backend_type &, Watch &w)
   watch_data &d = w.platform_data();
   const value_ptr<manual_source> source = std::exchange(d.source, nullptr);
   if (source) {
-    RELOCO_UNSAFE("@@REASON@@") { source->unhook(d); }
+    RELOCO_UNSAFE("source is not null (checked above) and d is linked into its list, as unhook requires") {
+      source->unhook(d);
+    }
   }
   d.watch = nullptr;
 }
 
 template <typename Watch> void manual_platform::repoll(backend_type &, Watch &w) noexcept {
   watch_data &d = w.platform_data();
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the watch is attached (the platform interface's contract), so d.source is the source it attached to, "
+                "which ~manual_source asserts outlives its watches") {
     const io_events ready = io_events::filter(d.source->state_, d.wanted);
     if (!ready.empty()) {
       w.deliver(ready);

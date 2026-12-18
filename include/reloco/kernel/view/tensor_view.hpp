@@ -78,14 +78,14 @@ public:
   /** @brief Converts a mutable view to a read-only one (`tensor_view<U>` to `tensor_view<const U>`). */
   template <class U>
     requires(std::is_same_v<const U, T> && !std::is_const_v<U>)
-  // NOLINTNEXTLINE(reloco-explicit-conversion): mutable to read-only is the usual implicit const conversion
+  // Mutable to read-only is the usual implicit const conversion
   constexpr tensor_view(const tensor_view<U, Rank, Strides> &other) noexcept
       : storage_(other.storage()), shape_(other.shape()), strides_(other.strides()) {}
 
   /** @brief The validated shape. */
-  [[nodiscard]] constexpr const shape_type &shape() const noexcept { return shape_; }
+  [[nodiscard]] constexpr const shape_type &shape() const noexcept RELOCO_LIFETIMEBOUND { return shape_; }
   /** @brief The strides, in elements. */
-  [[nodiscard]] constexpr const Strides &strides() const noexcept { return strides_; }
+  [[nodiscard]] constexpr const Strides &strides() const noexcept RELOCO_LIFETIMEBOUND { return strides_; }
   /** @brief The whole backing storage the view was validated against. */
   [[nodiscard]] constexpr span<T> storage() const noexcept { return storage_; }
 
@@ -128,7 +128,8 @@ public:
 private:
   friend struct detail::tensor_access;
 
-  constexpr tensor_view(span<T> storage, const shape_type &extents, const Strides &strides) noexcept
+  constexpr tensor_view(span<T> storage RELOCO_LIFETIMEBOUND, const shape_type &extents,
+                        const Strides &strides) noexcept
       : storage_(storage), shape_(extents), strides_(strides) {}
 
   [[nodiscard]] constexpr bool in_shape(const reloco::array<std::size_t, Rank> &idx) const noexcept {
@@ -146,19 +147,26 @@ private:
   [[nodiscard]] constexpr bool in_shape(const reloco::array<std::size_t, Rank> &idx,
                                         std::index_sequence<D...>) const noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") { return ((idx.unchecked_at(D) < shape_.template get<D>()) && ...); }
+    RELOCO_UNSAFE("each D is below Rank (an index_sequence of the rank), and idx holds Rank entries") {
+      return ((idx.unchecked_at(D) < shape_.template get<D>()) && ...);
+    }
   }
 
   template <std::size_t... D>
   [[nodiscard]] constexpr std::size_t offset_of(const reloco::array<std::size_t, Rank> &idx,
                                                 std::index_sequence<D...>) const noexcept {
 
-    RELOCO_UNSAFE("@@REASON@@") { return (std::size_t{0} + ... + (idx.unchecked_at(D) * strides_.template get<D>())); }
+    RELOCO_UNSAFE("each D is below Rank (an index_sequence of the rank), and idx holds Rank entries") {
+      return (std::size_t{0} + ... + (idx.unchecked_at(D) * strides_.template get<D>()));
+    }
   }
 
   [[nodiscard]] constexpr T &element(std::size_t offset) const noexcept {
     RELOCO_KERNEL_CHECK(offset < storage_.size(), "tensor_view: offset outside the validated storage");
-    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(offset); }
+    RELOCO_UNSAFE("private: callers pass an offset of an index checked against the shape, which the validated storage "
+                  "covers (re-checked at level >= 1)") {
+      return storage_.unchecked_at(offset);
+    }
   }
 
   span<T> storage_{};
@@ -173,8 +181,8 @@ namespace reloco::kernel::detail {
 /** @brief Internal: lets the factories and projections build an already-validated view. Not public API. */
 struct tensor_access {
   template <class T, std::size_t Rank, class Strides>
-  [[nodiscard]] static constexpr tensor_view<T, Rank, Strides> make(span<T> storage, const shape<Rank> &extents,
-                                                                    const Strides &strides) noexcept {
+  [[nodiscard]] static constexpr tensor_view<T, Rank, Strides>
+  make(span<T> storage RELOCO_LIFETIMEBOUND, const shape<Rank> &extents, const Strides &strides) noexcept {
     return tensor_view<T, Rank, Strides>(storage, extents, strides);
   }
 };
@@ -191,8 +199,8 @@ RELOCO_KERNEL_BEGIN
  * are accepted for read-only views and rejected for mutable ones, so no two writes can alias.
  */
 template <class T, std::size_t Rank, class Strides = dynamic_strides<Rank>>
-[[nodiscard]] constexpr result<tensor_view<T, Rank, Strides>> try_make_tensor(span<T> storage, shape<Rank> extents,
-                                                                              Strides strides) noexcept {
+[[nodiscard]] constexpr result<tensor_view<T, Rank, Strides>>
+try_make_tensor(span<T> storage RELOCO_LIFETIMEBOUND, shape<Rank> extents, Strides strides) noexcept {
   if (extents.empty())
     return detail::tensor_access::make(storage, extents, strides);
 
@@ -229,7 +237,7 @@ template <class T, std::size_t Rank, class Strides = dynamic_strides<Rank>>
  * @details Extra storage after the last element is fine. An empty shape yields an empty view.
  */
 template <class T, std::size_t Rank>
-[[nodiscard]] constexpr result<tensor_view<T, Rank>> try_make_contiguous_tensor(span<T> storage,
+[[nodiscard]] constexpr result<tensor_view<T, Rank>> try_make_contiguous_tensor(span<T> storage RELOCO_LIFETIMEBOUND,
                                                                                 shape<Rank> extents) noexcept {
   if (extents.empty())
     return detail::tensor_access::make(storage, extents, dynamic_strides<Rank>{});

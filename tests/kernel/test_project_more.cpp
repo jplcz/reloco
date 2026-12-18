@@ -46,10 +46,12 @@ TEST(KernelProjectMoreTest, PermuteOneZeroIsTranspose) {
 }
 
 TEST(KernelProjectMoreTest, PermutedMutableViewStaysWritable) {
-  auto data = iota_vector(6);
-  auto v = kernel::try_make_contiguous_tensor<int, 2>(span<int>(data), {2, 3}).value();
-  kernel::permute<1, 0>(v).at(2, 1) = 99; // element (1, 2) of the parent
-  EXPECT_EQ(data[5], 99);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    auto data = iota_vector(6);
+    auto v = kernel::try_make_contiguous_tensor<int, 2>(span<int>(data), {2, 3}).value();
+    kernel::permute<1, 0>(v).at(2, 1) = 99; // element (1, 2) of the parent
+    EXPECT_EQ(data[5], 99);
+  }
 }
 
 TEST(KernelProjectMoreTest, DiagonalOfAMatrix) {

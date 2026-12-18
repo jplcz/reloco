@@ -60,7 +60,7 @@ struct slot_key {
 };
 
 /** @brief Dense storage of `T` addressed by `slot_key`. Move-only. */
-template <typename T> class slot_map {
+template <typename T> class RELOCO_OWNER slot_map {
 public:
   using value_type = T;
   using key_type = slot_key;
@@ -69,7 +69,7 @@ public:
   /** @brief The most values a slot_map holds: indices are 32-bit and `UINT32_MAX` marks "none". */
   static constexpr size_type max_size = UINT32_MAX - 1;
 
-  explicit slot_map(allocator_ref alloc = default_allocator()) noexcept
+  explicit slot_map(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : values_(alloc), owners_(alloc), slots_(alloc) {}
 
   slot_map(slot_map &&other) noexcept

@@ -86,41 +86,6 @@
  */
 #define RELOCO_ATOMIC_TOKEN [[clang::annotate("reloco_atomic_token")]]
 
-/**
- * @def RELOCO_ATOMIC_EXEMPT
- * @brief Exempts a function, or every member of a class, from `reloco-atomic-context`: its body is not checked and
- * it is never inferred to sleep. Put the reason in a comment, for example "sleeps only when the flags allow it".
- */
-#define RELOCO_ATOMIC_EXEMPT [[clang::annotate("reloco_atomic_exempt")]]
-
-/**
- * @brief Marks a class or function as part of a lock implementation (or a wrapper that hands lock ownership to a
- * guard). `reloco-lock-balance` does not require its bodies to release what they acquire, and `reloco-lock-alias`
- * allows pointers to locks there. Only use it where holding a lock past the function's end is the purpose.
- */
-#define RELOCO_LOCK_IMPL [[clang::annotate("reloco_lock_impl")]]
-
-/**
- * @brief Lock API expressed as free functions (`mtx_lock(&m)`), for legacy code that cannot be rewritten onto
- * member-function locks. @p n is the zero-based index of the parameter that names the lock (a pointer, or a
- * reference). `reloco-lock-balance` then pairs the calls exactly like `m.lock()` / `m.unlock()`:
- * `RELOCO_ACQUIRES` and `RELOCO_ACQUIRES_SHARED` take the lock, `RELOCO_RELEASES` releases it, and the
- * `RELOCO_TRY_ACQUIRES` variants hold it only when the function returns true (non-zero).
- * Example: `RELOCO_ACQUIRES(0) void mtx_lock(struct mtx *m);`
- */
-#define RELOCO_ACQUIRES(n) [[clang::annotate("reloco_acquires:" #n)]]
-#define RELOCO_ACQUIRES_SHARED(n) [[clang::annotate("reloco_acquires_shared:" #n)]]
-#define RELOCO_RELEASES(n) [[clang::annotate("reloco_releases:" #n)]]
-#define RELOCO_TRY_ACQUIRES(n) [[clang::annotate("reloco_try_acquires:" #n)]]
-#define RELOCO_TRY_ACQUIRES_SHARED(n) [[clang::annotate("reloco_try_acquires_shared:" #n)]]
-
-/**
- * @brief Marks a lock type from legacy code as one whose pointers are legitimate (C APIs pass `struct mtx *`
- * everywhere). `reloco-lock-alias` ignores such types; `reloco-lock-balance` still follows `&m` and pointer
- * parameters inside a single function. Apply it without editing the legacy header, see docs/lock-annotations.md.
- */
-#define RELOCO_LEGACY_LOCK [[clang::annotate("reloco_legacy_lock")]]
-
 #else
 
 #define RELOCO_MIGHT_SLEEP
@@ -133,13 +98,5 @@
 #define RELOCO_LEAVE_ATOMIC
 #define RELOCO_ATOMIC_CALLBACK
 #define RELOCO_ATOMIC_TOKEN
-#define RELOCO_ATOMIC_EXEMPT
-#define RELOCO_LOCK_IMPL
-#define RELOCO_ACQUIRES(n)
-#define RELOCO_ACQUIRES_SHARED(n)
-#define RELOCO_RELEASES(n)
-#define RELOCO_TRY_ACQUIRES(n)
-#define RELOCO_TRY_ACQUIRES_SHARED(n)
-#define RELOCO_LEGACY_LOCK
 
 #endif

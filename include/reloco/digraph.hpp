@@ -73,7 +73,7 @@ public:
 
   constexpr digraph() noexcept = default;
 
-  [[nodiscard]] static result<digraph> try_allocate(allocator_ref alloc) noexcept {
+  [[nodiscard]] static result<digraph> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept {
     auto adjacency_res = vector<vector<size_type>>::try_allocate(alloc);
     if (!adjacency_res)
       return reloco::unexpected(adjacency_res.error());
@@ -86,7 +86,7 @@ public:
    * @brief Performs a deep copy of the graph (every node's adjacency list)
    * using a specific allocator.
    */
-  [[nodiscard]] result<digraph> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<digraph> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto clone_res = vector<vector<size_type>>::try_allocate(alloc, adjacency_.size());
     if (!clone_res)
       return reloco::unexpected(clone_res.error());
@@ -102,10 +102,10 @@ public:
 
   [[nodiscard]] result<digraph> try_clone() const noexcept { return try_clone(adjacency_.get_allocator()); }
 
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] allocator_ref get_allocator() const & noexcept { return adjacency_.get_allocator(); }
 
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] allocator_ref get_allocator() const && = delete;
 
   /// Number of nodes currently in the graph.

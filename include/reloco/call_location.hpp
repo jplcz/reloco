@@ -210,7 +210,6 @@ public:
   /** @brief Wraps the given `location`'s `file`/`line` by value. @p location.file may be null, in which case this
      behaves exactly like `none()` regardless of @p location.line. */
   // iterator/handle constructed from its position by the owning container or macro.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr call_location_ref(const call_location &location) noexcept : file_(location.file), line_(location.line) {}
 
   /** @brief Explicit "no location is available", for call sites that prefer a named factory over the default
@@ -228,7 +227,9 @@ public:
   static constexpr call_location_ref
   current(const char *RELOCO_STATIC_STR file = RELOCO_DETAIL_CALL_LOCATION_FILE_DEFAULT,
           int line = RELOCO_DETAIL_CALL_LOCATION_LINE_DEFAULT) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return call_location_ref(call_location{file, line}); }
+    RELOCO_UNSAFE("file is a static string (RELOCO_STATIC_STR) and line its line") {
+      return call_location_ref(call_location{file, line});
+    }
   }
 
   /** @brief Whether this `call_location_ref` actually wraps a location. */
@@ -236,7 +237,7 @@ public:
 
   /** @brief The wrapped `call_location`, by value. Only call when `has_value()` is true. */
   constexpr call_location value() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return call_location{file_, line_}; }
+    RELOCO_UNSAFE("file_ is the static string the location was built from") { return call_location{file_, line_}; }
   }
 
 private:

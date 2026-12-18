@@ -107,7 +107,8 @@ bool cPrimitiveType(QualType t) {
 
 bool polymorphicPointee(QualType p) {
   const CXXRecordDecl *rd = p->getAsCXXRecordDecl();
-  return rd && rd->hasDefinition() && rd->getDefinition()->isPolymorphic() && !rd->getDefinition()->hasAttr<FinalAttr>();
+  return rd && rd->hasDefinition() && rd->getDefinition()->isPolymorphic() &&
+         !rd->getDefinition()->hasAttr<FinalAttr>();
 }
 
 } // namespace
@@ -273,6 +274,13 @@ bool SendSync::closure(Trait k, const CXXRecordDecl *rd, std::string *why, int d
   for (auto [var, fd] : fields) {
     const QualType ft = fd->getType().getCanonicalType();
     const std::string name = "'" + var->getNameAsString() + "'";
+    // A copy of a parameter that requires the trait in its own function: its callers were checked (Rust: the
+    // caller's bound `T: Send` covers the closure that captures the T).
+    if (const auto *p = llvm::dyn_cast<ParmVarDecl>(var); p && !ft->isReferenceType())
+      if (const auto *owner = llvm::dyn_cast<FunctionDecl>(p->getDeclContext());
+          owner && Facts::paramRequires(owner, p->getFunctionScopeIndex(),
+                                        k == send ? Facts::Requires::send : Facts::Requires::sync))
+        continue;
     if (ft->isReferenceType()) {
       // By reference: Rust's closures borrow mutably what their body writes, and shared otherwise.
       QualType referent = ft->getPointeeType();
@@ -630,8 +638,8 @@ std::optional<bool> SendSync::base(QualType b, const Bindings &bind, std::string
         spec->getTemplateArgs()[1].getKind() == TemplateArgument::Integral)
       return spec->getTemplateArgs()[1].getAsIntegral().getBoolValue();
   // A concrete helper trait deriving one such class (`counter_is_atomic<W> : std::bool_constant<...>`).
-  if (const auto *rd = b->getAsCXXRecordDecl(); rd && !b->isDependentType() && rd->hasDefinition() &&
-                                                rd->getDefinition()->getNumBases() == 1)
+  if (const auto *rd = b->getAsCXXRecordDecl();
+      rd && !b->isDependentType() && rd->hasDefinition() && rd->getDefinition()->getNumBases() == 1)
     return base(rd->getDefinition()->bases_begin()->getType(), {}, why, depth + 1);
   return std::nullopt;
 }
@@ -683,8 +691,8 @@ std::optional<bool> SendSync::expr(const Expr *e, const Bindings &bind, std::str
         return v;
       // A helper trait (`detail::counter_is_atomic<T>::value`), which states nothing about Send or Sync itself: the
       // compiler's value, once the file instantiates it.
-      if (auto concrete = subst(qt, bind); concrete && ds->getDeclName().isIdentifier() &&
-                                           ds->getDeclName().getAsIdentifierInfo()->getName() == "value")
+      if (auto concrete = subst(qt, bind);
+          concrete && ds->getDeclName().isIdentifier() && ds->getDeclName().getAsIdentifierInfo()->getName() == "value")
         if (const auto *rd = (*concrete)->getAsCXXRecordDecl(); rd && rd->hasDefinition())
           for (const Decl *d : rd->getDefinition()->lookup(ds->getDeclName()))
             if (const auto *vd = llvm::dyn_cast<VarDecl>(d))

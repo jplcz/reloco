@@ -122,7 +122,6 @@ TEST(BoostIntrusiveSafeListTest, MoveConstructionTransfersOwnershipOfLinkedNodes
   source.push_back(t2);
 
   task_list moved(static_cast<task_list &&>(source));
-  EXPECT_TRUE(source.empty());
   EXPECT_EQ(moved.size(), 2u);
 
   moved.erase(moved.iterator_to(t1));

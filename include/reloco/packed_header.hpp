@@ -52,7 +52,7 @@ namespace reloco {
 /** @brief Appends bytes and LEB128 varints to a fixed span; never writes past its end. */
 class RELOCO_POINTER packed_writer {
 public:
-  constexpr explicit packed_writer(span<char> out) noexcept : out_(out) {}
+  constexpr explicit packed_writer(span<char> out RELOCO_LIFETIMEBOUND) noexcept : out_(out) {}
 
   /** @brief Appends one byte. */
   constexpr void put_u8(std::uint8_t v) noexcept {
@@ -78,7 +78,6 @@ public:
   /** @brief Appends @p v zigzag-mapped, so small negative numbers stay short too. */
   constexpr void put_svarint(std::int64_t v) noexcept {
     // Two's-complement reinterpretation is the zigzag definition; no value is lost.
-    // NOLINTNEXTLINE(reloco-narrowing-flow)
     put_varint((static_cast<std::uint64_t>(v) << 1) ^ static_cast<std::uint64_t>(v >> 63));
   }
 
@@ -96,7 +95,7 @@ private:
 /** @brief Reads bytes and LEB128 varints from a fixed span; never reads past its end. */
 class RELOCO_POINTER packed_reader {
 public:
-  constexpr explicit packed_reader(span<const char> in) noexcept : in_(in) {}
+  constexpr explicit packed_reader(span<const char> in RELOCO_LIFETIMEBOUND) noexcept : in_(in) {}
 
   /** @brief Reads one byte (0 and `underflow()` if the input is exhausted). */
   [[nodiscard]] constexpr std::uint8_t get_u8() noexcept {

@@ -217,7 +217,7 @@ public:
     size_t offset_;
 
     friend class masked_byte_region;
-    reference(masked_byte_region &r, size_t o) noexcept : region_(r), offset_(o) {}
+    reference(masked_byte_region &r RELOCO_LIFETIMEBOUND, size_t o) noexcept : region_(r), offset_(o) {}
 
   public:
     // Implicit conversion for reading: uint8_t b = region[i];
@@ -253,19 +253,21 @@ public:
 
   [[nodiscard]] uint8_t read_byte(size_t offset) const noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("offset < Size (asserted above, never disabled), inside obfuscated_data_") {
       return obfuscated_data_[offset] ^ security::get_byte_mask(this->get_nonce(), offset);
     }
   }
 
   void write_byte(size_t offset, uint8_t val) noexcept {
     RELOCO_ASSERT(offset < Size, "Index out of range");
-    RELOCO_UNSAFE("@@REASON@@") { obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset); }
+    RELOCO_UNSAFE("offset < Size (asserted above, never disabled), inside obfuscated_data_") {
+      obfuscated_data_[offset] = val ^ security::get_byte_mask(this->get_nonce(), offset);
+    }
   }
 
   // ---- Operator Overloads ----
 
-  [[nodiscard]] reference operator[](size_t offset) noexcept { return reference(*this, offset); }
+  [[nodiscard]] reference operator[](size_t offset) noexcept RELOCO_LIFETIMEBOUND { return reference(*this, offset); }
 
   [[nodiscard]] uint8_t operator[](size_t offset) const noexcept { return read_byte(offset); }
 
@@ -295,7 +297,7 @@ public:
   void wipe() noexcept {
     volatile uint8_t *raw = obfuscated_data_;
     for (size_t i = 0; i < Size; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("raw points at this region's own Size bytes, and i < Size") {
         raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(this->get_nonce(), i));
       }
     }
@@ -349,7 +351,9 @@ private:
       RELOCO_ASSERT(region_ != nullptr, "Dereferencing an uninitialized masked_byte_region iterator");
       RELOCO_ASSERT(idx_ < Size, "Out-of-bounds masked_byte_region iterator dereference (likely dereferenced end())");
 
-      RELOCO_UNSAFE("@@REASON@@") { return (*region_)[idx_]; }
+      RELOCO_UNSAFE("idx_ < Size (asserted above) and region_ is the region whose begin()/end() made this iterator") {
+        return (*region_)[idx_];
+      }
     }
 
     [[nodiscard]] reference operator[](difference_type n) const noexcept { return *(*this + n); }

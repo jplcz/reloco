@@ -41,21 +41,23 @@ constexpr auto vma_setter = [](vma &v, std::uintptr_t start, std::uintptr_t end)
 } // namespace
 
 TEST(BoostIntrusiveSafeIntervalListTest, InsertSortedKeepsAscendingOrderRegardlessOfInsertionOrder) {
-  auto vmas = make_vma_list();
-  vma a(0x1000, 0x2000), b(0x3000, 0x4000), c(0x5000, 0x6000);
-  vmas.insert_sorted(c);
-  vmas.insert_sorted(a);
-  vmas.insert_sorted(b);
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    auto vmas = make_vma_list();
+    vma a(0x1000, 0x2000), b(0x3000, 0x4000), c(0x5000, 0x6000);
+    vmas.insert_sorted(c);
+    vmas.insert_sorted(a);
+    vmas.insert_sorted(b);
 
-  auto it = vmas.begin();
-  EXPECT_EQ((it++)->start, 0x1000u);
-  EXPECT_EQ((it++)->start, 0x3000u);
-  EXPECT_EQ((it++)->start, 0x5000u);
-  EXPECT_EQ(it, vmas.end());
+    auto it = vmas.begin();
+    EXPECT_EQ((it++)->start, 0x1000u);
+    EXPECT_EQ((it++)->start, 0x3000u);
+    EXPECT_EQ((it++)->start, 0x5000u);
+    EXPECT_EQ(it, vmas.end());
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
-  vmas.erase(vmas.iterator_to(c));
+    vmas.erase(vmas.iterator_to(a));
+    vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.iterator_to(c));
+  }
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryResizeGrowsEndInPlaceWhenItFits) {
@@ -103,46 +105,50 @@ TEST(BoostIntrusiveSafeIntervalListTest, TryResizeFailsOnEmptyOrInvertedRange) {
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryResizeCanMoveStartAndReordersToKeepAscendingInvariant) {
-  auto vmas = make_vma_list();
-  vma a(0x1000, 0x2000), b(0x4000, 0x5000);
-  vmas.insert_sorted(a);
-  vmas.insert_sorted(b);
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    auto vmas = make_vma_list();
+    vma a(0x1000, 0x2000), b(0x4000, 0x5000);
+    vmas.insert_sorted(a);
+    vmas.insert_sorted(b);
 
-  // Move `a` entirely past `b`: must not collide with `b`, and must
-  // reorder so iteration order still reflects ascending start_of().
-  auto result = vmas.try_resize(a, 0x6000, 0x7000, vma_setter);
-  ASSERT_TRUE(result);
+    // Move `a` entirely past `b`: must not collide with `b`, and must
+    // reorder so iteration order still reflects ascending start_of().
+    auto result = vmas.try_resize(a, 0x6000, 0x7000, vma_setter);
+    ASSERT_TRUE(result);
 
-  auto it = vmas.begin();
-  EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
-  ++it;
-  EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
-  ++it;
-  EXPECT_EQ(it, vmas.end());
+    auto it = vmas.begin();
+    EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
+    ++it;
+    EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
+    ++it;
+    EXPECT_EQ(it, vmas.end());
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.iterator_to(a));
+    vmas.erase(vmas.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseMovesIntervalKeepingSizeUnchanged) {
-  auto vmas = make_vma_list();
-  vma a(0x1000, 0x2000), b(0x4000, 0x5000);
-  vmas.insert_sorted(a);
-  vmas.insert_sorted(b);
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    auto vmas = make_vma_list();
+    vma a(0x1000, 0x2000), b(0x4000, 0x5000);
+    vmas.insert_sorted(a);
+    vmas.insert_sorted(b);
 
-  auto result = vmas.try_rebase(a, 0x6000, vma_setter);
-  ASSERT_TRUE(result);
-  EXPECT_EQ(*result, &a);
-  EXPECT_EQ(a.start, 0x6000u);
-  EXPECT_EQ(a.end, 0x7000u); // Original 0x1000 size preserved.
+    auto result = vmas.try_rebase(a, 0x6000, vma_setter);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(*result, &a);
+    EXPECT_EQ(a.start, 0x6000u);
+    EXPECT_EQ(a.end, 0x7000u); // Original 0x1000 size preserved.
 
-  auto it = vmas.begin();
-  EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
-  ++it;
-  EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
+    auto it = vmas.begin();
+    EXPECT_EQ(it->start, 0x4000u); // `b` is now first.
+    ++it;
+    EXPECT_EQ(it->start, 0x6000u); // `a` is now second.
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.iterator_to(a));
+    vmas.erase(vmas.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, TryRebaseFailsAndLeavesNodeUntouchedWhenItWouldOverlap) {
@@ -247,24 +253,26 @@ TEST(BoostIntrusiveSafeIntervalListTest, FindGapCanReturnLeadingGapBeforeFirstIn
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, ForEachGapVisitsEveryGapInAscendingOrder) {
-  auto vmas = make_vma_list();
-  vma a(0x1000, 0x2000), b(0x3000, 0x4000);
-  vmas.insert_sorted(a);
-  vmas.insert_sorted(b);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    auto vmas = make_vma_list();
+    vma a(0x1000, 0x2000), b(0x3000, 0x4000);
+    vmas.insert_sorted(a);
+    vmas.insert_sorted(b);
 
-  std::vector<std::pair<std::uintptr_t, std::uintptr_t>> gaps;
-  vmas.for_each_gap(0x0, 0x5000, [&](std::uintptr_t gap_start, std::uintptr_t gap_end) {
-    gaps.emplace_back(gap_start, gap_end);
-    return false; // Keep scanning every gap.
-  });
+    std::vector<std::pair<std::uintptr_t, std::uintptr_t>> gaps;
+    vmas.for_each_gap(0x0, 0x5000, [&](std::uintptr_t gap_start, std::uintptr_t gap_end) {
+      gaps.emplace_back(gap_start, gap_end);
+      return false; // Keep scanning every gap.
+    });
 
-  ASSERT_EQ(gaps.size(), 3u);
-  EXPECT_EQ(gaps[0], (std::pair<std::uintptr_t, std::uintptr_t>{0x0, 0x1000}));
-  EXPECT_EQ(gaps[1], (std::pair<std::uintptr_t, std::uintptr_t>{0x2000, 0x3000}));
-  EXPECT_EQ(gaps[2], (std::pair<std::uintptr_t, std::uintptr_t>{0x4000, 0x5000}));
+    ASSERT_EQ(gaps.size(), 3u);
+    EXPECT_EQ(gaps[0], (std::pair<std::uintptr_t, std::uintptr_t>{0x0, 0x1000}));
+    EXPECT_EQ(gaps[1], (std::pair<std::uintptr_t, std::uintptr_t>{0x2000, 0x3000}));
+    EXPECT_EQ(gaps[2], (std::pair<std::uintptr_t, std::uintptr_t>{0x4000, 0x5000}));
 
-  vmas.erase(vmas.iterator_to(a));
-  vmas.erase(vmas.iterator_to(b));
+    vmas.erase(vmas.iterator_to(a));
+    vmas.erase(vmas.iterator_to(b));
+  }
 }
 
 TEST(BoostIntrusiveSafeIntervalListTest, ForEachGapStopsEarlyWhenVisitorReturnsTrue) {

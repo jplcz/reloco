@@ -63,19 +63,20 @@ int main() {
   // here purely because it only ever runs once, for a very short time, in
   // a demo -- real code would use a channel or another once_lock-backed
   // signal instead.
-  const reloco::thread_handle *handle_ptr = nullptr;
-  while (handle_ptr == nullptr)
-    handle_ptr = worker_handle.get_mut();
+  auto published = worker_handle.try_get();
+  while (!published)
+    published = worker_handle.try_get();
+  const reloco::thread_handle &handle = published.value().get();
 
   for (int ping = 0; ping < kNumPings; ++ping) {
     std::printf("main: sending ping %d\n", ping);
-    handle_ptr->unpark();
+    handle.unpark();
     reloco::this_thread::park();
     std::printf("main: received reply for ping %d\n", ping);
   }
 
   std::printf("main: sending final ping (worker will not reply)\n");
-  handle_ptr->unpark();
+  handle.unpark();
   bool replied = reloco::this_thread::park_timeout(reloco::duration::from_millis(200));
   // a literal format whose one %s gets a literal
 

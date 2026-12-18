@@ -20,10 +20,26 @@ struct destructor_counter {
   static int live_count;
   int value;
 
-  explicit destructor_counter(int v) noexcept : value(v) { ++live_count; }
-  destructor_counter(const destructor_counter &other) noexcept : value(other.value) { ++live_count; }
-  destructor_counter(destructor_counter &&other) noexcept : value(other.value) { ++live_count; }
-  ~destructor_counter() { --live_count; }
+  explicit destructor_counter(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  destructor_counter(const destructor_counter &other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  destructor_counter(destructor_counter &&other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  ~destructor_counter() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
 
   int operator()(int x) const noexcept { return value + x; }
 };
@@ -37,7 +53,9 @@ struct big_capture {
     for (auto &v : data)
       v = seed++;
   }
-  int operator()(int x) const noexcept { return data[0] + x; }
+  int operator()(int x) const noexcept {
+    RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") { return data[0] + x; }
+  }
 };
 
 struct non_copyable_capture {
@@ -132,41 +150,47 @@ TEST(FunctionTest, MoveAssignmentDestroysPreviousAndTransfersOwnership) {
 }
 
 TEST(FunctionTest, ResetDestroysHeapCaptureAndEmpties) {
-  destructor_counter::live_count = 0;
-  {
-    auto fn = reloco::function<int(int)>::try_create(big_capture(1));
-    ASSERT_TRUE(fn);
-    fn->reset();
-    EXPECT_FALSE(*fn);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    destructor_counter::live_count = 0;
+    {
+      auto fn = reloco::function<int(int)>::try_create(big_capture(1));
+      ASSERT_TRUE(fn);
+      fn->reset();
+      EXPECT_FALSE(*fn);
+    }
   }
 }
 
 TEST(FunctionTest, SooCaptureDestructorRunsOnReset) {
-  destructor_counter::live_count = 0;
-  {
-    auto fn = reloco::function<int(int)>::try_create(destructor_counter(1));
-    ASSERT_TRUE(fn);
-    EXPECT_EQ(destructor_counter::live_count, 1);
-    fn->reset();
-    EXPECT_EQ(destructor_counter::live_count, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    destructor_counter::live_count = 0;
+    {
+      auto fn = reloco::function<int(int)>::try_create(destructor_counter(1));
+      ASSERT_TRUE(fn);
+      EXPECT_EQ(destructor_counter::live_count, 1);
+      fn->reset();
+      EXPECT_EQ(destructor_counter::live_count, 0);
+    }
   }
 }
 
 TEST(FunctionTest, HeapCaptureDestructorRunsOnDestruction) {
-  destructor_counter::live_count = 0;
-  {
-    // destructor_counter easily fits SOO; force heap via a wrapping struct.
-    struct wrapper {
-      destructor_counter dc;
-      std::array<int, 16> padding{};
-      explicit wrapper(int v) noexcept : dc(v) {}
-      int operator()(int x) const noexcept { return dc(x); }
-    };
-    auto fn = reloco::function<int(int)>::try_create(wrapper(3));
-    ASSERT_TRUE(fn);
-    EXPECT_EQ(destructor_counter::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    destructor_counter::live_count = 0;
+    {
+      // destructor_counter easily fits SOO; force heap via a wrapping struct.
+      struct wrapper {
+        destructor_counter dc;
+        std::array<int, 16> padding{};
+        explicit wrapper(int v) noexcept : dc(v) {}
+        int operator()(int x) const noexcept { return dc(x); }
+      };
+      auto fn = reloco::function<int(int)>::try_create(wrapper(3));
+      ASSERT_TRUE(fn);
+      EXPECT_EQ(destructor_counter::live_count, 1);
+    }
+    EXPECT_EQ(destructor_counter::live_count, 0);
   }
-  EXPECT_EQ(destructor_counter::live_count, 0);
 }
 
 TEST(FunctionTest, TryCallReportsContainerEmptyOnEmptyFunction) {
@@ -180,7 +204,7 @@ TEST(FunctionTest, UnsafeCallSkipsTheEmptyCheck) {
   auto fn = reloco::function<int(int)>::try_create(&plain_add_one);
   ASSERT_TRUE(fn);
 
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(fn->unsafe_call(4), 5); }
+  RELOCO_UNSAFE("fn holds a callable (checked above), which unsafe_call requires") { EXPECT_EQ(fn->unsafe_call(4), 5); }
 }
 
 // function's own operator() is const, but the wrapped callable may still

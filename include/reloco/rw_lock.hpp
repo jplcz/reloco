@@ -51,7 +51,7 @@ namespace reloco {
  * `try_lock_shared()` with the same signatures as `reloco::shared_mutex`
  * (the default).
  */
-template <typename T, typename SharedMutexT = shared_mutex> class RELOCO_CAPABILITY("mutex") rw_lock {
+template <typename T, typename SharedMutexT = shared_mutex> class RELOCO_OWNER RELOCO_CAPABILITY("mutex") rw_lock {
   static_assert(is_send_v<T>,
                 "rw_lock<T>: T must be Send (see send_sync.hpp) -- write() hands exclusive access of T to whichever "
                 "thread acquires the exclusive lock");
@@ -83,7 +83,7 @@ public:
      * shared access, expected exclusive access" diagnostic at every call
      * site (see `shared_lock.hpp` for the same fix and rationale). */
     ~read_guard() noexcept RELOCO_RELEASE() {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cell_ is null (moved from) or the lock this guard took in shared mode, released once here") {
         if (cell_ != nullptr)
           cell_->mutex_.unlock_shared();
       }
@@ -91,26 +91,35 @@ public:
 
     [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds in shared "
+                    "mode, so reads of the value cannot race a writer") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds in shared "
+                    "mode, so reads of the value cannot race a writer") {
+        return &cell_->value_.get();
+      }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "read_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds in shared "
+                    "mode, so reads of the value cannot race a writer") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] const T &get() const && = delete;
 
   private:
     friend class rw_lock;
-    explicit read_guard(const rw_lock *cell) noexcept : cell_(cell) {}
+    explicit read_guard(const rw_lock *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const rw_lock *cell_;
   };
 
@@ -127,7 +136,7 @@ public:
     write_guard &operator=(const write_guard &) = delete;
 
     ~write_guard() noexcept RELOCO_RELEASE() {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("cell_ is null (moved from) or the lock this guard took exclusively, released once here") {
         if (cell_ != nullptr)
           cell_->mutex_.unlock();
       }
@@ -135,19 +144,28 @@ public:
 
     [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds exclusively, "
+                    "so no other guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return &cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds exclusively, "
+                    "so no other guard reaches the value") {
+        return &cell_->value_.get();
+      }
     }
 
     /** @brief Read-only access to the protected value; equivalent to `*this` with `const` emphasized at the call site.
      */
     [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds exclusively, "
+                    "so no other guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] const T &get() const && = delete;
@@ -155,14 +173,17 @@ public:
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "write_guard used after being moved from");
-      RELOCO_UNSAFE("@@REASON@@") { return cell_->value_.get(); }
+      RELOCO_UNSAFE("cell_ is not null (asserted above, never disabled) and is the lock this guard holds exclusively, "
+                    "so no other guard reaches the value") {
+        return cell_->value_.get();
+      }
     }
 
     [[nodiscard]] T &get_mut() const && = delete;
 
   private:
     friend class rw_lock;
-    explicit write_guard(const rw_lock *cell) noexcept : cell_(cell) {}
+    explicit write_guard(const rw_lock *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const rw_lock *cell_;
   };
 
@@ -178,7 +199,7 @@ public:
    * Any number of `read_guard`s may be held concurrently (by any number
    * of threads), so long as no `write_guard` is held at the same time.
    */
-  [[nodiscard]] read_guard read() const & noexcept RELOCO_ACQUIRE_SHARED() {
+  [[nodiscard]] read_guard read() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_ACQUIRE_SHARED() {
     mutex_.lock_shared();
     return read_guard(this);
   }
@@ -189,7 +210,7 @@ public:
    * elsewhere, matching Rust's `RwLock::try_read() ->
    * Result<RwLockReadGuard<T>, TryLockError<...>>`.
    */
-  [[nodiscard]] result<read_guard> try_read() const & noexcept RELOCO_TRY_ACQUIRE_SHARED(true) {
+  [[nodiscard]] result<read_guard> try_read() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_TRY_ACQUIRE_SHARED(true) {
     if (!mutex_.try_lock_shared())
       return reloco::unexpected(error::busy);
     return read_guard(this);
@@ -200,7 +221,7 @@ public:
    * returns a `write_guard` granting exclusive access to the protected
    * value.
    */
-  [[nodiscard]] write_guard write() const & noexcept RELOCO_ACQUIRE() {
+  [[nodiscard]] write_guard write() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_ACQUIRE() {
     mutex_.lock();
     return write_guard(this);
   }
@@ -211,7 +232,7 @@ public:
    * exclusive) elsewhere, matching Rust's `RwLock::try_write() ->
    * Result<RwLockWriteGuard<T>, TryLockError<...>>`.
    */
-  [[nodiscard]] result<write_guard> try_write() const & noexcept RELOCO_TRY_ACQUIRE(true) {
+  [[nodiscard]] result<write_guard> try_write() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_TRY_ACQUIRE(true) {
     if (!mutex_.try_lock())
       return reloco::unexpected(error::busy);
     return write_guard(this);

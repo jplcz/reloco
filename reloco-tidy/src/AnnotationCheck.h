@@ -28,7 +28,9 @@ namespace reloco::tidy {
 
 class AnnotationCheck : public clang::tidy::ClangTidyCheck {
 public:
-  using ClangTidyCheck::ClangTidyCheck;
+  AnnotationCheck(llvm::StringRef name, clang::tidy::ClangTidyContext *context) : ClangTidyCheck(name, context) {
+    facts_.honorHints = false; // what the code needs, apart from what is written
+  }
   void registerMatchers(clang::ast_matchers::MatchFinder *finder) override;
   void check(const clang::ast_matchers::MatchFinder::MatchResult &result) override;
   void onEndOfTranslationUnit() override;
@@ -41,6 +43,10 @@ private:
     bool justified = false;
     bool written = false;
     bool seen = false;
+    // The result carries only what the argument's referents carry (Rust's `&'t [Op<'s>] -> E<'s>`): lifetimebound,
+    // which binds the argument, would overstate it.
+    bool inner = false;
+    bool unseen = false; // its callers may see only a declaration: an inner flow must be named (RELOCO_LT_INNER)
   };
   struct FunctionHints {
     llvm::SmallVector<Hint, 4> bound;    // lifetimebound on parameter i

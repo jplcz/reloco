@@ -107,19 +107,19 @@ void through_base(reloco::allocator_ref alloc) {
 
 ```cpp
 // Adopting an object you built yourself (unsafe tier: you vouch for it).
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
 void adopt_use(reloco::allocator_ref alloc) {
-  // The block (and its real size) must come from this same allocator.
-  auto block = alloc.allocate(sizeof(square), alignof(square));
-  if (!block)
-    return;
-  // Construct the object at the start of the block yourself.
-  auto *obj = ::new (block->ptr) square(5);
-  // obj = the complete object (must be at the block start);
-  // block->size = the size the allocator returned (not sizeof(square)).
-  auto owned = reloco::unique_polymorphic_ptr<shape>::adopt(alloc, obj, block->size);
+  RELOCO_UNSAFE("obj is a square built at the start of a block from alloc, of the size alloc returned") {
+    // The block (and its real size) must come from this same allocator.
+    auto block = alloc.allocate(sizeof(square), alignof(square));
+    if (!block)
+      return;
+    // Construct the object at the start of the block yourself.
+    auto *obj = ::new (block->ptr) square(5);
+    // obj = the complete object (must be at the block start);
+    // block->size = the size the allocator returned (not sizeof(square)).
+    auto owned = reloco::unique_polymorphic_ptr<shape>::adopt(alloc, obj, block->size);
+  }
 }
-RELOCO_END_UNSAFE_BUFFER_USAGE
 ```
 
 ## Rules to remember

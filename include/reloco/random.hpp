@@ -235,7 +235,7 @@ template <typename T, typename Rng> constexpr void shuffle(span<T> items, Rng &r
       using std::swap;
 
       swap(items[i - 1], items[j]);
-      // NOLINT(reloco-aliased-arguments): j != i - 1, checked above
+      // J != i - 1, checked above
     }
   }
 }

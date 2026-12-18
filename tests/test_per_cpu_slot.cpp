@@ -6,6 +6,7 @@
 // jplcz_reloco_per_cpu_*_tests targets); the model-independent checks run in every build.
 
 #include <gtest/gtest.h>
+#include <reloco/atomic_context.hpp>
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/per_cpu_slot.hpp>
 #include <reloco/scope.hpp>
@@ -32,6 +33,16 @@ struct block {
 struct block_tag {};
 struct other_tag {};
 
+// What a kernel caller does before touching per-CPU data (disable preemption). Under the hosted per-CPU models a
+// thread never changes CPU, so there is nothing to disable: the scope only tells reloco-atomic-context where the
+// atomic section is.
+struct RELOCO_ATOMIC_SCOPE no_migration {
+  no_migration() noexcept {}
+  ~no_migration() noexcept {}
+  no_migration(const no_migration &) = delete;
+  no_migration &operator=(const no_migration &) = delete;
+};
+
 } // namespace
 
 TEST(PerCpuSlotTest, AllZeroBytesIsTheEmptyState) {
@@ -46,6 +57,7 @@ TEST(PerCpuSlotTest, InitBuildsOnceAndAccessIsScoped) {
   reloco::per_cpu_slot<counters> slot;
   slot.init(&make_counters);
   EXPECT_TRUE(slot.is_ready());
+  const no_migration pinned;
   slot.with_mut([](counters &c) { c.rx += 1; });
   slot.init(+[]() noexcept { return counters{}; }); // a second init is a no-op
   EXPECT_EQ(slot.with([](const counters &c) { return c.rx; }), 101u);
@@ -54,6 +66,7 @@ TEST(PerCpuSlotTest, InitBuildsOnceAndAccessIsScoped) {
 
 TEST(PerCpuProviderTest, TheBlockIsZeroFilledAndStable) {
   static_assert(std::is_standard_layout_v<block>);
+  const no_migration pinned;
   block &b = reloco::per_cpu_provider<block, block_tag>::get();
   EXPECT_EQ(b.hits, 0u);
   EXPECT_FALSE(b.stats.is_ready());
@@ -65,6 +78,7 @@ TEST(PerCpuProviderTest, TheBlockIsZeroFilledAndStable) {
 }
 
 TEST(PerCpuProviderTest, DifferentTagsAreDifferentBlocks) {
+  const no_migration pinned;
   auto &a = reloco::per_cpu_provider<std::uint64_t, block_tag>::get();
   auto &b = reloco::per_cpu_provider<std::uint64_t, other_tag>::get();
   EXPECT_NE(&a, &b);
@@ -84,15 +98,22 @@ TEST(PerCpuProviderTest, GetCpuIsBoundsChecked) {
 TEST(PerCpuProviderTest, ThreadLocalModelGivesEachThreadItsOwnBlock) {
   struct tag {};
   using provider = reloco::per_cpu_provider<std::uint64_t, tag>;
-  provider::get() = 11;
+  {
+    const no_migration pinned;
+    provider::get() = 11;
+  }
   std::uint64_t other = 99;
   auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto handle = s.spawn([&]() noexcept { other = provider::get(); });
+    auto handle = s.spawn([&]() noexcept {
+      const no_migration pinned;
+      other = provider::get();
+    });
     ASSERT_TRUE(handle.has_value());
     std::move(*handle).join();
   });
   ASSERT_TRUE(handle_scope.has_value());
   EXPECT_EQ(other, 0u);
+  const no_migration pinned;
   EXPECT_EQ(provider::get(), 11u);
 }
 #endif

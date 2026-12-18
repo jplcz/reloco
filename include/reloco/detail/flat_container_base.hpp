@@ -64,7 +64,9 @@ namespace reloco::detail {
  * stored element *is* the key (used by `flat_set`/`inline_flat_set`).
  */
 struct identity_key_of {
-  template <typename T> constexpr const T &operator()(const T &value) const noexcept { return value; }
+  template <typename T> constexpr const T &operator()(const T &value RELOCO_LIFETIMEBOUND) const noexcept {
+    return value;
+  }
 };
 
 /**
@@ -72,7 +74,9 @@ struct identity_key_of {
  * `std::pair<Key, Mapped>` elements (used by `flat_map`/`inline_flat_map`).
  */
 struct pair_key_of {
-  template <typename Pair> constexpr const auto &operator()(const Pair &value) const noexcept { return value.first; }
+  template <typename Pair> constexpr const auto &operator()(const Pair &value RELOCO_LIFETIMEBOUND) const noexcept {
+    return value.first;
+  }
 };
 
 /**
@@ -81,7 +85,7 @@ struct pair_key_of {
  * `Storage` (a `vector<T>` or `inline_vector<T, Capacity>`), searched with
  * `std::lower_bound` rather than a node-based tree.
  */
-template <typename Storage, typename Compare, typename KeyOf> class flat_container_base {
+template <typename Storage, typename Compare, typename KeyOf> class RELOCO_OWNER flat_container_base {
 public:
   using storage_type = Storage;
   using value_type = typename Storage::value_type;
@@ -112,7 +116,7 @@ public:
    * allocator. Only available when `Storage::try_allocate` exists.
    */
   template <typename S = Storage, typename = std::enable_if_t<has_try_allocate_v<S, size_type>>>
-  [[nodiscard]] static result<flat_container_base> try_allocate(allocator_ref alloc,
+  [[nodiscard]] static result<flat_container_base> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
                                                                 size_type initial_cap = 0) noexcept {
     auto storage_res = Storage::try_allocate(alloc, initial_cap);
     if (!storage_res)
@@ -133,7 +137,7 @@ public:
   /**
    * @brief Performs a deep copy using a specific allocator.
    */
-  [[nodiscard]] result<flat_container_base> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<flat_container_base> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto cloned_data = data_.try_clone(alloc);
     if (!cloned_data)
       return reloco::unexpected(cloned_data.error());
@@ -327,13 +331,13 @@ private:
     return taken;
   }
 
-  template <typename Key> [[nodiscard]] auto find_pos(const Key &key) const noexcept {
+  template <typename Key> [[nodiscard]] auto find_pos(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {
     return std::lower_bound(
         data_.begin(), data_.end(), key,
         [this](const value_type &elem, const Key &target) noexcept { return comp_(KeyOf{}(elem), target); });
   }
 
-  template <typename Key> [[nodiscard]] auto find_pos(const Key &key) noexcept {
+  template <typename Key> [[nodiscard]] auto find_pos(const Key &key) noexcept RELOCO_LIFETIMEBOUND {
     return std::lower_bound(
         data_.begin(), data_.end(), key,
         [this](const value_type &elem, const Key &target) noexcept { return comp_(KeyOf{}(elem), target); });

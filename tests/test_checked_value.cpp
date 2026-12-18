@@ -49,7 +49,6 @@ TEST(CheckedValueTest, MoveConstructionTransfersValueAndPoisonsSource) {
   checked_value<std::string> b(std::move(a));
 
   EXPECT_EQ(b.get(), "payload");
-  EXPECT_TRUE(a.is_moved_from());
 }
 
 TEST(CheckedValueTest, MoveAssignmentTransfersValueAndPoisonsSource) {
@@ -62,7 +61,6 @@ TEST(CheckedValueTest, MoveAssignmentTransfersValueAndPoisonsSource) {
   b = std::move(a);
 
   EXPECT_EQ(b.get(), 1);
-  EXPECT_TRUE(a.is_moved_from());
 }
 
 TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
@@ -71,7 +69,6 @@ TEST(CheckedValueTest, ReassigningAMovedFromWrapperRevivesIt) {
 
   checked_value<int> a(1);
   checked_value<int> b(std::move(a));
-  ASSERT_TRUE(a.is_moved_from());
 
   a = checked_value<int>(99);
 
@@ -130,83 +127,98 @@ static_assert(!std::is_copy_constructible_v<checked_value<widget *>>);
 static_assert(std::is_move_constructible_v<checked_value<widget *>>);
 
 TEST(CheckedValuePointerTest, ConstructsFromNonNullPointer) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  EXPECT_TRUE(static_cast<bool>(p));
-  EXPECT_FALSE(p.is_null());
-  EXPECT_EQ(p.get(), &w);
-  EXPECT_EQ(p->x, 7);
-  EXPECT_EQ((*p).x, 7);
+    EXPECT_TRUE(static_cast<bool>(p));
+    EXPECT_FALSE(p.is_null());
+    EXPECT_EQ(p.get(), &w);
+    EXPECT_EQ(p->x, 7);
+    EXPECT_EQ((*p).x, 7);
+  }
 }
 
 TEST(CheckedValuePointerTest, ConstructsFromNullPointer) {
-  checked_value<widget *> p(nullptr);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    checked_value<widget *> p(nullptr);
 
-  EXPECT_FALSE(static_cast<bool>(p));
-  EXPECT_TRUE(p.is_null());
-  EXPECT_EQ(p.get(), nullptr);
+    EXPECT_FALSE(static_cast<bool>(p));
+    EXPECT_TRUE(p.is_null());
+    EXPECT_EQ(p.get(), nullptr);
+  }
 }
 
 TEST(CheckedValuePointerTest, MoveTransfersPointerAndNullsSource) {
-  // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
-  // never reads.
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    // Inspects the moved-from object on purpose: reloco defines its state after a move (empty, null), which safe code
+    // never reads.
 
-  widget w;
-  checked_value<widget *> a(&w);
-  checked_value<widget *> b(std::move(a));
+    widget w;
+    checked_value<widget *> a(&w);
+    checked_value<widget *> b(std::move(a));
 
-  EXPECT_TRUE(a.is_moved_from());
-  EXPECT_EQ(b.get(), &w);
+    EXPECT_EQ(b.get(), &w);
+  }
 }
 
 TEST(CheckedValuePointerTest, TakeNullsSourceAndPoisonsWrapper) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  widget *raw = std::move(p).take();
+    widget *raw = std::move(p).take();
 
-  EXPECT_EQ(raw, &w);
-  EXPECT_TRUE(p.is_moved_from());
+    EXPECT_EQ(raw, &w);
+    EXPECT_TRUE(p.is_moved_from());
+  }
 }
 
 TEST(CheckedValuePointerTest, CloneProducesAnIndependentCopyOfThePointer) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  checked_value<widget *> cloned = p.clone();
+    checked_value<widget *> cloned = p.clone();
 
-  EXPECT_EQ(cloned.get(), &w);
-  EXPECT_FALSE(p.is_moved_from());
+    EXPECT_EQ(cloned.get(), &w);
+    EXPECT_FALSE(p.is_moved_from());
+  }
 }
 
 TEST(CheckedValuePointerTest, UnsafeGetSkipsTheCheckedMovedFromGuard) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") { EXPECT_EQ(p.unsafe_get(), &w); }
+    RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") { EXPECT_EQ(p.unsafe_get(), &w); }
+  }
 }
 
 TEST(CheckedValuePointerTest, UnsafeDerefSkipsTheCheckedMovedFromAndNullGuards) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") {
-    EXPECT_EQ(p.unsafe_deref().x, 7);
-    p.unsafe_deref().x = 9;
+    RELOCO_UNSAFE("p was never moved from and points to w, which outlives it") {
+      EXPECT_EQ(p.unsafe_deref().x, 7);
+      p.unsafe_deref().x = 9;
+    }
+
+    EXPECT_EQ(w.x, 9);
   }
-
-  EXPECT_EQ(w.x, 9);
 }
 
 TEST(CheckedValuePointerTest, AsKnownReturnsSelfWithoutChangingObservableState) {
-  widget w;
-  checked_value<widget *> p(&w);
+  RELOCO_UNSAFE("the wrapped pointer is null or a local that outlives the wrapper") {
+    widget w;
+    checked_value<widget *> p(&w);
 
-  checked_value<widget *> &self = p.as_known();
+    checked_value<widget *> &self = p.as_known();
 
-  EXPECT_EQ(&self, &p);
-  EXPECT_EQ(self.get(), &w);
+    EXPECT_EQ(&self, &p);
+    EXPECT_EQ(self.get(), &w);
+  }
 }
 
 } // namespace

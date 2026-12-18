@@ -13,6 +13,8 @@
 // C arrays carry no bounds: declaring one outside unsafe code is unsafe code too. reloco::array and span carry theirs,
 // and so does a reference to an array, `T (&a)[N]`, which stays safe.
 // A member may carry the mark itself, `RELOCO_UNSAFE("why") T items_[N];`, since a member cannot sit in a block.
+// Such a marked public field states the invariant its class keeps (reloco::array's storage): touching that field
+// stays unsafe, but it does not make its class an unsafe field type, so writing a whole value of the class is safe.
 //
 // Rust:      unsafe fields (RFC 3458), privacy as the boundary of an unsafe invariant; [T; N] and slices carry their
 //            length.
@@ -144,4 +146,31 @@ void good_c_array_in_unsafe_block() {
     int scratch[2] = {7, 8};
     sink(scratch[0] + scratch[1]);
   }
+}
+
+// case: good assign_class_whose_unsafe_field_is_marked
+namespace c13 {
+struct counters {
+  fixed<int, 4> per_kind; // its only unsafe field is marked: fixed is not an unsafe field type
+  int total = 0;
+};
+} // namespace c13
+void good_assign_class_whose_unsafe_field_is_marked(c13::counters &c) {
+  c.per_kind = {};
+  c.total = 0;
+  sink(c.per_kind.at(0));
+}
+
+// case: bad write_marked_pointer_field_from_outside
+namespace c13 {
+struct cursor {
+  RULES_UNSAFE("null or an element of the table its owner set it to") int *at = nullptr;
+};
+struct reader {
+  cursor pos; // cursor's only unsafe field is marked: reader may be written whole
+};
+} // namespace c13
+void bad_write_marked_pointer_field_from_outside(c13::reader &r, int &x) {
+  r.pos = c13::cursor{};
+  r.pos.at = &x; // expect: reloco-unsafe
 }

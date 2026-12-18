@@ -362,9 +362,12 @@ public:
     auto stored = detail::fault_slot<Tag>::set(static_cast<void *>(this));
     RELOCO_ASSERT(stored.has_value(), "reloco::fault_injection: TLS slot unavailable");
 #else
-    this->sig = detail::fault_signature<Tag, Args...>::ids.as_span();
-    this->prev = detail::fault_root_head();
-    detail::fault_root_set_head(this);
+    RELOCO_UNSAFE("this injector cannot move and pops itself in its destructor (order asserted there), so the "
+                  "thread's stack only ever links live injectors") {
+      this->sig = detail::fault_signature<Tag, Args...>::ids.as_span();
+      this->prev = detail::fault_root_head();
+      detail::fault_root_set_head(this);
+    }
 #endif
 #endif
   }
@@ -380,6 +383,10 @@ public:
   ~fault_injector() noexcept {
 #if defined(RELOCO_ENABLE_FAULT_INJECTION)
 #if RELOCO_FAULT_INJECTION_UNLIMITED_TLS
+    auto current = detail::fault_slot<Tag>::get();
+    RELOCO_ASSERT(current.has_value() && detail::tls_slot_value(*current) == static_cast<void *>(this),
+                  "reloco::fault_injector destroyed out of order -- every fault_injector for a Tag on a thread "
+                  "must be destroyed in strict reverse-construction order");
     auto restored = detail::fault_slot<Tag>::set(prev_);
     RELOCO_ASSERT(restored.has_value(), "reloco::fault_injection: TLS slot unavailable");
 #else
@@ -478,12 +485,17 @@ template <typename Tag, typename... Args> [[nodiscard]] inline fault_injector<Ta
 #if RELOCO_FAULT_INJECTION_UNLIMITED_TLS
   auto current = fault_slot<Tag>::get();
   RELOCO_ASSERT(current.has_value(), "reloco::fault_injection: TLS slot unavailable");
-  return static_cast<fault_injector<Tag, Args...> *>(tls_slot_value(*current));
+  RELOCO_UNSAFE("Tag's slot holds null or the live fault_injector<Tag, Args...> that set it (they pop in order)") {
+    return static_cast<fault_injector<Tag, Args...> *>(tls_slot_value(*current));
+  }
 #else
   const span<const type_id> want = fault_signature<Tag, Args...>::ids.as_span();
-  for (fault_node *node = fault_root_head(); node != nullptr; node = node->prev) {
-    if (fault_signature_matches(node->sig, want))
-      return static_cast<fault_injector<Tag, Args...> *>(node);
+  RELOCO_UNSAFE("the thread's stack links only live injectors (they pop in asserted order); a node whose signature "
+                "matches Tag and Args... is a fault_injector<Tag, Args...>") {
+    for (fault_node *node = fault_root_head(); node != nullptr; node = node->prev) {
+      if (fault_signature_matches(node->sig, want))
+        return static_cast<fault_injector<Tag, Args...> *>(node);
+    }
   }
   return nullptr;
 #endif
@@ -491,7 +503,7 @@ template <typename Tag, typename... Args> [[nodiscard]] inline fault_injector<Ta
 
 template <typename Tag, typename... Args> inline void fault_trigger(Args &...args) noexcept {
   if (auto *active = fault_active<Tag, Args...>())
-    active->invoke(args...);
+    RELOCO_UNSAFE("fault_active returns null or a live injector of this thread") { active->invoke(args...); }
 }
 
 } // namespace detail

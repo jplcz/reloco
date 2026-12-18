@@ -169,7 +169,9 @@ public:
    * @brief Overwrites the live data with the shadow copy and disarms the transaction.
    */
   constexpr void commit() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { *m_target = m_shadow; }
+    RELOCO_UNSAFE("m_target is the live object the constructor took by reference, which this transaction borrows") {
+      *m_target = m_shadow;
+    }
     m_target = nullptr; // Disarm
   }
 
@@ -224,7 +226,10 @@ public:
    */
   RELOCO_CONSTEXPR20 ~checkpoint_guard() noexcept {
     if (m_active && m_target) {
-      RELOCO_UNSAFE("@@REASON@@") { *m_target = m_backup; } // ROLLBACK: Restore the snapshot
+      RELOCO_UNSAFE("m_target is the live object the constructor took by reference, which this guard borrows; m_active "
+                    "says the rollback is still owed") {
+        *m_target = m_backup;
+      } // ROLLBACK: Restore the snapshot
     }
   }
 

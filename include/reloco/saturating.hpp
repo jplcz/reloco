@@ -52,7 +52,6 @@ public:
    * comparisons, formatting).
    */
   // Implicit by design: part of the documented value-like API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   [[nodiscard]] constexpr operator T() const noexcept { return value_; }
 
   constexpr saturating &operator+=(saturating other) & noexcept {

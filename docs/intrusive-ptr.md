@@ -76,7 +76,7 @@ p->id;        // checked: RELOCO_ASSERT on null
 *p;           // checked: RELOCO_ASSERT on null
 p.get();      // raw pointer, may be null, no ownership change
 p.try_get();  // result<session *>: error::empty_pointer instead of asserting
-p.unsafe_get(); // RELOCO_UNSAFE_BUFFER_USAGE, debug-only null check
+p.unsafe_get(); // RELOCO_UNSAFE, debug-only null check
 p.use_count();  // number of owners, 0 for an empty pointer
 ```
 
@@ -142,11 +142,11 @@ Such types are not created by `try_allocate_intrusive` (that requires a
 
 ## Interop with raw pointers (unsafe tier)
 
-These are `RELOCO_UNSAFE_BUFFER_USAGE` and must be called inside an
-unsafe-buffer block (see [Lifetime safety](lifetime-safety.md)):
+These are marked `RELOCO_UNSAFE` and must be called inside a
+`RELOCO_UNSAFE("reason")` block (see [reloco-tidy](reloco-tidy.md)):
 
 ```cpp
-RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
+RELOCO_UNSAFE("raw is a live session whose reference the C API handed us") {
 // Take over a reference you already own (no count change), e.g. one returned
 // by a C API.
 auto owned = reloco::intrusive_ptr<session>::unsafe_adopt(raw);
@@ -155,7 +155,7 @@ auto shared = reloco::intrusive_ptr<session>::unsafe_retain(raw);
 // Give the reference away without releasing it, e.g. to hand it to C code.
 // Pair with unsafe_adopt later or the object leaks.
 session *handed_off = owned.unsafe_release();
-RELOCO_END_UNSAFE_BUFFER_USAGE
+}
 ```
 
 ## Objects not created by the factory

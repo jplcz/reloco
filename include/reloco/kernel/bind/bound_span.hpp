@@ -53,12 +53,17 @@ public:
   [[nodiscard]] constexpr T &operator()(proven_index<Brand> i) const noexcept {
     RELOCO_KERNEL_CHECK(i.value() < storage_.size(), "bound_span: proven index outside the view");
 
-    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(i.value()); }
+    RELOCO_UNSAFE("i is a proven_index of this binding's brand: the binding proved it below size() when it made it "
+                  "(RELOCO_KERNEL_CHECK re-checks at level >= 1)") {
+      return storage_.unchecked_at(i.value());
+    }
   }
 
   /** @brief Loads the `W` elements of a block as one lane (`lane_traits<T, W>::type`). */
   template <std::size_t W> [[nodiscard]] constexpr auto load(const block<W, Brand> &blk) const noexcept {
-    return lane_traits<T, W>::load(proven_span(blk.base(), W));
+    RELOCO_UNSAFE("proven_span(base, W) spans exactly W elements") {
+      return lane_traits<T, W>::load(proven_span(blk.base(), W));
+    }
   }
 
   /** @brief Stores one lane into the `W` elements of a block. */
@@ -66,7 +71,9 @@ public:
   constexpr void store(const block<W, Brand> &blk, const typename lane_traits<T, W>::type &lane) const noexcept
     requires(!std::is_const_v<T>)
   {
-    lane_traits<T, W>::store(proven_span(blk.base(), W), lane);
+    RELOCO_UNSAFE("proven_span(base, W) spans exactly W elements") {
+      lane_traits<T, W>::store(proven_span(blk.base(), W), lane);
+    }
   }
 
   /** @brief The elements of a window, as a plain span. */
@@ -77,14 +84,17 @@ public:
 private:
   friend struct detail::bind_access;
 
-  constexpr explicit bound_span(span<T> storage) noexcept : storage_(storage) {}
+  constexpr explicit bound_span(span<T> storage RELOCO_LIFETIMEBOUND) noexcept : storage_(storage) {}
 
   // The range [first, first + count) comes from a proven block or window of this binding, so it is inside the span.
   [[nodiscard]] constexpr span<T> proven_span(std::size_t first, std::size_t count) const noexcept {
     RELOCO_KERNEL_CHECK(first <= storage_.size() && count <= storage_.size() - first,
                         "bound_span: proven range outside the view");
 
-    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_subspan(first, count); }
+    RELOCO_UNSAFE("[first, first + count) comes from a proven block or window of this binding, inside the span "
+                  "(re-checked at level >= 1)") {
+      return storage_.unchecked_subspan(first, count);
+    }
   }
 
   span<T> storage_;
@@ -113,13 +123,16 @@ public:
   [[nodiscard]] constexpr T &operator()(const block<B, Brand> &blk) const noexcept {
     RELOCO_KERNEL_CHECK(blk.base() / B < storage_.size(), "block_span: block outside the table");
 
-    RELOCO_UNSAFE("@@REASON@@") { return storage_.unchecked_at(blk.base() / B); }
+    RELOCO_UNSAFE(
+        "blk is a proven block of this binding's brand, whose base / B indexes the table (re-checked at level >= 1)") {
+      return storage_.unchecked_at(blk.base() / B);
+    }
   }
 
 private:
   friend struct detail::bind_access;
 
-  constexpr explicit block_span(span<T> storage) noexcept : storage_(storage) {}
+  constexpr explicit block_span(span<T> storage RELOCO_LIFETIMEBOUND) noexcept : storage_(storage) {}
 
   span<T> storage_;
 };

@@ -42,7 +42,7 @@ TEST(StringTest, AssigningEmptyKeepsTheStringTerminated) {
   ASSERT_TRUE(s->try_assign(""));
   EXPECT_TRUE(s->empty());
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("unsafe_c_str of a live empty string points at its NUL terminator") {
     EXPECT_STREQ(s->unsafe_c_str(), "");
   } // was "abc": the old characters stayed unterminated
 }
@@ -74,13 +74,15 @@ TEST(StringTest, TryAppendAllHandlesAliasingViews) {
 }
 
 TEST(StringTest, TryJoinInsertsSeparatorsBetweenItems) {
-  const reloco::string_view parts[] = {"a", "b", "c"};
-  auto s = reloco::string::try_join(parts, ", ");
-  ASSERT_TRUE(s);
-  EXPECT_EQ(s->view(), reloco::string_view("a, b, c"));
-  auto empty = reloco::string::try_join(std::array<reloco::string_view, 0>{}, ",");
-  ASSERT_TRUE(empty);
-  EXPECT_TRUE(empty->empty());
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const reloco::string_view parts[] = {"a", "b", "c"};
+    auto s = reloco::string::try_join(parts, ", ");
+    ASSERT_TRUE(s);
+    EXPECT_EQ(s->view(), reloco::string_view("a, b, c"));
+    auto empty = reloco::string::try_join(std::array<reloco::string_view, 0>{}, ",");
+    ASSERT_TRUE(empty);
+    EXPECT_TRUE(empty->empty());
+  }
 }
 
 TEST(StringTest, DefaultConstructedIsEmpty) {
@@ -234,7 +236,7 @@ TEST(StringTest, ElementAccessTiers) {
   ASSERT_FALSE(at_bad);
   EXPECT_EQ(at_bad.error(), error::out_of_bounds);
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the string holds more than 2 characters (assigned above), so index 2 is in range") {
     EXPECT_EQ(s->unsafe_at(2), 'z');
     EXPECT_EQ(s->unsafe_front(), 'x');
     EXPECT_EQ(s->unsafe_back(), 'z');

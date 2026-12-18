@@ -43,7 +43,7 @@ TEST(ParkTest, ThreadHandleUnparkWakesTheOwningThread) {
     {
       auto handle = worker_handle.lock();
       ASSERT_TRUE(handle->has_value());
-      RELOCO_UNSAFE("handle holds a value: checked above") { (*handle)->unpark(); }
+      (*handle)->unpark();
     }
 
     std::move(*worker).join();

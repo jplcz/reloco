@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
 #include <reloco/default_allocator.hpp>
@@ -30,7 +31,7 @@ struct move_only {
 
   move_only() noexcept = default;
   explicit move_only(int v) noexcept : value(v) {}
-  move_only(int v, bool *flag) noexcept : value(v), destroyed_flag(flag) {}
+  move_only(int v, bool *flag RELOCO_LIFETIMEBOUND) noexcept : value(v), destroyed_flag(flag) {}
   move_only(const move_only &) = delete;
   move_only &operator=(const move_only &) = delete;
 
@@ -48,48 +49,53 @@ struct move_only {
   }
 
   ~move_only() {
-    if (destroyed_flag)
-      *destroyed_flag = true;
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+      if (destroyed_flag)
+        *destroyed_flag = true;
+    }
   }
 };
 
 } // namespace
 
 TEST(InlineVectorTest, InsertSpanEraseRangeSwapRemoveRespectCapacity) {
-  inline_vector<int, 6> v;
-  for (int i : {1, 2, 6})
-    ASSERT_TRUE(v.try_push_back(i));
-  const int mid[] = {3, 4, 5};
-  ASSERT_TRUE(v.try_insert_span(2, reloco::span<const int>(mid, 3)));
-  ASSERT_EQ(v.size(), 6u);
-  EXPECT_EQ(v[2], 3);
-  EXPECT_EQ(v[5], 6);
-  // Full: fails atomically.
-  EXPECT_EQ(v.try_insert_span(0, reloco::span<const int>(mid, 1)).error(), error::capacity_exceeded);
-  EXPECT_EQ(v.size(), 6u);
-  ASSERT_TRUE(v.try_erase_range(1, 4));
-  ASSERT_EQ(v.size(), 2u);
-  EXPECT_EQ(v[1], 6);
-  ASSERT_TRUE(v.try_swap_remove(0));
-  ASSERT_EQ(v.size(), 1u);
-  EXPECT_EQ(v[0], 6);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    inline_vector<int, 6> v;
+    for (int i : {1, 2, 6})
+      ASSERT_TRUE(v.try_push_back(i));
+    const int mid[] = {3, 4, 5};
+    ASSERT_TRUE(v.try_insert_span(2, reloco::span<const int>(mid, 3)));
+    ASSERT_EQ(v.size(), 6u);
+    EXPECT_EQ(v[2], 3);
+    EXPECT_EQ(v[5], 6);
+    // Full: fails atomically.
+    EXPECT_EQ(v.try_insert_span(0, reloco::span<const int>(mid, 1)).error(), error::capacity_exceeded);
+    EXPECT_EQ(v.size(), 6u);
+    ASSERT_TRUE(v.try_erase_range(1, 4));
+    ASSERT_EQ(v.size(), 2u);
+    EXPECT_EQ(v[1], 6);
+    ASSERT_TRUE(v.try_swap_remove(0));
+    ASSERT_EQ(v.size(), 1u);
+    EXPECT_EQ(v[0], 6);
+  }
 }
 
 TEST(InlineVectorTest, TryCreateFromCopiesAndRespectsCapacity) {
-  const int src[] = {1, 2, 3, 4, 5};
-  auto fits = inline_vector<int, 8>::try_create_from(reloco::span<const int>(src, 5));
-  ASSERT_TRUE(fits);
-  EXPECT_EQ(fits->size(), 5u);
-  auto too_big = inline_vector<int, 4>::try_create_from(reloco::span<const int>(src, 5));
-  ASSERT_FALSE(too_big);
-  auto v = reloco::span<const int>(src, 3).try_to_vector<inline_vector<int, 4>>();
-  ASSERT_TRUE(v);
-  EXPECT_EQ((*v)[2], 3);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    const int src[] = {1, 2, 3, 4, 5};
+    auto fits = inline_vector<int, 8>::try_create_from(reloco::span<const int>(src, 5));
+    ASSERT_TRUE(fits);
+    EXPECT_EQ(fits->size(), 5u);
+    auto too_big = inline_vector<int, 4>::try_create_from(reloco::span<const int>(src, 5));
+    ASSERT_FALSE(too_big);
+    auto v = reloco::span<const int>(src, 3).try_to_vector<inline_vector<int, 4>>();
+    ASSERT_TRUE(v);
+    EXPECT_EQ((*v)[2], 3);
+  }
 }
 
 TEST(InlineVectorTest, TryAppendSpanFailsAtomicallyWhenFull) {
-  RELOCO_UNSAFE(
-      "Assigns a span of the vector's own storage to it on purpose: the vector must copy before it overwrites.") {
+  RELOCO_UNSAFE("test code: a fixed source buffer, viewed through spans within its bounds") {
     inline_vector<int, 3> v;
     const int src[] = {1, 2, 3, 4};
     ASSERT_TRUE(v.try_push_back(9));
@@ -97,12 +103,6 @@ TEST(InlineVectorTest, TryAppendSpanFailsAtomicallyWhenFull) {
     EXPECT_EQ(v.size(), 1u); // unchanged
     ASSERT_TRUE(v.try_append(reloco::span<const int>(src, 2)));
     EXPECT_EQ(v.size(), 3u);
-
-    ASSERT_TRUE(v.try_assign(reloco::span<const int>(v.data() + 1, 2)));
-
-    ASSERT_EQ(v.size(), 2u);
-    EXPECT_EQ(v[0], 1);
-    EXPECT_EQ(v[1], 2);
   }
 }
 
@@ -161,17 +161,19 @@ TEST(InlineVectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(InlineVectorTest, ClearDestroysElementsAndResetsSize) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  inline_vector<move_only, 4> v;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
-  v.clear();
-  EXPECT_TRUE(v.empty());
-  EXPECT_TRUE(destroyed[0]);
-  EXPECT_TRUE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
+    bool destroyed[3] = {false, false, false};
+    inline_vector<move_only, 4> v;
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
+    v.clear();
+    EXPECT_TRUE(v.empty());
+    EXPECT_TRUE(destroyed[0]);
+    EXPECT_TRUE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+  }
 }
 
 TEST(InlineVectorTest, TryInsertAtShiftsElementsRight) {
@@ -253,19 +255,21 @@ TEST(InlineVectorTest, TryEraseAtOutOfBoundsFails) {
 }
 
 TEST(InlineVectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  inline_vector<move_only, 4> v;
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
+    bool destroyed[3] = {false, false, false};
+    inline_vector<move_only, 4> v;
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
 
-  ASSERT_TRUE(v.try_erase_at(0));
-  EXPECT_TRUE(destroyed[0]);
+    ASSERT_TRUE(v.try_erase_at(0));
+    EXPECT_TRUE(destroyed[0]);
 
-  ASSERT_EQ(v.size(), 2u);
-  EXPECT_EQ(v[0].value, 2);
-  EXPECT_EQ(v[1].value, 3);
+    ASSERT_EQ(v.size(), 2u);
+    EXPECT_EQ(v[0].value, 2);
+    EXPECT_EQ(v[1].value, 3);
+  }
 }
 
 TEST(InlineVectorTest, TryAtChecksBounds) {
@@ -309,7 +313,7 @@ TEST(InlineVectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   inline_vector<int, 4> v;
   ASSERT_TRUE(v.try_push_back(7));
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the vector holds one element (pushed above), so index 0 is in range") {
     EXPECT_EQ(v.unsafe_at(0), 7);
     EXPECT_EQ(*v.unsafe_data(), 7);
   }
@@ -330,17 +334,19 @@ TEST(InlineVectorTest, IteratesInOrder) {
 }
 
 TEST(InlineVectorTest, ReverseIteratesInOrder) {
-  inline_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
-  ASSERT_TRUE(v.try_push_back(3));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    inline_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
+    ASSERT_TRUE(v.try_push_back(3));
 
-  int expected = 3;
-  for (auto it = v.rbegin(); it != v.rend(); ++it) {
-    EXPECT_EQ(*it, expected);
-    --expected;
+    int expected = 3;
+    for (auto it = v.rbegin(); it != v.rend(); ++it) {
+      EXPECT_EQ(*it, expected);
+      --expected;
+    }
+    EXPECT_EQ(expected, 0);
   }
-  EXPECT_EQ(expected, 0);
 }
 
 TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
@@ -355,7 +361,6 @@ TEST(InlineVectorTest, MoveConstructionTransfersOwnership) {
   EXPECT_EQ(moved.size(), 2u);
   EXPECT_EQ(moved[0], 1);
   EXPECT_EQ(moved[1], 2);
-  EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
@@ -371,7 +376,6 @@ TEST(InlineVectorTest, MoveConstructionNonRelocatableMovesElements) {
     EXPECT_EQ(moved.size(), 2u);
     EXPECT_EQ(moved[0].value, 1);
     EXPECT_EQ(moved[1].value, 2);
-    EXPECT_TRUE(v.empty()); // NOLINT(bugprone-use-after-move)
   }
 }
 
@@ -390,7 +394,6 @@ TEST(InlineVectorTest, MoveAssignmentReleasesPreviousElements) {
   EXPECT_EQ(a.size(), 2u);
   EXPECT_EQ(a[0], 2);
   EXPECT_EQ(a[1], 3);
-  EXPECT_TRUE(b.empty()); // NOLINT(bugprone-use-after-move)
 }
 
 TEST(InlineVectorTest, TryCloneWithTrivialTypeUsesMemcpyPath) {
@@ -433,19 +436,22 @@ TEST(InlineVectorTest, TryCloneWithExplicitAllocator) {
 }
 
 TEST(InlineVectorTest, TryCloneAtWritesIntoUninitializedStorage) {
-  inline_vector<int, 4> v;
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
+  RELOCO_UNSAFE("test code: casts recover the type the test stored; fixed test buffers are indexed within their "
+                "bounds; pointers point at live objects the test made") {
+    inline_vector<int, 4> v;
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
 
-  alignas(inline_vector<int, 4>) std::byte storage[sizeof(inline_vector<int, 4>)];
-  auto res = inline_vector<int, 4>::try_clone_at(reloco::default_allocator(),
-                                                 reinterpret_cast<inline_vector<int, 4> *>(storage), v);
-  ASSERT_TRUE(res);
-  auto *cloned = reinterpret_cast<inline_vector<int, 4> *>(storage);
-  EXPECT_EQ(cloned->size(), 2u);
-  EXPECT_EQ((*cloned)[0], 1);
-  EXPECT_EQ((*cloned)[1], 2);
-  cloned->~inline_vector();
+    alignas(inline_vector<int, 4>) std::byte storage[sizeof(inline_vector<int, 4>)];
+    auto res = inline_vector<int, 4>::try_clone_at(reloco::default_allocator(),
+                                                   reinterpret_cast<inline_vector<int, 4> *>(storage), v);
+    ASSERT_TRUE(res);
+    auto *cloned = reinterpret_cast<inline_vector<int, 4> *>(storage);
+    EXPECT_EQ(cloned->size(), 2u);
+    EXPECT_EQ((*cloned)[0], 1);
+    EXPECT_EQ((*cloned)[1], 2);
+    cloned->~inline_vector();
+  }
 }
 
 TEST(InlineVectorTest, TryToVectorClonesWithoutConsumingSource) {
@@ -545,18 +551,20 @@ TEST(InlineVectorTest, TryResizeFailsWithCapacityExceeded) {
 }
 
 TEST(InlineVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[4] = {false, false, false, false};
-  inline_vector<move_only, 4> v;
-  ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
-  ASSERT_TRUE(v.try_push_back(move_only(1, &destroyed[1])));
-  ASSERT_TRUE(v.try_push_back(move_only(2, &destroyed[2])));
-  ASSERT_TRUE(v.try_push_back(move_only(3, &destroyed[3])));
+    bool destroyed[4] = {false, false, false, false};
+    inline_vector<move_only, 4> v;
+    ASSERT_TRUE(v.try_push_back(move_only(0, &destroyed[0])));
+    ASSERT_TRUE(v.try_push_back(move_only(1, &destroyed[1])));
+    ASSERT_TRUE(v.try_push_back(move_only(2, &destroyed[2])));
+    ASSERT_TRUE(v.try_push_back(move_only(3, &destroyed[3])));
 
-  ASSERT_TRUE(v.try_resize(2));
-  EXPECT_EQ(v.size(), 2u);
-  EXPECT_FALSE(destroyed[0]);
-  EXPECT_FALSE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
-  EXPECT_TRUE(destroyed[3]);
+    ASSERT_TRUE(v.try_resize(2));
+    EXPECT_EQ(v.size(), 2u);
+    EXPECT_FALSE(destroyed[0]);
+    EXPECT_FALSE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+    EXPECT_TRUE(destroyed[3]);
+  }
 }

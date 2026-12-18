@@ -63,7 +63,7 @@ public:
     using value_type = window<Tag>;
     using difference_type = std::ptrdiff_t;
 
-    // NOLINTNEXTLINE(reloco-checked-operator): bounded by the domain; checks opt-in
+    // Bounded by the domain; checks opt-in
     [[nodiscard]] constexpr window<Tag> operator*() const noexcept {
       return window<Tag>(detail::index_access::key(), cur_, width_, extent_);
     }

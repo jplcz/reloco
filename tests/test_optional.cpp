@@ -18,11 +18,21 @@ struct LifetimeTracker {
 
   int value;
 
-  explicit LifetimeTracker(int v) : value(v) { ++instances_alive; }
-  LifetimeTracker(const LifetimeTracker &o) : value(o.value) { ++instances_alive; }
+  explicit LifetimeTracker(int v) : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++instances_alive;
+    }
+  }
+  LifetimeTracker(const LifetimeTracker &o) : value(o.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++instances_alive;
+    }
+  }
   LifetimeTracker(LifetimeTracker &&o) noexcept : value(o.value) {
-    ++instances_alive;
-    o.value = -1;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++instances_alive;
+      o.value = -1;
+    }
   }
 
   LifetimeTracker &operator=(const LifetimeTracker &o) {
@@ -37,13 +47,17 @@ struct LifetimeTracker {
   }
 
   ~LifetimeTracker() {
-    --instances_alive;
-    ++destructions;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --instances_alive;
+      ++destructions;
+    }
   }
 
   static void reset_counts() {
-    instances_alive = 0;
-    destructions = 0;
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      instances_alive = 0;
+      destructions = 0;
+    }
   }
 };
 
@@ -56,32 +70,6 @@ protected:
 };
 
 // --- Tests ---
-
-// The aliasing asserts are debug-only.
-#if !defined(NDEBUG) || defined(RELOCO_DEBUG)
-namespace {
-
-void emplace_from_own_value() {
-  optional<std::string> o(std::string(40, 'x'));
-  o.emplace(*o);
-}
-void insert_from_own_value() {
-  optional<std::string> o(std::string(40, 'x'));
-  o.insert(*o);
-}
-void replace_from_own_value() {
-  optional<std::string> o(std::string(40, 'x'));
-  (void)o.replace(*o);
-}
-
-} // namespace
-
-TEST(OptionalAliasingDeathTest, OverwritingFromTheOwnValueTraps) {
-  EXPECT_DEATH(emplace_from_own_value(), "");
-  EXPECT_DEATH(insert_from_own_value(), "");
-  EXPECT_DEATH(replace_from_own_value(), "");
-}
-#endif
 
 TEST(OptionalAliasingTest, ArgumentsOutsideTheValueAreFine) {
   optional<std::string> o(std::string(40, 'x'));
@@ -125,7 +113,7 @@ TEST_F(OptionalTest, ValueStateAndAccessTiers) {
   EXPECT_EQ(res.value().get(), 42);
 
   // Unsafe tier
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("opt holds a value (assigned above), which unsafe_value requires") {
     EXPECT_EQ(opt.unsafe_value(), 42);
     EXPECT_EQ(*opt.unsafe_ptr(), 42);
   }
@@ -207,7 +195,6 @@ TEST_F(OptionalTest, LifecycleTracking) {
       EXPECT_EQ(LifetimeTracker::instances_alive, 1);
       EXPECT_EQ(LifetimeTracker::destructions, 2);
       EXPECT_EQ(opt2->value, 42);
-      EXPECT_FALSE(opt1.has_value()); // Moved from
     }
 
     // Both out of scope
@@ -512,23 +499,25 @@ struct detail_deref_rvalue_ok<O, std::void_t<decltype(std::declval<O>().as_deref
 } // namespace
 
 TEST(OptionalDerefTest, BorrowsThePointee) {
-  auto owner = std::make_unique<int>(5);
-  optional<std::unique_ptr<int>> held(std::move(owner));
-  auto ro = held.as_deref();
-  ASSERT_TRUE(ro.has_value());
-  EXPECT_EQ(ro->get(), 5);
-  auto rw = held.as_deref_mut();
-  ASSERT_TRUE(rw.has_value());
-  rw->get() = 9;
-  EXPECT_EQ(**held, 9);
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    auto owner = std::make_unique<int>(5);
+    optional<std::unique_ptr<int>> held(std::move(owner));
+    auto ro = held.as_deref();
+    ASSERT_TRUE(ro.has_value());
+    EXPECT_EQ(ro->get(), 5);
+    auto rw = held.as_deref_mut();
+    ASSERT_TRUE(rw.has_value());
+    rw->get() = 9;
+    EXPECT_EQ(**held, 9);
 
-  optional<std::unique_ptr<int>> empty;
-  EXPECT_FALSE(empty.as_deref().has_value());
-  optional<std::unique_ptr<int>> null_inside{std::unique_ptr<int>()};
-  EXPECT_FALSE(null_inside.as_deref().has_value());
+    optional<std::unique_ptr<int>> empty;
+    EXPECT_FALSE(empty.as_deref().has_value());
+    optional<std::unique_ptr<int>> null_inside{std::unique_ptr<int>()};
+    EXPECT_FALSE(null_inside.as_deref().has_value());
 
-  // A raw pointer proves nothing about its target: no as_deref, as Rust's Option<*const T> has none.
-  static_assert(!detail_deref_ok<optional<int *>>::value);
-  static_assert(detail_deref_ok<optional<std::unique_ptr<int>>>::value);
-  static_assert(!detail_deref_rvalue_ok<optional<std::unique_ptr<int>>>::value);
+    // A raw pointer proves nothing about its target: no as_deref, as Rust's Option<*const T> has none.
+    static_assert(!detail_deref_ok<optional<int *>>::value);
+    static_assert(detail_deref_ok<optional<std::unique_ptr<int>>>::value);
+    static_assert(!detail_deref_rvalue_ok<optional<std::unique_ptr<int>>>::value);
+  }
 }

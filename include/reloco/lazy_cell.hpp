@@ -18,12 +18,14 @@
 #include "once_cell.hpp"
 #include "send_sync.hpp"
 
+#include <functional>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
 namespace reloco {
 
-template <typename T, typename F> class lazy_cell : private detail::requires_explicit_send_sync {
+template <typename T, typename F> class RELOCO_OWNER lazy_cell : private detail::requires_explicit_send_sync {
   static_assert(std::is_invocable_r_v<T, F &>, "lazy_cell<T, F>: F must be invocable as T()");
 
 public:
@@ -34,31 +36,32 @@ public:
   lazy_cell(lazy_cell &&) = delete;
   lazy_cell &operator=(lazy_cell &&) = delete;
 
-  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("get() returns the address of the cell's initialized value, never null") { return *get(); }
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(get()); }
+
+  /** @brief The value, initializing it on first use. Rust's `LazyCell::force(&this)`. */
+  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
+    return cell_.get_or_init([this]() noexcept(std::is_nothrow_invocable_v<F &>) -> T {
+      RELOCO_UNSAFE("the initializer runs at most once, inside get_or_init, as f_'s mark requires") { return f_(); }
+    });
   }
 
-  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
+  [[nodiscard]] const T &get() const && = delete;
 
-  /** @brief The value, initializing it on first use. */
-  [[nodiscard]] const T *get() const & noexcept RELOCO_LIFETIMEBOUND {
-    return &cell_.get_or_init([this]() noexcept(std::is_nothrow_invocable_v<F &>) -> T { return f_(); });
+  /** @brief The value if it was already initialized, else `error::not_initialized`; never runs the initializer. */
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get_if_initialized() const & noexcept
+      RELOCO_LIFETIMEBOUND {
+    return cell_.try_get();
   }
 
-  [[nodiscard]] const T *get() const && = delete;
-
-  /** @brief The value if it was already initialized, else `nullptr`; never runs the initializer (for diagnostics). */
-  [[nodiscard]] const T *get_if_initialized() const & noexcept RELOCO_LIFETIMEBOUND { return cell_.get(); }
-
-  [[nodiscard]] const T *get_if_initialized() const && = delete;
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get_if_initialized() const && = delete;
 
 private:
   RELOCO_UNSAFE(
       "lazy_cell is not Sync; f_ runs once, inside cell_'s get_or_init, before any reference to the value exists")
   mutable F f_;
-  RELOCO_UNSAFE(
-      "lazy_cell is not Sync; once_cell refuses a second initialization, and lends only shared references after it")
-  mutable once_cell<T> cell_;
+  once_cell<T> cell_;
 };
 
 template <typename F> lazy_cell(F) -> lazy_cell<std::invoke_result_t<F &>, F>;

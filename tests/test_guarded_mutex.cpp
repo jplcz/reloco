@@ -85,7 +85,10 @@ TEST(GuardedMutexTest, GuardReleasesLockOnDestruction) {
 TEST(GuardedMutexTest, UnsafeGetMutBypassesLocking) {
   reloco::guarded_mutex<int> m(1);
 
-  RELOCO_UNSAFE("@@REASON@@") { m.unsafe_get_mut() = 9; }
+  RELOCO_UNSAFE(
+      "the test holds the only reference to m and no guard is alive, so the unlocked access races with nothing") {
+    m.unsafe_get_mut() = 9;
+  }
 
   EXPECT_EQ(*m.lock(), 9);
 }

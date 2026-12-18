@@ -100,7 +100,7 @@ public:
 
 private:
   // A union member is never destroyed implicitly, which is exactly the behaviour wanted here.
-  // NOLINTNEXTLINE(reloco-banned-low-level): not punning; the union only suppresses the implicit destructor
+  // Not punning; the union only suppresses the implicit destructor
   union slot {
     slot() noexcept {}
     ~slot() noexcept {}

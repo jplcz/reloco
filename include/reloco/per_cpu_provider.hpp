@@ -104,12 +104,15 @@ private:
    * in every non-owning module (see this file's docs). */
   [[nodiscard]] static T &slot() noexcept;
 
-  // NOLINTNEXTLINE(reloco-mutable-global): the single-CPU model's one block; access is atomic-context only.
+  // The single-CPU model's one block; access is atomic-context only.
   static inline T instance_ = {};
 };
 
 template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return instance_; }
+  RELOCO_UNSAFE("the single-CPU model: instance_ is reached only from atomic context (see this file's docs), so no two "
+                "references are used at once (not checked, see findings)") {
+    return instance_;
+  }
 }
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
@@ -138,7 +141,7 @@ private:
    * in every non-owning module (see this file's docs). */
   [[nodiscard]] static T &slot() noexcept;
 
-  // NOLINTNEXTLINE(reloco-mutable-global): the hosted stand-in for the CPU-local block; it is thread-local.
+  // The hosted stand-in for the CPU-local block; it is thread-local.
   static inline thread_local T instance_ = {};
 };
 

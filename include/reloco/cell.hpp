@@ -121,7 +121,7 @@ private:
  * types release their borrow automatically on destruction (they are
  * move-only, matching every other reloco RAII guard).
  */
-template <typename T> class ref_cell : private detail::requires_explicit_send_sync {
+template <typename T> class RELOCO_OWNER ref_cell : private detail::requires_explicit_send_sync {
 public:
   /**
    * @brief A live shared borrow of the wrapped value. Move-only; releases
@@ -161,7 +161,8 @@ public:
 
   private:
     friend class ref_cell;
-    explicit ref_guard(const ref_cell *cell) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(cell) {}
+    explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+        : cell_(cell) {}
     const ref_cell *cell_;
   };
 
@@ -203,7 +204,8 @@ public:
 
   private:
     friend class ref_cell;
-    explicit mut_guard(const ref_cell *cell) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(cell) {}
+    explicit mut_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+        : cell_(cell) {}
     const ref_cell *cell_;
   };
 

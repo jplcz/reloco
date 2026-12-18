@@ -28,18 +28,20 @@ RELOCO_KERNEL_BEGIN
 /**
  * @brief Describes the lane type for `W` elements of `T` and how to move it to and from memory.
  * @details Specializations must provide `using type`, `static type load(span<const T>)` and
- * `static void store(span<T>, const type &)`. Both spans hold exactly `W` elements.
+ * `static void store(span<T>, const type &)`. Both spans hold exactly `W` elements: callers guarantee it, so both
+ * functions are RELOCO_UNSAFE (a specialization marks them too).
  */
 template <class T, std::size_t W> struct lane_traits {
   static_assert(W >= 1, "a lane needs at least one element");
 
   using type = reloco::array<std::remove_const_t<T>, W>;
 
+  RELOCO_UNSAFE("callers pass a span of exactly W elements (checked only at RELOCO_KERNEL_CHECKS >= 1)")
   [[nodiscard]] static constexpr type load(span<const std::remove_const_t<T>> from) noexcept {
     RELOCO_KERNEL_CHECK(from.size() == W, "lane_traits::load: span must hold exactly W elements");
     type lane{};
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: from holds exactly W elements, and lane holds W; k < W") {
       for (std::size_t k = 0; k < W; ++k)
         lane.unchecked_at(k) = from.unchecked_at(k);
     }
@@ -47,10 +49,11 @@ template <class T, std::size_t W> struct lane_traits {
     return lane;
   }
 
+  RELOCO_UNSAFE("callers pass a span of exactly W elements (checked only at RELOCO_KERNEL_CHECKS >= 1)")
   static constexpr void store(span<std::remove_const_t<T>> to, const type &lane) noexcept {
     RELOCO_KERNEL_CHECK(to.size() == W, "lane_traits::store: span must hold exactly W elements");
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: to holds exactly W elements, and lane holds W; k < W") {
       for (std::size_t k = 0; k < W; ++k)
         to.unchecked_at(k) = lane.unchecked_at(k);
     }

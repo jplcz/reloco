@@ -25,23 +25,25 @@ using rules::sink;
 // case: bad second_owner_from_get run
 void bad_second_owner_from_get() {
   auto p = std::make_unique<std::string>(40, 'x');
-  std::unique_ptr<std::string> second(p.get()); // expect: reloco-double-owner|reloco-borrow-check
-  sink(static_cast<long>(second->size()));
+  std::unique_ptr<std::string> second(p.get()); // expect: reloco-unsafe
+  RULES_UNSAFE("second owns the string p does: this is the double owner the rule rejects") {
+    sink(static_cast<long>(second->size()));
+  }
 }
 
 // case: good ownership_moved run
 void good_ownership_moved() {
   auto p = std::make_unique<std::string>(40, 'x');
   std::unique_ptr<std::string> second = std::move(p);
-  sink(static_cast<long>(second->size()));
+  RULES_UNSAFE("second took p's string, made just above: it is not null") { sink(static_cast<long>(second->size())); }
 }
 
 // case: bad std_function_resets_itself run
 void bad_std_function_resets_itself() {
   std::function<long()> cb;
-  cb = [&cb, s = std::string(40, 'x')]() {
-    cb = nullptr; // expect: reloco-self-reset-callable
-    return static_cast<long>(s[0]);
+  cb = [&cb, s = std::string(40, 'x')]() { // expect: reloco-borrow
+    cb = nullptr;
+    return static_cast<long>(s.at(0));
   };
   sink(cb());
 }
@@ -49,9 +51,9 @@ void bad_std_function_resets_itself() {
 // case: bad inplace_function_resets_itself run
 void bad_inplace_function_resets_itself() {
   reloco::inplace_function<long(), 64> cb;
-  cb = [&cb, s = std::string(40, 'x')]() noexcept {
-    cb.reset(); // expect: reloco-self-reset-callable
-    return static_cast<long>(s[0]);
+  cb = [&cb, s = std::string(40, 'x')]() noexcept { // expect: reloco-borrow
+    cb.reset();
+    return static_cast<long>(s.at(0));
   };
   sink(cb());
 }
@@ -59,7 +61,7 @@ void bad_inplace_function_resets_itself() {
 // case: good callable_reset_after_call run
 void good_callable_reset_after_call() {
   std::function<long()> cb;
-  cb = [s = std::string(40, 'x')]() { return static_cast<long>(s[0]); };
+  cb = [s = std::string(40, 'x')]() { return static_cast<long>(s.at(0)); };
   sink(cb());
   cb = nullptr;
 }

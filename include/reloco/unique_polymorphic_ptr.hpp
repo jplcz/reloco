@@ -20,9 +20,8 @@
  *  - the block is released with the size the allocator returned, not
  *    `sizeof(Base)` or `sizeof(Derived)`.
  *
- * Like `unique_ptr`, the file's body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` because
- * it manages raw allocations; only `adopt` is itself marked unsafe.
+ * Like `unique_ptr`, it manages raw allocations in narrow
+ * `RELOCO_UNSAFE("reason")` blocks; only `adopt` is itself marked unsafe.
  */
 
 #include "construction_helpers.hpp"
@@ -56,7 +55,8 @@ public:
   template <
       typename Derived = Base, typename... Args,
       typename = std::enable_if_t<std::is_convertible_v<Derived *, Base *> && is_try_constructible_v<Derived, Args...>>>
-  [[nodiscard]] static result<unique_polymorphic_ptr> try_allocate(allocator_ref alloc, Args &&...args) noexcept {
+  [[nodiscard]] static result<unique_polymorphic_ptr> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                   Args &&...args) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       auto block = alloc.allocate(sizeof(Derived), alignof(Derived));
@@ -90,12 +90,11 @@ public:
   template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived *, Base *>>>
   [[nodiscard]] RELOCO_UNSAFE("callers pass an object constructed at the start of a block from alloc, owned by nobody "
                               "else") static unique_polymorphic_ptr
-      adopt(allocator_ref alloc, Derived *obj, std::size_t bytes) noexcept {
+      adopt(allocator_ref alloc RELOCO_LIFETIMEBOUND, Derived *obj, std::size_t bytes) noexcept {
     return unique_polymorphic_ptr(obj, obj, bytes, destroy_as<Derived>, alloc);
   }
 
   constexpr unique_polymorphic_ptr() noexcept = default;
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr unique_polymorphic_ptr(std::nullptr_t) noexcept {}
 
   /**
@@ -103,7 +102,6 @@ public:
    * `sizeof(Derived)`, as `unique_ptr` itself would.
    */
   template <typename Derived, typename = std::enable_if_t<std::is_convertible_v<Derived *, Base *>>>
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   unique_polymorphic_ptr(unique_ptr<Derived> &&other) noexcept
       : ptr_(other.ptr_), self_(other.ptr_), size_(sizeof(Derived)), destroy_(&destroy_as<Derived>),
         alloc_(other.alloc_) {
@@ -175,8 +173,8 @@ private:
     }
   }
 
-  constexpr unique_polymorphic_ptr(Base *ptr, void *self, std::size_t size, void (*destroy)(void *) noexcept,
-                                   allocator_ref alloc) noexcept
+  constexpr unique_polymorphic_ptr(Base *ptr RELOCO_LIFETIMEBOUND, void *self, std::size_t size,
+                                   void (*destroy)(void *) noexcept, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(ptr), self_(self), size_(size), destroy_(destroy), alloc_(alloc) {}
 
   Base *ptr_{nullptr};

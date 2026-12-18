@@ -18,10 +18,26 @@ struct destructor_counter {
   static int live_count;
   int value;
 
-  explicit destructor_counter(int v) noexcept : value(v) { ++live_count; }
-  destructor_counter(const destructor_counter &other) noexcept : value(other.value) { ++live_count; }
-  destructor_counter(destructor_counter &&other) noexcept : value(other.value) { ++live_count; }
-  ~destructor_counter() { --live_count; }
+  explicit destructor_counter(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  destructor_counter(const destructor_counter &other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  destructor_counter(destructor_counter &&other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  ~destructor_counter() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
 };
 
 int destructor_counter::live_count = 0;
@@ -80,17 +96,23 @@ TEST(AnyTest, WrapsASmallValueUsingSooStorage) {
 }
 
 TEST(AnyTest, WrapsALargeValueUsingHeapStorage) {
-  auto a = reloco::any::try_create(big_value(100));
-  ASSERT_TRUE(a);
-  ASSERT_TRUE(a->template is<big_value>());
-  EXPECT_EQ(a->template get<big_value>().data[0], 100);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; pointer fields are set to live objects the "
+                "test made") {
+    auto a = reloco::any::try_create(big_value(100));
+    ASSERT_TRUE(a);
+    ASSERT_TRUE(a->template is<big_value>());
+    EXPECT_EQ(a->template get<big_value>().data[0], 100);
+  }
 }
 
 TEST(AnyTest, TryAllocateUsesExplicitAllocator) {
-  reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
-  auto a = reloco::any::try_allocate(heap, big_value(5));
-  ASSERT_TRUE(a);
-  EXPECT_EQ(a->template get<big_value>().data[0], 5);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; pointer fields are set to live objects the "
+                "test made") {
+    reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
+    auto a = reloco::any::try_allocate(heap, big_value(5));
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->template get<big_value>().data[0], 5);
+  }
 }
 
 TEST(AnyTest, TryAllocateReportsHeapAllocationFailure) {
@@ -128,22 +150,28 @@ TEST(AnyTest, IsReportsFalseOnTypeMismatch) {
 }
 
 TEST(AnyTest, MoveConstructionTransfersOwnershipAndEmptiesSource) {
-  auto a = reloco::any::try_create(big_value(7));
-  ASSERT_TRUE(a);
-  reloco::any moved(std::move(*a));
-  EXPECT_TRUE(moved);
-  EXPECT_EQ(moved.get<big_value>().data[0], 7);
-  EXPECT_FALSE(*a);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; pointer fields are set to live objects the "
+                "test made") {
+    auto a = reloco::any::try_create(big_value(7));
+    ASSERT_TRUE(a);
+    reloco::any moved(std::move(*a));
+    EXPECT_TRUE(moved);
+    EXPECT_EQ(moved.get<big_value>().data[0], 7);
+    EXPECT_FALSE(*a);
+  }
 }
 
 TEST(AnyTest, MoveAssignmentDestroysPreviousAndTransfersOwnership) {
-  auto first = reloco::any::try_create(big_value(1));
-  auto second = reloco::any::try_create(big_value(2));
-  ASSERT_TRUE(first);
-  ASSERT_TRUE(second);
-  *first = std::move(*second);
-  EXPECT_EQ(first->get<big_value>().data[0], 2);
-  EXPECT_FALSE(*second);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; pointer fields are set to live objects the "
+                "test made") {
+    auto first = reloco::any::try_create(big_value(1));
+    auto second = reloco::any::try_create(big_value(2));
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(second);
+    *first = std::move(*second);
+    EXPECT_EQ(first->get<big_value>().data[0], 2);
+    EXPECT_FALSE(*second);
+  }
 }
 
 TEST(AnyTest, ResetDestroysHeapValueAndEmpties) {
@@ -154,29 +182,33 @@ TEST(AnyTest, ResetDestroysHeapValueAndEmpties) {
 }
 
 TEST(AnyTest, SooValueDestructorRunsOnReset) {
-  destructor_counter::live_count = 0;
-  {
-    auto a = reloco::any::try_create(destructor_counter(1));
-    ASSERT_TRUE(a);
-    EXPECT_EQ(destructor_counter::live_count, 1);
-    a->reset();
-    EXPECT_EQ(destructor_counter::live_count, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    destructor_counter::live_count = 0;
+    {
+      auto a = reloco::any::try_create(destructor_counter(1));
+      ASSERT_TRUE(a);
+      EXPECT_EQ(destructor_counter::live_count, 1);
+      a->reset();
+      EXPECT_EQ(destructor_counter::live_count, 0);
+    }
   }
 }
 
 TEST(AnyTest, HeapValueDestructorRunsOnDestruction) {
-  destructor_counter::live_count = 0;
-  {
-    struct wrapper {
-      destructor_counter dc;
-      std::array<int, 16> padding{};
-      explicit wrapper(int v) noexcept : dc(v) {}
-    };
-    auto a = reloco::any::try_create(wrapper(3));
-    ASSERT_TRUE(a);
-    EXPECT_EQ(destructor_counter::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    destructor_counter::live_count = 0;
+    {
+      struct wrapper {
+        destructor_counter dc;
+        std::array<int, 16> padding{};
+        explicit wrapper(int v) noexcept : dc(v) {}
+      };
+      auto a = reloco::any::try_create(wrapper(3));
+      ASSERT_TRUE(a);
+      EXPECT_EQ(destructor_counter::live_count, 1);
+    }
+    EXPECT_EQ(destructor_counter::live_count, 0);
   }
-  EXPECT_EQ(destructor_counter::live_count, 0);
 }
 
 TEST(AnyTest, TryGetReportsContainerEmptyOnEmptyInstance) {
@@ -236,12 +268,15 @@ TEST(AnyTest, TryCloneCopiesASooValue) {
 }
 
 TEST(AnyTest, TryCloneCopiesAHeapValue) {
-  auto a = reloco::any::try_create(big_value(50));
-  ASSERT_TRUE(a);
-  auto cloned = a->try_clone();
-  ASSERT_TRUE(cloned);
-  EXPECT_EQ(cloned->get<big_value>().data[0], 50);
-  EXPECT_EQ(a->get<big_value>().data[0], 50);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; pointer fields are set to live objects the "
+                "test made") {
+    auto a = reloco::any::try_create(big_value(50));
+    ASSERT_TRUE(a);
+    auto cloned = a->try_clone();
+    ASSERT_TRUE(cloned);
+    EXPECT_EQ(cloned->get<big_value>().data[0], 50);
+    EXPECT_EQ(a->get<big_value>().data[0], 50);
+  }
 }
 
 TEST(AnyTest, TryCloneOnEmptyInstanceSucceedsWithAnEmptyClone) {
@@ -288,12 +323,14 @@ TEST(AnyTest, TypeIdNameSurfacesTheHeldTypesRegisteredDebugName) {
 }
 
 TEST(AnyTest, DowncastMutReturnsAWritablePointerOnMatch) {
-  auto a = reloco::any::try_create(42);
-  ASSERT_TRUE(a);
-  int *ptr = a->template downcast_mut<int>();
-  ASSERT_NE(ptr, nullptr);
-  *ptr = 7;
-  EXPECT_EQ(a->template get<int>(), 7);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    auto a = reloco::any::try_create(42);
+    ASSERT_TRUE(a);
+    int *ptr = a->template downcast_mut<int>();
+    ASSERT_NE(ptr, nullptr);
+    *ptr = 7;
+    EXPECT_EQ(a->template get<int>(), 7);
+  }
 }
 
 TEST(AnyTest, DowncastMutReturnsNullptrOnTypeMismatchOrEmpty) {
@@ -306,12 +343,14 @@ TEST(AnyTest, DowncastMutReturnsNullptrOnTypeMismatchOrEmpty) {
 }
 
 TEST(AnyTest, DowncastRefReturnsAReadOnlyPointerOnMatch) {
-  auto created = reloco::any::try_create(42);
-  ASSERT_TRUE(created);
-  const reloco::any a = std::move(*created);
-  const int *ptr = a.downcast_ref<int>();
-  ASSERT_NE(ptr, nullptr);
-  EXPECT_EQ(*ptr, 42);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    auto created = reloco::any::try_create(42);
+    ASSERT_TRUE(created);
+    const reloco::any a = std::move(*created);
+    const int *ptr = a.downcast_ref<int>();
+    ASSERT_NE(ptr, nullptr);
+    EXPECT_EQ(*ptr, 42);
+  }
 }
 
 TEST(AnyTest, DowncastRefReturnsNullptrOnTypeMismatchOrEmpty) {

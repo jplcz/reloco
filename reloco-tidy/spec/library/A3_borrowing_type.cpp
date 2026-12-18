@@ -15,6 +15,8 @@
 // Hint:      RELOCO_POINTER (borrows) or RELOCO_OWNER (owns through a pointer) must be written, so Clang's
 //            -Wdangling sees the class as gsl::Pointer / gsl::Owner.
 
+// checks: reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe,reloco-annotation
+
 #include "rules.hpp"
 
 #include <reloco/lifetime.hpp>
@@ -27,8 +29,10 @@ using rules::sink;
 
 // case: bad span_field_without_hint run
 namespace a3_span {
-struct view_box { // expect: reloco-pointer-annotation
+struct view_box { // expect: reloco-annotation
   reloco::span<int> s;
+  view_box() noexcept = default;
+  explicit view_box(reloco::vector<int> &v RELOCO_LIFETIMEBOUND) noexcept : s(v) {}
 };
 } // namespace a3_span
 void bad_span_field_without_hint() {
@@ -37,48 +41,56 @@ void bad_span_field_without_hint() {
     reloco::vector<int> v;
     for (int i = 0; i < 8; ++i)
       (void)v.try_push_back(i);
-    b.s = reloco::span<int>(v);
+    b = a3_span::view_box(v); // expect: reloco-borrow @dies
   }
-  sink(b.s[0]); // expect: reloco-borrow-check
+  sink(b.s[0]); // expect: reloco-borrow @dies
 }
 
 // case: good span_field_hinted run
 namespace a3_span_ok {
 struct RELOCO_POINTER view_box {
   reloco::span<int> s;
+  explicit view_box(reloco::vector<int> &v RELOCO_LIFETIMEBOUND) noexcept : s(v) {}
 };
 } // namespace a3_span_ok
 void good_span_field_hinted() {
   reloco::vector<int> v;
   for (int i = 0; i < 8; ++i)
     (void)v.try_push_back(i);
-  a3_span_ok::view_box b;
-  b.s = reloco::span<int>(v);
+  const a3_span_ok::view_box b(v);
   sink(b.s[0]);
 }
 
 // case: bad nested_borrower_without_hint
 namespace a3_nested {
 struct RELOCO_POINTER cursor {
-  const std::string *text = nullptr;
+  reloco::span<const char> text;
+  explicit cursor(const std::string &t RELOCO_LIFETIMEBOUND) noexcept : text(t.data(), t.size()) {}
 };
-struct reader { // expect: reloco-pointer-annotation
+struct reader { // expect: reloco-annotation
   cursor at; // holds a borrower, so it borrows too
   int line = 0;
+  explicit reader(const std::string &t RELOCO_LIFETIMEBOUND) noexcept : at(t) {}
 };
 } // namespace a3_nested
 
 // case: bad template_view_field_without_hint
 namespace a3_template {
-template <typename T> struct slice_of { // expect: reloco-pointer-annotation
+template <typename T> struct slice_of { // expect: reloco-annotation
   reloco::span<T> items;
+  explicit slice_of(const reloco::vector<std::remove_const_t<T>> &v RELOCO_LIFETIMEBOUND) noexcept : items(v) {}
 };
+inline long a3_sum(const reloco::vector<int> &v) {
+  const slice_of<const int> s{v};
+  return static_cast<long>(s.items.size());
+}
 } // namespace a3_template
 
 // case: bad reference_field_without_hint
 namespace a3_ref {
-struct holder { // expect: reloco-pointer-annotation
+struct holder { // expect: reloco-annotation
   const std::string &s;
+  explicit holder(const std::string &t RELOCO_LIFETIMEBOUND) noexcept : s(t) {}
 };
 } // namespace a3_ref
 
@@ -95,9 +107,13 @@ struct record {
 namespace a3_own {
 struct RELOCO_OWNER buffer {
   char *data_ = nullptr;
+  RULES_UNSAFE("data_ is the buffer's own allocation, freed once by the destructor")
   buffer() noexcept : data_(new char[16]) {}
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
-  ~buffer() { delete[] data_; }
+  RULES_UNSAFE("data_ is the buffer's own allocation, freed once here") ~buffer() { delete[] data_; }
+  char &first() RELOCO_LIFETIMEBOUND {
+    RULES_UNSAFE("data_ holds 16 chars this object owns") { return data_[0]; }
+  }
 };
 } // namespace a3_own

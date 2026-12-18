@@ -192,6 +192,12 @@ r.stop();
 for (auto &t : workers) t.join();
 ```
 
+What `multi_threaded` asks of the callbacks: they must be **Send**, because each runs on whichever thread drives the
+reactor (Rust's multi-threaded runtimes take only `F: Send` for the same reason). `on_ready`, `on_expiry`, `on_run`,
+`on_cancel`, the `async_*` functions and `signal_set::async_wait` state the bound with `RELOCO_REQUIRE_SEND_IF`, so
+reloco-tidy's `reloco-send-sync` reports a callback that captures, say, a `cell` or an `rc`, but only for a
+`multi_threaded` reactor. Capture atomics, a `guarded_mutex`, or values moved in.
+
 What `multi_threaded` guarantees:
 
 - **One object's callbacks never overlap.** A watch that becomes ready again, or a completion posted again, while its
@@ -358,7 +364,15 @@ until the task ends, then calls `done` with its `result<T>` on the reactor and f
 Things to know:
 
 - A coroutine is resumed from a reactor callback, on whichever thread runs it, and runs on that thread until it
-  next suspends. With `multi_threaded` it can continue on a different thread after every `co_await`.
+  next suspends. With `multi_threaded` it can continue on a different thread after every `co_await`, so the
+  coroutine must be Send: nothing it holds across such a `co_await` may be tied to one thread (an `rc`, a lock
+  guard, a reference to a `cell`). reloco-tidy's `reloco-send-sync` checks it (rule T4): the reactor's awaiters
+  state on their handle parameter that they resume the coroutine on another thread, and the check looks at what is
+  alive across each such `co_await`: parameters, locals in scope, temporaries. Awaiting a task whose coroutine does
+  that moves the awaiting coroutine too.
+- `spawn` on a `multi_threaded` reactor takes a task whose coroutine's parameters are Send, and a `done` that is
+  Send. On a `single_threaded` reactor it takes only a task that finishes on the reactor's thread: one that awaits a
+  multi-threaded reactor is reported (`static_executor` and `poll_task` ask the same).
 - One wait, one winner. If readiness and cancellation arrive together, exactly one of them ends the wait. Even when
   an event fires on another thread while the wait is still being set up, the coroutine is resumed only once it has
   really suspended.

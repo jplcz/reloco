@@ -60,7 +60,8 @@ public:
   /** @brief Blocks until @p m is acquired for shared access, capturing
    * @p where (see the file-level documentation's caller-location
    * forwarding section). */
-  explicit shared_lock(mutex_type &m, debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
+  explicit shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+                       debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       RELOCO_ACQUIRE_SHARED(m)
       : mutex_(&m) {
     do_lock_shared(where);
@@ -70,7 +71,8 @@ public:
   /** @brief Blocks until @p m is acquired for shared access. The
    * `release_call_location_ref` side of the paired overload above -- see
    * the file-level documentation's caller-location forwarding section. */
-  explicit shared_lock(mutex_type &m, release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
+  explicit shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+                       release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       RELOCO_ACQUIRE_SHARED(m)
       : mutex_(&m) {
     (void)where;
@@ -81,19 +83,21 @@ public:
   /** @brief Does not touch @p m at all -- a later `lock()`/`try_lock()`
    * acquires it. See `unique_lock.hpp` for why this constructor carries
    * no Clang TSA annotation. */
-  shared_lock(mutex_type &m, defer_lock_t) noexcept : mutex_(&m) {}
+  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
 
   /** @brief Assumes the calling thread already holds a shared lock on
    * @p m (e.g. acquired directly, or adopted from another `shared_lock`
    * via `release()`); records ownership without calling `lock_shared()`
    * again. */
-  shared_lock(mutex_type &m, adopt_lock_t) noexcept RELOCO_ASSERT_SHARED_CAPABILITY(m) : mutex_(&m), owns_(true) {}
+  RELOCO_UNSAFE("callers hold m locked in shared mode, and hand that ownership to this lock: its destructor unlocks it")
+  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_SHARED_CAPABILITY(m)
+      : mutex_(&m), owns_(true) {}
 
   /** @brief Attempts `m.try_lock_shared()` non-blockingly, capturing
    * @p where; check `owns_lock()` to see whether it succeeded. See
    * `unique_lock.hpp` for why this constructor carries no Clang TSA
    * annotation. */
-  shared_lock(mutex_type &m, try_to_lock_t,
+  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       : mutex_(&m) {
     owns_ = do_try_lock_shared(where);
@@ -103,7 +107,7 @@ public:
    * `owns_lock()` to see whether it succeeded. The
    * `release_call_location_ref` side of the paired overload above -- see
    * the file-level documentation's caller-location forwarding section. */
-  shared_lock(mutex_type &m, try_to_lock_t,
+  shared_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       : mutex_(&m) {
     (void)where;
@@ -117,7 +121,7 @@ public:
 
   shared_lock &operator=(shared_lock &&other) noexcept {
     if (this != &other) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("owns_ says this lock holds mutex_ in shared mode, so it releases it once before taking other's") {
         if (owns_)
           mutex_->unlock_shared();
       }
@@ -142,7 +146,7 @@ public:
    * shared access, expected exclusive access" diagnostic at every call
    * site. */
   ~shared_lock() noexcept RELOCO_RELEASE() {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("owns_ says this lock holds mutex_ in shared mode, which is released once here") {
       if (owns_)
         mutex_->unlock_shared();
     }
@@ -261,7 +265,10 @@ private:
       mutex_->lock_shared(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { mutex_->lock_shared(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert it is set and not already owned") {
+        mutex_->lock_shared();
+      }
     }
   }
 
@@ -274,7 +281,10 @@ private:
       return mutex_->try_lock_shared(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { return mutex_->try_lock_shared(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert it is set and not already owned") {
+        return mutex_->try_lock_shared();
+      }
     }
   }
 
@@ -287,7 +297,10 @@ private:
       mutex_->unlock_shared(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock_shared(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert owns_, so the mutex is held in shared mode") {
+        mutex_->unlock_shared();
+      }
     }
   }
 

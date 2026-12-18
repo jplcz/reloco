@@ -82,7 +82,8 @@ public:
    * each one, using @p alloc explicitly. Returns an empty (null, zero-size)
    * `boxed_slice` for `count == 0` without allocating.
    */
-  [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc, size_type count) noexcept {
+  [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                        size_type count) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       static_assert(std::is_default_constructible_v<T>,
@@ -114,7 +115,8 @@ public:
    * @brief Allocates room for @p count elements and copy-constructs
    * @p value into each one, using @p alloc explicitly.
    */
-  [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc, size_type count, const T &value) noexcept {
+  [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, size_type count,
+                                                        const T &value) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       if (count == 0)
@@ -143,7 +145,8 @@ public:
    * @brief Copy-constructs every element of @p items into a new `boxed_slice` using @p alloc. Empty input yields an
    * empty (null) slice without allocating.
    */
-  [[nodiscard]] static result<boxed_slice> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<boxed_slice> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                             span<const T> items) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       if (items.empty())
@@ -219,7 +222,6 @@ public:
   }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
   // The allocator is externally owned, not part of this object; the handle may outlive it.
-  // NOLINTNEXTLINE(reloco-ref-qualified-member,reloco-lifetime-annotations)
   [[nodiscard]] constexpr allocator_ref get_allocator() const noexcept { return alloc_; }
 
   [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
@@ -295,7 +297,8 @@ public:
   [[nodiscard]] const T *data() const && = delete;
 
 private:
-  boxed_slice(T *ptr, size_type size, allocator_ref alloc) noexcept : ptr_(ptr), size_(size), alloc_(alloc) {}
+  boxed_slice(T *ptr, size_type size, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
+      : ptr_(ptr), size_(size), alloc_(alloc) {}
 
   void destroy() noexcept {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {

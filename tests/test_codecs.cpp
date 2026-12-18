@@ -5,6 +5,7 @@
 // Checksums (adler32, xxh32), text encodings (base64, hex) and decompressors (inflate, lz4), against published
 // vectors and streams made by zlib/Python and liblz4. tests/test_codec_interop.cpp compares with the libraries live.
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/adler32.hpp>
 #include <reloco/array.hpp>
@@ -35,15 +36,17 @@ reloco::span<const std::byte> bytes_of(const std::string &v) {
   return s.as_bytes();
 }
 
-reloco::span<std::byte> writable(std::vector<std::byte> &v) { return {v.data(), v.size()}; }
-reloco::span<char> writable(std::string &v) { return {v.data(), v.size()}; }
+reloco::span<std::byte> writable(std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) { return {v.data(), v.size()}; }
+reloco::span<char> writable(std::string &v RELOCO_LIFETIMEBOUND) { return {v.data(), v.size()}; }
 
 std::string text_of(const std::vector<std::byte> &v, std::size_t n) {
-  std::string out(n, '\0');
-  for (std::size_t i = 0; i < n; ++i) {
-    out[i] = static_cast<char>(v[i]);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::string out(n, '\0');
+    for (std::size_t i = 0; i < n; ++i) {
+      out[i] = static_cast<char>(v[i]);
+    }
+    return out;
   }
-  return out;
 }
 
 const std::string deflate_text = "Hello, hello, hello, hello! deflate deflate deflate deflate.";
@@ -76,19 +79,21 @@ TEST_F(ChecksumTest, Adler32Vectors) {
 }
 
 TEST_F(ChecksumTest, Adler32IncrementalMatchesOneShotPastTheModuloInterval) {
-  std::vector<std::uint8_t> data(20000);
-  for (std::size_t i = 0; i < data.size(); ++i) {
-    data[i] = 0xFF; // worst case for the deferred modulo
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::uint8_t> data(20000);
+    for (std::size_t i = 0; i < data.size(); ++i) {
+      data[i] = 0xFF; // worst case for the deferred modulo
+    }
+    const std::uint32_t whole = reloco::adler32::compute(bytes_of(data));
+    reloco::adler32 bytewise;
+    for (std::uint8_t b : data) {
+      bytewise.update_byte(b);
+    }
+    EXPECT_EQ(bytewise.value(), whole);
+    const auto all = bytes_of(data);
+    const std::uint32_t first = reloco::adler32::compute(all.first(7000));
+    EXPECT_EQ(reloco::adler32::resume(first).update(all.subspan(7000)).value(), whole);
   }
-  const std::uint32_t whole = reloco::adler32::compute(bytes_of(data));
-  reloco::adler32 bytewise;
-  for (std::uint8_t b : data) {
-    bytewise.update_byte(b);
-  }
-  EXPECT_EQ(bytewise.value(), whole);
-  const auto all = bytes_of(data);
-  const std::uint32_t first = reloco::adler32::compute(all.first(7000));
-  EXPECT_EQ(reloco::adler32::resume(first).update(all.subspan(7000)).value(), whole);
 }
 
 TEST_F(ChecksumTest, Xxh32Vectors) {
@@ -133,14 +138,16 @@ protected:
 };
 
 TEST_F(Base64Test, Rfc4648Vectors) {
-  const std::vector<std::string> plain = {"", "f", "fo", "foo", "foob", "fooba", "foobar"};
-  const std::vector<std::string> padded = {"", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"};
-  const std::vector<std::string> unpadded = {"", "Zg", "Zm8", "Zm9v", "Zm9vYg", "Zm9vYmE", "Zm9vYmFy"};
-  for (std::size_t i = 0; i < 7; ++i) {
-    EXPECT_EQ(encode(plain[i]), padded[i]);
-    EXPECT_EQ(encode(plain[i], reloco::base64_variant::standard_unpadded), unpadded[i]);
-    EXPECT_EQ(decode(padded[i]).value(), plain[i]);
-    EXPECT_EQ(decode(unpadded[i], reloco::base64_variant::url_unpadded).value(), plain[i]);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    const std::vector<std::string> plain = {"", "f", "fo", "foo", "foob", "fooba", "foobar"};
+    const std::vector<std::string> padded = {"", "Zg==", "Zm8=", "Zm9v", "Zm9vYg==", "Zm9vYmE=", "Zm9vYmFy"};
+    const std::vector<std::string> unpadded = {"", "Zg", "Zm8", "Zm9v", "Zm9vYg", "Zm9vYmE", "Zm9vYmFy"};
+    for (std::size_t i = 0; i < 7; ++i) {
+      EXPECT_EQ(encode(plain[i]), padded[i]);
+      EXPECT_EQ(encode(plain[i], reloco::base64_variant::standard_unpadded), unpadded[i]);
+      EXPECT_EQ(decode(padded[i]).value(), plain[i]);
+      EXPECT_EQ(decode(unpadded[i], reloco::base64_variant::url_unpadded).value(), plain[i]);
+    }
   }
 }
 
@@ -167,12 +174,14 @@ TEST_F(Base64Test, DecodingIsStrict) {
 }
 
 TEST_F(Base64Test, ShortOutputWritesNothing) {
-  std::vector<std::byte> out(2, std::byte{0xAA});
-  EXPECT_EQ(reloco::base64_decode("Zm9v", writable(out)).error(), error::capacity_exceeded);
-  EXPECT_EQ(out[0], std::byte{0xAA});
-  std::string text(3, '?');
-  EXPECT_EQ(reloco::base64_encode(bytes_of(std::string("foo")), writable(text)).error(), error::capacity_exceeded);
-  EXPECT_EQ(text, "???");
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::byte> out(2, std::byte{0xAA});
+    EXPECT_EQ(reloco::base64_decode("Zm9v", writable(out)).error(), error::capacity_exceeded);
+    EXPECT_EQ(out[0], std::byte{0xAA});
+    std::string text(3, '?');
+    EXPECT_EQ(reloco::base64_encode(bytes_of(std::string("foo")), writable(text)).error(), error::capacity_exceeded);
+    EXPECT_EQ(text, "???");
+  }
 }
 
 TEST_F(Base64Test, RandomRoundTrips) {
@@ -239,12 +248,14 @@ TEST_F(InflateTest, RawZlibAndGzip) {
 }
 
 TEST_F(InflateTest, StoredBlocks) {
-  std::vector<std::uint8_t> stored = {0x01, 0x05, 0x00, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o'};
-  auto r = reloco::inflate(bytes_of(stored), writable(out), work);
-  ASSERT_TRUE(r);
-  EXPECT_EQ(text_of(out, r.value().produced), "hello");
-  stored[3] = 0x00; // NLEN no longer the complement of LEN
-  EXPECT_EQ(reloco::inflate(bytes_of(stored), writable(out), work).error(), error::bad_message);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::uint8_t> stored = {0x01, 0x05, 0x00, 0xFA, 0xFF, 'h', 'e', 'l', 'l', 'o'};
+    auto r = reloco::inflate(bytes_of(stored), writable(out), work);
+    ASSERT_TRUE(r);
+    EXPECT_EQ(text_of(out, r.value().produced), "hello");
+    stored[3] = 0x00; // NLEN no longer the complement of LEN
+    EXPECT_EQ(reloco::inflate(bytes_of(stored), writable(out), work).error(), error::bad_message);
+  }
 }
 
 TEST_F(InflateTest, TrailingDataIsLeftAlone) {
@@ -259,15 +270,17 @@ TEST_F(InflateTest, TrailingDataIsLeftAlone) {
 }
 
 TEST_F(InflateTest, ChecksumsAreVerified) {
-  std::vector<std::uint8_t> z = zlib_stream;
-  z.back() ^= 1U;
-  EXPECT_EQ(reloco::zlib_decompress(bytes_of(z), writable(out), work).error(), error::bad_message);
-  std::vector<std::uint8_t> g = gzip_member;
-  g[g.size() - 8] ^= 1U; // CRC-32
-  EXPECT_EQ(reloco::gzip_decompress(bytes_of(g), writable(out), work).error(), error::bad_message);
-  g = gzip_member;
-  g[g.size() - 4] ^= 1U; // ISIZE
-  EXPECT_EQ(reloco::gzip_decompress(bytes_of(g), writable(out), work).error(), error::bad_message);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::uint8_t> z = zlib_stream;
+    z.back() ^= 1U;
+    EXPECT_EQ(reloco::zlib_decompress(bytes_of(z), writable(out), work).error(), error::bad_message);
+    std::vector<std::uint8_t> g = gzip_member;
+    g[g.size() - 8] ^= 1U; // CRC-32
+    EXPECT_EQ(reloco::gzip_decompress(bytes_of(g), writable(out), work).error(), error::bad_message);
+    g = gzip_member;
+    g[g.size() - 4] ^= 1U; // ISIZE
+    EXPECT_EQ(reloco::gzip_decompress(bytes_of(g), writable(out), work).error(), error::bad_message);
+  }
 }
 
 TEST_F(InflateTest, MalformedInput) {
@@ -308,40 +321,45 @@ TEST_F(Lz4Test, ReferenceBlockAndFrame) {
 }
 
 TEST_F(Lz4Test, FrameChecksumsAndHeaderAreVerified) {
-  for (std::size_t at : {std::size_t{14}, std::size_t{20}, std::size_t{45}, lz4_frame.size() - 1}) {
-    std::vector<std::uint8_t> bad = lz4_frame;
-    bad[at] ^= 1U; // header checksum, block data, block checksum, content checksum
-    EXPECT_EQ(reloco::lz4_decompress_frame(bytes_of(bad), writable(out)).error(), error::bad_message) << at;
-  }
-  for (std::size_t cut = 0; cut < lz4_frame.size(); ++cut) {
-    const auto all = bytes_of(lz4_frame);
-    EXPECT_FALSE(reloco::lz4_decompress_frame(all.first(cut), writable(out))) << cut;
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    for (std::size_t at : {std::size_t{14}, std::size_t{20}, std::size_t{45}, lz4_frame.size() - 1}) {
+      std::vector<std::uint8_t> bad = lz4_frame;
+      bad[at] ^= 1U; // header checksum, block data, block checksum, content checksum
+      EXPECT_EQ(reloco::lz4_decompress_frame(bytes_of(bad), writable(out)).error(), error::bad_message) << at;
+    }
+    for (std::size_t cut = 0; cut < lz4_frame.size(); ++cut) {
+      const auto all = bytes_of(lz4_frame);
+      EXPECT_FALSE(reloco::lz4_decompress_frame(all.first(cut), writable(out))) << cut;
+    }
   }
 }
 
 TEST_F(Lz4Test, LegacyStreamAsLinuxWritesIt) {
-  // Magic, one block (the reference block above), then the uncompressed size Linux appends.
-  std::vector<std::uint8_t> legacy = {0x02, 0x21, 0x4C, 0x18, static_cast<std::uint8_t>(lz4_block.size()), 0, 0, 0};
-  std::copy(lz4_block.begin(), lz4_block.end(), std::back_inserter(legacy));
-  const std::size_t stream_end = legacy.size();
-  for (const std::uint8_t b :
-       {static_cast<std::uint8_t>(lz4_text.size()), std::uint8_t{0}, std::uint8_t{0}, std::uint8_t{0}})
-    legacy.push_back(b);
-  auto r = reloco::lz4_decompress_frame(bytes_of(legacy), writable(out));
-  ASSERT_TRUE(r);
-  EXPECT_EQ(r.value().consumed, stream_end); // the size word is not part of the stream
-  EXPECT_EQ(text_of(out, r.value().produced), lz4_text);
+  RELOCO_UNSAFE(
+      "test code: indexes stay within the sizes the test set up; iterators stay within the containers the test built") {
+    // Magic, one block (the reference block above), then the uncompressed size Linux appends.
+    std::vector<std::uint8_t> legacy = {0x02, 0x21, 0x4C, 0x18, static_cast<std::uint8_t>(lz4_block.size()), 0, 0, 0};
+    std::copy(lz4_block.begin(), lz4_block.end(), std::back_inserter(legacy));
+    const std::size_t stream_end = legacy.size();
+    for (const std::uint8_t b :
+         {static_cast<std::uint8_t>(lz4_text.size()), std::uint8_t{0}, std::uint8_t{0}, std::uint8_t{0}})
+      legacy.push_back(b);
+    auto r = reloco::lz4_decompress_frame(bytes_of(legacy), writable(out));
+    ASSERT_TRUE(r);
+    EXPECT_EQ(r.value().consumed, stream_end); // the size word is not part of the stream
+    EXPECT_EQ(text_of(out, r.value().produced), lz4_text);
 
-  // Two concatenated streams: the second magic is skipped and both blocks decode.
-  std::vector<std::uint8_t> twice(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
-  std::copy(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end), std::back_inserter(twice));
-  auto both = reloco::lz4_decompress_frame(bytes_of(twice), writable(out));
-  ASSERT_TRUE(both);
-  EXPECT_EQ(text_of(out, both.value().produced), lz4_text + lz4_text);
+    // Two concatenated streams: the second magic is skipped and both blocks decode.
+    std::vector<std::uint8_t> twice(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end));
+    std::copy(legacy.begin(), legacy.begin() + static_cast<std::ptrdiff_t>(stream_end), std::back_inserter(twice));
+    auto both = reloco::lz4_decompress_frame(bytes_of(twice), writable(out));
+    ASSERT_TRUE(both);
+    EXPECT_EQ(text_of(out, both.value().produced), lz4_text + lz4_text);
 
-  legacy[10] ^= 0xFFU; // corrupt the block
-  EXPECT_FALSE(reloco::lz4_decompress_frame(bytes_of(legacy), writable(out)) &&
-               text_of(out, lz4_text.size()) == lz4_text);
+    legacy[10] ^= 0xFFU; // corrupt the block
+    EXPECT_FALSE(reloco::lz4_decompress_frame(bytes_of(legacy), writable(out)) &&
+                 text_of(out, lz4_text.size()) == lz4_text);
+  }
 }
 
 TEST_F(Lz4Test, SkippableFrameIsConsumed) {
@@ -375,45 +393,50 @@ TEST_F(Lz4Test, MalformedBlocks) {
 }
 
 TEST_F(Lz4Test, CompressRoundTrips) {
-  std::mt19937 rng(9);
-  for (int t = 0; t < 60; ++t) {
-    std::string data(t < 20 ? static_cast<std::size_t>(t) : rng() % 300000, '\0');
-    for (std::size_t i = 0; i < data.size(); ++i) {
-      data[i] =
-          t % 3 == 0 ? static_cast<char>(rng()) : std::string("abcab")[rng() % (1U + static_cast<unsigned>(t) % 5U)];
-    }
-    std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
-    auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
-    ASSERT_TRUE(n);
-    std::vector<std::byte> back(data.size());
-    const reloco::span<const std::byte> block(packed.data(), n.value());
-    auto m = reloco::lz4_decompress_block(block, writable(back));
-    ASSERT_TRUE(m);
-    ASSERT_EQ(text_of(back, m.value()), data);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; the test runs on one thread, and its "
+                "file-level state is touched only by it") {
+    std::mt19937 rng(9);
+    for (int t = 0; t < 60; ++t) {
+      std::string data(t < 20 ? static_cast<std::size_t>(t) : rng() % 300000, '\0');
+      for (std::size_t i = 0; i < data.size(); ++i) {
+        data[i] =
+            t % 3 == 0 ? static_cast<char>(rng()) : std::string("abcab")[rng() % (1U + static_cast<unsigned>(t) % 5U)];
+      }
+      std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
+      auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
+      ASSERT_TRUE(n);
+      std::vector<std::byte> back(data.size());
+      const reloco::span<const std::byte> block(packed.data(), n.value());
+      auto m = reloco::lz4_decompress_block(block, writable(back));
+      ASSERT_TRUE(m);
+      ASSERT_EQ(text_of(back, m.value()), data);
 
-    reloco::lz4_frame_options options;
-    options.block_size = static_cast<reloco::lz4_block_size>(4 + t % 4);
-    options.block_checksum = t % 2 == 0;
-    options.content_size = t % 3 != 0;
-    std::vector<std::byte> frame(reloco::lz4_compress_frame_bound(data.size(), options));
-    auto f = reloco::lz4_compress_frame(bytes_of(data), writable(frame), state, options);
-    ASSERT_TRUE(f);
-    const reloco::span<const std::byte> whole(frame.data(), f.value());
-    auto g = reloco::lz4_decompress_frame(whole, writable(back));
-    ASSERT_TRUE(g);
-    EXPECT_EQ(g.value().consumed, f.value());
-    ASSERT_EQ(text_of(back, g.value().produced), data);
+      reloco::lz4_frame_options options;
+      options.block_size = static_cast<reloco::lz4_block_size>(4 + t % 4);
+      options.block_checksum = t % 2 == 0;
+      options.content_size = t % 3 != 0;
+      std::vector<std::byte> frame(reloco::lz4_compress_frame_bound(data.size(), options));
+      auto f = reloco::lz4_compress_frame(bytes_of(data), writable(frame), state, options);
+      ASSERT_TRUE(f);
+      const reloco::span<const std::byte> whole(frame.data(), f.value());
+      auto g = reloco::lz4_decompress_frame(whole, writable(back));
+      ASSERT_TRUE(g);
+      EXPECT_EQ(g.value().consumed, f.value());
+      ASSERT_EQ(text_of(back, g.value().produced), data);
+    }
   }
 }
 
 TEST_F(Lz4Test, CompressionShrinksRedundantData) {
-  const std::string data(10000, 'z');
-  std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
-  auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
-  ASSERT_TRUE(n);
-  EXPECT_LT(n.value(), 100U);
-  std::vector<std::byte> tiny(4);
-  EXPECT_EQ(reloco::lz4_compress_block(bytes_of(data), writable(tiny), state).error(), error::capacity_exceeded);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    const std::string data(10000, 'z');
+    std::vector<std::byte> packed(reloco::lz4_compress_bound(data.size()));
+    auto n = reloco::lz4_compress_block(bytes_of(data), writable(packed), state);
+    ASSERT_TRUE(n);
+    EXPECT_LT(n.value(), 100U);
+    std::vector<std::byte> tiny(4);
+    EXPECT_EQ(reloco::lz4_compress_block(bytes_of(data), writable(tiny), state).error(), error::capacity_exceeded);
+  }
 }
 
 } // namespace

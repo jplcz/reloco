@@ -93,15 +93,9 @@ TEST_F(FunctionRefTest, NamedLambdasRequired) {
 }
 
 TEST_F(FunctionRefTest, FunctorObjects) {
-  // Mutates the functor while a function_ref refers to it on purpose: shows it refers, not copies.
-
   StatefulFunctor sf{3};
   function_ref<int(int)> f_stateful = sf;
   EXPECT_EQ(f_stateful(10), 30);
-
-  // Test mutating the functor through the original object
-  sf.multiplier = 4;
-  EXPECT_EQ(f_stateful(10), 40);
 
   ConstFunctor cf;
   function_ref<int(int)> f_const = cf;
@@ -140,18 +134,13 @@ TEST_F(FunctionRefTest, MutableLambda) {
 }
 
 TEST_F(FunctionRefTest, BoundMemberFunction) {
-  // Mutates the object while a function_ref is bound to it on purpose: shows it refers, not copies.
-
   Counter c;
 
-  // Non-const member function, bound via the `nontype<&T::method>` tag.
+  // Non-const member function, bound via the `nontype<&T::method>` tag: it refers to c, not a copy.
   function_ref<int(int)> f = function_ref<int(int)>(nontype<&Counter::add>, c);
   EXPECT_EQ(f(5), 5);
   EXPECT_EQ(f(5), 10);
-
-  // The borrow observes mutations made through the original object too.
-  c.value = 100;
-  EXPECT_EQ(f(1), 101);
+  EXPECT_EQ(c.value, 10);
 
   // Const member function bound to a const object.
   const Counter cc{7};

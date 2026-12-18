@@ -72,8 +72,10 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     }
     epoll_event ev{};
     ev.events = EPOLLIN;
-    RELOCO_UNSAFE("@@REASON@@") { ev.data.ptr = nullptr; } // the wakeup
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ev is a local epoll_event; data.ptr is the member wait() reads back, null marking the wakeup") {
+      ev.data.ptr = nullptr;
+    } // the wakeup
+    RELOCO_UNSAFE("ev is a live local the call reads, and epoll_fd and the wakeup descriptor belong to this backend") {
       if (::epoll_ctl(b.epoll_fd, EPOLL_CTL_ADD, b.wakeup.fd(), &ev) != 0) {
         const error e = detail::posix::last_error();
         close(b);
@@ -110,7 +112,7 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     watch_data &d = w.platform_data();
     if (d.fd >= 0) {
       epoll_event ev{}; // Linux before 2.6.9 wants a non-null event even for DEL
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("ev is a live local the call reads (Linux before 2.6.9 needs it even for DEL)") {
         (void)::epoll_ctl(b.epoll_fd, EPOLL_CTL_DEL, d.fd, &ev);
       } // EBADF/ENOENT: already gone
       d.fd = -1;
@@ -124,7 +126,7 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_epoll_platf
     // events has MaxEvents entries, the count epoll_wait is given; each event carries the watch pointer modify stored,
     // alive while it is registered
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("events holds MaxEvents slots, and epoll_wait writes at most that many") {
       const int n = ::epoll_wait(b.epoll_fd, b.events.data(), static_cast<int>(MaxEvents), timeout);
 
       if (n < 0) {
@@ -158,9 +160,12 @@ private:
     ev.events = to_epoll(what, how);
     // the pointer is only handed back to wait() while w stays registered
 
-    RELOCO_UNSAFE("@@REASON@@") { ev.data.ptr = static_cast<watch_base *>(std::addressof(w)); }
+    RELOCO_UNSAFE("the watch is registered while this pointer is in the kernel: detach deletes it before the watch "
+                  "goes away, so wait() only hands back live watches") {
+      ev.data.ptr = static_cast<watch_base *>(std::addressof(w));
+    }
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ev is a live local the call reads, and epoll_fd belongs to this backend") {
       if (::epoll_ctl(b.epoll_fd, op, w.platform_data().fd, &ev) != 0) {
         const error e = detail::posix::last_error();
         if (op == EPOLL_CTL_ADD) {

@@ -34,11 +34,10 @@ TEST(LazyLockTest, OperatorArrowAccessesMembers) {
   EXPECT_EQ(value->size(), 11u);
 }
 
-TEST(LazyLockTest, GetReturnsAPointer) {
+TEST(LazyLockTest, GetReturnsTheValue) {
   reloco::lazy_lock value([] { return 7; });
-  const int *ptr = value.get();
-  ASSERT_NE(ptr, nullptr);
-  EXPECT_EQ(*ptr, 7);
+  const int &v = value.get();
+  EXPECT_EQ(v, 7);
 }
 
 TEST(LazyLockTest, ConcurrentDereferenceFromMultipleThreadsRunsTheClosureExactlyOnce) {

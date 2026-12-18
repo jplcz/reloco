@@ -58,7 +58,6 @@ public:
    * can be used anywhere a `T` is expected (e.g. comparisons, formatting).
    */
   // checked arithmetic wrapper: yields the underlying value when used as one.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   [[nodiscard]] constexpr operator T() const noexcept { return value_; }
 
   /** @brief Adds @p other, failing with `error::integer_overflow` on overflow. */

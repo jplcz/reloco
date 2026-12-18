@@ -119,9 +119,7 @@ TEST(ArrayTest, SupportsFillSwapComparisonAndZeroSize) {
   EXPECT_FALSE(empty.try_at(0).has_value());
   EXPECT_FALSE(empty.try_front().has_value());
   EXPECT_FALSE(empty.try_back().has_value());
-  RELOCO_UNSAFE("the zero-size array is only named in an unevaluated decltype") {
-    static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unsafe_at(0)), int &>);
-  }
+  static_assert(std::is_same_v<decltype(std::declval<reloco::array<int, 0> &>().unsafe_at(0)), int &>);
 
   const auto mapped = empty.map([](int value) noexcept { return static_cast<long>(value); });
   static_assert(std::is_same_v<decltype(mapped), const reloco::array<long, 0>>);

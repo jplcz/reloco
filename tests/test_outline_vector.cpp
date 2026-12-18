@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/alignment.hpp>
 #include <reloco/outline_vector.hpp>
@@ -29,7 +30,7 @@ struct move_only {
 
   move_only() noexcept = default;
   explicit move_only(int v) noexcept : value(v) {}
-  move_only(int v, bool *flag) noexcept : value(v), destroyed_flag(flag) {}
+  move_only(int v, bool *flag RELOCO_LIFETIMEBOUND) noexcept : value(v), destroyed_flag(flag) {}
   move_only(const move_only &) = delete;
   move_only &operator=(const move_only &) = delete;
 
@@ -47,15 +48,18 @@ struct move_only {
   }
 
   ~move_only() {
-    if (destroyed_flag)
-      *destroyed_flag = true;
+    RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+      if (destroyed_flag)
+        *destroyed_flag = true;
+    }
   }
 };
 
 template <typename T, std::size_t Capacity> struct backing_storage {
+  RELOCO_UNSAFE("raw backing bytes, handed out only as a span that carries their size")
   alignas(reloco::effective_alignment_v<T>) std::byte bytes[sizeof(T) * Capacity];
 
-  span<std::byte> as_span() noexcept { return span<std::byte>(bytes); }
+  span<std::byte> as_span() noexcept RELOCO_LIFETIMEBOUND { return span<std::byte>(bytes); }
 };
 
 } // namespace
@@ -120,18 +124,20 @@ TEST(OutlineVectorTest, TryPopBackFailsOnEmpty) {
 }
 
 TEST(OutlineVectorTest, ClearDestroysElementsAndResetsSize) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[2] = {false, false};
-  backing_storage<move_only, 4> storage;
-  outline_vector<move_only> v(storage.as_span());
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    bool destroyed[2] = {false, false};
+    backing_storage<move_only, 4> storage;
+    outline_vector<move_only> v(storage.as_span());
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
 
-  v.clear();
-  EXPECT_TRUE(destroyed[0]);
-  EXPECT_TRUE(destroyed[1]);
-  EXPECT_EQ(v.size(), 0u);
-  EXPECT_TRUE(v.empty());
+    v.clear();
+    EXPECT_TRUE(destroyed[0]);
+    EXPECT_TRUE(destroyed[1]);
+    EXPECT_EQ(v.size(), 0u);
+    EXPECT_TRUE(v.empty());
+  }
 }
 
 TEST(OutlineVectorTest, TryInsertAtShiftsElementsRight) {
@@ -208,19 +214,21 @@ TEST(OutlineVectorTest, TryEraseAtOutOfBoundsFails) {
 }
 
 TEST(OutlineVectorTest, TryEraseAtNonRelocatableDestroysAndMoves) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  backing_storage<move_only, 4> storage;
-  outline_vector<move_only> v(storage.as_span());
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
+    bool destroyed[3] = {false, false, false};
+    backing_storage<move_only, 4> storage;
+    outline_vector<move_only> v(storage.as_span());
+    ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+    ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
 
-  ASSERT_TRUE(v.try_erase_at(0));
-  EXPECT_TRUE(destroyed[0]);
-  ASSERT_EQ(v.size(), 2u);
-  EXPECT_EQ(v[0].value, 2);
-  EXPECT_EQ(v[1].value, 3);
+    ASSERT_TRUE(v.try_erase_at(0));
+    EXPECT_TRUE(destroyed[0]);
+    ASSERT_EQ(v.size(), 2u);
+    EXPECT_EQ(v[0].value, 2);
+    EXPECT_EQ(v[1].value, 3);
+  }
 }
 
 TEST(OutlineVectorTest, TryAtChecksBounds) {
@@ -269,7 +277,7 @@ TEST(OutlineVectorTest, UnsafeAtAndUnsafeDataBypassChecks) {
   outline_vector<int> v(storage.as_span());
   ASSERT_TRUE(v.try_push_back(7));
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the vector holds one element (pushed above), so index 0 is in range") {
     EXPECT_EQ(v.unsafe_at(0), 7);
     EXPECT_EQ(*v.unsafe_data(), 7);
   }
@@ -290,17 +298,19 @@ TEST(OutlineVectorTest, IteratesInOrder) {
 }
 
 TEST(OutlineVectorTest, ReverseIteratesInOrder) {
-  backing_storage<int, 4> storage;
-  outline_vector<int> v(storage.as_span());
-  ASSERT_TRUE(v.try_push_back(1));
-  ASSERT_TRUE(v.try_push_back(2));
-  ASSERT_TRUE(v.try_push_back(3));
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    backing_storage<int, 4> storage;
+    outline_vector<int> v(storage.as_span());
+    ASSERT_TRUE(v.try_push_back(1));
+    ASSERT_TRUE(v.try_push_back(2));
+    ASSERT_TRUE(v.try_push_back(3));
 
-  int expected = 3;
-  for (auto it = v.rbegin(); it != v.rend(); ++it) {
-    EXPECT_EQ(*it, expected--);
+    int expected = 3;
+    for (auto it = v.rbegin(); it != v.rend(); ++it) {
+      EXPECT_EQ(*it, expected--);
+    }
+    EXPECT_EQ(expected, 0);
   }
-  EXPECT_EQ(expected, 0);
 }
 
 TEST(OutlineVectorTest, TryResizeGrowsWithDefaultValue) {
@@ -334,38 +344,42 @@ TEST(OutlineVectorTest, TryResizeFailsWithCapacityExceeded) {
 }
 
 TEST(OutlineVectorTest, TryResizeShrinksAndDestroysTrailingElements) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
 
-  bool destroyed[3] = {false, false, false};
-  backing_storage<move_only, 4> storage;
-  outline_vector<move_only> v(storage.as_span());
-  ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
-  ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
-
-  ASSERT_TRUE(v.try_resize(1));
-  EXPECT_EQ(v.size(), 1u);
-  EXPECT_TRUE(destroyed[1]);
-  EXPECT_TRUE(destroyed[2]);
-  EXPECT_FALSE(destroyed[0]);
-}
-
-TEST(OutlineVectorTest, DestructorDestroysElementsButNotStorage) {
-
-  bool destroyed[2] = {false, false};
-  backing_storage<move_only, 4> storage;
-  {
+    bool destroyed[3] = {false, false, false};
+    backing_storage<move_only, 4> storage;
     outline_vector<move_only> v(storage.as_span());
     ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
     ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
-  }
-  EXPECT_TRUE(destroyed[0]);
-  EXPECT_TRUE(destroyed[1]);
+    ASSERT_TRUE(v.try_emplace_back(3, &destroyed[2]));
 
-  // The backing storage itself is still ours and reusable after the outline_vector's
-  // destructor has run.
-  outline_vector<move_only> v2(storage.as_span());
-  EXPECT_TRUE(v2.empty());
-  EXPECT_EQ(v2.capacity(), 4u);
+    ASSERT_TRUE(v.try_resize(1));
+    EXPECT_EQ(v.size(), 1u);
+    EXPECT_TRUE(destroyed[1]);
+    EXPECT_TRUE(destroyed[2]);
+    EXPECT_FALSE(destroyed[0]);
+  }
+}
+
+TEST(OutlineVectorTest, DestructorDestroysElementsButNotStorage) {
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+
+    bool destroyed[2] = {false, false};
+    backing_storage<move_only, 4> storage;
+    {
+      outline_vector<move_only> v(storage.as_span());
+      ASSERT_TRUE(v.try_emplace_back(1, &destroyed[0]));
+      ASSERT_TRUE(v.try_emplace_back(2, &destroyed[1]));
+    }
+    EXPECT_TRUE(destroyed[0]);
+    EXPECT_TRUE(destroyed[1]);
+
+    // The backing storage itself is still ours and reusable after the outline_vector's
+    // destructor has run.
+    outline_vector<move_only> v2(storage.as_span());
+    EXPECT_TRUE(v2.empty());
+    EXPECT_EQ(v2.capacity(), 4u);
+  }
 }
 
 TEST(OutlineVectorTest, IsNeitherCopyableNorMovable) {

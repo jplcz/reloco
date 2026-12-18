@@ -5,6 +5,7 @@
 // One plugin library (compiled twice, SO_TEST_PLUGIN=a and b): a
 // RELOCO_SHARED consumer of the core library that only sees declarations.
 
+#include "reloco/lifetime.hpp"
 #include "so_slots.hpp"
 
 #include <reloco/duration.hpp>
@@ -28,7 +29,9 @@ namespace {
 
 // tls_provider<T, Tag>::get() yields reference_wrapper<T> or T by value,
 // depending on the model and T.
-template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref) noexcept { return ref.get(); }
+template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref RELOCO_LIFETIMEBOUND) noexcept {
+  return ref.get();
+}
 template <typename T> [[nodiscard]] T value_of(T value) noexcept { return value; }
 
 using pointer_slot = reloco::tls_provider<int *, so_test::pointer_tag>;
@@ -55,17 +58,22 @@ SO_PLUGIN_EXPORT std::int64_t SO_FN(get_record)() noexcept {
 }
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(bump_cpu)() noexcept {
+  const so_test::no_migration pinned;
   return ++reloco::per_cpu_provider<so_test::counter, so_test::cpu_tag>::get().hits;
 }
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(bump_singleton)() noexcept {
-  auto instance = reloco::fallible_singleton<so_test::counter>::instance();
-  return instance.has_value() ? ++(*instance)->hits : -1;
+  RELOCO_UNSAFE("tests run on one thread, holding the instance only through this pointer") {
+    auto instance = reloco::fallible_singleton<so_test::counter>::instance();
+    return instance.has_value() ? ++(*instance)->hits : -1;
+  }
 }
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(bump_registry)() noexcept {
-  auto instance = reloco::atomic_fallible_singleton<so_test::registry>::instance();
-  return instance.has_value() ? ++(*instance)->entries : -1;
+  RELOCO_UNSAFE("tests run on one thread, holding the instance only through this pointer") {
+    auto instance = reloco::atomic_fallible_singleton<so_test::registry>::instance();
+    return instance.has_value() ? ++(*instance)->entries : -1;
+  }
 }
 
 SO_PLUGIN_EXPORT std::size_t SO_FN(slot_index)() noexcept {
@@ -113,7 +121,7 @@ SO_PLUGIN_EXPORT int *SO_FN(unmask)(so_masked_bytes in) noexcept {
 #endif
 
 SO_PLUGIN_EXPORT void SO_FN(current_thread)(reloco::optional<reloco::thread_handle> *out) noexcept {
-  out->emplace(reloco::this_thread::current());
+  RELOCO_UNSAFE("the C interface: callers pass valid out-pointers") { out->emplace(reloco::this_thread::current()); }
 }
 
 SO_PLUGIN_EXPORT bool SO_FN(park_for)(std::int64_t millis) noexcept {
@@ -129,9 +137,11 @@ RELOCO_TYPE_ID_NAME(module_local_type, "so_test::module_local_type");
 
 SO_PLUGIN_EXPORT void SO_FN(type_ids)(reloco::type_id *shared, reloco::type_id *module_local,
                                       reloco::type_id *module_local_ref) noexcept {
-  *shared = reloco::type_id_of<so_test::cross_module_fault>();
-  *module_local = reloco::type_id_of<module_local_type>();
-  *module_local_ref = reloco::type_id_of<const module_local_type &>(); // as a fault-point argument would carry it
+  RELOCO_UNSAFE("the C interface: callers pass valid out-pointers") {
+    *shared = reloco::type_id_of<so_test::cross_module_fault>();
+    *module_local = reloco::type_id_of<module_local_type>();
+    *module_local_ref = reloco::type_id_of<const module_local_type &>(); // as a fault-point argument would carry it
+  }
 }
 
 SO_PLUGIN_EXPORT int SO_FN(fire_fault)(int value) noexcept {

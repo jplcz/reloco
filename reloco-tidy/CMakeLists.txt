@@ -68,6 +68,7 @@ message(STATUS "reloco-tidy: LLVM ${LLVM_PACKAGE_VERSION} at ${_reloco_tidy_root
 add_library(reloco-tidy MODULE
     src/Module.cpp
     src/AnnotationCheck.cpp
+    src/AtomicContextCheck.cpp
     src/Facts.cpp
     src/StaticString.cpp
     src/StdModel.cpp
@@ -77,7 +78,8 @@ add_library(reloco-tidy MODULE
     src/Unsafe.cpp
     src/UnsafeCheck.cpp
     src/SendSync.cpp
-    src/SendSyncCheck.cpp)
+    src/SendSyncCheck.cpp
+    src/SendSyncCoroutine.cpp)
 set_target_properties(reloco-tidy PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF
     CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON
@@ -92,6 +94,8 @@ target_compile_definitions(reloco-tidy PRIVATE RELOCO_TIDY_LLVM_MAJOR=${LLVM_VER
 enable_testing()
 find_program(_reloco_tidy_bin NAMES clang-tidy-${RELOCO_TIDY_LLVM_VERSION} clang-tidy
              PATHS "${_reloco_tidy_root}/bin" NO_DEFAULT_PATH)
+# The clang-tidy RelocoTidy.cmake runs by default: the one from the LLVM the plugin was built against.
+set(RELOCO_TIDY_DEFAULT_EXECUTABLE "${_reloco_tidy_bin}" CACHE INTERNAL "clang-tidy matching the plugin")
 find_program(_reloco_tidy_clang NAMES clang++-${RELOCO_TIDY_LLVM_VERSION} clang++ PATHS "${_reloco_tidy_root}/bin")
 find_package(Python3 COMPONENTS Interpreter)
 if(_reloco_tidy_bin AND _reloco_tidy_clang AND Python3_FOUND)

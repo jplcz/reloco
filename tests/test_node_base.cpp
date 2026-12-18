@@ -39,27 +39,32 @@ TEST(NodeBaseTest, PayloadAndHeaderRoundTrip) {
   const type_metadata &type = metadata_for<int>;
   auto node = node_base::try_allocate_node(heap(), type);
   ASSERT_TRUE(node);
+  RELOCO_UNSAFE("node is a live node allocated for type, so its payload and header map onto each other; it is freed "
+                "once, with that type") {
 
-  void *payload = node_base::payload_of(*node, type);
-  EXPECT_EQ(node_base::header_of(payload, type), *node);
+    void *payload = node_base::payload_of(*node, type);
+    EXPECT_EQ(node_base::header_of(payload, type), *node);
 
-  const node_base::header *const_node = *node;
-  const void *const_payload = node_base::payload_of(const_node, type);
-  EXPECT_EQ(payload, const_payload);
-  EXPECT_EQ(node_base::header_of(const_payload, type), const_node);
+    const node_base::header *const_node = *node;
+    const void *const_payload = node_base::payload_of(const_node, type);
+    EXPECT_EQ(payload, const_payload);
+    EXPECT_EQ(node_base::header_of(const_payload, type), const_node);
 
-  node_base::deallocate_node(heap(), *node, type);
+    node_base::deallocate_node(heap(), *node, type);
+  }
 }
 
 TEST(NodeBaseTest, FreshlyAllocatedHeaderHasNullLinks) {
   const type_metadata &type = metadata_for<int>;
   auto node = node_base::try_allocate_node(heap(), type);
   ASSERT_TRUE(node);
-  EXPECT_EQ((*node)->parent(), nullptr);
-  EXPECT_EQ((*node)->left, nullptr);
-  EXPECT_EQ((*node)->right, nullptr);
-  EXPECT_EQ((*node)->aux(), 0);
-  node_base::deallocate_node(heap(), *node, type);
+  RELOCO_UNSAFE("node was allocated from heap() for type and is freed once, with that type") {
+    EXPECT_EQ((*node)->parent(), nullptr);
+    EXPECT_EQ((*node)->left, nullptr);
+    EXPECT_EQ((*node)->right, nullptr);
+    EXPECT_EQ((*node)->aux(), 0);
+    node_base::deallocate_node(heap(), *node, type);
+  }
 }
 
 TEST(NodeBaseTest, PayloadIsUsableStorageForConstructingT) {
@@ -67,7 +72,7 @@ TEST(NodeBaseTest, PayloadIsUsableStorageForConstructingT) {
   auto node = node_base::try_allocate_node(heap(), type);
   ASSERT_TRUE(node);
 
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("node was allocated with room for a payload of type, and the payload slot holds no object yet") {
     auto *str = ::new (node_base::payload_of(*node, type)) std::string("hello node_base");
     EXPECT_EQ(*str, "hello node_base");
     EXPECT_EQ(node_base::header_of(str, type), *node);
@@ -84,9 +89,12 @@ TEST(NodeBaseTest, OverAlignedPayloadStaysAligned) {
   const type_metadata &type = metadata_for<over_aligned>;
   auto node = node_base::try_allocate_node(heap(), type);
   ASSERT_TRUE(node);
+  RELOCO_UNSAFE(
+      "node is a live node allocated for type, so payload_of gives its payload; it is freed once, with that type") {
 
-  auto payload = reinterpret_cast<std::uintptr_t>(node_base::payload_of(*node, type));
-  EXPECT_EQ(payload % 64, 0u);
+    auto payload = reinterpret_cast<std::uintptr_t>(node_base::payload_of(*node, type));
+    EXPECT_EQ(payload % 64, 0u);
 
-  node_base::deallocate_node(heap(), *node, type);
+    node_base::deallocate_node(heap(), *node, type);
+  }
 }

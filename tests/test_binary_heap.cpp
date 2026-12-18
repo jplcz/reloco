@@ -33,19 +33,21 @@ TEST(BinaryHeapTest, PushAndPeekTracksMax) {
 }
 
 TEST(BinaryHeapTest, PopReturnsElementsInDescendingOrder) {
-  auto h_res = binary_heap<int>::try_create();
-  binary_heap<int> h = std::move(h_res.value());
-  for (int v : {5, 1, 9, 3, 7}) {
-    ASSERT_TRUE(h.try_push(v).has_value());
-  }
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    auto h_res = binary_heap<int>::try_create();
+    binary_heap<int> h = std::move(h_res.value());
+    for (int v : {5, 1, 9, 3, 7}) {
+      ASSERT_TRUE(h.try_push(v).has_value());
+    }
 
-  const int expected[] = {9, 7, 5, 3, 1};
-  for (int e : expected) {
-    auto popped = h.try_pop();
-    ASSERT_TRUE(popped.has_value());
-    EXPECT_EQ(popped.value(), e);
+    const int expected[] = {9, 7, 5, 3, 1};
+    for (int e : expected) {
+      auto popped = h.try_pop();
+      ASSERT_TRUE(popped.has_value());
+      EXPECT_EQ(popped.value(), e);
+    }
+    EXPECT_TRUE(h.empty());
   }
-  EXPECT_TRUE(h.empty());
 }
 
 TEST(BinaryHeapTest, TryPopFailsWhenEmpty) {
@@ -72,18 +74,20 @@ TEST(BinaryHeapTest, MinHeapViaGreaterComparator) {
 }
 
 TEST(BinaryHeapTest, IntoSortedVecConsumesTheHeap) {
-  auto h_res = binary_heap<int>::try_create();
-  binary_heap<int> h = std::move(h_res.value());
-  for (int v : {5, 1, 9, 3, 7}) {
-    ASSERT_TRUE(h.try_push(v).has_value());
-  }
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    auto h_res = binary_heap<int>::try_create();
+    binary_heap<int> h = std::move(h_res.value());
+    for (int v : {5, 1, 9, 3, 7}) {
+      ASSERT_TRUE(h.try_push(v).has_value());
+    }
 
-  vector<int> sorted = std::move(h).into_sorted_vec();
-  ASSERT_EQ(sorted.size(), 5u);
-  const int expected[] = {1, 3, 5, 7, 9};
-  std::size_t i = 0;
-  for (int e : expected) {
-    EXPECT_EQ(sorted[i++], e);
+    vector<int> sorted = std::move(h).into_sorted_vec();
+    ASSERT_EQ(sorted.size(), 5u);
+    const int expected[] = {1, 3, 5, 7, 9};
+    std::size_t i = 0;
+    for (int e : expected) {
+      EXPECT_EQ(sorted[i++], e);
+    }
   }
 }
 

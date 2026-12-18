@@ -1,0 +1,178 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Rule D4: named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows
+// what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`.
+//
+//  * RELOCO_LT(a) on a field: the field holds the borrow named `a`.
+//  * RELOCO_LT_RETURN(a) on a function: its result borrows `a`; RELOCO_LT_THIS(a) names the object itself.
+//  * RELOCO_LT_INNER(a) on a parameter: what its referents borrow (an element of a table it views) is `a`, so the
+//    result may outlive the table itself (Rust's `&'t [Op<'a>] -> Error<'a>`, rule B13).
+//  * The object itself and parameters are said by lifetimebound, which clang reads too.
+//
+// Rust:      explicit lifetime parameters, written where elision (the result borrows `self`) would be wrong.
+// Prevents:  false alarms when the object dies before its input (elision overstates), and dangling results when
+//            the input dies first (no hint at all understates).
+// Required:  on a declaration whose definition is in another file (a library's source): its callers see only the
+//            declaration. Elsewhere the body is seen and the borrow derived; a name the body contradicts is reported.
+// Honored:   a written name binds callers, as a Rust signature does: it can only add a borrow.
+
+// checks: reloco-annotation,reloco-borrow
+
+#include "rules.hpp"
+
+#include <array>
+#include <span>
+#include <string>
+#include <string_view>
+
+#define D4_LT(n) [[clang::annotate("reloco_lt:" #n)]]
+#define D4_LT_RETURN(n) [[clang::annotate("reloco_lt_return:" #n)]]
+#define D4_LT_THIS(n) [[clang::annotate("reloco_lt_this:" #n)]]
+#define D4_LT_INNER(n) [[clang::annotate("reloco_lt_inner:" #n)]]
+
+using rules::sink;
+
+// case: bad unseen_result_borrows_input_unnamed
+namespace d4 {
+class plain_reader {
+public:
+  explicit plain_reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  const char *peek() const; // expect: reloco-annotation
+
+private:
+  const char *at_;
+};
+} // namespace d4
+
+// case: good unseen_result_borrows_named_input
+namespace d4 {
+class reader {
+public:
+  explicit reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  D4_LT_RETURN(input) const char *peek() const;
+
+private:
+  const char *at_ D4_LT(input);
+};
+} // namespace d4
+
+// case: good named_result_outlives_its_reader run
+void good_named_result_outlives_its_reader() {
+  const char text[] = "ab";
+  const char *p = nullptr;
+  {
+    const d4::reader r(text);
+    p = r.peek();
+  }
+  RULES_UNSAFE("p points into text, which is alive") { sink(*p); }
+}
+
+// case: bad named_result_outlives_its_input run
+void bad_named_result_outlives_its_input() {
+  const char *p = nullptr;
+  {
+    const char text[] = "ab"; // expect: reloco-borrow @dies
+    const d4::reader r(text); // expect: reloco-borrow @dies
+    p = r.peek(); // expect: reloco-borrow @dies
+  }
+  RULES_UNSAFE("assumes text is still alive: the borrow check shows it is not") { sink(*p); } // expect: reloco-borrow @dies
+}
+
+// case: bad named_return_misses_the_object
+namespace d4 {
+class buffer {
+public:
+  D4_LT_RETURN(input) const char *first() const; // expect: reloco-annotation
+
+private:
+  char own_[4] = {'a', 'b', 'c', 0};
+  const char *in_ D4_LT(input) = nullptr;
+};
+} // namespace d4
+
+// case: good result_borrows_input_and_object
+// The result is the object's own storage or its input: lifetimebound for the object (clang reads it), the name
+// for the input.
+namespace d4 {
+class named_buffer {
+public:
+  D4_LT_RETURN(input) const char *first() const [[clang::lifetimebound]];
+
+private:
+  char own_[4] = {'a', 'b', 'c', 0};
+  const char *in_ D4_LT(input) = nullptr;
+};
+} // namespace d4
+
+// case: bad field_name_no_result_uses
+namespace d4 {
+class idle_reader {
+public:
+  explicit idle_reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  bool empty() const { return at_ == nullptr; }
+
+private:
+  const char *at_ D4_LT(input); // expect: reloco-annotation
+};
+} // namespace d4
+
+// case: good elided_borrow_of_the_object_overstates
+// Lifetimebound (the object) instead of the name: stricter than the body needs, which Rust allows.
+namespace d4 {
+class pool_reader {
+public:
+  explicit pool_reader(const char *text [[clang::lifetimebound]]) : at_(text) {}
+  const char *peek() const [[clang::lifetimebound]];
+
+private:
+  const char *at_;
+};
+} // namespace d4
+
+// Inner names: a result copied out of a table's elements.
+namespace d4 {
+struct op {
+  std::string_view text;
+};
+} // namespace d4
+
+// case: bad unseen_inner_flow_unnamed
+namespace d4 {
+std::string_view first_text(std::span<const op> ops); // expect: reloco-annotation
+} // namespace d4
+
+// case: good unseen_inner_flow_named
+namespace d4 {
+D4_LT_RETURN(spelling) std::string_view named_text(std::span<const op> ops D4_LT_INNER(spelling));
+} // namespace d4
+
+// case: good named_inner_result_outlives_its_table run
+void good_named_inner_result_outlives_its_table() {
+  const std::string plus = "+";
+  std::string_view spelling;
+  {
+    const std::array<d4::op, 1> ops{{{plus}}};
+    spelling = d4::named_text(ops);
+  }
+  sink(static_cast<int>(spelling.size()));
+}
+
+// case: bad named_inner_result_outlives_its_source run
+void bad_named_inner_result_outlives_its_source() {
+  std::string_view spelling;
+  {
+    const std::string plus = "+";
+    const std::array<d4::op, 1> ops{{{plus}}}; // expect: reloco-borrow
+    spelling = d4::named_text(ops);
+  }
+  sink(static_cast<int>(spelling.front()));
+}
+
+// case: bad inner_name_the_body_contradicts
+namespace d4 {
+D4_LT_RETURN(spelling) const op &first_op(std::span<const op> ops D4_LT_INNER(spelling)); // expect: reloco-annotation
+} // namespace d4
+
+#include "D4_named_lifetimes.inc"

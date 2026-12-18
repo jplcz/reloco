@@ -248,3 +248,25 @@ void bad_watcher_outlives_counter() {
   }
   sink(w.read()); // expect: reloco-borrow @dies
 }
+
+// case: bad hinted_result_outlives_object
+// A written lifetimebound binds callers whatever the body shows, as a Rust signature does: the hint can only add a
+// borrow, also where the body returns memory the object does not hold.
+namespace a1 {
+struct hinted {
+  const int &slot() [[clang::lifetimebound]] {
+    static const int s = 0;
+    return s;
+  }
+};
+} // namespace a1
+void bad_hinted_result_outlives_object() {
+  const int *p = nullptr;
+  {
+    a1::hinted h;
+    p = &h.slot(); // expect: reloco-borrow @dies
+  }
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*p);
+  } // expect: reloco-borrow @dies
+}

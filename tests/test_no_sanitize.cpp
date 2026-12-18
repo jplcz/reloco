@@ -17,7 +17,7 @@ RELOCO_NO_SANITIZE_ADDRESS unsigned sum_bytes(const unsigned char *p, std::size_
   unsigned sum = 0;
 
   for (std::size_t i = 0; i < n; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") { sum += p[i]; }
+    RELOCO_UNSAFE("i < n, the length the caller passes for p") { sum += p[i]; }
   }
 
   return sum;

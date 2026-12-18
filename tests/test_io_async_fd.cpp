@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 
 #include <reloco/io/async_fd.hpp>
@@ -40,11 +41,15 @@ namespace io = reloco::io;
 
 void set_nonblocking(int fd) { ASSERT_EQ(::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK), 0); }
 
-span<std::byte> bytes_of(std::string &s) noexcept {
-  return span<std::byte>(reinterpret_cast<std::byte *>(s.data()), s.size());
+span<std::byte> bytes_of(std::string &s RELOCO_LIFETIMEBOUND) noexcept {
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    return span<std::byte>(reinterpret_cast<std::byte *>(s.data()), s.size());
+  }
 }
-span<const std::byte> bytes_of(const std::string &s) noexcept {
-  return span<const std::byte>(reinterpret_cast<const std::byte *>(s.data()), s.size());
+span<const std::byte> bytes_of(const std::string &s RELOCO_LIFETIMEBOUND) noexcept {
+  RELOCO_UNSAFE("test code: casts recover the type the test stored") {
+    return span<const std::byte>(reinterpret_cast<const std::byte *>(s.data()), s.size());
+  }
 }
 
 error error_of(const result<void> &v) noexcept { return v ? error{} : v.error(); }
@@ -54,10 +59,12 @@ protected:
   using reactor = io::basic_reactor<Platform>;
 
   void SetUp() override {
-    ASSERT_TRUE(r.open());
-    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
-    set_nonblocking(fds[0]);
-    set_nonblocking(fds[1]);
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      ASSERT_TRUE(r.open());
+      ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, fds), 0);
+      set_nonblocking(fds[0]);
+      set_nonblocking(fds[1]);
+    }
   }
   void TearDown() override {
     for (int &fd : fds) {
@@ -72,7 +79,7 @@ protected:
   }
 
   reactor r;
-  int fds[2] = {-1, -1};
+  RELOCO_UNSAFE("the C interface: pipe and socketpair fill exactly two descriptors") int fds[2] = { -1, -1 };
 };
 
 using platforms = ::testing::Types<
@@ -176,36 +183,41 @@ int nonblocking_tcp_socket() {
 }
 
 int listening_socket(sockaddr_in &addr) {
-  const int fd = nonblocking_tcp_socket();
-  addr = sockaddr_in{};
-  addr.sin_family = AF_INET;
-  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  addr.sin_port = 0;
-  if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(fd, 8) != 0) {
-    return -1;
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; casts recover the type the "
+                "test stored") {
+    const int fd = nonblocking_tcp_socket();
+    addr = sockaddr_in{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (fd < 0 || ::bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof(addr)) != 0 || ::listen(fd, 8) != 0) {
+      return -1;
+    }
+    socklen_t len = sizeof(addr);
+    (void)::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
+    return fd;
   }
-  socklen_t len = sizeof(addr);
-  (void)::getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
-  return fd;
 }
 
 } // namespace
 
 TYPED_TEST(IoAsyncFdTest, ReadSomeWaitsForData) {
-  std::string buf(16, '\0');
-  result<std::size_t> got = reloco::unexpected(error::invalid_state);
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    std::string buf(16, '\0');
+    result<std::size_t> got = reloco::unexpected(error::invalid_state);
 
-  ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
-                        [&got](result<std::size_t> &&v) noexcept { got = std::move(v); }));
+    ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
+                          [&got](result<std::size_t> &&v) noexcept { got = std::move(v); }));
 
-  (void)this->r.poll();
-  (void)this->r.poll();
-  EXPECT_FALSE(got.has_value()); // suspended: nothing to read
-  ASSERT_EQ(::write(this->fds[1], "hello", 5), 5);
-  EXPECT_TRUE(this->r.run());
-  ASSERT_TRUE(got.has_value());
-  EXPECT_EQ(got.value(), 5U);
-  EXPECT_EQ(buf.substr(0, 5), "hello");
+    (void)this->r.poll();
+    (void)this->r.poll();
+    EXPECT_FALSE(got.has_value()); // suspended: nothing to read
+    ASSERT_EQ(::write(this->fds[1], "hello", 5), 5);
+    EXPECT_TRUE(this->r.run());
+    ASSERT_TRUE(got.has_value());
+    EXPECT_EQ(got.value(), 5U);
+    EXPECT_EQ(buf.substr(0, 5), "hello");
+  }
 }
 
 TYPED_TEST(IoAsyncFdTest, ReadAllGathersPieces) {
@@ -222,16 +234,18 @@ TYPED_TEST(IoAsyncFdTest, ReadAllGathersPieces) {
 }
 
 TYPED_TEST(IoAsyncFdTest, ReadAllStopsShortAtEndOfFile) {
-  ASSERT_EQ(::write(this->fds[1], "12345", 5), 5);
-  this->close_peer();
-  std::string buf(10, '\0');
-  std::size_t got = 0;
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    ASSERT_EQ(::write(this->fds[1], "12345", 5), 5);
+    this->close_peer();
+    std::string buf(10, '\0');
+    std::size_t got = 0;
 
-  ASSERT_TRUE(io::spawn(this->r, read_all_into(this->r, this->fds[0], buf),
-                        [&got](result<std::size_t> &&v) noexcept { got = v ? v.value() : 999; }));
+    ASSERT_TRUE(io::spawn(this->r, read_all_into(this->r, this->fds[0], buf),
+                          [&got](result<std::size_t> &&v) noexcept { got = v ? v.value() : 999; }));
 
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(got, 5U);
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(got, 5U);
+  }
 }
 
 TYPED_TEST(IoAsyncFdTest, WriteAllLargerThanTheSocketBuffer) {
@@ -262,27 +276,29 @@ TYPED_TEST(IoAsyncFdTest, WriteToAClosedPeerIsBrokenPipe) {
 }
 
 TYPED_TEST(IoAsyncFdTest, CancelEndsAPendingReadAndLosesNothing) {
-  typename TestFixture::reactor::cancel_signal stop(this->r);
-  std::string buf(16, '\0');
-  error got = error::invalid_state;
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    typename TestFixture::reactor::cancel_signal stop(this->r);
+    std::string buf(16, '\0');
+    error got = error::invalid_state;
 
-  ASSERT_TRUE(io::spawn(this->r, read_until_stopped(this->r, this->fds[0], buf, stop),
-                        [&got](result<std::size_t> &&v) noexcept { got = v ? error{} : v.error(); }));
+    ASSERT_TRUE(io::spawn(this->r, read_until_stopped(this->r, this->fds[0], buf, stop),
+                          [&got](result<std::size_t> &&v) noexcept { got = v ? error{} : v.error(); }));
 
-  (void)this->r.poll();
-  stop.emit();
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(got, error::operation_canceled);
-  // The descriptor is untouched: data written now is read by the next operation.
-  ASSERT_EQ(::write(this->fds[1], "after", 5), 5);
-  std::size_t n = 0;
+    (void)this->r.poll();
+    stop.emit();
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(got, error::operation_canceled);
+    // The descriptor is untouched: data written now is read by the next operation.
+    ASSERT_EQ(::write(this->fds[1], "after", 5), 5);
+    std::size_t n = 0;
 
-  ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
-                        [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
+    ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, this->fds[0], buf),
+                          [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
 
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(n, 5U);
-  EXPECT_EQ(buf.substr(0, 5), "after");
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(n, 5U);
+    EXPECT_EQ(buf.substr(0, 5), "after");
+  }
 }
 
 TYPED_TEST(IoAsyncFdTest, WithTimeoutEndsAReadThatNeverCompletes) {
@@ -297,45 +313,49 @@ TYPED_TEST(IoAsyncFdTest, WithTimeoutEndsAReadThatNeverCompletes) {
 }
 
 TYPED_TEST(IoAsyncFdTest, WithTimeoutLetsAFastReadThrough) {
-  ASSERT_EQ(::write(this->fds[1], "quick", 5), 5);
-  std::string buf(16, '\0');
-  std::size_t n = 0;
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    ASSERT_EQ(::write(this->fds[1], "quick", 5), 5);
+    std::string buf(16, '\0');
+    std::size_t n = 0;
 
-  ASSERT_TRUE(io::spawn(this->r, read_with_timeout(this->r, this->fds[0], buf, duration::from_secs(10)),
-                        [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
+    ASSERT_TRUE(io::spawn(this->r, read_with_timeout(this->r, this->fds[0], buf, duration::from_secs(10)),
+                          [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
 
-  EXPECT_TRUE(this->r.run()); // returns at once: the timer went with the awaiter
-  EXPECT_EQ(n, 5U);
+    EXPECT_TRUE(this->r.run()); // returns at once: the timer went with the awaiter
+    EXPECT_EQ(n, 5U);
+  }
 }
 
 TYPED_TEST(IoAsyncFdTest, AcceptAndConnect) {
-  sockaddr_in addr{};
-  const int listener = listening_socket(addr);
-  ASSERT_GE(listener, 0);
-  const int client = nonblocking_tcp_socket();
-  ASSERT_GE(client, 0);
-  int accepted = -1;
-  error connected = error::invalid_state;
-  ASSERT_TRUE(io::spawn(this->r, accept_one(this->r, listener),
-                        [&accepted](result<int> &&v) noexcept { accepted = v ? v.value() : -1; }));
-  ASSERT_TRUE(io::spawn(this->r, connect_to(this->r, client, addr),
-                        [&connected](result<void> &&v) noexcept { connected = error_of(v); }));
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(connected, error{});
-  ASSERT_GE(accepted, 0);
-  EXPECT_NE(::fcntl(accepted, F_GETFL) & O_NONBLOCK, 0);
-  EXPECT_NE(::fcntl(accepted, F_GETFD) & FD_CLOEXEC, 0);
-  // The two ends talk.
-  ASSERT_EQ(::write(client, "ping", 4), 4);
-  std::string buf(8, '\0');
-  std::size_t n = 0;
-  ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, accepted, buf),
-                        [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
-  EXPECT_TRUE(this->r.run());
-  EXPECT_EQ(buf.substr(0, n), "ping");
-  ::close(accepted);
-  ::close(client);
-  ::close(listener);
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+    sockaddr_in addr{};
+    const int listener = listening_socket(addr);
+    ASSERT_GE(listener, 0);
+    const int client = nonblocking_tcp_socket();
+    ASSERT_GE(client, 0);
+    int accepted = -1;
+    error connected = error::invalid_state;
+    ASSERT_TRUE(io::spawn(this->r, accept_one(this->r, listener),
+                          [&accepted](result<int> &&v) noexcept { accepted = v ? v.value() : -1; }));
+    ASSERT_TRUE(io::spawn(this->r, connect_to(this->r, client, addr),
+                          [&connected](result<void> &&v) noexcept { connected = error_of(v); }));
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(connected, error{});
+    ASSERT_GE(accepted, 0);
+    EXPECT_NE(::fcntl(accepted, F_GETFL) & O_NONBLOCK, 0);
+    EXPECT_NE(::fcntl(accepted, F_GETFD) & FD_CLOEXEC, 0);
+    // The two ends talk.
+    ASSERT_EQ(::write(client, "ping", 4), 4);
+    std::string buf(8, '\0');
+    std::size_t n = 0;
+    ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, accepted, buf),
+                          [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(buf.substr(0, n), "ping");
+    ::close(accepted);
+    ::close(client);
+    ::close(listener);
+  }
 }
 
 TYPED_TEST(IoAsyncFdTest, ConnectToAClosedPortIsRefused) {
@@ -363,11 +383,13 @@ namespace {
 using mt_reactor = io::basic_reactor<RELOCO_IO_PLATFORM, io::multi_threaded>;
 
 struct pair_fds {
-  int fds[2] = {-1, -1};
+  RELOCO_UNSAFE("the C interface: socketpair fills exactly two descriptors") int fds[2] = { -1, -1 };
   pair_fds() {
-    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
-      (void)::fcntl(fds[0], F_SETFL, ::fcntl(fds[0], F_GETFL) | O_NONBLOCK);
-      (void)::fcntl(fds[1], F_SETFL, ::fcntl(fds[1], F_GETFL) | O_NONBLOCK);
+    RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call") {
+      if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) == 0) {
+        (void)::fcntl(fds[0], F_SETFL, ::fcntl(fds[0], F_GETFL) | O_NONBLOCK);
+        (void)::fcntl(fds[1], F_SETFL, ::fcntl(fds[1], F_GETFL) | O_NONBLOCK);
+      }
     }
   }
   pair_fds(const pair_fds &) = delete;
@@ -430,55 +452,61 @@ void run_pool(const mt_reactor &r, int threads) {
 } // namespace
 
 TEST(IoAsyncFdThreads, ManyStreamsOnAThreadPool) {
-  mt_reactor r;
-  ASSERT_TRUE(r.open());
-  constexpr int streams = 16;
-  const std::string data(256U << 10U, 'z');
-  std::vector<std::unique_ptr<pair_fds>> pairs;
-  std::atomic<std::size_t> received{0};
-  std::atomic<std::size_t> written{0};
-  for (int i = 0; i < streams; ++i) {
-    pairs.push_back(std::make_unique<pair_fds>());
-    ASSERT_TRUE(io::spawn(r, read_exactly(r, pairs.back()->fds[0], data.size()),
-                          [&received](result<std::size_t> &&v) noexcept { received += v ? v.value() : 0; }));
-    ASSERT_TRUE(io::spawn(r, write_buffer(r, pairs.back()->fds[1], data),
-                          [&written](result<std::size_t> &&v) noexcept { written += v ? v.value() : 0; }));
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    mt_reactor r;
+    ASSERT_TRUE(r.open());
+    constexpr int streams = 16;
+    const std::string data(256U << 10U, 'z');
+    std::vector<std::unique_ptr<pair_fds>> pairs;
+    std::atomic<std::size_t> received{0};
+    std::atomic<std::size_t> written{0};
+    for (int i = 0; i < streams; ++i) {
+      pairs.push_back(std::make_unique<pair_fds>());
+      ASSERT_TRUE(io::spawn(r, read_exactly(r, pairs.back()->fds[0], data.size()),
+                            [&received](result<std::size_t> &&v) noexcept { received += v ? v.value() : 0; }));
+      ASSERT_TRUE(io::spawn(r, write_buffer(r, pairs.back()->fds[1], data),
+                            [&written](result<std::size_t> &&v) noexcept { written += v ? v.value() : 0; }));
+    }
+    run_pool(r, 4);
+    EXPECT_EQ(written.load(), streams * data.size());
+    EXPECT_EQ(received.load(), streams * data.size());
   }
-  run_pool(r, 4);
-  EXPECT_EQ(written.load(), streams * data.size());
-  EXPECT_EQ(received.load(), streams * data.size());
 }
 
 TEST(IoAsyncFdThreads, CancellingReadsLosesNoData) {
-  mt_reactor r;
-  ASSERT_TRUE(r.open());
-  constexpr std::size_t streams = 8;
-  const std::string data(512U << 10U, 'q');
-  mt_reactor::cancel_signal stop(r);
-  std::vector<std::unique_ptr<pair_fds>> pairs;
-  std::atomic<std::size_t> received{0};
-  std::array<std::atomic<bool>, streams> cancelled{};
-  for (std::size_t i = 0; i < streams; ++i) {
-    pairs.push_back(std::make_unique<pair_fds>());
-    ASSERT_TRUE(io::spawn(r, read_across_a_cancel(r, pairs.back()->fds[0], data.size(), stop, cancelled[i]),
-                          [&received](result<std::size_t> &&v) noexcept { received += v ? v.value() : 0; }));
-    ASSERT_TRUE(io::spawn(r, write_buffer(r, pairs.back()->fds[1], data)));
-  }
-  auto canceller_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    auto canceller = s.spawn([&stop]() noexcept {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      stop.emit(); // lands in the middle of the transfers
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up; values are checked present before they are "
+                "dereferenced") {
+    mt_reactor r;
+    ASSERT_TRUE(r.open());
+    constexpr std::size_t streams = 8;
+    const std::string data(512U << 10U, 'q');
+    mt_reactor::cancel_signal stop(r);
+    std::vector<std::unique_ptr<pair_fds>> pairs;
+    std::atomic<std::size_t> received{0};
+    std::array<std::atomic<bool>, streams> cancelled{};
+    for (std::size_t i = 0; i < streams; ++i) {
+      pairs.push_back(std::make_unique<pair_fds>());
+      ASSERT_TRUE(io::spawn(r, read_across_a_cancel(r, pairs.back()->fds[0], data.size(), stop, cancelled[i]),
+                            [&received](result<std::size_t> &&v) noexcept { received += v ? v.value() : 0; }));
+      ASSERT_TRUE(io::spawn(r, write_buffer(r, pairs.back()->fds[1], data)));
+    }
+    auto canceller_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      auto canceller = s.spawn([&stop]() noexcept {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        stop.emit(); // lands in the middle of the transfers
+      });
+      ASSERT_TRUE(canceller.has_value());
+      run_pool(r, 4);
     });
-    ASSERT_TRUE(canceller.has_value());
-    run_pool(r, 4);
-  });
-  ASSERT_TRUE(canceller_scope.has_value());
-  EXPECT_EQ(received.load(), streams * data.size());
-  int hit = 0;
-  for (const auto &c : cancelled) {
-    hit += c.load() ? 1 : 0;
+    ASSERT_TRUE(canceller_scope.has_value());
+    EXPECT_EQ(received.load(), streams * data.size());
+    int hit = 0;
+    for (const auto &c : cancelled) {
+      hit += c.load() ? 1 : 0;
+    }
+    RecordProperty("streams_cancelled_mid_transfer", hit); // informative: timing decides how many
   }
-  RecordProperty("streams_cancelled_mid_transfer", hit); // informative: timing decides how many
 }
 
 #endif // RELOCO_IO_PLATFORM

@@ -50,46 +50,50 @@ static_assert(!can_borrow_temporary_span_unsafe_back<reloco::span<int>>::value);
 } // namespace
 
 TEST(SpanTest, CastToSmallerByteLikeUnits) {
-  std::uint32_t words[] = {0x04030201u, 0x08070605u};
-  reloco::span<std::uint32_t> w(words);
-  auto u8 = w.cast_to<std::uint8_t>();
-  ASSERT_EQ(u8.size(), 8u);
-  EXPECT_EQ(u8[0], 0x01u);
-  EXPECT_EQ(u8[7], 0x08u);
-  u8[0] = 0xff; // writable, aliases the original
-  EXPECT_EQ(words[0] & 0xffu, 0xffu);
-  EXPECT_EQ(w.as_chars().size(), 8u);
-  EXPECT_EQ(w.as_writable_bytes().size(), 8u);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    std::uint32_t words[] = {0x04030201u, 0x08070605u};
+    reloco::span<std::uint32_t> w(words);
+    auto u8 = w.cast_to<std::uint8_t>();
+    ASSERT_EQ(u8.size(), 8u);
+    EXPECT_EQ(u8[0], 0x01u);
+    EXPECT_EQ(u8[7], 0x08u);
+    u8[0] = 0xff; // writable, aliases the original
+    EXPECT_EQ(words[0] & 0xffu, 0xffu);
+    EXPECT_EQ(w.as_chars().size(), 8u);
+    EXPECT_EQ(w.as_writable_bytes().size(), 8u);
 
-  char text[] = {'a', 'b', 'c'};
-  reloco::span<char> chars(text, 3);
-  auto same_size = chars.as_uint8(); // char <-> uint8_t: same size and alignment
-  static_assert(std::is_same_v<decltype(same_size), reloco::span<unsigned char>>);
-  EXPECT_EQ(same_size[1], static_cast<unsigned char>('b'));
+    char text[] = {'a', 'b', 'c'};
+    reloco::span<char> chars(text, 3);
+    auto same_size = chars.as_uint8(); // char <-> uint8_t: same size and alignment
+    static_assert(std::is_same_v<decltype(same_size), reloco::span<unsigned char>>);
+    EXPECT_EQ(same_size[1], static_cast<unsigned char>('b'));
 
-  reloco::span<const std::uint32_t> cw(words);
-  static_assert(std::is_same_v<decltype(cw.as_chars()), reloco::span<const char>>);
-  static_assert(std::is_same_v<decltype(cw.cast_to<const std::byte>()), reloco::span<const std::byte>>);
+    reloco::span<const std::uint32_t> cw(words);
+    static_assert(std::is_same_v<decltype(cw.as_chars()), reloco::span<const char>>);
+    static_assert(std::is_same_v<decltype(cw.cast_to<const std::byte>()), reloco::span<const std::byte>>);
+  }
 }
 
 TEST(SpanTest, UnsafeCastToNonByteUnitsAndTryCastUp) {
-  std::uint64_t big[] = {0x0000000200000001ull};
-  reloco::span<std::uint64_t> b(big);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    std::uint64_t big[] = {0x0000000200000001ull};
+    reloco::span<std::uint64_t> b(big);
 
-  RELOCO_UNSAFE("@@REASON@@") {
-    auto halves = b.unsafe_cast_to<std::uint32_t>();
+    RELOCO_UNSAFE("big is suitably aligned for uint32_t and every bit pattern is a valid uint32_t") {
+      auto halves = b.unsafe_cast_to<std::uint32_t>();
 
-    ASSERT_EQ(halves.size(), 2u);
+      ASSERT_EQ(halves.size(), 2u);
 
-    alignas(4) unsigned char raw[8] = {1, 0, 0, 0, 2, 0, 0, 0};
-    reloco::span<const unsigned char> bytes(raw, 8);
-    auto ints = bytes.try_cast_to<const std::uint32_t>();
-    ASSERT_TRUE(ints);
-    ASSERT_EQ(ints->size(), 2u);
-    EXPECT_EQ((*ints)[1], 2u);
-    EXPECT_FALSE(bytes.subspan(0, 7).try_cast_to<const std::uint32_t>()); // not a multiple of 4
-    EXPECT_FALSE(bytes.subspan(1, 4).try_cast_to<const std::uint32_t>());
-  } // misaligned
+      alignas(4) unsigned char raw[8] = {1, 0, 0, 0, 2, 0, 0, 0};
+      reloco::span<const unsigned char> bytes(raw, 8);
+      auto ints = bytes.try_cast_to<const std::uint32_t>();
+      ASSERT_TRUE(ints);
+      ASSERT_EQ(ints->size(), 2u);
+      EXPECT_EQ((*ints)[1], 2u);
+      EXPECT_FALSE(bytes.subspan(0, 7).try_cast_to<const std::uint32_t>()); // not a multiple of 4
+      EXPECT_FALSE(bytes.subspan(1, 4).try_cast_to<const std::uint32_t>());
+    } // misaligned
+  }
 }
 
 TEST(SpanTest, FromEmptyRelocoContainerDoesNotTripDataAssert) {
@@ -102,230 +106,262 @@ TEST(SpanTest, FromEmptyRelocoContainerDoesNotTripDataAssert) {
 }
 
 TEST(SpanTest, DefaultAndPointerConstruction) {
-  reloco::span<char> empty_span;
-  EXPECT_TRUE(empty_span.empty());
-  EXPECT_EQ(empty_span.size(), 0u);
-  EXPECT_EQ(empty_span.data(), nullptr);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    reloco::span<char> empty_span;
+    EXPECT_TRUE(empty_span.empty());
+    EXPECT_EQ(empty_span.size(), 0u);
+    EXPECT_EQ(empty_span.data(), nullptr);
 
-  constexpr char raw_arr[] = "0123456789abcdef";
-  reloco::span<const char> arr_span(raw_arr, sizeof(raw_arr) - 1);
-  EXPECT_FALSE(arr_span.empty());
-  EXPECT_EQ(arr_span.size(), 16u);
-  EXPECT_EQ(arr_span.data(), raw_arr);
-  EXPECT_EQ(arr_span[0], '0');
-  EXPECT_EQ(arr_span[15], 'f');
+    constexpr char raw_arr[] = "0123456789abcdef";
+    reloco::span<const char> arr_span(raw_arr, sizeof(raw_arr) - 1);
+    EXPECT_FALSE(arr_span.empty());
+    EXPECT_EQ(arr_span.size(), 16u);
+    EXPECT_EQ(arr_span.data(), raw_arr);
+    EXPECT_EQ(arr_span[0], '0');
+    EXPECT_EQ(arr_span[15], 'f');
 
-  reloco::span<const char> null_with_size(nullptr, 16);
-  EXPECT_TRUE(null_with_size.empty());
-  EXPECT_EQ(null_with_size.data(), nullptr);
+    reloco::span<const char> null_with_size(nullptr, 16);
+    EXPECT_TRUE(null_with_size.empty());
+    EXPECT_EQ(null_with_size.data(), nullptr);
+  }
 }
 
 TEST(SpanTest, ArrayDeductionAndIterators) {
-  int nums[] = {10, 20, 30, 40};
-  reloco::span<int> s(nums);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int nums[] = {10, 20, 30, 40};
+    reloco::span<int> s(nums);
 
-  EXPECT_EQ(s.size(), 4u);
-  EXPECT_EQ(*s.begin(), 10);
+    EXPECT_EQ(s.size(), 4u);
+    EXPECT_EQ(*s.begin(), 10);
 
-  EXPECT_EQ(*(s.end() - 1), 40);
+    EXPECT_EQ(*(s.end() - 1), 40);
 
-  size_t count = 0;
-  for (int n : s) {
-    count += static_cast<size_t>(n);
+    size_t count = 0;
+    for (int n : s) {
+      count += static_cast<size_t>(n);
+    }
+    EXPECT_EQ(count, 100u);
+
+    const reloco::span<int> const_view(nums);
+    *const_view.begin() = 11;
+    EXPECT_EQ(nums[0], 11);
+    EXPECT_EQ(*const_view.cbegin(), 11);
   }
-  EXPECT_EQ(count, 100u);
-
-  const reloco::span<int> const_view(nums);
-  *const_view.begin() = 11;
-  EXPECT_EQ(nums[0], 11);
-  EXPECT_EQ(*const_view.cbegin(), 11);
 }
 
 TEST(SpanTest, UncheckedAtReadsAndWritesWithoutChecks) {
-  int values[] = {10, 20, 30, 40};
-  reloco::span<int> view(values);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {10, 20, 30, 40};
+    reloco::span<int> view(values);
 
-  RELOCO_UNSAFE("@@REASON@@") {
-    view.unchecked_at(3) = 41;
-    EXPECT_EQ(view.unchecked_at(3), 41);
-    EXPECT_EQ(view.unchecked_at(0), 10);
+    RELOCO_UNSAFE("index 3 is below the 4 elements of values") {
+      view.unchecked_at(3) = 41;
+      EXPECT_EQ(view.unchecked_at(3), 41);
+      EXPECT_EQ(view.unchecked_at(0), 10);
+    }
   }
 }
 
 TEST(SpanTest, ProvidesCheckedAndFallibleAccess) {
-  int values[] = {10, 20, 30, 40};
-  reloco::span<int> view(values);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds; iterators stay within the containers "
+                "the test built") {
+    int values[] = {10, 20, 30, 40};
+    reloco::span<int> view(values);
 
-  EXPECT_EQ(view.front(), 10);
-  EXPECT_EQ(view.back(), 40);
+    EXPECT_EQ(view.front(), 10);
+    EXPECT_EQ(view.back(), 40);
 
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(view.unsafe_at(2), 30); }
+    RELOCO_UNSAFE("index 2 is below the 4 elements of values") { EXPECT_EQ(view.unsafe_at(2), 30); }
 
-  EXPECT_EQ(*view.rbegin(), 40);
+    EXPECT_EQ(*view.rbegin(), 40);
 
-  ASSERT_TRUE(view.try_at(1).has_value());
-  EXPECT_EQ(view.try_at(1).value().get(), 20);
-  EXPECT_FALSE(view.try_at(view.size()).has_value());
-  EXPECT_EQ(view.try_at(view.size()).error(), reloco::error::out_of_bounds);
+    ASSERT_TRUE(view.try_at(1).has_value());
+    EXPECT_EQ(view.try_at(1).value().get(), 20);
+    EXPECT_FALSE(view.try_at(view.size()).has_value());
+    EXPECT_EQ(view.try_at(view.size()).error(), reloco::error::out_of_bounds);
 
-  ASSERT_TRUE(view.try_front().has_value());
-  EXPECT_EQ(view.try_front().value().get(), 10);
-  ASSERT_TRUE(view.try_back().has_value());
-  EXPECT_EQ(view.try_back().value().get(), 40);
-  ASSERT_TRUE(view.try_data().has_value());
-  EXPECT_EQ(view.try_data().value(), values);
+    ASSERT_TRUE(view.try_front().has_value());
+    EXPECT_EQ(view.try_front().value().get(), 10);
+    ASSERT_TRUE(view.try_back().has_value());
+    EXPECT_EQ(view.try_back().value().get(), 40);
+    ASSERT_TRUE(view.try_data().has_value());
+    EXPECT_EQ(view.try_data().value(), values);
 
-  reloco::span<int> empty;
-  EXPECT_FALSE(empty.try_data().has_value());
-  EXPECT_EQ(empty.try_data().error(), reloco::error::container_empty);
-  EXPECT_FALSE(empty.try_front().has_value());
-  EXPECT_FALSE(empty.try_back().has_value());
+    reloco::span<int> empty;
+    EXPECT_FALSE(empty.try_data().has_value());
+    EXPECT_EQ(empty.try_data().error(), reloco::error::container_empty);
+    EXPECT_FALSE(empty.try_front().has_value());
+    EXPECT_FALSE(empty.try_back().has_value());
+  }
 }
 
 TEST(SpanTest, ProvidesCheckedAndFallibleSubviews) {
+  RELOCO_UNSAFE(
+      "test code: casts recover the type the test stored; fixed test buffers are indexed within their bounds") {
 
-  uint32_t values[] = {0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00};
-  reloco::span<uint32_t> view(values);
+    uint32_t values[] = {0x11223344, 0x55667788, 0x99aabbcc, 0xddeeff00};
+    reloco::span<uint32_t> view(values);
 
-  const auto first = view.first(2);
-  EXPECT_EQ(first.size(), 2u);
-  EXPECT_EQ(first.front(), values[0]);
+    const auto first = view.first(2);
+    EXPECT_EQ(first.size(), 2u);
+    EXPECT_EQ(first.front(), values[0]);
 
-  const auto last = view.last(2);
-  EXPECT_EQ(last.size(), 2u);
-  EXPECT_EQ(last.front(), values[2]);
+    const auto last = view.last(2);
+    EXPECT_EQ(last.size(), 2u);
+    EXPECT_EQ(last.front(), values[2]);
 
-  ASSERT_TRUE(view.try_subspan(1, 2).has_value());
-  const auto middle = view.try_subspan(1, 2).value();
-  EXPECT_EQ(middle.size(), 2u);
-  EXPECT_EQ(middle.front(), values[1]);
-  EXPECT_FALSE(view.try_subspan(3, 2).has_value());
-  EXPECT_FALSE(view.try_first(5).has_value());
-  EXPECT_FALSE(view.try_last(5).has_value());
+    ASSERT_TRUE(view.try_subspan(1, 2).has_value());
+    const auto middle = view.try_subspan(1, 2).value();
+    EXPECT_EQ(middle.size(), 2u);
+    EXPECT_EQ(middle.front(), values[1]);
+    EXPECT_FALSE(view.try_subspan(3, 2).has_value());
+    EXPECT_FALSE(view.try_first(5).has_value());
+    EXPECT_FALSE(view.try_last(5).has_value());
 
-  const auto bytes = view.as_bytes();
-  EXPECT_EQ(bytes.size(), sizeof(values));
-  EXPECT_EQ(bytes.data(), reinterpret_cast<const std::byte *>(values));
+    const auto bytes = view.as_bytes();
+    EXPECT_EQ(bytes.size(), sizeof(values));
+    EXPECT_EQ(bytes.data(), reinterpret_cast<const std::byte *>(values));
 
-  reloco::span<const uint32_t> const_view = view;
-  EXPECT_EQ(const_view.data(), values);
-  EXPECT_EQ(const_view.size_bytes(), sizeof(values));
+    reloco::span<const uint32_t> const_view = view;
+    EXPECT_EQ(const_view.data(), values);
+    EXPECT_EQ(const_view.size_bytes(), sizeof(values));
+  }
 }
 
 TEST(SpanTest, Contains) {
-  int values[] = {1, 2, 3, 4, 5};
-  reloco::span<int> view(values);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {1, 2, 3, 4, 5};
+    reloco::span<int> view(values);
 
-  EXPECT_TRUE(view.contains(3));
-  EXPECT_FALSE(view.contains(42));
+    EXPECT_TRUE(view.contains(3));
+    EXPECT_FALSE(view.contains(42));
+  }
 }
 
 TEST(SpanTest, Sort) {
-  int values[] = {5, 3, 1, 4, 2};
-  reloco::span<int> view(values);
-  view.sort();
-  EXPECT_TRUE(std::is_sorted(view.begin(), view.end()));
-  EXPECT_EQ(view[0], 1);
-  EXPECT_EQ(view[4], 5);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {5, 3, 1, 4, 2};
+    reloco::span<int> view(values);
+    view.sort();
+    EXPECT_TRUE(std::is_sorted(view.begin(), view.end()));
+    EXPECT_EQ(view[0], 1);
+    EXPECT_EQ(view[4], 5);
+  }
 }
 
 TEST(SpanTest, SortBy) {
-  int values[] = {5, 3, 1, 4, 2};
-  reloco::span<int> view(values);
-  view.sort_by([](int a, int b) { return a > b; });
-  EXPECT_EQ(view[0], 5);
-  EXPECT_EQ(view[4], 1);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {5, 3, 1, 4, 2};
+    reloco::span<int> view(values);
+    view.sort_by([](int a, int b) { return a > b; });
+    EXPECT_EQ(view[0], 5);
+    EXPECT_EQ(view[4], 1);
+  }
 }
 
 TEST(SpanTest, SortUnstable) {
-  int values[] = {5, 3, 1, 4, 2};
-  reloco::span<int> view(values);
-  view.sort_unstable();
-  EXPECT_TRUE(std::is_sorted(view.begin(), view.end()));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {5, 3, 1, 4, 2};
+    reloco::span<int> view(values);
+    view.sort_unstable();
+    EXPECT_TRUE(std::is_sorted(view.begin(), view.end()));
+  }
 }
 
 TEST(SpanTest, SortIsStableAndMatchesStdForLargeInputs) {
-  struct item {
-    int key;
-    int seq;
-  };
-  std::vector<item> items;
-  unsigned state = 12345;
-  for (int i = 0; i < 1000; ++i) {
-    state = state * 1664525u + 1013904223u;
-    items.push_back({static_cast<int>((state >> 16) % 37), i});
-  }
-  reloco::span<item> view(items.data(), items.size());
-  view.sort_by([](const item &a, const item &b) { return a.key < b.key; });
-  for (std::size_t i = 1; i < items.size(); ++i) {
-    ASSERT_LE(items[i - 1].key, items[i].key);
-    if (items[i - 1].key == items[i].key) {
-      ASSERT_LT(items[i - 1].seq, items[i].seq);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    struct item {
+      int key;
+      int seq;
+    };
+    std::vector<item> items;
+    unsigned state = 12345;
+    for (int i = 0; i < 1000; ++i) {
+      state = state * 1664525u + 1013904223u;
+      items.push_back({static_cast<int>((state >> 16) % 37), i});
+    }
+    reloco::span<item> view(items.data(), items.size());
+    view.sort_by([](const item &a, const item &b) { return a.key < b.key; });
+    for (std::size_t i = 1; i < items.size(); ++i) {
+      ASSERT_LE(items[i - 1].key, items[i].key);
+      if (items[i - 1].key == items[i].key) {
+        ASSERT_LT(items[i - 1].seq, items[i].seq);
+      }
     }
   }
 }
 
 TEST(SpanTest, SortByKeyAndCachedKey) {
-  int a[] = {-5, 3, -1, 4, 2, -3};
-  int b[] = {-5, 3, -1, 4, 2, -3};
-  reloco::span<int>(a).sort_by_key([](int v) { return v < 0 ? -v : v; });
-  int calls = 0;
-  ASSERT_TRUE(reloco::span<int>(b).sort_by_cached_key([&calls](int v) {
-    ++calls;
-    return v < 0 ? -v : v;
-  }));
-  EXPECT_EQ(calls, 6);
-  reloco::span<int> sa(a);
-  reloco::span<int> sb(b);
-  const std::vector<int> expected = {-1, 2, 3, -3, 4, -5};
-  EXPECT_TRUE(std::equal(sa.begin(), sa.end(), expected.begin()));
-  EXPECT_TRUE(std::equal(sb.begin(), sb.end(), expected.begin()));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int a[] = {-5, 3, -1, 4, 2, -3};
+    int b[] = {-5, 3, -1, 4, 2, -3};
+    reloco::span<int>(a).sort_by_key([](int v) { return v < 0 ? -v : v; });
+    int calls = 0;
+    ASSERT_TRUE(reloco::span<int>(b).sort_by_cached_key([&calls](int v) {
+      ++calls;
+      return v < 0 ? -v : v;
+    }));
+    EXPECT_EQ(calls, 6);
+    reloco::span<int> sa(a);
+    reloco::span<int> sb(b);
+    const std::vector<int> expected = {-1, 2, 3, -3, 4, -5};
+    EXPECT_TRUE(std::equal(sa.begin(), sa.end(), expected.begin()));
+    EXPECT_TRUE(std::equal(sb.begin(), sb.end(), expected.begin()));
+  }
 }
 
 TEST(SpanTest, SortUnstableByAndByKey) {
-  int a[] = {5, 3, 1, 4, 2};
-  reloco::span<int>(a).sort_unstable_by([](int x, int y) { return x > y; });
-  EXPECT_EQ(a[0], 5);
-  reloco::span<int>(a).sort_unstable_by_key([](int x) { return x; });
-  EXPECT_TRUE(std::is_sorted(std::begin(a), std::end(a)));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int a[] = {5, 3, 1, 4, 2};
+    reloco::span<int>(a).sort_unstable_by([](int x, int y) { return x > y; });
+    EXPECT_EQ(a[0], 5);
+    reloco::span<int>(a).sort_unstable_by_key([](int x) { return x; });
+    EXPECT_TRUE(std::is_sorted(std::begin(a), std::end(a)));
+  }
 }
 
 TEST(SpanTest, BinarySearch) {
-  int values[] = {1, 2, 3, 4, 5};
-  reloco::span<int> view(values);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {1, 2, 3, 4, 5};
+    reloco::span<int> view(values);
 
-  const auto found = view.binary_search(3);
-  ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(*found, 2u);
+    const auto found = view.binary_search(3);
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(*found, 2u);
 
-  EXPECT_FALSE(view.binary_search(42).has_value());
+    EXPECT_FALSE(view.binary_search(42).has_value());
+  }
 }
 
 TEST(SpanTest, BinarySearchBy) {
-  int values[] = {5, 4, 3, 2, 1};
-  reloco::span<int> view(values);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {5, 4, 3, 2, 1};
+    reloco::span<int> view(values);
 
-  const auto found = view.binary_search_by(3, [](int a, int b) { return a > b; });
-  ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(*found, 2u);
+    const auto found = view.binary_search_by(3, [](int a, int b) { return a > b; });
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(*found, 2u);
 
-  EXPECT_FALSE(view.binary_search_by(42, [](int a, int b) { return a > b; }).has_value());
+    EXPECT_FALSE(view.binary_search_by(42, [](int a, int b) { return a > b; }).has_value());
+  }
 }
 
 TEST(SpanTest, BinarySearchByKey) {
-  struct item {
-    int id;
-    int weight;
-  };
-  item items[] = {{1, 10}, {2, 20}, {3, 30}};
-  reloco::span<item> view(items);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    struct item {
+      int id;
+      int weight;
+    };
+    item items[] = {{1, 10}, {2, 20}, {3, 30}};
+    reloco::span<item> view(items);
 
-  const auto found = view.binary_search_by_key(20, [](const item &i) { return i.weight; });
-  ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(*found, 1u);
-  EXPECT_FALSE(view.binary_search_by_key(25, [](const item &i) { return i.weight; }).has_value());
-  EXPECT_FALSE(view.binary_search_by_key(99, [](const item &i) { return i.weight; }).has_value());
-  EXPECT_FALSE(reloco::span<item>().binary_search_by_key(1, [](const item &i) { return i.id; }).has_value());
+    const auto found = view.binary_search_by_key(20, [](const item &i) { return i.weight; });
+    ASSERT_TRUE(found.has_value());
+    EXPECT_EQ(*found, 1u);
+    EXPECT_FALSE(view.binary_search_by_key(25, [](const item &i) { return i.weight; }).has_value());
+    EXPECT_FALSE(view.binary_search_by_key(99, [](const item &i) { return i.weight; }).has_value());
+    EXPECT_FALSE(reloco::span<item>().binary_search_by_key(1, [](const item &i) { return i.id; }).has_value());
+  }
 }
 
 #if RELOCO_HAS_STD_SPAN
@@ -374,4 +410,41 @@ TEST(SpanTest, ChunkByGroupsRuns) {
 
   reloco::span<const int> empty;
   EXPECT_TRUE(empty.chunk_by([](int, int) { return true; }).empty());
+}
+
+namespace {
+struct wire_header {
+  std::uint16_t kind;
+  std::uint16_t length;
+};
+enum class wire_kind : std::uint8_t { ping, pong };
+struct wire_flagged {
+  bool live;
+};
+} // namespace
+
+RELOCO_FROM_BYTES(wire_header);
+
+TEST(FromBytesTest, BuiltInAndDeclaredTypes) {
+  static_assert(reloco::is_from_bytes_v<std::uint32_t>);
+  static_assert(reloco::is_from_bytes_v<const double>);
+  static_assert(reloco::is_from_bytes_v<std::byte>);
+  static_assert(reloco::is_from_bytes_v<wire_kind>);
+  static_assert(reloco::is_from_bytes_v<char[4]>);
+  static_assert(reloco::is_from_bytes_v<const wire_header[2]>);
+  static_assert(reloco::is_from_bytes_v<reloco::array<wire_header, 3>>);
+  static_assert(!reloco::is_from_bytes_v<bool>);
+  static_assert(!reloco::is_from_bytes_v<int *>);
+  static_assert(!reloco::is_from_bytes_v<wire_flagged>);
+  static_assert(!reloco::is_from_bytes_v<reloco::array<bool, 2>>);
+  SUCCEED();
+}
+
+TEST(FromBytesTest, TryCastToDeclaredType) {
+  alignas(wire_header) reloco::array<std::byte, 8> raw{};
+  raw[0] = std::byte{1};
+  const reloco::span<const std::byte> bytes(raw);
+  auto headers = bytes.try_cast_to<const wire_header>();
+  ASSERT_TRUE(headers);
+  EXPECT_EQ(headers->size(), 2U);
 }

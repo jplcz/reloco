@@ -28,10 +28,24 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "int_ops.hpp"
+#include "lifetime.hpp"
 
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <type_traits>
+
+#if defined(__has_include)
+#if __has_include(<version>)
+#include <version>
+#endif
+#endif
+#if defined(__cpp_lib_bit_cast) && __cpp_lib_bit_cast >= 201806L
+#include <bit>
+#define RELOCO_DETAIL_HAS_STD_BIT_CAST 1
+#else
+#define RELOCO_DETAIL_HAS_STD_BIT_CAST 0
+#endif
 
 namespace reloco {
 
@@ -350,6 +364,27 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_shr(T value, uns
     return reloco::unexpected(error::integer_overflow);
   }
   return static_cast<T>(value >> shift);
+}
+
+/**
+ * @brief The bits of @p from, read as a `To` of the same size: `std::bit_cast` limited to arithmetic types.
+ * @details Every bit pattern is a valid value of a non-bool arithmetic type, so the result is always valid (like
+ * Rust's `f64::to_bits`/`f64::from_bits`). `constexpr` only where the standard library has `std::bit_cast`.
+ */
+template <typename To, typename From> [[nodiscard]] inline To bit_cast(const From &from) noexcept {
+  static_assert(sizeof(To) == sizeof(From), "bit_cast: the two types must have the same size");
+  static_assert(std::is_arithmetic_v<To> && !std::is_same_v<To, bool> && std::is_arithmetic_v<From>,
+                "bit_cast: only between arithmetic types (every bit pattern of the target is a valid value)");
+#if RELOCO_DETAIL_HAS_STD_BIT_CAST
+  return std::bit_cast<To>(from);
+#else
+  To to{};
+  RELOCO_UNSAFE("to and from are distinct live objects of the same size (static_assert above), both trivially "
+                "copyable arithmetic values") {
+    std::memcpy(&to, &from, sizeof(To));
+  }
+  return to;
+#endif
 }
 
 } // namespace reloco

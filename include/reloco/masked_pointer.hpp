@@ -83,6 +83,7 @@
  * convenience alongside the existing `explicit operator bool()`.
  */
 
+#include "array.hpp"
 #include "detail/assert.hpp"
 #include "lifetime.hpp"
 #include "once_lock.hpp"
@@ -121,9 +122,9 @@ namespace detail {
  * above for exactly what this is (and is not) a defense against.
  */
 [[nodiscard]] inline uintptr_t generate_weak_process_cookie() noexcept {
-  // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
+  // Pointer <-> integer conversion is the purpose of this type.
   uintptr_t stack_addr = reinterpret_cast<uintptr_t>(&stack_addr);
-  // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
+  // Pointer <-> integer conversion is the purpose of this type.
   const uintptr_t code_addr = reinterpret_cast<uintptr_t>(&generate_weak_process_cookie);
   return avalanche_mix(stack_addr ^ avalanche_mix(code_addr));
 }
@@ -148,13 +149,15 @@ struct RELOCO_EXPORT sw_cookie_traits {
   using internal_type = uintptr_t;
 
   template <typename T> [[nodiscard]] static internal_type sign(T *ptr) noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
+    // Pointer <-> integer conversion is the purpose of this type.
     return reinterpret_cast<uintptr_t>(ptr) ^ cookie();
   }
 
   template <typename T> [[nodiscard]] static T *auth(internal_type val) noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<T *>(val ^ cookie()); }
+    // Pointer <-> integer conversion is the purpose of this type.
+    RELOCO_UNSAFE("val is a pointer value this type masked with the same cookie; unmasking gives it back unchanged") {
+      return reinterpret_cast<T *>(val ^ cookie());
+    }
   }
 
 private:
@@ -162,7 +165,7 @@ private:
   // RELOCO_API: one cookie for every module, see masked_pointer.ipp.
   [[nodiscard]] static RELOCO_API uintptr_t cookie() noexcept;
 
-  static inline once_lock<uintptr_t> g_cookie_{};
+  static inline const once_lock<uintptr_t> g_cookie_{};
 #else
   [[nodiscard]] static uintptr_t cookie() noexcept;
 #endif
@@ -184,8 +187,7 @@ private:
 // one module unmasks in another: RELOCO_API accessors (masked_pointer.ipp).
 struct RELOCO_EXPORT sw_signed_cookie_traits {
   struct internal_type {
-    // NOLINTNEXTLINE(reloco-no-c-array): fixed two-word cookie layout, POD by design.
-    uintptr_t x[2] = {};
+    reloco::array<uintptr_t, 2> x = {};
 
     [[nodiscard]] bool operator==(const internal_type &other) const noexcept {
       return x[0] == other.x[0] && x[1] == other.x[1];
@@ -194,7 +196,7 @@ struct RELOCO_EXPORT sw_signed_cookie_traits {
   };
 
   template <typename T> [[nodiscard]] static internal_type sign(T *ptr) noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
+    // Pointer <-> integer conversion is the purpose of this type.
     uintptr_t raw = reinterpret_cast<uintptr_t>(ptr);
     return {raw ^ obfuscation_cookie(), raw ^ sign_cookie()};
   }
@@ -210,8 +212,11 @@ struct RELOCO_EXPORT sw_signed_cookie_traits {
                                           "check failed -- possible memory corruption or tampering");
         RELOCO_TRAP();
       }
-    // NOLINTNEXTLINE(reloco-banned-construct): pointer <-> integer conversion is the purpose of this type.
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<T *>(val.x[0] ^ obfuscation_cookie()); }
+    // Pointer <-> integer conversion is the purpose of this type.
+    RELOCO_UNSAFE(
+        "val.x[0] is a pointer value masked with the same obfuscation cookie; unmasking gives it back unchanged") {
+      return reinterpret_cast<T *>(val.x[0] ^ obfuscation_cookie());
+    }
   }
 
 private:
@@ -220,8 +225,8 @@ private:
   [[nodiscard]] static RELOCO_API uintptr_t obfuscation_cookie() noexcept;
   [[nodiscard]] static RELOCO_API uintptr_t sign_cookie() noexcept;
 
-  static inline once_lock<uintptr_t> g_obfuscation_cookie_{};
-  static inline once_lock<uintptr_t> g_sign_cookie_{};
+  static inline const once_lock<uintptr_t> g_obfuscation_cookie_{};
+  static inline const once_lock<uintptr_t> g_sign_cookie_{};
 #else
   [[nodiscard]] static uintptr_t obfuscation_cookie() noexcept;
   [[nodiscard]] static uintptr_t sign_cookie() noexcept;
@@ -294,7 +299,6 @@ public:
   masked_pointer() noexcept : encoded_val_(AuthPolicy::template sign<T>(nullptr)) {}
 
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   masked_pointer(std::nullptr_t) noexcept : encoded_val_(AuthPolicy::template sign<T>(nullptr)) {}
 
   explicit masked_pointer(T *ptr) noexcept : encoded_val_(AuthPolicy::template sign<T>(ptr)) {}
@@ -318,13 +322,13 @@ public:
 
   // ---- Core Accessors ----
 
-  [[nodiscard]] T *get() const & noexcept RELOCO_LIFETIMEBOUND { return AuthPolicy::template auth<T>(encoded_val_); }
+  [[nodiscard]] T *get() const & noexcept { return AuthPolicy::template auth<T>(encoded_val_); }
 
   [[nodiscard]] T *get() const && = delete;
 
   // Enable ONLY if U (which is T) is not void
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  [[nodiscard]] U *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] U *operator->() const & noexcept {
     U *result = static_cast<U *>(get());
     RELOCO_ASSERT(result != nullptr, "Dereferencing null pointer");
     return result; // Optimized: don't call get() twice
@@ -332,10 +336,13 @@ public:
 
   // Enable ONLY if U (which is T) is not void
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
-  [[nodiscard]] U &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] U &operator*() const & noexcept {
     U *result = static_cast<U *>(get());
     RELOCO_ASSERT(result != nullptr, "Dereferencing null pointer");
-    RELOCO_UNSAFE("@@REASON@@") { return *result; } // Optimized: don't call get() twice
+    RELOCO_UNSAFE("result is not null (asserted above) and is the pointer this masked_pointer was built from, which "
+                  "its owner keeps alive") {
+      return *result;
+    } // Optimized: don't call get() twice
   }
 
   // ---- Modifiers ----
@@ -360,7 +367,7 @@ public:
    * @brief Matches Rust's `Option::take`: returns the current raw
    * pointer and resets `*this` to null, in one step.
    */
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns the stored caller-owned pointer by value.
+  // Returns the stored caller-owned pointer by value.
   [[nodiscard]] T *take() & noexcept {
     T *old = get();
     reset();
@@ -371,7 +378,7 @@ public:
    * @brief Matches Rust's `Option::replace`/`std::mem::replace`: stores
    * @p ptr and returns the raw pointer it replaced.
    */
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns the stored caller-owned pointer by value.
+  // Returns the stored caller-owned pointer by value.
   T *replace(T *ptr) & noexcept {
     T *old = get();
     reset(ptr);

@@ -16,11 +16,10 @@
  * allocation, and no runtime registration.
  *
  * Every operational method on @ref allocator_ref (`allocate`, `deallocate`,
- * `expand_in_place`, `reallocate`, `advise`) is `RELOCO_UNSAFE_BUFFER_USAGE`:
+ * `expand_in_place`, `reallocate`, `advise`) is marked `RELOCO_UNSAFE`:
  * there is no checked/bounds-tracked alternative for raw memory management
  * the way `span`/`array` offer `at()` alongside `unsafe_at()`, so the entire
- * interface is callable only from inside a
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` block.
+ * interface is callable only from inside a `RELOCO_UNSAFE("reason")` block.
  *
  * Every operation returns `reloco::result<T>` (`expected<T, reloco::error>`,
  * see `error.hpp`) rather than a dedicated `allocator_error` enum: its two
@@ -264,11 +263,10 @@ public:
    * @brief Allocates a block of at least `bytes` size, aligned to
    * `alignment`.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: the returned block is a raw,
-   * unchecked `void*` + size pair with no bounds tracking of its own, so
-   * every call site must be wrapped in
-   * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
-   * making the opt-in to raw memory management explicit and greppable.
+   * Marked `RELOCO_UNSAFE`: the returned block is a raw, unchecked `void*` +
+   * size pair with no bounds tracking of its own, so every call site must sit
+   * in a `RELOCO_UNSAFE("reason")` block, making the opt-in to raw memory
+   * management explicit, greppable and justified.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> allocate(
       std::size_t bytes, std::size_t alignment) const noexcept {
@@ -291,7 +289,7 @@ public:
 
   /**
    * @brief Releases a block previously returned by `allocate`/`reallocate`.
-   * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
+   * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   RELOCO_FREES(0)
   RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
@@ -304,12 +302,14 @@ public:
    * @brief Reports whether the bound backend supports in-place growth.
    */
   [[nodiscard]] constexpr bool can_expand_in_place() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->expand_in_place; }
+    RELOCO_UNSAFE("vtbl_ is null (a default-constructed handle) or a static vtable for the bound tag") {
+      return vtbl_ && vtbl_->expand_in_place;
+    }
   }
 
   /**
    * @brief Attempts to grow a block in place, without moving it.
-   * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
+   * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned") result<std::size_t> expand_in_place(
       void *ptr, std::size_t old_size, std::size_t new_size) const noexcept {
@@ -322,12 +322,14 @@ public:
    * @brief Reports whether the bound backend supports reallocation.
    */
   [[nodiscard]] constexpr bool can_reallocate() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->reallocate; }
+    RELOCO_UNSAFE("vtbl_ is null (a default-constructed handle) or a static vtable for the bound tag") {
+      return vtbl_ && vtbl_->reallocate;
+    }
   }
 
   /**
    * @brief Resizes a block, possibly moving it.
-   * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
+   * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   RELOCO_FREES(0)
   [[nodiscard]] RELOCO_UNSAFE(
@@ -343,12 +345,14 @@ public:
    * @brief Reports whether the bound backend accepts usage advice.
    */
   [[nodiscard]] constexpr bool can_advise() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return vtbl_ && vtbl_->advise; }
+    RELOCO_UNSAFE("vtbl_ is null (a default-constructed handle) or a static vtable for the bound tag") {
+      return vtbl_ && vtbl_->advise;
+    }
   }
 
   /**
    * @brief Hints at the intended access pattern for a block.
-   * See @ref allocate for why this is `RELOCO_UNSAFE_BUFFER_USAGE`.
+   * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   RELOCO_UNSAFE("callers pass a live block this allocator returned")
   void advise(void *ptr, std::size_t bytes, usage_hint hint) const noexcept {
@@ -397,7 +401,8 @@ private:
       }
     } else if constexpr (detail::has_allocator_expand_in_place<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
+                      "allocator_ref<Tag> was bound to; the caller passes a block from it") {
           auto &typed = *static_cast<context_type *>(ctx);
           return allocator_traits<Tag>::expand_in_place(value_ref<context_type>(typed), ptr, old_size, new_size);
         }
@@ -412,7 +417,10 @@ private:
     if constexpr (std::is_void_v<context_type>) {
       if constexpr (detail::has_stateless_allocator_reallocate<Tag>::value) {
         return +[](void *, void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept {
-          return allocator_traits<Tag>::reallocate(ptr, old_size, new_size, alignment);
+          RELOCO_UNSAFE("a vtable entry reached only through allocator_ref::reallocate, whose own contract (a block of "
+                        "this allocator with its size) the caller met") {
+            return allocator_traits<Tag>::reallocate(ptr, old_size, new_size, alignment);
+          }
         };
       } else {
         return static_cast<result<mem_block> (*)(void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
@@ -420,7 +428,8 @@ private:
       }
     } else if constexpr (detail::has_allocator_reallocate<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
+                      "allocator_ref<Tag> was bound to; the caller passes a block from it") {
           auto &typed = *static_cast<context_type *>(ctx);
           return allocator_traits<Tag>::reallocate(value_ref<context_type>(typed), ptr, old_size, new_size, alignment);
         }
@@ -443,7 +452,8 @@ private:
       }
     } else if constexpr (detail::has_allocator_advise<Tag>::value) {
       return +[](void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
+                      "allocator_ref<Tag> was bound to; the caller passes a block from it") {
           auto &typed = *static_cast<context_type *>(ctx);
           allocator_traits<Tag>::advise(value_ref<context_type>(typed), ptr, bytes, hint);
         }
@@ -534,18 +544,22 @@ namespace detail {
  * over, and the old block released. `reallocate` is optional for an allocator (see `allocator_traits`), so
  * containers that grow by resizing their buffer go through this. On failure the old block is untouched.
  */
+RELOCO_UNSAFE("callers pass a live block of alloc with its size, and use only the result afterwards")
 [[nodiscard]] inline result<mem_block> reallocate_bytes(allocator_ref alloc, void *ptr, std::size_t old_size,
                                                         std::size_t new_size, std::size_t alignment) noexcept {
   if (alloc.can_reallocate()) {
-    RELOCO_UNSAFE("@@REASON@@") { return alloc.reallocate(ptr, old_size, new_size, alignment); }
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of alloc with old_size, as reallocate requires") {
+      return alloc.reallocate(ptr, old_size, new_size, alignment);
+    }
   }
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("this function's contract: ptr is a live block of alloc with old_size bytes; the new block holds at "
+                "least new_size, and keep is at most both") {
     auto block = alloc.allocate(new_size, alignment);
     if (!block) {
       return block;
     }
     const std::size_t keep = old_size < new_size ? old_size : new_size;
-    // NOLINTNEXTLINE(reloco-banned-construct): raw byte copy between two blocks of at least `keep` bytes.
+    // Raw byte copy between two blocks of at least `keep` bytes.
     std::memcpy(block->ptr, ptr, keep);
     alloc.deallocate(ptr, old_size);
     return block;

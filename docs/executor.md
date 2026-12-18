@@ -15,15 +15,15 @@ so it works in a kernel, an interrupt-driven firmware or a plain test.
 ## How
 
 ```cpp
-reloco::static_executor<4> ex;     // room for 4 tasks at once
-reloco::timer_queue<4> timers;     // room for 4 pending sleepers
-
-reloco::task<void> blink(reloco::static_executor<4> *ex, reloco::timer_queue<4> *timers) {
-  (void)co_await reloco::sleep_until(*timers, ex->current_waker(), timers->now() + 100);
+reloco::task<void> blink(const reloco::timer_queue<4> &timers) {
+  (void)co_await reloco::sleep_until(timers, timers.now() + 100);
   // ... 100 ticks later ...
 }
 
-(void)ex.try_spawn(blink(&ex, &timers));
+reloco::timer_queue<4> timers;     // room for 4 pending sleepers
+reloco::static_executor<4> ex;     // room for 4 tasks at once; declared after what its tasks borrow
+
+(void)ex.try_spawn(blink(timers));
 for (;;) {
   ex.run_until_idle();             // resume everything that was woken
   timers.advance_to(read_hardware_tick()); // wakes the sleepers that are due
@@ -34,9 +34,14 @@ for (;;) {
   `error::capacity_exceeded` when all slots are busy.
 - `run_until_idle()` resumes ready tasks until none is ready and returns how
   many resumes happened. Finished tasks free their slot.
-- `current_waker()` is valid while a task is being resumed; pass it to anything
-  that must wake the task later. A waker's `wake()` is a single atomic store, so
-  an interrupt handler may call it.
+- Each resume hands the task its slot's waker, as a Rust executor passes a
+  `Context` to `poll`. Tasks never name the executor: a leaf awaitable reads the
+  waker in `await_suspend` with `reloco::current_waker(handle)` and keeps a copy
+  (`sleep_until` does this). Awaited tasks inherit the waker of the task that
+  awaits them. A waker's `wake()` is a single atomic store, so an interrupt
+  handler may call it.
+- Tasks borrow what they were given until they finish, so declare the executor
+  after the objects its tasks borrow: it is destroyed, with its tasks, first.
 - `block_on(task<T>, idle)` runs one task to completion and returns its
   `result<T>`. When nothing is ready it calls `idle()` (for example a
   wait-for-interrupt instruction, or advancing a fake clock in a test).

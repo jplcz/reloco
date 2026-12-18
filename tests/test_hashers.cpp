@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/flat_hash_map.hpp>
 #include <reloco/siphash.hpp>
@@ -15,17 +16,21 @@
 namespace {
 
 std::vector<std::byte> counting(std::size_t n, unsigned mul = 1, unsigned add = 0) {
-  std::vector<std::byte> out(n);
-  for (std::size_t i = 0; i < n; ++i)
-    out[i] = static_cast<std::byte>((i * mul + add) & 0xFFU);
-  return out;
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<std::byte> out(n);
+    for (std::size_t i = 0; i < n; ++i)
+      out[i] = static_cast<std::byte>((i * mul + add) & 0xFFU);
+    return out;
+  }
 }
 
-reloco::span<const std::byte> bytes_of(const std::vector<std::byte> &v) {
+reloco::span<const std::byte> bytes_of(const std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) {
   return reloco::span<const std::byte>(v.data(), v.size());
 }
 
-reloco::span<const std::byte> bytes_of(const char *text) { return reloco::string_view(text).as_bytes(); }
+reloco::span<const std::byte> bytes_of(const char *text RELOCO_LIFETIMEBOUND) {
+  return reloco::string_view(text).as_bytes();
+}
 
 constexpr reloco::siphash_key reference_key{0x0706050403020100ULL, 0x0f0e0d0c0b0a0908ULL}; // bytes 00..0f
 

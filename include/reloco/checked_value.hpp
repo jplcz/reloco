@@ -37,7 +37,7 @@ namespace reloco {
  * - There is no aliasing/exclusivity analysis: this only prevents *using a
  *   value after it has been moved from*, not general reference aliasing.
  */
-template <typename T> class RELOCO_CONSUMABLE(unconsumed) checked_value {
+template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(unconsumed) checked_value {
   static_assert(std::is_nothrow_move_constructible_v<T>, "T must be nothrow move constructible");
   // CTAD deduces checked_value<std::nullptr_t> from a bare `nullptr` literal
   // (`checked_value v(nullptr);`), silently bypassing the null-checking
@@ -103,10 +103,9 @@ public:
    * via `-Wconsumed`, or by construction just above) and repeated `get()`
    * overhead is unacceptable on a hot path.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: under Clang's
-   * `-Wunsafe-buffer-usage`, every call site must be wrapped in
-   * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
-   * making the opt-out to the unsafe tier explicit and greppable at each use.
+   * Marked `RELOCO_UNSAFE`: reloco-tidy requires every call site to sit in a
+   * `RELOCO_UNSAFE("why it is sound")` block, making the opt-out to the unsafe
+   * tier explicit, greppable and justified at each use.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr T &unsafe_get() & noexcept
       RELOCO_LIFETIMEBOUND {
@@ -223,10 +222,11 @@ struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it 
  * so a bypassed (disabled) assert still fails safely with a null dereference
  * rather than reading stale/dangling memory.
  */
-// NOLINTNEXTLINE(reloco-pointer-annotation): specialisation for raw pointers; the pointee is not owned.
+// Specialisation for raw pointers; the pointee is not owned.
 template <typename T> class RELOCO_CONSUMABLE(unconsumed) checked_value<T *> {
 public:
   /** @brief Wraps @p value (possibly null) in a fresh, unconsumed wrapper. */
+  RELOCO_UNSAFE("callers pass null or a live T that outlives every use of this wrapper: operator* dereferences it")
   constexpr explicit checked_value(T *value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : value_(value) {}
 
   checked_value(const checked_value &) = delete;
@@ -256,7 +256,6 @@ public:
    * manually, or prefer `operator*`/`operator->`, which check for you.
    */
   // returns the held raw pointer by value; the pointee is not owned by this object.
-  // NOLINTNEXTLINE(reloco-lifetime-annotations)
   [[nodiscard]] constexpr T *get() const & noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
@@ -277,7 +276,6 @@ public:
    * wrapper's typestate.
    */
   // returns the held raw pointer by value; the pointee is not owned by this object.
-  // NOLINTNEXTLINE(reloco-lifetime-annotations)
   [[nodiscard]] constexpr T *take() && noexcept RELOCO_CALLABLE_WHEN("unconsumed") RELOCO_SET_TYPESTATE(consumed) {
     RELOCO_ASSERT(!moved_from_, "checked_value: take() after move");
     moved_from_ = true;
@@ -290,7 +288,10 @@ public:
   constexpr T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
-    RELOCO_UNSAFE("@@REASON@@") { return *value_; }
+    RELOCO_UNSAFE("value_ is not null (asserted above, never disabled) and is the live T the constructor's caller "
+                  "promised outlives this wrapper") {
+      return *value_;
+    }
   }
 
   /** @brief Member access on the pointee. Traps if moved from or null. */
@@ -309,10 +310,9 @@ public:
    * not dereference; combine with @ref unsafe_deref, or check `is_null()`
    * manually, once moved-from state has already been ruled out.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: under Clang's
-   * `-Wunsafe-buffer-usage`, every call site must be wrapped in
-   * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
-   * making the opt-out to the unsafe tier explicit and greppable at each use.
+   * Marked `RELOCO_UNSAFE`: reloco-tidy requires every call site to sit in a
+   * `RELOCO_UNSAFE("why it is sound")` block, making the opt-out to the unsafe
+   * tier explicit, greppable and justified at each use.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from") constexpr T *unsafe_get() const & noexcept {
     RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
@@ -331,7 +331,7 @@ public:
    * non-null (for example via `is_null()`/`operator bool()`) and the
    * checked `operator*`/`operator->` overhead is unacceptable on a hot path.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`, same call-site requirement as
+   * Marked `RELOCO_UNSAFE`, same call-site requirement as
    * @ref unsafe_get.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from and is not null") constexpr T &unsafe_deref()
@@ -347,7 +347,10 @@ public:
   /** @brief Explicit, Rust-`Clone`-style copy of the pointer value itself. */
   [[nodiscard]] constexpr checked_value clone() const noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
     RELOCO_ASSERT(!moved_from_, "checked_value: clone() after move");
-    return checked_value(value_);
+    RELOCO_UNSAFE("the copy wraps the same pointer, which this wrapper's constructor caller vouched for (null or a T "
+                  "outliving every use)") {
+      return checked_value(value_);
+    }
   }
 
   /**

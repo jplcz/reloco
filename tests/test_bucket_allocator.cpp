@@ -25,7 +25,11 @@ protected:
   static constexpr std::size_t slab_bytes = (blocks_per_slab + 1) * 128;
 
   bucket_allocator<null_mutex, 16, 32, 64, 128> pool{alignment, heap_ref(), slab_bytes};
-  allocator_ref ref{pool.ref()};
+  allocator_ref ref;
+
+  RELOCO_UNSAFE(
+      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
+  BucketAllocatorTest() : ref{pool.ref()} {}
 };
 
 TEST_F(BucketAllocatorTest, IsNeitherCopyableNorMovable) {
@@ -112,19 +116,23 @@ TEST_F(BucketAllocatorTest, DeallocateTranslatesTruncatedSizeToExactBucketSize) 
 }
 
 TEST_F(BucketAllocatorTest, AllocatedBlocksAreDistinctAcrossBucketsAndRefills) {
-  constexpr int count = 50;
-  void *ptrs[count];
-  for (int i = 0; i < count; ++i) {
-    const std::size_t size = 8 + static_cast<std::size_t>(i % 4) * 30; // spans all 4 buckets
-    RELOCO_UNSAFE("the pool owns the blocks; the test only compares their addresses") {
-      auto res = ref.allocate(size, 4);
-      ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
-      ptrs[i] = res->ptr;
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    constexpr int count = 50;
+    void *ptrs[count];
+    for (int i = 0; i < count; ++i) {
+      const std::size_t size = 8 + static_cast<std::size_t>(i % 4) * 30; // spans all 4 buckets
+      RELOCO_UNSAFE("the pool owns the blocks; the test only compares their addresses") {
+        auto res = ref.allocate(size, 4);
+        ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
+        ptrs[i] = res->ptr;
+      }
     }
-  }
-  for (int i = 0; i < count; ++i) {
-    for (int j = i + 1; j < count; ++j) {
-      RELOCO_UNSAFE("the pool owns the blocks; the test only compares their addresses") { EXPECT_NE(ptrs[i], ptrs[j]); }
+    for (int i = 0; i < count; ++i) {
+      for (int j = i + 1; j < count; ++j) {
+        RELOCO_UNSAFE("the pool owns the blocks; the test only compares their addresses") {
+          EXPECT_NE(ptrs[i], ptrs[j]);
+        }
+      }
     }
   }
 }

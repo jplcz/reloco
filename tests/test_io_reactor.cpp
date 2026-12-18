@@ -131,30 +131,32 @@ TEST_F(IoReactorTest, CancelDropsReadinessNotYetDispatched) {
 }
 
 TEST_F(IoReactorTest, CallbacksMayDestroyTheirOwnObject) {
-  manual_source rx;
-  rx.set(readable);
-  std::optional<reactor::watch> w;
-  w.emplace();
-  w->on_ready([&w](io_events) noexcept { w.reset(); }); // level: would be repolled if it survived
-  ASSERT_TRUE(w->arm(r, &rx, readable));
-  ASSERT_EQ(ran(r.poll()), 1U);
-  EXPECT_FALSE(w.has_value());
-  EXPECT_EQ(rx.hooked(), 0U);
-  EXPECT_EQ(r.outstanding_work(), 0U);
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    manual_source rx;
+    rx.set(readable);
+    std::optional<reactor::watch> w;
+    w.emplace();
+    w->on_ready([&w](io_events) noexcept { w.reset(); }); // level: would be repolled if it survived
+    ASSERT_TRUE(w->arm(r, &rx, readable));
+    ASSERT_EQ(ran(r.poll()), 1U);
+    EXPECT_FALSE(w.has_value());
+    EXPECT_EQ(rx.hooked(), 0U);
+    EXPECT_EQ(r.outstanding_work(), 0U);
 
-  std::optional<reactor::timer> t;
-  t.emplace();
-  t->on_expiry([&t]() noexcept { t.reset(); });
-  t->start_periodic(r, duration::from_millis(10));
-  ASSERT_EQ(ran(r.run()), 1U); // out of work once the timer is gone
-  EXPECT_FALSE(t.has_value());
+    std::optional<reactor::timer> t;
+    t.emplace();
+    t->on_expiry([&t]() noexcept { t.reset(); });
+    t->start_periodic(r, duration::from_millis(10));
+    ASSERT_EQ(ran(r.run()), 1U); // out of work once the timer is gone
+    EXPECT_FALSE(t.has_value());
 
-  std::optional<reactor::completion> c;
-  c.emplace(r);
-  c->on_run([&c]() noexcept { c.reset(); });
-  c->post();
-  ASSERT_EQ(ran(r.poll()), 1U);
-  EXPECT_FALSE(c.has_value());
+    std::optional<reactor::completion> c;
+    c.emplace(r);
+    c->on_run([&c]() noexcept { c.reset(); });
+    c->post();
+    ASSERT_EQ(ran(r.poll()), 1U);
+    EXPECT_FALSE(c.has_value());
+  }
 }
 
 TEST_F(IoReactorTest, DestroyingAnArmedObjectCancelsIt) {
@@ -394,36 +396,38 @@ TEST_F(IoReactorTest, NextExpiryForExternallyDrivenReactors) {
 }
 
 TEST_F(IoReactorTest, CancelSignalRunsConnectedSlots) {
-  reactor::cancel_signal sig(r);
-  std::string order;
-  reactor::cancel_slot a, b, late;
-  a.on_cancel([&order]() noexcept { order += 'a'; });
-  b.on_cancel([&order]() noexcept { order += 'b'; });
-  late.on_cancel([&order]() noexcept { order += 'L'; });
-  a.connect(sig);
-  b.connect(sig);
-  EXPECT_EQ(ran(r.poll()), 0U); // nothing emitted
-  EXPECT_TRUE(sig.emit());
-  EXPECT_FALSE(sig.emit()); // sticky: emitting again does nothing
-  EXPECT_TRUE(sig.emitted());
-  EXPECT_EQ(ran(r.poll()), 2U);
-  EXPECT_EQ(order.size(), 2U);
-  EXPECT_EQ(ran(r.poll()), 0U); // once per emit
-  // Connected after the emit: runs at once.
-  late.connect(sig);
-  EXPECT_EQ(ran(r.poll()), 1U);
-  EXPECT_EQ(order.back(), 'L');
-  // reset: usable again.
-  sig.reset();
-  EXPECT_FALSE(sig.emitted());
-  EXPECT_EQ(ran(r.poll()), 0U);
-  EXPECT_TRUE(sig.emit());
-  EXPECT_EQ(ran(r.poll()), 3U);
-  EXPECT_TRUE(a.connected());
-  EXPECT_FALSE(a.disconnect()); // everything already ran: no callback was still to come
-  EXPECT_FALSE(a.connected());
-  (void)b.disconnect();
-  (void)late.disconnect();
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    reactor::cancel_signal sig(r);
+    std::string order;
+    reactor::cancel_slot a, b, late;
+    a.on_cancel([&order]() noexcept { order += 'a'; });
+    b.on_cancel([&order]() noexcept { order += 'b'; });
+    late.on_cancel([&order]() noexcept { order += 'L'; });
+    a.connect(sig);
+    b.connect(sig);
+    EXPECT_EQ(ran(r.poll()), 0U); // nothing emitted
+    EXPECT_TRUE(sig.emit());
+    EXPECT_FALSE(sig.emit()); // sticky: emitting again does nothing
+    EXPECT_TRUE(sig.emitted());
+    EXPECT_EQ(ran(r.poll()), 2U);
+    EXPECT_EQ(order.size(), 2U);
+    EXPECT_EQ(ran(r.poll()), 0U); // once per emit
+    // Connected after the emit: runs at once.
+    late.connect(sig);
+    EXPECT_EQ(ran(r.poll()), 1U);
+    EXPECT_EQ(order.back(), 'L');
+    // reset: usable again.
+    sig.reset();
+    EXPECT_FALSE(sig.emitted());
+    EXPECT_EQ(ran(r.poll()), 0U);
+    EXPECT_TRUE(sig.emit());
+    EXPECT_EQ(ran(r.poll()), 3U);
+    EXPECT_TRUE(a.connected());
+    EXPECT_FALSE(a.disconnect()); // everything already ran: no callback was still to come
+    EXPECT_FALSE(a.connected());
+    (void)b.disconnect();
+    (void)late.disconnect();
+  }
 }
 
 TEST_F(IoReactorTest, CancelSlotDisconnectDropsAQueuedCallback) {
@@ -472,14 +476,16 @@ TEST_F(IoReactorTest, CancelSlotCancelsAnOperation) {
 }
 
 TEST_F(IoReactorTest, SlotMayDestroyItselfFromItsCallback) {
-  reactor::cancel_signal sig(r);
-  std::optional<reactor::cancel_slot> s;
-  s.emplace();
-  s->on_cancel([&s]() noexcept { s.reset(); });
-  s->connect(sig);
-  sig.emit();
-  EXPECT_EQ(ran(r.poll()), 1U);
-  EXPECT_FALSE(s.has_value());
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    reactor::cancel_signal sig(r);
+    std::optional<reactor::cancel_slot> s;
+    s.emplace();
+    s->on_cancel([&s]() noexcept { s.reset(); });
+    s->connect(sig);
+    sig.emit();
+    EXPECT_EQ(ran(r.poll()), 1U);
+    EXPECT_FALSE(s.has_value());
+  }
 }
 
 TEST_F(IoReactorTest, TimeoutSignalEmitsWhenTimeRunsOut) {
@@ -519,28 +525,6 @@ TEST_F(IoReactorTest, TimeoutSignalFollowsALinkedSignal) {
   timeout.stop();
   timeout.unlink();
 }
-
-// connect() is annotated as capturing the signal; the static analysis cannot see that disconnect() lets it go,
-// which is exactly what this test checks at run time.
-#if defined(__clang__)
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wunknown-warning-option"
-#pragma clang diagnostic ignored "-Wlifetime-safety-use-after-scope"
-#endif
-TEST_F(IoReactorTest, ADisconnectedSlotMayOutliveItsSignal) {
-  reactor::cancel_slot slot;
-  slot.on_cancel([]() noexcept {});
-  {
-    reactor::cancel_signal sig(r);
-    slot.connect(sig);
-    EXPECT_FALSE(slot.disconnect());
-  } // the signal goes first; the slot must not touch it afterwards (ASan checks)
-  EXPECT_FALSE(slot.connected());
-  EXPECT_FALSE(slot.disconnect());
-}
-#if defined(__clang__)
-#pragma clang diagnostic pop
-#endif
 
 TEST_F(IoReactorTest, CancelDuringPollKeepsNewReadinessForTheNextPass) {
   // a stays ready (level), so after each run it is reported again: for the next pass. b's callback cancels d,

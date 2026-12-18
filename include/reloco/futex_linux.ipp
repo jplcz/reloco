@@ -30,10 +30,13 @@ namespace detail {
 // required (is_always_lock_free on every target reloco cares about) to
 // share std::uint32_t's object representation and alignment, so
 // reinterpret_cast-ing its address is well-defined here specifically.
-inline std::uint32_t *raw_addr(const futex_word &word) noexcept {
+inline std::uint32_t *raw_addr(const futex_word &word RELOCO_LIFETIMEBOUND) noexcept {
   // Reinterprets the futex word as the 32-bit address the syscall takes; the word is properly aligned.
 
-  RELOCO_UNSAFE("@@REASON@@") { return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word)); }
+  RELOCO_UNSAFE("the futex word is an atomic<uint32_t> with the layout and alignment of uint32_t; the syscall reads "
+                "and writes it atomically") {
+    return const_cast<std::uint32_t *>(reinterpret_cast<const std::uint32_t *>(&word));
+  }
 }
 
 inline long futex_syscall(std::uint32_t *addr, int futex_op, std::uint32_t val,

@@ -132,7 +132,9 @@ public:
   }
 
   /** @brief Releases a lock held by the calling thread. */
-  RELOCO_LEAVE_ATOMIC void unlock() & noexcept RELOCO_RELEASE() { locked_.store(false, std::memory_order_release); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_LEAVE_ATOMIC void unlock() & noexcept RELOCO_RELEASE() {
+    locked_.store(false, std::memory_order_release);
+  }
 
   /**
    * @brief Best-effort snapshot of whether the lock is currently held,

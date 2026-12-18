@@ -24,9 +24,9 @@ void bad_std_function_outlives_capture() {
   std::function<long()> f;
   {
     std::string s(40, 'x');
-    f = [&s]() { return static_cast<long>(s.size()); };
+    f = [&s]() { return static_cast<long>(s.size()); }; // expect: reloco-borrow @dies
   }
-  sink(f()); // expect: reloco-borrow-check
+  sink(f()); // expect: reloco-borrow @dies
 }
 
 // case: good std_function_captures_copy run
@@ -44,9 +44,9 @@ void bad_inplace_function_outlives_capture() {
   reloco::inplace_function<long()> f;
   {
     std::string s(40, 'x');
-    f = [&s]() noexcept { return static_cast<long>(s.size()); };
+    f = [&s]() noexcept { return static_cast<long>(s.size()); }; // expect: reloco-borrow @dies
   }
-  sink(f()); // expect: reloco-borrow-check
+  sink(f()); // expect: reloco-borrow @dies
 }
 
 // case: bad call_invalidates_reference run
@@ -56,8 +56,8 @@ void bad_call_invalidates_reference() {
     for (int i = 0; i < 64; ++i)
       v.push_back(i);
   };
-  int &r = v[0];
-  grow(); // expect: reloco-borrow-check
+  int &r = v.at(0);
+  grow(); // expect: reloco-borrow
   sink(r);
 }
 
@@ -69,7 +69,7 @@ void good_call_before_reference() {
       v.push_back(i);
   };
   grow();
-  int &r = v[0];
+  int &r = v.at(0);
   sink(r);
 }
 
@@ -77,6 +77,6 @@ void good_call_before_reference() {
 void good_reading_closure_with_reference() {
   std::vector<int> v(1, 7);
   auto size = [&]() { return static_cast<long>(v.size()); };
-  const int &r = v[0];
+  const int &r = v.at(0);
   sink(size() + r); // the call only reads `v`, and `r` is a shared borrow
 }

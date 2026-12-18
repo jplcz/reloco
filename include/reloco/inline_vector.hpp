@@ -64,9 +64,8 @@
  *
  * Like `vector.hpp`/`array.hpp`/`inplace_function.hpp`, this file performs
  * raw pointer arithmetic and placement-new/-delete into its own byte
- * buffer with no bounds-tracked alternative, so its `namespace reloco` body
- * is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`.
+ * buffer with no bounds-tracked alternative, so those statements sit in narrow
+ * `RELOCO_UNSAFE("reason")` blocks.
  */
 
 #include "alignment.hpp"
@@ -97,6 +96,14 @@ namespace detail {
 template <typename T, std::size_t Capacity> struct inline_vector_storage {
   RELOCO_UNSAFE("raw storage: the first size() slots hold live elements")
   alignas(effective_alignment_v<T>) std::byte storage_bytes_[sizeof(T) * Capacity];
+
+  /** @brief The address of the slots, for the container's base; static so a constructor's mem-initializer can call
+   * it once this storage base is constructed. */
+  [[nodiscard]] static constexpr std::byte *inline_slots(inline_vector_storage &s RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("only the address is taken: the container's base tracks which slots hold live elements") {
+      return s.storage_bytes_;
+    }
+  }
 };
 
 } // namespace detail
@@ -121,7 +128,8 @@ public:
   using typename base_t::size_type;
   using typename base_t::value_type;
 
-  constexpr inline_vector() noexcept : base_t(this->storage_bytes_, Capacity) {}
+  constexpr inline_vector() noexcept
+      : base_t(detail::inline_vector_storage<T, Capacity>::inline_slots(*this), Capacity) {}
 
   /**
    * @brief Copies @p items into a new inline_vector; `error::capacity_exceeded` if more than `Capacity` elements
@@ -151,8 +159,10 @@ public:
   inline_vector(const inline_vector &) = delete;
   inline_vector &operator=(const inline_vector &) = delete;
 
-  inline_vector(inline_vector &&other) noexcept : base_t(this->storage_bytes_, Capacity) {
-    RELOCO_UNSAFE("@@REASON@@") {
+  inline_vector(inline_vector &&other) noexcept
+      : base_t(detail::inline_vector_storage<T, Capacity>::inline_slots(*this), Capacity) {
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is a "
+                  "different container of T (a move constructor), left empty") {
       base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
     }
   }
@@ -160,7 +170,8 @@ public:
   inline_vector &operator=(inline_vector &&other) noexcept {
     if (this != &other) {
       this->clear();
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is not "
+                    "this (checked above), and this was cleared or is replaced whole") {
         base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
       }
     }
@@ -168,7 +179,10 @@ public:
   }
 
   ~inline_vector() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // ---- fallible cloning (see concepts.hpp) ----
@@ -197,7 +211,8 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("T's operation table is never null; clone_range copies this container's live elements into the "
+                  "clone's reserved, empty storage") {
       if (detail::get_operations_for<T>()->clone_range) {
 
         if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,
@@ -241,7 +256,7 @@ public:
    * reached (or is about to be) but the caller still wants a growable
    * container.
    */
-  [[nodiscard]] result<vector<T>> try_to_vector(allocator_ref alloc) const & noexcept {
+  [[nodiscard]] result<vector<T>> try_to_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND) const & noexcept {
     auto vec_res = vector<T>::try_allocate(alloc, this->size());
     if (!vec_res)
       return reloco::unexpected(vec_res.error());
@@ -269,7 +284,7 @@ public:
    * consuming `*this` (which is left empty regardless of success or
    * failure).
    */
-  [[nodiscard]] result<vector<T>> try_to_vector(allocator_ref alloc) && noexcept {
+  [[nodiscard]] result<vector<T>> try_to_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND) && noexcept {
     auto vec_res = vector<T>::try_allocate(alloc, this->size());
     if (!vec_res) {
       this->clear();

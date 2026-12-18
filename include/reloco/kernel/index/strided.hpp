@@ -27,7 +27,7 @@ public:
     using value_type = proven_index<Tag>;
     using difference_type = std::ptrdiff_t;
 
-    // NOLINTNEXTLINE(reloco-checked-operator): bounded by the domain; checks opt-in
+    // Bounded by the domain; checks opt-in
     [[nodiscard]] constexpr proven_index<Tag> operator*() const noexcept {
       RELOCO_KERNEL_CHECK(k_ < count_, "strided_domain: dereferenced an end iterator");
       return detail::index_access::make<Tag>(k_ * step_);

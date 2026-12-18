@@ -180,7 +180,7 @@ public:
       // Runs on the spawned thread, right after captured_f() returns (in
       // either branch below): decrements the shared completion counter
       // and wakes up a `~thread_scope()` blocked waiting on it.
-      // NOLINTNEXTLINE(reloco-rule-of-five): local aggregate initialised in place; never copied or moved.
+      // Local aggregate initialised in place; never copied or moved.
       struct completion_guard {
         shared_ptr<detail::scope_data> shared_data;
 

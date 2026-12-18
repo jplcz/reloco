@@ -13,13 +13,12 @@ namespace reloco {
 template <typename T> class RELOCO_POINTER static_bounds_policy {
 public:
   constexpr static_bounds_policy() noexcept = default;
-  constexpr static_bounds_policy(T *b, T *e) noexcept : begin_(b), end_(e) {
+  constexpr static_bounds_policy(T *b RELOCO_LIFETIMEBOUND, T *e RELOCO_LIFETIMEBOUND) noexcept : begin_(b), end_(e) {
     RELOCO_DEBUG_ASSERT(begin_ <= end_, "Pointer ordering failure");
   }
 
   template <typename U, std::enable_if_t<std::is_same_v<const U, T>, int> = 0>
   // iterator/handle constructed from its position by the owning container or macro.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr static_bounds_policy(const static_bounds_policy<U> &other) noexcept
       : begin_(other.begin_), end_(other.end_) {}
 
@@ -32,7 +31,8 @@ public:
       RELOCO_ASSERT(n == 0, "iterator arithmetic out of bounds (range is empty)");
       return;
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the policy's begin_ and end_ bound one range and current lies within it (every step is checked here "
+                  "first), so the differences are well defined") {
       RELOCO_ASSERT(n >= 0 ? (end_ - current >= n) : (current - begin_ >= -n), "iterator arithmetic out of bounds");
     }
   }
@@ -54,17 +54,17 @@ private:
 template <typename Container, typename T> class RELOCO_POINTER dynamic_bounds_policy {
 public:
   constexpr dynamic_bounds_policy() noexcept = default;
-  constexpr explicit dynamic_bounds_policy(const Container *c) noexcept : container_(c) {}
+  constexpr explicit dynamic_bounds_policy(const Container *c RELOCO_LIFETIMEBOUND) noexcept : container_(c) {}
 
   template <typename UContainer, typename U, std::enable_if_t<std::is_same_v<const U, T>, int> = 0>
   // iterator/handle constructed from its position by the owning container or macro.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr dynamic_bounds_policy(const dynamic_bounds_policy<UContainer, U> &other) noexcept
       : container_(other.container_) {}
 
   constexpr void assert_deref(T *current) const noexcept {
     RELOCO_ASSERT(container_ != nullptr, "dereferencing uninitialized iterator");
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "container_ is not null (asserted above) and is the container this iterator was made from, which it borrows") {
       const T *begin = container_->unsafe_data();
       const T *end = begin + container_->size();
       RELOCO_ASSERT(current >= begin && current < end, "iterator out of bounds OR invalidated by reallocation");
@@ -74,7 +74,8 @@ public:
   constexpr void assert_math(T *current, std::ptrdiff_t n) const noexcept {
     RELOCO_ASSERT(container_ != nullptr, "arithmetic on uninitialized iterator");
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "container_ is not null (asserted above) and is the container this iterator was made from, which it borrows") {
       if (container_->empty()) {
         RELOCO_ASSERT(n == 0, "iterator arithmetic out of bounds (container is empty)");
         return;
@@ -111,7 +112,8 @@ public:
 
   constexpr contiguous_iterator() noexcept = default;
 
-  constexpr contiguous_iterator(pointer current, BoundsPolicy policy) noexcept : current_(current), policy_(policy) {
+  constexpr contiguous_iterator(pointer current RELOCO_LIFETIMEBOUND, BoundsPolicy policy) noexcept
+      : current_(current), policy_(policy) {
     // We can do an initial math check against +0 to ensure the starting
     // pointer is valid within the domain at creation time.
     policy_.assert_math(current_, 0);
@@ -120,9 +122,8 @@ public:
   // Implicit conversion to const_iterator (requires the policy to support it)
   template <typename U, typename UPolicy, std::enable_if_t<std::is_same_v<const U, T>, int> = 0>
   // iterator/handle constructed from its position by the owning container or macro.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr contiguous_iterator(const contiguous_iterator<U, UPolicy> &other) noexcept
-      : current_(other.unsafe_current()), policy_(other.policy()) {}
+      : current_(position_of(other)), policy_(other.policy()) {}
 
   // Deliberately *not* RELOCO_LIFETIMEBOUND: with no explicit parameter,
   // RELOCO_LIFETIMEBOUND binds the returned reference/pointer's lifetime to
@@ -139,7 +140,10 @@ public:
   // container it was created from.
   [[nodiscard]] constexpr reference operator*() const & noexcept {
     policy_.assert_deref(current_);
-    RELOCO_UNSAFE("@@REASON@@") { return *current_; }
+    RELOCO_UNSAFE("the policy asserted (never disabled) that current_ lies inside the live range of the container this "
+                  "iterator borrows") {
+      return *current_;
+    }
   }
 
   [[nodiscard]] constexpr pointer operator->() const & noexcept {
@@ -147,11 +151,10 @@ public:
     return current_;
   }
 
-  // NOLINTNEXTLINE(reloco-ref-qualified-member): an iterator is a handle; the element outlives it.
+  // An iterator is a handle; the element outlives it.
   [[nodiscard]] constexpr reference operator[](difference_type n) const & noexcept {
     policy_.assert_deref(current_ + n);
     // assert_deref(current_ + n) above validates the offset against the policy bounds.
-    // NOLINTNEXTLINE(reloco-signed-index)
     RELOCO_UNSAFE("the bounds policy checked that n stays within the range before indexing") { return current_[n]; }
   }
 
@@ -225,11 +228,19 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure the iterator points at an element") constexpr pointer
       unsafe_current() const && = delete;
-  [[nodiscard]] constexpr const BoundsPolicy &policy() const & noexcept { return policy_; }
+  [[nodiscard]] constexpr const BoundsPolicy &policy() const & noexcept RELOCO_LIFETIMEBOUND { return policy_; }
 
   [[nodiscard]] constexpr const BoundsPolicy &policy() const && = delete;
 
 private:
+  template <typename U, typename UPolicy>
+  [[nodiscard]] static constexpr pointer position_of(const contiguous_iterator<U, UPolicy> &other) noexcept {
+    RELOCO_UNSAFE("only the position is copied, never dereferenced here; the new iterator takes other's bounds, "
+                  "which every access checks first") {
+      return other.unsafe_current();
+    }
+  }
+
   pointer current_{nullptr};
   BoundsPolicy policy_{};
 };
@@ -283,18 +294,31 @@ template <typename T, typename P>
   using reverse_iterator = std::reverse_iterator<iterator>;                                                            \
   using const_reverse_iterator = std::reverse_iterator<const_iterator>;                                                \
   [[nodiscard]] constexpr iterator begin() & noexcept RELOCO_LIFETIMEBOUND {                                           \
-    return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));               \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));             \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr iterator end() & noexcept RELOCO_LIFETIMEBOUND {                                             \
-    return iterator((DataExpr) + (SizeExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));  \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr) + (SizeExpr),                                                                         \
+                      static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));                         \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {                               \
-    return const_iterator((DataExpr),                                                                                  \
-                          static_bounds_policy<std::add_const_t<ElementType>>((DataExpr), (DataExpr) + (SizeExpr)));   \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return const_iterator((DataExpr),                                                                                \
+                            static_bounds_policy<std::add_const_t<ElementType>>((DataExpr), (DataExpr) + (SizeExpr))); \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {                                 \
-    return const_iterator((DataExpr) + (SizeExpr),                                                                     \
-                          static_bounds_policy<std::add_const_t<ElementType>>((DataExpr), (DataExpr) + (SizeExpr)));   \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return const_iterator((DataExpr) + (SizeExpr),                                                                   \
+                            static_bounds_policy<std::add_const_t<ElementType>>((DataExpr), (DataExpr) + (SizeExpr))); \
+    }                                                                                                                  \
   }                                                                                                                    \
   RELOCO_GENERATE_CONTIGUOUS_ITERATOR_BOILERPLATE()
 
@@ -310,16 +334,30 @@ template <typename T, typename P>
   using reverse_iterator = std::reverse_iterator<iterator>;                                                            \
   using const_reverse_iterator = std::reverse_iterator<const_iterator>;                                                \
   [[nodiscard]] constexpr iterator begin() & noexcept RELOCO_LIFETIMEBOUND {                                           \
-    return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));               \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));             \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr iterator end() & noexcept RELOCO_LIFETIMEBOUND {                                             \
-    return iterator((DataExpr) + (SizeExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));  \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr) + (SizeExpr),                                                                         \
+                      static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));                         \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {                                     \
-    return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));               \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));             \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr iterator end() const & noexcept RELOCO_LIFETIMEBOUND {                                       \
-    return iterator((DataExpr) + (SizeExpr), static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));  \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr) + (SizeExpr),                                                                         \
+                      static_bounds_policy<ElementType>((DataExpr), (DataExpr) + (SizeExpr)));                         \
+    }                                                                                                                  \
   }                                                                                                                    \
   RELOCO_GENERATE_CONTIGUOUS_ITERATOR_BOILERPLATE()
 
@@ -337,17 +375,29 @@ template <typename T, typename P>
   using reverse_iterator = std::reverse_iterator<iterator>;                                                            \
   using const_reverse_iterator = std::reverse_iterator<const_iterator>;                                                \
   [[nodiscard]] constexpr iterator begin() & noexcept RELOCO_LIFETIMEBOUND {                                           \
-    return iterator((DataExpr), dynamic_bounds_policy<ContainerType, ElementType>(this));                              \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr), dynamic_bounds_policy<ContainerType, ElementType>(this));                            \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr iterator end() & noexcept RELOCO_LIFETIMEBOUND {                                             \
-    return iterator((DataExpr) + (SizeExpr), dynamic_bounds_policy<ContainerType, ElementType>(this));                 \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return iterator((DataExpr) + (SizeExpr), dynamic_bounds_policy<ContainerType, ElementType>(this));               \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {                               \
-    return const_iterator((DataExpr), dynamic_bounds_policy<ContainerType, std::add_const_t<ElementType>>(this));      \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return const_iterator((DataExpr), dynamic_bounds_policy<ContainerType, std::add_const_t<ElementType>>(this));    \
+    }                                                                                                                  \
   }                                                                                                                    \
   [[nodiscard]] constexpr const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {                                 \
-    return const_iterator((DataExpr) + (SizeExpr),                                                                     \
-                          dynamic_bounds_policy<ContainerType, std::add_const_t<ElementType>>(this));                  \
+    RELOCO_UNSAFE("the macro's contract: DataExpr points at SizeExpr live elements of this object, so DataExpr + "     \
+                  "SizeExpr is their end") {                                                                           \
+      return const_iterator((DataExpr) + (SizeExpr),                                                                   \
+                            dynamic_bounds_policy<ContainerType, std::add_const_t<ElementType>>(this));                \
+    }                                                                                                                  \
   }                                                                                                                    \
   RELOCO_GENERATE_CONTIGUOUS_ITERATOR_BOILERPLATE()
 

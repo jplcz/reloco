@@ -153,11 +153,17 @@ bool notRunAsWritten(const Stmt *s, ASTContext &ctx) {
   if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(s); as && llvm::isa<ArrayInitIndexExpr>(as->getIdx()))
     return true;
   DynTypedNodeList parents = ctx.getParents(*s);
+  const Stmt *child = s;
   while (!parents.empty()) {
     const DynTypedNode &p = parents[0];
     if (const auto *ps = p.get<Stmt>()) {
       if (llvm::isa<UnaryExprOrTypeTraitExpr, CXXNoexceptExpr, ArrayInitLoopExpr>(ps))
         return true;
+      // A coroutine's frame allocation, parameter copies, initial and final suspends are the compiler's, as a
+      // Rust async fn's state machine is: only the body is code as written.
+      if (const auto *cb = llvm::dyn_cast<CoroutineBodyStmt>(ps); cb && child != cb->getBody())
+        return true;
+      child = ps;
       if (const auto *ti = llvm::dyn_cast<CXXTypeidExpr>(ps); ti && !ti->isPotentiallyEvaluated())
         return true;
       parents = ctx.getParents(*ps);
@@ -642,8 +648,11 @@ bool UnsafeCheck::unsafeFieldType(QualType t) {
     return it->second;
   unsafeRecords_[rd] = false; // a class that contains itself through a pointer is decided by its pointer
   bool unsafe = false;
+  // A public field marked RELOCO_UNSAFE states the invariant its class keeps (reloco::array's storage): touching
+  // that field is unsafe, but writing the whole value is not (Rust: an unsafe field makes only its own accesses
+  // unsafe), so it does not make the class an unsafe field type.
   for (const FieldDecl *f : rd->fields())
-    if (f->getAccess() == AS_public && unsafeFieldType(f->getType())) {
+    if (f->getAccess() == AS_public && !unsafeMark(f) && unsafeFieldType(f->getType())) {
       unsafe = true;
       break;
     }
@@ -683,8 +692,7 @@ bool invalidBits(QualType t, int depth = 0) {
   t = t.getCanonicalType();
   if (depth > 8)
     return true;
-  if (t->isBooleanType() || unfixedEnum(t) || t->isPointerType() || t->isMemberPointerType() ||
-      t->isReferenceType())
+  if (t->isBooleanType() || unfixedEnum(t) || t->isPointerType() || t->isMemberPointerType() || t->isReferenceType())
     return true;
   if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
     return invalidBits(at->getElementType(), depth + 1);
@@ -696,6 +704,68 @@ bool invalidBits(QualType t, int depth = 0) {
       if (invalidBits(b.getType(), depth + 1))
         return true;
   }
+  return false;
+}
+
+// A positive specialization: it derives from integral_constant<..., true> (std::true_type), directly or not.
+bool positiveImpl(const CXXRecordDecl *rd, int depth = 0) {
+  if (!rd || !rd->hasDefinition() || depth > 8)
+    return false;
+  if (const auto *ic = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
+      ic && ic->getIdentifier() && ic->getName() == "integral_constant" && ic->getTemplateArgs().size() == 2 &&
+      ic->getTemplateArgs()[1].getKind() == TemplateArgument::Integral)
+    return ic->getTemplateArgs()[1].getAsIntegral() != 0;
+  for (const CXXBaseSpecifier &b : rd->getDefinition()->bases())
+    if (positiveImpl(b.getType()->getAsCXXRecordDecl(), depth + 1))
+      return true;
+  return false;
+}
+
+// reloco::is_from_bytes, the trait zerocopy's FromBytes is in Rust.
+bool fromBytesTrait(const ClassTemplateDecl *t) {
+  if (!t || !t->getIdentifier() || t->getName() != "is_from_bytes")
+    return false;
+  const auto *ns = llvm::dyn_cast<NamespaceDecl>(t->getDeclContext());
+  return ns && ns->getIdentifier() && ns->getName() == "reloco";
+}
+
+// Whether every bit pattern of @p t is a value, as the trait states it: the built-in types as the trait's primary
+// template decides them, a class by its own positive specialization (derive(FromBytes) needs every field FromBytes,
+// not only fields whose bits happen to fit). @p why names what is not.
+bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int depth = 0) {
+  t = t.getCanonicalType().getUnqualifiedType();
+  if (depth > 8)
+    return false;
+  if (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
+    return fromBytes(at->getElementType(), trait, why, depth + 1);
+  if (t->isBooleanType()) {
+    why = "'bool' is not (only 0 and 1 are values)";
+    return false;
+  }
+  if (t->isPointerType() || t->isMemberPointerType() || t->isReferenceType()) {
+    why = "'" + t.getAsString() + "' is not (a pointer made from bits points nowhere it may)";
+    return false;
+  }
+  if (const auto *et = t->getAs<EnumType>()) {
+    if (et->getDecl()->isScoped())
+      return true;
+    why = "the unscoped enum '" + t.getAsString() +
+          "' is not (declare it from bytes if its underlying type is fixed and every value of it is meant)";
+    return false;
+  }
+  if (t->isArithmeticType())
+    return true;
+  if (const CXXRecordDecl *rd = t->getAsCXXRecordDecl()) {
+    llvm::FoldingSetInsertToken pos;
+    const TemplateArgument arg(t);
+    if (const ClassTemplateSpecializationDecl *spec =
+            const_cast<ClassTemplateDecl *>(trait)->findSpecialization(arg, pos);
+        spec && positiveImpl(spec))
+      return true;
+    why = "'" + rd->getNameAsString() + "' is not declared from bytes";
+    return false;
+  }
+  why = "'" + t.getAsString() + "' is not";
   return false;
 }
 
@@ -774,12 +844,12 @@ void UnsafeCheck::registerMatchers(MatchFinder *finder) {
   finder->addMatcher(stmt(unless(isInTemplateInstantiation()), vaArgExpr()).bind("escape"), this);
   finder->addMatcher(cxxRecordDecl(isDefinition(), unless(isImplicit())).bind("synctag"), this);
   // Promise attributes on a function (Rust 2024's unsafe attributes): the optimizer trusts them unchecked.
-  finder->addMatcher(functionDecl(unless(isImplicit()), unless(isInstantiated()),
-                                  anyOf(hasAttr(attr::AssumeAligned), hasAttr(attr::ReturnsNonNull),
-                                        hasAttr(attr::AllocSize), hasAttr(attr::AllocAlign), hasAttr(attr::NonNull),
-                                        hasAnyParameter(hasAttr(attr::NonNull))))
-                         .bind("promiseattr"),
-                     this);
+  finder->addMatcher(
+      functionDecl(unless(isImplicit()), unless(isInstantiated()),
+                   anyOf(hasAttr(attr::AssumeAligned), hasAttr(attr::ReturnsNonNull), hasAttr(attr::AllocSize),
+                         hasAttr(attr::AllocAlign), hasAttr(attr::NonNull), hasAnyParameter(hasAttr(attr::NonNull))))
+          .bind("promiseattr"),
+      this);
   finder->addMatcher(varDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("mutablefield"), this);
@@ -831,15 +901,78 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     // A specialization that only says no (std::false_type) promises nothing: Rust's negative impl.
     bool negative = spec->getNumBases() > 0;
     for (const CXXBaseSpecifier &b : spec->bases()) {
-      const auto *ic = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(
-          b.getType()->getAsCXXRecordDecl());
+      const auto *ic = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(b.getType()->getAsCXXRecordDecl());
       const bool no = ic && ic->getIdentifier() && ic->getName() == "integral_constant" &&
                       ic->getTemplateArgs().size() == 2 &&
                       ic->getTemplateArgs()[1].getKind() == TemplateArgument::Integral &&
                       ic->getTemplateArgs()[1].getAsIntegral() == 0;
       negative = negative && no;
     }
-    if (negative || !reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 3U}).second)
+    if (negative)
+      return;
+    // is_from_bytes is derived, as #[derive(FromBytes)]: a specialization for a qualified or array form of a type
+    // that forwards to the trait for that type (`const T`, `T[N]`) promises nothing of its own; one whose type is
+    // from bytes field by field is checked here. Forwarding for another type (`box<T> : is_from_bytes<T>`, box
+    // holding a T *) is a promise like any other.
+    if (fromBytesTrait(trait)) {
+      auto element = [](QualType t) {
+        t = t.getCanonicalType().getUnqualifiedType();
+        while (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
+          t = at->getElementType().getCanonicalType().getUnqualifiedType();
+        return t;
+      };
+      const TemplateArgumentList &own = spec->getTemplateArgs();
+      bool forwards = spec->getNumBases() == 1 && own.size() == 1 && own[0].getKind() == TemplateArgument::Type;
+      if (forwards) {
+        const QualType base = spec->bases_begin()->getType();
+        const auto *dep = base->getAs<TemplateSpecializationType>();
+        const auto *bs = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(base->getAsCXXRecordDecl());
+        const TemplateDecl *td = dep  ? dep->getTemplateName().getAsTemplateDecl()
+                                 : bs ? bs->getSpecializedTemplate()
+                                      : nullptr;
+        llvm::ArrayRef<TemplateArgument> args;
+        if (dep)
+          args = dep->template_arguments();
+        else if (bs)
+          args = bs->getTemplateArgs().asArray();
+        forwards = td && td->getCanonicalDecl() == trait->getCanonicalDecl() && args.size() == 1 &&
+                   args[0].getKind() == TemplateArgument::Type &&
+                   element(args[0].getAsType()) == element(own[0].getAsType()) &&
+                   args[0].getAsType().getCanonicalType() != own[0].getAsType().getCanonicalType();
+      }
+      if (forwards)
+        return;
+      if (spec->getTemplateArgs().size() == 1 && spec->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+          !llvm::isa<ClassTemplatePartialSpecializationDecl>(spec)) {
+        const QualType of = spec->getTemplateArgs()[0].getAsType();
+        std::string why;
+        const CXXRecordDecl *rd = of->getAsCXXRecordDecl();
+        bool ok = rd && rd->hasDefinition();
+        if (ok) {
+          for (const CXXBaseSpecifier &b : rd->getDefinition()->bases())
+            if (ok && !fromBytes(b.getType(), trait, why)) {
+              ok = false;
+              why = "its base " + why;
+            }
+          for (const FieldDecl *f : rd->getDefinition()->fields())
+            if (ok && !fromBytes(f->getType(), trait, why)) {
+              ok = false;
+              why = "its field '" + f->getNameAsString() + "': " + why;
+            }
+        } else {
+          ok = fromBytes(of, trait, why);
+        }
+        if (ok)
+          return;
+        if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 3U}).second)
+          return;
+        diag(at, "'%0' is declared from bytes, but %1; as #[derive(FromBytes)], every base and field must be from "
+                 "bytes, or the impl is unsafe: mark it RELOCO_UNSAFE(\"why every bit pattern is a value\")")
+            << of.getAsString(PrintingPolicy(result.Context->getLangOpts())) << why;
+        return;
+      }
+    }
+    if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 3U}).second)
       return;
     diag(at, "a specialization of the unsafe trait '%0' outside unsafe code: it promises what the trait states, "
              "which no check can prove; mark it RELOCO_UNSAFE(\"why it holds\")")
@@ -963,8 +1096,10 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       if (i >= sem->getNumInits())
         break;
       const Expr *init = sem->getInit(i++)->IgnoreParenImpCasts();
+      // A default member initializer is the class's own code, written inside it.
       if (fd->getAccess() != AS_public || !unsafeFieldType(fd->getType()) || llvm::isa<ImplicitValueInitExpr>(init) ||
-          llvm::isa<InitListExpr>(init) || init->isNullPointerConstant(*result.Context, Expr::NPC_ValueDependentIsNull))
+          llvm::isa<InitListExpr>(init) || llvm::isa<CXXDefaultInitExpr>(init) ||
+          init->isNullPointerConstant(*result.Context, Expr::NPC_ValueDependentIsNull))
         continue;
       s = init;
       what =
@@ -1003,7 +1138,9 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     what = llvm::isa<CXXNewExpr>(s) ? "'new'" : "'delete'";
   } else if (const auto *c = result.Nodes.getNodeAs<CallExpr>("call")) {
     const FunctionDecl *fd = c->getDirectCallee();
-    if (!fd)
+    // An implicit or defaulted member (a copy of a struct with a C array copies it with memcpy) runs code nobody
+    // wrote; the fields it copies are judged where they are declared.
+    if (!fd || notRunAsWritten(c, *result.Context))
       return;
     if (allocationFunction(fd))
       what = "a raw allocation function";
@@ -1015,8 +1152,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       what = pe;
       atUse = true;
     } else if (fd->getBuiltinID() == Builtin::BI__builtin_va_start ||
-               fd->getBuiltinID() == Builtin::BI__builtin_va_end ||
-               fd->getBuiltinID() == Builtin::BI__builtin_va_copy)
+               fd->getBuiltinID() == Builtin::BI__builtin_va_end || fd->getBuiltinID() == Builtin::BI__builtin_va_copy)
       return; // given a va_list (itself unsafe to declare), these only start, copy and end it
     else if (foreignPointerFunction(fd))
       what = "a C function taking a raw pointer";

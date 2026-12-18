@@ -16,48 +16,56 @@ TEST(SpinLockTest, DefaultConstructedIsUnlocked) {
 }
 
 TEST(SpinLockTest, LockThenUnlockRoundTrips) {
-  reloco::spin_lock lock;
-  lock.lock();
-  EXPECT_TRUE(lock.is_locked());
-  lock.unlock();
-  EXPECT_FALSE(lock.is_locked());
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::spin_lock lock;
+    lock.lock();
+    EXPECT_TRUE(lock.is_locked());
+    lock.unlock();
+    EXPECT_FALSE(lock.is_locked());
+  }
 }
 
 TEST(SpinLockTest, TryLockSucceedsWhenFree) {
-  reloco::spin_lock lock;
-  EXPECT_TRUE(lock.try_lock());
-  EXPECT_TRUE(lock.is_locked());
-  lock.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::spin_lock lock;
+    EXPECT_TRUE(lock.try_lock());
+    EXPECT_TRUE(lock.is_locked());
+    lock.unlock();
+  }
 }
 
 TEST(SpinLockTest, TryLockFailsWhileHeld) {
-  reloco::spin_lock lock;
-  lock.lock();
-  EXPECT_FALSE(lock.try_lock());
-  lock.unlock();
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::spin_lock lock;
+    lock.lock();
+    EXPECT_FALSE(lock.try_lock());
+    lock.unlock();
+  }
 }
 
 TEST(SpinLockTest, MutualExclusionAcrossThreads) {
-  reloco::spin_lock lock;
-  int counter = 0;
-  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
-    for (int i = 0; i < 8; ++i) {
-      {
-        auto h = s.spawn([&]() noexcept {
-          for (int j = 0; j < 1000; ++j) {
-            lock.lock();
-            ++counter;
-            lock.unlock();
-          }
-        });
-        ASSERT_TRUE(h.has_value());
-        threads.push_back(std::move(*h));
+  RELOCO_UNSAFE("test code: each lock is released only by the thread that holds it") {
+    reloco::spin_lock lock;
+    int counter = 0;
+    auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+      for (int i = 0; i < 8; ++i) {
+        {
+          auto h = s.spawn([&]() noexcept {
+            for (int j = 0; j < 1000; ++j) {
+              lock.lock();
+              ++counter;
+              lock.unlock();
+            }
+          });
+          ASSERT_TRUE(h.has_value());
+          threads.push_back(std::move(*h));
+        }
       }
-    }
-  });
-  ASSERT_TRUE(threads_scope.has_value());
-  EXPECT_EQ(counter, 8000);
+    });
+    ASSERT_TRUE(threads_scope.has_value());
+    EXPECT_EQ(counter, 8000);
+  }
 }
 
 TEST(SpinLockTest, WorksAsGuardedMutexBackend) {

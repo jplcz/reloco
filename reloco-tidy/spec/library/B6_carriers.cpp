@@ -35,9 +35,9 @@ void bad_vector_of_views_outlives_strings() {
   std::vector<std::string_view> views;
   {
     const std::string s(40, 'x');
-    views.push_back(s);
+    views.push_back(s); // expect: reloco-borrow @dies
   }
-  sink(views[0][0]); // expect: reloco-borrow-check
+  sink(views.at(0).at(0)); // expect: reloco-borrow @dies
 }
 
 // case: good vector_of_views_inside_scope run
@@ -45,7 +45,7 @@ void good_vector_of_views_inside_scope() {
   const std::string s(40, 'x');
   std::vector<std::string_view> views;
   views.push_back(s);
-  sink(views[0][0]);
+  sink(views.at(0).at(0));
 }
 
 // case: bad callbacks_outlive_captured_local run
@@ -53,9 +53,9 @@ void bad_callbacks_outlive_captured_local() {
   std::vector<std::function<long()>> callbacks;
   {
     const std::string s(40, 'x');
-    callbacks.emplace_back([&s]() { return static_cast<long>(s[0]); });
+    callbacks.emplace_back([&s]() { return static_cast<long>(s.at(0)); }); // expect: reloco-borrow @dies
   }
-  sink(callbacks[0]()); // expect: reloco-borrow-check
+  sink(callbacks.at(0)()); // expect: reloco-borrow @dies
 }
 
 // case: bad inplace_functions_outlive_captured_local run
@@ -63,9 +63,9 @@ void bad_inplace_functions_outlive_captured_local() {
   reloco::vector<reloco::inplace_function<long()>> callbacks;
   {
     const std::string s(40, 'x');
-    (void)callbacks.try_push_back([&s]() noexcept { return static_cast<long>(s[0]); });
+    (void)callbacks.try_push_back([&s]() noexcept { return static_cast<long>(s.at(0)); }); // expect: reloco-borrow @dies
   }
-  sink(callbacks[0]()); // expect: reloco-borrow-check
+  sink(callbacks[0]()); // expect: reloco-borrow @dies
 }
 
 // case: good callbacks_capture_copies run
@@ -73,9 +73,9 @@ void good_callbacks_capture_copies() {
   std::vector<std::function<long()>> callbacks;
   {
     const std::string s(40, 'x');
-    callbacks.emplace_back([s]() { return static_cast<long>(s[0]); });
+    callbacks.emplace_back([s]() { return static_cast<long>(s.at(0)); });
   }
-  sink(callbacks[0]());
+  sink(callbacks.at(0)());
 }
 
 // case: bad optional_container_outlives_arena run
@@ -83,26 +83,28 @@ void bad_optional_container_outlives_arena() {
   std::optional<reloco::vector<int>> keep;
   {
     reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-    keep.emplace(arena.ref()); // expect: reloco-borrow-check @dies
+    RULES_UNSAFE("the arena and the container built from it stay on this thread") { keep.emplace(arena.ref()); } // expect: reloco-borrow @dies
     for (int i = 0; i < 8; ++i)
-      (void)keep->try_push_back(i);
+      (void)keep.value().try_push_back(i);
   }
-  sink((*keep)[0]); // expect: reloco-borrow-check @dies
+  sink(keep.value()[0]); // expect: reloco-borrow @dies
 }
 
 // case: bad allocator_handle_through_helper run
 namespace b6_pick {
-inline reloco::allocator_ref pick(reloco::arena_allocator &a RELOCO_LIFETIMEBOUND) noexcept { return a.ref(); }
+inline reloco::allocator_ref pick(reloco::arena_allocator &a RELOCO_LIFETIMEBOUND) noexcept {
+  RULES_UNSAFE("the arena and what is built from the handle stay on this thread") { return a.ref(); }
+}
 } // namespace b6_pick
 void bad_allocator_handle_through_helper() {
   std::optional<reloco::vector<int>> keep;
   {
     reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
-    keep.emplace(b6_pick::pick(arena)); // expect: reloco-borrow-check @dies
+    keep.emplace(b6_pick::pick(arena)); // expect: reloco-borrow @dies
     for (int i = 0; i < 8; ++i)
-      (void)keep->try_push_back(i);
+      (void)keep.value().try_push_back(i);
   }
-  sink((*keep)[0]); // expect: reloco-borrow-check @dies
+  sink(keep.value()[0]); // expect: reloco-borrow @dies
 }
 
 // case: bad task_outlives_referenced_local run
@@ -116,9 +118,10 @@ void bad_task_outlives_referenced_local() {
   reloco::static_executor<1> ex;
   {
     int local = 0;
-    (void)ex.try_spawn(b6_task::count(local)); // the task is lazy: it runs after `local` is gone
+    // The task is lazy: it runs after `local` is gone.
+    (void)ex.try_spawn(b6_task::count(local)); // expect: reloco-borrow @dies
   }
-  ex.run_until_idle(); // expect: reloco-borrow-check
+  ex.run_until_idle(); // expect: reloco-borrow @dies
 }
 
 // case: good task_runs_while_local_lives run
@@ -140,7 +143,7 @@ void bad_function_wrapper_member_outlives_capture() {
   b6_holder::holder h;
   {
     const std::string s(40, 'x');
-    h.f = [&s]() noexcept { return static_cast<long>(s[0]); };
+    h.f = [&s]() noexcept { return static_cast<long>(s.at(0)); }; // expect: reloco-borrow @dies
   }
-  sink(h.f()); // expect: reloco-borrow-check
+  sink(h.f()); // expect: reloco-borrow @dies
 }

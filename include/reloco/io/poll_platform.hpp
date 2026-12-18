@@ -79,7 +79,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
     const std::size_t n = b.table.size();
     // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below polled
 
-    RELOCO_UNSAFE("@@REASON@@") { b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0}; }
+    b.fds[0] = pollfd{b.wakeup.fd(), POLLIN, 0};
 
     std::size_t polled = 1;
     for (std::size_t i = 0; i < n; ++i) {
@@ -88,7 +88,7 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
         // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
         // polled
 
-        RELOCO_UNSAFE("@@REASON@@") { b.fd_index[i] = 0; }
+        b.fd_index[i] = 0;
 
         continue;
       }
@@ -96,33 +96,29 @@ template <std::size_t Capacity = RELOCO_IO_POLL_CAPACITY> struct basic_poll_plat
       // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
       // polled
 
-      RELOCO_UNSAFE("@@REASON@@") {
-        while (j < polled && b.fds[j].fd != e.fd) {
-          ++j;
-        }
+      while (j < polled && b.fds[j].fd != e.fd) {
+        ++j;
       }
 
       if (j == polled) {
         // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
         // polled
 
-        RELOCO_UNSAFE("@@REASON@@") { b.fds[j] = pollfd{e.fd, 0, 0}; }
+        b.fds[j] = pollfd{e.fd, 0, 0};
 
         ++polled;
       }
-      // NOLINTNEXTLINE(reloco-narrowing-flow): POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
+      // POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
       // fds and fd_index were sized for the table plus the wakeup entry; i stays below the table size and j below
       // polled
 
-      RELOCO_UNSAFE("@@REASON@@") {
-        b.fds[j].events = static_cast<short>(b.fds[j].events | to_poll(e.wanted));
-        b.fd_index[i] = j;
-      }
+      b.fds[j].events = static_cast<short>(b.fds[j].events | to_poll(e.wanted));
+      b.fd_index[i] = j;
     }
     const int timeout = detail::posix::timeout_ms(reloco::instant::now(), deadline);
     // fds holds at least polled entries, the count poll is given
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("fds holds at least polled entries, the count poll is given") {
       const int rc = ::poll(b.fds.data(), static_cast<nfds_t>(polled), timeout);
 
       if (rc < 0) {
@@ -161,7 +157,7 @@ private:
     if (what.any_of(io_events::priority())) {
       e |= POLLPRI;
     }
-    // NOLINTNEXTLINE(reloco-narrowing-flow): POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
+    // POLLIN, POLLOUT and POLLPRI are small flags, defined for a short.
     return static_cast<short>(e);
   }
 

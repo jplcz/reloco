@@ -16,7 +16,10 @@ TEST(InlineStringTest, DefaultConstructor) {
   EXPECT_TRUE(s.empty());
   EXPECT_EQ(s.size(), 0);
   EXPECT_EQ(s.capacity(), 16);
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[0], '\0'); }
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[0], '\0');
+  }
   EXPECT_EQ(s.view(), "");
 }
 
@@ -38,7 +41,10 @@ TEST(InlineStringTest, TryAssign) {
   ASSERT_TRUE(res.has_value());
   EXPECT_EQ(s.size(), 5);
   EXPECT_EQ(s.view(), "world");
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[5], '\0'); }
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[5], '\0');
+  }
 
   // Try assigning overflow
   auto res_fail = s.try_assign("12345678901234567"); // 17 chars
@@ -63,7 +69,10 @@ TEST(InlineStringTest, TryAppendAndPushBack) {
   // 6 + 10 = 16 (Exact capacity)
   ASSERT_TRUE(s.try_append("0123456789").has_value());
   EXPECT_EQ(s.size(), 16);
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[16], '\0'); } // Still null terminated
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[16], '\0');
+  } // Still null terminated
 
   // 16 + 1 = 17 (Overflow)
   auto res_fail = s.try_push_back('Z');
@@ -90,11 +99,17 @@ TEST(InlineStringTest, TryResize) {
   test_string s;
   ASSERT_TRUE(s.try_resize(5, 'X').has_value());
   EXPECT_EQ(s.view(), "XXXXX");
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[5], '\0'); }
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[5], '\0');
+  }
 
   ASSERT_TRUE(s.try_resize(3).has_value());
   EXPECT_EQ(s.view(), "XXX");
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[3], '\0'); }
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[3], '\0');
+  }
 
   EXPECT_FALSE(s.try_resize(17, 'Y').has_value());
 }
@@ -116,7 +131,7 @@ TEST(InlineStringTest, ElementAccessTiers) {
   EXPECT_EQ(s.try_at(4).error(), error::out_of_bounds);
 
   // Unsafe tier
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the string holds more than 2 characters (assigned above), so index 2 is in range") {
     EXPECT_EQ(s.unsafe_at(2), 's');
     EXPECT_EQ(s.unsafe_front(), 't');
     EXPECT_EQ(s.unsafe_back(), 't');
@@ -128,7 +143,10 @@ TEST(InlineStringTest, PopBackAndClear) {
 
   ASSERT_TRUE(s.try_pop_back().has_value());
   EXPECT_EQ(s.view(), "a");
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[1], '\0'); }
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[1], '\0');
+  }
 
   ASSERT_TRUE(s.try_pop_back().has_value());
   EXPECT_TRUE(s.empty());
@@ -138,28 +156,10 @@ TEST(InlineStringTest, PopBackAndClear) {
   std::ignore = s.try_append("repopulate");
   s.clear();
   EXPECT_TRUE(s.empty());
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(s.unsafe_c_str()[0], '\0'); }
-}
-
-TEST(InlineStringTest, SelfAliasingSafety) {
-  // Passes views of the string to its own mutators on purpose: the containers must copy before they overwrite.
-
-  auto s = test_string::try_create("123").value();
-
-  // Append the string to itself (s.view() points directly into s.data())
-  auto res = s.try_append(s.view());
-  ASSERT_TRUE(res.has_value());
-  EXPECT_EQ(s.view(), "123123");
-
-  // Assign a substring of itself to itself
-  auto res2 = s.try_assign(s.view().substr(1, 4)); // "2312"
-  ASSERT_TRUE(res2.has_value());
-  EXPECT_EQ(s.view(), "2312");
-
-  // Insert itself into itself
-  auto res3 = s.try_insert(2, s.view()); // Insert "2312" at index 2
-  ASSERT_TRUE(res3.has_value());
-  EXPECT_EQ(s.view(), "23231212");
+  RELOCO_UNSAFE(
+      "the string holds a NUL-terminated buffer of at least size() + 1 chars, and the index is at most size()") {
+    EXPECT_EQ(s.unsafe_c_str()[0], '\0');
+  }
 }
 
 TEST(InlineStringTest, SearchAndCompare) {

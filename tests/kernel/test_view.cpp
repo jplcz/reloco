@@ -78,14 +78,16 @@ TEST(KernelTensorTest, ContiguousMatrixMapsRowMajor) {
 }
 
 TEST(KernelTensorTest, PaddedRowsWithStaticUnitStride) {
-  // 3 rows of 2 used elements, rows 4 apart: the last row needs offset 2*4 + 1 = 9, so 10 elements.
-  std::vector<int> data(10, 0);
-  using padded = kernel::strides<dyn, stat<1>>;
-  auto m = kernel::try_make_tensor<int, 2, padded>(reloco::span<int>(data), {3, 2}, padded(4));
-  ASSERT_TRUE(m.has_value());
-  m->at(2, 1) = 42;
-  EXPECT_EQ(data[9], 42);
-  EXPECT_EQ(m->stride(1), 1u);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    // 3 rows of 2 used elements, rows 4 apart: the last row needs offset 2*4 + 1 = 9, so 10 elements.
+    std::vector<int> data(10, 0);
+    using padded = kernel::strides<dyn, stat<1>>;
+    auto m = kernel::try_make_tensor<int, 2, padded>(reloco::span<int>(data), {3, 2}, padded(4));
+    ASSERT_TRUE(m.has_value());
+    m->at(2, 1) = 42;
+    EXPECT_EQ(data[9], 42);
+    EXPECT_EQ(m->stride(1), 1u);
+  }
 }
 
 TEST(KernelTensorTest, DefaultStridesAcceptBraces) {
@@ -96,24 +98,28 @@ TEST(KernelTensorTest, DefaultStridesAcceptBraces) {
 }
 
 TEST(KernelTensorTest, ColumnMajorIsAcceptedForMutableViews) {
-  std::vector<int> data(6, 0);
-  auto m = kernel::try_make_tensor<int, 2>(reloco::span<int>(data), {2, 3}, {1, 2});
-  ASSERT_TRUE(m.has_value());
-  m->at(1, 2) = 7;
-  EXPECT_EQ(data[5], 7);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> data(6, 0);
+    auto m = kernel::try_make_tensor<int, 2>(reloco::span<int>(data), {2, 3}, {1, 2});
+    ASSERT_TRUE(m.has_value());
+    m->at(1, 2) = 7;
+    EXPECT_EQ(data[5], 7);
+  }
 }
 
 TEST(KernelTensorTest, RankOneAndRankFour) {
-  std::vector<int> data(24, 0);
-  auto v = kernel::try_make_contiguous_tensor<int, 1>(reloco::span<int>(data), {24});
-  ASSERT_TRUE(v.has_value());
-  v->at(23) = 1;
-  EXPECT_EQ(data[23], 1);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> data(24, 0);
+    auto v = kernel::try_make_contiguous_tensor<int, 1>(reloco::span<int>(data), {24});
+    ASSERT_TRUE(v.has_value());
+    v->at(23) = 1;
+    EXPECT_EQ(data[23], 1);
 
-  auto t = kernel::try_make_contiguous_tensor<int, 4>(reloco::span<int>(data), {2, 3, 2, 2});
-  ASSERT_TRUE(t.has_value());
-  t->at(1, 2, 1, 1) = 9;
-  EXPECT_EQ(data[23], 9);
+    auto t = kernel::try_make_contiguous_tensor<int, 4>(reloco::span<int>(data), {2, 3, 2, 2});
+    ASSERT_TRUE(t.has_value());
+    t->at(1, 2, 1, 1) = 9;
+    EXPECT_EQ(data[23], 9);
+  }
 }
 
 TEST(KernelTensorTest, ExtraStorageIsFine) {
@@ -200,68 +206,70 @@ private:
 };
 
 template <std::size_t Rank> void check_random_layouts(std::uint64_t seed) {
-  lcg rng(seed);
-  for (int iter = 0; iter < 2000; ++iter) {
-    reloco::array<std::size_t, Rank> ext{};
-    reloco::array<std::size_t, Rank> str{};
-    std::size_t total = 1;
-    for (std::size_t d = 0; d < Rank; ++d) {
-      RELOCO_UNSAFE(
-          "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
-        ext[d] = rng.next(4) + 1;
-        str[d] = rng.next(7);
-        total *= ext[d];
-      }
-    }
-    const std::size_t size = rng.next(40);
-    std::vector<int> storage(size, 0);
-
-    // Brute force: enumerate every index tuple and record the offsets it touches.
-    std::vector<unsigned> hits(size + 64, 0);
-    bool in_range = true;
-    for (std::size_t flat = 0; flat < total; ++flat) {
-      std::size_t rest = flat;
-      std::size_t offset = 0;
-      for (std::size_t d = Rank; d-- > 0;) {
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    lcg rng(seed);
+    for (int iter = 0; iter < 2000; ++iter) {
+      reloco::array<std::size_t, Rank> ext{};
+      reloco::array<std::size_t, Rank> str{};
+      std::size_t total = 1;
+      for (std::size_t d = 0; d < Rank; ++d) {
         RELOCO_UNSAFE(
             "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
-          offset += (rest % ext[d]) * str[d];
-          rest /= ext[d];
+          ext[d] = rng.next(4) + 1;
+          str[d] = rng.next(7);
+          total *= ext[d];
         }
       }
-      if (offset >= size)
-        in_range = false;
-      else
-        ++hits[offset];
-    }
-    bool disjoint = true;
-    for (unsigned h : hits)
-      disjoint = disjoint && h <= 1;
+      const std::size_t size = rng.next(40);
+      std::vector<int> storage(size, 0);
 
-    kernel::shape<Rank> shape_value;
-    RELOCO_UNSAFE(
-        "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
-      if constexpr (Rank == 1)
-        shape_value = kernel::shape<1>(ext[0]);
-      else if constexpr (Rank == 2)
-        shape_value = kernel::shape<2>(ext[0], ext[1]);
-      else
-        shape_value = kernel::shape<3>(ext[0], ext[1], ext[2]);
-    }
-    kernel::dynamic_strides<Rank> strides_value = kernel::dynamic_strides<Rank>(str);
+      // Brute force: enumerate every index tuple and record the offsets it touches.
+      std::vector<unsigned> hits(size + 64, 0);
+      bool in_range = true;
+      for (std::size_t flat = 0; flat < total; ++flat) {
+        std::size_t rest = flat;
+        std::size_t offset = 0;
+        for (std::size_t d = Rank; d-- > 0;) {
+          RELOCO_UNSAFE(
+              "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+            offset += (rest % ext[d]) * str[d];
+            rest /= ext[d];
+          }
+        }
+        if (offset >= size)
+          in_range = false;
+        else
+          ++hits[offset];
+      }
+      bool disjoint = true;
+      for (unsigned h : hits)
+        disjoint = disjoint && h <= 1;
 
-    auto read_only =
-        kernel::try_make_tensor<const int, Rank>(reloco::span<const int>(storage), shape_value, strides_value);
-    ASSERT_EQ(read_only.has_value(), in_range) << "iter " << iter;
+      kernel::shape<Rank> shape_value;
+      RELOCO_UNSAFE(
+          "EXPECT_DEATH expands to gtest-internal fprintf() calls that -Wunsafe-buffer-usage-in-libc-call flags.") {
+        if constexpr (Rank == 1)
+          shape_value = kernel::shape<1>(ext[0]);
+        else if constexpr (Rank == 2)
+          shape_value = kernel::shape<2>(ext[0], ext[1]);
+        else
+          shape_value = kernel::shape<3>(ext[0], ext[1], ext[2]);
+      }
+      kernel::dynamic_strides<Rank> strides_value = kernel::dynamic_strides<Rank>(str);
 
-    auto writable = kernel::try_make_tensor<int, Rank>(reloco::span<int>(storage), shape_value, strides_value);
-    if (writable.has_value()) {
-      // Soundness: a mutable view is never accepted if it is out of range or aliases elements.
-      EXPECT_TRUE(in_range) << "iter " << iter;
-      EXPECT_TRUE(disjoint) << "iter " << iter;
+      auto read_only =
+          kernel::try_make_tensor<const int, Rank>(reloco::span<const int>(storage), shape_value, strides_value);
+      ASSERT_EQ(read_only.has_value(), in_range) << "iter " << iter;
+
+      auto writable = kernel::try_make_tensor<int, Rank>(reloco::span<int>(storage), shape_value, strides_value);
+      if (writable.has_value()) {
+        // Soundness: a mutable view is never accepted if it is out of range or aliases elements.
+        EXPECT_TRUE(in_range) << "iter " << iter;
+        EXPECT_TRUE(disjoint) << "iter " << iter;
+      }
+      // The converse is deliberately not asserted: the disjointness test is conservative and rejects exotic
+      // interleavings (e.g. extents {2, 2} with strides {2, 3}) that happen not to collide.
     }
-    // The converse is deliberately not asserted: the disjointness test is conservative and rejects exotic
-    // interleavings (e.g. extents {2, 2} with strides {2, 3}) that happen not to collide.
   }
 }
 
@@ -272,18 +280,20 @@ TEST(KernelTensorPropertyTest, RankThree) { check_random_layouts<3>(3); }
 // ---- accessors -----------------------------------------------------------------------------------------------
 
 TEST(KernelTensorTest, TryAtReportsEachOutOfRangeIndex) {
-  std::vector<int> data(6, 0);
-  auto made = kernel::try_make_contiguous_tensor<int, 2>(reloco::span<int>(data), {2, 3});
-  ASSERT_TRUE(made.has_value());
-  auto m = made.value();
-  EXPECT_TRUE(m.try_at(1, 2).has_value());
-  EXPECT_EQ(m.try_at(2, 0).error(), error::out_of_bounds);
-  EXPECT_EQ(m.try_at(0, 3).error(), error::out_of_bounds);
-  EXPECT_EQ(m.try_at(-1, 0).error(), error::out_of_bounds);
-  auto cell = m.try_at(1, 1);
-  ASSERT_TRUE(cell.has_value());
-  cell->get() = 5;
-  EXPECT_EQ(data[4], 5);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    std::vector<int> data(6, 0);
+    auto made = kernel::try_make_contiguous_tensor<int, 2>(reloco::span<int>(data), {2, 3});
+    ASSERT_TRUE(made.has_value());
+    auto m = made.value();
+    EXPECT_TRUE(m.try_at(1, 2).has_value());
+    EXPECT_EQ(m.try_at(2, 0).error(), error::out_of_bounds);
+    EXPECT_EQ(m.try_at(0, 3).error(), error::out_of_bounds);
+    EXPECT_EQ(m.try_at(-1, 0).error(), error::out_of_bounds);
+    auto cell = m.try_at(1, 1);
+    ASSERT_TRUE(cell.has_value());
+    cell->get() = 5;
+    EXPECT_EQ(data[4], 5);
+  }
 }
 
 TEST(KernelTensorTest, UnsafeAtMatchesAt) {
@@ -302,8 +312,8 @@ TEST(KernelTensorTest, ReadOnlyConversionSharesStorage) {
   auto made = kernel::try_make_contiguous_tensor<int, 2>(reloco::span<int>(data), {2, 2});
   ASSERT_TRUE(made.has_value());
   auto m = made.value();
+  m.at(0, 1) = 9; // before the read-only view exists: a shared view and a writable one never overlap in use
   const kernel::tensor_view<const int, 2> ro = m;
-  m.at(0, 1) = 9;
   EXPECT_EQ(ro.at(0, 1), 9);
   const auto storage = ro.storage();
   EXPECT_EQ(storage.data(), data.data());
@@ -331,9 +341,10 @@ TEST(KernelLaneTraitsTest, DefaultLaneRoundTrips) {
   std::vector<int> dst(4, 0);
   using lanes = kernel::lane_traits<int, 4>;
   static_assert(std::is_same_v<lanes::type, reloco::array<int, 4>>);
-  auto lane = lanes::load(reloco::span<const int>(src));
+  lanes::type lane{};
+  RELOCO_UNSAFE("src holds exactly 4 elements, the lane width") { lane = lanes::load(reloco::span<const int>(src)); }
   EXPECT_EQ(lane[2], 3);
-  lanes::store(reloco::span<int>(dst), lane);
+  RELOCO_UNSAFE("dst holds exactly 4 elements, the lane width") { lanes::store(reloco::span<int>(dst), lane); }
   EXPECT_EQ(dst, src);
 }
 

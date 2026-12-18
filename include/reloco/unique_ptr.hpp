@@ -34,13 +34,11 @@
  * `unique_ptr` owns a heap allocation (`allocator_ref::allocate`/
  * `deallocate`, `construction_helpers::try_construct`'s placement-new): raw
  * memory management with no bounds-tracked alternative, exactly like
- * `allocator_ref`'s own operations (see `docs/extending.md`). The file's
- * `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
- * matching `allocator.hpp`/`heap_allocator.hpp`/`array.hpp`; the public API
- * itself is not `RELOCO_UNSAFE_BUFFER_USAGE` since it never exposes a raw
- * pointer or caller-supplied storage -- only checked, ownership-safe
- * accessors.
+ * `allocator_ref`'s own operations (see `docs/extending.md`). Those
+ * statements sit in narrow `RELOCO_UNSAFE("reason")` blocks, matching
+ * `allocator.hpp`/`heap_allocator.hpp`/`array.hpp`; the public API itself is
+ * not marked `RELOCO_UNSAFE` except for `unsafe_get()`, and otherwise offers
+ * only checked, ownership-safe accessors.
  */
 
 #include "construction_helpers.hpp"
@@ -79,7 +77,8 @@ public:
    * as-is.
    */
   template <typename... Args, typename = std::enable_if_t<is_try_constructible_v<T, Args...>>>
-  [[nodiscard]] static result<unique_ptr> try_allocate(allocator_ref alloc, Args &&...args) noexcept {
+  [[nodiscard]] static result<unique_ptr> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                       Args &&...args) noexcept {
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       auto block = alloc.allocate(sizeof(T), alignof(T));
@@ -106,7 +105,6 @@ public:
 
   constexpr unique_ptr() noexcept = default;
   // mirrors the std smart pointers: implicit from nullptr_t and from convertible pointer types.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr unique_ptr(std::nullptr_t) noexcept {}
 
   unique_ptr(const unique_ptr &) = delete;
@@ -153,11 +151,9 @@ public:
    * out under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only
    * once non-null has already been established via `operator bool()`.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: under Clang's
-   * `-Wunsafe-buffer-usage`, every call site must be wrapped in
-   * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
-   * making the opt-out to the unsafe tier explicit and greppable at each
-   * use.
+   * Marked `RELOCO_UNSAFE`: reloco-tidy requires every call site to sit in a
+   * `RELOCO_UNSAFE("why it is sound")` block, making the opt-out to the unsafe
+   * tier explicit, greppable and justified at each use.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not null") T *unsafe_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "unique_ptr: access of null unique_ptr");
@@ -181,7 +177,9 @@ public:
 private:
   template <typename> friend class unique_polymorphic_ptr;
 
-  constexpr unique_ptr(T *ptr, allocator_ref alloc) noexcept : ptr_(ptr), alloc_(alloc) {}
+  RELOCO_UNSAFE("adopts ptr, as Box::from_raw: callers pass a T constructed in a block from alloc that nothing else "
+                "owns")
+  constexpr unique_ptr(T *ptr, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : ptr_(ptr), alloc_(alloc) {}
 
   T *ptr_{nullptr};
   allocator_ref alloc_{};

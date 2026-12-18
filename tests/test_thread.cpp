@@ -32,13 +32,11 @@ TEST(ThreadTest, SpawnJoinRoundTripVoid) {
   // spawn borrows nothing (F: 'static): what the thread changes is shared ownership, as Rust's Arc.
   auto ran = reloco::try_allocate_shared<std::atomic<bool>>(reloco::default_allocator(), false);
   ASSERT_TRUE(ran.has_value());
-  auto handle = reloco::spawn([flag = *ran]() noexcept {
-    RELOCO_UNSAFE("flag is not null: try_allocate_shared made it") { flag->store(true, std::memory_order_relaxed); }
-  });
+  auto handle = reloco::spawn([flag = *ran]() noexcept { flag->store(true, std::memory_order_relaxed); });
   ASSERT_TRUE(handle.has_value());
   EXPECT_TRUE(handle->joinable());
   std::move(*handle).join();
-  RELOCO_UNSAFE("ran is not null: checked above") { EXPECT_TRUE((*ran)->load(std::memory_order_relaxed)); }
+  EXPECT_TRUE((*ran)->load(std::memory_order_relaxed));
 }
 
 TEST(ThreadTest, SpawnJoinRoundTripValue) {

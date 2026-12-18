@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/default_allocator.hpp>
 #include <reloco/string.hpp>
@@ -24,8 +25,8 @@ template <typename Range> parts collect(const Range &range) {
 }
 
 // Results of hardened accessors cannot be dereferenced as temporaries; this names the temporary.
-template <typename R> R &lv(R &&value) { return value; }
-template <typename R> decltype(auto) val(R &&value) { return *value; }
+template <typename R> R &lv(R &&value RELOCO_LIFETIMEBOUND) { return value; }
+template <typename R> decltype(auto) val(R &&value RELOCO_LIFETIMEBOUND) { return *value; }
 
 } // namespace
 

@@ -52,6 +52,7 @@
 
 #include "array.hpp"
 #include "base64.hpp"
+#include "bit_ops.hpp"
 #include "data_event.hpp"
 #include "error.hpp"
 #include "expected.hpp"
@@ -99,13 +100,22 @@ inline std::size_t json_format_double(std::uint64_t bits, span<char> out) noexce
   if ((bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) {
     return 0; // NaN or infinity
   }
-  const double v = __builtin_bit_cast(double, bits);
+  const double v = reloco::bit_cast<double>(bits);
   int n = 0;
   for (int precision = 15; precision <= 17; ++precision) {
-    n = std::snprintf(out.data(), out.size(), "%.*g", precision, v);
-    if (n > 0 && __builtin_bit_cast(std::uint64_t, std::strtod(out.data(), nullptr)) == bits) {
-      break;
+    if (out.empty())
+      return 0;
+    RELOCO_UNSAFE("out is not empty, so snprintf writes at most out.size() characters including a NUL, and strtod "
+                  "reads that NUL-terminated text") {
+      n = std::snprintf(out.data(), out.size(), "%.*g", precision, v);
+      if (n > 0 && static_cast<std::size_t>(n) < out.size() &&
+          reloco::bit_cast<std::uint64_t>(std::strtod(out.data(), nullptr)) == bits) {
+        break;
+      }
     }
+  }
+  if (n <= 0 || static_cast<std::size_t>(n) >= out.size()) {
+    return 0; // out too small for the shortest round-tripping form
   }
   auto len = static_cast<std::size_t>(n);
   bool integral = true;
@@ -129,7 +139,10 @@ inline result<std::uint64_t> json_parse_double(string_view text, span<char> scra
     scratch[i] = text[i];
   }
   scratch[text.size()] = '\0';
-  const auto bits = __builtin_bit_cast(std::uint64_t, std::strtod(scratch.data(), nullptr));
+  std::uint64_t bits = 0;
+  RELOCO_UNSAFE("scratch holds text followed by a NUL (written above), so strtod reads a NUL-terminated string") {
+    bits = reloco::bit_cast<std::uint64_t>(std::strtod(scratch.data(), nullptr));
+  }
   if ((bits & 0x7FF0000000000000ULL) == 0x7FF0000000000000ULL) {
     return reloco::unexpected(error::out_of_range); // overflow to infinity
   }
@@ -149,7 +162,7 @@ inline constexpr json_float_parser json_default_float_parser = nullptr;
 class RELOCO_POINTER json_writer {
 public:
   /** @brief Compact output with @p indent negative (the default); otherwise one item per line, indented. */
-  explicit json_writer(data_sink sink, int indent = -1) noexcept
+  explicit json_writer(data_sink sink RELOCO_LIFETIMEBOUND, int indent = -1) noexcept
       : sink_(sink), indent_(indent), format_float_(detail::json_default_float_formatter) {}
 
   RELOCO_API json_writer &null() noexcept;
@@ -182,7 +195,7 @@ public:
   RELOCO_API json_writer &simple(std::uint8_t v) noexcept;
 
 #ifdef RELOCO_ENABLE_FLOAT
-  json_writer &floating(double v) noexcept { return float_bits(__builtin_bit_cast(std::uint64_t, v)); }
+  json_writer &floating(double v) noexcept { return float_bits(reloco::bit_cast<std::uint64_t>(v)); }
   json_writer &value(double v) noexcept { return floating(v); }
 #endif
 

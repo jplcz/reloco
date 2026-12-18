@@ -25,7 +25,8 @@ namespace reloco::detail {
 
 template <typename It, typename Compare> void insertion_sort_range(It first, It last, Compare &comp) noexcept {
   for (It i = first; i != last; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("detail: callers pass [first, last) of a range they borrow; j stays within [first, i], i within "
+                  "[first, last)") {
       for (It j = i; j != first && comp(*j, *std::prev(j)); --j)
         std::iter_swap(j, std::prev(j));
     }
@@ -42,7 +43,8 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
     It hi = b;
     while (lo < hi) {
       It h = lo + (hi - lo) / 2;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("detail: callers pass [lo, hi) inside a range they borrow; h is between lo and hi, and a is an "
+                    "element of the range") {
         if (comp(*h, *a))
           lo = h + 1;
         else
@@ -58,7 +60,8 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
     It hi = m;
     while (lo < hi) {
       It h = lo + (hi - lo) / 2;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("detail: callers pass [lo, hi) inside a range they borrow; h is between lo and hi, and m is an "
+                    "element of the range") {
         if (!comp(*m, *h))
           lo = h + 1;
         else
@@ -83,7 +86,7 @@ template <typename It, typename Compare> void sym_merge(It a, It m, It b, Compar
   const std::ptrdiff_t p = n - 1;
   while (start < r) {
     const std::ptrdiff_t c = start + (r - start) / 2;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("detail: c and p - c stay within the two runs the caller passes, both inside a range it borrows") {
       if (!comp(*(a + (p - c)), *(a + c)))
         start = c + 1;
       else

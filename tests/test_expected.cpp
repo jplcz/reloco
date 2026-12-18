@@ -282,31 +282,35 @@ TEST(ErrorTest, CheckRelocoTry) {
 }
 
 TEST(ExpectedTest, UncheckedAccessAfterOutsideCheck) {
-  reloco::result<int> ok = 7;
-  reloco::result<int> bad = reloco::unexpected(reloco::error::out_of_range);
-  ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok.unchecked_value(), 7);
-  ASSERT_FALSE(bad.has_value());
-  EXPECT_EQ(bad.unchecked_error(), reloco::error::out_of_range);
-  const auto &cok = ok;
-  EXPECT_EQ(cok.unchecked_value(), 7);
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    reloco::result<int> ok = 7;
+    reloco::result<int> bad = reloco::unexpected(reloco::error::out_of_range);
+    ASSERT_TRUE(ok.has_value());
+    EXPECT_EQ(ok.unchecked_value(), 7);
+    ASSERT_FALSE(bad.has_value());
+    EXPECT_EQ(bad.unchecked_error(), reloco::error::out_of_range);
+    const auto &cok = ok;
+    EXPECT_EQ(cok.unchecked_value(), 7);
+  }
 }
 
 #endif
 
 TEST(ExpectedTest, AsDerefBorrowsThePointee) {
-  reloco::expected<std::unique_ptr<int>, reloco::error> ok(std::make_unique<int>(4));
-  auto ro = ok.as_deref();
-  ASSERT_TRUE(ro.has_value());
-  EXPECT_EQ(ro->get(), 4);
-  auto rw = ok.as_deref_mut();
-  rw->get() = 8;
-  EXPECT_EQ(*ok.value(), 8);
+  RELOCO_UNSAFE("test code: values are checked present before they are dereferenced") {
+    reloco::expected<std::unique_ptr<int>, reloco::error> ok(std::make_unique<int>(4));
+    auto ro = ok.as_deref();
+    ASSERT_TRUE(ro.has_value());
+    EXPECT_EQ(ro->get(), 4);
+    auto rw = ok.as_deref_mut();
+    rw->get() = 8;
+    EXPECT_EQ(*ok.value(), 8);
 
-  reloco::expected<std::unique_ptr<int>, reloco::error> bad = reloco::unexpected(reloco::error::out_of_range);
-  auto err = bad.as_deref();
-  ASSERT_FALSE(err.has_value());
-  EXPECT_EQ(err.error(), reloco::error::out_of_range);
+    reloco::expected<std::unique_ptr<int>, reloco::error> bad = reloco::unexpected(reloco::error::out_of_range);
+    auto err = bad.as_deref();
+    ASSERT_FALSE(err.has_value());
+    EXPECT_EQ(err.error(), reloco::error::out_of_range);
+  }
 }
 
 namespace {

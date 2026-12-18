@@ -16,7 +16,7 @@
 namespace detail {
 
 RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { lock_.lock(); }
+  RELOCO_UNSAFE("lock_ is this table's own lock; it is unlocked below, once, on the only path out") { lock_.lock(); }
   const std::size_t index = count_.load(std::memory_order_relaxed);
   RELOCO_ASSERT(index < RELOCO_TLS_MAX_SLOTS,
                 "reloco::tls_slot_table::register_slot: RELOCO_TLS_MAX_SLOTS exceeded -- define a bigger "
@@ -26,7 +26,7 @@ RELOCO_API std::size_t tls_slot_table::register_slot(tls_destroy_fn destroy) noe
   // slot's, transitively) to any thread that subsequently observes the
   // new slot_count() via an acquire load below.
   count_.store(index + 1, std::memory_order_release);
-  RELOCO_UNSAFE("@@REASON@@") { lock_.unlock(); }
+  RELOCO_UNSAFE("lock_ was locked by this call at its start") { lock_.unlock(); }
   return index;
 }
 
@@ -42,6 +42,6 @@ RELOCO_API tls_destroy_fn tls_slot_table::destroy_for(std::size_t index) noexcep
 #if !defined(RELOCO_KERNEL)
 RELOCO_API void *tls_local_state_traits<void>::get() noexcept { return ptr_; }
 
-// NOLINTNEXTLINE(reloco-no-raw-pointer): the type-erased slot value of the void specialisation.
+// The type-erased slot value of the void specialisation.
 RELOCO_API void tls_local_state_traits<void>::set(void *ptr) noexcept { ptr_ = ptr; }
 #endif

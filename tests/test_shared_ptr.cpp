@@ -18,9 +18,21 @@ struct widget {
   int value;
   static int live_count;
 
-  explicit widget(int v) noexcept : value(v) { ++live_count; }
-  widget(const widget &other) noexcept : value(other.value) { ++live_count; }
-  ~widget() { --live_count; }
+  explicit widget(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  widget(const widget &other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      ++live_count;
+    }
+  }
+  ~widget() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --live_count;
+    }
+  }
 };
 
 int widget::live_count = 0;
@@ -151,13 +163,15 @@ TEST(SharedPtrTest, DestroyingACopyDecrementsUseCountButKeepsObjectAlive) {
 }
 
 TEST(SharedPtrTest, LastOwnerReleasingDestroysTheObject) {
-  widget::live_count = 0;
-  {
-    auto ptr = reloco::try_create_shared<widget>(3);
-    ASSERT_TRUE(ptr);
-    EXPECT_EQ(widget::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    {
+      auto ptr = reloco::try_create_shared<widget>(3);
+      ASSERT_TRUE(ptr);
+      EXPECT_EQ(widget::live_count, 1);
+    }
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(SharedPtrTest, MoveConstructionTransfersOwnershipAndNullsSource) {
@@ -209,7 +223,9 @@ TEST(SharedPtrTest, UnsafeGetSkipsTheNullCheck) {
   auto ptr = reloco::try_create_shared<widget>(7);
   ASSERT_TRUE(ptr);
 
-  RELOCO_UNSAFE("@@REASON@@") { EXPECT_EQ(ptr->unsafe_get()->value, 7); }
+  RELOCO_UNSAFE("ptr holds a live widget (made above) for the whole statement") {
+    EXPECT_EQ(ptr->unsafe_get()->value, 7);
+  }
 }
 
 TEST(SharedPtrTest, TryGetFailsOnEmptyPointer) {
@@ -251,35 +267,41 @@ TEST(SharedPtrTest, WeakPtrLockFailsOnDefaultConstructed) {
 }
 
 TEST(SharedPtrTest, SeparateControlBlockReleasesObjectBeforeWeakExpires) {
-  widget::live_count = 0;
-  reloco::weak_ptr<widget> weak;
-  {
-    auto ptr = reloco::try_create_shared<widget>(11);
-    ASSERT_TRUE(ptr);
-    weak = *ptr;
-    EXPECT_EQ(widget::live_count, 1);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    reloco::weak_ptr<widget> weak;
+    {
+      auto ptr = reloco::try_create_shared<widget>(11);
+      ASSERT_TRUE(ptr);
+      weak = *ptr;
+      EXPECT_EQ(widget::live_count, 1);
+    }
+    // The shared_ptr released the object; the weak_ptr alone keeps only the
+    // (small, separate) control block alive.
+    EXPECT_EQ(widget::live_count, 0);
+    EXPECT_TRUE(weak.expired());
   }
-  // The shared_ptr released the object; the weak_ptr alone keeps only the
-  // (small, separate) control block alive.
-  EXPECT_EQ(widget::live_count, 0);
-  EXPECT_TRUE(weak.expired());
 }
 
 TEST(SharedPtrTest, StaticPointerCastSharesOwnership) {
-  auto derived = reloco::try_create_shared<derived_widget>(42);
-  ASSERT_TRUE(derived);
-  reloco::shared_ptr<base_widget> base = reloco::static_pointer_cast<base_widget>(*derived);
-  EXPECT_EQ(base->tag(), 42);
-  EXPECT_EQ(derived->use_count(), 2u);
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    auto derived = reloco::try_create_shared<derived_widget>(42);
+    ASSERT_TRUE(derived);
+    reloco::shared_ptr<base_widget> base = reloco::static_pointer_cast<base_widget>(*derived);
+    EXPECT_EQ(base->tag(), 42);
+    EXPECT_EQ(derived->use_count(), 2u);
+  }
 }
 
 TEST(SharedPtrTest, DynamicPointerCastSucceedsForMatchingType) {
-  auto derived = reloco::try_create_shared<derived_widget>(43);
-  ASSERT_TRUE(derived);
-  reloco::shared_ptr<base_widget> base = reloco::static_pointer_cast<base_widget>(*derived);
-  reloco::shared_ptr<derived_widget> back = reloco::dynamic_pointer_cast<derived_widget>(base);
-  ASSERT_TRUE(back);
-  EXPECT_EQ(back->value, 43);
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    auto derived = reloco::try_create_shared<derived_widget>(43);
+    ASSERT_TRUE(derived);
+    reloco::shared_ptr<base_widget> base = reloco::static_pointer_cast<base_widget>(*derived);
+    reloco::shared_ptr<derived_widget> back = reloco::dynamic_pointer_cast<derived_widget>(base);
+    ASSERT_TRUE(back);
+    EXPECT_EQ(back->value, 43);
+  }
 }
 
 TEST(SharedPtrTest, ShareFromThisReturnsASharedOwner) {
@@ -312,23 +334,25 @@ TEST(SharedPtrTest, EqualityAndOrderingCompareUnderlyingPointer) {
 }
 
 TEST(SharedPtrTest, VectorOfSharedPtrsIsRelocatableFriendly) {
-  static_assert(reloco::is_trivially_relocatable_v<reloco::shared_ptr<widget>>);
-  static_assert(reloco::is_trivially_relocatable_v<reloco::weak_ptr<widget>>);
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    static_assert(reloco::is_trivially_relocatable_v<reloco::shared_ptr<widget>>);
+    static_assert(reloco::is_trivially_relocatable_v<reloco::weak_ptr<widget>>);
 
-  std::vector<reloco::shared_ptr<widget>> ptrs;
-  for (int i = 0; i < 4; ++i) {
-    auto ptr = reloco::try_create_shared<widget>(i);
-    ASSERT_TRUE(ptr);
-    ptrs.push_back(std::move(*ptr));
-  }
-  for (int i = 0; i < 4; ++i) {
-    EXPECT_EQ(ptrs[static_cast<std::size_t>(i)]->value, i);
+    std::vector<reloco::shared_ptr<widget>> ptrs;
+    for (int i = 0; i < 4; ++i) {
+      auto ptr = reloco::try_create_shared<widget>(i);
+      ASSERT_TRUE(ptr);
+      ptrs.push_back(std::move(*ptr));
+    }
+    for (int i = 0; i < 4; ++i) {
+      EXPECT_EQ(ptrs[static_cast<std::size_t>(i)]->value, i);
+    }
   }
 }
 
 TEST(SharedPtrTest, AdoptRunsTheDeleterOnceOnLastRelease) {
   int calls = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("raw is a fresh new'd widget whose ownership the pointer takes; the deleter frees it once") {
     auto *raw = new widget(5);
     {
       auto ptr = reloco::try_adopt_shared(raw, [&calls](widget *w) noexcept {
@@ -350,7 +374,7 @@ TEST(SharedPtrTest, AdoptRunsTheDeleterBeforeWeakPtrsExpire) {
   int calls = 0;
   reloco::weak_ptr<widget> weak;
   {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
       auto ptr = reloco::try_adopt_shared(new widget(1), [&calls](widget *w) noexcept {
         ++calls;
         delete w;
@@ -366,7 +390,7 @@ TEST(SharedPtrTest, AdoptRunsTheDeleterBeforeWeakPtrsExpire) {
 TEST(SharedPtrTest, AdoptWithAllocationFailureLeavesOwnershipWithCaller) {
   reloco::allocator_ref exhausted = reloco::allocator<exhausted_allocator_tag>::ref();
   int calls = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("raw is a fresh new'd widget whose ownership the pointer takes; the deleter frees it once") {
     auto *raw = new widget(2);
     auto failed = reloco::try_adopt_shared(exhausted, raw, [&calls](widget *) noexcept { ++calls; });
     ASSERT_FALSE(failed);
@@ -384,7 +408,7 @@ TEST(SharedPtrTest, AdoptRejectsNull) {
 
 TEST(SharedPtrTest, AdoptAcceptsFunctionPointerAndMoveOnlyCapture) {
   static int freed = 0;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
     auto ptr = reloco::try_adopt_shared(
         new widget(3), +[](widget *w) noexcept {
           ++freed;
@@ -410,7 +434,7 @@ TEST(SharedPtrTest, AdoptedAliasAndCastKeepTheDeleterAlive) {
   int calls = 0;
   reloco::shared_ptr<base_widget> base;
   {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
       auto derived = reloco::try_adopt_shared(new derived_widget(6), [&calls](derived_widget *w) noexcept {
         ++calls;
         delete w;
@@ -426,7 +450,7 @@ TEST(SharedPtrTest, AdoptedAliasAndCastKeepTheDeleterAlive) {
 }
 
 TEST(SharedPtrTest, AdoptedObjectSupportsSharedFromThis) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the new'd widget's ownership passes to the pointer; the deleter frees it once") {
     auto ptr = reloco::try_adopt_shared(new self_aware_widget(8), [](self_aware_widget *w) noexcept { delete w; });
     ASSERT_TRUE(ptr);
     auto again = (*ptr)->shared_from_this();
@@ -436,63 +460,74 @@ TEST(SharedPtrTest, AdoptedObjectSupportsSharedFromThis) {
 }
 
 TEST(SharedPtrTest, UnsafeReleaseAdoptRoundTripKeepsReference) {
-  widget::live_count = 0;
-  auto created = reloco::try_create_shared<widget>(5);
-  ASSERT_TRUE(created.has_value());
-  reloco::shared_ptr<widget> sp = std::move(*created);
-  auto extra = sp;
-  ASSERT_EQ(sp.use_count(), 2u);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    auto created = reloco::try_create_shared<widget>(5);
+    ASSERT_TRUE(created.has_value());
+    reloco::shared_ptr<widget> sp = std::move(*created);
+    auto extra = sp;
+    ASSERT_EQ(sp.use_count(), 2u);
 
-  reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
-  RELOCO_UNSAFE("@@REASON@@") { slot = sp.unsafe_release(); }
-  EXPECT_FALSE(sp);
-  EXPECT_EQ(slot.ptr, extra.get());
-  EXPECT_EQ(extra.use_count(), 2u);
+    reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
+    RELOCO_UNSAFE("slot keeps the released reference until it is adopted back below, exactly once") {
+      slot = sp.unsafe_release();
+    }
+    EXPECT_FALSE(sp);
+    EXPECT_EQ(slot.ptr, extra.get());
+    EXPECT_EQ(extra.use_count(), 2u);
 
-  RELOCO_UNSAFE("@@REASON@@") {
-    auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
-    EXPECT_EQ(back.get(), extra.get());
-    EXPECT_EQ(back.use_count(), 2u);
-    back.reset();
-    extra.reset();
-    EXPECT_EQ(widget::live_count, 0);
+    RELOCO_UNSAFE("slot holds a reference released from a shared_ptr above, adopted back once") {
+      auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
+      EXPECT_EQ(back.get(), extra.get());
+      EXPECT_EQ(back.use_count(), 2u);
+      back.reset();
+      extra.reset();
+      EXPECT_EQ(widget::live_count, 0);
+    }
   }
 }
 
 TEST(SharedPtrTest, UnsafeReleaseKeepsObjectAliveAndEmptyRoundTrips) {
-  widget::live_count = 0;
-  reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
-  {
-    auto created = reloco::try_create_shared<widget>(9);
-    ASSERT_TRUE(created.has_value());
-    RELOCO_UNSAFE("@@REASON@@") { slot = created->unsafe_release(); }
-  }
-  EXPECT_EQ(widget::live_count, 1);
-  RELOCO_UNSAFE("@@REASON@@") {
-    auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
-    EXPECT_EQ(back->value, 9);
-    back.reset();
-    EXPECT_EQ(widget::live_count, 0);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    widget::live_count = 0;
+    reloco_shared_ref slot = RELOCO_SHARED_REF_INIT;
+    {
+      auto created = reloco::try_create_shared<widget>(9);
+      ASSERT_TRUE(created.has_value());
+      RELOCO_UNSAFE("slot keeps the released reference until it is adopted back below, exactly once") {
+        slot = created->unsafe_release();
+      }
+    }
+    EXPECT_EQ(widget::live_count, 1);
+    RELOCO_UNSAFE("slot holds a reference released from a shared_ptr above, adopted back once") {
+      auto back = reloco::shared_ptr<widget>::unsafe_adopt(slot);
+      EXPECT_EQ(back->value, 9);
+      back.reset();
+      EXPECT_EQ(widget::live_count, 0);
 
-    reloco::shared_ptr<widget> empty;
-    auto empty_slot = empty.unsafe_release();
-    EXPECT_EQ(empty_slot.block, nullptr);
-    EXPECT_FALSE(reloco::shared_ptr<widget>::unsafe_adopt(empty_slot));
+      reloco::shared_ptr<widget> empty;
+      auto empty_slot = empty.unsafe_release();
+      EXPECT_EQ(empty_slot.block, nullptr);
+      EXPECT_FALSE(reloco::shared_ptr<widget>::unsafe_adopt(empty_slot));
+    }
   }
 }
 
 TEST(SharedPtrTest, WithDeleterRunsFinalizerThenDestroysAndFrees) {
-  reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
-  int seen = 0;
-  {
-    auto ptr =
-        reloco::try_allocate_shared_with_deleter<widget>(heap, [&seen](widget *w) noexcept { seen = w->value; }, 12);
-    ASSERT_TRUE(ptr);
-    EXPECT_EQ(widget::live_count, 1);
-    EXPECT_EQ(seen, 0);
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made; the test runs on one thread, and its "
+                "file-level state is touched only by it") {
+    reloco::allocator_ref heap = reloco::allocator<reloco::heap_allocator_tag>::ref();
+    int seen = 0;
+    {
+      auto ptr =
+          reloco::try_allocate_shared_with_deleter<widget>(heap, [&seen](widget *w) noexcept { seen = w->value; }, 12);
+      ASSERT_TRUE(ptr);
+      EXPECT_EQ(widget::live_count, 1);
+      EXPECT_EQ(seen, 0);
+    }
+    EXPECT_EQ(seen, 12);
+    EXPECT_EQ(widget::live_count, 0);
   }
-  EXPECT_EQ(seen, 12);
-  EXPECT_EQ(widget::live_count, 0);
 }
 
 TEST(SharedPtrTest, WithDeleterReportsAllocationAndConstructionFailure) {

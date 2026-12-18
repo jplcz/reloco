@@ -43,9 +43,8 @@
  * `vec_deque<T>`'s and `inline_vec_deque<T, Capacity>`'s.
  *
  * Like `sso_vector.hpp`, this file performs raw pointer arithmetic and
- * placement-new/-delete with no bounds-tracked alternative, so its
- * `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`.
+ * placement-new/-delete with no bounds-tracked alternative, so those statements sit in narrow
+ * `RELOCO_UNSAFE("reason")` blocks.
  */
 
 #include "alignment.hpp"
@@ -91,13 +90,17 @@ public:
 
   sso_vec_deque() noexcept : sso_vec_deque(default_allocator()) {}
 
-  explicit sso_vec_deque(allocator_ref alloc) noexcept : base_t(this->storage_bytes_, InlineCapacity, alloc) {}
+  explicit sso_vec_deque(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
+      : base_t(detail::inline_vector_storage<T, InlineCapacity>::inline_slots(*this), InlineCapacity, alloc) {}
 
   sso_vec_deque(const sso_vec_deque &) = delete;
   sso_vec_deque &operator=(const sso_vec_deque &) = delete;
 
-  sso_vec_deque(sso_vec_deque &&other) noexcept : base_t(this->storage_bytes_, InlineCapacity, other.get_allocator()) {
-    RELOCO_UNSAFE("@@REASON@@") {
+  sso_vec_deque(sso_vec_deque &&other) noexcept
+      : base_t(detail::inline_vector_storage<T, InlineCapacity>::inline_slots(*this), InlineCapacity,
+               other.get_allocator()) {
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; other is a "
+                  "different deque of T (a move constructor), left empty") {
       base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
     }
   }
@@ -105,7 +108,8 @@ public:
   sso_vec_deque &operator=(sso_vec_deque &&other) noexcept {
     if (this != &other) {
       this->clear();
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; other is not "
+                    "this (checked above), and this was cleared") {
         base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
       }
     }
@@ -113,7 +117,10 @@ public:
   }
 
   ~sso_vec_deque() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this deque holds; the destructor "
+                  "ends them once") {
+      this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // ---- fallible construction / cloning (see concepts.hpp) ----
@@ -123,7 +130,8 @@ public:
    * using the given allocator. `initial_cap <= InlineCapacity` never
    * allocates.
    */
-  [[nodiscard]] static result<sso_vec_deque> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<sso_vec_deque> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                          size_type initial_cap = 0) noexcept {
     sso_vec_deque deque(alloc);
     if (initial_cap > InlineCapacity) {
       auto res = deque.try_reserve(initial_cap);
@@ -142,7 +150,8 @@ public:
   }
 
   /// Copies @p items into a new deque, staying inline when they fit (`T` must be copy-constructible).
-  [[nodiscard]] static result<sso_vec_deque> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<sso_vec_deque> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                               span<const T> items) noexcept {
     auto deque = try_allocate(alloc, items.size());
     if (!deque)
       return deque;
@@ -161,7 +170,7 @@ public:
    * are cloned in turn directly into the contiguous layout of the newly
    * allocated target.
    */
-  [[nodiscard]] result<sso_vec_deque> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<sso_vec_deque> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto res = try_allocate(alloc, this->size());
     if (!res)
       return reloco::unexpected(res.error());
@@ -172,7 +181,7 @@ public:
 
     const auto *ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops is T's operation table, never null") {
       if (!ops->clone_range)
         return reloco::unexpected(error::unsupported_operation);
     }
@@ -180,7 +189,8 @@ public:
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s1 is the first slice of this deque's live elements, "
+                    "copied to the start of clone's empty storage") {
         auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
         if (!cr1)
           return reloco::unexpected(cr1.error());
@@ -189,7 +199,7 @@ public:
     }
 
     if (!s2.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s2 is the second slice, copied right after s1's copies") {
         auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
         if (!cr2)
           return reloco::unexpected(cr2.error());

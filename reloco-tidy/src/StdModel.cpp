@@ -185,8 +185,8 @@ std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
     if (dropUses(a))
       return true;
     // An allocator the owner returns its memory to: using it uses what it borrows (a pmr resource).
-    if (const CXXRecordDecl *ard = a->getAsCXXRecordDecl(); ard && ard->getIdentifier() &&
-                                                              ard->getName().contains("allocator") && carrier(a))
+    if (const CXXRecordDecl *ard = a->getAsCXXRecordDecl();
+        ard && ard->getIdentifier() && ard->getName().contains("allocator") && carrier(a))
       return true;
   }
   return false;
@@ -285,7 +285,7 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
   return takesElement(fd, i);
 }
 
-std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned, bool itself) {
+std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && stdKind(md->getParent()) != StdKind::none)
     return false; // what a member returns comes from its object (memberResult), not from its arguments
   if (!inStd(fd) || !fd->getIdentifier())
@@ -301,6 +301,42 @@ std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned, bool 
           .Cases({"data", "min", "max", "clamp", "minmax", "back_inserter", "front_inserter", "inserter"}, true)
           .Default(false))
     return true;
+  // Algorithms that write to an output iterator return that iterator, advanced: the result is a copy of the output
+  // argument, never of the input range (`it = std::copy(sv.begin(), sv.end(), it)` keeps nothing of sv). The output
+  // parameter is found by the names the standard libraries give it; without one, every argument may flow, below.
+  if (llvm::StringSwitch<bool>(name)
+          .Cases({"copy", "copy_if", "copy_n", "copy_backward", "move", "move_backward", "transform"}, true)
+          .Cases({"fill_n", "generate_n", "replace_copy", "replace_copy_if", "remove_copy", "remove_copy_if"}, true)
+          .Cases({"unique_copy", "reverse_copy", "rotate_copy", "merge", "set_union", "set_intersection"}, true)
+          .Cases({"set_difference", "set_symmetric_difference", "partition_copy", "inclusive_scan"}, true)
+          .Cases({"exclusive_scan", "partial_sum", "adjacent_difference", "uninitialized_copy"}, true)
+          .Cases({"uninitialized_move", "uninitialized_copy_n", "uninitialized_fill_n"}, true)
+          .Default(false)) {
+    const bool fillsFirst = name == "fill_n" || name == "generate_n" || name == "uninitialized_fill_n";
+    // The parameter's name, from whichever declaration gives one (a library's forward declarations of the
+    // algorithms often leave them unnamed).
+    const FunctionDecl *pattern = fd->getTemplateInstantiationPattern() ? fd->getTemplateInstantiationPattern() : fd;
+    auto nameOf = [&](unsigned k) -> std::string {
+      for (const FunctionDecl *r : pattern->redecls())
+        if (k < r->getNumParams() && r->getParamDecl(k)->getIdentifier())
+          return r->getParamDecl(k)->getName().lower();
+      return {};
+    };
+    auto output = [&](unsigned k) {
+      const std::string n = nameOf(k);
+      if (n.empty())
+        return false;
+      if (fillsFirst)
+        return n.find("first") != std::string::npos || n.find("dest") != std::string::npos;
+      return n.find("result") != std::string::npos || n.find("dest") != std::string::npos ||
+             n.find("d_first") != std::string::npos || n.find("out") != std::string::npos;
+    };
+    bool any = false;
+    for (unsigned k = 0; k < pattern->getNumParams(); ++k)
+      any = any || output(k);
+    if (any && i < pattern->getNumParams())
+      return !itself && output(i);
+  }
   // Results built from copies of the arguments, or iterators copied from iterator arguments.
   if (llvm::StringSwitch<bool>(name)
           .Cases({"make_unique", "make_shared", "allocate_shared", "make_optional", "make_pair", "make_tuple"}, true)

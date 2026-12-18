@@ -16,6 +16,10 @@
  * Re-entrant initialization (the initializer function reading or
  * initializing the same cell) cannot produce a value, so it is caught by a
  * checked assertion instead of silently running the initializer twice.
+ *
+ * As in Rust, `try_set`, `get_or_try_init` and `get_or_init` take the cell
+ * shared (`const`, Rust's `&self`) and lend the value shared (`const T`), so
+ * two results may coexist; `get_mut` and `take` need it exclusively.
  */
 
 #include "alignment.hpp"
@@ -28,12 +32,13 @@
 
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <type_traits>
 #include <utility>
 
 namespace reloco {
 
-template <typename T> class once_cell : private detail::requires_explicit_send_sync {
+template <typename T> class RELOCO_OWNER once_cell : private detail::requires_explicit_send_sync {
   static_assert(std::is_nothrow_move_constructible_v<T>, "once_cell<T>: T must be nothrow move constructible");
 
 public:
@@ -51,21 +56,29 @@ public:
     }
   }
 
-  /** @brief The value, or `nullptr` if the cell is still empty. */
-  [[nodiscard]] const T *get() const & noexcept RELOCO_LIFETIMEBOUND { return state_ == ready ? ptr() : nullptr; }
-  [[nodiscard]] const T *get() const && = delete;
+  /** @brief The value, or `error::not_initialized` if the cell is still empty. Rust's `OnceCell::get(&self)`. */
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+    if (state_ != ready)
+      return reloco::unexpected(error::not_initialized);
+    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return std::cref(*ptr()); }
+  }
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const && = delete;
 
-  /** @brief Mutable access to the value, or `nullptr` if the cell is empty. */
-  [[nodiscard]] T *get_mut() & noexcept RELOCO_LIFETIMEBOUND { return state_ == ready ? ptr() : nullptr; }
+  /** @brief Mutable access to the value, or `error::not_initialized`. Rust's `OnceCell::get_mut(&mut self)`. */
+  [[nodiscard]] result<std::reference_wrapper<T>> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (state_ != ready)
+      return reloco::unexpected(error::not_initialized);
+    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return std::ref(*ptr()); }
+  }
 
   /** @brief Stores `value`; fails with `error::already_exists` if the cell is
    * already set. */
-  [[nodiscard]] result<void> try_set(T value) noexcept {
+  [[nodiscard]] result<void> try_set(T value) const noexcept {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (state_ == ready)
         return reloco::unexpected(error::already_exists);
       RELOCO_ASSERT(state_ == empty, "once_cell::try_set: called while the cell is being initialized");
-      ::new (static_cast<void *>(ptr())) T(std::move(value));
+      ::new (static_cast<void *>(slot())) T(std::move(value));
       state_ = ready;
       return {};
     }
@@ -74,10 +87,12 @@ public:
   /** @brief Returns the value, running the fallible initializer `f`
    * (returning `result<T>`) if the cell is empty. A failed initializer
    * leaves the cell empty so it can be retried. */
-  template <typename F> [[nodiscard]] result<T *> get_or_try_init(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
+  template <typename F>
+  [[nodiscard]] result<std::reference_wrapper<const T>>
+  get_or_try_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (state_ == ready)
-        return ptr();
+        return std::cref(*ptr());
       RELOCO_ASSERT(state_ == empty, "once_cell::get_or_try_init: re-entrant initialization of the same cell");
 
       state_ = initializing;
@@ -86,20 +101,20 @@ public:
         state_ = empty;
         return reloco::unexpected(init_result.error());
       }
-      ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
+      ::new (static_cast<void *>(slot())) T(std::move(*init_result));
       state_ = ready;
-      return ptr();
+      return std::cref(*ptr());
     }
   }
 
   /** @brief Returns the value, running the infallible initializer `f`
    * (returning `T`) if the cell is empty. */
   template <typename F>
-  [[nodiscard]] T &get_or_init(F &&f) & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &get_or_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_cell::get_or_init: unreachable -- wrapped closure never fails");
-    RELOCO_UNSAFE("init_result holds a value, checked above") { return **init_result; }
+    return init_result.value().get();
   }
 
   /** @brief Moves the value out and leaves the cell empty;
@@ -136,7 +151,13 @@ private:
       effective_alignment_v<T>,
       "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
-  // NOLINTNEXTLINE(reloco-banned-low-level)
+  // Where a shared caller constructs the value, while state_ says no value is live and no reference to one exists.
+  [[nodiscard]] T *slot() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; it is written only while state_ is empty or initializing") {
+      return std::addressof(storage_.value_);
+    }
+  }
+
   union storage_type {
     constexpr storage_type() noexcept : dummy_('\0') {}
     ~storage_type() noexcept {}
@@ -149,8 +170,10 @@ private:
   static constexpr std::uint8_t initializing = 1;
   static constexpr std::uint8_t ready = 2;
 
-  alignas(effective_alignment_v<T>) storage_type storage_{};
-  std::uint8_t state_{empty};
+  RELOCO_UNSAFE("Rust's UnsafeCell in OnceCell: written once, while state_ says no value is live; the cell is not Sync")
+  alignas(effective_alignment_v<T>) mutable storage_type storage_{};
+  RELOCO_UNSAFE("Rust's Cell<State> in OnceCell: a plain byte, read and written only by the owning thread")
+  mutable std::uint8_t state_{empty};
 };
 
 /** @brief A `once_cell<T>` moves between threads exactly when its `T` does. */

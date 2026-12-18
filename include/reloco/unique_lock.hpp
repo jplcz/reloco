@@ -113,8 +113,8 @@ public:
 
   /** @brief Blocks until @p m is acquired, capturing @p where (see the
    * file-level documentation's caller-location forwarding section). */
-  explicit unique_lock(mutex_type &m, debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
-      RELOCO_ACQUIRE(m)
+  explicit unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+                       debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept RELOCO_ACQUIRE(m)
       : mutex_(&m) {
     do_lock(where);
     owns_ = true;
@@ -123,7 +123,8 @@ public:
   /** @brief Blocks until @p m is acquired. The `release_call_location_ref`
    * side of the paired overload above -- see the file-level
    * documentation's caller-location forwarding section. */
-  explicit unique_lock(mutex_type &m, release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
+  explicit unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND,
+                       release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       RELOCO_ACQUIRE(m)
       : mutex_(&m) {
     (void)where;
@@ -134,18 +135,20 @@ public:
   /** @brief Does not touch @p m at all -- a later `lock()`/`try_lock()`
    * acquires it. See the file-level documentation for why this
    * constructor carries no Clang TSA annotation. */
-  unique_lock(mutex_type &m, defer_lock_t) noexcept : mutex_(&m) {}
+  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, defer_lock_t) noexcept : mutex_(&m) {}
 
   /** @brief Assumes the calling thread already holds @p m (e.g. acquired
    * directly, or adopted from another `unique_lock` via `release()`);
    * records ownership without calling `lock()` again. */
-  unique_lock(mutex_type &m, adopt_lock_t) noexcept RELOCO_ASSERT_CAPABILITY(m) : mutex_(&m), owns_(true) {}
+  RELOCO_UNSAFE("callers hold m locked, and hand that ownership to this lock: its destructor unlocks it")
+  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, adopt_lock_t) noexcept RELOCO_ASSERT_CAPABILITY(m)
+      : mutex_(&m), owns_(true) {}
 
   /** @brief Attempts `m.try_lock()` non-blockingly, capturing @p where;
    * check `owns_lock()` to see whether it succeeded. See the file-level
    * documentation for why this constructor carries no Clang TSA
    * annotation. */
-  unique_lock(mutex_type &m, try_to_lock_t,
+  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               debug_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_DEBUG) noexcept
       : mutex_(&m) {
     owns_ = do_try_lock(where);
@@ -155,7 +158,7 @@ public:
    * to see whether it succeeded. The `release_call_location_ref` side of
    * the paired overload above -- see the file-level documentation's
    * caller-location forwarding section. */
-  unique_lock(mutex_type &m, try_to_lock_t,
+  unique_lock(mutex_type &m RELOCO_LIFETIMEBOUND, try_to_lock_t,
               release_call_location_ref where RELOCO_CALL_LOCATION_DEFAULT_IF_RELEASE) noexcept
       : mutex_(&m) {
     (void)where;
@@ -169,7 +172,7 @@ public:
 
   unique_lock &operator=(unique_lock &&other) noexcept {
     if (this != &other) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("owns_ says this lock holds mutex_, so it releases it once before taking other's") {
         if (owns_)
           mutex_->unlock();
       }
@@ -186,7 +189,7 @@ public:
 
   /** @brief Releases the mutex, if still owned. */
   ~unique_lock() noexcept RELOCO_RELEASE() {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("owns_ says this lock holds mutex_, which is released once here") {
       if (owns_)
         mutex_->unlock();
     }
@@ -271,7 +274,7 @@ public:
 
   /** @brief The wrapped mutex, or `nullptr` if default-constructed or
    * moved-from. Does not imply ownership -- check `owns_lock()`. */
-  [[nodiscard]] mutex_type *mutex() const & noexcept { return mutex_; }
+  [[nodiscard]] mutex_type *mutex() const & noexcept RELOCO_LIFETIMEBOUND { return mutex_; }
 
   [[nodiscard]] mutex_type *mutex() const && = delete;
 
@@ -302,7 +305,10 @@ private:
       mutex_->lock(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { mutex_->lock(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert it is set and not already owned") {
+        mutex_->lock();
+      }
     }
   }
 
@@ -315,7 +321,10 @@ private:
       return mutex_->try_lock(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { return mutex_->try_lock(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert it is set and not already owned") {
+        return mutex_->try_lock();
+      }
     }
   }
 
@@ -327,7 +336,10 @@ private:
       mutex_->unlock(where);
     } else {
       (void)where;
-      RELOCO_UNSAFE("@@REASON@@") { mutex_->unlock(); }
+      RELOCO_UNSAFE("mutex_ is the mutex this lock was built from, which the constructor borrows for the lock's life; "
+                    "callers assert owns_, so the mutex is held") {
+        mutex_->unlock();
+      }
     }
   }
 

@@ -23,7 +23,11 @@ protected:
   static constexpr std::size_t slab_bytes = (blocks_per_slab + 1) * block_size;
 
   pool_allocator<> pool{block_size, block_align, heap_ref(), slab_bytes};
-  allocator_ref ref{pool.ref()};
+  allocator_ref ref;
+
+  RELOCO_UNSAFE(
+      "the allocator is a member declared before ref, so it outlives the handle; the fixture runs on one thread")
+  PoolAllocatorTest() : ref{pool.ref()} {}
 };
 
 TEST_F(PoolAllocatorTest, IsNeitherCopyableNorMovable) {
@@ -41,7 +45,8 @@ TEST_F(PoolAllocatorTest, CapabilitiesDetectedCorrectly) {
 }
 
 TEST_F(PoolAllocatorTest, BasicAllocationReturnsExactBlockSize) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(16, 4);
     ASSERT_TRUE(res.has_value());
     EXPECT_NE(res->ptr, nullptr);
@@ -51,7 +56,8 @@ TEST_F(PoolAllocatorTest, BasicAllocationReturnsExactBlockSize) {
 }
 
 TEST_F(PoolAllocatorTest, RejectsRequestLargerThanBlockSize) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(block_size + 1, 4);
     ASSERT_FALSE(res.has_value());
     EXPECT_EQ(res.error(), error::allocation_failed);
@@ -59,7 +65,8 @@ TEST_F(PoolAllocatorTest, RejectsRequestLargerThanBlockSize) {
 }
 
 TEST_F(PoolAllocatorTest, RejectsOveralignedRequest) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = ref.allocate(4, block_align * 2);
     ASSERT_FALSE(res.has_value());
     EXPECT_EQ(res.error(), error::allocation_failed);
@@ -67,7 +74,8 @@ TEST_F(PoolAllocatorTest, RejectsOveralignedRequest) {
 }
 
 TEST_F(PoolAllocatorTest, AllocatedBlocksAreDistinct) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = ref.allocate(4, 4);
     auto b = ref.allocate(4, 4);
     ASSERT_TRUE(a.has_value());
@@ -79,7 +87,8 @@ TEST_F(PoolAllocatorTest, AllocatedBlocksAreDistinct) {
 }
 
 TEST_F(PoolAllocatorTest, DeallocatedBlockIsReusedByNextAllocation) {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto a = ref.allocate(4, 4);
     ASSERT_TRUE(a.has_value());
     void *first_ptr = a->ptr;
@@ -93,32 +102,38 @@ TEST_F(PoolAllocatorTest, DeallocatedBlockIsReusedByNextAllocation) {
 }
 
 TEST_F(PoolAllocatorTest, RefillsAcrossMultipleSlabs) {
-  // blocks_per_slab == 4 (slab_bytes covers 4 usable blocks + 1 header
-  // block): allocate well beyond a single slab's worth and confirm every
-  // block is unique (i.e. refill() correctly grows the pool instead of
-  // reusing/corrupting memory).
-  constexpr int count = 37;
-  void *ptrs[count];
-  for (int i = 0; i < count; ++i) {
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto res = ref.allocate(8, 4);
-      ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
-      ptrs[i] = res->ptr;
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    // blocks_per_slab == 4 (slab_bytes covers 4 usable blocks + 1 header
+    // block): allocate well beyond a single slab's worth and confirm every
+    // block is unique (i.e. refill() correctly grows the pool instead of
+    // reusing/corrupting memory).
+    constexpr int count = 37;
+    void *ptrs[count];
+    for (int i = 0; i < count; ++i) {
+      RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                    "block only within its size while it is live") {
+        auto res = ref.allocate(8, 4);
+        ASSERT_TRUE(res.has_value()) << "allocation " << i << " failed";
+        ptrs[i] = res->ptr;
+      }
     }
-  }
-  for (int i = 0; i < count; ++i) {
-    for (int j = i + 1; j < count; ++j) {
-      RELOCO_UNSAFE("@@REASON@@") { EXPECT_NE(ptrs[i], ptrs[j]); }
+    for (int i = 0; i < count; ++i) {
+      for (int j = i + 1; j < count; ++j) {
+        RELOCO_UNSAFE("i and j are below the number of filled entries of ptrs") { EXPECT_NE(ptrs[i], ptrs[j]); }
+      }
     }
-  }
-  for (void *p : ptrs) {
-    RELOCO_UNSAFE("@@REASON@@") { ref.deallocate(p, block_size); }
+    for (void *p : ptrs) {
+      RELOCO_UNSAFE("each pointer came from this pool's allocate, with block_size, and is freed once") {
+        ref.deallocate(p, block_size);
+      }
+    }
   }
 }
 
 TEST_F(PoolAllocatorTest, WorksWithMutexLock) {
   pool_allocator<mutex> mtx_pool(32, 8, heap_ref(), 5 * 32);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = mtx_pool.ref().allocate(8, 4);
     ASSERT_TRUE(res.has_value());
     mtx_pool.ref().deallocate(res->ptr, res->size);
@@ -127,7 +142,8 @@ TEST_F(PoolAllocatorTest, WorksWithMutexLock) {
 
 TEST_F(PoolAllocatorTest, WorksWithSpinLock) {
   pool_allocator<spin_lock> spin_pool(32, 8, heap_ref(), 5 * 32);
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("the test frees only blocks this allocator returned, with their size, once each, and touches each "
+                "block only within its size while it is live") {
     auto res = spin_pool.ref().allocate(8, 4);
     ASSERT_TRUE(res.has_value());
     spin_pool.ref().deallocate(res->ptr, res->size);

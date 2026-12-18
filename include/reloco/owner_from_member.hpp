@@ -90,7 +90,8 @@ template <auto Member> using member_type_t = typename detail::member_pointer_tra
  */
 
 template <auto Member>
-[[nodiscard]] constexpr member_owner_t<Member> *owner_from_member(member_type_t<Member> *member) noexcept {
+[[nodiscard]] constexpr member_owner_t<Member> *
+owner_from_member(member_type_t<Member> *member RELOCO_LIFETIMEBOUND) noexcept {
   RELOCO_UNSAFE("Pointer arithmetic from member to enclosing object; sound only for the member the caller names.") {
     using class_type = member_owner_t<Member>;
 

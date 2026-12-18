@@ -37,10 +37,10 @@ void use(session_key &key) {
 
 void use_buffer(std::uint8_t *buf, std::size_t n) {
   // The raw form: `buf` must point to `n` live, writable bytes that are not a `const` object.
-  // It is RELOCO_UNSAFE_BUFFER_USAGE, so call it from a RELOCO_BEGIN_UNSAFE_BUFFER_USAGE region.
-  RELOCO_BEGIN_UNSAFE_BUFFER_USAGE
-  reloco::secure_wipe(buf, n);   // a null pointer or n == 0 is a no-op
-  RELOCO_END_UNSAFE_BUFFER_USAGE
+  // It is marked RELOCO_UNSAFE, so call it from a RELOCO_UNSAFE block that says why the range is valid.
+  RELOCO_UNSAFE("buf points to n live, writable bytes owned by the caller") {
+    reloco::secure_wipe(buf, n); // a null pointer or n == 0 is a no-op
+  }
 }
 ```
 
@@ -143,7 +143,7 @@ Not wiped, on purpose or by limit:
 |------|---------|
 | checked (asserts, also under `NDEBUG`) | `operator[]`, `front`, `back`, `data`, `pop_back` |
 | fallible (`reloco::result`) | `try_at`, `try_front`, `try_back`, `try_data`, `try_push_back`, `try_pop_back`, `try_insert_at`, `try_erase_at`, `try_resize`, `try_reserve`, `try_shrink_to_fit`, `try_clone` |
-| unsafe (`RELOCO_UNSAFE_BUFFER_USAGE`, debug-only checks) | `unsafe_at`, `unsafe_data` |
+| unsafe (`RELOCO_UNSAFE`, debug-only checks) | `unsafe_at`, `unsafe_data` |
 
 Every accessor that returns a reference, pointer or iterator is `RELOCO_LIFETIMEBOUND` and has its rvalue form deleted
 (`RELOCO_BLOCK_RVALUE_ACCESS`), so `make_secret().data()` does not compile. The class is `RELOCO_OWNER`.

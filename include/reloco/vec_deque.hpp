@@ -20,7 +20,7 @@ public:
   /**
    * @brief Constructs an empty deque using a specific allocator.
    */
-  constexpr explicit vec_deque(allocator_ref alloc) noexcept : base(alloc) {}
+  constexpr explicit vec_deque(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : base(alloc) {}
 
   vec_deque(const vec_deque &) = delete;
   vec_deque &operator=(const vec_deque &) = delete;
@@ -31,18 +31,24 @@ public:
 
   vec_deque &operator=(vec_deque &&other) noexcept {
     if (this != &other) {
-      this->move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      RELOCO_UNSAFE("the operations and metadata passed are T's own, the element type of both deques") {
+        this->move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
+      }
     }
     return *this;
   }
 
   ~vec_deque() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->deallocate_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // ---- Factories ----
 
-  [[nodiscard]] static result<vec_deque> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<vec_deque> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                      size_type initial_cap = 0) noexcept {
     vec_deque deque(alloc);
     if (initial_cap > 0) {
       auto res = deque.try_reserve(initial_cap);
@@ -57,7 +63,8 @@ public:
   }
 
   /// Copies @p items into a new deque (`T` must be copy-constructible).
-  [[nodiscard]] static result<vec_deque> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<vec_deque> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                           span<const T> items) noexcept {
     auto deque = try_allocate(alloc, items.size());
     if (!deque)
       return deque;
@@ -72,7 +79,7 @@ public:
 
   // ---- Fallible Cloning ----
 
-  [[nodiscard]] result<vec_deque> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<vec_deque> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto res = try_allocate(alloc, this->size());
     if (!res)
       return reloco::unexpected(res.error());
@@ -81,7 +88,7 @@ public:
     auto ops = detail::get_operations_for<T>();
     const auto &type = detail::metadata_for<T>;
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("ops is T's operation table, never null") {
       if (!ops->clone_range) {
         return reloco::unexpected(error::unsupported_operation);
       }
@@ -92,7 +99,8 @@ public:
     auto [s1, s2] = this->as_slices();
 
     if (!s1.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s1 is the first slice of this deque's live elements, "
+                    "copied to the start of clone's empty storage") {
         auto cr1 = ops->clone_range(type, s1.data(), clone.data_, s1.size(), alloc);
         if (!cr1)
           return reloco::unexpected(cr1.error());
@@ -101,7 +109,7 @@ public:
     }
 
     if (!s2.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("clone was reserved for size() elements; s2 is the second slice, copied right after s1's copies") {
         auto cr2 = ops->clone_range(type, s2.data(), static_cast<T *>(clone.data_) + s1.size(), s2.size(), alloc);
         if (!cr2)
           return reloco::unexpected(cr2.error());

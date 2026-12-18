@@ -197,8 +197,8 @@ namespace reloco::detail {
 #define RELOCO_TRY_UNIQUE_NAME(prefix) RELOCO_TRY_CONCAT(prefix, __LINE__)
 
 // Overload for result<T> - Extracts the value
-template <typename T, typename E> [[nodiscard]] constexpr T &&try_unwrap(::reloco::expected<T, E> &&res) noexcept {
-  return std::move(*res);
+template <typename T, typename E> [[nodiscard]] constexpr T try_unwrap(::reloco::expected<T, E> &&res) noexcept {
+  return std::move(res).value(); // the value moves out, as `?` in Rust
 }
 
 // Overload for result<void> - Does nothing seamlessly

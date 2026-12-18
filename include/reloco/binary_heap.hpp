@@ -48,7 +48,8 @@ public:
 
   constexpr binary_heap() noexcept = default;
 
-  [[nodiscard]] static result<binary_heap> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<binary_heap> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                        size_type initial_cap = 0) noexcept {
     auto vec_res = vector<T>::try_allocate(alloc, initial_cap);
     if (!vec_res)
       return reloco::unexpected(vec_res.error());
@@ -62,7 +63,7 @@ public:
   /**
    * @brief Performs a deep copy of the heap using a specific allocator.
    */
-  [[nodiscard]] result<binary_heap> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<binary_heap> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     auto vec_res = data_.try_clone(alloc);
     if (!vec_res)
       return reloco::unexpected(vec_res.error());

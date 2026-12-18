@@ -20,8 +20,8 @@ namespace detail {
 
 struct json_impl {
 
-  [[nodiscard]] static result<json_node *> new_node(allocator_ref a, json_block *parent, string_view key,
-                                                    json &&v) noexcept {
+  [[nodiscard]] static result<json_node *> new_node(allocator_ref a, json_block *parent RELOCO_LIFETIMEBOUND,
+                                                    string_view key, json &&v) noexcept {
     RELOCO_UNSAFE(
         "Allocates a node and constructs it, with its key right after it, inside the block it was sized for.") {
       auto mem = a.allocate(sizeof(json_node) + key.size(), alignof(json_node));
@@ -48,7 +48,11 @@ struct json_impl {
   }
 
   [[nodiscard]] static bool has_entries(const json &j) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return j.block_ != nullptr && j.block_->first != nullptr; }
+    RELOCO_UNSAFE(
+        "block_ is null or the block this value owns (an array or object owns its block_ (null when empty-born), and "
+        "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
+      return j.block_ != nullptr && j.block_->first != nullptr;
+    }
   }
 
   /** @brief Frees the block @p root and everything under it, deepest first. */
@@ -86,7 +90,10 @@ struct json_impl {
 
   /** @brief The array or object value that holds the entry @p j. */
   [[nodiscard]] static json *container_of(const json &j) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return j.home_->parent->owner; }
+    RELOCO_UNSAFE("callers pass an entry (a value held by a node), whose home_ is that node and whose block's owner is "
+                  "the containing value, kept current when it moves") {
+      return j.home_->parent->owner;
+    }
   }
 
   RELOCO_UNSAFE("callers pass a node linked into c") static void unlink(json &c, json_node *n) noexcept {
@@ -117,7 +124,7 @@ struct json_impl {
   }
 
   /** @brief A copy of @p s without its entries. */
-  [[nodiscard]] static result<json> shallow_copy(const json &s, allocator_ref a) noexcept {
+  [[nodiscard]] static result<json> shallow_copy(const json &s, allocator_ref a RELOCO_LIFETIMEBOUND) noexcept {
     switch (s.type_) {
     case json_type::text:
       return json::try_string(s.text(), a);
@@ -233,7 +240,9 @@ struct json_impl {
       return w.status();
     }
     const json_block *b = root.block_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                  "holding a live value; a value's home_ is the node that holds it; root has entries (checked above), "
+                  "and the walk only follows links of nodes it reached") {
       const json_node *n = b->first;
       while (w.status()) {
         if (n == nullptr) {
@@ -268,11 +277,11 @@ struct json_impl {
   }
 
   /** @brief Frees a temporary buffer on scope exit. */
-  struct scratch_buffer {
+  struct RELOCO_OWNER scratch_buffer {
     allocator_ref alloc;
     char *data = nullptr;
     std::size_t size = 0;
-    explicit scratch_buffer(allocator_ref a) noexcept : alloc(a) {}
+    explicit scratch_buffer(allocator_ref a RELOCO_LIFETIMEBOUND) noexcept : alloc(a) {}
     scratch_buffer(const scratch_buffer &) = delete;
     scratch_buffer &operator=(const scratch_buffer &) = delete;
     ~scratch_buffer() { reset(); }
@@ -286,7 +295,7 @@ struct json_impl {
       }
     }
 
-    [[nodiscard]] result<span<char>> try_allocate(std::size_t n) noexcept {
+    [[nodiscard]] result<span<char>> try_allocate(std::size_t n) noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_UNSAFE("Allocates the scratch buffer this guard will own and free.") {
         reset();
         auto mem = alloc.allocate(n, 1);
@@ -328,8 +337,8 @@ struct json_impl {
    * bytes.
    */
   template <typename Reader, typename Decode>
-  static result<json> build(Reader &r, allocator_ref a, json_float_parser parse_float, json_cbor_tags tags,
-                            Decode &decode, const data_event *first) noexcept {
+  static result<json> build(Reader &r, allocator_ref a RELOCO_LIFETIMEBOUND, json_float_parser parse_float,
+                            json_cbor_tags tags, Decode &decode, const data_event *first) noexcept {
     RELOCO_UNSAFE(
         "Allocates the text and byte buffers of the values it builds, each owned by its value from then on.") {
       json root(a);
@@ -532,7 +541,9 @@ RELOCO_API result<json> json::try_clone(allocator_ref alloc) const noexcept {
     return out;
   }
   const detail::json_block *b = block_;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                "holding a live value; a value's home_ is the node that holds it; this value has entries (checked "
+                "above), and the copy mirrors each node it reaches") {
     const detail::json_node *n = b->first;
     json *dst = &*out;
     for (;;) {
@@ -597,7 +608,9 @@ RELOCO_API std::size_t json::size() const noexcept {
   switch (type_) {
   case json_type::null:
     return 0;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                  "holding a live value; a value's home_ is the node that holds it; for an array or object block_ is "
+                  "null or the block it owns") {
     case json_type::array:
     case json_type::object:
       return block_ != nullptr ? block_->size : 0;
@@ -611,7 +624,9 @@ RELOCO_API detail::json_node *json::find(string_view key) const noexcept {
   if (type_ != json_type::object || block_ == nullptr) {
     return nullptr;
   }
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE(
+      "an array or object owns its block_ (null when empty-born), and every node linked from it, each holding a live "
+      "value; a value's home_ is the node that holds it; this is an object with a block (checked above)") {
     for (detail::json_node *n = block_->last; n != nullptr; n = n->prev) {
 
       if (n->key() == key) {
@@ -623,13 +638,17 @@ RELOCO_API detail::json_node *json::find(string_view key) const noexcept {
 }
 
 RELOCO_API detail::json_node *json::node_at(std::size_t index) const noexcept {
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                "holding a live value; a value's home_ is the node that holds it; block_ is read only after the type "
+                "and null checks short-circuit") {
     if (type_ != json_type::array || block_ == nullptr || index >= block_->size) {
       return nullptr;
     }
   }
   detail::json_node *n = nullptr;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                "holding a live value; a value's home_ is the node that holds it; index < block_->size (checked "
+                "above), so the walk from either end stays on linked nodes") {
     if (index < block_->size / 2) {
       n = block_->first;
       for (std::size_t i = 0; i < index; ++i) {
@@ -681,7 +700,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(string_view key) & 
   if (n == nullptr) {
     return reloco::unexpected(error::not_found);
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::ref(n->value); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
+                "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
+                "node that holds it)") {
+    return std::ref(n->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view key) const & noexcept {
@@ -692,7 +715,11 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view k
   if (n == nullptr) {
     return reloco::unexpected(error::not_found);
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::cref(n->value); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
+                "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
+                "node that holds it)") {
+    return std::cref(n->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) & noexcept {
@@ -703,7 +730,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) 
   if (n == nullptr) {
     return reloco::unexpected(error::out_of_bounds);
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::ref(n->value); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
+                "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
+                "node that holds it)") {
+    return std::ref(n->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t index) const & noexcept {
@@ -714,7 +745,11 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t i
   if (n == nullptr) {
     return reloco::unexpected(error::out_of_bounds);
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::cref(n->value); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
+                "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
+                "node that holds it)") {
+    return std::cref(n->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, json v) & noexcept {
@@ -728,7 +763,9 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
     if (auto r = detail::json_impl::adopt(*this, v); !r) {
       return reloco::unexpected(r.error());
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("n is a node of this object found by key (an array or object owns its block_ (null when empty-born), "
+                  "and every node linked from it, each holding a live value; a value's home_ is the node that holds "
+                  "it); adopt() succeeded, so v may replace its value") {
       n->value = std::move(v);
       return std::ref(n->value);
     }
@@ -737,7 +774,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
+  RELOCO_UNSAFE(
+      "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
+      "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
+    return std::ref((*n)->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, string_view s) & noexcept {
@@ -762,7 +803,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_append(string_view key
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
+  RELOCO_UNSAFE(
+      "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
+      "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
+    return std::ref((*n)->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & noexcept {
@@ -776,7 +821,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & no
   if (!n) {
     return reloco::unexpected(n.error());
   }
-  RELOCO_UNSAFE("@@REASON@@") { return std::ref((*n)->value); }
+  RELOCO_UNSAFE(
+      "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
+      "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
+    return std::ref((*n)->value);
+  }
 }
 
 RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(string_view s) & noexcept {
@@ -795,7 +844,9 @@ RELOCO_API bool json::erase(string_view key) noexcept {
   if (n == nullptr) {
     return false;
   }
-  RELOCO_UNSAFE("@@REASON@@") { detail::json_impl::unlink(*this, n); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value, which unlink requires") {
+    detail::json_impl::unlink(*this, n);
+  }
   return true;
 }
 
@@ -804,7 +855,9 @@ RELOCO_API bool json::erase(std::size_t index) noexcept {
   if (n == nullptr) {
     return false;
   }
-  RELOCO_UNSAFE("@@REASON@@") { detail::json_impl::unlink(*this, n); }
+  RELOCO_UNSAFE("n is not null (checked above) and is a node of this value, which unlink requires") {
+    detail::json_impl::unlink(*this, n);
+  }
   return true;
 }
 
@@ -822,7 +875,8 @@ RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
                                          detail::json_float_parser parse_float) noexcept {
   json_reader r(text);
   auto decode = [](const data_event &e, span<std::byte> out) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "out is a byte span the builder allocated for the string; viewing its bytes as chars changes no object") {
       return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
     }
   };
@@ -838,7 +892,8 @@ RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
 RELOCO_API result<json> json::read_from_with(json_reader &r, const data_event &first, allocator_ref alloc,
                                              detail::json_float_parser parse_float) noexcept {
   auto decode = [](const data_event &e, span<std::byte> out) noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "out is a byte span the builder allocated for the string; viewing its bytes as chars changes no object") {
       return json_reader::decode_string(e, span<char>(reinterpret_cast<char *>(out.data()), out.size()));
     }
   };
@@ -872,7 +927,9 @@ RELOCO_API bool operator==(const json &a, const json &b) noexcept {
   }
   const detail::json_block *ba = a.block_;
   const detail::json_block *bb = b.block_;
-  RELOCO_UNSAFE("@@REASON@@") {
+  RELOCO_UNSAFE("an array or object owns its block_ (null when empty-born), and every node linked from it, each "
+                "holding a live value; a value's home_ is the node that holds it; both values have entries and equal "
+                "sizes (checked above), and the walk follows each tree's own links") {
     const detail::json_node *na = ba->first;
     const detail::json_node *nb = bb->first;
     for (;;) {

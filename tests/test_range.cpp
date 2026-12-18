@@ -53,14 +53,16 @@ TEST(RangeTest, ResolveRange) {
 }
 
 TEST(RangeTest, SpanTrySlice) {
-  int values[] = {10, 11, 12, 13, 14};
-  reloco::span<int> s(values);
-  auto mid = s.try_slice(reloco::range(1, 4));
-  ASSERT_TRUE(mid);
-  EXPECT_EQ(mid.value().size(), 3u);
-  EXPECT_EQ(mid.value()[0], 11);
-  EXPECT_EQ(s.try_slice(reloco::range_from(3)).value().size(), 2u);
-  EXPECT_FALSE(s.try_slice(reloco::range_to(9)));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {10, 11, 12, 13, 14};
+    reloco::span<int> s(values);
+    auto mid = s.try_slice(reloco::range(1, 4));
+    ASSERT_TRUE(mid);
+    EXPECT_EQ(mid.value().size(), 3u);
+    EXPECT_EQ(mid.value()[0], 11);
+    EXPECT_EQ(s.try_slice(reloco::range_from(3)).value().size(), 2u);
+    EXPECT_FALSE(s.try_slice(reloco::range_to(9)));
+  }
 }
 
 TEST(RangeTest, VectorExtendFromWithin) {
@@ -122,24 +124,28 @@ TEST(RangeTest, VectorDrain) {
 }
 
 TEST(RangeTest, VectorSplice) {
-  auto v = numbers(5);
-  const int longer[] = {7, 8, 9};
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    auto v = numbers(5);
+    const int longer[] = {7, 8, 9};
 
-  ASSERT_TRUE(v.try_splice(reloco::range(1, 3), reloco::span<const int>(longer, 3)));
-  EXPECT_TRUE(equals(v, {0, 7, 8, 9, 3, 4}));
-  ASSERT_TRUE(v.try_splice(reloco::range(1, 4), reloco::span<const int>(longer, 1)));
-  EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
-  EXPECT_FALSE(v.try_splice(reloco::range(2, 9), reloco::span<const int>(longer, 1)));
-  EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
+    ASSERT_TRUE(v.try_splice(reloco::range(1, 3), reloco::span<const int>(longer, 3)));
+    EXPECT_TRUE(equals(v, {0, 7, 8, 9, 3, 4}));
+    ASSERT_TRUE(v.try_splice(reloco::range(1, 4), reloco::span<const int>(longer, 1)));
+    EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
+    EXPECT_FALSE(v.try_splice(reloco::range(2, 9), reloco::span<const int>(longer, 1)));
+    EXPECT_TRUE(equals(v, {0, 7, 3, 4}));
+  }
 }
 
 TEST(RangeTest, SpanCopyWithin) {
-  int values[] = {1, 2, 3, 4, 5};
-  reloco::span<int> s(values);
-  ASSERT_TRUE(s.try_copy_within(reloco::range(0, 3), 2));
-  EXPECT_EQ(values[2], 1);
-  EXPECT_EQ(values[3], 2);
-  EXPECT_EQ(values[4], 3);
-  EXPECT_FALSE(s.try_copy_within(reloco::range(0, 3), 4));
-  EXPECT_FALSE(s.try_copy_within(reloco::range_from(9), 0));
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    int values[] = {1, 2, 3, 4, 5};
+    reloco::span<int> s(values);
+    ASSERT_TRUE(s.try_copy_within(reloco::range(0, 3), 2));
+    EXPECT_EQ(values[2], 1);
+    EXPECT_EQ(values[3], 2);
+    EXPECT_EQ(values[4], 3);
+    EXPECT_FALSE(s.try_copy_within(reloco::range(0, 3), 4));
+    EXPECT_FALSE(s.try_copy_within(reloco::range_from(9), 0));
+  }
 }

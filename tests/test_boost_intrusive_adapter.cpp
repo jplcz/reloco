@@ -62,24 +62,26 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfRelinksWithPushBackInserter) {
 }
 
 TEST(BoostIntrusiveAdapterTest, ExtractIfRelinksWithInsertInserterIntoAnotherSet) {
-  item a(3), b(1), c(2);
-  item_set active;
-  item_set collected;
-  active.insert(a);
-  active.insert(b);
-  active.insert(c);
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    item a(3), b(1), c(2);
+    item_set active;
+    item_set collected;
+    active.insert(a);
+    active.insert(b);
+    active.insert(c);
 
-  reloco::extract_if(active, [](item &) { return true; }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
-    tx.relink_to(collected, reloco::boost_intrusive::insert_inserter());
-  });
+    reloco::extract_if(active, [](item &) { return true; }).for_each([&](auto &&tx_obj) {
+      auto &tx = tx_obj.as_known();
+      tx.relink_to(collected, reloco::boost_intrusive::insert_inserter());
+    });
 
-  EXPECT_TRUE(active.empty());
-  ASSERT_EQ(collected.size(), 3u);
-  auto cur = collected.begin();
-  EXPECT_EQ((cur++)->value, 1);
-  EXPECT_EQ((cur++)->value, 2);
-  EXPECT_EQ((cur++)->value, 3);
+    EXPECT_TRUE(active.empty());
+    ASSERT_EQ(collected.size(), 3u);
+    auto cur = collected.begin();
+    EXPECT_EQ((cur++)->value, 1);
+    EXPECT_EQ((cur++)->value, 2);
+    EXPECT_EQ((cur++)->value, 3);
+  }
 }
 
 TEST(BoostIntrusiveAdapterTest, ExtractIfReleasesWithDefaultDeleteDisposer) {
@@ -106,15 +108,18 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfReleasesWithDefaultDeleteDisposer) {
 // recover the owning object via `owner_from_member<Member>` -- there is
 // nothing Boost-specific about it, see `owner_from_member.hpp`.
 TEST(BoostIntrusiveAdapterTest, ContainerOfRecoversOwnerFromMemberHook) {
-  struct node {
-    list_member_hook<> hook;
-    int value;
-    explicit node(int v) : value(v) {}
-  };
+  RELOCO_UNSAFE(
+      "test code: pointer fields are set to live objects the test made; pointers point at live objects the test made") {
+    struct node {
+      list_member_hook<> hook;
+      int value;
+      explicit node(int v) : value(v) {}
+    };
 
-  node n(42);
-  list_member_hook<> *hook_ptr = &n.hook;
-  node *owner = reloco::owner_from_member<&node::hook>(hook_ptr);
-  EXPECT_EQ(owner, &n);
-  EXPECT_EQ(owner->value, 42);
+    node n(42);
+    list_member_hook<> *hook_ptr = &n.hook;
+    node *owner = reloco::owner_from_member<&node::hook>(hook_ptr);
+    EXPECT_EQ(owner, &n);
+    EXPECT_EQ(owner->value, 42);
+  }
 }

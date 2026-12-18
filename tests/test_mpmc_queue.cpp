@@ -23,12 +23,18 @@ struct exhausted_allocator_tag {};
 struct tracked {
   static inline int live = 0;
   int value;
-  explicit tracked(int v) noexcept : value(v) { ++live; }
-  tracked(tracked &&other) noexcept : value(other.value) { ++live; }
+  explicit tracked(int v) noexcept : value(v) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { ++live; }
+  }
+  tracked(tracked &&other) noexcept : value(other.value) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { ++live; }
+  }
   tracked(const tracked &) = delete;
   tracked &operator=(const tracked &) = delete;
   tracked &operator=(tracked &&) = delete;
-  ~tracked() { --live; }
+  ~tracked() {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") { --live; }
+  }
 };
 
 // Constant-initialized: zeroed cells are an empty queue.
@@ -46,7 +52,11 @@ template <> struct reloco::allocator_traits<exhausted_allocator_tag> {
 
 class MpmcQueueTest : public ::testing::Test {
 protected:
-  void SetUp() override { tracked::live = 0; }
+  void SetUp() override {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      tracked::live = 0;
+    }
+  }
 };
 
 TEST_F(MpmcQueueTest, FifoOrderFullAndEmpty) {
@@ -90,28 +100,32 @@ TEST_F(MpmcQueueTest, WrapsAroundManyTimes) {
 }
 
 TEST_F(MpmcQueueTest, StaticQueueIsUsableWithoutConstruction) {
-  ASSERT_TRUE(static_queue.try_push(7));
-  auto v = static_queue.try_pop();
-  ASSERT_TRUE(v);
-  EXPECT_EQ(*v, 7);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    ASSERT_TRUE(static_queue.try_push(7));
+    auto v = static_queue.try_pop();
+    ASSERT_TRUE(v);
+    EXPECT_EQ(*v, 7);
+  }
 }
 
 TEST_F(MpmcQueueTest, NonTrivialElementsAreMovedAndDestroyed) {
-  {
-    reloco::inline_mpmc_queue<tracked, 4> q;
-    ASSERT_TRUE(q.try_emplace(1));
-    ASSERT_TRUE(q.try_push(tracked(2)));
-    ASSERT_TRUE(q.try_emplace(3));
-    EXPECT_EQ(tracked::live, 3);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
     {
-      auto v = q.try_pop();
-      ASSERT_TRUE(v);
-      EXPECT_EQ(v->value, 1);
-      EXPECT_EQ(tracked::live, 3); // the popped copy, plus two queued
-    }
-    EXPECT_EQ(tracked::live, 2);
-  } // the queue destroys what it still holds
-  EXPECT_EQ(tracked::live, 0);
+      reloco::inline_mpmc_queue<tracked, 4> q;
+      ASSERT_TRUE(q.try_emplace(1));
+      ASSERT_TRUE(q.try_push(tracked(2)));
+      ASSERT_TRUE(q.try_emplace(3));
+      EXPECT_EQ(tracked::live, 3);
+      {
+        auto v = q.try_pop();
+        ASSERT_TRUE(v);
+        EXPECT_EQ(v->value, 1);
+        EXPECT_EQ(tracked::live, 3); // the popped copy, plus two queued
+      }
+      EXPECT_EQ(tracked::live, 2);
+    } // the queue destroys what it still holds
+    EXPECT_EQ(tracked::live, 0);
+  }
 }
 
 TEST_F(MpmcQueueTest, OutlineQueueRoundsDownAndResetsCells) {
@@ -137,25 +151,29 @@ TEST_F(MpmcQueueTest, OutlineQueueWithTooFewCellsIsUnusable) {
 }
 
 TEST_F(MpmcQueueTest, HeapQueueInitialization) {
-  reloco::heap_mpmc_queue<tracked> q;
-  EXPECT_EQ(q.capacity(), 0U);
-  EXPECT_EQ(q.try_emplace(1).error(), error::invalid_argument);
-  ASSERT_TRUE(q.try_initialize(5));
-  EXPECT_EQ(q.capacity(), 8U);
-  EXPECT_EQ(q.try_initialize(16).error(), error::invalid_argument);
-  ASSERT_TRUE(q.try_emplace(1));
-  ASSERT_TRUE(q.try_emplace(2));
-  EXPECT_EQ(tracked::live, 2);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::heap_mpmc_queue<tracked> q;
+    EXPECT_EQ(q.capacity(), 0U);
+    EXPECT_EQ(q.try_emplace(1).error(), error::invalid_argument);
+    ASSERT_TRUE(q.try_initialize(5));
+    EXPECT_EQ(q.capacity(), 8U);
+    EXPECT_EQ(q.try_initialize(16).error(), error::invalid_argument);
+    ASSERT_TRUE(q.try_emplace(1));
+    ASSERT_TRUE(q.try_emplace(2));
+    EXPECT_EQ(tracked::live, 2);
+  }
 }
 
 TEST_F(MpmcQueueTest, HeapQueueLeavesNothingBehind) {
-  {
-    reloco::heap_mpmc_queue<tracked> q;
-    ASSERT_TRUE(q.try_initialize(0));
-    EXPECT_EQ(q.capacity(), 2U);
-    ASSERT_TRUE(q.try_emplace(1));
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    {
+      reloco::heap_mpmc_queue<tracked> q;
+      ASSERT_TRUE(q.try_initialize(0));
+      EXPECT_EQ(q.capacity(), 2U);
+      ASSERT_TRUE(q.try_emplace(1));
+    }
+    EXPECT_EQ(tracked::live, 0);
   }
-  EXPECT_EQ(tracked::live, 0);
 }
 
 TEST_F(MpmcQueueTest, HeapQueueReportsAllocationFailureAndOverflow) {
@@ -169,62 +187,64 @@ TEST_F(MpmcQueueTest, HeapQueueReportsAllocationFailureAndOverflow) {
 
 // Every value pushed is popped exactly once, and each consumer sees each producer's values in order.
 TEST_F(MpmcQueueTest, ManyProducersManyConsumers) {
-  static constexpr unsigned producers = 4; // static: lambdas read it uncaptured (MSVC requires that)
-  static constexpr unsigned consumers = 4;
-  static constexpr std::uint32_t per_producer = 50000;
-  reloco::heap_mpmc_queue<std::uint64_t> q;
-  ASSERT_TRUE(q.try_initialize(64));
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    static constexpr unsigned producers = 4; // static: lambdas read it uncaptured (MSVC requires that)
+    static constexpr unsigned consumers = 4;
+    static constexpr std::uint32_t per_producer = 50000;
+    reloco::heap_mpmc_queue<std::uint64_t> q;
+    ASSERT_TRUE(q.try_initialize(64));
 
-  std::atomic<std::uint32_t> popped{0};
-  std::vector<std::vector<std::uint8_t>> seen(producers, std::vector<std::uint8_t>(per_producer, 0));
-  std::atomic<bool> order_ok{true};
-  auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-    std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+    std::atomic<std::uint32_t> popped{0};
+    std::vector<std::vector<std::uint8_t>> seen(producers, std::vector<std::uint8_t>(per_producer, 0));
+    std::atomic<bool> order_ok{true};
+    auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+      std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
+      for (unsigned p = 0; p < producers; ++p) {
+        {
+          auto h = s.spawn([&q, p]() noexcept {
+            for (std::uint32_t i = 0; i < per_producer; ++i) {
+              const std::uint64_t value = (std::uint64_t{p} << 32) | i;
+              while (!q.try_push(value)) {
+                std::this_thread::yield();
+              }
+            }
+          });
+          ASSERT_TRUE(h.has_value());
+          threads.push_back(std::move(*h));
+        }
+      }
+      for (unsigned c = 0; c < consumers; ++c) {
+        {
+          auto h = s.spawn([&q, &popped, &seen, &order_ok]() noexcept {
+            std::vector<std::int64_t> last(producers, -1);
+            while (popped.load(std::memory_order_relaxed) < producers * per_producer) {
+              auto v = q.try_pop();
+              if (!v) {
+                std::this_thread::yield();
+                continue;
+              }
+              const auto p = static_cast<std::size_t>(*v >> 32);
+              const auto i = static_cast<std::uint32_t>(*v);
+              if (static_cast<std::int64_t>(i) <= last[p]) {
+                order_ok.store(false);
+              }
+              last[p] = i;
+              seen[p][i] = static_cast<std::uint8_t>(seen[p][i] + 1); // each index is popped by one thread only
+              popped.fetch_add(1, std::memory_order_relaxed);
+            }
+          });
+          ASSERT_TRUE(h.has_value());
+          threads.push_back(std::move(*h));
+        }
+      }
+    });
+    ASSERT_TRUE(threads_scope.has_value());
+    EXPECT_TRUE(order_ok.load());
     for (unsigned p = 0; p < producers; ++p) {
-      {
-        auto h = s.spawn([&q, p]() noexcept {
-          for (std::uint32_t i = 0; i < per_producer; ++i) {
-            const std::uint64_t value = (std::uint64_t{p} << 32) | i;
-            while (!q.try_push(value)) {
-              std::this_thread::yield();
-            }
-          }
-        });
-        ASSERT_TRUE(h.has_value());
-        threads.push_back(std::move(*h));
+      for (std::uint32_t i = 0; i < per_producer; ++i) {
+        ASSERT_EQ(seen[p][i], 1) << "producer " << p << " value " << i;
       }
     }
-    for (unsigned c = 0; c < consumers; ++c) {
-      {
-        auto h = s.spawn([&q, &popped, &seen, &order_ok]() noexcept {
-          std::vector<std::int64_t> last(producers, -1);
-          while (popped.load(std::memory_order_relaxed) < producers * per_producer) {
-            auto v = q.try_pop();
-            if (!v) {
-              std::this_thread::yield();
-              continue;
-            }
-            const auto p = static_cast<std::size_t>(*v >> 32);
-            const auto i = static_cast<std::uint32_t>(*v);
-            if (static_cast<std::int64_t>(i) <= last[p]) {
-              order_ok.store(false);
-            }
-            last[p] = i;
-            seen[p][i] = static_cast<std::uint8_t>(seen[p][i] + 1); // each index is popped by one thread only
-            popped.fetch_add(1, std::memory_order_relaxed);
-          }
-        });
-        ASSERT_TRUE(h.has_value());
-        threads.push_back(std::move(*h));
-      }
-    }
-  });
-  ASSERT_TRUE(threads_scope.has_value());
-  EXPECT_TRUE(order_ok.load());
-  for (unsigned p = 0; p < producers; ++p) {
-    for (std::uint32_t i = 0; i < per_producer; ++i) {
-      ASSERT_EQ(seen[p][i], 1) << "producer " << p << " value " << i;
-    }
+    EXPECT_TRUE(q.empty_approx());
   }
-  EXPECT_TRUE(q.empty_approx());
 }

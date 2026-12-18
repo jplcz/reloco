@@ -77,45 +77,47 @@ TEST(SetTest, StaysBalancedOnSortedInput) {
 }
 
 TEST(SetTest, RandomizedAgainstStdSet) {
-  std::mt19937 rng(12345);
-  auto res = reloco::set<int>::try_create();
-  ASSERT_TRUE(res.has_value());
-  auto &set = *res;
-  std::set<int> ref;
+  RELOCO_UNSAFE("test code: iterators stay within the containers the test built") {
+    std::mt19937 rng(12345);
+    auto res = reloco::set<int>::try_create();
+    ASSERT_TRUE(res.has_value());
+    auto &set = *res;
+    std::set<int> ref;
 
-  for (int step = 0; step < 30000; ++step) {
-    const int key = static_cast<int>(rng() % 512);
-    if (rng() % 3 != 0) {
-      EXPECT_EQ(set.try_insert(key).has_value(), ref.insert(key).second);
-    } else {
-      EXPECT_EQ(set.try_remove(key).has_value(), ref.erase(key) == 1);
+    for (int step = 0; step < 30000; ++step) {
+      const int key = static_cast<int>(rng() % 512);
+      if (rng() % 3 != 0) {
+        EXPECT_EQ(set.try_insert(key).has_value(), ref.insert(key).second);
+      } else {
+        EXPECT_EQ(set.try_remove(key).has_value(), ref.erase(key) == 1);
+      }
+      // the cached first/last must track every insert and erase
+      auto first = set.try_first();
+      auto last = set.try_last();
+      if (ref.empty()) {
+        EXPECT_FALSE(first.has_value());
+        EXPECT_FALSE(last.has_value());
+      } else {
+        ASSERT_TRUE(first.has_value() && last.has_value());
+        EXPECT_EQ(first->get(), *ref.begin());
+        EXPECT_EQ(last->get(), *ref.rbegin());
+        EXPECT_EQ(*set.begin(), *ref.begin());
+      }
+      if (step % 1500 == 0) {
+        expect_same(set, ref);
+        EXPECT_LE(set.height(), max_height(set.size()));
+      }
     }
-    // the cached first/last must track every insert and erase
-    auto first = set.try_first();
-    auto last = set.try_last();
-    if (ref.empty()) {
-      EXPECT_FALSE(first.has_value());
-      EXPECT_FALSE(last.has_value());
-    } else {
-      ASSERT_TRUE(first.has_value() && last.has_value());
-      EXPECT_EQ(first->get(), *ref.begin());
-      EXPECT_EQ(last->get(), *ref.rbegin());
-      EXPECT_EQ(*set.begin(), *ref.begin());
-    }
-    if (step % 1500 == 0) {
-      expect_same(set, ref);
-      EXPECT_LE(set.height(), max_height(set.size()));
-    }
-  }
-  expect_same(set, ref);
+    expect_same(set, ref);
 
-  while (!ref.empty()) {
-    ASSERT_TRUE(set.try_pop_first().has_value());
-    const int first = *ref.begin();
-    ref.erase(first);
+    while (!ref.empty()) {
+      ASSERT_TRUE(set.try_pop_first().has_value());
+      const int first = *ref.begin();
+      ref.erase(first);
+    }
+    EXPECT_TRUE(set.empty());
+    EXPECT_EQ(set.height(), 0u);
   }
-  EXPECT_TRUE(set.empty());
-  EXPECT_EQ(set.height(), 0u);
 }
 
 TEST(SetTest, ReferencesStayValidAcrossOtherChanges) {
@@ -123,14 +125,20 @@ TEST(SetTest, ReferencesStayValidAcrossOtherChanges) {
   ASSERT_TRUE(res.has_value());
   auto &set = *res;
 
-  auto kept_res = set.try_insert("kept");
-  ASSERT_TRUE(kept_res.has_value());
-  const std::string &kept = kept_res->get();
+  // The address as an integer (Rust: `as_ptr() as usize`), which borrows nothing: the element never moves.
+  std::uintptr_t kept = 0;
+  {
+    auto kept_res = set.try_insert("kept");
+    ASSERT_TRUE(kept_res.has_value());
+    kept = reinterpret_cast<std::uintptr_t>(&kept_res->get());
+  }
   for (int i = 0; i < 1000; ++i)
     ASSERT_TRUE(set.try_insert("k" + std::to_string(i)).has_value());
   for (int i = 0; i < 1000; i += 2)
     ASSERT_TRUE(set.try_remove("k" + std::to_string(i)).has_value());
-  EXPECT_EQ(kept, "kept");
+  auto found = set.try_find("kept");
+  ASSERT_TRUE(found.has_value());
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&found->get()), kept);
 }
 
 TEST(SetTest, RetainAppendCloneAndPredicates) {

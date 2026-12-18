@@ -48,7 +48,7 @@ struct posix_sync {
     mutex(const mutex &) = delete;
     mutex &operator=(const mutex &) = delete;
     RELOCO_API void lock() noexcept;
-    RELOCO_API void unlock() noexcept;
+    RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_API void unlock() noexcept;
 
   private:
     friend class condition;

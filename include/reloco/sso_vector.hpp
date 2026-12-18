@@ -63,8 +63,8 @@
  *
  * Like `vector.hpp`/`inline_vector.hpp`, this file performs raw pointer
  * arithmetic and placement-new/-delete with no bounds-tracked alternative,
- * so its `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`.
+ * so those statements sit in narrow
+ * `RELOCO_UNSAFE("reason")` blocks.
  */
 
 #include "alignment.hpp"
@@ -115,13 +115,17 @@ public:
 
   sso_vector() noexcept : sso_vector(default_allocator()) {}
 
-  explicit sso_vector(allocator_ref alloc) noexcept : base_t(this->storage_bytes_, InlineCapacity, alloc) {}
+  explicit sso_vector(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
+      : base_t(detail::inline_vector_storage<T, InlineCapacity>::inline_slots(*this), InlineCapacity, alloc) {}
 
   sso_vector(const sso_vector &) = delete;
   sso_vector &operator=(const sso_vector &) = delete;
 
-  sso_vector(sso_vector &&other) noexcept : base_t(this->storage_bytes_, InlineCapacity, other.get_allocator()) {
-    RELOCO_UNSAFE("@@REASON@@") {
+  sso_vector(sso_vector &&other) noexcept
+      : base_t(detail::inline_vector_storage<T, InlineCapacity>::inline_slots(*this), InlineCapacity,
+               other.get_allocator()) {
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is a "
+                  "different container of T (a move constructor), left empty") {
       base_t::move_construct_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
     }
   }
@@ -129,7 +133,8 @@ public:
   sso_vector &operator=(sso_vector &&other) noexcept {
     if (this != &other) {
       this->clear();
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; other is not "
+                    "this (checked above), and this was cleared or is replaced whole") {
         base_t::move_assign_from_base(detail::get_operations_for<T>(), detail::metadata_for<T>, std::move(other));
       }
     }
@@ -137,7 +142,10 @@ public:
   }
 
   ~sso_vector() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>); }
+    RELOCO_UNSAFE("the operations and metadata are T's own, matching the elements this container holds; the destructor "
+                  "ends them once") {
+      this->destroy_elements(detail::get_operations_for<T>(), detail::metadata_for<T>);
+    }
   }
 
   // ---- fallible construction / cloning (see concepts.hpp) ----
@@ -147,7 +155,8 @@ public:
    * using the given allocator. `initial_cap <= InlineCapacity` never
    * allocates.
    */
-  [[nodiscard]] static result<sso_vector> try_allocate(allocator_ref alloc, size_type initial_cap = 0) noexcept {
+  [[nodiscard]] static result<sso_vector> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                       size_type initial_cap = 0) noexcept {
     sso_vector vec(alloc);
     if (initial_cap > InlineCapacity) {
       auto res = vec.try_reserve(initial_cap);
@@ -169,7 +178,8 @@ public:
    * @brief Copies @p items into a new sso_vector, using the given allocator. Stays inline when
    * `items.size() <= InlineCapacity`. `T` must be copy-constructible.
    */
-  [[nodiscard]] static result<sso_vector> try_allocate_from(allocator_ref alloc, span<const T> items) noexcept {
+  [[nodiscard]] static result<sso_vector> try_allocate_from(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                            span<const T> items) noexcept {
     auto vec = try_allocate(alloc, items.size());
     if (!vec)
       return vec;
@@ -182,9 +192,10 @@ public:
    * @brief Allocates an sso_vector of @p count **uninitialized** elements (inline when they fit); see
    * `try_resize_for_overwrite` for the contract and the restrictions on `T`.
    */
-  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are "
-                              "uninitialized") static result<sso_vector> try_allocate_for_overwrite(
-      allocator_ref alloc, size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers write every new element before reading it: the new elements are "
+      "uninitialized") static result<sso_vector> try_allocate_for_overwrite(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                            size_type count) noexcept {
     auto vec = try_allocate(alloc, count);
     if (!vec) {
       return vec;
@@ -196,9 +207,9 @@ public:
   }
 
   /** @brief `try_allocate_for_overwrite` using the default allocator. */
-  [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are "
-                              "uninitialized") static result<sso_vector> try_create_for_overwrite(
-      size_type count) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers write every new element before reading it: the new elements are "
+      "uninitialized") static result<sso_vector> try_create_for_overwrite(size_type count) noexcept {
     return try_allocate_for_overwrite(default_allocator(), count);
   }
 
@@ -215,7 +226,7 @@ public:
    * element in turn through `construction_helpers::try_clone_at`, rolling
    * back (destroying) already-cloned elements if a later one fails.
    */
-  [[nodiscard]] result<sso_vector> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<sso_vector> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     sso_vector clone(alloc);
     if (this->size_ == 0)
       return clone;
@@ -228,7 +239,8 @@ public:
     // check is required; GCC 12 only sees the non-null instantiation and
     // wrongly warns (-Waddress).
     RELOCO_BEGIN_SUPPRESS_GCC_ADDRESS_FALSE_POSITIVE;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("T's operation table is never null; clone_range copies this container's live elements into the "
+                  "clone's reserved, empty storage") {
       if (detail::get_operations_for<T>()->clone_range) {
 
         if (auto clone_res = detail::get_operations_for<T>()->clone_range(detail::metadata_for<T>, this->data_,

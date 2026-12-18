@@ -9,6 +9,8 @@
 
 #include "clang-tidy/ClangTidyCheck.h"
 
+#include <set>
+
 namespace reloco::tidy {
 
 class BorrowCheck : public clang::tidy::ClangTidyCheck {
@@ -21,7 +23,13 @@ public:
   bool isLanguageVersionSupported(const clang::LangOptions &lo) const override { return lo.CPlusPlus; }
 
 private:
+  // Rule B9: one member keeping a borrow of another of the same object.
+  void checkMembers(const clang::CXXRecordDecl *rd);
+  void checkOwner(const clang::CXXRecordDecl *rd);
+  void checkOwnerConversions(const clang::FunctionDecl *fn);
+  bool borrowsMember(const clang::Expr *e, const clang::FieldDecl *y, int depth);
   Facts facts_;
+  std::set<unsigned> memberReported_;
 };
 
 } // namespace reloco::tidy

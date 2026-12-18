@@ -57,10 +57,8 @@
  *
  * Both classes' `instance()` placement-news `T` into a static storage
  * buffer via `construction_helpers::try_construct`, which is itself
- * `RELOCO_UNSAFE_BUFFER_USAGE` (see `construction_helpers.hpp`); this
- * file's `namespace reloco` body is wrapped in
- * `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE` to
- * cover that call, matching `unique_ptr.hpp`. The public `instance()` API
+ * marked `RELOCO_UNSAFE` (see `construction_helpers.hpp`); that call sits
+ * in a narrow `RELOCO_UNSAFE("reason")` block, matching `unique_ptr.hpp`. The public `instance()` API
  * itself is not marked unsafe: it never exposes caller-supplied storage or
  * a raw allocator call directly.
  *
@@ -163,12 +161,15 @@ public:
    * @param alloc The allocator to use for tiers that require one (e.g.
    * `has_try_allocate_v<T>`); ignored by tiers that don't.
    */
-  [[nodiscard]] static result<T *> instance(allocator_ref alloc) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers call it from one thread at a time (initialized_ is a plain bool), and never hold two references to the "
+      "instance that one of them could write through") static result<T *> instance(allocator_ref alloc) noexcept {
     bool &initialized = initialized_flag();
     if (initialized)
       return ptr();
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this function's contract: callers call it from one thread at a time; initialized is false, so "
+                  "storage_ holds no T yet and ptr() is its aligned slot") {
       auto res = construction_helpers::try_construct<T>(alloc, ptr());
       if (!res)
         return reloco::unexpected(res.error());
@@ -182,7 +183,11 @@ public:
    * @brief Same as `instance(allocator_ref)`, using the process-wide
    * `reloco::default_allocator()`.
    */
-  [[nodiscard]] static result<T *> instance() noexcept { return instance(default_allocator()); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers call it from one thread at a time (initialized_ is a plain bool), and never hold two references to the "
+      "instance that one of them could write through") static result<T *> instance() noexcept {
+    RELOCO_UNSAFE("this function's contract is instance(alloc)'s") { return instance(default_allocator()); }
+  }
 
 private:
   // Anonymous-union-style storage (see `optional.hpp`'s own `union { char
@@ -200,8 +205,12 @@ private:
     T value_;
   };
 
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return std::addressof(storage().value_); }
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
+    RELOCO_UNSAFE(
+        "storage() is the static storage of this class; value_ is a union member, used only for its address here") {
+      return std::addressof(storage().value_);
+    }
   }
 
   // The only accesses to the static data members below. Out of class and not
@@ -215,11 +224,17 @@ private:
 };
 
 template <typename T> typename fallible_singleton<T>::storage_type &fallible_singleton<T>::storage() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return storage_; }
+  RELOCO_UNSAFE(
+      "storage_ is a static of this class, read and written only through instance(), whose contract excludes races") {
+    return storage_;
+  }
 }
 
 template <typename T> bool &fallible_singleton<T>::initialized_flag() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return initialized_; }
+  RELOCO_UNSAFE("initialized_ is a static of this class, read and written only through instance(), whose contract "
+                "excludes races") {
+    return initialized_;
+  }
 }
 
 /**
@@ -248,7 +263,9 @@ public:
    *
    * @param alloc The allocator to use for tiers that require one.
    */
-  [[nodiscard]] static result<T *> instance(allocator_ref alloc) noexcept {
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers never hold two references to the instance that one of them could write through: it is shared by every "
+      "thread, and T must be safe to use from all of them") static result<T *> instance(allocator_ref alloc) noexcept {
     futex_word &state = state_word();
     // Acquire-load ensures we see T's fully-initialized memory once ready.
     if (state.load(std::memory_order_acquire) == ready)
@@ -264,7 +281,8 @@ public:
       futex_wait(state, initializing);
     }
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("this call won the empty -> initializing transition above, so it alone constructs into the "
+                  "still-empty storage") {
       auto ctor_res = construction_helpers::try_construct<T>(alloc, ptr());
       if (!ctor_res) {
         state.store(empty, std::memory_order_release);
@@ -282,11 +300,19 @@ public:
    * @brief Same as `instance(allocator_ref)`, using the process-wide
    * `reloco::default_allocator()`.
    */
-  [[nodiscard]] static result<T *> instance() noexcept { return instance(default_allocator()); }
+  [[nodiscard]] RELOCO_UNSAFE(
+      "callers never hold two references to the instance that one of them could write through: it is shared by every "
+      "thread, and T must be safe to use from all of them") static result<T *> instance() noexcept {
+    RELOCO_UNSAFE("this function's contract is instance(alloc)'s") { return instance(default_allocator()); }
+  }
 
 private:
-  [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return std::addressof(storage().value_); }
+  [[nodiscard]] RELOCO_ASSUME_ALIGNED(
+      effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
+    RELOCO_UNSAFE(
+        "storage() is the static storage of this class; value_ is a union member, used only for its address here") {
+      return std::addressof(storage().value_);
+    }
   }
 
   // See `fallible_singleton::storage_type` above for why this union needs
@@ -315,7 +341,10 @@ private:
 
 template <typename T>
 typename atomic_fallible_singleton<T>::storage_type &atomic_fallible_singleton<T>::storage() noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return storage_; }
+  RELOCO_UNSAFE("storage_ is a static of this class: only the thread that wins the state transition writes it, before "
+                "publishing ready") {
+    return storage_;
+  }
 }
 
 template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noexcept { return state_; }

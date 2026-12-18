@@ -61,9 +61,8 @@
  * operation returns `reloco::result<T>` (see `error.hpp`) and handing back
  * the original, differently-typed `any` would require a second error type.
  *
- * Like `function.hpp`/`unique_ptr.hpp`, this file's `namespace reloco` body
- * is wrapped in `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
- * `RELOCO_END_UNSAFE_BUFFER_USAGE`: the vtable functions placement-new/
+ * Like `function.hpp`/`unique_ptr.hpp`, this file keeps its raw operations
+ * in narrow `RELOCO_UNSAFE("reason")` blocks: the vtable functions placement-new/
  * placement-destroy directly into raw storage (the inline buffer or an
  * allocator block), which has no bounds-tracked alternative. The public API
  * itself never exposes a raw pointer or caller-supplied storage.
@@ -388,10 +387,13 @@ private:
     a.alloc_ = alloc;
 
     if constexpr (sizeof(T) <= soo_capacity && alignof(T) <= alignof(std::max_align_t)) {
-      RELOCO_UNSAFE("@@REASON@@") { new (&a.storage_.buffer) T(std::forward<Args>(args)...); }
+      RELOCO_UNSAFE("the buffer fits T in size and alignment (checked by the if constexpr) and holds no object yet") {
+        new (&a.storage_.buffer) T(std::forward<Args>(args)...);
+      }
       a.vtable_ = &object_vtable_factory<T>::soo_instance;
     } else {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the block holds sizeof(T) bytes aligned for it; the heap table installed with it destroys the "
+                    "object and frees the block once") {
         auto block = alloc.allocate(sizeof(T), alignof(T));
         if (!block)
           return reloco::unexpected(block.error());
@@ -423,7 +425,10 @@ private:
           }
         },
         [](storage *src, storage *dest) noexcept {
-          RELOCO_UNSAFE("@@REASON@@") { new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer))); }
+          RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live T; dest's buffer is empty "
+                        "and fits T") {
+            new (dest->buffer) T(std::move(*reinterpret_cast<T *>(src->buffer)));
+          }
           RELOCO_UNSAFE("this table is installed only over storage whose buffer holds a live T, destroyed once here") {
             reinterpret_cast<T *>(src->buffer)->~T();
           }
@@ -454,7 +459,10 @@ private:
               "this table is installed only over storage whose heap_ptr holds a live T, destroyed once here") {
             static_cast<T *>(s->heap_ptr)->~T();
           }
-          RELOCO_UNSAFE("@@REASON@@") { alloc.deallocate(s->heap_ptr, sizeof(T)); }
+          RELOCO_UNSAFE(
+              "heap_ptr is the block alloc gave for this T, whose object was destroyed just above; it is freed once") {
+            alloc.deallocate(s->heap_ptr, sizeof(T));
+          }
         },
         [](storage *src, storage *dest) noexcept {
           RELOCO_UNSAFE("src's heap_ptr is the live T this table describes: its ownership moves to dest") {
@@ -464,7 +472,8 @@ private:
         },
         [](const storage *src, storage *dest, allocator_ref alloc) noexcept -> result<void> {
           if constexpr (cloneable) {
-            RELOCO_UNSAFE("@@REASON@@") {
+            RELOCO_UNSAFE("the block holds sizeof(T) bytes aligned for it, and the clone is built into it from the "
+                          "live T src holds") {
               auto block = alloc.allocate(sizeof(T), alignof(T));
               if (!block)
                 return reloco::unexpected(block.error());

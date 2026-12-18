@@ -193,36 +193,46 @@ TEST(FixedPointTest, ExpIsConstexpr) {
 }
 
 TEST(FixedPointTest, TaylorEvalEmptyCoefficientsIsZero) {
-  q21_11 coefficients[1];
-  span<const q21_11> empty(coefficients, static_cast<std::size_t>(0));
-  EXPECT_EQ(taylor_eval(empty, q21_11::from_int(5)).raw(), 0U);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    q21_11 coefficients[1];
+    span<const q21_11> empty(coefficients, static_cast<std::size_t>(0));
+    EXPECT_EQ(taylor_eval(empty, q21_11::from_int(5)).raw(), 0U);
+  }
 }
 
 TEST(FixedPointTest, TaylorEvalConstantIgnoresX) {
-  q21_11 coefficients[] = {q21_11::from_int(7)};
-  auto result_a = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(0));
-  auto result_b = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(100));
-  EXPECT_EQ(result_a.to_int(), 7U);
-  EXPECT_EQ(result_b.to_int(), 7U);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    q21_11 coefficients[] = {q21_11::from_int(7)};
+    auto result_a = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(0));
+    auto result_b = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(100));
+    EXPECT_EQ(result_a.to_int(), 7U);
+    EXPECT_EQ(result_b.to_int(), 7U);
+  }
 }
 
 TEST(FixedPointTest, TaylorEvalLinear) {
-  // 2 + 3*x, at x = 4 -> 14
-  q21_11 coefficients[] = {q21_11::from_int(2), q21_11::from_int(3)};
-  auto result = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(4));
-  EXPECT_EQ(result.to_int(), 14U);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    // 2 + 3*x, at x = 4 -> 14
+    q21_11 coefficients[] = {q21_11::from_int(2), q21_11::from_int(3)};
+    auto result = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(4));
+    EXPECT_EQ(result.to_int(), 14U);
+  }
 }
 
 TEST(FixedPointTest, TaylorEvalMatchesManualHornerForCubic) {
-  // 1 + 2*x + 3*x^2 + 4*x^3, at x = 2 -> 1 + 4 + 12 + 32 == 49
-  q21_11 coefficients[] = {q21_11::from_int(1), q21_11::from_int(2), q21_11::from_int(3), q21_11::from_int(4)};
-  auto x = q21_11::from_int(2);
-  auto result = taylor_eval(span<const q21_11>(coefficients), x);
-  EXPECT_EQ(result.to_int(), 49U);
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    // 1 + 2*x + 3*x^2 + 4*x^3, at x = 2 -> 1 + 4 + 12 + 32 == 49
+    q21_11 coefficients[] = {q21_11::from_int(1), q21_11::from_int(2), q21_11::from_int(3), q21_11::from_int(4)};
+    auto x = q21_11::from_int(2);
+    auto result = taylor_eval(span<const q21_11>(coefficients), x);
+    EXPECT_EQ(result.to_int(), 49U);
+  }
 }
 
 TEST(FixedPointTest, TaylorEvalIsConstexpr) {
-  constexpr q21_11 coefficients[] = {q21_11::from_int(1), q21_11::from_int(1)};
-  constexpr auto result = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(3));
-  static_assert(result.to_int() == 4U, "constexpr taylor_eval must be usable at compile time");
+  RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
+    constexpr q21_11 coefficients[] = {q21_11::from_int(1), q21_11::from_int(1)};
+    constexpr auto result = taylor_eval(span<const q21_11>(coefficients), q21_11::from_int(3));
+    static_assert(result.to_int() == 4U, "constexpr taylor_eval must be usable at compile time");
+  }
 }

@@ -200,7 +200,7 @@ RELOCO_API result<std::size_t> lz4_compress_block(span<const std::byte> in, span
   std::size_t op = 0;
   std::size_t anchor = 0;
   if (n >= lz4_mf_limit + 1) {
-    RELOCO_UNSAFE("@@REASON@@") { state.table = {}; }
+    state.table = {};
     const std::size_t match_start_limit = n - lz4_mf_limit; // a match must start at least 12 bytes before the end
     const std::size_t match_end_limit = n - lz4_last_literals;
     std::size_t ip = 0;
@@ -208,33 +208,31 @@ RELOCO_API result<std::size_t> lz4_compress_block(span<const std::byte> in, span
     while (ip <= match_start_limit) {
       const std::uint32_t seq = lz4_load32(in, ip);
       const std::size_t h = lz4_hash(seq);
-      RELOCO_UNSAFE("@@REASON@@") {
-        const std::size_t candidate = state.table[h];
-        state.table[h] = static_cast<std::uint32_t>(ip);
-        if (candidate >= ip || ip - candidate > 0xFFFF || lz4_load32(in, candidate) != seq) {
-          ip += 1U + (misses++ >> 6U); // skip faster through incompressible data
-          continue;
-        }
-        misses = 0;
-        std::size_t start = ip;
-        std::size_t ref = candidate;
-        while (start > anchor && ref > 0 && in[start - 1] == in[ref - 1]) {
-          --start;
-          --ref;
-        }
-        std::size_t length = lz4_min_match + (ip - start);
-        while (start + length < match_end_limit && in[ref + length] == in[start + length]) {
-          ++length;
-        }
-        if (auto r = lz4_put_sequence(in, out, op, anchor, start - anchor, start - ref, length); !r) {
-          return reloco::unexpected(r.error());
-        }
-        ip = start + length;
-        anchor = ip;
-        if (ip - 2 + 4 <= n) {
+      const std::size_t candidate = state.table[h];
+      state.table[h] = static_cast<std::uint32_t>(ip);
+      if (candidate >= ip || ip - candidate > 0xFFFF || lz4_load32(in, candidate) != seq) {
+        ip += 1U + (misses++ >> 6U); // skip faster through incompressible data
+        continue;
+      }
+      misses = 0;
+      std::size_t start = ip;
+      std::size_t ref = candidate;
+      while (start > anchor && ref > 0 && in[start - 1] == in[ref - 1]) {
+        --start;
+        --ref;
+      }
+      std::size_t length = lz4_min_match + (ip - start);
+      while (start + length < match_end_limit && in[ref + length] == in[start + length]) {
+        ++length;
+      }
+      if (auto r = lz4_put_sequence(in, out, op, anchor, start - anchor, start - ref, length); !r) {
+        return reloco::unexpected(r.error());
+      }
+      ip = start + length;
+      anchor = ip;
+      if (ip - 2 + 4 <= n) {
 
-          state.table[lz4_hash(lz4_load32(in, ip - 2))] = static_cast<std::uint32_t>(ip - 2);
-        }
+        state.table[lz4_hash(lz4_load32(in, ip - 2))] = static_cast<std::uint32_t>(ip - 2);
       }
     }
   }

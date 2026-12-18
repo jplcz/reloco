@@ -115,7 +115,10 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
 
 RELOCO_API void thread::join() & noexcept {
   RELOCO_ASSERT(joinable_, "thread: join() called on a non-joinable thread");
-  RELOCO_UNSAFE("@@REASON@@") { pthread_join(handle_, nullptr); }
+  RELOCO_UNSAFE(
+      "joinable_ (asserted above) means handle_ is a thread this object started and has not joined, joined once here") {
+    pthread_join(handle_, nullptr);
+  }
   joinable_ = false;
 }
 

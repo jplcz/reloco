@@ -57,7 +57,8 @@ private:
   [[nodiscard]] static constexpr std::ptrdiff_t offset() noexcept {
     // Standard offset calculation without UB from null-pointer dereferences.
     // 8192 (0x2000) is used to avoid aggressive sanitizer null-checks.
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("only the address is computed: no object at 8192 is read or written, and Hook is a data member of T "
+                  "(formally UB, see the findings)") {
       return reinterpret_cast<std::ptrdiff_t>(&(reinterpret_cast<T *>(8192)->*Hook)) - 8192;
     }
   }
@@ -85,16 +86,27 @@ public:
 
   [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_list_head_iterator: dereference of null node");
-    RELOCO_UNSAFE("@@REASON@@") { return *detail::c_linux_hook_access<T, Hook>::container(current_); }
+    RELOCO_UNSAFE("current_ is the hook of a node of the list this iterator borrows (the analyzer derives the borrow "
+                  "from begin()), which cannot change while it lives; callers do not dereference end(), the list head "
+                  "(not checked, see the findings)") {
+      return *detail::c_linux_hook_access<T, Hook>::container(current_);
+    }
   }
 
   [[nodiscard]] pointer operator->() const noexcept {
     RELOCO_ASSERT(current_ != nullptr, "reloco::c_list_head_iterator: dereference of null node");
-    RELOCO_UNSAFE("@@REASON@@") { return detail::c_linux_hook_access<T, Hook>::container(current_); }
+    RELOCO_UNSAFE("current_ is the hook of a node of the list this iterator borrows (the analyzer derives the borrow "
+                  "from begin()), which cannot change while it lives; callers do not dereference end(), the list head "
+                  "(not checked, see the findings)") {
+      return detail::c_linux_hook_access<T, Hook>::container(current_);
+    }
   }
 
   c_list_head_iterator &operator++() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { current_ = current_->next; }
+    RELOCO_UNSAFE("current_ is root_ or the hook of a node of the list this iterator borrows, which cannot change "
+                  "while it lives; every link of the cycle is live") {
+      current_ = current_->next;
+    }
     return *this;
   }
 
@@ -105,7 +117,10 @@ public:
   }
 
   c_list_head_iterator &operator--() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { current_ = current_->prev; }
+    RELOCO_UNSAFE("current_ is root_ or the hook of a node of the list this iterator borrows, which cannot change "
+                  "while it lives; every link of the cycle is live") {
+      current_ = current_->prev;
+    }
     return *this;
   }
 
@@ -142,7 +157,7 @@ public:
   using const_iterator = c_list_head_iterator<T, Hook, true>;
 
   c_list_head() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the sentinel links to itself: an empty list") {
       root_.next = &root_;
       root_.prev = &root_;
     }
@@ -153,22 +168,24 @@ public:
 
   c_list_head(c_list_head &&other) noexcept {
     if (other.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the sentinel links to itself: an empty list (other is empty)") {
         root_.next = &root_;
         root_.prev = &root_;
       }
     } else {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE(
+          "other is not empty: its root links point at its first and last nodes, which this list takes over") {
         root_.next = other.root_.next;
         root_.prev = other.root_.prev;
       }
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the taken first and last nodes are live (borrowed by other, whose borrows this list takes on); "
+                    "they now point back at this root") {
         root_.next->prev = &root_;
         root_.prev->next = &root_;
       }
 
       // Reset other
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("the sentinel links to itself: an empty list: other gave its nodes away") {
         other.root_.next = &other.root_;
         other.root_.prev = &other.root_;
       }
@@ -178,21 +195,23 @@ public:
   c_list_head &operator=(c_list_head &&other) noexcept {
     if (this != &other) {
       if (other.empty()) {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the sentinel links to itself: an empty list (other is empty)") {
           root_.next = &root_;
           root_.prev = &root_;
         }
       } else {
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("other is not empty: its root links point at its first and last nodes, which this list takes "
+                      "over (this list was emptied first)") {
           root_.next = other.root_.next;
           root_.prev = other.root_.prev;
         }
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the taken first and last nodes are live (borrowed by other, whose borrows this list takes on); "
+                      "they now point back at this root") {
           root_.next->prev = &root_;
           root_.prev->next = &root_;
         }
 
-        RELOCO_UNSAFE("@@REASON@@") {
+        RELOCO_UNSAFE("the sentinel links to itself: an empty list: other gave its nodes away") {
           other.root_.next = &other.root_;
           other.root_.prev = &other.root_;
         }
@@ -204,22 +223,44 @@ public:
   [[nodiscard]] bool empty() const & noexcept { return root_.next == &root_; }
 
   [[nodiscard]] iterator begin() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(root_.next); }
+    RELOCO_UNSAFE(
+        "every node linked into this list is an element push/insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it "
+        "outlives the list, and the links form a cycle through root_; the iterator borrows this list (derived from "
+        "this body)") {
+      return iterator(root_.next);
+    }
   }
-  [[nodiscard]] iterator end() & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return iterator(&root_); }
+  [[nodiscard]] iterator end() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "every node linked into this list is an element push/insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it "
+        "outlives the list, and the links form a cycle through root_; the iterator borrows this list (derived from "
+        "this body)") {
+      return iterator(&root_);
+    }
   }
   [[nodiscard]] const_iterator begin() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(root_.next); }
+    RELOCO_UNSAFE(
+        "every node linked into this list is an element push/insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it "
+        "outlives the list, and the links form a cycle through root_; the iterator borrows this list (derived from "
+        "this body)") {
+      return const_iterator(root_.next);
+    }
   }
-  [[nodiscard]] const_iterator end() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return const_iterator(&root_); }
+  [[nodiscard]] const_iterator end() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE(
+        "every node linked into this list is an element push/insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it "
+        "outlives the list, and the links form a cycle through root_; the iterator borrows this list (derived from "
+        "this body)") {
+      return const_iterator(&root_);
+    }
   }
   [[nodiscard]] const_iterator cbegin() const & noexcept { return begin(); }
   [[nodiscard]] const_iterator cend() const & noexcept { return end(); }
 
   [[nodiscard]] T *front() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked into this list is an element push/insert borrowed "
+                  "(RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the list, and the links form a cycle through "
+                  "root_; root_.next is the first element's hook when the list is not empty") {
       return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.next);
     }
   }
@@ -227,7 +268,9 @@ public:
   [[nodiscard]] T *front() const && = delete;
 
   [[nodiscard]] T *back() const & noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("every node linked into this list is an element push/insert borrowed "
+                  "(RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the list, and the links form a cycle through "
+                  "root_; root_.prev is the last element's hook when the list is not empty") {
       return empty() ? nullptr : detail::c_linux_hook_access<T, Hook>::container(root_.prev);
     }
   }
@@ -265,7 +308,9 @@ public:
     if (empty())
       return nullptr;
     T *node = front();
-    RELOCO_UNSAFE("@@REASON@@") { remove(*node); }
+    RELOCO_UNSAFE("the list is not empty (checked above), so node is its first element, linked into this list") {
+      remove(*node);
+    }
     return node;
   }
 
@@ -274,7 +319,9 @@ public:
     if (empty())
       return nullptr;
     T *node = back();
-    RELOCO_UNSAFE("@@REASON@@") { remove(*node); }
+    RELOCO_UNSAFE("the list is not empty (checked above), so node is its last element, linked into this list") {
+      remove(*node);
+    }
     return node;
   }
 
@@ -360,7 +407,10 @@ public:
   void splice_front(c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") { splice_front(other, *other.front(), *other.back()); }
+      RELOCO_UNSAFE(
+          "other is a different list (asserted above) and not empty, so its front and back are its nodes, in order") {
+        splice_front(other, *other.front(), *other.back());
+      }
     }
   }
 
@@ -368,7 +418,10 @@ public:
   void splice_back(c_list_head &other) & noexcept {
     RELOCO_ASSERT(&other != this, "reloco::c_list_head: splicing a list into itself");
     if (!other.empty()) {
-      RELOCO_UNSAFE("@@REASON@@") { splice_back(other, *other.front(), *other.back()); }
+      RELOCO_UNSAFE(
+          "other is a different list (asserted above) and not empty, so its front and back are its nodes, in order") {
+        splice_back(other, *other.front(), *other.back());
+      }
     }
   }
 
@@ -376,14 +429,16 @@ public:
   void clear() & noexcept {
     detail::c_list_head_node *cur = root_.next;
     while (cur != &root_) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("every node linked into this list is an element push/insert borrowed "
+                    "(RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the list, and the links form a cycle through "
+                    "root_; cur walks the cycle up to root_, reading each next link before clearing the node") {
         detail::c_list_head_node *next = cur->next;
         cur->next = nullptr;
         cur->prev = nullptr;
         cur = next;
       }
     }
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("the sentinel links to itself: an empty list: every node was unlinked above") {
       root_.next = &root_;
       root_.prev = &root_;
     }

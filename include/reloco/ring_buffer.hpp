@@ -97,7 +97,7 @@ public:
   unowned_trivial_ring_base(const unowned_trivial_ring_base &) noexcept = delete;
 
 public:
-  [[nodiscard]] constexpr void *raw_data() const noexcept { return this->data_; }
+  [[nodiscard]] constexpr void *raw_data() const noexcept RELOCO_LIFETIMEBOUND { return this->data_; }
   [[nodiscard]] constexpr size_type raw_head() const noexcept { return this->head_; }
 
 protected:
@@ -203,7 +203,8 @@ public:
       return {};
     }
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); to_read <= len_, "
+                  "so both chunks lie inside the storage") {
       const T *typed_data = static_cast<const T *>(this->data_);
       std::size_t logical_tail = this->head_ + to_read;
 
@@ -229,7 +230,9 @@ public:
     if (free == 0)
       return {span<T>(), span<T>()};
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE(
+        "data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); free = cap_ - len_ > 0, so "
+        "both chunks lie inside the storage (they may hold never-written elements, see the findings)") {
       T *typed_data = static_cast<T *>(this->data_);
       std::size_t tail = this->head_ + this->len_;
       if (tail >= this->cap_)
@@ -387,7 +390,10 @@ public:
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
-    RELOCO_UNSAFE("@@REASON@@") { return static_cast<T *>(this->data_) + physical; }
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); index < len_ "
+                  "(checked above) and physical is reduced below cap_") {
+      return static_cast<T *>(this->data_) + physical;
+    }
   }
 
   [[nodiscard]] result<const T *> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
@@ -497,7 +503,10 @@ public:
       return reloco::unexpected(error::out_of_bounds);
 
     U obj;
-    RELOCO_UNSAFE("@@REASON@@") { this->read_base(&obj, required_elements, sizeof(T)); }
+    RELOCO_UNSAFE("len_ >= required_elements (checked above), and obj has room for exactly required_elements elements "
+                  "of T; U is trivially copyable") {
+      this->read_base(&obj, required_elements, sizeof(T));
+    }
     return obj;
   }
 
@@ -590,7 +599,8 @@ public:
 
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); the frame was "
+                    "checked to hold header_elems + payload_elems elements, so both chunks lie inside the storage") {
         const T *typed_data = static_cast<const T *>(this->data_);
         std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
 
@@ -654,7 +664,8 @@ public:
 
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); the frame was "
+                    "checked to hold header_elems + payload_elems elements, so both chunks lie inside the storage") {
         const T *typed_data = static_cast<const T *>(this->data_);
         std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
 
@@ -784,7 +795,7 @@ public:
     static_assert(sizeof(T) == 1, "packed frames require a byte-oriented buffer (char, uint8_t, std::byte)");
     static_assert(Codec::max_header_size > 0, "a packed header codec must declare max_header_size");
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("scratch is a local array of max_header_size elements, and the span covers exactly that") {
       T scratch[Codec::max_header_size];
       const size_type got = this->peek(span<T>(scratch, Codec::max_header_size));
       if (got == 0)
@@ -835,7 +846,8 @@ public:
     span<const T> chunk1, chunk2;
     if (payload_elems > 0) {
       const std::size_t payload_head = (this->head_ + header_bytes) % this->cap_;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); the frame was "
+                    "checked to hold header_bytes + payload_elems elements, so both chunks lie inside the storage") {
         const T *typed_data = static_cast<const T *>(this->data_);
         const std::size_t first_chunk = std::min(payload_elems, this->cap_ - payload_head);
         chunk1 = span<const T>(typed_data + payload_head, first_chunk);
@@ -889,7 +901,7 @@ public:
                                                              const PayloadRange &payloads) & noexcept {
     static_assert(sizeof(T) == 1, "packed frames require a byte-oriented buffer (char, uint8_t, std::byte)");
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("encoded is a local array of max_header_size chars, and the writer's span covers exactly that") {
       char encoded[Codec::max_header_size];
       packed_writer writer(span<char>(encoded, Codec::max_header_size));
       Codec::encode(header, writer);
@@ -946,7 +958,8 @@ public:
     if (offset >= this->len_)
       return reloco::nullopt;
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); offset < len_ "
+                  "(checked above), so the search stays within the live elements") {
       const T *typed_data = static_cast<const T *>(this->data_);
       std::size_t physical_start = (this->head_ + offset) % this->cap_;
       std::size_t remaining = this->len_ - offset;
@@ -1101,8 +1114,8 @@ public:
 
     U result;
     // offset + sizeof(U) <= len_ was checked above, and len_ <= cap_ fits ptrdiff_t.
-    // NOLINTNEXTLINE(reloco-narrowing-flow)
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("offset + sizeof(U) <= len_ (checked above), so the copy reads live elements; U is trivially "
+                  "copyable and T is one byte") {
       std::copy_n(this->begin() + static_cast<std::ptrdiff_t>(offset), sizeof(U), reinterpret_cast<T *>(&result));
     }
 
@@ -1136,7 +1149,10 @@ public:
     this->make_contiguous();
 
     // Return the span. (The user should call consume() after parsing it).
-    RELOCO_UNSAFE("@@REASON@@") { return span<const T>(static_cast<const T *>(this->data_) + this->head_, total_size); }
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); make_contiguous() "
+                  "put the data at head_, and total_size <= len_ (checked above)") {
+      return span<const T>(static_cast<const T *>(this->data_) + this->head_, total_size);
+    }
   }
 
   /**
@@ -1154,7 +1170,7 @@ public:
       return; // no storage, nothing to pad
 
     const std::size_t physical_tail = (this->head_ + this->len_) % this->cap_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("only the address of the tail slot is computed, and physical_tail < cap_") {
       const auto current_addr = reinterpret_cast<std::size_t>(static_cast<const T *>(this->data_) + physical_tail);
 
       const std::size_t remainder = current_addr % alignment;
@@ -1205,7 +1221,10 @@ public:
     }
 
     std::size_t to_allocate = std::min(limit, available);
-    RELOCO_UNSAFE("@@REASON@@") { return span<T>(static_cast<T *>(this->data_) + tail, to_allocate); }
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); to_allocate <= "
+                  "available, the free elements contiguous from tail") {
+      return span<T>(static_cast<T *>(this->data_) + tail, to_allocate);
+    }
   }
 
   /**
@@ -1226,7 +1245,10 @@ public:
       return reloco::unexpected(error::capacity_exceeded);
     }
 
-    RELOCO_UNSAFE("@@REASON@@") { return reinterpret_cast<U *>(chunk.data()); }
+    RELOCO_UNSAFE(
+        "chunk holds required_elems elements = sizeof(U) bytes; alignment for U is not checked (see the findings)") {
+      return reinterpret_cast<U *>(chunk.data());
+    }
   }
 
   /**
@@ -1263,7 +1285,8 @@ public:
 
     std::size_t first_chunk = std::min(to_allocate, this->cap_ - tail);
 
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("data_ holds cap_ elements; head_ < cap_ and len_ <= cap_ (the ring's invariant); tail < cap_ and "
+                  "to_allocate <= free space, so both chunks lie inside the storage") {
       span<T> s1(static_cast<T *>(this->data_) + tail, first_chunk);
       span<T> s2;
 
@@ -1289,7 +1312,6 @@ public:
 
     // Cast the unsigned offset to a signed difference type for safe iterator arithmetic
     // offset < len_ (checked above) and len_ <= cap_, so it fits ptrdiff_t.
-    // NOLINTNEXTLINE(reloco-narrowing-flow)
     auto it_begin = this->begin() + static_cast<std::ptrdiff_t>(offset);
     auto it_end = this->end();
 
@@ -1344,11 +1366,12 @@ public:
 
     reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(buf_ != nullptr, "Dereferencing an uninitialized ring_iterator");
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("buf_ is the ring the iterator borrows (begin() is lifetimebound), not null (asserted above)") {
         RELOCO_ASSERT(logical_idx_ < buf_->len_, "Out-of-bounds ring_iterator dereference (likely dereferenced end())");
       }
 
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("buf_ is the ring the iterator borrows, logical_idx_ < len_ (asserted above), and the physical "
+                    "index is reduced below cap_") {
         std::size_t physical_idx = (buf_->head_ + logical_idx_) % buf_->cap_;
         return static_cast<pointer>(buf_->data_)[physical_idx];
       }
@@ -1359,7 +1382,9 @@ public:
     ring_iterator &operator++() noexcept {
       ++logical_idx_;
       RELOCO_ASSERT(buf_ != nullptr, "Incrementing uninitialized ring_iterator");
-      RELOCO_UNSAFE("@@REASON@@") { RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator incremented past end()"); }
+      RELOCO_UNSAFE("buf_ is the ring the iterator borrows, not null (asserted above)") {
+        RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator incremented past end()");
+      }
       return *this;
     }
 
@@ -1387,7 +1412,6 @@ public:
     // Modular conversion: adding the wrapped value of a negative n subtracts its magnitude (and `-n` would be UB
     // for the most negative n). The bounds asserts below catch any wrap past begin()/end().
     static constexpr size_type wrap_unsigned(difference_type n) noexcept {
-      // NOLINTNEXTLINE(reloco-narrowing-flow)
       return static_cast<size_type>(n);
     }
 
@@ -1396,7 +1420,7 @@ public:
 
       RELOCO_ASSERT(buf_ != nullptr, "Arithmetic on uninitialized ring_iterator");
       // Catches both going past end() AND underflowing below begin() (due to unsigned wrap)
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("buf_ is the ring the iterator borrows, not null (asserted above)") {
         RELOCO_ASSERT(logical_idx_ <= buf_->len_, "ring_iterator arithmetic out of bounds");
       }
 
@@ -1485,7 +1509,10 @@ public:
      */
     void commit(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
       if (buf_) {
-        RELOCO_UNSAFE("@@REASON@@") { buf_->commit(count); }
+        RELOCO_UNSAFE("buf_ is the ring this transaction borrows (begin_write is lifetimebound), and commit asserts "
+                      "count <= free space") {
+          buf_->commit(count);
+        }
         buf_ = nullptr; // Prevent double commits
       }
     }
@@ -1500,7 +1527,9 @@ public:
    * @brief Begins a safe, rollback-ready scatter-gather write transaction.
    */
   [[nodiscard]] write_tx begin_write(size_type limit = static_cast<size_type>(-1)) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return write_tx(this, limit); }
+    RELOCO_UNSAFE("the transaction borrows this ring (RELOCO_LIFETIMEBOUND, RELOCO_LIFETIME_CAPTURE_BY_THIS)") {
+      return write_tx(this, limit);
+    }
   }
 
   // ---- STL Back Inserter Support ----
@@ -1539,7 +1568,8 @@ public:
   heap_trivial_ring_base &operator=(heap_trivial_ring_base &&) = delete;
 
 protected:
-  constexpr explicit heap_trivial_ring_base(const allocator_ref alloc = default_allocator()) noexcept
+  constexpr explicit heap_trivial_ring_base(
+      const allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : unowned_ring_base<T>(), alloc_(alloc) {}
 
   ~heap_trivial_ring_base() noexcept = default;
@@ -1583,7 +1613,6 @@ protected:
 public:
   [[nodiscard]] constexpr static bool is_inline() noexcept { return false; }
   // The allocator is externally owned, not part of this object; the handle may outlive it.
-  // NOLINTNEXTLINE(reloco-ref-qualified-member,reloco-lifetime-annotations)
   [[nodiscard]] allocator_ref get_allocator() const noexcept { return alloc_; }
   [[nodiscard]] static constexpr std::size_t inline_capacity() noexcept { return 0; }
 
@@ -1599,7 +1628,7 @@ public:
   inline_trivial_ring_base &operator=(inline_trivial_ring_base &&) = delete;
 
 protected:
-  constexpr inline_trivial_ring_base(void *storage, const std::size_t capacity) noexcept
+  constexpr inline_trivial_ring_base(void *storage RELOCO_LIFETIMEBOUND, const std::size_t capacity) noexcept
       : unowned_ring_base<T>(storage, capacity) {}
 
   ~inline_trivial_ring_base() noexcept = default;
@@ -1670,12 +1699,21 @@ protected:
    * bytes that don't fit perfectly into a multiple of sizeof(T).
    */
   template <typename U>
-  constexpr explicit outline_trivial_ring_base(span<U> memory) noexcept
-      : unowned_ring_base<T>(const_cast<void *>(static_cast<const void *>(memory.data())),
-                             (memory.size() * sizeof(U)) / sizeof(T)) {
+  constexpr explicit outline_trivial_ring_base(
+      span<U> memory RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : unowned_ring_base<T>(storage_of(memory), (memory.size() * sizeof(U)) / sizeof(T)) {}
+
+private:
+  template <typename U> static void *storage_of(const span<U> &memory) noexcept {
     static_assert(!std::is_const_v<U>, "outline_ring_buffer writes to its storage and requires a mutable span");
+    static_assert(std::is_trivially_destructible_v<U>,
+                  "the ring reuses the memory: its old objects are never destroyed");
+    RELOCO_ASSERT(reinterpret_cast<std::uintptr_t>(memory.data()) % alignof(T) == 0,
+                  "outline_ring_buffer: memory is not aligned for T");
+    return memory.data();
   }
 
+protected:
   void destroy_elements(std::size_t) noexcept {
     this->len_ = 0;
     this->head_ = 0;
@@ -1710,8 +1748,8 @@ private:
   allocator_ref alloc_;
 
 protected:
-  constexpr mixed_trivial_ring_base(void *inline_storage, std::size_t inline_capacity,
-                                    const allocator_ref alloc) noexcept
+  constexpr mixed_trivial_ring_base(void *inline_storage RELOCO_LIFETIMEBOUND, std::size_t inline_capacity,
+                                    const allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : unowned_ring_base<T>(inline_storage, inline_capacity), inline_storage_(inline_storage),
         inline_capacity_(inline_capacity), alloc_(alloc) {}
 
@@ -1780,7 +1818,6 @@ protected:
 public:
   [[nodiscard]] constexpr bool is_inline() const noexcept { return this->data_ == inline_storage_; }
   // The allocator is externally owned, not part of this object; the handle may outlive it.
-  // NOLINTNEXTLINE(reloco-ref-qualified-member,reloco-lifetime-annotations)
   [[nodiscard]] allocator_ref get_allocator() const noexcept { return alloc_; }
   [[nodiscard]] std::size_t inline_capacity() const noexcept { return inline_capacity_; }
 };
@@ -1930,7 +1967,7 @@ public:
 template <typename T>
 class RELOCO_OWNER ring_buffer : public detail::typed_ring_buffer<T, detail::heap_trivial_ring_base<T>> {
 public:
-  constexpr explicit ring_buffer(allocator_ref alloc = default_allocator()) noexcept
+  constexpr explicit ring_buffer(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : detail::typed_ring_buffer<T, detail::heap_trivial_ring_base<T>>(alloc) {}
 
   ~ring_buffer() noexcept { this->destroy_elements(sizeof(T)); }
@@ -1955,7 +1992,8 @@ template <typename T>
 class RELOCO_POINTER outline_ring_buffer : public detail::typed_ring_buffer<T, detail::outline_trivial_ring_base<T>> {
 public:
   template <typename U>
-  constexpr explicit outline_ring_buffer(span<U> memory) noexcept
+  /** @pre `memory` is aligned for `T` (checked by `RELOCO_ASSERT`) and outlives `*this`. */
+  constexpr explicit outline_ring_buffer(span<U> memory RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : detail::typed_ring_buffer<T, detail::outline_trivial_ring_base<T>>(memory) {}
 
   // Never copyable and never movable (It doesn't own the memory it views)
@@ -2023,7 +2061,7 @@ class RELOCO_OWNER sso_ring_buffer : public detail::typed_ring_buffer<T, detail:
 public:
   // ReSharper disable once CppPossiblyUninitializedMember
   constexpr explicit sso_ring_buffer( // NOLINT(*-pro-type-member-init)
-      allocator_ref alloc = default_allocator()) noexcept
+      allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept
       : detail::typed_ring_buffer<T, detail::mixed_trivial_ring_base<T>>(storage_, InlineCapacity, alloc) {}
 
   ~sso_ring_buffer() noexcept { this->destroy_elements(sizeof(T)); }

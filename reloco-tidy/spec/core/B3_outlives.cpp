@@ -122,3 +122,61 @@ void bad_loop_keeps_pointer_to_iteration_local() {
     last = &s; // expect: reloco-borrow @dies
   }
 }
+
+// A view's lifetimebound names what the view borrows, as a method of `&'a [T]` returns `'a`: what it hands out
+// outlives a temporary view, but not the viewed storage.
+namespace b3_view {
+template <typename T> class [[gsl::Pointer]] view {
+public:
+  RULES_UNSAFE("p points to n live elements the caller keeps alive")
+  view(T *p, int n) : p_(p), n_(n) {}
+  T *data() const [[clang::lifetimebound]] { return p_; }
+  T &first() const [[clang::lifetimebound]] {
+    RULES_UNSAFE("the view is never empty here") { return *p_; }
+  }
+
+private:
+  T *p_;
+  int n_;
+};
+template <typename T> class [[gsl::Pointer]] text {
+public:
+  text(const view<T> &v) : p_(v.data()) {} // keeps what the view borrows, not the view
+  T *data() const [[clang::lifetimebound]] { return p_; }
+
+private:
+  T *p_;
+};
+} // namespace b3_view
+
+// case: good item_of_a_temporary_view run
+void good_item_of_a_temporary_view() {
+  RULES_UNSAFE("storage holds two ints") {
+    int storage[2] = {1, 2};
+    int &first = b3_view::view<int>(storage, 2).first();
+    sink(first);
+  }
+}
+
+// case: good view_built_from_a_temporary_view run
+void good_view_built_from_a_temporary_view() {
+  RULES_UNSAFE("storage holds two ints") {
+    int storage[2] = {1, 2};
+    const b3_view::text<int> t = b3_view::view<int>(storage, 2);
+    sink(*t.data());
+  }
+}
+
+// case: bad item_of_a_view_outlives_the_storage run
+void bad_item_of_a_view_outlives_the_storage() {
+  int *first = nullptr;
+  {
+    RULES_UNSAFE("storage holds two ints") {
+      int storage[2] = {1, 2};
+      first = b3_view::view<int>(storage, 2).data(); // expect: reloco-borrow @dies
+    }
+  }
+  RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
+    sink(*first);
+  } // expect: reloco-borrow @dies
+}

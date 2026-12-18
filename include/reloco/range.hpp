@@ -75,7 +75,7 @@ template <typename T> struct range {
 
       constexpr cursor() noexcept = default;
       constexpr explicit cursor(T v) noexcept : v_(v) {}
-      // NOLINTNEXTLINE(reloco-checked-operator): yields a counter by value; there is nothing to bounds-check
+      // Yields a counter by value; there is nothing to bounds-check
       constexpr T operator*() const noexcept { return v_; }
       constexpr cursor &operator++() & noexcept {
         ++v_;

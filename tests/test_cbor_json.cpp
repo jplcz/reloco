@@ -5,6 +5,7 @@
 // Streaming CBOR and JSON readers/writers and the json value, built without RELOCO_ENABLE_FLOAT
 // (test_json_float.cpp covers the float path in its own executable).
 
+#include "reloco/lifetime.hpp"
 #include <cstddef>
 #include <gtest/gtest.h>
 #include <reloco/json.hpp>
@@ -29,25 +30,29 @@ long outstanding = 0;
 template <> struct reloco::allocator_traits<budget_allocator_tag> {
   using context_type = void;
   static reloco::result<reloco::mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept {
-    if (budget == 0) {
-      return reloco::unexpected(reloco::error::allocation_failed);
-    }
-    if (budget > 0) {
-      --budget;
-    }
-    // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
-    RELOCO_UNSAFE("the counting allocator returns malloc blocks, freed by its deallocate") {
-      void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
-      if (p == nullptr) {
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      if (budget == 0) {
         return reloco::unexpected(reloco::error::allocation_failed);
       }
-      ++outstanding;
-      return reloco::mem_block{p, bytes};
+      if (budget > 0) {
+        --budget;
+      }
+      // malloc, not aligned_alloc: macOS rejects alignments below sizeof(void *), and MSVC has none.
+      RELOCO_UNSAFE("the counting allocator returns malloc blocks, freed by its deallocate") {
+        void *p = alignment <= alignof(std::max_align_t) ? std::malloc(bytes == 0 ? 1 : bytes) : nullptr;
+        if (p == nullptr) {
+          return reloco::unexpected(reloco::error::allocation_failed);
+        }
+        ++outstanding;
+        return reloco::mem_block{p, bytes};
+      }
     }
   }
   static void deallocate(void *p, std::size_t) noexcept {
-    --outstanding;
-    RELOCO_UNSAFE("the values pass back only blocks the counting allocator returned, each once") { std::free(p); }
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      --outstanding;
+      RELOCO_UNSAFE("the values pass back only blocks the counting allocator returned, each once") { std::free(p); }
+    }
   }
 };
 
@@ -62,19 +67,29 @@ std::vector<std::byte> unhex(const std::string &h) {
 }
 
 std::string tohex(reloco::span<const std::byte> b) {
-  const std::string digits = "0123456789abcdef";
-  std::string out;
-  for (const std::byte x : b) {
-    out += digits[static_cast<unsigned>(x) >> 4U];
-    out += digits[static_cast<unsigned>(x) & 0xFU];
+  RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {
+    const std::string digits = "0123456789abcdef";
+    std::string out;
+    for (const std::byte x : b) {
+      out += digits[static_cast<unsigned>(x) >> 4U];
+      out += digits[static_cast<unsigned>(x) & 0xFU];
+    }
+    return out;
   }
-  return out;
 }
 
-reloco::span<const std::byte> view(const std::vector<std::byte> &v) { return {v.data(), v.size()}; }
-reloco::span<const std::byte> view(const reloco::vector<std::byte> &v) { return {v.data(), v.size()}; }
+reloco::span<const std::byte> view(const std::vector<std::byte> &v RELOCO_LIFETIMEBOUND) {
+  return {v.data(), v.size()};
+}
+reloco::span<const std::byte> view(const reloco::vector<std::byte> &v RELOCO_LIFETIMEBOUND) {
+  return {v.data(), v.size()};
+}
 
-std::string str(reloco::string_view s) { return std::string(s.data(), s.size()); }
+std::string str(reloco::string_view s) {
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    return std::string(s.data(), s.size());
+  }
+}
 
 /** @brief Writes with a cbor_writer into a buffer and returns the hex. */
 template <typename F> std::string cbor_hex(F &&write) {
@@ -97,59 +112,61 @@ template <typename F> std::string json_text(F &&write, int indent = -1) {
 
 /** @brief A compact rendering of a reader's events, for comparing whole streams. */
 template <typename Reader, typename Decode> std::string events(Reader &r, Decode &&decode) {
-  std::string out;
-  for (;;) {
-    auto e = r.next();
-    if (!e) {
-      return out + "error";
-    }
-    switch (e.value().kind) {
-    case data_kind::end:
-      return out;
-    case data_kind::null:
-      out += "null ";
-      break;
-    case data_kind::undefined:
-      out += "undef ";
-      break;
-    case data_kind::boolean:
-      out += e.value().boolean ? "true " : "false ";
-      break;
-    case data_kind::integer:
-      out += std::to_string(e.value().as_int64()) + " ";
-      break;
-    case data_kind::unsigned_integer:
-      out += std::to_string(e.value().as_uint64()) + " ";
-      break;
-    case data_kind::float_bits:
-      out += "f:" + std::to_string(e.value().value) + " ";
-      break;
-    case data_kind::number_text:
-      out += "n:" + str(e.value().text()) + " ";
-      break;
-    case data_kind::text:
-    case data_kind::bytes:
-      out += (e.value().kind == data_kind::text ? "\"" : "h'") + decode(e.value()) +
-             (e.value().kind == data_kind::text ? "\" " : "' ");
-      break;
-    case data_kind::begin_array:
-      out += e.value().sized ? "[" + std::to_string(e.value().value) + " " : "[_ ";
-      break;
-    case data_kind::end_array:
-      out += "] ";
-      break;
-    case data_kind::begin_object:
-      out += e.value().sized ? "{" + std::to_string(e.value().value) + " " : "{_ ";
-      break;
-    case data_kind::end_object:
-      out += "} ";
-      break;
-    case data_kind::tag:
-      out += "tag" + std::to_string(e.value().value) + " ";
-      break;
-    case data_kind::simple:
-      out += "simple" + std::to_string(e.value().value) + " ";
-      break;
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    std::string out;
+    for (;;) {
+      auto e = r.next();
+      if (!e) {
+        return out + "error";
+      }
+      switch (e.value().kind) {
+      case data_kind::end:
+        return out;
+      case data_kind::null:
+        out += "null ";
+        break;
+      case data_kind::undefined:
+        out += "undef ";
+        break;
+      case data_kind::boolean:
+        out += e.value().boolean ? "true " : "false ";
+        break;
+      case data_kind::integer:
+        out += std::to_string(e.value().as_int64()) + " ";
+        break;
+      case data_kind::unsigned_integer:
+        out += std::to_string(e.value().as_uint64()) + " ";
+        break;
+      case data_kind::float_bits:
+        out += "f:" + std::to_string(e.value().value) + " ";
+        break;
+      case data_kind::number_text:
+        out += "n:" + str(e.value().text()) + " ";
+        break;
+      case data_kind::text:
+      case data_kind::bytes:
+        out += (e.value().kind == data_kind::text ? "\"" : "h'") + decode(e.value()) +
+               (e.value().kind == data_kind::text ? "\" " : "' ");
+        break;
+      case data_kind::begin_array:
+        out += e.value().sized ? "[" + std::to_string(e.value().value) + " " : "[_ ";
+        break;
+      case data_kind::end_array:
+        out += "] ";
+        break;
+      case data_kind::begin_object:
+        out += e.value().sized ? "{" + std::to_string(e.value().value) + " " : "{_ ";
+        break;
+      case data_kind::end_object:
+        out += "} ";
+        break;
+      case data_kind::tag:
+        out += "tag" + std::to_string(e.value().value) + " ";
+        break;
+      case data_kind::simple:
+        out += "simple" + std::to_string(e.value().value) + " ";
+        break;
+      }
     }
   }
 }
@@ -190,8 +207,10 @@ class JsonStreamTest : public ::testing::Test {};
 class JsonValueTest : public ::testing::Test {
 protected:
   void TearDown() override {
-    budget = -1;
-    EXPECT_EQ(outstanding, 0);
+    RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+      budget = -1;
+      EXPECT_EQ(outstanding, 0);
+    }
   }
 };
 
@@ -543,21 +562,23 @@ TEST_F(JsonValueTest, ParseAndRead) {
 }
 
 TEST_F(JsonValueTest, FloatsNeedTheOptIn) {
-  EXPECT_EQ(json::parse("1.5").error(), error::unsupported_operation);
-  EXPECT_EQ(json::parse("[1e3]").error(), error::unsupported_operation);
-  // CBOR floats are kept as bits and written back exactly.
-  const auto bytes = unhex("82f93e00fb3ff199999999999a");
-  auto j = json::from_cbor(view(bytes));
-  ASSERT_TRUE(j);
-  EXPECT_EQ(j.value()[0].try_get().value().get().float_bits().value(), 0x3ff8000000000000ULL);
-  std::vector<std::byte> out(32);
-  auto n = j.value().to_cbor(reloco::span<std::byte>(out.data(), out.size()));
-  ASSERT_TRUE(n);
-  EXPECT_EQ(tohex(reloco::span<const std::byte>(out.data(), n.value())), "82f93e00fb3ff199999999999a");
-  // Dumping writes them in integer arithmetic.
-  auto text = j.value().dump();
-  ASSERT_TRUE(text);
-  EXPECT_EQ(std::string(text.value().data(), text.value().size()), "[1.5,1.1]");
+  RELOCO_UNSAFE("test code: pointers and iterators passed come from the same live container") {
+    EXPECT_EQ(json::parse("1.5").error(), error::unsupported_operation);
+    EXPECT_EQ(json::parse("[1e3]").error(), error::unsupported_operation);
+    // CBOR floats are kept as bits and written back exactly.
+    const auto bytes = unhex("82f93e00fb3ff199999999999a");
+    auto j = json::from_cbor(view(bytes));
+    ASSERT_TRUE(j);
+    EXPECT_EQ(j.value()[0].try_get().value().get().float_bits().value(), 0x3ff8000000000000ULL);
+    std::vector<std::byte> out(32);
+    auto n = j.value().to_cbor(reloco::span<std::byte>(out.data(), out.size()));
+    ASSERT_TRUE(n);
+    EXPECT_EQ(tohex(reloco::span<const std::byte>(out.data(), n.value())), "82f93e00fb3ff199999999999a");
+    // Dumping writes them in integer arithmetic.
+    auto text = j.value().dump();
+    ASSERT_TRUE(text);
+    EXPECT_EQ(std::string(text.value().data(), text.value().size()), "[1.5,1.1]");
+  }
 }
 
 TEST_F(JsonValueTest, BuildAndModify) {
@@ -673,46 +694,50 @@ TEST_F(JsonValueTest, EqualityAndClone) {
 }
 
 TEST_F(JsonValueTest, DeepValuesUseNoStack) {
-  // Far deeper than any recursive implementation could survive in a small stack; the readers and writers stop at
-  // data_max_depth, but the value itself has no limit.
-  json deep;
-  json *p = &deep;
-  for (int i = 0; i < 200000; ++i) {
-    auto next = p->try_push_back(json::object());
-    ASSERT_TRUE(next);
-    auto inner = next.value().get().try_set("k", json::array());
-    ASSERT_TRUE(inner);
-    p = &inner.value().get();
+  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
+    // Far deeper than any recursive implementation could survive in a small stack; the readers and writers stop at
+    // data_max_depth, but the value itself has no limit.
+    json deep;
+    json *p = &deep;
+    for (int i = 0; i < 200000; ++i) {
+      auto next = p->try_push_back(json::object());
+      ASSERT_TRUE(next);
+      auto inner = next.value().get().try_set("k", json::array());
+      ASSERT_TRUE(inner);
+      p = &inner.value().get();
+    }
+    auto copy = deep.try_clone();
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(copy.value(), deep);
+    EXPECT_EQ(deep.dump().error(), error::capacity_exceeded);
   }
-  auto copy = deep.try_clone();
-  ASSERT_TRUE(copy);
-  EXPECT_EQ(copy.value(), deep);
-  EXPECT_EQ(deep.dump().error(), error::capacity_exceeded);
 }
 
 TEST_F(JsonValueTest, AllocationFailuresLeakNothing) {
-  reloco::allocator<budget_allocator_tag> alloc;
-  const std::string text = R"({"a":[1,"two",{"b\u0063":"d","e":[[],{}]}],"f":"g"})";
-  for (long allowed = 0; allowed < 40; ++allowed) {
-    budget = allowed;
-    auto j = json::parse(reloco::string_view(text.data(), text.size()), alloc.ref());
-    budget = -1;
-    if (j) {
-      for (long clone_budget = 0; clone_budget < 20; ++clone_budget) {
-        budget = clone_budget;
-        auto c = j.value().try_clone();
-        budget = -1;
-        if (c) {
-          EXPECT_EQ(c.value(), j.value());
-        } else {
-          EXPECT_EQ(c.error(), error::allocation_failed);
+  RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
+    reloco::allocator<budget_allocator_tag> alloc;
+    const std::string text = R"({"a":[1,"two",{"b\u0063":"d","e":[[],{}]}],"f":"g"})";
+    for (long allowed = 0; allowed < 40; ++allowed) {
+      budget = allowed;
+      auto j = json::parse(reloco::string_view(text.data(), text.size()), alloc.ref());
+      budget = -1;
+      if (j) {
+        for (long clone_budget = 0; clone_budget < 20; ++clone_budget) {
+          budget = clone_budget;
+          auto c = j.value().try_clone();
+          budget = -1;
+          if (c) {
+            EXPECT_EQ(c.value(), j.value());
+          } else {
+            EXPECT_EQ(c.error(), error::allocation_failed);
+          }
         }
+        break;
       }
-      break;
+      EXPECT_EQ(j.error(), error::allocation_failed);
     }
-    EXPECT_EQ(j.error(), error::allocation_failed);
+    EXPECT_EQ(outstanding, 0);
   }
-  EXPECT_EQ(outstanding, 0);
 }
 
 } // namespace

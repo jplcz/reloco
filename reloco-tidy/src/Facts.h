@@ -14,6 +14,7 @@
 
 #include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/STLExtras.h"
+#include "llvm/ADT/SmallPtrSet.h"
 #include "llvm/ADT/SmallVector.h"
 
 #include <optional>
@@ -35,6 +36,11 @@ struct Origin {
 
 class Facts {
 public:
+  // A written lifetimebound or lifetime_capture_by(this) adds its borrow to what the body shows, as a Rust signature
+  // binds callers whatever the body does: a hint can only make the analysis stricter. The annotation check turns it
+  // off, to tell a hint the code does not need from one it does.
+  bool honorHints = true;
+
   // A value of the type may refer to memory it does not own: a reference, a pointer the type does not release,
   // or a class with such a member (closures included). An owned pointer carries what its target carries.
   bool carrier(clang::QualType t);
@@ -76,8 +82,40 @@ public:
   // only what the argument carries (a splice moves another list's borrows; it does not borrow the list).
   bool paramFlows(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
 
+  // Rust's nested lifetimes (`fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>`): how deep below the argument the
+  // borrows the result carries sit. 0: the argument itself (a reference parameter's referent); 1: what the argument
+  // carries (the table a span refers to); 2 or more: only what those carry (an element's own borrows, copied out of
+  // the table). noLevel when nothing of the argument reaches the result. A level that cannot be told is the
+  // shallowest the parameter allows, so a deeper one is only ever derived from code that shows it.
+  static constexpr int noLevel = 1 << 20;
+  int paramLevel(const clang::FunctionDecl *fd, unsigned i);
+  // The result carries only what the argument's referents carry, not the argument's own borrow (level 2 or more).
+  bool paramFlowsInner(const clang::FunctionDecl *fd, unsigned i) {
+    const int l = paramLevel(fd, i);
+    return l >= 2 && l != noLevel;
+  }
+  // The same for a member function's object: its result carries only what the object's borrows refer to carry.
+  bool memberResultInner(const clang::CXXMethodDecl *md);
+
+  // Rust's lifetime parameters of a struct: which part of a value holds which borrows. A slot is a leaf member
+  // (a reference, pointer, view or other carrier with no carrier members of its own to look into) of the value's
+  // class or of its bases and members; it is global, so a slot survives copies of the value into other objects.
+  struct Slot {
+    enum Kind { reset, keep, field } kind = reset; // reset: no slot known; keep: the argument's own slots
+    const clang::FieldDecl *member = nullptr;
+  };
+  // Where the result of a call (the object, for a constructor) keeps what argument `i` carries.
+  Slot paramSlot(const clang::FunctionDecl *fd, unsigned i);
+  // The one slot of its object a member function's result carries the borrows of; null when it may be several.
+  const clang::FieldDecl *resultSlot(const clang::CXXMethodDecl *md);
+  // The member is one of the class's slots.
+  bool slotOf(const clang::CXXRecordDecl *rd, const clang::FieldDecl *f);
+
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
   bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+  // The function builds a value from parameter `j` in the storage pointer parameter `k` points to (placement new, as
+  // a construct_at helper does): the storage's owner keeps what the value carries.
+  bool constructsThrough(const clang::FunctionDecl *fd, unsigned j, unsigned k, bool itself);
 
   // The value of `e` may carry a borrow that comes from `o`.
   bool flowsFrom(const clang::Expr *e, const Origin &o);
@@ -106,6 +144,9 @@ public:
   // What the names say a member's result borrows; nullopt when it states none.
   static std::optional<ResultFrom> namedMemberResult(const clang::CXXMethodDecl *md);
   static bool namedParamFlows(const clang::FunctionDecl *fd, unsigned i);
+  // RELOCO_LT_INNER(a) on parameter `i`, with `a` among the result's names: the result carries only what the
+  // argument's referents carry (level 2), the name's only claim.
+  static bool namedParamInner(const clang::FunctionDecl *fd, unsigned i);
   // RELOCO_FREES(i...) ([[clang::annotate("reloco_frees", i...)]]): whether it names parameter i; nullopt
   // when the declaration states nothing.
   static std::optional<bool> declaredFrees(const clang::FunctionDecl *fd, unsigned i);
@@ -146,11 +187,20 @@ private:
   bool exprWritesObject(const clang::Stmt *s, int depth);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
   bool flows(const clang::Expr *e, const Origin &o, int depth);
+  // The shallowest level (see paramLevel) at which `e` relates to `o`; a place's level is its depth below the
+  // origin, a value's the depth of what it refers to. noLevel when it does not.
+  int levelOf(const clang::Expr *e, const Origin &o, int depth);
+  int callLevel(const clang::FunctionDecl *fd, unsigned i, const clang::Expr *arg, const Origin &o, int depth);
   bool storesInto(const clang::Stmt *body, const Origin &o, int depth);
   bool releases(const clang::Stmt *body, const Origin &o);
   // The function overwrites `field` of the argument bound to `param`: what it read from there was taken.
   bool takenFrom(const clang::ParmVarDecl *param, const clang::FieldDecl *field);
   void ownedFields(const clang::CXXRecordDecl *rd);
+  bool leafSlot(const clang::FieldDecl *f);
+  void leafSlots(const clang::CXXRecordDecl *rd, llvm::SmallVectorImpl<const clang::FieldDecl *> &out, int depth);
+  std::optional<Slot> slotIn(const clang::Expr *e, const clang::ParmVarDecl *p, int depth);
+  // The slots of `this` the value of `e` carries borrows from; false when they cannot be told.
+  bool slotsOf(const clang::Expr *e, llvm::SmallPtrSetImpl<const clang::FieldDecl *> &out, int depth);
 
   llvm::DenseMap<const clang::Type *, bool> carrier_;
   llvm::DenseMap<const clang::Type *, bool> dropUses_;
@@ -162,11 +212,17 @@ private:
   llvm::DenseMap<const clang::CXXRecordDecl *, bool> ownedScanned_;
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> releases_;
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> flows_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, int> levels_;
+  llvm::DenseMap<const clang::CXXMethodDecl *, bool> memberInner_;
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, bool> constructs_;
   llvm::DenseMap<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
   llvm::DenseMap<const clang::CXXMethodDecl *, bool> writes_;
   llvm::DenseMap<std::pair<const clang::ParmVarDecl *, const clang::FieldDecl *>, bool> taken_;
   llvm::DenseMap<const clang::CXXMethodDecl *, ResultFrom> result_;
+  llvm::DenseMap<std::pair<const clang::FunctionDecl *, unsigned>, Slot> paramSlot_;
+  llvm::DenseMap<const clang::CXXMethodDecl *, std::optional<llvm::SmallPtrSet<const clang::FieldDecl *, 4>>>
+      resultSlots_;
   int depth_ = 0;
 };
 
@@ -175,6 +231,8 @@ const clang::Expr *strip(const clang::Expr *e);
 
 // The member expression's chain ends at `this` (implicitly or explicitly): `m_`, `this->m_.x`.
 bool rootedAtThis(const clang::Expr *e);
+// A member its template declares of a template parameter's type (`T m_value;`), seen in an instantiation.
+bool genericValueField(const clang::FieldDecl *f);
 // `fd` is std::`name`.
 bool isStd(const clang::FunctionDecl *fd, llvm::StringRef name);
 

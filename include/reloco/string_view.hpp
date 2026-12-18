@@ -432,7 +432,6 @@ public:
    * views, not the span object.
    */
   template <typename U, std::enable_if_t<std::is_same_v<std::remove_cv_t<U>, CharT>, int> = 0>
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr basic_string_view(const span<U> &chars) noexcept : data_(chars.data()), size_(chars.size()) {}
 
   // Dependent on CharT so `span` only has to be complete where the interop members are used.
@@ -454,8 +453,9 @@ public:
 
   /// The characters as raw bytes (`std::byte`).
   [[nodiscard]] dependent_span_t<const std::byte> as_bytes() const noexcept {
-    // NOLINTNEXTLINE(reloco-banned-construct): byte view of the characters, within the view bounds.
-    RELOCO_UNSAFE("@@REASON@@") {
+    // Byte view of the characters, within the view bounds.
+    RELOCO_UNSAFE("data_ points at size_ characters that outlive the view; any object may be read as bytes, and size_ "
+                  "* sizeof(CharT) bytes are the characters") {
       return dependent_span_t<const std::byte>(reinterpret_cast<const std::byte *>(data_), size_ * sizeof(CharT));
     }
   }
@@ -463,8 +463,9 @@ public:
   /// The characters as `uint8_t` (one-byte `CharT` only; `cast_to` rejects other sizes at compile time).
   [[nodiscard]] dependent_span_t<const unsigned char> as_uint8() const noexcept {
     static_assert(sizeof(CharT) == 1, "as_uint8 requires a one-byte character type");
-    // NOLINTNEXTLINE(reloco-banned-construct): byte view of the characters, within the view bounds.
-    RELOCO_UNSAFE("@@REASON@@") {
+    // Byte view of the characters, within the view bounds.
+    RELOCO_UNSAFE(
+        "data_ points at size_ characters that outlive the view, and CharT is one byte (static_assert above)") {
       return dependent_span_t<const unsigned char>(reinterpret_cast<const unsigned char *>(data_), size_);
     }
   }
@@ -485,29 +486,42 @@ public:
 
   [[nodiscard]] constexpr const_reference operator[](size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos < size(), "string_view index out of bounds");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[pos]; }
+    RELOCO_UNSAFE(
+        "pos < size() (asserted above, never disabled); data_ points at size_ characters that outlive the view") {
+      return data_[pos];
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[0]); }
+    RELOCO_UNSAFE("the view is not empty (checked above); data_ points at size_ characters that outlive the view") {
+      return std::cref(data_[0]);
+    }
   }
 
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[size_ - 1]); }
+    RELOCO_UNSAFE("the view is not empty (checked above), so size_ - 1 indexes a character; data_ points at size_ "
+                  "characters that outlive the view") {
+      return std::cref(data_[size_ - 1]);
+    }
   }
 
   [[nodiscard]] constexpr const_reference front() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "front() called on empty string_view");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[0]; }
+    RELOCO_UNSAFE("the view is not empty (asserted above); data_ points at size_ characters that outlive the view") {
+      return data_[0];
+    }
   }
 
   [[nodiscard]] constexpr const_reference back() const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!empty(), "back() called on empty string_view");
-    RELOCO_UNSAFE("@@REASON@@") { return data_[size_ - 1]; }
+    RELOCO_UNSAFE("the view is not empty (asserted above), so size_ - 1 indexes a character; data_ points at size_ "
+                  "characters that outlive the view") {
+      return data_[size_ - 1];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const_reference
@@ -536,7 +550,9 @@ public:
   [[nodiscard]] result<std::reference_wrapper<const CharT>> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size())
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("@@REASON@@") { return std::cref(data_[pos]); }
+    RELOCO_UNSAFE("pos < size() (checked above); data_ points at size_ characters that outlive the view") {
+      return std::cref(data_[pos]);
+    }
   }
 
   [[nodiscard]] result<basic_string_view> try_substr(size_type pos, size_type count = npos) const noexcept {
@@ -560,7 +576,9 @@ public:
   }
 
   [[nodiscard]] constexpr base to_std() const noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return base(data_, size_); }
+    RELOCO_UNSAFE("data_ points at size_ characters that outlive the view; the std view covers the same characters") {
+      return base(data_, size_);
+    }
   }
 
   /**
@@ -577,7 +595,9 @@ public:
     return Str::try_allocate(alloc, *this);
   }
   [[nodiscard]] constexpr operator base() const noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return base(data_, size_); }
+    RELOCO_UNSAFE("data_ points at size_ characters that outlive the view; the std view covers the same characters") {
+      return base(data_, size_);
+    }
   }
 
   constexpr void remove_prefix(size_type n) & noexcept {
@@ -653,7 +673,10 @@ public:
     auto rend_ = std::make_reverse_iterator(data_);
     auto it = std::find_first_of(rbegin_, rend_, chars.data_, chars.data_ + chars.size_,
                                  [](CharT a, CharT b) { return TraitsT::eq(a, b); });
-    RELOCO_UNSAFE("@@REASON@@") { return it == rend_ ? npos : static_cast<size_type>(std::addressof(*it) - data_); }
+    RELOCO_UNSAFE("it is a reverse iterator over [data_, data_ + size_), so when it is not rend_ it points at a "
+                  "character of the view") {
+      return it == rend_ ? npos : static_cast<size_type>(std::addressof(*it) - data_);
+    }
   }
 
   [[nodiscard]] constexpr int compare(size_type pos, size_type count, basic_string_view rhs) const noexcept {
@@ -713,7 +736,7 @@ public:
   template <typename Pred = decltype(&basic_string_view::is_ascii_space)>
   [[nodiscard]] constexpr basic_string_view trim_start(Pred pred = &basic_string_view::is_ascii_space) const noexcept {
     size_type i = 0;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ is checked before each read; data_ points at size_ characters that outlive the view") {
       while (i < size_ && pred(data_[i]))
         ++i;
     }
@@ -728,7 +751,8 @@ public:
   template <typename Pred = decltype(&basic_string_view::is_ascii_space)>
   [[nodiscard]] constexpr basic_string_view trim_end(Pred pred = &basic_string_view::is_ascii_space) const noexcept {
     size_type i = size_;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i > 0 is checked before reading i - 1, and i starts at size_; data_ points at size_ characters that "
+                  "outlive the view") {
       while (i > 0 && pred(data_[i - 1]))
         --i;
     }
@@ -763,7 +787,8 @@ public:
     size_type i = pos >= size_ ? size_ : pos + 1;
     while (i > 0) {
       --i;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < size_: it starts at most at size_ and is decremented before the read; data_ points at size_ "
+                    "characters that outlive the view") {
         if (TraitsT::eq(data_[i], ch))
           return i;
       }
@@ -784,7 +809,7 @@ public:
   }
 
   [[nodiscard]] constexpr size_type find_first_of(basic_string_view chars, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
       for (size_type i = pos; i < size_; ++i)
         if (chars.find(data_[i]) != npos)
           return i;
@@ -793,7 +818,7 @@ public:
   }
 
   [[nodiscard]] constexpr size_type find_first_not_of(basic_string_view chars, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
       for (size_type i = pos; i < size_; ++i)
         if (chars.find(data_[i]) == npos)
           return i;
@@ -805,7 +830,8 @@ public:
     size_type i = pos >= size_ ? size_ : pos + 1;
     while (i > 0) {
       --i;
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < size_: it starts at most at size_ and is decremented before the read; data_ points at size_ "
+                    "characters that outlive the view") {
         if (chars.find(data_[i]) == npos)
           return i;
       }
@@ -815,7 +841,7 @@ public:
 
   /// Index of the first character at or after @p pos satisfying @p pred, or `npos`.
   template <typename Pred> [[nodiscard]] constexpr size_type find_if(Pred &&pred, size_type pos = 0) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
       for (size_type i = pos; i < size_; ++i)
         if (pred(data_[i]))
           return i;
@@ -825,7 +851,8 @@ public:
 
   /// Index of the last character satisfying @p pred, or `npos`.
   template <typename Pred> [[nodiscard]] constexpr size_type rfind_if(Pred &&pred) const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("0 < i <= size_ (the loop bounds), so i - 1 indexes a character; data_ points at size_ characters "
+                  "that outlive the view") {
       for (size_type i = size_; i > 0; --i)
         if (pred(data_[i - 1]))
           return i - 1;
@@ -992,7 +1019,7 @@ public:
   // ---- ASCII (locale independent) ------------------------------------------------------------------------------
 
   [[nodiscard]] constexpr bool is_ascii() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
       for (size_type i = 0; i < size_; ++i)
         if (static_cast<std::make_unsigned_t<CharT>>(data_[i]) >= 0x80u)
           return false;
@@ -1008,7 +1035,7 @@ public:
   [[nodiscard]] constexpr int compare_ignore_ascii_case(basic_string_view rhs) const noexcept {
     const size_type common = std::min(size_, rhs.size_);
     for (size_type i = 0; i < common; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < common, which is at most both sizes; both views' characters outlive them") {
         const CharT a = ascii_lower(data_[i]);
         const CharT b = ascii_lower(rhs.data_[i]);
         if (!TraitsT::eq(a, b))
@@ -1030,7 +1057,8 @@ public:
   [[nodiscard]] constexpr bool is_char_boundary(size_type pos) const noexcept {
     if (pos > size_)
       return false;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("pos <= size_ (checked above), and pos == size_ is tested before data_[pos] is read; data_ points at "
+                  "size_ characters that outlive the view") {
       if constexpr (sizeof(CharT) == 1)
         return pos == size_ || (static_cast<unsigned char>(data_[pos]) & 0xC0u) != 0x80u;
       else
@@ -1246,9 +1274,13 @@ public:
     return basic_string_view(lhs) >= rhs;
   }
 
-  [[nodiscard]] static constexpr basic_string_view from_range(const CharT *first, const CharT *last) noexcept {
+  [[nodiscard]] static constexpr basic_string_view from_range(const CharT *first RELOCO_LIFETIMEBOUND,
+                                                              const CharT *last) noexcept {
     RELOCO_ASSERT(first <= last, "invalid pointer range for string_view");
-    RELOCO_UNSAFE("@@REASON@@") { return basic_string_view(first, static_cast<size_type>(last - first)); }
+    RELOCO_UNSAFE(
+        "first <= last (asserted above); callers pass two pointers into one array (not checked, see the findings)") {
+      return basic_string_view(first, static_cast<size_type>(last - first));
+    }
   }
 
 private:
@@ -1294,7 +1326,7 @@ private:
   template <typename Str> [[nodiscard]] result<void> case_into(Str &out, bool upper) const noexcept {
     if (auto r = out.try_reserve(size_); !r)
       return r;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
       for (size_type i = 0; i < size_; ++i)
         if (auto r = out.try_push_back(upper ? ascii_upper(data_[i]) : ascii_lower(data_[i])); !r)
           return r;
@@ -1320,7 +1352,7 @@ private:
     using U = std::make_unsigned_t<Int>;
     size_type i = 0;
     bool negative = false;
-    RELOCO_UNSAFE("@@REASON@@") {
+    RELOCO_UNSAFE("i < size_ is checked before each read; data_ points at size_ characters that outlive the view") {
       if (i < size_ && TraitsT::eq(data_[i], CharT('+'))) {
         ++i;
       } else if (i < size_ && TraitsT::eq(data_[i], CharT('-'))) {
@@ -1339,7 +1371,7 @@ private:
     U acc = 0;
     bool overflow = false;
     for (; i < size_; ++i) {
-      RELOCO_UNSAFE("@@REASON@@") {
+      RELOCO_UNSAFE("i < size_ (the loop bound); data_ points at size_ characters that outlive the view") {
         const CharT c = data_[i];
         unsigned digit = 0;
         if (c >= CharT('0') && c <= CharT('9'))

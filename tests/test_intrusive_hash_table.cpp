@@ -2,6 +2,7 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
+#include "reloco/lifetime.hpp"
 #include <gtest/gtest.h>
 #include <reloco/intrusive_hash_table.hpp>
 #include <reloco/intrusive_iteration.hpp>
@@ -21,7 +22,7 @@ struct node {
 };
 
 struct node_key_of {
-  const int &operator()(const node &n) const noexcept { return n.key; }
+  const int &operator()(const node &n RELOCO_LIFETIMEBOUND) const noexcept { return n.key; }
 };
 
 using table_type = reloco::intrusive_hash_table<node, &node::hook, node_key_of>;
@@ -117,35 +118,39 @@ TEST(IntrusiveHashTableTest, TryRemoveByKey) {
 }
 
 TEST(IntrusiveHashTableTest, RemoveByNodeIsConstantTime) {
-  std::array<node *, 4> buckets{};
-  auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
-  ASSERT_TRUE(table_res.has_value());
-  auto &table = *table_res;
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    std::array<node *, 4> buckets{};
+    auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
+    ASSERT_TRUE(table_res.has_value());
+    auto &table = *table_res;
 
-  node a{1, "one", {}};
-  node b{2, "two", {}};
-  ASSERT_TRUE(table.try_insert(a).has_value());
-  ASSERT_TRUE(table.try_insert(b).has_value());
+    node a{1, "one", {}};
+    node b{2, "two", {}};
+    ASSERT_TRUE(table.try_insert(a).has_value());
+    ASSERT_TRUE(table.try_insert(b).has_value());
 
-  table.remove(a);
-  EXPECT_EQ(table.size(), 1);
-  EXPECT_FALSE(a.hook.is_linked());
-  EXPECT_FALSE(table.contains(1));
-  EXPECT_TRUE(table.contains(2));
+    table.remove(a);
+    EXPECT_EQ(table.size(), 1);
+    EXPECT_FALSE(a.hook.is_linked());
+    EXPECT_FALSE(table.contains(1));
+    EXPECT_TRUE(table.contains(2));
+  }
 }
 
 TEST(IntrusiveHashTableTest, ReinsertAfterRemove) {
-  std::array<node *, 4> buckets{};
-  auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
-  ASSERT_TRUE(table_res.has_value());
-  auto &table = *table_res;
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    std::array<node *, 4> buckets{};
+    auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
+    ASSERT_TRUE(table_res.has_value());
+    auto &table = *table_res;
 
-  node a{1, "one", {}};
-  ASSERT_TRUE(table.try_insert(a).has_value());
-  table.remove(a);
-  ASSERT_TRUE(table.try_insert(a).has_value());
-  EXPECT_TRUE(table.contains(1));
-  EXPECT_EQ(table.size(), 1);
+    node a{1, "one", {}};
+    ASSERT_TRUE(table.try_insert(a).has_value());
+    table.remove(a);
+    ASSERT_TRUE(table.try_insert(a).has_value());
+    EXPECT_TRUE(table.contains(1));
+    EXPECT_EQ(table.size(), 1);
+  }
 }
 
 TEST(IntrusiveHashTableTest, RehashPreservesAllNodes) {
@@ -353,29 +358,31 @@ TEST(IntrusiveHashTableTest, IterationVisitsEveryLinkedNode) {
 }
 
 TEST(IntrusiveHashTableTest, IteratorToAndEraseUnlinkNode) {
-  std::array<node *, 4> buckets{};
-  auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
-  ASSERT_TRUE(table_res.has_value());
-  auto &table = *table_res;
+  RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
+    std::array<node *, 4> buckets{};
+    auto table_res = table_type::try_create(reloco::span<node *>(buckets.data(), buckets.size()));
+    ASSERT_TRUE(table_res.has_value());
+    auto &table = *table_res;
 
-  node a{1, "one", {}};
-  node b{2, "two", {}};
-  ASSERT_TRUE(table.try_insert(a).has_value());
-  ASSERT_TRUE(table.try_insert(b).has_value());
+    node a{1, "one", {}};
+    node b{2, "two", {}};
+    ASSERT_TRUE(table.try_insert(a).has_value());
+    ASSERT_TRUE(table.try_insert(b).has_value());
 
-  auto it = table.iterator_to(a);
-  EXPECT_EQ(&*it, &a);
+    auto it = table.iterator_to(a);
+    EXPECT_EQ(&*it, &a);
 
-  table_type::iterator next = table.erase(it);
-  EXPECT_EQ(table.size(), 1);
-  EXPECT_FALSE(table.contains(1));
-  EXPECT_TRUE(table.contains(2));
-  EXPECT_FALSE(a.hook.is_linked());
+    table_type::iterator next = table.erase(it);
+    EXPECT_EQ(table.size(), 1);
+    EXPECT_FALSE(table.contains(1));
+    EXPECT_TRUE(table.contains(2));
+    EXPECT_FALSE(a.hook.is_linked());
 
-  // Whatever `next` points at (`b`, or `end()` if `b` hashed into a bucket
-  // before `a`'s) must still be a valid, dereferenceable-or-end iterator.
-  if (next != table.end()) {
-    EXPECT_EQ(next->key, 2);
+    // Whatever `next` points at (`b`, or `end()` if `b` hashed into a bucket
+    // before `a`'s) must still be a valid, dereferenceable-or-end iterator.
+    if (next != table.end()) {
+      EXPECT_EQ(next->key, 2);
+    }
   }
 }
 

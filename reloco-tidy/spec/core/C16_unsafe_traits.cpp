@@ -8,7 +8,11 @@
 // promises nothing. A class declared Sync (RELOCO_SYNC) promises that every change to it is synchronized, and is
 // marked the same way.
 //
-// Rust:      unsafe trait / unsafe impl (Send, Sync, GlobalAlloc); negative impls (impl !Send) are safe.
+// reloco::is_from_bytes (every bit pattern is a value, zerocopy's FromBytes) is such a trait whose specializations
+// are derived, as #[derive(FromBytes)] is: one for a class whose bases and fields are all from bytes needs no mark.
+//
+// Rust:      unsafe trait / unsafe impl (Send, Sync, GlobalAlloc); negative impls (impl !Send) are safe;
+//            #[derive(FromBytes)] checks every field.
 // Prevents:  memory errors in code that trusts the promise: relocating an object by copying its bytes when it
 //            refers to its own address, sharing an object between threads when its changes race.
 // Declared:  [[clang::annotate("reloco_unsafe", "reason")]] (RELOCO_UNSAFE("reason")) on the class.
@@ -87,3 +91,104 @@ struct [[clang::annotate("reloco_sync")]] RULES_UNSAFE("hits is changed only und
 };
 } // namespace c16_sync_ok
 void good_sync_with_reason() { sink(c16_sync_ok::counter{}.hits); }
+
+namespace reloco {
+template <typename T>
+struct RULES_UNSAFE("a true specialization promises that every bit pattern of the type's size is one of its values")
+    is_from_bytes : std::bool_constant<std::is_arithmetic_v<T> && !std::is_same_v<T, bool>> {};
+template <typename T>
+inline constexpr bool is_from_bytes_v = is_from_bytes<std::remove_cv_t<std::remove_all_extents_t<T>>>::value;
+} // namespace reloco
+
+namespace c16_bytes {
+struct header {
+  unsigned magic;
+  unsigned short version;
+  RULES_UNSAFE("a fixed tag the spec only reads") unsigned char tag[2];
+};
+struct packet {
+  header head;
+  RULES_UNSAFE("a fixed set the spec only reads") float values[4];
+};
+struct flagged {
+  unsigned id;
+  bool live;
+};
+struct linked {
+  unsigned id;
+  linked *next;
+};
+struct plain {
+  unsigned id;
+};
+struct wraps {
+  header head;
+  plain extra;
+};
+enum class kind : unsigned char { a, b };
+struct tagged {
+  kind k;
+  unsigned value;
+};
+template <typename T> struct box {
+  T *p = nullptr;
+};
+} // namespace c16_bytes
+
+// case: good from_bytes_derived_from_fields
+template <> struct reloco::is_from_bytes<c16_bytes::header> : std::true_type {};
+template <> struct reloco::is_from_bytes<c16_bytes::packet> : std::true_type {};
+template <> struct reloco::is_from_bytes<c16_bytes::tagged> : std::true_type {};
+void good_from_bytes_derived_from_fields() {
+  sink(reloco::is_from_bytes_v<c16_bytes::packet> && reloco::is_from_bytes_v<const c16_bytes::header[3]>);
+}
+
+// case: bad from_bytes_with_a_bool_field
+template <> struct reloco::is_from_bytes<c16_bytes::flagged> : std::true_type {}; // expect: reloco-unsafe
+void bad_from_bytes_with_a_bool_field() { sink(reloco::is_from_bytes<c16_bytes::flagged>::value); }
+
+// case: bad from_bytes_with_a_pointer_field
+template <> struct reloco::is_from_bytes<c16_bytes::linked> : std::true_type {}; // expect: reloco-unsafe
+void bad_from_bytes_with_a_pointer_field() { sink(reloco::is_from_bytes<c16_bytes::linked>::value); }
+
+// case: bad from_bytes_with_an_undeclared_class_field
+// wraps holds a plain, which is not declared from bytes: derive(FromBytes) needs each field FromBytes.
+template <> struct reloco::is_from_bytes<c16_bytes::wraps> : std::true_type {}; // expect: reloco-unsafe
+void bad_from_bytes_with_an_undeclared_class_field() { sink(reloco::is_from_bytes<c16_bytes::wraps>::value); }
+
+// case: bad from_bytes_forwarded_for_another_type
+template <typename T>
+struct reloco::is_from_bytes<c16_bytes::box<T>> : reloco::is_from_bytes<T> {}; // expect: reloco-unsafe
+void bad_from_bytes_forwarded_for_another_type() { sink(reloco::is_from_bytes<c16_bytes::box<int>>::value); }
+
+// case: good from_bytes_unsafe_impl
+namespace c16_bytes_unsafe {
+struct state {
+  unsigned id;
+  bool live;
+};
+} // namespace c16_bytes_unsafe
+template <>
+struct RULES_UNSAFE("only ever read from a device that writes live as 0 or 1")
+    reloco::is_from_bytes<c16_bytes_unsafe::state> : std::true_type {};
+void good_from_bytes_unsafe_impl() { sink(reloco::is_from_bytes<c16_bytes_unsafe::state>::value); }
+
+// case: good from_bytes_declared_by_macro
+// RELOCO_FROM_BYTES(T) is the specialization, as #[derive(FromBytes)]; it is checked the same way.
+#define RULES_FROM_BYTES(...)                                                                                          \
+  template <> struct reloco::is_from_bytes<__VA_ARGS__> : std::true_type {}
+namespace c16_bytes_macro {
+struct sample {
+  unsigned short channel;
+  float level;
+};
+struct holder {
+  sample *last;
+};
+} // namespace c16_bytes_macro
+RULES_FROM_BYTES(c16_bytes_macro::sample);
+void good_from_bytes_declared_by_macro() { sink(reloco::is_from_bytes_v<c16_bytes_macro::sample>); }
+
+// case: bad from_bytes_macro_on_a_pointer_holder
+RULES_FROM_BYTES(c16_bytes_macro::holder); // expect: reloco-unsafe
+void bad_from_bytes_macro_on_a_pointer_holder() { sink(reloco::is_from_bytes_v<c16_bytes_macro::holder>); }

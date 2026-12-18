@@ -42,17 +42,19 @@ template <class Fn> std::int64_t best_ns(std::size_t passes, Fn &&fn) {
 }
 
 void run(std::size_t n, std::size_t passes) {
-  std::vector<int> in(n, 2);
-  std::vector<int> out(n, 0);
-  reloco::span<int> o(out);
-  reloco::span<const int> i(in);
-  std::printf("n = %zu (ns per pass, best of %d)\n", n, repetitions);
-  std::printf("  raw pointers : %lld\n",
-              static_cast<long long>(best_ns(passes, [&] { scale_raw(out.data(), in.data(), n); })));
-  std::printf("  checked span : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_checked(o, i); })));
-  std::printf("  unchecked_at : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_unchecked(o, i); })));
-  std::printf("  bound domain : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_bound(o, i); })));
-  std::printf("  try_transform: %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_algo(o, i); })));
+  RELOCO_UNSAFE("benchmark code: buffers passed to C functions are live and sized for the call") {
+    std::vector<int> in(n, 2);
+    std::vector<int> out(n, 0);
+    reloco::span<int> o(out);
+    reloco::span<const int> i(in);
+    std::printf("n = %zu (ns per pass, best of %d)\n", n, repetitions);
+    std::printf("  raw pointers : %lld\n",
+                static_cast<long long>(best_ns(passes, [&] { scale_raw(out.data(), in.data(), n); })));
+    std::printf("  checked span : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_checked(o, i); })));
+    std::printf("  unchecked_at : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_unchecked(o, i); })));
+    std::printf("  bound domain : %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_bound(o, i); })));
+    std::printf("  try_transform: %lld\n", static_cast<long long>(best_ns(passes, [&] { scale_algo(o, i); })));
+  }
 }
 
 } // namespace

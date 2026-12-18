@@ -13,27 +13,25 @@ namespace detail {
 template <std::size_t Symbols, unsigned FastBits>
 int inflate_huffman<Symbols, FastBits>::build(const array<std::uint8_t, 320> &lengths, std::size_t offset,
                                               std::size_t n) noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { count = {}; }
+  count = {};
   for (std::size_t s = 0; s < n; ++s) {
-    RELOCO_UNSAFE("@@REASON@@") { ++count[lengths[offset + s]]; }
+    ++count[lengths[offset + s]];
   }
-  RELOCO_UNSAFE("@@REASON@@") {
-    if (count[0] == n) {
-      fast = {};
-      return 1; // no codes: incomplete, and any decode fails
-    }
+  if (count[0] == n) {
+    fast = {};
+    return 1; // no codes: incomplete, and any decode fails
   }
   int left = 1;
   for (unsigned len = 1; len <= inflate_max_bits; ++len) {
     left <<= 1;
-    RELOCO_UNSAFE("@@REASON@@") { left -= count[len]; }
+    left -= count[len];
     if (left < 0) {
       return -1;
     }
   }
   array<std::uint16_t, inflate_max_bits + 1> offs{};
   for (unsigned len = 1; len < inflate_max_bits; ++len) {
-    RELOCO_UNSAFE("@@REASON@@") { offs[len + 1] = static_cast<std::uint16_t>(offs[len] + count[len]); }
+    offs[len + 1] = static_cast<std::uint16_t>(offs[len] + count[len]);
   }
   for (std::size_t s = 0; s < n; ++s) {
     const std::uint8_t len = lengths[offset + s];
@@ -47,7 +45,7 @@ int inflate_huffman<Symbols, FastBits>::build(const array<std::uint8_t, 320> &le
   unsigned code = 0;
   for (unsigned len = 1; len <= inflate_max_bits; ++len) {
     next[len] = static_cast<std::uint16_t>(code);
-    RELOCO_UNSAFE("@@REASON@@") { code = (code + count[len]) << 1U; }
+    code = (code + count[len]) << 1U;
   }
   for (std::size_t s = 0; s < n; ++s) {
     const unsigned len = lengths[offset + s];
@@ -152,9 +150,10 @@ struct inflate_bit_reader {
   }
 };
 
-class inflater {
+class RELOCO_POINTER inflater {
 public:
-  inflater(span<const std::byte> in, span<std::byte> out, inflate_workspace &work) noexcept
+  inflater(span<const std::byte> in RELOCO_LIFETIMEBOUND, span<std::byte> out RELOCO_LIFETIMEBOUND,
+           inflate_workspace &work RELOCO_LIFETIMEBOUND) noexcept
       : rd_{in}, out_(out), work_(work) {}
 
   result<inflate_result> run() noexcept {
@@ -274,18 +273,16 @@ private:
   }
 
   result<void> fixed() noexcept {
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto &lengths = work_.lengths;
-      for (std::size_t s = 0; s < 288; ++s) {
-        lengths[s] = s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8;
-      }
-      for (std::size_t s = 288; s < 318; ++s) {
-        lengths[s] = 5;
-      }
-      static_cast<void>(work_.litlen.build(lengths, 0, 288));
-      static_cast<void>(work_.dist.build(lengths, 288, 30));
-      return codes();
+    auto &lengths = work_.lengths;
+    for (std::size_t s = 0; s < 288; ++s) {
+      lengths[s] = s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8;
     }
+    for (std::size_t s = 288; s < 318; ++s) {
+      lengths[s] = 5;
+    }
+    static_cast<void>(work_.litlen.build(lengths, 0, 288));
+    static_cast<void>(work_.dist.build(lengths, 288, 30));
+    return codes();
   }
 
   result<void> dynamic() noexcept {
@@ -299,77 +296,75 @@ private:
     if (nlen > 286 || ndist > 30) {
       return reloco::unexpected(error::bad_message);
     }
-    RELOCO_UNSAFE("@@REASON@@") {
-      auto &lengths = work_.lengths;
-      lengths = {};
-      for (unsigned i = 0; i < ncode; ++i) {
-        auto len = rd_.bits(3);
-        if (!len) {
-          return reloco::unexpected(len.error());
-        }
-        lengths[inflate_codelen_order[i]] = static_cast<std::uint8_t>(*len);
+    auto &lengths = work_.lengths;
+    lengths = {};
+    for (unsigned i = 0; i < ncode; ++i) {
+      auto len = rd_.bits(3);
+      if (!len) {
+        return reloco::unexpected(len.error());
       }
-      auto &codelen = work_.codelen;
-      if (codelen.build(lengths, 0, 19) != 0) {
-        return reloco::unexpected(error::bad_message); // the code-length code must be complete
+      lengths[inflate_codelen_order[i]] = static_cast<std::uint8_t>(*len);
+    }
+    auto &codelen = work_.codelen;
+    if (codelen.build(lengths, 0, 19) != 0) {
+      return reloco::unexpected(error::bad_message); // the code-length code must be complete
+    }
+    lengths = {};
+    unsigned index = 0;
+    while (index < nlen + ndist) {
+      auto sym = rd_.decode(codelen);
+      if (!sym) {
+        return reloco::unexpected(sym.error());
       }
-      lengths = {};
-      unsigned index = 0;
-      while (index < nlen + ndist) {
-        auto sym = rd_.decode(codelen);
-        if (!sym) {
-          return reloco::unexpected(sym.error());
-        }
-        if (*sym < 16) {
-          lengths[index++] = static_cast<std::uint8_t>(*sym);
-          continue;
-        }
-        std::uint8_t value = 0;
-        unsigned repeat = 0;
-        if (*sym == 16) {
-          if (index == 0) {
-            return reloco::unexpected(error::bad_message);
-          }
-          value = lengths[index - 1];
-          auto r = rd_.bits(2);
-          if (!r) {
-            return reloco::unexpected(r.error());
-          }
-          repeat = 3 + *r;
-        } else if (*sym == 17) {
-          auto r = rd_.bits(3);
-          if (!r) {
-            return reloco::unexpected(r.error());
-          }
-          repeat = 3 + *r;
-        } else {
-          auto r = rd_.bits(7);
-          if (!r) {
-            return reloco::unexpected(r.error());
-          }
-          repeat = 11 + *r;
-        }
-        if (index + repeat > nlen + ndist) {
+      if (*sym < 16) {
+        lengths[index++] = static_cast<std::uint8_t>(*sym);
+        continue;
+      }
+      std::uint8_t value = 0;
+      unsigned repeat = 0;
+      if (*sym == 16) {
+        if (index == 0) {
           return reloco::unexpected(error::bad_message);
         }
-        while (repeat-- != 0) {
-          lengths[index++] = value;
+        value = lengths[index - 1];
+        auto r = rd_.bits(2);
+        if (!r) {
+          return reloco::unexpected(r.error());
         }
+        repeat = 3 + *r;
+      } else if (*sym == 17) {
+        auto r = rd_.bits(3);
+        if (!r) {
+          return reloco::unexpected(r.error());
+        }
+        repeat = 3 + *r;
+      } else {
+        auto r = rd_.bits(7);
+        if (!r) {
+          return reloco::unexpected(r.error());
+        }
+        repeat = 11 + *r;
       }
-      if (lengths[256] == 0) {
-        return reloco::unexpected(error::bad_message); // no end-of-block code
-      }
-      // Incomplete codes are allowed only when they hold a single code of length 1.
-      const int lerr = work_.litlen.build(lengths, 0, nlen);
-      if (lerr < 0 || (lerr > 0 && nlen != work_.litlen.count[0] + work_.litlen.count[1])) {
+      if (index + repeat > nlen + ndist) {
         return reloco::unexpected(error::bad_message);
       }
-      const int derr = work_.dist.build(lengths, nlen, ndist);
-      if (derr < 0 || (derr > 0 && ndist != work_.dist.count[0] + work_.dist.count[1])) {
-        return reloco::unexpected(error::bad_message);
+      while (repeat-- != 0) {
+        lengths[index++] = value;
       }
-      return codes();
     }
+    if (lengths[256] == 0) {
+      return reloco::unexpected(error::bad_message); // no end-of-block code
+    }
+    // Incomplete codes are allowed only when they hold a single code of length 1.
+    const int lerr = work_.litlen.build(lengths, 0, nlen);
+    if (lerr < 0 || (lerr > 0 && nlen != work_.litlen.count[0] + work_.litlen.count[1])) {
+      return reloco::unexpected(error::bad_message);
+    }
+    const int derr = work_.dist.build(lengths, nlen, ndist);
+    if (derr < 0 || (derr > 0 && ndist != work_.dist.count[0] + work_.dist.count[1])) {
+      return reloco::unexpected(error::bad_message);
+    }
+    return codes();
   }
 };
 

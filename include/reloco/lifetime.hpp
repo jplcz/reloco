@@ -111,17 +111,29 @@
  * RELOCO_LT_RETURN(input) result<data_event> next() noexcept;  // events stay valid across further calls
  * string_view text_ RELOCO_LT(input);
  * @endcode
- * A parameter may carry a name too, for a free function whose result borrows some parameters and not others.
- * reloco-tidy reads the names only where it cannot see the body (a function compiled in a source file); where it
- * can, `reloco-annotation` checks them against it, requires them on a declaration apart from its definition when
- * Rust's elision (the result borrows the object) would be wrong, and reports a name no `RELOCO_LT_RETURN` uses.
- * Anything else is said by RELOCO_LIFETIMEBOUND and RELOCO_LIFETIME_CAPTURE_BY_THIS. Compiles to nothing for
- * GCC/MSVC.
+ * Use them as Rust uses explicit lifetimes, where elision would be wrong; everything elision says (the result
+ * borrows the object or an argument) is said by RELOCO_LIFETIMEBOUND and RELOCO_LIFETIME_CAPTURE_BY_THIS, which
+ * clang checks too. Where the body is seen (a header), reloco-tidy derives the borrow and needs no name; it
+ * requires one on a declaration whose definition is in another file (a library's source) when the result borrows
+ * only what the object borrows, unless RELOCO_LIFETIMEBOUND (the object, a stricter claim) is written instead.
+ * A written name binds callers as a Rust signature does: it can only add a borrow. `reloco-annotation` checks
+ * names against a body it sees and reports a name no `RELOCO_LT_RETURN` uses. Compiles to nothing for GCC/MSVC.
  */
 /**
  * @def RELOCO_LT_RETURN
  * @brief Declares which named lifetime(s) the return value borrows from (see RELOCO_LT). Place it at the start of
  * the declaration; stack several to borrow from several lifetimes.
+ */
+/**
+ * @def RELOCO_LT_INNER
+ * @brief Tags what a parameter's referents borrow with lifetime `a`, so that RELOCO_LT_RETURN(a) makes the result
+ * carry what an element of the argument borrows, not the argument itself: Rust's
+ * `fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>`. Place it after the parameter's name:
+ * @code
+ * RELOCO_LT_RETURN(ops) expected<value, parse_error> parse(span<const binary_op> ops RELOCO_LT_INNER(ops));
+ * @endcode
+ * Where the body is seen reloco-tidy derives this and needs no name; it requires one on a declaration whose
+ * definition is in another file, and reports it where the body shows the result refers to the argument itself.
  */
 /**
  * @def RELOCO_LT_THIS
@@ -132,10 +144,12 @@
 #define RELOCO_LT(name) [[clang::annotate("reloco_lt:" #name)]]
 #define RELOCO_LT_RETURN(name) [[clang::annotate("reloco_lt_return:" #name)]]
 #define RELOCO_LT_THIS(name) [[clang::annotate("reloco_lt_this:" #name)]]
+#define RELOCO_LT_INNER(name) [[clang::annotate("reloco_lt_inner:" #name)]]
 #else
 #define RELOCO_LT(name)
 #define RELOCO_LT_RETURN(name)
 #define RELOCO_LT_THIS(name)
+#define RELOCO_LT_INNER(name)
 #endif
 
 /**
@@ -235,6 +249,37 @@
 #define RELOCO_REQUIRE_SEND [[clang::annotate("reloco_require_send")]]
 #else
 #define RELOCO_REQUIRE_SEND
+#endif
+
+/**
+ * @def RELOCO_REQUIRE_SEND_IF
+ * @brief RELOCO_REQUIRE_SEND where the constant @p cond holds, for a parameter of a template that crosses threads
+ * only in some instantiations: a multi-threaded reactor's callbacks run on whichever thread drives it
+ * (`void on_ready(F &&f RELOCO_REQUIRE_SEND_IF(Reactor::multi));`), as Rust bounds a generic impl with
+ * `where F: Send`. `reloco-send-sync` reads @p cond in each instantiation. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_REQUIRE_SEND_IF(cond) [[clang::annotate("reloco_require_send", cond)]]
+#else
+#define RELOCO_REQUIRE_SEND_IF(cond)
+#endif
+
+/**
+ * @def RELOCO_MAY_MIGRATE
+ * @brief On a coroutine function: it may finish on another thread than the one that resumed it, so a coroutine that
+ * awaits its task resumes there (rule T4). reloco-send-sync derives this from the body; a declaration whose body
+ * callers cannot see must state it, and the definition is checked against what it says.
+ * `RELOCO_MAY_MIGRATE_IF(cond)` states it where a constant holds (a coroutine over a multi-threaded reactor),
+ * `RELOCO_STAYS_ON_THREAD` that it never does. Compile to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_MAY_MIGRATE [[clang::annotate("reloco_may_migrate", true)]]
+#define RELOCO_MAY_MIGRATE_IF(cond) [[clang::annotate("reloco_may_migrate", cond)]]
+#define RELOCO_STAYS_ON_THREAD [[clang::annotate("reloco_may_migrate", false)]]
+#else
+#define RELOCO_MAY_MIGRATE
+#define RELOCO_MAY_MIGRATE_IF(cond)
+#define RELOCO_STAYS_ON_THREAD
 #endif
 
 /**
@@ -642,7 +687,9 @@ template <typename To, typename From> [[nodiscard]] constexpr const To *ptr_cast
 }
 
 template <typename T> [[nodiscard]] constexpr T *unchecked_address(T &obj) noexcept {
-  RELOCO_UNSAFE("@@REASON@@") { return const_cast<T *>(std::addressof(obj)); }
+  RELOCO_UNSAFE("the cast changes no constness: T is deduced from obj, so the pointer has obj's own type") {
+    return const_cast<T *>(std::addressof(obj));
+  }
 }
 
 } // namespace reloco::unsafe

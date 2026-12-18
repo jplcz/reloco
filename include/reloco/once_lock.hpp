@@ -30,16 +30,19 @@
  *   the cell is already initialized (matching Rust's `OnceLock::set`,
  *   minus recovering the rejected value -- reloco's single `error` enum
  *   carries no payload).
- * - `get_or_try_init(F)` -> `result<T *>`, where `F` is invocable as
+ * - `get_or_try_init(F)` -> `result<std::reference_wrapper<const T>>`, where `F` is invocable as
  *   `result<T>()`: returns the existing value if already initialized,
  *   otherwise blocks concurrent callers while exactly one of them runs
  *   `F` and stores its result. If `F` fails, the cell reverts to empty so
  *   a later call (from any thread) may retry -- matching Rust's
  *   `OnceLock::get_or_try_init`.
- * - `get_or_init(F)` -> `T &`, where `F` is invocable as `T()` (not
+ * - `get_or_init(F)` -> `const T &`, where `F` is invocable as `T()` (not
  *   `result<T>()`) and assumed to never fail: infallible convenience
  *   wrapper around `get_or_try_init`, matching Rust's stable
  *   `OnceLock::get_or_init`.
+ * - `try_set`, `get_or_try_init` and `get_or_init` take the cell shared (`const`, Rust's `&self`), as any number of
+ *   threads may race to initialize it; what they return is shared (`const T`), so two results may coexist.
+ *   `get_mut()` and `take()` need the cell exclusively (non-`const`, Rust's `&mut self`).
  * - `get()`/`get_mut()` -> `T *`/`const T *`: `nullptr` if not yet
  *   initialized, never blocking.
  * - `take()` -> `result<T>`: resets the cell to empty and returns the
@@ -80,6 +83,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <functional>
 #include <type_traits>
 #include <utility>
 
@@ -90,7 +94,7 @@ namespace reloco {
  * after that, matching Rust's `std::sync::OnceLock<T>`. See the
  * file-level documentation above.
  */
-template <typename T> class once_lock : private detail::requires_explicit_send_sync {
+template <typename T> class RELOCO_OWNER once_lock : private detail::requires_explicit_send_sync {
   static_assert(std::is_nothrow_move_constructible_v<T>, "once_lock<T>: T must be nothrow move constructible");
   static_assert(is_send_v<T>, "once_lock<T>: T must be Send (see send_sync.hpp) -- the cell hands ownership of T to "
                               "whichever thread wins the race to initialize it");
@@ -111,27 +115,28 @@ public:
   }
 
   /**
-   * @brief Returns a pointer to the stored value, or `nullptr` if the cell
-   * has not been initialized yet. Never blocks.
+   * @brief The stored value, or `error::not_initialized` if the cell has not
+   * been initialized yet. Never blocks. Rust's `OnceLock::get(&self)`.
    */
-  [[nodiscard]] const T *get() const & noexcept RELOCO_LIFETIMEBOUND {
-    if (state_.load(std::memory_order_acquire) == ready)
-      return ptr();
-    return nullptr;
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+    if (state_.load(std::memory_order_acquire) != ready)
+      return reloco::unexpected(error::not_initialized);
+    RELOCO_UNSAFE("state_ says storage_ holds a live T, published by the release store that set ready") {
+      return std::cref(*ptr());
+    }
   }
 
-  [[nodiscard]] const T *get() const && = delete;
+  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const && = delete;
 
   /**
-   * @brief Same as `get() const`, non-`const`. The caller is responsible
-   * for ensuring no other thread concurrently reads/writes the cell while
-   * the returned pointer is used to mutate it, exactly like Rust's
-   * `OnceLock::get_mut(&mut self)`.
+   * @brief The stored value, mutable, or `error::not_initialized`. Taking
+   * the cell exclusively excludes every other user, as Rust's
+   * `OnceLock::get_mut(&mut self)` does.
    */
-  [[nodiscard]] T *get_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    if (state_.load(std::memory_order_acquire) == ready)
-      return ptr();
-    return nullptr;
+  [[nodiscard]] result<std::reference_wrapper<T>> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (state_.load(std::memory_order_acquire) != ready)
+      return reloco::unexpected(error::not_initialized);
+    RELOCO_UNSAFE("state_ says storage_ holds a live T; the cell is borrowed exclusively") { return std::ref(*ptr()); }
   }
 
   /**
@@ -143,7 +148,7 @@ public:
    * settle first, so it only reports `already_exists` once the outcome is
    * actually known).
    */
-  [[nodiscard]] result<void> try_set(T value) noexcept {
+  [[nodiscard]] result<void> try_set(T value) const noexcept {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       for (;;) {
         std::uint32_t expected = empty;
@@ -156,7 +161,7 @@ public:
         futex_wait(state_, initializing);
       }
 
-      ::new (static_cast<void *>(ptr())) T(std::move(value));
+      ::new (static_cast<void *>(slot())) T(std::move(value));
       state_.store(ready, std::memory_order_release);
       futex_wake_all(state_);
       return {};
@@ -173,10 +178,12 @@ public:
    * call from any thread may retry initialization), matching Rust's
    * `OnceLock::get_or_try_init`.
    */
-  template <typename F> [[nodiscard]] result<T *> get_or_try_init(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
+  template <typename F>
+  [[nodiscard]] result<std::reference_wrapper<const T>>
+  get_or_try_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (state_.load(std::memory_order_acquire) == ready)
-        return ptr();
+        return std::cref(*ptr());
 
       for (;;) {
         std::uint32_t expected = empty;
@@ -184,7 +191,7 @@ public:
                                            std::memory_order_acquire))
           break;
         if (expected == ready)
-          return ptr();
+          return std::cref(*ptr());
         // expected == initializing: wait for the racing call to settle, then retry the claim.
         futex_wait(state_, initializing);
       }
@@ -197,10 +204,10 @@ public:
         return reloco::unexpected(init_result.error());
       }
 
-      ::new (static_cast<void *>(ptr())) T(std::move(*init_result));
+      ::new (static_cast<void *>(slot())) T(std::move(*init_result));
       state_.store(ready, std::memory_order_release);
       futex_wake_all(state_);
-      return ptr();
+      return std::cref(*ptr());
     }
   }
 
@@ -212,11 +219,11 @@ public:
    * freshly initialized by this call).
    */
   template <typename F>
-  [[nodiscard]] T &get_or_init(F &&f) & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T &get_or_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_lock::get_or_init: unreachable -- wrapped closure never fails");
-    RELOCO_UNSAFE("init_result holds a value, checked above") { return **init_result; }
+    return init_result.value().get();
   }
 
   /**
@@ -277,6 +284,13 @@ private:
       effective_alignment_v<T>,
       "storage_ is declared alignas(effective_alignment_v<T>)") const T *ptr() const && = delete;
 
+  // Where a shared caller that won the claim on state_ (empty -> initializing) constructs the value.
+  [[nodiscard]] T *slot() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("only the address is taken; only the caller that moved state_ to initializing writes through it") {
+      return std::addressof(storage_.value_);
+    }
+  }
+
   // See `fallible_singleton::storage_type` for why this union needs its
   // own no-op destructor: `T` may be non-trivially destructible, and a
   // union with a non-trivially-destructible alternative still needs
@@ -284,7 +298,6 @@ private:
   // all. `once_lock<T>`'s own destructor destroys `value_` explicitly
   // when `state_` is `ready`, so this destructor stays a deliberate no-op.
   // discriminated by state_; storage for in-place construction only, never type-punned.
-  // NOLINTNEXTLINE(reloco-banned-low-level)
   union storage_type {
     constexpr storage_type() noexcept : dummy_('\0') {}
     ~storage_type() noexcept {}
@@ -297,8 +310,10 @@ private:
   static constexpr std::uint32_t initializing = 1;
   static constexpr std::uint32_t ready = 2;
 
-  alignas(effective_alignment_v<T>) storage_type storage_{};
-  futex_word state_{empty};
+  RELOCO_UNSAFE("Rust's UnsafeCell in OnceLock: written once, by the one caller that moves state_ from empty to "
+                "initializing, before state_ publishes it as ready with release; read only after an acquire of ready")
+  alignas(effective_alignment_v<T>) mutable storage_type storage_{};
+  mutable futex_word state_{empty};
 };
 
 /**

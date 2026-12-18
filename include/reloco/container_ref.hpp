@@ -604,7 +604,7 @@ public:
   /**
    * @brief Accesses the entry mapped to `key`, trapping if `key` is absent.
    */
-  [[nodiscard]] T &at(const key_type &key) & noexcept {
+  [[nodiscard]] T &at(const key_type &key RELOCO_LIFETIMEBOUND) & noexcept {
     RELOCO_ASSERT(vtbl_, "mutable_container_ref is unbound");
     RELOCO_UNSAFE("vtbl_ is asserted above; found is asserted not null before it is read") {
       T *found = vtbl_->find(ctx_, key);

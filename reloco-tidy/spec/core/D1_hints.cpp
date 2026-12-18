@@ -18,10 +18,20 @@
 // Rust:      lifetime parameters and elision, written where the compiler cannot infer them.
 // Prevents:  dangling the compiler could have caught, and false alarms from hints that overstate.
 // Derived:   from the same facts the borrow check uses; a template is judged over its instantiations.
+// Generic:   a copy of a template-typed value (`T`, `optional<T>`, an `Upstream` iterator) keeps only what its type
+//            borrows, as Rust's `Skip<I>` borrows what `I` does: no hint, since lifetimebound cannot say "if T
+//            borrows". A kept reference, a pointer, or a [[gsl::Pointer]] template of `T` (a span) always borrows.
 
 // checks: reloco-annotation
 
 #include "rules.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iterator>
+#include <span>
+#include <string>
+#include <string_view>
 
 namespace d1 {
 struct vec {
@@ -134,4 +144,243 @@ struct [[gsl::Owner]] marked_box {
   ~marked_box() { delete p; }
   int &get() [[clang::lifetimebound]] { return *p; }
 };
+
+// case: good generic_value_copied_needs_no_hint
+template <typename I> struct skip_iter {
+  I upstream;
+  explicit skip_iter(I u) : upstream(u) {}
+};
+inline int use_skip_iter() {
+  int x = 1;
+  skip_iter<view> s(view{&x});
+  return *s.upstream.at;
+}
+
+// case: bad generic_class_keeps_reference_unmarked
+template <typename T> struct [[gsl::Pointer]] ref_box {
+  const T *at;
+  explicit ref_box(const T &v) : at(&v) {} // expect: reloco-annotation
+};
+inline int use_ref_box() {
+  int x = 1;
+  ref_box<int> r(x);
+  return *r.at;
+}
+
+template <typename T> struct [[gsl::Pointer]] slice_of {
+  const T *at = nullptr;
+};
+
+// case: bad generic_view_of_t_kept_unmarked
+template <typename T> struct slice_holder {
+  slice_of<T> s;
+  explicit slice_holder(slice_of<T> v) : s(v) {} // expect: reloco-annotation
+};
+inline int use_slice_holder() {
+  int x = 1;
+  slice_holder<int> h(slice_of<int>{&x});
+  return *h.s.at;
+}
+
+// case: good view_subview_borrows_what_the_view_borrows
+struct [[gsl::Pointer]] chars {
+  const char *at = nullptr;
+  int n = 0;
+  chars tail() const { return chars{n > 0 ? at + 1 : at, n > 0 ? n - 1 : 0}; }
+};
+inline int use_chars() {
+  static const char text[] = "ab";
+  return chars{text, 2}.tail().n;
+}
+
+// case: good unsafe_raw_result_carries_no_lifetime
+struct holder {
+  int value = 0;
+  RULES_UNSAFE("callers use the pointer only while the holder lives") int *raw() { return &value; }
+};
+
+// case: good forwarded_value_needs_no_hint
+template <typename T> struct boxed_value {
+  T value;
+  template <typename U> explicit boxed_value(U &&u) : value(static_cast<U &&>(u)) {}
+};
+inline int use_boxed_value() {
+  const int one = 1;
+  return boxed_value<int>(one).value;
+}
+
+// case: bad forwarded_reference_returned_unmarked
+template <typename U> U &&pass_on(U &&u) { return static_cast<U &&>(u); } // expect: reloco-annotation
+inline int use_pass_on() {
+  int one = 1;
+  return pass_on(one);
+}
+
+// case: good owner_taken_by_value_needs_no_hint
+struct [[gsl::Owner]] word_buffer {
+  int *words = nullptr;
+  word_buffer() = default;
+  word_buffer(word_buffer &&o) noexcept : words(o.words) { o.words = nullptr; }
+  ~word_buffer() { delete words; }
+  int &operator*() [[clang::lifetimebound]] { return *words; }
+};
+struct word_filter {
+  word_buffer words;
+  explicit word_filter(word_buffer w) : words(static_cast<word_buffer &&>(w)) {}
+};
+
+// case: good call_through_borrowed_pointer_borrows_its_target
+struct numbers {
+  int items[2] = {1, 2};
+  const int &front() const [[clang::lifetimebound]] { return items[0]; }
+};
+struct [[gsl::Pointer]] numbers_ref {
+  const numbers *p = nullptr;
+  const int &front() const { return p->front(); }
+};
+
+// case: good pointer_to_object_kept_through_a_wrapper
+// `ptr()` points into the object; a wrapper holding a copy of that pointer, kept in a local, still does.
+template <typename T> struct maybe {
+  T value;
+  T &operator*() [[clang::lifetimebound]] { return value; }
+};
+struct slot_cell {
+  int stored = 0;
+  int *ptr() [[clang::lifetimebound]] { return &stored; }
+  maybe<int *> find() [[clang::lifetimebound]] { return maybe<int *>{ptr()}; }
+  int &get() [[clang::lifetimebound]] {
+    maybe<int *> found = find();
+    RULES_UNSAFE("find() points at stored") { return **found; }
+  }
+};
+
+// case: good copy_of_the_object_does_not_borrow_it
+// A copy of the object (an adaptor taking `*this`, a postfix increment) carries what the object borrows, not the
+// object: `fn skip(self) -> Skip<Self>` in Rust.
+struct cursor_of_ints {
+  const int *at = nullptr;
+  cursor_of_ints moved_on() const {
+    cursor_of_ints next = *this;
+    RULES_UNSAFE("callers keep at within its array") { ++next.at; }
+    return next;
+  }
+};
+
+// case: good item_of_a_borrowed_range_is_not_the_adaptor
+// An adaptor over a cursor hands out what the cursor points at: what the adaptor borrows, not the adaptor.
+struct [[gsl::Pointer]] int_handle {
+  const int *at = nullptr;
+};
+struct int_walker {
+  const int *at = nullptr;
+  const int &operator*() const { return *at; }
+};
+template <typename T> struct maybe_item {
+  T item;
+};
+struct walk_adaptor {
+  int_walker cur;
+  maybe_item<int_handle> next() const {
+    const int &r = *cur;
+    const int_handle h{&r};
+    return maybe_item<int_handle>{h};
+  }
+};
+
+// case: good definition_later_in_the_same_file_is_seen
+// Every caller sees a definition later in the same file (a template's in its header): what the result borrows is
+// derived from it, so no RELOCO_LT names are needed.
+struct [[gsl::Pointer]] text_ref {
+  const char *at = nullptr;
+  const char *where() const;
+};
+inline const char *text_ref::where() const { return at; }
+
+// case: good value_moved_out_needs_no_hint
+// Moving the held value out (Rust's into_inner(self)) gives a value that keeps only what it borrows, even when it
+// owns memory: the result does not refer to the object.
+struct owned_int {
+  int *p = nullptr;
+  owned_int() = default;
+  owned_int(owned_int &&o) noexcept : p(o.p) { o.p = nullptr; }
+  ~owned_int() { delete p; }
+};
+template <typename T> struct holder_of {
+  T held;
+  T take() && { return static_cast<T &&>(held); }
+};
+inline bool use_holder_of() { return holder_of<owned_int>{}.take().p == nullptr; }
 } // namespace d1
+
+// case: good output_iterator_from_copy_keeps_nothing_of_the_input
+// std::copy returns the output iterator: storing it keeps nothing of the range it read (the standard library's own
+// declarations name the output parameter, which the std model finds).
+namespace d1_copy {
+template <typename It> class appender {
+public:
+  explicit appender(It it) : it_(it) {}
+  void append(std::string_view text) noexcept { it_ = std::copy(text.begin(), text.end(), it_); }
+
+private:
+  It it_;
+};
+} // namespace d1_copy
+void good_output_iterator_from_copy_keeps_nothing_of_the_input() {
+  std::string out;
+  d1_copy::appender<std::back_insert_iterator<std::string>> a(std::back_inserter(out));
+  a.append("abc");
+  rules::sink(static_cast<int>(out.size()));
+}
+
+// case: bad iterator_from_find_keeps_the_input
+namespace d1_find {
+class finder {
+public:
+  void remember(std::string_view text) noexcept { // expect: reloco-annotation
+    at_ = std::find(text.begin(), text.end(), 'x');
+  }
+
+private:
+  std::string_view::const_iterator at_{};
+};
+} // namespace d1_find
+void bad_iterator_from_find_keeps_the_input() {
+  d1_find::finder f;
+  f.remember("xyz");
+  rules::sink(1);
+}
+
+// Rule B13 seen from the signature: a result copied out of a table's elements carries only what they borrow, which
+// lifetimebound (a borrow of the argument) cannot say. None is needed; one written overstates it, and clang would
+// then reject callers whose table dies first.
+namespace d1_inner {
+struct op {
+  std::string_view text;
+};
+} // namespace d1_inner
+
+// case: good element_copy_needs_no_hint
+std::string_view good_element_copy_needs_no_hint(std::span<const d1_inner::op> ops) {
+  if (ops.empty())
+    return {};
+  RULES_UNSAFE("ops is not empty") { return ops[0].text; }
+}
+
+// case: bad element_copy_marked_lifetimebound
+// clang-format off
+std::string_view bad_element_copy_marked_lifetimebound(std::span<const d1_inner::op> ops // expect: reloco-annotation
+                                                       [[clang::lifetimebound]]) {
+  // clang-format on
+  if (ops.empty())
+    return {};
+  RULES_UNSAFE("ops is not empty") { return ops[0].text; }
+}
+
+// case: bad reference_into_the_table_needs_the_hint
+const d1_inner::op &
+bad_reference_into_the_table_needs_the_hint(std::span<const d1_inner::op> ops) { // expect: reloco-annotation
+  if (ops.empty())
+    std::abort();
+  RULES_UNSAFE("ops is not empty") { return ops[0]; }
+}

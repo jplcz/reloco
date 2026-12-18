@@ -15,6 +15,8 @@
 // Hint:      RELOCO_LIFETIME_CAPTURE_BY_THIS (or RELOCO_LIFETIMEBOUND on a constructor) must be written on such a
 //            parameter.
 
+// checks: reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe,reloco-annotation
+
 #include "rules.hpp"
 
 #include <reloco/arena_allocator.hpp>
@@ -34,13 +36,17 @@ using rules::sink;
 namespace a2_ptr {
 struct RELOCO_POINTER cursor {
   const std::string *text_;
-  explicit cursor(const std::string &t) : text_(&t) {} // expect: reloco-lifetime-annotations
-  char first() const { return (*text_)[0]; }
+  explicit cursor(const std::string &t) : text_(&t) {} // expect: reloco-annotation
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 } // namespace a2_ptr
 void bad_pointer_member_without_hint() {
-  const a2_ptr::cursor c(std::string(40, 'x'));
-  sink(c.first()); // expect: reloco-borrow-check
+  const a2_ptr::cursor c(std::string(40, 'x')); // expect: reloco-borrow @dies
+  sink(c.first()); // expect: reloco-borrow @dies
 }
 
 // case: good pointer_member_with_hint run
@@ -48,7 +54,11 @@ namespace a2_ptr_ok {
 struct RELOCO_POINTER cursor {
   const std::string *text_;
   explicit cursor(const std::string &t RELOCO_LIFETIMEBOUND) : text_(&t) {}
-  char first() const { return (*text_)[0]; }
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 } // namespace a2_ptr_ok
 void good_pointer_member_with_hint() {
@@ -61,17 +71,21 @@ void good_pointer_member_with_hint() {
 namespace a2_setter {
 struct RELOCO_POINTER cursor {
   const std::string *text_ = nullptr;
-  void attach(const std::string &t) { text_ = &t; } // expect: reloco-lifetime-annotations
-  char first() const { return (*text_)[0]; }
+  void attach(const std::string &t) { text_ = &t; } // expect: reloco-annotation
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 } // namespace a2_setter
 void bad_setter_without_hint() {
   a2_setter::cursor c;
   {
     const std::string text(40, 'x');
-    c.attach(text);
+    c.attach(text); // expect: reloco-borrow @dies
   }
-  sink(c.first()); // expect: reloco-borrow-check
+  sink(c.first()); // expect: reloco-borrow @dies
 }
 
 // case: bad allocator_handle_in_owner run
@@ -79,7 +93,7 @@ namespace a2_alloc {
 // Not a pointer class: it owns its numbers, but they live in memory `a` hands out.
 struct numbers {
   reloco::vector<int> v_;
-  explicit numbers(reloco::allocator_ref a) noexcept : v_(a) {} // expect: reloco-lifetime-annotations
+  explicit numbers(reloco::allocator_ref a) noexcept : v_(a) {} // expect: reloco-annotation
   void fill() noexcept {
     for (int i = 0; i < 8; ++i)
       (void)v_.try_push_back(i);
@@ -91,18 +105,18 @@ void bad_allocator_handle_in_owner() {
   {
     reloco::arena_allocator arena{reloco::arena_allocator_context(1024)};
     reloco::allocator_ref a;
-    RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); }
-    keep.emplace(a); // expect: reloco-borrow-check @dies
-    keep->fill();
+    RELOCO_UNSAFE("the arena and everything built from it stay on this thread") { a = arena.ref(); } // expect: reloco-borrow @dies
+    keep.emplace(a); // expect: reloco-borrow @dies
+    keep.value().fill();
   }
-  sink(keep->v_[0]); // expect: reloco-borrow-check @dies
+  sink(keep.value().v_[0]); // expect: reloco-borrow @dies
 }
 
 // case: good allocator_handle_in_owner_hinted run
 namespace a2_alloc_ok {
 struct numbers {
   reloco::vector<int> v_;
-  explicit numbers(reloco::allocator_ref a RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : v_(a) {}
+  explicit numbers(reloco::allocator_ref a RELOCO_LIFETIMEBOUND) noexcept : v_(a) {}
   void fill() noexcept {
     for (int i = 0; i < 8; ++i)
       (void)v_.try_push_back(i);
@@ -122,7 +136,7 @@ void good_allocator_handle_in_owner_hinted() {
 namespace a2_cb {
 struct button {
   reloco::inplace_function<long()> on_click_;
-  void set_on_click(reloco::inplace_function<long()> f) noexcept { // expect: reloco-lifetime-annotations
+  void set_on_click(reloco::inplace_function<long()> f) noexcept { // expect: reloco-annotation
     on_click_ = std::move(f);
   }
   long click() noexcept { return on_click_(); }
@@ -132,9 +146,9 @@ void bad_callback_registry_without_hint() {
   a2_cb::button b;
   {
     const std::string label(40, 'x');
-    b.set_on_click([&label]() noexcept { return static_cast<long>(label[0]); });
+    b.set_on_click([&label]() noexcept { return static_cast<long>(label.at(0)); }); // expect: reloco-borrow @dies
   }
-  sink(b.click()); // expect: reloco-borrow-check
+  sink(b.click()); // expect: reloco-borrow @dies
 }
 
 // case: good callback_registry_hinted run
@@ -150,7 +164,7 @@ struct button {
 void good_callback_registry_hinted() {
   const std::string label(40, 'x');
   a2_cb_ok::button b;
-  b.set_on_click([&label]() noexcept { return static_cast<long>(label[0]); });
+  b.set_on_click([&label]() noexcept { return static_cast<long>(label.at(0)); });
   sink(b.click());
 }
 
@@ -180,7 +194,7 @@ struct label {
 } // namespace a2_copy
 void good_copies_the_argument() {
   const a2_copy::label l(std::string(40, 'x'));
-  sink(l.text_[0]);
+  sink(l.text_.at(0));
 }
 
 // case: good uses_without_storing run
@@ -201,17 +215,21 @@ namespace a2_fwd {
 struct RELOCO_POINTER cursor {
   const std::string *text_ = nullptr;
   void attach(const std::string &t RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { text_ = &t; }
-  char first() const { return (*text_)[0]; }
+  char first() const {
+    RULES_UNSAFE("text_ points to the string the cursor borrows, which its hints make the caller keep alive") {
+      return text_->at(0);
+    }
+  }
 };
 struct RELOCO_POINTER reader {
   cursor c_;
   // The member's own method stores the argument, so this method stores it too.
-  void open(const std::string &t) noexcept { c_.attach(t); } // expect: reloco-lifetime-annotations
+  void open(const std::string &t) noexcept { c_.attach(t); } // expect: reloco-annotation
   char first() const { return c_.first(); }
 };
 } // namespace a2_fwd
 void bad_forwarded_to_member_store() {
   a2_fwd::reader r;
-  r.open(std::string(40, 'x'));
-  sink(r.first()); // expect: reloco-borrow-check
+  r.open(std::string(40, 'x')); // expect: reloco-borrow @dies
+  sink(r.first()); // expect: reloco-borrow @dies
 }

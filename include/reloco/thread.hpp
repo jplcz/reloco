@@ -86,9 +86,8 @@
  *
  * Every fallible entry point returns `reloco::result<T>` (see `error.hpp`).
  *
- * Like `unique_ptr.hpp`/`function.hpp`/`rc.hpp`, this file's `namespace
- * reloco` body is wrapped in `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/
- * `RELOCO_END_UNSAFE_BUFFER_USAGE`: `try_spawn`'s bodies placement-new/
+ * Like `unique_ptr.hpp`/`function.hpp`/`rc.hpp`, this file keeps its raw
+ * operations in narrow `RELOCO_UNSAFE("reason")` blocks: `try_spawn`'s bodies placement-new/
  * placement-destroy directly into raw allocator storage (the `PTHREAD`
  * backend additionally boxes `function<void()>` on the heap to cross
  * `pthread_create`'s `void *` boundary), which has no bounds-tracked
@@ -169,7 +168,7 @@ namespace detail {
  * spawned through `thread_builder::spawn` (see `try_spawn_named` below);
  * either way it costs nothing beyond a few stack-sized inline bytes since
  * `inline_string` never allocates. */
-// NOLINTNEXTLINE(reloco-pointer-annotation): allocator handle is borrowed by design.
+// Allocator handle is borrowed by design.
 struct thread_entry_box {
   function<void()> entry;
   allocator_ref alloc;
@@ -483,7 +482,7 @@ private:
 };
 
 /** @brief `void`-returning specialization: no result slot to retrieve. */
-template <> class [[nodiscard]] RELOCO_OWNER join_handle<void> : private detail::requires_explicit_send_sync {
+template <> class [[nodiscard]] join_handle<void> : private detail::requires_explicit_send_sync {
 public:
   constexpr join_handle() noexcept = default;
 
@@ -556,12 +555,13 @@ result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc, optional<std:
     auto slot = try_allocate_shared<thread_result_slot<R>>(alloc);
     if (!slot)
       return reloco::unexpected(slot.error());
-    auto entry = function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
-      RELOCO_UNSAFE("out is not null: try_allocate_shared made it; only this thread writes it, and join() reads it "
-                    "after joining") {
-        out->value.emplace(captured_f());
-      }
-    });
+    auto entry =
+        function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
+          RELOCO_UNSAFE("out is not null: try_allocate_shared made it; only this thread writes it, and join() reads it "
+                        "after joining") {
+            out->value.emplace(captured_f());
+          }
+        });
     if (!entry)
       return reloco::unexpected(entry.error());
     auto spawned = start(std::move(*entry));

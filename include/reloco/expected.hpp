@@ -23,9 +23,11 @@ template <typename E> class unexpected {
 
 public:
   constexpr explicit unexpected(E e) noexcept : m_error(std::move(e)) {}
+  // Rust's Err(e): borrowed as &e / &mut e, taken out by value. No RELOCO_OWNER: clang's lifetime analysis treats
+  // an owner temporary converted into a result holding a view as dangling.
   constexpr E &value() & noexcept RELOCO_LIFETIMEBOUND { return m_error; }
   constexpr const E &value() const & noexcept RELOCO_LIFETIMEBOUND { return m_error; }
-  constexpr E &&value() && noexcept RELOCO_LIFETIMEBOUND { return std::move(m_error); }
+  constexpr E value() && noexcept { return std::move(m_error); }
 };
 
 template <typename E> unexpected(E) -> unexpected<E>;
@@ -51,13 +53,11 @@ inline constexpr bool converts_to_value_v =
 } // namespace detail
 
 // reloco types are trivially relocatable: copy/move are the implicit, bitwise ones.
-// NOLINTNEXTLINE(reloco-rule-of-five)
-template <typename T, typename E> class [[nodiscard]] expected : expected_tag_t {
+template <typename T, typename E> class RELOCO_OWNER [[nodiscard]] expected : expected_tag_t {
   static_assert(std::is_nothrow_move_constructible_v<T>, "T must be nothrow move constructible");
   static_assert(std::is_nothrow_move_constructible_v<E>, "E must be nothrow move constructible");
 
   // discriminated by has_value_; storage for the active alternative only, never type-punned.
-  // NOLINTNEXTLINE(reloco-banned-low-level)
   union {
     T m_value;
     E m_error;
@@ -76,12 +76,10 @@ public:
   }
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(T &&val) noexcept : m_value(std::move(val)), m_has_value(true) {}
 
   template <typename U, std::enable_if_t<detail::converts_to_value_v<T, U, expected>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(U &&val) noexcept : m_has_value(true) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       new (&m_value) T(std::forward<U>(val));
@@ -92,7 +90,6 @@ public:
       typename U, typename G,
       std::enable_if_t<std::is_nothrow_constructible_v<T, U &&> && std::is_nothrow_constructible_v<E, G &&>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(expected<U, G> &&other) noexcept : m_has_value(other.has_value()) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (m_has_value) {
@@ -105,7 +102,6 @@ public:
 
   template <typename G, std::enable_if_t<std::is_constructible_v<E, G &&>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(reloco::unexpected<G> &&err) noexcept : m_has_value(false) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       new (&m_error) E(std::move(err.value()));
@@ -113,10 +109,8 @@ public:
   }
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(reloco::unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(const reloco::unexpected<E> &err) noexcept : m_error(err.value()), m_has_value(false) {}
 
   RELOCO_CONSTEXPR20 ~expected() noexcept {
@@ -142,7 +136,7 @@ public:
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return m_value; }
   }
 
-  constexpr T &&value() && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr T value() && noexcept {
     RELOCO_ASSERT(m_has_value, "Result does not contain a value");
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return std::move(m_value); }
   }
@@ -152,10 +146,7 @@ public:
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return m_value; }
   }
 
-  constexpr const T &&value() const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(m_has_value, "Result does not contain a value");
-    RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return std::move(m_value); }
-  }
+  T value() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   constexpr E &error() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!m_has_value, "Result does not contain an error");
@@ -167,33 +158,30 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
 
-  constexpr E &&error() && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr E error() && noexcept {
     RELOCO_ASSERT(!m_has_value, "Result does not contain an error");
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
   }
 
-  constexpr const E &&error() const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(!m_has_value, "Result does not contain an error");
-    RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
-  }
+  E error() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /** @brief Rust `Result::unwrap()` alias for `value()`. */
   constexpr T &unwrap() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
   /** @brief Rust `Result::unwrap()` alias for `value()`. */
-  constexpr T &&unwrap() && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).value(); }
+  constexpr T unwrap() && noexcept { return std::move(*this).value(); }
   /** @brief Rust `Result::unwrap()` alias for `value()`. */
   constexpr const T &unwrap() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
   /** @brief Rust `Result::unwrap()` alias for `value()`. */
-  constexpr const T &&unwrap() const && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).value(); }
+  T unwrap() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
   constexpr E &unwrap_err() & noexcept RELOCO_LIFETIMEBOUND { return error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
-  constexpr E &&unwrap_err() && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).error(); }
+  constexpr E unwrap_err() && noexcept { return std::move(*this).error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
   constexpr const E &unwrap_err() const & noexcept RELOCO_LIFETIMEBOUND { return error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
-  constexpr const E &&unwrap_err() const && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).error(); }
+  E unwrap_err() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /**
    * @brief Rust `Result::expect(msg)` equivalent: like `value()`, but
@@ -205,7 +193,7 @@ public:
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return m_value; }
   }
   /** @copydoc expect(const char *) & */
-  constexpr T &&expect(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr T expect(const char *RELOCO_STATIC_STR msg) && noexcept {
     RELOCO_ASSERT_MSG(m_has_value, msg);
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return std::move(m_value); }
   }
@@ -215,10 +203,8 @@ public:
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return m_value; }
   }
   /** @copydoc expect(const char *) & */
-  constexpr const T &&expect(const char *RELOCO_STATIC_STR msg) const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT_MSG(m_has_value, msg);
-    RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return std::move(m_value); }
-  }
+  T expect(const char *RELOCO_STATIC_STR msg) const && =
+      delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /**
    * @brief Rust `Result::expect_err(msg)` equivalent: like `error()`, but
@@ -230,7 +216,7 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
   /** @copydoc expect_err(const char *) & */
-  constexpr E &&expect_err(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr E expect_err(const char *RELOCO_STATIC_STR msg) && noexcept {
     RELOCO_ASSERT_MSG(!m_has_value, msg);
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
   }
@@ -240,10 +226,8 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
   /** @copydoc expect_err(const char *) & */
-  constexpr const E &&expect_err(const char *RELOCO_STATIC_STR msg) const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT_MSG(!m_has_value, msg);
-    RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
-  }
+  E expect_err(const char *RELOCO_STATIC_STR msg) const && =
+      delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   template <typename F> auto transform(F &&f) const noexcept {
     using NewValue = decltype(f(value()));
@@ -514,12 +498,10 @@ public:
 };
 
 // reloco types are trivially relocatable: copy/move are the implicit, bitwise ones.
-// NOLINTNEXTLINE(reloco-rule-of-five)
-template <typename E> class [[nodiscard]] expected<void, E> {
+template <typename E> class RELOCO_OWNER [[nodiscard]] expected<void, E> {
   static_assert(std::is_nothrow_move_constructible_v<E>, "E must be nothrow move constructible");
 
   // discriminated by has_value_; storage for the active alternative only, never type-punned.
-  // NOLINTNEXTLINE(reloco-banned-low-level)
   union {
     E m_error;
   };
@@ -531,12 +513,10 @@ public:
 
   constexpr expected() noexcept : m_has_value(true) {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(reloco::unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
 
   template <typename G, std::enable_if_t<!std::is_same_v<G, E> && std::is_constructible_v<E, G &&>, int> = 0>
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  // NOLINTNEXTLINE(reloco-explicit-conversion)
   constexpr expected(reloco::unexpected<G> &&err) noexcept : m_error(E(std::move(err.value()))), m_has_value(false) {}
 
   RELOCO_CONSTEXPR20 ~expected() noexcept {
@@ -570,24 +550,21 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
 
-  constexpr E &&error() && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr E error() && noexcept {
     RELOCO_ASSERT(!m_has_value, "Result does not contain an error");
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
   }
 
-  constexpr const E &&error() const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(!m_has_value, "Result does not contain an error");
-    RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
-  }
+  E error() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
   constexpr E &unwrap_err() & noexcept RELOCO_LIFETIMEBOUND { return error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
-  constexpr E &&unwrap_err() && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).error(); }
+  constexpr E unwrap_err() && noexcept { return std::move(*this).error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
   constexpr const E &unwrap_err() const & noexcept RELOCO_LIFETIMEBOUND { return error(); }
   /** @brief Rust `Result::unwrap_err()` alias for `error()`. */
-  constexpr const E &&unwrap_err() const && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).error(); }
+  E unwrap_err() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /**
    * @brief Rust `Result::expect(msg)` equivalent: like `value()`, but
@@ -606,7 +583,7 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
   /** @copydoc expect_err(const char *) & */
-  constexpr E &&expect_err(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
+  constexpr E expect_err(const char *RELOCO_STATIC_STR msg) && noexcept {
     RELOCO_ASSERT_MSG(!m_has_value, msg);
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
   }
@@ -616,10 +593,8 @@ public:
     RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return m_error; }
   }
   /** @copydoc expect_err(const char *) & */
-  constexpr const E &&expect_err(const char *RELOCO_STATIC_STR msg) const && noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT_MSG(!m_has_value, msg);
-    RELOCO_UNSAFE("!m_has_value is asserted above: m_error is live") { return std::move(m_error); }
-  }
+  E expect_err(const char *RELOCO_STATIC_STR msg) const && =
+      delete; // a const rvalue cannot be consumed (Rust: unwrap(self))
 
   /**
    * @brief Rust `Result::and_then` equivalent: if this holds a value,

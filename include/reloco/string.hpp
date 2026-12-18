@@ -30,7 +30,7 @@
  * stay active even when `NDEBUG` is defined, `try_at`/`try_front`/
  * `try_back` report failure through `reloco::result<...>` instead of
  * trapping, and `unsafe_at`/`unsafe_front`/`unsafe_back`/`unsafe_c_str` are
- * `RELOCO_UNSAFE_BUFFER_USAGE`-gated, debug-only-checked escape hatches.
+ * `RELOCO_UNSAFE`, debug-only-checked escape hatches.
  *
  * There is no small-string optimization: every non-empty `basic_string`
  * holds a single heap allocation, obtained and released exclusively through
@@ -42,10 +42,10 @@
  * to manage it (`allocator_ref::allocate`/`deallocate`/`reallocate`,
  * `TraitsT::copy`/`move`/`assign`): raw memory management with no
  * bounds-tracked alternative, exactly like `allocator_ref`'s own operations
- * (see `docs/extending.md`). The file's `namespace reloco` body is wrapped
- * in `RELOCO_BEGIN_UNSAFE_BUFFER_USAGE`/`RELOCO_END_UNSAFE_BUFFER_USAGE`,
- * matching `allocator.hpp`/`unique_ptr.hpp`/`array.hpp`; the public API
- * itself is not `RELOCO_UNSAFE_BUFFER_USAGE` except where it exposes a raw,
+ * (see `docs/extending.md`). Those statements sit in narrow
+ * `RELOCO_UNSAFE("reason")` blocks, matching `allocator.hpp`/`unique_ptr.hpp`/
+ * `array.hpp`; the public API itself is not marked `RELOCO_UNSAFE` except
+ * where it exposes a raw,
  * unbounded, null-terminated pointer (`unsafe_c_str`).
  */
 
@@ -98,7 +98,7 @@ public:
 
   constexpr basic_string() noexcept : basic_string(default_allocator()) {}
 
-  constexpr explicit basic_string(allocator_ref alloc) noexcept : alloc_(alloc) {}
+  constexpr explicit basic_string(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
 
   basic_string(const basic_string &) = delete;
   basic_string &operator=(const basic_string &) = delete;
@@ -132,7 +132,8 @@ public:
    * @brief Allocates and initializes a `basic_string` from @p sv, using the
    * given allocator.
    */
-  [[nodiscard]] static result<basic_string> try_allocate(allocator_ref alloc, view_type sv = view_type()) noexcept {
+  [[nodiscard]] static result<basic_string> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                         view_type sv = view_type()) noexcept {
     basic_string str(alloc);
     if (!sv.empty()) {
       auto res = str.try_append(sv);
@@ -153,7 +154,7 @@ public:
   /**
    * @brief Fallible deep copy using a caller-chosen allocator.
    */
-  [[nodiscard]] result<basic_string> try_clone(allocator_ref alloc) const noexcept {
+  [[nodiscard]] result<basic_string> try_clone(allocator_ref alloc RELOCO_LIFETIMEBOUND) const noexcept {
     return try_allocate(alloc, view());
   }
 
@@ -182,10 +183,10 @@ public:
   [[nodiscard]] constexpr size_type length() const noexcept { return size_; }
   [[nodiscard]] constexpr size_type capacity() const noexcept { return cap_; }
   [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] constexpr allocator_ref get_allocator() const & noexcept { return alloc_; }
 
-  // NOLINTNEXTLINE(reloco-lifetime-annotations): returns a copy of the allocator handle, not an alias of this object.
+  // Returns a copy of the allocator handle, not an alias of this object.
   [[nodiscard]] constexpr allocator_ref get_allocator() const && = delete;
 
   /**
@@ -229,12 +230,19 @@ public:
     if (cap_ <= size_)
       return {};
 
-    auto res = detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), (size_ + 1) * sizeof(CharT),
-                                        alignof(CharT));
+    result<mem_block> res = reloco::unexpected(error::allocation_failed);
+    RELOCO_UNSAFE("data_ is this string's block from alloc_, of (cap_ + 1) characters; the new size keeps the "
+                  "size_ characters and the terminator") {
+      res = detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), (size_ + 1) * sizeof(CharT),
+                                     alignof(CharT));
+    }
     if (!res)
       return reloco::unexpected(res.error());
 
-    RELOCO_UNSAFE("@@REASON@@") { data_ = static_cast<CharT *>(res->ptr); }
+    RELOCO_UNSAFE(
+        "res holds the block reallocate_bytes returned for this string's characters, which now replaces data_") {
+      data_ = static_cast<CharT *>(res->ptr);
+    }
     cap_ = size_;
     return {};
   }
@@ -595,7 +603,7 @@ public:
   /**
    * @brief Returns a null-terminated pointer suitable for C-string interop.
    *
-   * Marked `RELOCO_UNSAFE_BUFFER_USAGE`: like `unique_ptr::unsafe_get`,
+   * Marked `RELOCO_UNSAFE`: like `unique_ptr::unsafe_get`,
    * this hands out a raw pointer with no bounds tracking of its own -- the
    * caller must not read past the null terminator or outlive `*this`.
    */
@@ -625,20 +633,24 @@ public:
 
   [[nodiscard]] view_type view() const & noexcept RELOCO_LIFETIMEBOUND { return view_type(data(), size_); }
 
-  // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::string: implicit conversion to a string view.
+  // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator view_type() const & noexcept RELOCO_LIFETIMEBOUND { return view(); }
 
   // std-interop-begin: bridge to std::string_view
-  // NOLINTNEXTLINE(reloco-explicit-conversion): mirrors std::string: implicit conversion to a string view.
+  // Mirrors std::string: implicit conversion to a string view.
   [[nodiscard]] operator std::basic_string_view<CharT, TraitsT>() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string_view<CharT, TraitsT>(data(), size_); }
+    RELOCO_UNSAFE("data() points at size_ live characters of this string, which the view borrows (lifetimebound)") {
+      return std::basic_string_view<CharT, TraitsT>(data(), size_);
+    }
   }
   // std-interop-end
 
   // std-interop-begin: opt-in conversion to std::basic_string for interop
   // with APIs that already speak std::string; never used internally.
   explicit operator std::basic_string<CharT, TraitsT>() const noexcept {
-    RELOCO_UNSAFE("@@REASON@@") { return std::basic_string<CharT, TraitsT>(data(), size_); }
+    RELOCO_UNSAFE("data() points at size_ live characters of this string, copied into the new std::basic_string") {
+      return std::basic_string<CharT, TraitsT>(data(), size_);
+    }
   }
   // std-interop-end
 
@@ -666,7 +678,10 @@ public:
 private:
   static CharT &empty_char() noexcept {
     static CharT value{};
-    RELOCO_UNSAFE("@@REASON@@") { return value; }
+    RELOCO_UNSAFE("value is the shared terminator of every empty string: only data() reaches it, a raw pointer whose "
+                  "writes are unsafe code, and checked access stops before it (size 0)") {
+      return value;
+    }
   }
 
   /**

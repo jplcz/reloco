@@ -111,7 +111,8 @@ public:
    * base class behavior, which is an identity condition using this
    * category (`error_condition(ev, *this)`).
    */
-  [[nodiscard]] RELOCO_API std::error_condition default_error_condition(int ev) const noexcept override;
+  [[nodiscard]] RELOCO_API std::error_condition
+  default_error_condition(int ev) const noexcept RELOCO_LIFETIMEBOUND override;
 
 private:
   /**
