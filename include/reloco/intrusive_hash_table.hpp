@@ -628,7 +628,7 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass a bucket index below the bucket count and a node not linked into any table")
-  void link_at(size_type idx, T &node) noexcept {
+  void link_at(size_type idx, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
 
     T *first = buckets_[idx];
     {

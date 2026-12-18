@@ -26,8 +26,10 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
+#include <memory>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -1077,6 +1079,9 @@ public:
   template <typename U> [[nodiscard]] span<U> cast_to() const & noexcept RELOCO_LIFETIMEBOUND {
     static_assert(is_byte_like_v<U> || std::is_same_v<std::remove_cv_t<U>, std::remove_cv_t<T>>,
                   "cast_to<U> only views memory as a byte-like type; use unsafe_cast_to for other types");
+    static_assert(std::is_const_v<U> || std::is_same_v<std::remove_cv_t<U>, std::remove_cv_t<T>> || is_from_bytes_v<T>,
+                  "a writable byte view lets any bytes be stored in T: T must be valid for every bit pattern "
+                  "(reloco::is_from_bytes, zerocopy's FromBytes)");
     RELOCO_UNSAFE("U is byte-like or T itself (static_assert above), so the view covers the same bytes with types "
                   "valid for any byte") {
       return unsafe_cast_to<U>();
@@ -1112,9 +1117,11 @@ public:
     return cast_to<std::conditional_t<std::is_const_v<T>, const unsigned char, unsigned char>>();
   }
 
-  /// Writable `std::byte` view (requires non-const `T`).
+  /// Writable `std::byte` view (requires non-const `T` valid for every bit pattern, as zerocopy's `as_mut_bytes`).
   [[nodiscard]] span<std::byte> as_writable_bytes() const & noexcept {
     static_assert(!std::is_const_v<T>, "as_writable_bytes requires a non-const span");
+    static_assert(is_from_bytes_v<T>, "a writable byte view lets any bytes be stored in T: T must be valid for every "
+                                      "bit pattern (reloco::is_from_bytes, zerocopy's FromBytes)");
     return cast_to<std::byte>();
   }
 
@@ -1805,6 +1812,41 @@ private:
   T *m_ptr;
   std::size_t m_size;
 };
+
+/** @brief A one-element span over @p object, as Rust's `slice::from_ref` and `slice::from_mut`. */
+template <typename T> [[nodiscard]] constexpr span<T> from_ref(T &object RELOCO_LIFETIMEBOUND) noexcept {
+  RELOCO_UNSAFE("an object is an array of one element") { return span<T>(std::addressof(object), 1); }
+}
+template <typename T> span<const T> from_ref(const T &&) = delete;
+
+/**
+ * @brief The bytes of @p object, writable, as zerocopy's `as_mut_bytes`: `T` must be valid for every bit pattern
+ * (`is_from_bytes_v`), since any bytes may be stored through the result.
+ */
+template <typename T> [[nodiscard]] span<std::byte> bytes_of_mut(T &object RELOCO_LIFETIMEBOUND) noexcept {
+  static_assert(is_from_bytes_v<T> && !std::is_const_v<T>, "bytes_of_mut stores bytes in T: T must be valid for every "
+                                                           "bit pattern (reloco::is_from_bytes, zerocopy's FromBytes)");
+  return from_ref(object).as_writable_bytes();
+}
+template <typename T> span<std::byte> bytes_of_mut(const T &&) = delete;
+
+/**
+ * @brief A copy of the `T` the first `sizeof(T)` bytes of @p bytes hold, as zerocopy's `read_from_prefix`: `T` must
+ * be valid for every bit pattern (`is_from_bytes_v`). Any alignment. Fails with `error::invalid_argument` when
+ * @p bytes is shorter than `T`.
+ */
+template <typename T, typename B> [[nodiscard]] result<T> read_from_prefix(span<B> bytes) noexcept {
+  static_assert(is_byte_like_v<B>, "read_from_prefix reads from a byte-like span");
+  static_assert(is_from_bytes_v<T>, "read_from_prefix makes a T from bytes: T must be valid for every bit pattern "
+                                    "(reloco::is_from_bytes, zerocopy's FromBytes)");
+  if (bytes.size() < sizeof(T))
+    return unexpected(error::invalid_argument);
+  T value{};
+  RELOCO_UNSAFE("bytes holds at least sizeof(T) bytes (checked above), and any bytes are a T (is_from_bytes)") {
+    std::memcpy(std::addressof(value), bytes.data(), sizeof(T));
+  }
+  return value;
+}
 
 template <typename T, std::size_t N> constexpr span<T> array<T, N>::as_span() & noexcept { return span<T>(data_, N); }
 

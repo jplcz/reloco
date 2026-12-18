@@ -157,11 +157,28 @@ private:
       // A copy of another local's loans keeps them alive through the new holder only: it is not a use.
       live.reset(op.local);
       break;
+    case Op::assignThrough:
+      live.set(op.local); // the reference is read to store through it
+      break;
     case Op::assignPartial:
     case Op::write:
     case Op::storageDead:
       break;
     }
+  }
+
+  // The locals a loan lets its holder store into: the borrowed place's root, or, for a loan of a referent (`*r`),
+  // what `r` refers to.
+  void targets(LoanId l, const State &s, llvm::SmallVectorImpl<LocalId> &out, int depth) const {
+    const Loan &loan = body_.loans[l];
+    if (depth > 8)
+      return;
+    if (!loan.place.deref) {
+      out.push_back(loan.place.root);
+      return;
+    }
+    for (auto [inner, slot] : s.holds[loan.place.root])
+      targets(inner, s, out, depth + 1);
   }
 
   LoanSet resolve(const Sources &src, const State &s) const {
@@ -232,6 +249,19 @@ private:
         notStatic(op, add);
       s.holds[op.local].insert(add.begin(), add.end());
       derive(op, s);
+      break;
+    }
+    case Op::assignThrough: {
+      const LoanSet add = strengthen(op, resolve(op.sources, s));
+      llvm::SmallVector<LocalId, 4> into;
+      for (auto [l, slot] : s.holds[op.local])
+        targets(l, s, into, 0);
+      for (LocalId t : into) {
+        if (liveAfter && body_.locals[t].staticOnly)
+          notStatic(op, add);
+        for (auto [l, slot] : add)
+          s.holds[t].insert({l, nullptr});
+      }
       break;
     }
     case Op::write:

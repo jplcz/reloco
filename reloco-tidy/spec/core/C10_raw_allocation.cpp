@@ -18,9 +18,11 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <array>
 #include <coroutine>
 #include <cstdlib>
 #include <new>
+#include <span>
 
 using rules::sink;
 
@@ -109,6 +111,26 @@ void good_unsafe_tier_function() {
     sink(*p);
     c10::unsafe_release_int(p);
   }
+}
+
+// case: good raw_pointer_handed_back_keeps_nothing run
+// A raw pointer in an unsafe function's signature carries no lifetime, as `*mut T` in Rust: a pool that lists a
+// cell it handed out (an allocator's deallocate) does not borrow from itself.
+namespace c10 {
+struct pool {
+  std::array<int, 2> cells{};
+  std::array<int *, 2> free_list{};
+  std::span<int> take() [[clang::lifetimebound]] { return std::span<int>(cells).first(1); }
+  RULES_UNSAFE("callers pass a cell of this pool that is not listed yet") void release(int *cell) noexcept {
+    free_list.at(0) = cell;
+  }
+};
+} // namespace c10
+void good_raw_pointer_handed_back_keeps_nothing() {
+  c10::pool pool;
+  const std::span<int> cell = pool.take();
+  RULES_UNSAFE("the cell came from this pool and is listed once") { pool.release(cell.data()); }
+  sink(pool.cells.at(0));
 }
 
 // case: bad unsafe_block_is_still_borrow_checked

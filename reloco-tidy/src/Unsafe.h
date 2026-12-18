@@ -54,4 +54,8 @@ llvm::StringRef unsafeReason(const clang::AnnotateAttr *a);
 // The declaration is an unsafe function (RELOCO_UNSAFE), or is inside one.
 bool inUnsafeTier(const clang::Decl *d);
 
+// A raw pointer, or a plain struct of them (a C handle such as `{void *ptr; size_t size;}`): in an unsafe
+// function's signature it carries no lifetime, as `*mut T` in Rust.
+bool rawHandle(clang::QualType t);
+
 } // namespace reloco::tidy

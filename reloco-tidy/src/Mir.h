@@ -79,6 +79,8 @@ struct Op {
                    // what that local borrows is written
     storageDead,   // the local is destroyed
     dropUse,       // the local's destructor runs: a use of what it carries (Rust's drop check)
+    assignThrough, // a value is stored through the local (a reference, pointer or view): what the local borrows
+                   // gets these sources, as Rust's `*r = x` requires `x` to outlive the referent's lifetime
   } kind;
   LocalId local = 0;
   Place place;

@@ -4,6 +4,8 @@
 
 ### Added
 
+- `static_ref<T>` and `static_ptr<T>` (`static_ref.hpp`), Rust's `&'static T` and `Option<&'static T>`: a reference to an object with static storage duration, made only from one (`static_ref<const vtable>::of<s_vtbl<Tag>>()`), so a type-erased handle can keep its table without a raw pointer. `static_ptr` checks that it is not empty when read.
+- `reloco::from_ref(x)` (Rust's `slice::from_ref`/`from_mut`), `reloco::bytes_of_mut(x)` (zerocopy's `as_mut_bytes`) and `reloco::read_from_prefix<T>(bytes)` (zerocopy's `read_from_prefix`, any alignment): safe ways to fill or read a `T` from bytes, for `is_from_bytes_v<T>` types.
 - reloco-tidy rule B13 (`reloco-borrow`), Rust's nested lifetimes (`fn f<'t, 's>(ops: &'t [Op<'s>]) -> Error<'s>`): the analyzer derives how deep below an argument (or a member function's object) a result's borrows sit. A value copied out of a table a view refers to carries only what the element borrows, so it may outlive the table; a reference into the table, or the view itself, borrows the table.
 - `RELOCO_LT_INNER(a)` (`lifetime.hpp`): on a parameter, with `RELOCO_LT_RETURN(a)`, says the result carries what the argument's referents borrow, not the argument. reloco-tidy requires it where the definition is in another file and reports it where the body contradicts it.
 - `sink::to<&T::write>(object)` and `sink::to<&write>(object)` (`fmt.hpp`): a sink writing to an object, built without the raw context pointer.
@@ -62,6 +64,7 @@
 ### Changed
 
 - **Breaking:** `io::manual_platform`'s idle hook is lent for one call, `manual_platform::with_idle(backend, hook, body)`, instead of being stored in `backend_type::on_idle`. A hook kept in the reactor could not borrow what the test builds from that reactor (a completion, a work guard) without outliving it; lent for the call, as Rust lends a closure to `thread::scope`, it may.
+- **Breaking:** `span::as_writable_bytes()` and a writable `span::cast_to<U>()` require `is_from_bytes_v<T>`: any bytes may be stored through such a view, so a `span<bool>` or a span of pointers could be given values they cannot hold (zerocopy's `as_mut_bytes` requires `FromBytes`).
 - **Breaking:** `span::try_cast_to<U>` requires `is_from_bytes_v<U>` (it accepted any trivially copyable type, `bool` and pointers included).
 - **Breaking:** unsafe code is marked one way, `RELOCO_UNSAFE("reason")`, on a block or on a function (Rust's `unsafe { }` and `unsafe fn`); the reason is required. Dereferencing a raw pointer (`*p`, `p->x`), and calling a C function that takes one, are unsafe operations, as in Rust: raw pointers belong behind owner and view types (`unique_ptr`, `rc`, `intrusive_ptr`, `span`). Unsafe code is borrow-checked like any other.
 - **Breaking:** `value_ptr` and `value_ref` assert but cannot prove their target is alive, so their `operator*` and `operator->` are unsafe functions.
@@ -116,6 +119,10 @@
 ### Fixed
 
 - reloco-tidy: what the analyzer derives about a function no longer depends on which caller asked first. An answer computed deep inside another function's analysis, where the depth cutoff or a recursion in progress made it conservative, was remembered as that function's fact, and its definition was then judged by it ("mark it lifetimebound" on a function whose result borrows nothing).
+- reloco-tidy: a value written through a reference, a pointer or a view (`*r = s`, `view[i] = s` on a span) is recorded as stored in what they refer to, as Rust's `*r = s` requires `s` to outlive the referent; before, a table written through a span could outlive the string put in it unreported. A member function writing an element of a member view (`storage_[i] = s`) stores into the object, and asks for `RELOCO_LIFETIME_CAPTURE_BY_THIS`.
+- reloco-tidy: a raw pointer passed to an unsafe function carries no lifetime into the object, as `*mut T` in Rust: an allocator's `deallocate(ptr)` no longer makes the allocator borrow from itself.
+- `tlsf_allocator_context`'s private `split_tail` is an unsafe function, as its callers must pass a used block of the context; `keyed_intrusive_registry::get_or_create`/`set` mark the allocator `RELOCO_LIFETIME_CAPTURE_BY_THIS` (the nodes they link keep it).
+- Builds: `crc.hpp` no longer warns about a sign conversion on GCC (`-Wsign-conversion`); the io reactor's POSIX condition variable compiles on macOS again (an unbalanced unsafe block around its constructor); `thread_scope::spawn` compiles on MSVC, which gave `decltype` of a by-reference capture the reference type.
 - reloco-tidy: a write to an element of a local array (`ops[0] = op{s}`) or through an owner's element accessor (`v[i] = ...`, `a.at(i) = ...`) now records what the value borrows in the array or container, as Rust's `IndexMut` does; before, the borrow was lost and a container outliving it went unreported.
 - reloco-tidy: `std::copy` and the other algorithms writing to an output iterator return that iterator; the analyzer no longer takes the result to borrow the input range.
 - reloco-tidy: a `lifetimebound` written where the result carries only what the argument's elements borrow is reported as overstating the borrow (clang would reject callers whose table dies first).

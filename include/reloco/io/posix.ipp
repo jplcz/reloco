@@ -84,7 +84,11 @@ RELOCO_API void posix_sync::mutex::unlock() noexcept {
 
 RELOCO_API posix_sync::condition::condition() noexcept {
 #if defined(__APPLE__)
-  const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
+  RELOCO_UNSAFE("c_ is this object's own storage, initialized once") {
+    const int rc = ::pthread_cond_init(&c_, nullptr); // timed waits are relative there
+    RELOCO_ASSERT(rc == 0, "io: pthread_cond_init failed");
+    (void)rc;
+  }
 #else
   pthread_condattr_t attr{};
   RELOCO_UNSAFE(
@@ -93,10 +97,10 @@ RELOCO_API posix_sync::condition::condition() noexcept {
     (void)::pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
     const int rc = ::pthread_cond_init(&c_, &attr);
     (void)::pthread_condattr_destroy(&attr);
+    RELOCO_ASSERT(rc == 0, "io: pthread_cond_init failed");
+    (void)rc;
+  }
 #endif
-  RELOCO_ASSERT(rc == 0, "io: pthread_cond_init failed");
-  (void)rc;
-}
 }
 RELOCO_API posix_sync::condition::~condition() {
   RELOCO_UNSAFE("c_ is this object's own condition, initialized in the constructor and destroyed only in the "
@@ -123,7 +127,11 @@ RELOCO_API void posix_sync::condition::wait(mutex &m, const optional<reloco::ins
   timespec rel{};
   rel.tv_sec = static_cast<decltype(rel.tv_sec)>(nanos / 1'000'000'000U);
   rel.tv_nsec = static_cast<decltype(rel.tv_nsec)>(nanos % 1'000'000'000U);
-  (void)::pthread_cond_timedwait_relative_np(&c_, &m.m_, &rel);
+  RELOCO_UNSAFE(
+      "c_ is this object's own condition, initialized in the constructor and destroyed only in the destructor; the "
+      "reactor's Sync policy waits only while holding m (an unchecked contract, see findings)") {
+    (void)::pthread_cond_timedwait_relative_np(&c_, &m.m_, &rel);
+  }
 #else
   timespec at{};
   RELOCO_UNSAFE("at is a local timespec the call writes") { (void)::clock_gettime(CLOCK_MONOTONIC, &at); }

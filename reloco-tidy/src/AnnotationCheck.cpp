@@ -52,15 +52,6 @@ bool genericCarrier(QualType t) {
   return true;
 }
 
-// A raw pointer, or a plain struct of them (a C handle such as `{void *ptr; size_t size;}`): in an unsafe
-// function's signature it carries no lifetime, as `*mut T` in Rust.
-bool rawHandle(QualType t) {
-  if (t->isPointerType())
-    return true;
-  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
-  return rd && rd->hasDefinition() && rd->isCLike() && !rd->hasAttr<PointerAttr>() && !rd->hasAttr<OwnerAttr>();
-}
-
 // A forwarding reference (`U &&` of a function template's own parameter): what it keeps is decided by the type an
 // instantiation deduces, as `P: Pattern<'a>` in Rust; it takes a hint only where the result is the reference itself.
 bool forwardingParam(QualType t) {

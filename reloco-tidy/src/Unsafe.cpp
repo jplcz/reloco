@@ -115,4 +115,12 @@ bool inUnsafeTier(const Decl *d) {
   return false;
 }
 
+bool rawHandle(clang::QualType t) {
+  if (t->isPointerType())
+    return true;
+  const clang::CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  return rd && rd->hasDefinition() && rd->isCLike() && !rd->hasAttr<clang::PointerAttr>() &&
+         !rd->hasAttr<clang::OwnerAttr>();
+}
+
 } // namespace reloco::tidy

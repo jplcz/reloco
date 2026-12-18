@@ -210,6 +210,7 @@ private:
   detail::tlsf_block *find_free(std::size_t size) const noexcept RELOCO_LIFETIMEBOUND;
   RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   detail::tlsf_block *merge_free(detail::tlsf_block *b) const noexcept;
+  RELOCO_UNSAFE("callers pass a used block of this context")
   void split_tail(detail::tlsf_block *b, std::size_t size) const noexcept;
   result<mem_block> allocate_once(std::size_t size, std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
   result<void> grow(std::size_t size, std::size_t alignment) const noexcept;

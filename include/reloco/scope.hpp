@@ -198,10 +198,12 @@ public:
 
     // The scope keeps what f borrows until it ends (RELOCO_KEEPS_BORROWS), and scope() does not return before f
     // ran and was destroyed: what f borrows outlives it, as Rust's Scope::spawn<F: Send + 'scope>.
+    // Named outside the lambda: MSVC gives decltype of a by-reference capture the reference type.
+    using wrapped_type = decltype(wrapped);
     auto handle = [&]() noexcept {
       RELOCO_UNSAFE("wrapped runs f, which is Send (RELOCO_REQUIRE_SEND), and the scope outlives the thread: "
                     "~thread_scope waits for the counter this thread decrements") {
-        return detail::spawn_unchecked<decltype(wrapped), R>(std::move(wrapped), alloc, {}, nullptr);
+        return detail::spawn_unchecked<wrapped_type, R>(std::move(wrapped), alloc, {}, nullptr);
       }
     }();
     if (!handle) {

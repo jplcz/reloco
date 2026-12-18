@@ -141,10 +141,11 @@ constexpr typename P::value_type crc_step_table(typename P::value_type reg, unsi
   constexpr T mask = crc_mask<T, P::width>();
   if constexpr (P::refin) {
 
-    return static_cast<T>((P::width > 8 ? (reg >> 8) : T{0}) ^ crc_table<P>[(reg ^ byte) & 0xFFU]);
+    const auto index = static_cast<std::size_t>(static_cast<unsigned>(reg ^ byte) & 0xFFU);
+    return static_cast<T>((P::width > 8 ? (reg >> 8) : T{0}) ^ crc_table<P>[index]);
 
   } else {
-    const auto index = static_cast<std::size_t>(((reg >> (P::width - 8)) ^ byte) & 0xFFU);
+    const auto index = static_cast<std::size_t>(static_cast<unsigned>((reg >> (P::width - 8)) ^ byte) & 0xFFU);
 
     return static_cast<T>(((P::width > 8 ? (reg << 8) : T{0}) ^ crc_table<P>[index]) & mask);
   }

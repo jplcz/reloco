@@ -16,6 +16,7 @@
 //            stays at the table.
 
 #include "rules.hpp"
+#include "toy.hpp"
 
 #include <array>
 #include <cstddef>
@@ -167,6 +168,29 @@ void bad_table_outlives_what_it_holds() {
     first = b13::first_op(ops);
   }
   sink(first.get().precedence);
+}
+
+// case: bad element_written_through_a_view
+// Writing an element through a view stores into the table it views (Rust's `*view.index_mut(0) = s` needs `s` to
+// outlive the view's element lifetime): the table keeps the string's borrow.
+void bad_element_written_through_a_view() {
+  toy::vec<std::string_view> table;
+  table.push("a literal");
+  const toy::span<std::string_view> view(table);
+  {
+    const std::string text = "temporary";
+    view[0] = text; // expect: reloco-borrow
+  }
+  sink(static_cast<int>(table[0].size()));
+}
+
+// case: good view_writes_what_outlives_the_table run
+void good_view_writes_what_outlives_the_table() {
+  toy::vec<std::string_view> table;
+  table.push("a literal");
+  const toy::span<std::string_view> view(table);
+  view[0] = "another literal";
+  sink(static_cast<int>(table[0].size()));
 }
 
 // case: bad element_written_through_an_accessor

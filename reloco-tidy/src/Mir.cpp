@@ -782,8 +782,52 @@ private:
     return ownerOfElement(obj, depth + 1);
   }
 
+  void storeThrough(LocalId holder, Sources src, SourceLocation at) {
+    if (src.empty())
+      return;
+    Op op{Op::assignThrough};
+    op.local = holder;
+    op.sources = std::move(src);
+    op.loc = at;
+    emit(std::move(op));
+  }
+
+  // The view an element accessor hands a reference through (`view[i]`, `view.front().x` on a span): a write there
+  // stores into what the view borrows.
+  std::optional<Place> viewOfElement(const Expr *e) {
+    e = e->IgnoreParenImpCasts();
+    while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+      if (me->isArrow())
+        return std::nullopt;
+      e = me->getBase()->IgnoreParenImpCasts();
+    }
+    const auto *call = llvm::dyn_cast<CallExpr>(e);
+    if (!call || !call->isLValue())
+      return std::nullopt;
+    const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(call->getDirectCallee());
+    const Expr *obj = nullptr;
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(call))
+      obj = mc->getImplicitObjectArgument();
+    else if (llvm::isa<CXXOperatorCallExpr>(call) && md && call->getNumArgs() > 0)
+      obj = call->getArg(0);
+    if (!md || !obj || obj->getType()->isPointerType() ||
+        facts_.memberResult(md) != Facts::ResultFrom::objectsBorrows)
+      return std::nullopt;
+    return placeOf(obj);
+  }
+
   void assignTo(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
     auto p = placeOf(lhs);
+    if (!p && facts_.carrier(lhs->getType()))
+      if (auto view = viewOfElement(lhs)) {
+        Sources src;
+        if (isValue)
+          value(rhs, src);
+        else
+          copyOf(rhs, src);
+        storeThrough(view->root, std::move(src), at);
+        return;
+      }
     if (!p && facts_.carrier(lhs->getType()))
       if (auto owner = ownerOfElement(lhs); owner && !owner->deref) {
         Sources src;
@@ -821,8 +865,12 @@ private:
     write.access = AccessKind::write;
     write.loc = at;
     emit(write);
-    if (p->deref)
-      return; // a write through a reference or pointer: the local itself keeps its loans
+    if (p->deref) {
+      // A write through a reference or pointer: the local itself keeps its loans, and what it refers to gets the
+      // value's.
+      storeThrough(p->root, std::move(src), at);
+      return;
+    }
     // One element written: the others keep theirs.
     const bool element = llvm::isa<ArraySubscriptExpr>(lhs->IgnoreParenImpCasts());
     Op op{p->path.empty() && !element ? Op::assign : Op::assignPartial};
@@ -1102,7 +1150,8 @@ void dump(const Body &body, const SourceManager &sm) {
     place(body.loans[i].place);
     os << " @" << line(body.loans[i].origin) << "\n";
   }
-  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead", "dropUse"};
+  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead", "dropUse",
+                                      "assignThrough"};
   static const char *const access[] = {"write", "move", "drop"};
   for (size_t b = 0; b < body.blocks.size(); ++b) {
     os << "  bb" << b << " ->";

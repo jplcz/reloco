@@ -137,6 +137,7 @@
 #include <reloco/spin_lock.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/stailq.hpp>
+#include <reloco/static_ref.hpp>
 #include <reloco/string.hpp>
 #include <reloco/string_interner.hpp>
 #include <reloco/string_view.hpp>

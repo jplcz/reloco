@@ -448,3 +448,31 @@ TEST(FromBytesTest, TryCastToDeclaredType) {
   ASSERT_TRUE(headers);
   EXPECT_EQ(headers->size(), 2U);
 }
+
+TEST(FromBytesTest, OneObjectAsASpan) {
+  std::uint32_t value = 7;
+  const reloco::span<std::uint32_t> one = reloco::from_ref(value);
+  ASSERT_EQ(one.size(), 1U);
+  one[0] = 9;
+  EXPECT_EQ(value, 9U);
+}
+
+TEST(FromBytesTest, BytesOfMutWritesTheObject) {
+  std::uint16_t value = 0;
+  const reloco::span<std::byte> bytes = reloco::bytes_of_mut(value);
+  ASSERT_EQ(bytes.size(), sizeof(value));
+  bytes[0] = std::byte{0xff};
+  bytes[1] = std::byte{0xff};
+  EXPECT_EQ(value, 0xffffU);
+}
+
+TEST(FromBytesTest, ReadFromPrefix) {
+  reloco::array<std::byte, 5> raw{};
+  raw[1] = std::byte{3}; // unaligned: the value is copied out, not viewed
+  raw[2] = std::byte{3};
+  const reloco::span<const std::byte> bytes(raw);
+  auto value = reloco::read_from_prefix<std::uint16_t>(bytes.subspan(1, 4));
+  ASSERT_TRUE(value);
+  EXPECT_EQ(*value, 0x0303U);
+  EXPECT_FALSE(reloco::read_from_prefix<std::uint64_t>(bytes));
+}

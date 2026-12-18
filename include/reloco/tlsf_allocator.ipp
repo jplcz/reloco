@@ -109,19 +109,16 @@ inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block
 
 // Shrinks used block @p b to @p size payload bytes when the rest can form a block of its own, freeing the rest.
 inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) const noexcept {
-  RELOCO_UNSAFE("private: callers pass a used block of this context; the tail is split off only when it can form a "
-                "block of its own") {
-    const std::size_t have = size_of(b);
-    if (have < size + header_size + min_block)
-      return;
+  const std::size_t have = size_of(b);
+  if (have < size + header_size + min_block)
+    return; // the tail is split off only when it can form a block of its own
 
-    auto *rest = block_at(payload(b) + size);
-    rest->prev_phys = b;
-    rest->size = have - size - header_size;
-    b->size = size;
-    next_phys(rest)->prev_phys = rest;
-    insert_free(merge_free(rest));
-  }
+  auto *rest = block_at(payload(b) + size);
+  rest->prev_phys = b;
+  rest->size = have - size - header_size;
+  b->size = size;
+  next_phys(rest)->prev_phys = rest;
+  insert_free(merge_free(rest));
 }
 
 inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size, std::size_t alignment) const noexcept {
@@ -129,8 +126,8 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
     detail::tlsf_block *b = find_free(size);
     if (b == nullptr)
       return reloco::unexpected(error::allocation_failed);
-    split_tail(b, size);
-    RELOCO_UNSAFE("b is a used block of this context, just taken from a free list and trimmed") {
+    RELOCO_UNSAFE("b is a used block of this context, just taken from a free list (and then trimmed)") {
+      split_tail(b, size);
       return mem_block{payload(b), size_of(b)};
     }
   }
@@ -158,8 +155,8 @@ inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size,
       b = moved;
     }
   }
-  split_tail(b, size);
-  RELOCO_UNSAFE("b is a used block of this context, just taken from a free list and trimmed") {
+  RELOCO_UNSAFE("b is a used block of this context, just taken from a free list (and then trimmed)") {
+    split_tail(b, size);
     return mem_block{payload(b), size_of(b)};
   }
 }
@@ -288,8 +285,10 @@ RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr
     b->size = size_of(b) + header_size + size_of(next);
     next_phys(b)->prev_phys = b;
   }
-  split_tail(b, want);
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, resized above") { return size_of(b); }
+  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, resized above") {
+    split_tail(b, want);
+    return size_of(b);
+  }
 }
 
 RELOCO_API result<mem_block> tlsf_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,

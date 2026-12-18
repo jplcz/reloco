@@ -289,7 +289,8 @@ public:
    * if @p alloc's allocation fails.
    */
   [[nodiscard]] result<std::reference_wrapper<T>>
-  get_or_create(const OwnerKey &owner, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+  get_or_create(const OwnerKey &owner,
+                allocator_ref alloc RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS = default_allocator(),
                 T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
     unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
@@ -330,7 +331,8 @@ public:
    * @brief Same lazy-allocate behavior as `get_or_create`, but always
    * overwrites @p owner's value (creating a node first if absent).
    */
-  [[nodiscard]] result<void> set(const OwnerKey &owner, T value, allocator_ref alloc = default_allocator()) & noexcept {
+  [[nodiscard]] result<void> set(const OwnerKey &owner, T value,
+                                 allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY_THIS = default_allocator()) & noexcept {
     unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (found) {
