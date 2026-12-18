@@ -425,11 +425,11 @@ TEST(IoCoroutineThreads, ScheduleOnAStrandSerializes) {
   for (int i = 0; i < tasks; ++i) {
     ASSERT_TRUE(io::spawn(r, count_on_strand(r, s, c)));
   }
-  auto pool_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
+  auto pool_scope = reloco::scope([&](reloco::thread_scope &threads) noexcept {
     std::vector<reloco::scoped_join_handle<void>> pool; // a dropped handle joins: keep them to run together
     for (int i = 0; i < 4; ++i) {
       {
-        auto h = s.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
+        auto h = threads.spawn([&r]() noexcept { EXPECT_TRUE(r.run()); });
         ASSERT_TRUE(h.has_value());
         pool.push_back(std::move(*h));
       }

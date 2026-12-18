@@ -419,8 +419,8 @@ TEST(SharedPtrTest, AdoptAcceptsFunctionPointerAndMoveOnlyCapture) {
     EXPECT_EQ(freed, 1);
 
     int calls = 0;
-    auto token = std::make_unique<int>(9);
-    auto owned = reloco::try_adopt_shared(new widget(4), [&calls, token = std::move(token)](widget *w) noexcept {
+    auto nine = std::make_unique<int>(9);
+    auto owned = reloco::try_adopt_shared(new widget(4), [&calls, token = std::move(nine)](widget *w) noexcept {
       calls += *token;
       delete w;
     });

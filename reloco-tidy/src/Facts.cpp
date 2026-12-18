@@ -1365,7 +1365,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
 
 bool Facts::flowsFrom(const Expr *e, const Origin &o) { return flows(e, o, 0); }
 
-// The local variable's value: its initialiser and every assignment to it in its function.
+// The local variable's value: its initialiser and every assignment to it, or to a member of it (`e.key = k`: the
+// local then carries what `k` borrows), in its function.
 static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
   if (const Expr *init = vd->getInit())
     out.push_back(init);
@@ -1376,7 +1377,13 @@ static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
     const VarDecl *vd;
     llvm::SmallVectorImpl<const Expr *> *out;
     bool target(const Expr *lhs) const {
-      const auto *dre = llvm::dyn_cast<DeclRefExpr>(lhs->IgnoreParenImpCasts());
+      const Expr *e = lhs->IgnoreParenImpCasts();
+      while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+        if (me->isArrow())
+          return false; // through a pointer: not the local's own memory
+        e = me->getBase()->IgnoreParenImpCasts();
+      }
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
       return dre && dre->getDecl() == vd;
     }
     bool VisitBinaryOperator(BinaryOperator *b) {

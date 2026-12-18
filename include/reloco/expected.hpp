@@ -511,7 +511,9 @@ public:
   using value_type = void;
   using error_type = E;
 
-  constexpr expected() noexcept : m_has_value(true) {}
+  constexpr expected() noexcept
+      : expected(std::bool_constant<std::is_trivially_destructible_v<E> &&
+                                    std::is_nothrow_default_constructible_v<E>>{}) {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   constexpr expected(reloco::unexpected<E> &&err) noexcept : m_error(std::move(err.value())), m_has_value(false) {}
 
@@ -519,6 +521,13 @@ public:
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   constexpr expected(reloco::unexpected<G> &&err) noexcept : m_error(E(std::move(err.value()))), m_has_value(false) {}
 
+private:
+  // A trivial error is value-initialized while a value is held, so the implicit bitwise copy never copies
+  // indeterminate bytes (GCC's -Wmaybe-uninitialized). It is still not live: only m_has_value says so.
+  constexpr explicit expected(std::true_type) noexcept : m_error(), m_has_value(true) {}
+  constexpr explicit expected(std::false_type) noexcept : m_has_value(true) {}
+
+public:
   RELOCO_CONSTEXPR20 ~expected() noexcept {
     RELOCO_UNSAFE("m_error is destroyed only where m_has_value says it is live") {
       if (!m_has_value)

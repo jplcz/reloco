@@ -424,7 +424,9 @@ TEST_F(BtreeTest, StringKeysWithHeterogeneousLookup) {
   EXPECT_TRUE(map->try_remove("key42"));
   EXPECT_FALSE(map->contains("key42"));
   // Removing by a key that lives inside the tree itself.
-  const std::string &first_key = map->try_first_key_value().value().first.get();
+  const auto first = map->try_first_key_value();
+  ASSERT_TRUE(first);
+  const std::string &first_key = first->first.get();
   EXPECT_TRUE(map->try_remove(first_key));
   EXPECT_EQ(map->size(), 198U);
 }

@@ -106,8 +106,9 @@ Also changed:
   `ring_buffer::align_write_head`; `shuffle` self-swaps; `lru_cache::try_put` error handling.
 - `io::basic_reactor::poll` runs each object at most once per pass.
 - `json_reader` and `cbor_reader` errors are final.
-- Builds: gcc 11 and 12; GCC `-Wsign-conversion` in `crc.hpp`; macOS (`io/posix.ipp`); MSVC (`thread_scope::spawn`,
-  io callbacks that take no handle).
+- Builds: gcc 11 and 12; GCC warnings (`crc.hpp`, `expected<void, E>`, tests); macOS (`io/posix.ipp`); MSVC
+  (`thread_scope::spawn`, io callbacks that take no handle). Clang builds add `-Wshadow-uncaptured-local`, so they
+  catch the shadowing GCC's `-Wshadow` reports.
 - reloco-tidy: derived facts no longer depend on query order; stores through references, views and element
   accessors are tracked; a raw pointer handed back to its source's unsafe function no longer makes it borrow from
   itself; `std::copy`'s result; overstated `lifetimebound` is reported.

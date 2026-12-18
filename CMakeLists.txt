@@ -316,6 +316,8 @@ if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS)
             -Wconversion
             -Wsign-conversion
             -Wshadow
+            # GCC's -Wshadow also covers a lambda parameter or local shadowing an uncaptured outer local.
+            -Wshadow-uncaptured-local
             -Wcast-align
             -Wcast-qual
             -Wundef

@@ -25,9 +25,9 @@ TEST(WaitGroupTest, WaitBlocksUntilEveryCloneIsDropped) {
 
   std::atomic<bool> worker_done{false};
   {
-    reloco::wait_group clone = *wg;
+    reloco::wait_group copy = *wg;
     auto worker_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
-      auto worker = s.spawn([clone = std::move(clone), &worker_done]() mutable noexcept {
+      auto worker = s.spawn([clone = std::move(copy), &worker_done]() mutable noexcept {
         worker_done.store(true, std::memory_order_release);
         // clone destroyed here, releasing its outstanding unit
       });
@@ -49,9 +49,9 @@ TEST(WaitGroupTest, WaitBlocksUntilAllClonesAcrossMultipleThreadsAreDropped) {
   auto threads_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
     std::vector<reloco::scoped_join_handle<void>> threads; // a dropped handle joins: keep them to run together
     for (int i = 0; i < kWorkers; ++i) {
-      reloco::wait_group clone = *wg;
+      reloco::wait_group copy = *wg;
       {
-        auto h = s.spawn([clone = std::move(clone), &completed]() mutable noexcept {
+        auto h = s.spawn([clone = std::move(copy), &completed]() mutable noexcept {
           completed.fetch_add(1, std::memory_order_relaxed);
         });
         ASSERT_TRUE(h.has_value());
