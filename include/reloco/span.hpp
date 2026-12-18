@@ -1144,7 +1144,9 @@ public:
     }
     RELOCO_UNSAFE("the byte count is a multiple of sizeof(U) and m_ptr is aligned for U (checked above), and every "
                   "bit pattern is a U (is_from_bytes_v)") {
-      return span<U>(reinterpret_cast<U *>(m_ptr), m_size / sizeof(U));
+      // Through void *: the alignment is checked at run time, which -Wcast-align cannot see.
+      using void_type = std::conditional_t<std::is_const_v<T>, const void, void>;
+      return span<U>(static_cast<U *>(static_cast<void_type *>(m_ptr)), m_size / sizeof(U));
     }
   }
 
