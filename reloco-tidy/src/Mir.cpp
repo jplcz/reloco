@@ -1047,8 +1047,10 @@ private:
           assignTo(oc->getArg(0), oc->getArg(1), false, at);
           return;
         }
-        stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
+        // The call's own accesses come first: the borrow it stores begins once it returns (Rust: `self.put(i)`
+        // moves `i: &'a mut T` into the call, which is not a use of `i` while `self` holds it).
         call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
+        stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         return;
       }
       call(oc->getDirectCallee(), oc->arguments(), 0, at);
@@ -1062,10 +1064,10 @@ private:
         closureCall(mc->getImplicitObjectArgument(), at);
         return;
       }
-      stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()});
       const bool writes = md && facts_.writesObject(md);
       call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
            llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write);
+      stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()}); // after the call's accesses
       return;
     }
     if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {

@@ -281,3 +281,23 @@ void bad_borrow_pushed_into_owning_vector() {
   }
   RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(*v[0]); }
 }
+
+// case: good mutable_borrow_passed_on_to_store
+// Handing a mutable borrow on to a member that stores it is not a use of it while the object holds it: the object
+// borrows it from the call on, as Rust's `self.inner.keep(s)` moves `s: &'a mut T` into the call.
+namespace a2 {
+struct keeper {
+  toy::str *at = nullptr;
+  void keep(toy::str &s [[clang::lifetime_capture_by(this)]]) { at = &s; }
+};
+struct outer {
+  keeper inner;
+  void keep(toy::str &s [[clang::lifetime_capture_by(this)]]) { inner.keep(s); }
+};
+} // namespace a2
+void good_mutable_borrow_passed_on_to_store() {
+  toy::str s(40);
+  a2::outer o;
+  o.keep(s);
+  sink(o.inner.at != nullptr ? 1 : 0);
+}

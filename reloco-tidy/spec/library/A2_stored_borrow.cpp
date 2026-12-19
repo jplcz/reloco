@@ -21,9 +21,11 @@
 
 #include <reloco/arena_allocator.hpp>
 #include <reloco/function.hpp>
+#include <reloco/guarded_mutex.hpp>
 #include <reloco/inplace_function.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/malloc_allocator.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/vector.hpp>
 
 #include <memory>
@@ -233,3 +235,45 @@ void bad_forwarded_to_member_store() {
   r.open(std::string(40, 'x')); // expect: reloco-borrow @dies
   sink(r.first()); // expect: reloco-borrow @dies
 }
+
+// What a member stores through a guard of a mutex the object holds is stored in the object (this rule): the hint is
+// required and justified, as Rust's `self.slot.lock().put(x)` needs `x` to outlive the object's lifetime parameter.
+namespace a2_guard {
+struct item {
+  long v = 0;
+};
+struct box {
+  reloco::optional<item &> slot{};
+  void put(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { slot = x; }
+};
+class registry {
+public:
+  void add(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { b_.lock()->put(x); }
+  void add_held(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
+    auto g = b_.lock();
+    g->put(x);
+  }
+
+private:
+  reloco::guarded_mutex<box> b_;
+};
+} // namespace a2_guard
+
+// case: good store_through_guard
+void good_store_through_guard() {
+  a2_guard::item a;
+  a2_guard::registry r;
+  r.add(a);
+  r.add_held(a);
+}
+
+// case: bad store_through_guard_unmarked
+namespace a2_guard {
+class unmarked {
+public:
+  void add(item &x) & noexcept { b_.lock()->put(x); } // expect: reloco-annotation
+
+private:
+  reloco::guarded_mutex<box> b_;
+};
+} // namespace a2_guard

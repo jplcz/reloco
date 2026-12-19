@@ -1744,12 +1744,33 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
         e = strip(u->getSubExpr());
       // An element of a member container the object owns (`slots_[i].coro`): an accessor whose result refers to the
-      // container keeps the place inside the object.
+      // container keeps the place inside the object. So does a borrow the object lends by value and what it leads
+      // to: a lock guard and the value behind it (`m_.lock()->insert(x)`, or through a local guard), as Rust's
+      // `self.m.lock().insert(x)` needs `x` to outlive the object's lifetime parameter.
+      int locals = 0;
       for (int hops = 0; hops < 8; ++hops) {
         if (llvm::isa<CXXThisExpr>(e) || rootedAtThis(e))
           return true;
         if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow()) {
           e = strip(me->getBase());
+          continue;
+        }
+        // `*p`, `&x`: the place they lead to (a range-for's element is `*__begin`).
+        if (const auto *u = llvm::dyn_cast<UnaryOperator>(e);
+            u && (u->getOpcode() == UO_Deref || u->getOpcode() == UO_AddrOf)) {
+          e = strip(u->getSubExpr());
+          continue;
+        }
+        // A local that refers into the object: a guard or view made from it, a reference or pointer to one of its
+        // places, a range-for's element, iterator and range (`for (auto &s : slots_) s.bind(t)`).
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+          const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+          if (!vd || !vd->isLocalVarDecl() || !vd->getInit() || ++locals > 4)
+            return false;
+          const QualType t = vd->getType();
+          if (!t->isReferenceType() && !t->isPointerType() && !facts->carrier(t))
+            return false;
+          e = strip(vd->getInit());
           continue;
         }
         const Expr *obj = nullptr;
@@ -1761,8 +1782,17 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
           md = mc->getMethodDecl();
           obj = mc->getImplicitObjectArgument();
         }
-        if (!md || !obj || obj->getType()->isPointerType() || !md->getReturnType()->isReferenceType() ||
-            !(static_cast<int>(facts->memberResult(md)) & static_cast<int>(Facts::ResultFrom::object)))
+        if (!md || !obj || obj->getType()->isPointerType())
+          return false;
+        const QualType rt = md->getReturnType();
+        // A reference into the object; a pointer into it (a guard's `operator->`, an array's `begin()`); or a
+        // borrowing value it hands out (`lock()`, an iterator).
+        const bool arrow = rt->isPointerType();
+        const bool lent = !rt->isReferenceType() && !rt->isPointerType() && rt->isRecordType() && facts->carrier(rt);
+        // A pointer or lent value reaches what it borrows (the mutex the object lent a guard), not only itself.
+        const Facts::ResultFrom from = facts->memberResult(md);
+        // As memberElement: memory the object borrows (an iterator's element, a view's) is kept by it as well.
+        if ((!rt->isReferenceType() && !arrow && !lent) || from == Facts::ResultFrom::nothing)
           return false;
         e = strip(obj);
       }
@@ -1826,10 +1856,29 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       // stores what its own body stores.
       const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
       if (!o->throughCopies && md &&
-          (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || !facts->storesParam(md, 0, true)))
-        return true;
+          (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || !facts->storesParam(md, 0, true))) {
+        // Unless the value assigned is a borrow built from the parameter itself (`slot = x` converting `x` to an
+        // `optional<T &>` that refers to it): then the copy carries that borrow into the object.
+        found |= builtFromItself(c->getArg(1));
+        return !found;
+      }
       found |= facts->flowsFrom(c->getArg(1), *o);
       return !found;
+    }
+    // A temporary of a borrowing class whose constructor keeps the origin itself (`optional<T &>(x)`).
+    bool builtFromItself(const Expr *e) const {
+      e = e->IgnoreImplicit();
+      if (const auto *fc = llvm::dyn_cast<CXXFunctionalCastExpr>(e))
+        e = fc->getSubExpr()->IgnoreImplicit();
+      const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+      if (!ce || ce->getConstructor()->isCopyOrMoveConstructor() || !facts->carrier(ce->getType()))
+        return false;
+      const CXXConstructorDecl *ctor = ce->getConstructor();
+      for (unsigned k = 0; k < ce->getNumArgs() && k < ctor->getNumParams(); ++k)
+        if (ctor->getParamDecl(k)->getType()->isReferenceType() && facts->storesParam(ctor, k, true) &&
+            facts->flowsFrom(ce->getArg(k), *o))
+          return true;
+      return false;
     }
     // Construction in place, as optional and expected build their value: `new (&member) T(...)`.
     bool VisitCXXNewExpr(CXXNewExpr *n) {

@@ -150,6 +150,9 @@ Also changed:
   narrow types; string padding, replacement, assignment and growth; `token_bucket` overflow;
   `ring_buffer::align_write_head`; `shuffle` self-swaps; `lru_cache::try_put` error handling.
 - `io::basic_reactor::poll` runs each object at most once per pass.
+- reloco-tidy: a member that stores an argument through a lock guard, a range-for element, a local reference or an
+  `optional<T &>` assignment now needs (and justifies) `lifetime_capture_by(this)`; passing a `&` argument on to a
+  member that stores it is no longer reported as a use while the object borrows it (A2).
 - `json_reader` and `cbor_reader` errors are final.
 - Builds: gcc 11 and 12; GCC warnings (`crc.hpp`, `expected<void, E>`, tests); macOS (`io/posix.ipp`); MSVC
   (`thread_scope::spawn`, io callbacks that take no handle). Clang builds add `-Wshadow-uncaptured-local`, so they
