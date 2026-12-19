@@ -204,7 +204,7 @@ private:
       for (auto [l, slot] : got) {
         if (x.select && slot && slot != x.select && facts_.slotOf(x.selectIn, slot))
           continue; // held in another slot of the value: not what the result reads
-        out.insert({l, x.into ? x.into : x.keepSlots ? slot : nullptr});
+        out.insert({x.shared ? body_.loans[l].sharedTwin : l, x.into ? x.into : x.keepSlots ? slot : nullptr});
       }
     }
     return out;
@@ -319,8 +319,8 @@ private:
     const unsigned r = op.place.root;
     for (auto [target, targetSlot] : s.holds[r]) {
       const Loan &t = body_.loans[target];
-      if (t.weak)
-        continue;
+      if (t.weak || t.shared)
+        continue; // a closure's capture, or a place only lent shared: writing through r does not write it
       for (unsigned l : live.set_bits()) {
         if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s))
           continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value

@@ -13,6 +13,9 @@
 //    vector self-insert): the callee cannot know the two alias.
 //  * Reading the object while a mutable borrow is alive is allowed (Rust rejects it): with the two rules above
 //    such a read can no longer reach memory a write invalidates.
+//  * A borrow lent through `&self` (a const member function whose result borrows the object, as Rust's
+//    `fn alloc(&self) -> &mut T`) is shared, with what the object borrows: writing through the result does not
+//    write them, so a bump allocator's allocations live together. Writing the object itself still conflicts.
 //  * Any write conflicts with live borrows of the place it writes, as in Rust, even one that frees nothing.
 //    A range-for's hidden begin and end iterators are one borrow, as Rust's iter_mut is: element writes in the
 //    loop body do not conflict with the end iterator.
@@ -366,4 +369,86 @@ void good_parameter_iterator_ends_before_push() {
   toy::vec<int> v = b1::numbers(1);
   good_parameter_iterator_ends_before_push_impl(v);
   sink(v[0]);
+}
+
+namespace b1_bump {
+// A bump allocator over a caller's buffer, as Rust's bumpalo: `take(&self) -> &mut [T]` hands out disjoint parts.
+struct view {
+  RULES_UNSAFE("points at n ints of a buffer the view borrows") int *p = nullptr;
+  std::size_t n = 0;
+  int &operator[](std::size_t i) const {
+    if (i >= n)
+      __builtin_trap();
+    RULES_UNSAFE("i < n") { return p[i]; }
+  }
+};
+struct buffer {
+  RULES_UNSAFE("indexed only through all(), which keeps its 8") int items[8] = {};
+  view all() [[clang::lifetimebound]] {
+    RULES_UNSAFE("the view covers the 8 items") { return view{items, 8}; }
+  }
+};
+class bump {
+public:
+  explicit bump(view b [[clang::lifetimebound]]) : buf_(b) {}
+  view take(std::size_t n) const [[clang::lifetimebound]] {
+    RULES_UNSAFE("pos_ only grows until reset, which takes the allocator exclusively: parts never overlap") {
+      if (n > buf_.n - pos_)
+        return view{};
+      const view part{buf_.p + pos_, n};
+      pos_ += n;
+      return part;
+    }
+  }
+  void reset() {
+    RULES_UNSAFE("a write through the exclusive object: no part is alive") { pos_ = 0; }
+  }
+
+private:
+  view buf_;
+  RULES_UNSAFE("a Cell: only take and reset touch it, neither while the other runs") mutable std::size_t pos_ = 0;
+};
+} // namespace b1_bump
+
+// case: good bump_allocations_live_together run
+void good_bump_allocations_live_together() {
+  b1_bump::buffer b;
+  const b1_bump::bump a{b.all()};
+  const b1_bump::view x = a.take(2);
+  const b1_bump::view y = a.take(2);
+  x[0] = 1;
+  y[0] = 2;
+  x[1] = 3;
+  sink(x[0] + y[0]);
+}
+
+// case: bad bump_reset_while_allocated
+void bad_bump_reset_while_allocated() {
+  b1_bump::buffer b;
+  b1_bump::bump a{b.all()};
+  const b1_bump::view x = a.take(2);
+  a.reset(); // expect: reloco-borrow
+  const b1_bump::view y = a.take(2);
+  x[0] = 1;
+  sink(y[0]);
+}
+
+// case: bad bump_write_buffer_while_allocated
+void bad_bump_write_buffer_while_allocated() {
+  b1_bump::buffer b;
+  const b1_bump::bump a{b.all()};
+  const b1_bump::view x = a.take(2);
+  b = b1_bump::buffer{}; // expect: reloco-borrow
+  sink(x[0]);
+}
+
+// case: bad bump_allocation_outlives_buffer run
+void bad_bump_allocation_outlives_buffer() {
+  b1_bump::view x;
+  {
+    b1_bump::buffer b;
+    const b1_bump::bump a{b.all()}; // expect: reloco-borrow
+    x = a.take(2);                  // expect: reloco-borrow
+  }
+  sink(x[0]);
 }

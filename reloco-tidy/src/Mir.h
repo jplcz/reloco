@@ -50,6 +50,11 @@ struct Loan {
   // other accesses in between.
   bool weak = false;
   LoanId strongTwin = 0; // for a weak loan: the loan a reference returned by the closure holds
+  // Held through a shared borrow (Rust: what `&'a self` or a `&'a T` parameter lends): the holder may read the place
+  // but writing through the holder does not write it, as Rust's `fn alloc(&self) -> &mut T` hands out memory that
+  // is not `self`. Writing the place itself still conflicts with the loan. Every loan has one twin of each kind.
+  bool shared = false;
+  LoanId sharedTwin = 0;
   clang::SourceLocation origin;
 };
 
@@ -65,6 +70,7 @@ struct Source {
   const clang::CXXRecordDecl *selectIn = nullptr; // the class whose slots select tells apart
   const clang::FieldDecl *into = nullptr;
   bool keepSlots = true;
+  bool shared = false; // the loans are held through a shared borrow (Loan::shared)
 };
 using Sources = llvm::SmallVector<Source, 2>;
 

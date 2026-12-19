@@ -111,6 +111,8 @@ Also changed:
   `RELOCO_STATIC_STR` field as `&'static str`: Send, Sync and not an unsafe field type (D1).
 - reloco-tidy: making a pointer from an address (`reinterpret_cast<T *>(addr)`) is safe, as Rust's
   `addr as *const T`; dereferencing it stays unsafe (C14).
+- reloco-tidy: a const member function whose result borrows the object lends it shared, as Rust's `fn alloc(&self)
+  -> &mut T`: writing through one result no longer conflicts with another, so bump allocations live together (B1).
 - `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed

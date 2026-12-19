@@ -330,14 +330,24 @@ private:
     l.place = p;
     l.weak = weak;
     l.origin = at;
-    body_.loans.push_back(l);
-    const LoanId id = static_cast<LoanId>(body_.loans.size() - 1);
+    const LoanId id = withSharedTwin(l);
     if (weak) {
       Loan strong = l;
       strong.weak = false;
-      body_.loans.push_back(strong);
-      body_.loans[id].strongTwin = static_cast<LoanId>(body_.loans.size() - 1);
+      const LoanId sid = withSharedTwin(strong);
+      body_.loans[id].strongTwin = sid;
+      body_.loans[body_.loans[id].sharedTwin].strongTwin = body_.loans[sid].sharedTwin;
     }
+    return id;
+  }
+
+  // Adds the loan and its shared twin; a shared loan is its own twin.
+  LoanId withSharedTwin(Loan l) {
+    const auto id = static_cast<LoanId>(body_.loans.size());
+    l.sharedTwin = id + 1;
+    body_.loans.push_back(l);
+    l.shared = true;
+    body_.loans.push_back(l);
     return id;
   }
 
@@ -530,8 +540,13 @@ private:
   // argument carries when it keeps only that; by value, what it carries.
   void argument(QualType param, const Expr *a, bool itself, Sources &out) {
     if (param->isReferenceType()) {
-      if (itself)
+      if (itself) {
+        // A `const T&` the result borrows lends it shared (Rust: `fn f(a: &'a A) -> &'a mut T`).
+        const size_t first = out.size();
         bind(a, out);
+        if (param->getPointeeType().isConstQualified())
+          markShared(out, first);
+      }
       copyOf(a, out);
       return;
     }
@@ -582,6 +597,11 @@ private:
       return;
     }
     const auto from = static_cast<int>(facts_.memberResult(md));
+    // A const member function whose result borrows the object lends it shared (Rust: `fn f(&'a self) -> &'a mut T`),
+    // and with it what the object borrows: reached through `&'a self`, a `&'b mut` field gives only shared access.
+    // A view's const accessor that passes on only what the view borrows (`span::operator[] const`) keeps its kind.
+    const size_t firstObject = out.size();
+    const bool sharedSelf = md->isConst() && (from & static_cast<int>(Facts::ResultFrom::object));
     if (from & static_cast<int>(Facts::ResultFrom::object)) {
       // `p->f()`: the object is `*p`, a reborrow through the pointer (Rust: `(*p).f()`), not a borrow of `p`.
       auto pp = obj->getType()->isPointerType() && !llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts())
@@ -615,7 +635,14 @@ private:
           out[k].keepSlots = false;
         }
     }
+    if (sharedSelf)
+      markShared(out, firstObject);
     args(md, range, skip, out);
+  }
+
+  static void markShared(Sources &out, size_t first) {
+    for (size_t k = first; k < out.size(); ++k)
+      out[k].shared = true;
   }
 
   void emit(Op op) { ops_->push_back(std::move(op)); }
