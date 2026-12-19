@@ -26,12 +26,12 @@ using reloco::error;
 
 namespace {
 
-reloco::span<const std::byte> bytes_of(const std::vector<std::uint8_t> &v) {
+reloco::span<const std::byte> bytes_of(const std::vector<std::uint8_t> &v RELOCO_LIFETIMEBOUND) {
   const reloco::span<const std::uint8_t> s(v.data(), v.size());
   return s.as_bytes();
 }
 
-reloco::span<const std::byte> bytes_of(const std::string &v) {
+reloco::span<const std::byte> bytes_of(const std::string &v RELOCO_LIFETIMEBOUND) {
   const reloco::span<const char> s(v.data(), v.size());
   return s.as_bytes();
 }

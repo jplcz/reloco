@@ -50,8 +50,9 @@ static_assert(can_borrow_temporary_span_unsafe_front<reloco::span<int>>::value);
 static_assert(can_borrow_temporary_span_unsafe_back<reloco::span<int>>::value);
 
 // Compiled with -Wreturn-stack-address and -Wlifetime-safety: an element of a by-value span outlives the span.
-int &first_of(reloco::span<int> values) { return values.front(); }
-reloco::result<int &> try_first_of(reloco::span<int> values) { return values.try_front(); }
+// lifetimebound on a view by value: the result borrows what the view refers to (Rust: `&'a [T] -> &'a T`).
+int &first_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) { return values.front(); }
+reloco::result<int &> try_first_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) { return values.try_front(); }
 
 } // namespace
 

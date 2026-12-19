@@ -16,6 +16,7 @@
 #include "rules.hpp"
 
 #include <reloco/arena_allocator.hpp>
+#include <reloco/array.hpp>
 #include <reloco/c_fd.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
@@ -24,6 +25,7 @@
 #include <reloco/error.hpp>
 #include <reloco/expected.hpp>
 #include <reloco/optional_ref.hpp>
+#include <reloco/span.hpp>
 #include <reloco/vector.hpp>
 
 #include <functional>
@@ -234,4 +236,33 @@ reloco::result<const int &> bad_returned_result_ref_to_a_local() {
   const int local = 3;
   const reloco::result<const int &> found = local; // expect: reloco-borrow
   return found;
+}
+
+namespace b6_span {
+// Rust: `fn first(v: &'a [i32]) -> Result<&'a i32, Error>`: the element borrows the data, not the span object.
+reloco::result<int &> first(reloco::span<int> values RELOCO_LIFETIMEBOUND) { return values.try_front(); }
+reloco::result<int &> first_through_try(reloco::span<int> values RELOCO_LIFETIMEBOUND) {
+  int &found = RELOCO_TRY(first(values));
+  return found;
+}
+} // namespace b6_span
+
+// case: good element_of_a_by_value_span_outlives_the_span
+int good_element_of_a_by_value_span_outlives_the_span() {
+  reloco::array<int, 2> values{{1, 2}};
+  const reloco::result<int &> found = b6_span::first(values.as_span());
+  return found ? *found : 0;
+}
+
+// case: bad result_ref_through_try_outlives_its_referent
+// RELOCO_TRY on a reference result passes the borrow on.
+void bad_result_ref_through_try_outlives_its_referent() {
+  reloco::result<int &> found = reloco::unexpected(reloco::error::not_found);
+  {
+    reloco::array<int, 2> values{{1, 2}};
+    found = b6_span::first_through_try(values.as_span()); // expect: reloco-borrow
+  }
+  if (found) {
+    sink(*found);
+  }
 }

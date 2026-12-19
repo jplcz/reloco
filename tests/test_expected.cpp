@@ -380,14 +380,14 @@ struct base {
 };
 struct derived : base {};
 
-reloco::result<int &> find(reloco::span<int> values, std::size_t index) {
+reloco::result<int &> find(reloco::span<int> values RELOCO_LIFETIMEBOUND, std::size_t index) {
   if (index >= values.size()) {
     return reloco::unexpected(reloco::error::out_of_bounds);
   }
   return values[index];
 }
 
-reloco::result<int &> second_of(reloco::span<int> values) {
+reloco::result<int &> second_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) {
   int &found = RELOCO_TRY(find(values, 1));
   return found;
 }

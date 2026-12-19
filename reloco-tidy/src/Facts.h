@@ -119,6 +119,8 @@ public:
 
   // The value of `e` may carry a borrow that comes from `o`.
   bool flowsFrom(const clang::Expr *e, const Origin &o);
+  // A view built from the origin itself (`std::reference_wrapper<T>(x)`): what it hands out refers to the origin.
+  bool viewOfItself(const clang::Expr *obj, const Origin &o, int depth);
 
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);

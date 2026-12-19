@@ -81,6 +81,9 @@ Other breaking changes:
 - `optional` and `expected` have a hidden trailing template parameter (so clang's lifetime analysis can tell the
   owning and reference forms apart); forward-declare them only through `optional.hpp`/`expected.hpp`.
 - `mutable_container_ref::try_at(key)` borrows the key, as `at(key)` does.
+- What `span` hands out (elements, `data()`, iterators, subviews) borrows the viewed data, not the span object, as
+  with Rust's `&'a [T]`: reading through a temporary span is allowed, and a function returning into a by-value span
+  parameter marks it `RELOCO_LIFETIMEBOUND`. Tree and ring-buffer iterators' `*` borrow the container, not the iterator.
 - `flatten()`/`flat_map()` over ranges held by value yield elements by value (the references dangled).
 - `arena_mark` is a plain value.
 - `optional<T>` of a trivially copyable `T` is trivially copyable and `constexpr`, as Rust's `Option<T: Copy>`: a
@@ -130,7 +133,8 @@ Also changed:
   catch the shadowing GCC's `-Wshadow` reports.
 - reloco-tidy: derived facts no longer depend on query order; stores through references, views, element
   accessors and members of a returned local are tracked; a raw pointer handed back to its source's unsafe function no longer makes it borrow from
-  itself; `std::copy`'s result; overstated `lifetimebound` is reported.
+  itself; `std::copy`'s result; overstated `lifetimebound` is reported; borrows through `RELOCO_TRY` (statement
+  expressions), `std::reference_wrapper` and `expected<T &, E>`'s constructor are tracked.
 
 ## v0.9.0
 

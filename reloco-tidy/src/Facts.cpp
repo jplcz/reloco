@@ -1230,10 +1230,14 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         classify(cast->getSubExpr(), deref);
         return;
       }
-      // `p_->m` with p_ a pointer field of this: a member of what p_ points to, not of this object (a ring
-      // iterator's `buf_->data_`, a tree iterator's `node_->storage`). It is classified as `*p_`: the object's own
-      // memory if it owns p_, else what the object borrows.
-      if (const auto *am = llvm::dyn_cast<MemberExpr>(e); am && am->isArrow()) {
+      // `p_->m` with p_ a pointer field of a Copy handle (a ring iterator's `buf_->data_`, a tree iterator's
+      // `node_->storage`): a member of what p_ points to, not of the handle. It is classified as `*p_`: the
+      // object's own memory if it owns p_, else what the object borrows, as Rust's `Iter<'a, T>` yields `&'a T`.
+      // A class with a destructor (a lock guard) ends a lease when it goes: what it hands out borrows it, as
+      // MutexGuard's deref borrows the guard.
+      const CXXRecordDecl *self = md ? md->getParent()->getDefinition() : nullptr;
+      if (const auto *am = llvm::dyn_cast<MemberExpr>(e);
+          am && am->isArrow() && self && self->hasTrivialDestructor()) {
         const auto *base = llvm::dyn_cast<MemberExpr>(strip(am->getBase()));
         const auto *field = base ? llvm::dyn_cast<FieldDecl>(base->getMemberDecl()) : nullptr;
         if (field && field->getType()->isPointerType() && rootedAtThis(base)) {
@@ -1299,8 +1303,13 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       }
       if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e)) {
         if (bo->isAdditiveOp()) {
-          classify(bo->getLHS());
-          classify(bo->getRHS());
+          // Pointer arithmetic (`base + index_`): the pointer carries the borrow, the offset is a number.
+          const bool lhsPointer = bo->getLHS()->getType()->isPointerType();
+          const bool rhsPointer = bo->getRHS()->getType()->isPointerType();
+          if (lhsPointer || !rhsPointer)
+            classify(bo->getLHS());
+          if (rhsPointer || !lhsPointer)
+            classify(bo->getRHS());
         }
         return;
       }
@@ -1404,7 +1413,46 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   return settle(result_, key, v.result, before);
 }
 
+// The value of a GNU statement expression (`({ ...; x; })`, as RELOCO_TRY expands to): its last expression.
+static const Expr *stmtExprValue(const StmtExpr *se) {
+  const CompoundStmt *cs = se->getSubStmt();
+  if (!cs || cs->body_empty())
+    return nullptr;
+  return llvm::dyn_cast<Expr>(cs->body_back());
+}
+
 bool Facts::flowsFrom(const Expr *e, const Origin &o) { return flows(e, o, 0); }
+
+// A view (std's, or a [[gsl::Pointer]] class) built from the origin itself: its constructor keeps the argument
+// itself, as `std::reference_wrapper<T>(x)` does. What the view hands out then refers to the origin itself.
+bool Facts::viewOfItself(const Expr *obj, const Origin &o, int depth) {
+  obj = strip(obj);
+  if (!obj || depth > 16 || !obj->getType()->getAsCXXRecordDecl())
+    return false;
+  const CXXRecordDecl *rd = obj->getType()->getAsCXXRecordDecl();
+  if (stdKind(rd) != StdKind::view && !rd->hasAttr<PointerAttr>())
+    return false;
+  if (const auto *se = llvm::dyn_cast<StmtExpr>(obj))
+    return viewOfItself(stmtExprValue(se), o, depth + 1);
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(obj)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+    if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
+      return false;
+    llvm::SmallVector<const Expr *, 4> values;
+    localValues(vd, values);
+    for (const Expr *v : values)
+      if (viewOfItself(v, o, depth + 1))
+        return true;
+    return false;
+  }
+  const auto *ce = llvm::dyn_cast<CXXConstructExpr>(obj);
+  if (!ce || copyOrConvertingMove(ce->getConstructor()))
+    return false;
+  for (unsigned i = 0; i < ce->getNumArgs(); ++i)
+    if (storesParam(ce->getConstructor(), i, true) && flows(ce->getArg(i), o, depth + 1))
+      return true;
+  return false;
+}
 
 // The local variable's value: its initialiser and every assignment to it, or to a member of it (`e.key = k`: the
 // local then carries what `k` borrows), in its function.
@@ -1523,6 +1571,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     }
   }
   e = strip(e);
+  if (const auto *se = llvm::dyn_cast<StmtExpr>(e))
+    return flows(stmtExprValue(se), o, depth + 1);
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
     return flows(ce->getSubExpr(), o, depth + 1);
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
@@ -1595,8 +1645,9 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       const QualType at = ce->getArg(i)->getType().getNonReferenceType();
       const CXXRecordDecl *ard = at->getAsCXXRecordDecl();
       // Only a computed pointer (`ptr()`, `&member`): a named one (`value`) copied is a copy of the origin itself.
+      // A forwarding constructor (`expected(U &&)`) binds it to a materialized temporary: still a computed value.
       const bool pointerValue =
-          (at->isPointerType() || (ard && ard->hasAttr<PointerAttr>())) && ce->getArg(i)->IgnoreImpCasts()->isPRValue();
+          (at->isPointerType() || (ard && ard->hasAttr<PointerAttr>())) && strip(ce->getArg(i))->isPRValue();
       if ((copyLike || paramFlows(ctor, i, !o.throughCopies && !byValueClass(ctor, i) && !pointerValue)) &&
           flows(ce->getArg(i), o, depth + 1))
         return true;
@@ -1634,9 +1685,16 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       if (r)
         return true;
     } else if (obj && flows(obj, o, depth + 1)) {
-      // Not through copies: only a result that borrows the object itself refers to the origin.
+      // Not through copies: only a result that borrows the object itself refers to the origin, or a reference a
+      // view built from the origin itself hands out (`std::reference_wrapper<T> w(x); return w.get();`). A value
+      // such a view returns (a parser's result) carries only what the origin borrows.
       const auto from = static_cast<int>(memberResult(md));
       if (o.throughCopies ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
+        return true;
+      const QualType ret = md->getReturnType();
+      if (!o.throughCopies && (ret->isReferenceType() || ret->isPointerType()) &&
+          (from & static_cast<int>(ResultFrom::objectsBorrows)) != 0 && !memberResultInner(md) &&
+          viewOfItself(obj, o, depth + 1))
         return true;
     }
     for (unsigned i = 0; i < mc->getNumArgs(); ++i)
@@ -2025,6 +2083,8 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
     return levelOf(fe->getSubExpr(), o, depth + 1);
   if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
     return levelOf(bt->getSubExpr(), o, depth + 1);
+  if (const auto *se = llvm::dyn_cast<StmtExpr>(e))
+    return levelOf(stmtExprValue(se), o, depth + 1);
   if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e)) // a place holding the value
     return addLevel(levelOf(mt->getSubExpr(), o, depth + 1), -1);
   if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {

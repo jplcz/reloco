@@ -28,6 +28,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
 #include <iterator>
 #include <span>
 #include <string>
@@ -447,4 +448,72 @@ d1_member::entry d1_member_length(std::string_view key) {
   d1_member::entry e;
   e.length = static_cast<int>(key.size());
   return e;
+}
+
+namespace d1_handle {
+struct node {
+  int items[4] = {1, 2, 3, 4};
+};
+} // namespace d1_handle
+
+// case: good copy_handle_hands_out_what_it_points_to
+// A Copy handle (an iterator over nodes it does not own): what it reaches through its pointer is the node's, not
+// the handle's, as Rust's `Iter<'a, T>` yields `&'a T`.
+namespace d1_handle {
+class [[gsl::Pointer]] cursor {
+public:
+  explicit cursor(const node &n [[clang::lifetimebound]]) : node_(&n) {}
+  const int &operator*() const {
+    RULES_UNSAFE("node_ is the node this cursor was built from") { return *(node_->items + index_); }
+  }
+
+private:
+  const node *node_;
+  int index_ = 0;
+};
+} // namespace d1_handle
+int d1_cursor_reads(const d1_handle::node &n) {
+  const d1_handle::cursor c(n);
+  return *c;
+}
+
+// case: bad guard_hands_out_a_borrow_of_itself
+// A guard ends a lease when it goes (a lock guard): what it hands out borrows the guard, as MutexGuard's deref does.
+namespace d1_handle {
+class [[gsl::Pointer]] guard {
+public:
+  explicit guard(node &n [[clang::lifetimebound]]) : node_(&n) {}
+  guard(const guard &) = delete;
+  guard &operator=(const guard &) = delete;
+  ~guard() {
+    RULES_UNSAFE("node_ is the node this guard was built from") { node_->items[0] = 0; }
+  }
+  int &operator*() const { // expect: reloco-annotation
+    RULES_UNSAFE("node_ is the node this guard was built from") { return node_->items[1]; }
+  }
+
+private:
+  node *node_;
+};
+} // namespace d1_handle
+int d1_guard_reads(d1_handle::node &n) {
+  const d1_handle::guard g(n);
+  return *g;
+}
+
+// case: bad reference_wrapper_local_needs_the_hint
+// A reference_wrapper built from the argument hands the argument itself back.
+int &d1_through_wrapper(int &x) { // expect: reloco-annotation
+  std::reference_wrapper<int> w(x);
+  return w;
+}
+
+// case: bad statement_expression_needs_the_hint
+// A GNU statement expression (as RELOCO_TRY expands to) is its last expression.
+std::string_view d1_through_statement_expression(std::string_view text) { // expect: reloco-annotation
+  std::string_view head = __extension__({
+    std::string_view rest = text;
+    rest.substr(0, 1);
+  });
+  return head;
 }

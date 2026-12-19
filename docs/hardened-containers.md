@@ -207,9 +207,11 @@ trust boundaries.
 
 `reloco::expected` deletes dereference and pointer-style accessors on
 temporary result objects where the returned value could dangle after the full
-expression. `reloco::span<T>` similarly rejects indexing, pointer access,
-and iterator access on temporary span objects. `reloco::string_view` also
-rejects construction from a temporary owning string.
+expression. `reloco::string_view` rejects construction from a temporary owning
+string, and `reloco::span<T>` construction from a temporary container. Like a
+Rust slice, what a span hands out (elements, `data()`, iterators, subviews)
+borrows the viewed data, not the span object, so reading through a temporary
+span is fine.
 
 ```cpp
 std::string storage = load_name();
