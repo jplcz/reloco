@@ -102,7 +102,56 @@ task<void> write_letters(const reactor &re, char c, int n, std::string &log) {
   }
 }
 
+task<void> wait_then_log(const reactor &re, const reactor::event &ev, char c, std::string &log) {
+  auto w = co_await io::wait_event(re, ev);
+  co_await std::move(w);
+  log += c;
+}
+
+reloco::local_task<void> wait_with_timeout(const reactor &re, const reactor::event &ev, error &got) {
+  auto w = co_await io::with_timeout(re, duration::from_secs(2),
+                                     [&re, &ev](const auto &sig) noexcept { return io::wait_event(re, ev, sig); });
+  got = w ? error{} : w.error();
+}
+
+reloco::local_task<void> set_after(const reactor &re, const reactor::event &ev, duration d) {
+  (void)co_await io::sleep_for(re, d);
+  ev.set();
+}
+
 } // namespace
+
+TEST_F(IoCoroutineTest, EventResumesEveryWaitingTask) {
+  reactor::event ev(r);
+  std::string log;
+  ASSERT_TRUE(io::spawn(r, wait_then_log(r, ev, 'a', log)));
+  ASSERT_TRUE(io::spawn(r, wait_then_log(r, ev, 'b', log)));
+  (void)r.poll();
+  (void)r.poll();
+  EXPECT_EQ(log, "");
+  ASSERT_TRUE(io::spawn(r, set_after(r, ev, duration::from_secs(1))));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(log.size(), 2U);
+  ASSERT_TRUE(io::spawn(r, wait_then_log(r, ev, 'c', log))); // set: finishes at once
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(log.size(), 3U);
+}
+
+TEST_F(IoCoroutineTest, EventWaitTimesOutOrIsSetInTime) {
+  reactor::event ev(r);
+  error got = error::invalid_state;
+  const auto start = now();
+  ASSERT_TRUE(io::spawn(r, wait_with_timeout(r, ev, got)));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error::timed_out);
+  EXPECT_EQ((now() - start).as_secs(), 2U);
+
+  got = error::invalid_state;
+  ASSERT_TRUE(io::spawn(r, wait_with_timeout(r, ev, got)));
+  ASSERT_TRUE(io::spawn(r, set_after(r, ev, duration::from_secs(1))));
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(got, error{});
+}
 
 TEST_F(IoCoroutineTest, WaitReadyResumesOnReadiness) {
   manual_source rx;
@@ -441,3 +490,70 @@ TEST(IoCoroutineThreads, ScheduleOnAStrandSerializes) {
 }
 
 #endif
+
+namespace {
+reloco::local_task<int> sleep_then_value(const reactor &re, int v) {
+  auto s = co_await io::sleep_for(re, duration::from_secs(10));
+  co_await std::move(s);
+  co_return v;
+}
+
+reloco::local_task<void> join_and_log(io::task_handle<reactor, int> &h, std::string &log) {
+  auto v = co_await h.join();
+  log += v ? std::to_string(v.value()) : std::string("err");
+}
+} // namespace
+
+TEST_F(IoCoroutineTest, TaskHandleJoinsTheOutcome) {
+  io::task_handle<reactor, int> h(r);
+  std::string log;
+  ASSERT_TRUE(h.spawn(sleep_then_value(r, 7)));
+  EXPECT_TRUE(h.running());
+  EXPECT_EQ(h.spawn(sleep_then_value(r, 8)).error(), error::busy);
+  ASSERT_TRUE(io::spawn(r, join_and_log(h, log)));
+  EXPECT_TRUE(r.run()); // the handle keeps run() going until the task ends
+  EXPECT_FALSE(h.running());
+  EXPECT_EQ(log, "7");
+  ASSERT_TRUE(h.spawn(sleep_then_value(r, 9))); // reusable once finished
+  EXPECT_TRUE(r.run());
+  auto v = h.take();
+  ASSERT_TRUE(v);
+  EXPECT_EQ(v.value(), 9);
+}
+
+TEST_F(IoCoroutineTest, TaskHandleAbortEndsASuspendedTask) {
+  io::task_handle<reactor, int> h(r);
+  std::string log;
+  ASSERT_TRUE(h.spawn(sleep_then_value(r, 7)));
+  ASSERT_TRUE(io::spawn(r, join_and_log(h, log)));
+  (void)r.poll();
+  (void)r.poll();
+  const auto start = now();
+  h.abort();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(log, "err");
+  EXPECT_EQ(now(), start); // the sleep was cancelled, not waited out
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoCoroutineTest, TaskHandleDestroyedWhileRunningCancelsItsWaits) {
+  {
+    io::task_handle<reactor, int> h(r);
+    ASSERT_TRUE(h.spawn(sleep_then_value(r, 7)));
+    (void)r.poll();
+    EXPECT_GT(r.outstanding_work(), 0U);
+  }
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoCoroutineTest, TaskHandleAbortNowEndsItAtOnce) {
+  io::task_handle<reactor, int> h(r);
+  ASSERT_TRUE(h.spawn(sleep_then_value(r, 7)));
+  (void)r.poll();
+  h.abort_now();
+  EXPECT_FALSE(h.running());
+  EXPECT_EQ(h.take().error(), error::operation_canceled);
+  ASSERT_TRUE(h.spawn(sleep_then_value(r, 8))); // free for the next task right away
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(h.take().value(), 8);
+}

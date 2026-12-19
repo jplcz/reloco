@@ -129,6 +129,9 @@ template <typename Reactor>
 inline constexpr bool handlers_cross_threads = std::is_same_v<typename Reactor::threading_type, multi_threaded>;
 template <typename Reactor> class io_watch;
 template <typename Reactor> class io_timer;
+template <typename Reactor> class io_poller;
+template <typename Reactor> class io_event;
+template <typename Reactor> class io_event_waiter;
 template <typename Reactor> class io_completion;
 template <typename Reactor> class io_poster;
 template <typename Reactor> class io_stopper;
@@ -371,7 +374,6 @@ private:
   interrupt_fn interrupt_;
   void *ctx_;
 };
-
 
 // A callback that does not take the object it is registered on (`f()`, or `f(events)` for a watch), called the way
 // the object calls its handler. A named class rather than a lambda: MSVC cannot use a closure type declared inside
@@ -883,6 +885,209 @@ private:
   mutable bool pending_{false}; // in the timer tree
 };
 
+// ---- poller -----------------------------------------------------------------------------------------------------
+
+/**
+ * @brief A callback the reactor runs once every round while it is armed, for hardware it cannot wait on: a device
+ * without an interrupt that must be polled (a NIC, a USB host controller, a UART), or a superloop step.
+ *
+ * While a poller is armed the reactor never sleeps: each round runs every armed poller once, interleaved with the
+ * other ready callbacks (a poller goes back to the end of the queue after it runs), and lets the platform collect
+ * readiness without waiting, so watches and timers keep firing. An armed poller counts as work: `run` does not
+ * return for lack of it. Stop it (`stop`, or destroy it) to let the reactor sleep again.
+ */
+template <typename Reactor> class io_poller final : public detail::ready_node {
+public:
+  using handler_type = inplace_function<void(const io_poller &), RELOCO_IO_HANDLER_CAPACITY>;
+
+  io_poller() noexcept : ready_node(ops) {}
+  ~io_poller() {
+    if (reactor_) {
+      RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
+                    "so the reactor outlives the handle; destroy_poller takes it out of the queues under the lock "
+                    "before it dies") {
+        reactor_->destroy_poller(*this);
+      }
+    }
+  }
+  io_poller(const io_poller &) = delete;
+  io_poller &operator=(const io_poller &) = delete;
+
+  /**
+   * @brief The callback. It may take the poller (`f(const io_poller &self)`) to stop it: it cannot borrow the
+   * poller that holds it (Rust's borrow rules).
+   */
+  template <typename F> void on_poll(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+    if constexpr (std::is_invocable_v<std::decay_t<F> &, const io_poller &>)
+      handler_ = std::forward<F>(f);
+    else
+      handler_ = detail::ignore_self<std::decay_t<F>, io_poller>{std::forward<F>(f)};
+  }
+
+  /** @brief Arms the poller on @p reactor: its callback runs from the next round on, every round. */
+  void start(const Reactor &reactor RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    reactor.start_poller(mut_as<io_poller>());
+  }
+
+  /** @brief Disarms it, including a round queued but not yet run. Inside its own callback, it is not run again.
+   * Does not wait for a callback running on another thread. @return Whether it was armed. */
+  bool stop() const noexcept {
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; stop_poller unlinks it under the lock") {
+      return reactor_ ? reactor_->stop_poller(mut_as<io_poller>()) : false;
+    }
+  }
+
+  /** @brief Armed: runs every round. */
+  [[nodiscard]] bool armed() const noexcept {
+    RELOCO_UNSAFE("the handle's reactor_ was bound from a reference it captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so "
+                  "the reactor outlives the handle; the flag is read under the lock") {
+      return reactor_ ? reactor_->read_locked(armed_) : false;
+    }
+  }
+
+private:
+  friend Reactor;
+
+  static bool prepare(detail::ready_node &node, std::uint32_t) noexcept {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type (io_poller::ops)") {
+      return static_cast<io_poller &>(node).armed_;
+    }
+  }
+  static void invoke(detail::ready_node &node) noexcept {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; the reactor runs one "
+                  "invocation of a node at a time") {
+      auto &self = static_cast<io_poller &>(node);
+      self.handler_(self);
+    }
+  }
+  static void finish(detail::ready_node &node) noexcept {
+    RELOCO_UNSAFE("ops_ is the table of the type that built this node, so the node is that type; reactor_ is bound "
+                  "before a poller is armed, and finish runs under its lock") {
+      auto &self = static_cast<io_poller &>(node);
+      if (self.armed_) {
+        self.reactor_->requeue_poller(self);
+      }
+    }
+  }
+  static constexpr node_ops ops{&io_poller::prepare, &io_poller::invoke, &io_poller::finish};
+
+  RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
+                "callback protocol")
+  mutable handler_type handler_{};
+  RELOCO_UNSAFE("bound at the first start under the reactor's lock, and kept until the handle is destroyed")
+  mutable value_ptr<const Reactor> reactor_;
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable bool armed_{false};
+};
+
+// ---- event ------------------------------------------------------------------------------------------------------
+
+/**
+ * @brief A manual-reset event: a flag that callbacks wait on. `set` runs every waiting callback (each posted to the
+ * reactor as a completion) and leaves the flag set, so a later wait finishes at once, until `reset`. For a waiter
+ * that also needs a time limit, combine it with a timer, or in a coroutine use `with_timeout(r, d, wait_event)`.
+ */
+template <typename Reactor> class RELOCO_POINTER io_event {
+public:
+  explicit io_event(const Reactor &reactor RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : reactor_(std::addressof(reactor)) {}
+  ~io_event() {
+    RELOCO_UNSAFE("reactor_ was bound from a reference the event captures (RELOCO_LIFETIME_CAPTURE_BY_THIS), so the "
+                  "reactor outlives it; drop_event_waiters unlinks every waiter under the lock") {
+      reactor_->drop_event_waiters(*this);
+    }
+  }
+  io_event(const io_event &) = delete;
+  io_event &operator=(const io_event &) = delete;
+
+  /** @brief Sets the flag and posts every waiting callback. */
+  void set() const noexcept {
+    RELOCO_UNSAFE("reactor_ was bound from a reference the event captures, so the reactor outlives it") {
+      reactor_->set_event(*this);
+    }
+  }
+  /** @brief Clears the flag: waits from now on wait for the next `set`. */
+  void reset() const noexcept {
+    RELOCO_UNSAFE("reactor_ was bound from a reference the event captures, so the reactor outlives it") {
+      reactor_->reset_event(*this);
+    }
+  }
+  [[nodiscard]] bool is_set() const noexcept {
+    RELOCO_UNSAFE("reactor_ was bound from a reference the event captures, so the reactor outlives it; the flag is "
+                  "read under the lock") {
+      return reactor_->read_locked(set_);
+    }
+  }
+
+private:
+  friend Reactor;
+  friend class io_event_waiter<Reactor>;
+
+  value_ptr<const Reactor> reactor_;
+  RELOCO_UNSAFE("the event's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable bool set_{false};
+  RELOCO_UNSAFE("the event's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable io_event_waiter<Reactor> *first_{nullptr};
+  RELOCO_UNSAFE("the event's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable io_event_waiter<Reactor> *last_{nullptr};
+};
+
+/** @brief One wait on an `io_event`: its callback runs (on the reactor, as a completion) when the event is set. */
+template <typename Reactor> class io_event_waiter {
+public:
+  explicit io_event_waiter(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : done_(reactor) {}
+  ~io_event_waiter() { (void)cancel(); }
+  io_event_waiter(const io_event_waiter &) = delete;
+  io_event_waiter &operator=(const io_event_waiter &) = delete;
+
+  /** @brief The callback. Set it before `wait`. */
+  template <typename F> void on_set(F &&f RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+    done_.on_run(std::forward<F>(f));
+  }
+
+  /** @brief Waits for @p ev: the callback is posted when it is set, at once if it already is. A waiter waits on one
+   * event at a time; waiting again first cancels the previous wait. */
+  void wait(const io_event<Reactor> &ev RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    (void)cancel();
+    RELOCO_UNSAFE("ev.reactor_ was bound from a reference the event captures, so the reactor outlives it") {
+      ev.reactor_->wait_event(ev, const_cast<io_event_waiter &>(*this));
+    }
+  }
+
+  /** @brief Ends the wait: unlinks it, and takes back a callback posted but not yet run. @return Whether a wait or
+   * a posted callback was taken back. */
+  bool cancel() const noexcept {
+    bool was = false;
+    if (event_ != nullptr) {
+      RELOCO_UNSAFE("event_ is set only while linked into a live event (an event unlinks its waiters before it dies), "
+                    "and its reactor outlives it") {
+        was = event_->reactor_->unlink_event_waiter(*event_, const_cast<io_event_waiter &>(*this));
+      }
+    }
+    return done_.cancel() || was;
+  }
+
+  /** @brief Linked into an event, its callback not yet posted. */
+  [[nodiscard]] bool waiting() const noexcept { return event_ != nullptr; }
+
+private:
+  friend Reactor;
+
+  io_completion<Reactor> done_;
+  RELOCO_UNSAFE("the waiter's links: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable const io_event<Reactor> *event_{nullptr};
+  RELOCO_UNSAFE("the waiter's links: changed only under the reactor's lock")
+  mutable io_event_waiter *prev_{nullptr};
+  RELOCO_UNSAFE("the waiter's links: changed only under the reactor's lock")
+  mutable io_event_waiter *next_{nullptr};
+};
+
 // ---- cancellation -----------------------------------------------------------------------------------------------
 
 /**
@@ -1169,6 +1374,9 @@ public:
   using watch = io_watch<basic_reactor>;
   using completion = io_completion<basic_reactor>;
   using timer = io_timer<basic_reactor>;
+  using poller = io_poller<basic_reactor>;
+  using event = io_event<basic_reactor>;
+  using event_waiter = io_event_waiter<basic_reactor>;
   using strand = io_strand<basic_reactor>;
   using cancel_signal = io_cancel_signal<basic_reactor>;
   using cancel_slot = io_cancel_slot<basic_reactor>;
@@ -1264,6 +1472,9 @@ private:
   friend watch;
   friend completion;
   friend timer;
+  friend poller;
+  friend event;
+  friend event_waiter;
   friend strand;
   friend cancel_signal;
   friend cancel_slot;
@@ -1747,6 +1958,153 @@ private:
     }
   }
 
+  // ---- pollers ----
+
+  void start_poller(poller &p RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    RELOCO_DEBUG_ASSERT(static_cast<bool>(p.handler_), "io: poller started without a callback");
+    guard g(lock_);
+    RELOCO_ASSERT(!p.reactor_ || p.reactor_.get() == this, "io: poller started on another reactor");
+    p.reactor_ = this;
+    if (p.armed_) {
+      return;
+    }
+    p.armed_ = true;
+    core_.add_work();
+    if (!p.running_ && !p.queued_or_held()) {
+      p.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
+      RELOCO_UNSAFE("p is neither queued nor held nor running, so it is in no queue") { append_local(p); }
+    }
+    round_due_ = true;
+    wake_everyone(); // a wait in progress would sleep through the poller's rounds
+    if constexpr (!multi) {
+      if (polling_) {
+        Platform::interrupt(backend_);
+      }
+    }
+  }
+  bool stop_poller(poller &p) const noexcept {
+    guard g(lock_);
+    return stop_poller_locked(p);
+  }
+  bool stop_poller_locked(poller &p) const noexcept {
+    if (!p.armed_) {
+      return false;
+    }
+    p.armed_ = false;
+    RELOCO_UNSAFE("p is a poller of this reactor (its reactor_ is this), under the lock") { (void)remove_node(p); }
+    core_.remove_work();
+    return true;
+  }
+  void destroy_poller(poller &p) const noexcept {
+    guard g(lock_);
+    (void)stop_poller_locked(p);
+    RELOCO_UNSAFE("p is a poller of this reactor (its destructor calls this through its reactor_), under the lock") {
+      settle(g, p, true);
+    }
+  }
+  /** @brief Lock held, after an armed poller's callback returned: to the end of the queue, for the next round. */
+  void requeue_poller(poller &p RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    if (p.queued_or_held()) {
+      return;
+    }
+    p.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
+    RELOCO_UNSAFE("p's callback has returned and it is neither queued nor held, so it is in no queue") {
+      append_local(p);
+    }
+    round_due_ = true;
+  }
+  /** @brief Lock held: once per poller round, lets the platform collect readiness without sleeping (a poller is
+   * always queued, so the loop would otherwise never reach the platform's wait). */
+  [[nodiscard]] result<void> collect_for_pollers(guard &g) const noexcept {
+    if (!round_due_ || polling_ || control_pending_ != 0) {
+      return {};
+    }
+    round_due_ = false;
+    RELOCO_RETURN_IF_ERROR(platform_wait(g, optional<reloco::instant>(now())));
+    drain_incoming();
+    collect_due_timers(now());
+    return {};
+  }
+
+  // ---- events ----
+
+  void wait_event(const event &ev RELOCO_LIFETIME_CAPTURE_BY_THIS, event_waiter &w) const noexcept {
+    bool now_set = false;
+    {
+      guard g(lock_);
+      now_set = ev.set_;
+      if (!now_set) {
+        w.event_ = &ev;
+        w.prev_ = ev.last_;
+        w.next_ = nullptr;
+        RELOCO_UNSAFE("ev.last_ is null or a live waiter linked into ev, under the lock") {
+          if (ev.last_ != nullptr) {
+            ev.last_->next_ = &w;
+          } else {
+            ev.first_ = &w;
+          }
+        }
+        ev.last_ = &w;
+        core_.add_work(); // a waiter keeps run() going until it is woken or cancelled
+      }
+    }
+    if (now_set) {
+      (void)w.done_.post();
+    }
+  }
+  /** @brief Lock held: takes @p w out of @p ev's list. */
+  void unlink_waiter_locked(const event &ev, event_waiter &w) const noexcept {
+    RELOCO_UNSAFE("w is linked into ev, so its neighbours are live waiters of ev, under the lock") {
+      if (w.prev_ != nullptr) {
+        w.prev_->next_ = w.next_;
+      } else {
+        ev.first_ = w.next_;
+      }
+      if (w.next_ != nullptr) {
+        w.next_->prev_ = w.prev_;
+      } else {
+        ev.last_ = w.prev_;
+      }
+    }
+    w.prev_ = nullptr;
+    w.next_ = nullptr;
+    w.event_ = nullptr;
+    core_.remove_work();
+  }
+  bool unlink_event_waiter(const event &ev, event_waiter &w) const noexcept {
+    guard g(lock_);
+    if (w.event_ != &ev) {
+      return false; // woken (or cancelled) meanwhile
+    }
+    unlink_waiter_locked(ev, w);
+    return true;
+  }
+  void set_event(const event &ev) const noexcept {
+    guard g(lock_);
+    ev.set_ = true;
+    // Posted under the lock, so a waiter cancelled or destroyed on another thread is either still linked (and
+    // posted here) or already gone from the list. post() itself takes no lock.
+    while (ev.first_ != nullptr) {
+      RELOCO_UNSAFE("ev.first_ is a live waiter linked into ev, under the lock") {
+        event_waiter &w = *ev.first_;
+        unlink_waiter_locked(ev, w);
+        (void)w.done_.post();
+      }
+    }
+  }
+  void reset_event(const event &ev) const noexcept {
+    guard g(lock_);
+    ev.set_ = false;
+  }
+  void drop_event_waiters(const event &ev) const noexcept {
+    guard g(lock_);
+    while (ev.first_ != nullptr) {
+      RELOCO_UNSAFE("ev.first_ is a live waiter linked into ev, under the lock") {
+        unlink_waiter_locked(ev, *ev.first_);
+      }
+    }
+  }
+
   // ---- cancellation (lock held where noted) ----
 
   /** @brief Lock held: queues every slot connected to @p sig that is not queued already. */
@@ -1951,6 +2309,7 @@ private:
       drain_incoming();
       const reloco::instant at = now();
       collect_due_timers(at);
+      RELOCO_RETURN_IF_ERROR(collect_for_pollers(g));
       if (dispatch_one(g)) {
         return std::size_t{1};
       }
@@ -2079,6 +2438,9 @@ private:
   RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
   mutable std::uint64_t wait_cycle_{0};
+  RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
+                "reactor, which runs on one thread)")
+  mutable bool round_due_{false}; // a poller round began: let the platform collect readiness before it runs
   mutable std::atomic<bool> stopped_{false};
   RELOCO_UNSAFE("the reactor's state: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")

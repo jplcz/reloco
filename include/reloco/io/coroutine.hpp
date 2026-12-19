@@ -257,6 +257,83 @@ sleep_awaiter<Reactor> sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration
   return sleep_awaiter<Reactor>(r, r.now() + d, std::addressof(cancel));
 }
 
+// ---- event ------------------------------------------------------------------------------------------------------
+
+/** @brief Awaitable of `wait_event`: one event waiter. */
+template <typename Reactor> class [[nodiscard]] RELOCO_POINTER event_awaiter {
+public:
+  event_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::event &ev RELOCO_LIFETIMEBOUND,
+                value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
+      : event_(std::addressof(ev)), cancel_(cancel), waiter_(r) {}
+  event_awaiter(const event_awaiter &) = delete;
+  event_awaiter &operator=(const event_awaiter &) = delete;
+
+  [[nodiscard]] bool await_ready() const noexcept {
+    RELOCO_UNSAFE("event_ was taken from wait_event's lifetimebound event, which outlives this awaiter") {
+      return event_->is_set();
+    }
+  }
+
+  bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+    sync_.set_handle(h);
+    waiter_.on_set([this]() noexcept { on_set(); });
+    if (cancel_) {
+      slot_.on_cancel([this]() noexcept { on_cancel(); });
+      RELOCO_UNSAFE("cancel_ is not null (checked above) and is the signal wait_event took by lifetimebound "
+                    "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
+        slot_.connect(*cancel_);
+      }
+    }
+    RELOCO_UNSAFE("event_ was taken from wait_event's lifetimebound event, which outlives this awaiter") {
+      waiter_.wait(*event_);
+    }
+    return sync_.finish_setup();
+  }
+
+  [[nodiscard]] result<void> await_resume() noexcept { return outcome_; }
+
+private:
+  void on_set() noexcept {
+    if (!sync_.claim()) {
+      return;
+    }
+    outcome_ = {};
+    (void)slot_.disconnect();
+    sync_.complete();
+  }
+  void on_cancel() noexcept {
+    if (!sync_.claim()) {
+      return;
+    }
+    outcome_ = reloco::unexpected(error::operation_canceled);
+    (void)waiter_.cancel();
+    sync_.complete();
+  }
+
+  value_ptr<const typename Reactor::event> event_;
+  value_ptr<const typename Reactor::cancel_signal> cancel_;
+  result<void> outcome_{};
+  detail::wait_sync sync_{};
+  typename Reactor::event_waiter waiter_;
+  typename Reactor::cancel_slot slot_{};
+};
+
+/** @brief `co_await`: resumes once @p ev is set (at once if it already is). Yields success or
+ * `operation_canceled`. For a time limit: `with_timeout(r, d, [&](auto &sig) { return wait_event(r, ev, sig); })`. */
+template <typename Reactor>
+event_awaiter<Reactor> wait_event(const Reactor &r RELOCO_LIFETIMEBOUND,
+                                  const typename Reactor::event &ev RELOCO_LIFETIMEBOUND) noexcept {
+  return event_awaiter<Reactor>(r, ev, nullptr);
+}
+/** @brief `wait_event` that also ends, with `operation_canceled`, when @p cancel is emitted. */
+template <typename Reactor>
+event_awaiter<Reactor> wait_event(const Reactor &r RELOCO_LIFETIMEBOUND,
+                                  const typename Reactor::event &ev RELOCO_LIFETIMEBOUND,
+                                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+  return event_awaiter<Reactor>(r, ev, std::addressof(cancel));
+}
+
 // ---- schedule ---------------------------------------------------------------------------------------------------
 
 /** @brief Awaitable of `schedule`: one completion. */
@@ -425,9 +502,9 @@ struct ignore_result {
   template <typename R> void operator()(R &&) const noexcept {}
 };
 
-template <typename Reactor, typename T, typename Done>
+template <typename Reactor, typename T, bool Local, typename Done>
 detached run_detached(const Reactor &r,
-                      reloco::task<T> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
+                      reloco::task<T, Local> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
                           RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>),
                       Done done RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   typename Reactor::work_guard guard(r); // run() keeps going while the task lives, whatever it waits for
@@ -441,20 +518,138 @@ detached run_detached(const Reactor &r,
 /**
  * @brief Runs @p t on @p r, detached: it starts from the reactor (not inside this call), keeps `run` from
  * returning until it finishes, and then calls @p done with its `result<T>` (on the reactor) and frees itself.
+ * A `local_task` (one that never leaves its thread) runs only on a single-threaded reactor.
  * @return `allocation_failed` if the frame could not be allocated (the task is then dropped unrun).
  */
-template <typename Reactor, typename T, typename Done = detail::ignore_result>
+template <typename Reactor, typename T, bool Local, typename Done = detail::ignore_result>
 result<void> spawn(const Reactor &r,
-                   reloco::task<T> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
+                   reloco::task<T, Local> t RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)
                        RELOCO_MAY_MIGRATE_IF(handlers_cross_threads<Reactor>),
                    Done done RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>) = {}) noexcept {
   static_assert(std::is_nothrow_invocable_v<Done &, result<T> &&>,
                 "io::spawn: `done` must be callable noexcept with result<T>");
+  static_assert(!Local || !handlers_cross_threads<Reactor>,
+                "io::spawn: a local_task stays on one thread; run it on a single-threaded reactor");
   if (!detail::run_detached(r, std::move(t), std::move(done)).started) {
     return reloco::unexpected(error::allocation_failed);
   }
   return {};
 }
+
+// ---- task handle ------------------------------------------------------------------------------------------------
+
+/**
+ * @brief A task the caller owns while it runs on a single-threaded reactor (tokio's `JoinHandle` with `abort`, on a
+ * `LocalSet`): `spawn` starts it from the reactor, `join` waits for its `result<T>`, and `abort` ends it early.
+ *
+ * `abort` destroys the suspended task from the reactor loop, never from inside the task: the waits it was in are
+ * cancelled (their awaiters cancel their watches and timers), its locals are destroyed, and it finishes with
+ * `operation_canceled`. While a task runs, the handle keeps `run` from returning. The handle must outlive the task
+ * or end it: destroying a handle whose task still runs destroys the task at once, so do not destroy the handle from
+ * inside its own task.
+ */
+template <typename Reactor, typename T = void> class RELOCO_POINTER task_handle {
+  static_assert(!handlers_cross_threads<Reactor>,
+                "io::task_handle: a handle ends its task from the reactor's own thread; single-threaded reactors only");
+
+public:
+  explicit task_handle(const Reactor &r RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : reactor_(std::addressof(r)), start_(r), reap_(r), finished_(r) {
+    start_.on_run([this]() noexcept { driver_.resume(); });
+    reap_.on_run([this]() noexcept { reap(); });
+  }
+  ~task_handle() { driver_ = reloco::local_task<void>{}; } // a running task is destroyed with it
+  task_handle(const task_handle &) = delete;
+  task_handle &operator=(const task_handle &) = delete;
+
+  /** @brief Runs @p t (from the reactor, not inside this call). `busy` if a task still runs;
+   * `allocation_failed` if the frame that drives it could not be allocated. */
+  template <bool Local> [[nodiscard]] result<void> spawn(reloco::task<T, Local> t) noexcept {
+    if (running_) {
+      return reloco::unexpected(error::busy);
+    }
+    driver_ = drive<Local>(this, std::move(t));
+    if (driver_.done()) {
+      return reloco::unexpected(error::allocation_failed);
+    }
+    outcome_ = reloco::unexpected(error::invalid_state);
+    finished_.reset();
+    running_ = true;
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which the handle borrows") {
+      guard_.emplace(*reactor_);
+    }
+    (void)start_.post();
+    return {};
+  }
+
+  /** @brief Started and not yet finished. */
+  [[nodiscard]] bool running() const noexcept { return running_; }
+
+  /** @brief Ends the task from the reactor loop with `operation_canceled`, if it has not finished by then. */
+  void abort() const noexcept {
+    if (running_) {
+      (void)reap_.post();
+    }
+  }
+
+  /** @brief Ends the task now, like `abort` but at once: for code outside the task (never the task itself, nor
+   * anything it calls), which needs it gone before going on (a `stop()` followed by a new `spawn`). */
+  void abort_now() noexcept { reap(); }
+
+  /** @brief Set when the task finishes; for a C++17 `event_waiter`. */
+  [[nodiscard]] const typename Reactor::event &finished() const & noexcept RELOCO_LIFETIMEBOUND { return finished_; }
+
+  /** @brief The outcome, once finished (moved out: a second call yields `invalid_state`). */
+  [[nodiscard]] result<T> take() noexcept {
+    result<T> r = std::move(outcome_);
+    outcome_ = reloco::unexpected(error::invalid_state);
+    return r;
+  }
+
+  /** @brief `co_await`: waits until the task finishes, and yields its outcome (`take`). */
+  [[nodiscard]] reloco::local_task<T> join() noexcept {
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which the handle borrows") {
+      auto w = co_await wait_event(*reactor_, finished_);
+      co_await std::move(w);
+    }
+    auto r = take();
+    co_return co_await std::move(r); // the task's error ends join() with it
+  }
+
+private:
+  template <bool Local> static reloco::local_task<void> drive(task_handle *self, reloco::task<T, Local> t) noexcept {
+    auto outcome = co_await std::move(t);
+    RELOCO_UNSAFE("self is the handle that owns this driver, and the handle destroys the driver before it dies") {
+      self->end(std::move(outcome));
+    }
+  }
+
+  /** @brief From the driver, as the task finishes (the driver then runs to its end; it is destroyed later). */
+  void end(result<T> &&outcome) noexcept {
+    running_ = false;
+    outcome_ = std::move(outcome);
+    guard_.reset();
+    finished_.set();
+  }
+  /** @brief From the reactor loop, never inside the task: destroys the suspended task and the waits it is in. */
+  void reap() noexcept {
+    if (!running_) {
+      return; // finished before the abort ran
+    }
+    (void)start_.cancel();
+    driver_ = reloco::local_task<void>{};
+    end(reloco::unexpected(error::operation_canceled));
+  }
+
+  value_ptr<const Reactor> reactor_;
+  reloco::local_task<void> driver_{};
+  result<T> outcome_{reloco::unexpected(error::invalid_state)};
+  reloco::optional<typename Reactor::work_guard> guard_{};
+  typename Reactor::completion start_;
+  typename Reactor::completion reap_;
+  typename Reactor::event finished_;
+  bool running_{false};
+};
 
 // ---- when_all / when_any ---------------------------------------------------------------------------------------
 

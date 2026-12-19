@@ -12,6 +12,11 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - `unsafe_cell<T>` (Rust's `UnsafeCell`).
 - `local_task<T>`: a task that never leaves the thread running it (a Rust future that is not Send, on a `LocalSet`);
   reloco-tidy checks each such coroutine stays, and trusts the type where the coroutine is not visible (T4).
+- `reloco::io`: `reactor::poller` runs a callback every loop round for hardware without interrupts;
+  `reactor::event` (manual reset) with `event_waiter` and `wait_event`; `spawn` takes a `local_task`;
+  `RELOCO_IO_PLATFORM_HEADER` names the header of a `RELOCO_IO_PLATFORM`; `io::task_handle` joins or aborts a task.
+- reloco-tidy: a static built only of atomics, locks and constants (an array of atomics) is safe to use, as a Rust
+  `static` of a Sync type (C14).
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
 - `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.

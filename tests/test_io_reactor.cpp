@@ -555,3 +555,162 @@ TEST_F(IoReactorTest, CancelDuringPollKeepsNewReadinessForTheNextPass) {
   (void)a.cancel();
   (void)b.cancel();
 }
+
+TEST_F(IoReactorTest, PollerRunsEveryPassUntilStopped) {
+  int rounds = 0;
+  reactor::poller p;
+  p.on_poll([&rounds]() noexcept { ++rounds; });
+  EXPECT_FALSE(p.armed());
+  p.start(r);
+  EXPECT_TRUE(p.armed());
+  EXPECT_EQ(r.outstanding_work(), 1U);
+  EXPECT_EQ(ran(r.poll()), 1U);
+  EXPECT_EQ(ran(r.poll()), 1U); // once per pass, never twice in one
+  EXPECT_EQ(rounds, 2);
+  p.start(r); // already armed: nothing changes
+  EXPECT_EQ(r.outstanding_work(), 1U);
+  EXPECT_TRUE(p.stop());
+  EXPECT_FALSE(p.stop());
+  EXPECT_EQ(r.outstanding_work(), 0U);
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_EQ(rounds, 2);
+}
+
+TEST_F(IoReactorTest, RunKeepsPollingUntilThePollerStopsItself) {
+  int rounds = 0;
+  reactor::poller p;
+  p.on_poll([&rounds](const reactor::poller &self) noexcept {
+    if (++rounds == 5) {
+      (void)self.stop();
+    }
+  });
+  p.start(r);
+  EXPECT_EQ(ran(r.run()), 5U); // never slept: no idle hook was needed
+  EXPECT_EQ(rounds, 5);
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoReactorTest, WatchesAndTimersFireWhilePolling) {
+  struct state {
+    reactor &r;
+    manual_source rx;
+    bool got = false;
+    bool fired = false;
+    int rounds = 0;
+  };
+  state st{r, {}};
+  reactor::watch w;
+  w.on_ready([&st](reloco::io::io_events) noexcept {
+    st.got = true;
+    st.rx.clear(readable);
+  });
+  ASSERT_TRUE(w.arm(r, &st.rx, readable, trigger::oneshot));
+  reactor::timer t;
+  t.on_expiry([&st]() noexcept { st.fired = true; });
+  t.start_after(r, duration::from_millis(3));
+  reactor::poller p;
+  p.on_poll([&st, &w](const reactor::poller &self) noexcept {
+    ++st.rounds;
+    if (st.rounds == 2) {
+      st.rx.set(readable); // a device the poller serves raised a line the reactor watches
+    }
+    manual_platform::advance(st.r.backend(), duration::from_millis(1)); // time passes between rounds
+    if (st.got && st.fired) {
+      (void)self.stop();
+      (void)w.cancel();
+    }
+  });
+  p.start(r);
+  ASSERT_TRUE(r.run());
+  EXPECT_TRUE(st.got);
+  EXPECT_TRUE(st.fired);
+  EXPECT_GE(st.rounds, 3);
+  EXPECT_LE(st.rounds, 5);
+}
+
+TEST_F(IoReactorTest, PollerTakesTurnsWithReadyWork) {
+  std::string order;
+  reactor::completion c(r);
+  c.on_run([&order](const reactor::completion &self) noexcept {
+    order += 'c';
+    if (order.size() < 6) {
+      (void)self.post(); // always ready again
+    }
+  });
+  reactor::poller p;
+  p.on_poll([&order](const reactor::poller &self) noexcept {
+    order += 'p';
+    if (order.size() >= 6) {
+      (void)self.stop();
+    }
+  });
+  (void)c.post();
+  p.start(r);
+  ASSERT_TRUE(r.run());
+  // Round robin: neither runs twice while the other waits, whichever went first.
+  EXPECT_GE(order.size(), 6U);
+  EXPECT_EQ(order.find("cc"), std::string::npos) << order;
+  EXPECT_EQ(order.find("pp"), std::string::npos) << order;
+}
+
+TEST_F(IoReactorTest, DestroyingAnArmedPollerReleasesItsWork) {
+  {
+    reactor::poller p;
+    p.on_poll([]() noexcept {});
+    p.start(r);
+    EXPECT_EQ(r.outstanding_work(), 1U);
+  }
+  EXPECT_EQ(r.outstanding_work(), 0U);
+  EXPECT_EQ(ran(r.poll()), 0U);
+}
+
+TEST_F(IoReactorTest, EventWakesEveryWaiterAndStaysSet) {
+  reactor::event ev(r);
+  int a = 0;
+  int b = 0;
+  reactor::event_waiter wa(r);
+  reactor::event_waiter wb(r);
+  wa.on_set([&a]() noexcept { ++a; });
+  wb.on_set([&b]() noexcept { ++b; });
+  wa.wait(ev);
+  wb.wait(ev);
+  EXPECT_TRUE(wa.waiting());
+  EXPECT_EQ(r.outstanding_work(), 2U); // waiters keep run() going
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_FALSE(ev.is_set());
+  ev.set();
+  EXPECT_TRUE(ev.is_set());
+  EXPECT_FALSE(wa.waiting());
+  EXPECT_EQ(ran(r.poll()), 2U);
+  EXPECT_EQ(a + b, 2);
+  wa.wait(ev); // already set: posted at once
+  EXPECT_EQ(ran(r.poll()), 1U);
+  EXPECT_EQ(a, 2);
+  ev.reset();
+  wa.wait(ev);
+  EXPECT_TRUE(wa.waiting());
+  EXPECT_TRUE(wa.cancel());
+  EXPECT_FALSE(wa.cancel());
+  ev.set();
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}
+
+TEST_F(IoReactorTest, EventDroppedOrWaiterDroppedLeavesNothingBehind) {
+  int runs = 0;
+  {
+    reactor::event ev(r);
+    reactor::event_waiter w(r);
+    w.on_set([&runs]() noexcept { ++runs; });
+    {
+      reactor::event_waiter gone(r);
+      gone.on_set([&runs]() noexcept { ++runs; });
+      gone.wait(ev);
+    } // unlinks itself
+    w.wait(ev);
+    ev.set();
+  } // the waiter's posted callback is taken back with it
+  EXPECT_EQ(ran(r.poll()), 0U);
+  EXPECT_EQ(runs, 0);
+  EXPECT_EQ(r.outstanding_work(), 0U);
+}

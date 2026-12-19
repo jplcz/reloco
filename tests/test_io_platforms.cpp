@@ -158,6 +158,40 @@ TYPED_TEST(IoPlatformTest, ReadableLevelTriggered) {
   EXPECT_TRUE(w.cancel());
 }
 
+TYPED_TEST(IoPlatformTest, ReadinessArrivesWhilePolling) {
+  // A poller keeps the loop from sleeping; the platform still collects readiness (in wait, for epoll and kqueue)
+  // once every round.
+  using reactor_type = typename TestFixture::reactor;
+  auto &r = this->reactor_;
+  test_pipe p;
+  struct state {
+    const test_pipe &p;
+    bool got = false;
+    int rounds = 0;
+  };
+  state st{p};
+  typename reactor_type::watch w;
+  w.on_ready([&st](io_events) noexcept {
+    st.got = true;
+    (void)st.p.drain();
+  });
+  ASSERT_TRUE(w.arm(r, p.rd, readable));
+  typename reactor_type::poller poller;
+  poller.on_poll([&st, &w](const typename reactor_type::poller &self) noexcept {
+    if (++st.rounds == 3) {
+      st.p.put();
+    }
+    if (st.got || st.rounds > 1000) {
+      (void)self.stop();
+      (void)w.cancel();
+    }
+  });
+  poller.start(r);
+  ASSERT_TRUE(r.run());
+  EXPECT_TRUE(st.got);
+  EXPECT_LT(st.rounds, 10);
+}
+
 TYPED_TEST(IoPlatformTest, WritableAndInterestChange) {
   auto &r = this->reactor_;
   test_pipe p;

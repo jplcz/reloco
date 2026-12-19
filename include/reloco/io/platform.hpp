@@ -8,7 +8,9 @@
  * @brief `reloco::io::default_platform` and `reloco::io::reactor`: the reactor for the system being built for.
  *
  * Chosen in this order:
- * - `RELOCO_IO_PLATFORM` defined as a type name: that platform (your own, or a kernel's).
+ * - `RELOCO_IO_PLATFORM` defined as a type name: that platform (your own, or a kernel's). Define
+ *   `RELOCO_IO_PLATFORM_HEADER` as the header that declares it (`<reloco/io/manual_platform.hpp>`, a board's own) to
+ *   have it included here, so the choice can be made with compile definitions alone.
  * - One of `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL`,
  *   `RELOCO_IO_BACKEND_SELECT` defined: that one.
  * - Otherwise: `epoll` on Linux, `kqueue` on the BSDs and macOS, `poll` on other Unix systems.
@@ -27,6 +29,9 @@
 #endif
 
 #if defined(RELOCO_IO_PLATFORM)
+#if defined(RELOCO_IO_PLATFORM_HEADER)
+#include RELOCO_IO_PLATFORM_HEADER
+#endif
 #define RELOCO_IO_HAS_DEFAULT_PLATFORM 1
 #elif defined(RELOCO_IO_BACKEND_EPOLL)
 #include "epoll_platform.hpp"

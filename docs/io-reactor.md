@@ -53,6 +53,8 @@ tick.start_periodic(r, reloco::duration::from_secs(1));
 | `reactor::watch` | `arm(r, source, interest, trigger)` | `on_ready(void(io_events))` | `notify` (platform glue) |
 | `reactor::timer` | `start_at`, `start_after`, `start_periodic` | `on_expiry(void())` | nothing |
 | `reactor::completion` | `post()` | `on_run(void())` | `post` |
+| `reactor::poller` | `start(r)` | `on_poll(void())` | nothing |
+| `reactor::event_waiter` | `wait(event)`; `event::set()` wakes it | `on_set(void())` | nothing |
 
 They are all intrusive. You own them: as globals, inside your own structures, inside a coroutine frame. The reactor
 only links them, and nothing allocates. They cannot be copied or moved. A callback is a `reloco::inplace_function`
@@ -88,6 +90,27 @@ deadlines it skipped.
 from another thread, from an interrupt handler and, on the user-space platforms, from a signal handler. Posting a
 completion that is already queued does nothing and returns `false`. That makes a completion a coalescing "something
 changed, look again" signal as well as a way to hand work to the loop.
+
+### Pollers
+
+Hardware that cannot wake the loop (a device without an interrupt, a controller the driver must poll) is served by
+a `poller`: while it is armed, its callback runs once every round of the loop, taking turns with the other ready
+callbacks, and the loop does not sleep. Each round also lets the platform collect readiness without waiting, so
+watches and timers keep firing. An armed poller counts as work, so `run` keeps going; `stop()` it, or destroy it, to
+let the loop sleep again.
+
+```cpp
+reactor::poller nic_poll;
+nic_poll.on_poll([&nic]() noexcept { nic.poll(); }); // receive what arrived, complete sends
+nic_poll.start(r);
+```
+
+### Events
+
+An `event` is a manual-reset flag. Each `event_waiter` waits on one event; `set()` posts every waiting callback (as a
+completion) and leaves the flag set, so a later `wait` is posted at once, until `reset()`. A waiter keeps `run`
+going while it waits; `cancel()` or its destructor ends the wait and takes back a callback posted but not yet run.
+Coroutines use `wait_event(r, ev[, cancel])`, and `with_timeout` for a time limit.
 
 ### Cancellation
 
@@ -318,6 +341,7 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `async_accept(r, fd[, cancel])` | `result<int>` | a connection is accepted |
 | `async_connect(r, fd, sockaddr[, cancel])` | `result<void>` | the connection is established |
 | `wait_signal(set[, cancel])` | `result<int>` | a signal of the `signal_set` arrives (`<reloco/io/signals.hpp>`) |
+| `wait_event(r, ev[, cancel])` | `result<void>` | the event is set (at once if it already is) |
 | `with_timeout(r, d, make[, cancel])`, `with_deadline(r, at, make[, cancel])` | what the wrapped wait yields | the wrapped wait ends, or the time is up: `timed_out` |
 | `when_all(tasks...)` | `tuple<result<T>...>` | every task has finished |
 | `when_any(stop, tasks...)` | `when_any_result<T>{index, value}` | the first task has finished, `stop` is emitted, and the others have ended |
@@ -357,7 +381,10 @@ coroutine resumes on the thread that finishes the last one. Each child needs a s
 emits its `stop` signal when the first task finishes and still waits for the others, so give `stop` to their waits;
 all its tasks yield the same `T`.
 
-`spawn(r, task[, done])` runs a task detached. It starts from the reactor, not inside `spawn`, keeps `run()` going
+`spawn(r, task[, done])` runs a task detached; a `local_task` only on a single-threaded reactor. On a single-threaded
+reactor, `task_handle<Reactor, T>` runs a task the caller keeps hold of (tokio's `JoinHandle`): `h.spawn(task)`,
+`co_await h.join()` for its `result<T>`, and `h.abort()` (`abort_now()` from outside the task, at once), which destroys the suspended task from the reactor loop
+(cancelling the waits it is in) and finishes it with `operation_canceled`. It starts from the reactor, not inside `spawn`, keeps `run()` going
 until the task ends, then calls `done` with its `result<T>` on the reactor and frees the frame. It fails with
 `allocation_failed` when the frame cannot be allocated.
 
@@ -400,7 +427,10 @@ live inside the reactor, never on the stack. A failed system call is reported as
 
 `reloco::io::reactor` is `basic_reactor<default_platform>`, where `default_platform` is chosen in this order:
 
-1. `RELOCO_IO_PLATFORM` defined as a type name: that type.
+1. `RELOCO_IO_PLATFORM` defined as a type name: that type. `RELOCO_IO_PLATFORM_HEADER`, if defined, names the
+   header that declares it, which `platform.hpp` then includes, so compile definitions alone can choose it:
+   `-DRELOCO_IO_PLATFORM=::reloco::io::manual_platform -DRELOCO_IO_PLATFORM_HEADER='<reloco/io/manual_platform.hpp>'`
+   runs code written for `reloco::io::reactor` on simulated time in tests.
 2. `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL` or `RELOCO_IO_BACKEND_SELECT`:
    that platform. Defining more than one is an error.
 3. Otherwise epoll on Linux, kqueue on the BSDs and macOS, and poll on other Unix systems.
