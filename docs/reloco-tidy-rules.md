@@ -44,7 +44,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
-| [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 8 bad, 5 good | 13 of 13 |
+| [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 9 bad, 6 good | 15 of 15 |
 | [C15](#core-c15-uninitialized) | A variable is initialized before it is used, on every path. | uninit, unsafe | 12 bad, 9 good | 21 of 21 |
 | [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 9 bad, 8 good | 17 of 17 |
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good | 9 of 9 |
@@ -701,7 +701,7 @@ All cases: bad: `assign_public_pointer_field`, `mutable_reference_to_public_poin
 
 Operations that alias memory the type system cannot see are unsafe code.
 
-- Casts that alias: reinterpret_cast (except a pointer to an integer), const_cast, static_cast from `void *` to an object pointer, a cast down a class hierarchy (static_cast or C-style), and C-style or functional casts that do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
+- Casts that alias: reinterpret_cast (except between a pointer and an integer: an address makes a raw pointer, which aliases nothing until it is dereferenced, as Rust's `addr as *const T`), const_cast, static_cast from `void *` to an object pointer, a cast down a class hierarchy (static_cast or C-style), and C-style or functional casts that do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
 - Reading a union member: nothing records which member is alive. Assigning one, and taking its address, are safe.
 - Any use of a mutable global or static variable: every thread and every caller share it. Constants, atomics, the standard synchronization types and thread_local variables stay safe.
 
@@ -733,7 +733,7 @@ void good_checked_and_copying_casts(c14::base &b, const float f, const int *p) {
 }
 ```
 
-All cases: bad: `reinterpret_cast_between_types`, `const_cast_away_const`, `static_cast_down_the_hierarchy`, `static_cast_from_void_pointer`, `c_style_cast_that_aliases`, `union_member_read`, `mutable_global`, `mutable_static_local`; good: `checked_and_copying_casts`, `union_member_write_and_address`, `union_member_read_in_unsafe_block`, `constants_atomics_and_thread_locals`, `mutable_global_in_unsafe_block`.
+All cases: bad: `reinterpret_cast_between_types`, `const_cast_away_const`, `static_cast_down_the_hierarchy`, `static_cast_from_void_pointer`, `c_style_cast_that_aliases`, `dereference_of_a_pointer_made_from_an_address`, `union_member_read`, `mutable_global`, `mutable_static_local`; good: `checked_and_copying_casts`, `pointer_made_from_an_address`, `union_member_write_and_address`, `union_member_read_in_unsafe_block`, `constants_atomics_and_thread_locals`, `mutable_global_in_unsafe_block`.
 
 <a id="core-c15-uninitialized"></a>
 

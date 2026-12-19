@@ -4,7 +4,8 @@
 
 // Rule C14: operations that alias memory the type system cannot see are unsafe code.
 //
-//  * Casts that alias: reinterpret_cast (except a pointer to an integer), const_cast, static_cast from `void *` to
+//  * Casts that alias: reinterpret_cast (except between a pointer and an integer: an address makes a raw pointer,
+//    which aliases nothing until it is dereferenced, as Rust's `addr as *const T`), const_cast, static_cast from `void *` to
 //    an object pointer, a cast down a class hierarchy (static_cast or C-style), and C-style or functional casts that
 //    do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
 //  * Reading a union member: nothing records which member is alive. Assigning one, and taking its address, are safe.
@@ -88,6 +89,20 @@ void good_checked_and_copying_casts(c14::base &b, const float f, const int *p) {
   const c14::base &up = static_cast<c14::base &>(b);
   const double wide = static_cast<double>(f);
   sink(d != nullptr && bits != 0 && address != 0 && up.b != 0 && wide > 0);
+}
+
+// case: good pointer_made_from_an_address
+// Making a raw pointer from an address is safe, as in Rust; reading through it is unsafe (C3).
+void good_pointer_made_from_an_address(std::uintptr_t address) {
+  const auto *p = reinterpret_cast<const int *>(address);
+  const void *q = (const void *)0x20000000;
+  sink(p != nullptr && q != nullptr);
+}
+
+// case: bad dereference_of_a_pointer_made_from_an_address
+void bad_dereference_of_a_pointer_made_from_an_address(std::uintptr_t address) {
+  const auto *p = reinterpret_cast<const int *>(address);
+  sink(*p); // expect: reloco-unsafe
 }
 
 // case: bad union_member_read

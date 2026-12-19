@@ -342,8 +342,11 @@ bool aliasingCast(const ExplicitCastExpr *c) {
   const QualType from = c->getSubExpr()->getType();
   if (to->isDependentType() || from->isDependentType())
     return false;
+  // A pointer made from an address and back (Rust: `addr as *const T`, `ptr as usize`) aliases nothing until it is
+  // dereferenced, which is unsafe on its own.
   if (llvm::isa<CXXReinterpretCastExpr>(c))
-    return c->getCastKind() != CK_PointerToIntegral && c->getCastKind() != CK_NoOp;
+    return c->getCastKind() != CK_PointerToIntegral && c->getCastKind() != CK_IntegralToPointer &&
+           c->getCastKind() != CK_NoOp;
   for (const Expr *e = c; e;) {
     const auto *ce = llvm::dyn_cast<CastExpr>(e);
     if (!ce)
@@ -354,7 +357,6 @@ bool aliasingCast(const ExplicitCastExpr *c) {
     case CK_LValueBitCast:
     case CK_LValueToRValueBitCast:
     case CK_ReinterpretMemberPointer:
-    case CK_IntegralToPointer:
       return true;
     case CK_BitCast: {
       const QualType t = ce->getType();
