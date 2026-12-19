@@ -2,11 +2,13 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule B7: a closure refers to what it captures by reference for as long as the closure (or anything holding it)
-// lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a
-// capture conflicts with borrows of it (B1). Between calls the closure touches nothing.
+// Rule B7: a closure borrows what it captures by reference from its creation for as long as the closure (or anything
+// holding it) lives, so the captures must outlive it. The borrow is mutable when the body writes the capture, and
+// then exclusive (B1): nothing else may read, borrow or write the capture while the closure lives. A capture the
+// body only reads is borrowed shared: it may be read meanwhile but not written. Calling the closure does what its
+// body does to the captures.
 //
-// Rust:      closures borrow their captures; calling an FnMut needs &mut access to what it captured.
+// Rust:      closures borrow their captures from creation; an FnMut captures by &mut.
 // Prevents:  calling a closure after a captured local died; a call invalidating a reference into a capture.
 // Derived:   captures and the closure body.
 
@@ -44,8 +46,8 @@ void bad_call_invalidates_reference() {
     for (int i = 0; i < 64; ++i)
       v.push(i);
   };
-  int &r = v[0];
-  grow(); // expect: reloco-borrow
+  int &r = v[0]; // expect: reloco-borrow @a
+  grow();        // expect: reloco-borrow @a
   sink(r);
 }
 
@@ -71,13 +73,24 @@ void good_reading_closure_with_shared_reference() {
   sink(size() + r);
 }
 
-// case: good mutation_between_calls run
-void good_mutation_between_calls() {
+// case: bad mutation_between_calls
+// The closure borrows `v` from its creation (Rust's capture), not only while it is called.
+void bad_mutation_between_calls() {
   toy::vec<int> v;
   v.push(7);
   auto first = [&v]() { return v[0]; };
   for (int i = 0; i < 64; ++i)
-    v.push(i); // the closure reads `v` when it is called, not before
+    v.push(i); // expect: reloco-borrow
+  sink(first());
+}
+
+// case: good closure_made_after_mutation run
+void good_closure_made_after_mutation() {
+  toy::vec<int> v;
+  v.push(7);
+  for (int i = 0; i < 64; ++i)
+    v.push(i);
+  auto first = [&v]() { return v[0]; };
   sink(first());
 }
 

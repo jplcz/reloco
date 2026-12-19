@@ -11,8 +11,10 @@
 //    live borrow of that object, except the borrows it was itself derived from.
 //  * A call that writes through one argument may not get another argument that borrows the same object (the
 //    vector self-insert): the callee cannot know the two alias.
-//  * Reading the object while a mutable borrow is alive is allowed (Rust rejects it): with the two rules above
-//    such a read can no longer reach memory a write invalidates.
+//  * A mutable borrow is exclusive, as Rust's `&mut`: a borrow that is written through anywhere (directly, through a
+//    borrow derived from it, or by a function it is passed to) is mutable from its creation to its last use, and
+//    reading the object or borrowing it again in that span conflicts. A borrow only read through is shared, as Rust
+//    would type it, so a non-const reference that is never written does not lock the object.
 //  * A borrow lent through `&self` (a const member function whose result borrows the object, as Rust's
 //    `fn alloc(&self) -> &mut T`) is shared, with what the object borrows: writing through the result does not
 //    write them, so a bump allocator's allocations live together. Writing the object itself still conflicts.
@@ -92,12 +94,20 @@ void bad_view_then_push() {
   sink(s[0]);
 }
 
-// case: good read_owner_while_mutable_ref run
-void good_read_owner_while_mutable_ref() {
+// case: bad read_owner_while_mutable_ref
+void bad_read_owner_while_mutable_ref() {
   toy::vec<int> v = b1::numbers(4);
   int &r = v[0];
-  sink(static_cast<long>(v.size())); // a read invalidates nothing
+  sink(static_cast<long>(v.size())); // expect: reloco-borrow
   r = 1;
+}
+
+// case: good read_owner_after_mutable_ref run
+void good_read_owner_after_mutable_ref() {
+  toy::vec<int> v = b1::numbers(4);
+  int &r = v[0];
+  r = 1;
+  sink(static_cast<long>(v.size())); // `r` is no longer used
 }
 
 // case: good shared_refs_then_read run
@@ -163,26 +173,37 @@ void bad_borrow_on_one_branch() {
 void bad_write_through_alias_while_borrowed() {
   toy::vec<int> v = b1::numbers(1);
   toy::vec<int> &m = v;
-  int &e = v[0];
+  int &e = v[0]; // expect: reloco-borrow @a
   for (int i = 0; i < 64; ++i)
-    m.push(i); // expect: reloco-borrow
+    m.push(i); // expect: reloco-borrow @a
   sink(e);
 }
 
-// case: good write_through_iterator_of_alias run
-void good_write_through_iterator_of_alias() {
+// case: bad write_through_iterator_of_alias
+// `m.end()` reads the vector while `it`, which writes it, is alive: Rust's `iter_mut` holds it exclusively. A
+// range-for is one borrow (good range_for_element_writes).
+void bad_write_through_iterator_of_alias() {
   toy::vec<int> v = b1::numbers(4);
   toy::vec<int> &m = v;
-  for (auto it = m.begin(); it != m.end(); ++it)
-    *it += 1; // writes an element through a borrow derived from `m`; nothing is invalidated
+  for (auto it = m.begin(); it != m.end(); ++it) // expect: reloco-borrow
+    *it += 1;
   sink(static_cast<long>(m.size()));
 }
 
-// case: good iterator_loop_writes run
-void good_iterator_loop_writes() {
+// case: bad iterator_loop_writes
+void bad_iterator_loop_writes() {
   toy::vec<int> v = b1::numbers(4);
-  for (auto it = v.begin(); it != v.end(); ++it)
-    *it = static_cast<int>(v.size()); // reads `v` while `it` is alive
+  for (auto it = v.begin(); it != v.end(); ++it) // expect: reloco-borrow @a
+    *it = static_cast<int>(v.size());            // expect: reloco-borrow @a
+  sink(v[0]);
+}
+
+// case: good element_loop_reads_size_first run
+void good_element_loop_reads_size_first() {
+  toy::vec<int> v = b1::numbers(4);
+  const int n = static_cast<int>(v.size());
+  for (int &e : v)
+    e = n;
   sink(v[0]);
 }
 
@@ -248,8 +269,8 @@ struct explicit_table {
   toy::vec<int> data = numbers(4);
   void fill(int seed) {
     auto end = data.end();
-    for (auto it = data.begin(); it != end; ++it)
-      *it = seed++; // expect: reloco-borrow
+    for (auto it = data.begin(); it != end; ++it) // expect: reloco-borrow @a
+      *it = seed++;                               // expect: reloco-borrow @a
   }
 };
 } // namespace b1

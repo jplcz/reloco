@@ -31,13 +31,13 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 |---|---|---|---|---|
 | [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good | 17 of 17 |
 | [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 8 good | 16 of 16 |
-| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 19 bad, 14 good | 33 of 33 |
+| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 22 bad, 13 good | 35 of 35 |
 | [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
 | [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 5 good | 13 of 13 |
 | [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 4 good | 11 of 11 |
 | [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 3 good | 8 of 8 |
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
-| [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
+| [B7](#core-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 5 good | 11 of 11 |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
@@ -79,7 +79,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
 | [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
 | [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 7 good | 20 of 20 |
-| [B7](#library-b7-closures) | A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
+| [B7](#library-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure lives, mutably (exclusively, B1) when its body writes the capture, and calling it does what its body does to those captures. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [B8](#library-b8-destructor-use) | Destroying an object uses what its destructor reaches. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
 | [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
 | [B10](#library-b10-lending-iterators) | An item that refers into the iterator producing it (its buffer, or the inner range it holds) is a borrow of the iterator: the next call to next() mutates the iterator, so the previous item may not be used after it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
@@ -187,7 +187,7 @@ While a borrow of an object is alive (a reference, pointer or view into it, or a
 Mutable borrows (Rust's exclusivity, kept where breaking it is a memory error):
 - A write through a reference or pointer is a write to everything it borrows: it conflicts with every other live borrow of that object, except the borrows it was itself derived from.
 - A call that writes through one argument may not get another argument that borrows the same object (the vector self-insert): the callee cannot know the two alias.
-- Reading the object while a mutable borrow is alive is allowed (Rust rejects it): with the two rules above such a read can no longer reach memory a write invalidates.
+- A mutable borrow is exclusive, as Rust's `&mut`: a borrow that is written through anywhere (directly, through a borrow derived from it, or by a function it is passed to) is mutable from its creation to its last use, and reading the object or borrowing it again in that span conflicts. A borrow only read through is shared, as Rust would type it, so a non-const reference that is never written does not lock the object.
 - A borrow lent through `&self` (a const member function whose result borrows the object, as Rust's `fn alloc(&self) -> &mut T`) is shared, with what the object borrows: writing through the result does not write them, so a bump allocator's allocations live together. Writing the object itself still conflicts.
 - Any write conflicts with live borrows of the place it writes, as in Rust, even one that frees nothing. A range-for's hidden begin and end iterators are one borrow, as Rust's iter_mut is: element writes in the loop body do not conflict with the end iterator.
 
@@ -221,7 +221,7 @@ void good_push_then_ref() {
 }
 ```
 
-All cases: bad: `ref_then_push`, `pointer_then_clear`, `iterator_loop_push`, `view_then_push`, `owner_reset_under_pointer`, `c_str_then_reassign`, `borrow_on_one_branch`, `write_through_alias_while_borrowed`, `mutable_argument_overlaps_borrowed_argument`, `scalar_write_while_borrowed`, `separate_end_iterator_while_writing`, `owner_write_through_element_reference`, `ref_then_push_released_through_interface`, `write_while_whole_object_borrowed`, `pointer_across_self_replacement`, `iterator_of_parameter_across_push`, `bump_reset_while_allocated`, `bump_write_buffer_while_allocated`, `bump_allocation_outlives_buffer`; good: `push_then_ref`, `ref_dead_before_push`, `read_owner_while_mutable_ref`, `shared_refs_then_read`, `owner_reset_after_use`, `borrow_reassigned_to_new_target`, `write_through_iterator_of_alias`, `iterator_loop_writes`, `mutable_argument_with_unrelated_borrow`, `overlapping_arguments_callee_only_reads`, `range_for_element_writes`, `accessor_passing_member_by_reference_is_not_a_write`, `parameter_iterator_ends_before_push`, `bump_allocations_live_together`.
+All cases: bad: `ref_then_push`, `pointer_then_clear`, `iterator_loop_push`, `view_then_push`, `read_owner_while_mutable_ref`, `owner_reset_under_pointer`, `c_str_then_reassign`, `borrow_on_one_branch`, `write_through_alias_while_borrowed`, `write_through_iterator_of_alias`, `iterator_loop_writes`, `mutable_argument_overlaps_borrowed_argument`, `scalar_write_while_borrowed`, `separate_end_iterator_while_writing`, `owner_write_through_element_reference`, `ref_then_push_released_through_interface`, `write_while_whole_object_borrowed`, `pointer_across_self_replacement`, `iterator_of_parameter_across_push`, `bump_reset_while_allocated`, `bump_write_buffer_while_allocated`, `bump_allocation_outlives_buffer`; good: `push_then_ref`, `ref_dead_before_push`, `read_owner_after_mutable_ref`, `shared_refs_then_read`, `owner_reset_after_use`, `borrow_reassigned_to_new_target`, `element_loop_reads_size_first`, `mutable_argument_with_unrelated_borrow`, `overlapping_arguments_callee_only_reads`, `range_for_element_writes`, `accessor_passing_member_by_reference_is_not_a_write`, `parameter_iterator_ends_before_push`, `bump_allocations_live_together`.
 
 <a id="core-b2-aliased-arguments"></a>
 
@@ -418,9 +418,9 @@ All cases: bad: `buffer_used_after_its_heap`, `buffer_destroyed_after_its_heap`,
 
 ### B7: Closures
 
-A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). Between calls the closure touches nothing.
+A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. The borrow is mutable when the body writes the capture, and then exclusive (B1): nothing else may read, borrow or write the capture while the closure lives. A capture the body only reads is borrowed shared: it may be read meanwhile but not written. Calling the closure does what its body does to the captures.
 
-- **Rust:** closures borrow their captures; calling an FnMut needs &mut access to what it captured.
+- **Rust:** closures borrow their captures from creation; an FnMut captures by &mut.
 - **Prevents:** calling a closure after a captured local died; a call invalidating a reference into a capture.
 - **Derived:** captures and the closure body.
 - **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
@@ -453,7 +453,7 @@ void good_closure_captures_copy() {
 }
 ```
 
-All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `result_of_call_outlives_mutation`, `closure_result_borrows_capture`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `mutation_between_calls`, `closure_result_borrows_what_capture_borrows`.
+All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `mutation_between_calls`, `result_of_call_outlives_mutation`, `closure_result_borrows_capture`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `closure_made_after_mutation`, `closure_result_borrows_what_capture_borrows`.
 
 <a id="core-b12-struct-lifetimes"></a>
 
@@ -1883,9 +1883,9 @@ All cases: bad: `vector_of_views_outlives_strings`, `callbacks_outlive_captured_
 
 ### B7: Closures
 
-A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1).
+A closure borrows what it captures by reference from its creation for as long as the closure lives, mutably (exclusively, B1) when its body writes the capture, and calling it does what its body does to those captures.
 
-- **Rust:** closures borrow their captures; calling an FnMut needs &mut access to what it captured.
+- **Rust:** closures borrow their captures from creation; an FnMut captures by &mut.
 - **Prevents:** calling a closure after a captured local died; a call invalidating a reference into a capture.
 - **Derived:** captures and the closure body.
 - **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`

@@ -254,10 +254,14 @@ private:
           p.path.push_back(fd);
           return p;
         }
-        return derefPlace(me->getBase());
+        auto p = derefPlace(me->getBase());
+        if (p)
+          p->path.push_back(fd);
+        return p;
       }
+      // Through a reference too: Rust's `&mut r.a` and `&mut r.b` are disjoint parts of `*r`.
       auto p = placeOf(me->getBase());
-      if (p && !p->deref)
+      if (p)
         p->path.push_back(fd);
       return p;
     }
@@ -310,7 +314,9 @@ private:
         Place d;
         d.root = p->root;
         d.deref = true;
-        if (!p->deref && !p->path.empty() && llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
+        if (p->deref)
+          d.path = p->path; // through a pointer member of a referent: overlap() stops at that member
+        else if (!p->path.empty() && llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
           d.path.push_back(p->path.front());
         return d;
       }
@@ -442,7 +448,16 @@ private:
             // to, as `&*r`, which carries what the reference does.
             if (p->deref)
               out.push_back({Source::copy, p->root});
-            out.push_back({Source::loan, newLoan(*p, c.getLocation(), /*weak=*/true)});
+            // Rule B7: borrowed from here, mutably when the body writes it (Rust's FnMut capture by `&mut`).
+            const LoanId id = newLoan(*p, c.getLocation());
+            body_.loans[id].closure = le;
+            body_.loans[body_.loans[id].sharedTwin].closure = le;
+            Source src{Source::loan, id};
+            if (facts_.lambdaWritesCapture(le, c.getCapturedVar()))
+              body_.loans[id].exclusive = true;
+            else
+              src.shared = true;
+            out.push_back(src);
           }
         } else if (ie) {
           value(ie, out);
@@ -649,6 +664,12 @@ private:
 
   void access(const Expr *e, AccessKind kind, SourceLocation at) {
     auto p = placeOf(e);
+    // An element an owner hands out (`*box`, `vec[i]`): writing it writes the owner (Rust's IndexMut, DerefMut).
+    if (!p && kind == AccessKind::write)
+      p = ownerOfElement(e);
+    // The object of `p->f()`: what the pointer points to.
+    if (!p && e->getType()->isPointerType())
+      p = derefPlace(e);
     if (!p)
       return;
     Op op{Op::write};
@@ -737,7 +758,7 @@ private:
   // are held: a callee that writes through one argument cannot know another one borrows the same object.
   template <typename R>
   void call(const FunctionDecl *fd, R range, unsigned skip, SourceLocation at, const Expr *obj = nullptr,
-            AccessKind objAccess = AccessKind::write) {
+            AccessKind objAccess = AccessKind::write, const Expr *readObj = nullptr) {
     if (!fd)
       return;
     if (fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward"))
@@ -777,7 +798,7 @@ private:
       effects.push_back({obj, objAccess});
     // A closure handed to the call may run at any point in it (Rust: creating it borrows what it writes mutably):
     // what it writes through its captures is written by the call.
-    llvm::SmallVector<Place, 2> closureWrites;
+    llvm::SmallVector<std::pair<Place, const LambdaExpr *>, 2> closureWrites;
     {
       unsigned j = 0;
       for (const Expr *a : range)
@@ -791,7 +812,7 @@ private:
                 Place pl;
                 pl.root = *id;
                 pl.deref = c.getCapturedVar()->getType()->isReferenceType();
-                closureWrites.push_back(pl);
+                closureWrites.push_back({pl, le});
               }
             }
     }
@@ -822,6 +843,24 @@ private:
     auto hold = [&](bool closures) {
       if (effects.empty() && closureWrites.empty())
         return;
+      // The object of a member function that only reads it is borrowed shared for the call (Rust's `&self`): a
+      // closure argument that writes it conflicts (`p.visit(|| p.x = 1)`).
+      if (!closures && readObj) {
+        Sources src;
+        bind(readObj, src);
+        markShared(src, 0);
+        if (!src.empty()) {
+          Local l;
+          l.label = "the object of " + fd->getNameAsString();
+          const LocalId id = addLocal(std::move(l));
+          Op op{Op::assign};
+          op.local = id;
+          op.sources = std::move(src);
+          op.loc = readObj->getBeginLoc();
+          emit(std::move(op));
+          held.push_back(id);
+        }
+      }
       for (auto [p, a] : others) {
         if ((closureOf(a) != nullptr) != closures)
           continue;
@@ -851,16 +890,35 @@ private:
       }
     };
     hold(false);
-    for (const Place &pl : closureWrites) {
+    for (const auto &[pl, le] : closureWrites) {
       Op op{Op::write};
       op.place = pl;
+      op.via = le;
       op.access = AccessKind::write;
       op.loc = at;
       emit(std::move(op));
     }
     hold(true);
-    for (const Effect &e : effects)
+    // Each written argument (or the object) is a mutable borrow for the whole call: two that reach the same object
+    // conflict (Rust's E0499, `foo.method(&mut foo)`). Its loan is taken after its own write.
+    for (const Effect &e : effects) {
       access(e.target, e.kind, at);
+      if (e.kind != AccessKind::write || effects.size() < 2)
+        continue;
+      Sources src;
+      bind(e.target, src);
+      if (src.empty())
+        continue;
+      Local l;
+      l.label = "a mutable argument of " + fd->getNameAsString();
+      const LocalId id = addLocal(std::move(l));
+      Op op{Op::assign};
+      op.local = id;
+      op.sources = std::move(src);
+      op.loc = e.target->getBeginLoc();
+      emit(std::move(op));
+      held.push_back(id);
+    }
     for (LocalId id : held) {
       Op use{Op::use};
       use.local = id;
@@ -873,8 +931,6 @@ private:
   // The fields a use of a local reaches (`x.a.f`): a use of only that part, for partial moves (Rust's `x.b` after
   // `drop(x.a)`). Empty: the whole local. Not through a reference: those parts are not the local's own.
   void usedPath(const DeclRefExpr *dre, llvm::SmallVectorImpl<const FieldDecl *> &path) {
-    if (dre->getDecl()->getType()->isReferenceType())
-      return;
     const Stmt *child = dre;
     for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
       if (llvm::isa<ParenExpr>(parent) || (llvm::isa<ImplicitCastExpr>(parent) &&
@@ -1016,8 +1072,12 @@ private:
       op.loc = at;
       emit(std::move(op));
     }
-    if (!p)
+    if (!p) {
+      // An element an owner hands out (`*box = v`, `vec[i] = v`): writing it writes the owner (Rust's IndexMut).
+      if (auto owner = ownerOfElement(lhs))
+        access(lhs, AccessKind::write, at);
       return;
+    }
     // A whole value with a destructor that uses its borrows is dropped before it is replaced (Rust drops the old
     // value of `x = v` first): its borrows are used here.
     if (!p->deref && p->path.empty() && !llvm::isa<ArraySubscriptExpr>(lhs->IgnoreParenImpCasts()) &&
@@ -1115,6 +1175,8 @@ private:
         op.local = *id;
         op.loc = dre->getLocation();
         op.place.root = *id;
+        // Through a reference: the part of its referent that is read (rule B1, a use while it is borrowed mutably).
+        op.place.deref = dre->getDecl()->getType()->isReferenceType();
         usedPath(dre, op.place.path);
         emit(std::move(op));
       }
@@ -1188,7 +1250,8 @@ private:
       }
       const bool writes = md && facts_.writesObject(md);
       call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
-           llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write);
+           llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write,
+           writes ? nullptr : mc->getImplicitObjectArgument());
       stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()}); // after the call's accesses
       storesInto(md, {mc->getArgs(), mc->getNumArgs()});
       return;
@@ -1450,6 +1513,9 @@ private:
         // A capture the body only reads is read by the call: it must still hold its value (not moved from).
         Op op{Op::use};
         op.local = *id;
+        op.place.root = *id;
+        op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
+        op.via = le;
         op.loc = at;
         emit(std::move(op));
         continue;
@@ -1458,6 +1524,7 @@ private:
       op.place.root = *id;
       op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
       op.access = AccessKind::write;
+      op.via = le;
       op.loc = at;
       emit(std::move(op));
     }

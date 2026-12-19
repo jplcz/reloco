@@ -55,6 +55,10 @@ struct Loan {
   // is not `self`. Writing the place itself still conflicts with the loan. Every loan has one twin of each kind.
   bool shared = false;
   LoanId sharedTwin = 0;
+  // A closure's by-reference capture (rule B7): the closure borrows the place from its creation, mutably when its
+  // body writes it (exclusive), shared otherwise. Its own calls access the place through it.
+  const clang::LambdaExpr *closure = nullptr;
+  bool exclusive = false; // written through from creation (a capture the closure writes)
   clang::SourceLocation origin;
 };
 
@@ -100,6 +104,8 @@ struct Op {
   // they borrow of the object itself is not kept by it (the object cannot borrow from itself). Their other loans
   // are kept, as an owner adopting a block keeps borrowing the heap it came from.
   bool noSelf = false;
+  // The access is a closure's call reaching its capture: the closure's own loans of it do not conflict with it.
+  const clang::LambdaExpr *via = nullptr;
 };
 
 struct Block {

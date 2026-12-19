@@ -81,16 +81,39 @@ bool prefix(const Place &a, const Place &b) {
 }
 
 // Two places overlap when one contains the other. Behind a reference or pointer (`*data`, a parameter's referent)
-// the path is not followed, so two places behind the same one overlap: the whole referent, as Rust's `*data`.
-bool overlap(const Place &a, const Place &b) {
-  if (a.root != b.root || a.deref != b.deref)
+// two sibling fields of the referent are disjoint, as Rust's `&mut data.a` and `&mut data.b`; past a reference or
+// pointer member the path reaches another object, which another member may refer to as well, so it is not followed.
+bool overlap(const Place &a, const Place &b, const Body &body) {
+  if (a.root != b.root)
     return false;
-  // Two captures of a closure are two variables of the enclosing function: what they refer to is distinct.
-  if (a.deref && !a.path.empty() && !b.path.empty() && a.path.front() != b.path.front() &&
-      llvm::cast<clang::CXXRecordDecl>(a.path.front()->getParent())->isLambda() &&
-      llvm::cast<clang::CXXRecordDecl>(b.path.front()->getParent())->isLambda())
+  if (a.deref != b.deref) {
+    // What an owner or a view refers to through itself (a box's value, a span's elements) is reached through the
+    // whole object: borrowing or writing the whole of it overlaps that (Rust's `*b` is part of `b: Box<T>`). A
+    // reference or pointer variable is not what it points to.
+    const Place &whole = a.deref ? b : a;
+    const auto *d = body.locals[a.root].decl;
+    if (!d || d->getType()->isReferenceType() || d->getType()->isPointerType())
+      return false;
+    return whole.path.empty();
+  }
+  if (!a.deref)
+    return prefix(a, b) || prefix(b, a);
+  const size_t n = std::min(a.path.size(), b.path.size());
+  for (size_t i = 0; i < n; ++i) {
+    if (a.path[i] == b.path[i]) {
+      const clang::QualType t = a.path[i]->getType();
+      if (t->isReferenceType() || t->isPointerType())
+        return true; // beyond here: what the member refers to
+      continue;
+    }
+    // Two captures of a closure are two variables of the enclosing function: what they refer to is distinct.
+    if (i == 0 && llvm::cast<clang::CXXRecordDecl>(a.path[0]->getParent())->isLambda() &&
+        llvm::cast<clang::CXXRecordDecl>(b.path[0]->getParent())->isLambda())
+      return false;
+    // Sibling fields of one object.
     return false;
-  return a.deref || prefix(a, b) || prefix(b, a);
+  }
+  return true; // one contains the other
 }
 
 class Analysis {
@@ -120,6 +143,10 @@ public:
         }
       }
     }
+    exclusive_.resize(body_.loans.size());
+    for (size_t i = 0; i < body_.loans.size(); ++i)
+      if (body_.loans[i].exclusive)
+        exclusive_.set(i);
     // Loans held and moves, forward.
     State empty{std::vector<LoanSet>(nl), std::vector<llvm::BitVector>(nl, llvm::BitVector(nl)), llvm::BitVector(nl)};
     in_.assign(nb, empty);
@@ -251,12 +278,16 @@ private:
   void step(const Op &op, State &s, const llvm::BitVector *liveAfter) {
     switch (op.kind) {
     case Op::use:
-      if (liveAfter && (s.moved.test(op.local) || partMoved(s, op.local, op.place.path)))
+      if (liveAfter && (s.moved.test(op.local) || (!op.place.deref && partMoved(s, op.local, op.place.path))))
         reportMovedUse(op);
+      if (liveAfter)
+        usedWhileExclusive(op, s, *liveAfter);
       break;
     case Op::dropUse:
       break;
     case Op::assign:
+      if (liveAfter)
+        borrowedWhileBorrowed(op, s, *liveAfter);
       s.holds[op.local] = strengthen(op, resolve(op.sources, s));
       if (liveAfter)
         selfBorrow(op, s.holds[op.local], *liveAfter);
@@ -266,6 +297,8 @@ private:
       s.movedParts.erase(op.local);
       break;
     case Op::assignPartial: {
+      if (liveAfter)
+        borrowedWhileBorrowed(op, s, *liveAfter);
       LoanSet add = strengthen(op, resolve(op.sources, s));
       if (op.noSelf)
         for (auto it = add.begin(); it != add.end();)
@@ -279,6 +312,7 @@ private:
       break;
     }
     case Op::assignThrough: {
+      writtenThrough(op.local, s);
       const LoanSet add = strengthen(op, resolve(op.sources, s));
       llvm::SmallVector<LocalId, 4> into;
       for (auto [l, slot] : s.holds[op.local])
@@ -292,6 +326,8 @@ private:
       break;
     }
     case Op::write:
+      if (op.place.deref && op.access == AccessKind::write)
+        writtenThrough(op.place.root, s);
       if (liveAfter)
         conflicts(op, s, *liveAfter);
       if (!op.place.deref && op.place.path.empty() && op.access == AccessKind::move) {
@@ -323,6 +359,61 @@ private:
       s.moved.reset(op.local);
       s.movedParts.erase(op.local);
       break;
+    }
+  }
+
+  // Rule B1: a loan written through anywhere in the function is a mutable borrow, exclusive from its creation to
+  // its holders' last use (Rust's `&mut`). A reference only read through is a shared borrow, as Rust would type it.
+  void writtenThrough(LocalId r, const State &s) {
+    for (auto [l, slot] : s.holds[r])
+      if (!body_.loans[l].shared && !body_.loans[l].weak)
+        exclusive_.set(l);
+  }
+
+  // Reading a place, or borrowing it again, while another live local holds an exclusive loan of it (Rust: E0502,
+  // E0503). The holder itself, and what was derived from it, may: those accesses go through the borrow.
+  void usedWhileExclusive(const Op &op, const State &s, const llvm::BitVector &live) {
+    // A range-for's own range variable: its end iterator is part of the loop's borrow (rule B1, `rangeFor`).
+    if (const auto *vd = llvm::dyn_cast_or_null<VarDecl>(body_.locals[op.local].decl); vd && vd->isImplicit())
+      return;
+    for (unsigned l : live.set_bits()) {
+      if (l == op.local || s.moved.test(l) || s.from[op.local].test(l))
+        continue;
+      for (auto [id, slot] : s.holds[l]) {
+        const Loan &loan = body_.loans[id];
+        if (!exclusive_.test(id) || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place, body_))
+          continue;
+        if (!reported_.insert(op.loc.getRawEncoding()).second)
+          return;
+        check_.diag(op.loc, "use of '%0' while it is borrowed mutably by '%1'")
+            << body_.locals[op.local].name() << body_.locals[l].name();
+        check_.diag(loan.origin, "borrowed mutably here", DiagnosticIDs::Note);
+        return;
+      }
+    }
+  }
+
+  // A mutable borrow taken while another live local borrows the place (Rust: E0499, E0502 at the `&mut`).
+  void borrowedWhileBorrowed(const Op &op, const State &s, const llvm::BitVector &live) {
+    for (const Source &x : op.sources) {
+      if (x.kind != Source::loan || x.shared || !exclusive_.test(x.id))
+        continue;
+      const Loan &fresh = body_.loans[x.id];
+      for (unsigned l : live.set_bits()) {
+        if (l == op.local || s.moved.test(l) || s.from[op.local].test(l))
+          continue;
+        for (auto [id, slot] : s.holds[l]) {
+          const Loan &loan = body_.loans[id];
+          if (loan.weak || (fresh.closure && loan.closure == fresh.closure) || !overlap(loan.place, fresh.place, body_))
+            continue;
+          if (!reported_.insert(fresh.origin.getRawEncoding()).second)
+            return;
+          check_.diag(fresh.origin, "'%0' is borrowed mutably while it is borrowed by '%1'")
+              << body_.locals[fresh.place.root].name() << body_.locals[l].name();
+          check_.diag(loan.origin, "borrowed here", DiagnosticIDs::Note);
+          return;
+        }
+      }
     }
   }
 
@@ -379,7 +470,7 @@ private:
           continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
-          if (loan.weak || !overlap(loan.place, t.place))
+          if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place, body_))
             continue;
           if (!reported_.insert(op.loc.getRawEncoding()).second)
             return;
@@ -401,7 +492,7 @@ private:
         continue; // its borrows moved on with its value
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
-        if (loan.weak || !overlap(loan.place, op.place))
+        if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place, body_))
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
@@ -530,6 +621,7 @@ private:
   std::vector<llvm::BitVector> liveIn_, liveOut_;
   std::vector<State> in_;
   llvm::DenseSet<uint64_t> reported_;
+  llvm::BitVector exclusive_; // loans written through: Rust's `&mut` borrows (rule B1)
 };
 
 } // namespace

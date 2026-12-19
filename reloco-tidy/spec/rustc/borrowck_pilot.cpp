@@ -173,9 +173,8 @@ void bad_drop_in_loop() {
 }
 
 // case: good unboxed_closure_read_while_borrowed_mutably
-// borrowck/borrowck-unboxed-closures.rs (a): calling a closure while a mutable borrow of it is alive. Rust rejects
-// it (E0502); reloco-tidy allows reading an object while a mutable borrow of it is alive (rule B1), since with
-// B1's write rules such a read cannot reach memory a write invalidates. A deliberate divergence.
+// borrowck/borrowck-unboxed-closures.rs (a): calling a closure while `g = &mut f` is alive. Rust rejects it (E0502)
+// for the declared `&mut`; `use_mut_of` writes nothing through `g`, so rule B1 derives a shared borrow.
 void good_unboxed_closure_read_while_borrowed_mutably() {
   int n = 0;
   auto f = [&n](int a, int b) { return n + a + b; };
@@ -208,9 +207,9 @@ struct block {
 void bad_shared_reborrow_while_outer_is_mutably_borrowed(rc::block *&b) {
   rc::block *&x = b;
   const unsigned char *const *p = nullptr;
-  RULES_UNSAFE("b points to a live block") { p = &b->current; }
-  x = nullptr;                // expect: reloco-borrow @a
-  sink(p != nullptr ? 1 : 0); // expect: reloco-borrow @a
+  RULES_UNSAFE("b points to a live block") { p = &b->current; } // expect: reloco-borrow @a
+  x = nullptr;                                                  // expect: reloco-borrow @a
+  sink(p != nullptr ? 1 : 0);                                   // expect: reloco-borrow @a
 }
 
 // case: bad cannot_nest_mut_self_calls
@@ -247,7 +246,7 @@ void bad_drop_of_moved_out_part() {
 void bad_raw_address_of_borrowed() {
   int x = 0;
   int &y = x;
-  const int *p = &x;
+  const int *p = &x;                                                                      // expect: reloco-borrow @a
   y = 1;                                                                                  // expect: reloco-borrow @a
   RULES_UNSAFE("reads through a pointer the borrow check knows is aliased") { sink(*p); } // expect: reloco-borrow @a
 }

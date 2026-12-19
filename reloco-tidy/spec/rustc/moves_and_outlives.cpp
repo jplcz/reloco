@@ -397,13 +397,11 @@ void bad_closure_borrow_then_move(toy::str x) {
   sink(static_cast<long>(y.size()));
 }
 
-// case: good closure_borrow_then_assign
-// nll/closure-borrow-spans.rs (assign_while_borrowed): Rust rejects it (E0506), as creating the closure borrows `x`.
-// reloco-tidy's rule B7 lowers a closure's calls to what its body does and lets it touch nothing in between, so the
-// call reads the new value: a deliberate divergence.
-void good_closure_borrow_then_assign(int x) {
+// case: bad closure_borrow_then_assign
+// nll/closure-borrow-spans.rs (assign_while_borrowed): creating the closure borrows `x` (E0506).
+void bad_closure_borrow_then_assign(int x) {
   auto f = [&x] { return x; };
-  x = 1;
+  x = 1; // expect: reloco-borrow
   sink(f());
 }
 

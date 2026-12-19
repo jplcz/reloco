@@ -2,10 +2,11 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule B7: a closure borrows what it captures by reference for as long as the closure lives, and calling it does
-// what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1).
+// Rule B7: a closure borrows what it captures by reference from its creation for as long as the closure lives,
+// mutably (exclusively, B1) when its body writes the capture, and calling it does what its body does to those
+// captures.
 //
-// Rust:      closures borrow their captures; calling an FnMut needs &mut access to what it captured.
+// Rust:      closures borrow their captures from creation; an FnMut captures by &mut.
 // Prevents:  calling a closure after a captured local died; a call invalidating a reference into a capture.
 // Derived:   captures and the closure body.
 
@@ -56,8 +57,8 @@ void bad_call_invalidates_reference() {
     for (int i = 0; i < 64; ++i)
       v.push_back(i);
   };
-  int &r = v.at(0);
-  grow(); // expect: reloco-borrow
+  int &r = v.at(0); // expect: reloco-borrow @a
+  grow();           // expect: reloco-borrow @a
   sink(r);
 }
 

@@ -47,8 +47,8 @@ void bad_closure_after_owner_moved() {
       return static_cast<long>(p->size());
     }
   };
-  std::unique_ptr<std::string> other = std::move(p);
-  sink(read()); // expect: reloco-borrow
+  std::unique_ptr<std::string> other = std::move(p); // expect: reloco-borrow @a
+  sink(read());                                      // expect: reloco-borrow @a
 }
 
 // case: bad reloco_unique_after_move

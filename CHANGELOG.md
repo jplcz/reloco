@@ -63,6 +63,9 @@ Breaking, unsafe code:
 - Arithmetic undefined behaviour traps (UBSan trap mode; `JPLCZ_RELOCO_TRAP_UB`, on by default).
 - reloco-tidy's borrow checker follows Rust more closely: escaping borrows must outlive the call, destructors use
   what their type borrows (drop check), and constructors must initialize every member.
+- reloco-tidy: a borrow written through is exclusive, as Rust's `&mut`, from its creation to its last use: reading or
+  borrowing the object meanwhile is reported (B1). A closure borrows its captures from creation, mutably if it
+  writes them (B7).
 - `span::as_writable_bytes()`, a writable `cast_to<U>()` and `try_cast_to<U>()` require `is_from_bytes_v`.
 
 Breaking, threads and sharing:
@@ -158,8 +161,9 @@ Also changed:
 - reloco-tidy, found by porting rustc's borrow-check tests (`reloco-tidy/spec/rustc`): writing through a reference
   uses it; assigning to a value with a destructor drops the old one; an argument's borrow starts where it is
   evaluated; a closure argument's writes are the call's, and so are a lambda's called where it is made (B1, B7,
-  B8); moving a member out leaves the rest usable and the member moved (B5). `pmr` containers copy the text they
-  are given.
+  B8); moving a member out leaves the rest usable and the member moved (B5); two written arguments that reach one
+  object conflict; sibling fields behind a reference are disjoint; writing an owner's element (`*box`, `v[i]`) or
+  through `p->f()` writes the owner. `pmr` containers copy the text they are given.
 - `json_reader` and `cbor_reader` errors are final.
 - Builds: gcc 11 and 12; GCC warnings (`crc.hpp`, `expected<void, E>`, tests); macOS (`io/posix.ipp`); MSVC
   (`thread_scope::spawn`, io callbacks that take no handle). Clang builds add `-Wshadow-uncaptured-local`, so they
