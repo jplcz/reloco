@@ -397,13 +397,24 @@ bool castsAwayConst(const ExplicitCastExpr *c, const ASTContext &ctx) {
 
 // A variable every thread and caller shares, open to writes: Rust's `static mut`. Constants, thread_local
 // variables, atomics, the standard synchronization types and classes declared RELOCO_SYNC are safe to share.
-bool syncType(QualType t, const ASTContext &ctx) {
+bool syncType(QualType t, const ASTContext &ctx, int depth = 0) {
   t = t.getNonReferenceType();
   if (!t->isDependentType() && t.isConstant(ctx))
     return true; // an array of const elements too: its canonical type carries their const
   const auto *rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
   if (!rd)
     return false;
+  // A class built only of such parts (an array of atomics) changes only through them, as a Rust `static` whose
+  // type is Sync: none of it can be written plainly, and assigning it whole assigns each part.
+  if (const CXXRecordDecl *def = rd->getDefinition(); def && !def->isUnion() && depth < 8 && !def->fields().empty()) {
+    bool parts = true;
+    for (const CXXBaseSpecifier &b : def->bases())
+      parts = parts && syncType(b.getType(), ctx, depth + 1);
+    for (const FieldDecl *f : def->fields())
+      parts = parts && !f->isMutable() && syncType(f->getType(), ctx, depth + 1);
+    if (parts)
+      return true;
+  }
   for (const Attr *a : rd->attrs())
     if (const auto *an = llvm::dyn_cast<AnnotateAttr>(a); an && an->getAnnotation() == "reloco_sync")
       return true;

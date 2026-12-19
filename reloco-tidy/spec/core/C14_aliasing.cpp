@@ -10,7 +10,8 @@
 //    do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
 //  * Reading a union member: nothing records which member is alive. Assigning one, and taking its address, are safe.
 //  * Any use of a mutable global or static variable: every thread and every caller share it. Constants, atomics, the
-//    standard synchronization types and thread_local variables stay safe.
+//    standard synchronization types, classes built only of these (an array of atomics) and thread_local variables
+//    stay safe.
 //
 // Rust:      transmute and pointer-to-reference casts are unsafe; reading a union field is unsafe; using a
 //            `static mut` is unsafe.
@@ -143,6 +144,41 @@ void good_constants_atomics_and_thread_locals() {
   const std::lock_guard<std::mutex> g(c14::lock);
   c14::per_thread += 1;
   sink(c14::limit + c14::width + c14::per_thread);
+}
+
+// case: good static_aggregate_of_atomics
+// Every part changes only atomically, as a Rust `static` of `[AtomicUsize; N]`: no part can be written plainly.
+namespace c14 {
+template <typename T, unsigned N> struct fixed_array {
+  RULES_UNSAFE("indexed only through operator[], whose callers keep the index below N") T items[N];
+  T &operator[](unsigned i) noexcept {
+    RULES_UNSAFE("callers keep i below N") { return items[i]; }
+  }
+};
+struct stats {
+  std::atomic<long> hits;
+  const long limit = 4;
+};
+inline fixed_array<std::atomic<long>, 4> slots{};
+inline stats totals{};
+} // namespace c14
+void good_static_aggregate_of_atomics() {
+  c14::slots[1].store(2);
+  c14::totals.hits.fetch_add(1);
+  sink(c14::totals.limit);
+}
+
+// case: bad static_aggregate_with_plain_field
+// One plain field makes the whole static `static mut`.
+namespace c14 {
+struct tally {
+  std::atomic<long> hits;
+  long misses;
+};
+inline tally tallies{};
+} // namespace c14
+void bad_static_aggregate_with_plain_field() {
+  c14::tallies.hits.fetch_add(1); // expect: reloco-unsafe
 }
 
 // case: good mutable_global_in_unsafe_block
