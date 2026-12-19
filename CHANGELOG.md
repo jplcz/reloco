@@ -106,6 +106,8 @@ Also changed:
   `grow(v, [&v] { ... })` with a callee that writes `v` is reported (B2); recursive member functions no longer
   make their results borrow the object itself (B13).
 - reloco-tidy: a generic `is_from_bytes` impl (a partial specialization) counts for the fields it covers (C16).
+- `string_view` is Send and Sync (`&str`), and so is a `span` of Sync elements (`&[T]`). reloco-tidy treats a
+  `RELOCO_STATIC_STR` field as `&'static str`: Send, Sync and not an unsafe field type (D1).
 - `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed

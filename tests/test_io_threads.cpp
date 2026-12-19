@@ -292,11 +292,11 @@ TYPED_TEST(IoThreadsTest, StrandSerializesItsObjects) {
     });
     t.start_periodic(this->r, duration::from_micros(200));
     std::atomic<int> posted{0};
-    auto posters_scope = reloco::scope([&](reloco::thread_scope &threads) noexcept {
+    auto posters_scope = reloco::scope([&](reloco::thread_scope &scope) noexcept {
       std::vector<reloco::scoped_join_handle<void>> posters; // a dropped handle joins: keep them to run together
       for (int p = 0; p < 4; ++p) {
         {
-          auto h = threads.spawn([&cs, &posted]() noexcept {
+          auto h = scope.spawn([&cs, &posted]() noexcept {
             for (int k = 0; k < 1000; ++k) {
               for (auto &c : cs) {
                 if (c->post()) {
