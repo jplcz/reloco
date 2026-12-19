@@ -91,3 +91,34 @@ void bad_result_of_call_outlives_mutation() {
     v.push(i); // expect: reloco-borrow
   sink(r);
 }
+
+// A cursor over a string: what it hands out borrows the string, not the cursor.
+class cursor {
+public:
+  explicit cursor(const toy::str &s [[clang::lifetimebound]]) : s_(s) {}
+  const toy::str &text() const { return s_; }
+
+private:
+  const toy::str &s_;
+};
+
+// A closure's result carries only what its body returns from a capture: here what the cursor borrows (the string),
+// so the result outlives the cursor (Rust: `|| c.text()` returns `&'s Str`, not a borrow of `c`).
+const toy::str &text_through_closure(const toy::str &s [[clang::lifetimebound]]) {
+  cursor c{s};
+  auto f = [&c]() -> const toy::str & { return c.text(); };
+  return f();
+}
+
+// case: good closure_result_borrows_what_capture_borrows run
+void good_closure_result_borrows_what_capture_borrows() {
+  toy::str s(8);
+  sink(static_cast<long>(text_through_closure(s).size()));
+}
+
+// case: bad closure_result_borrows_capture
+const cursor &cursor_through_closure(const toy::str &s [[clang::lifetimebound]]) {
+  cursor c{s};
+  auto f = [&c]() -> const cursor & { return c; };
+  return f(); // expect: reloco-borrow
+}

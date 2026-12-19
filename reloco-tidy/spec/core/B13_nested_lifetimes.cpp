@@ -203,3 +203,23 @@ void bad_element_written_through_an_accessor() {
   }
   sink(static_cast<int>(ops.at(0).text.size()));
 }
+
+// case: good reference_member_hands_out_what_object_borrows run
+// A reference member refers to what the object borrows: handed out, it outlives the object (Rust's
+// `fn text(&self) -> &'s Str` of a `Cursor<'s> { s: &'s Str }`).
+class str_cursor {
+public:
+  explicit str_cursor(const toy::str &s [[clang::lifetimebound]]) : s_(s) {}
+  const toy::str &text() const { return s_; }
+
+private:
+  const toy::str &s_;
+};
+const toy::str &text_of(const toy::str &s [[clang::lifetimebound]]) {
+  str_cursor c{s};
+  return c.text();
+}
+void good_reference_member_hands_out_what_object_borrows() {
+  toy::str s(8);
+  sink(static_cast<long>(text_of(s).size()));
+}

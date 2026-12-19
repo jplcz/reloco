@@ -278,7 +278,8 @@ private:
         obj = mc->getImplicitObjectArgument();
       else if (llvm::isa<CXXOperatorCallExpr>(call) && md && call->getNumArgs() > 0)
         obj = call->getArg(0);
-      if (md && obj && facts_.carrier(obj->getType().getNonReferenceType()) &&
+      // A closure's call is not an element it hands out: member() derives its result from the captures.
+      if (md && obj && !md->getParent()->isLambda() && facts_.carrier(obj->getType().getNonReferenceType()) &&
           facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows) // only what it borrows, not itself
         if (auto inner = placeOf(obj); inner && !inner->deref && inner->path.empty()) {
           Place p;
@@ -568,7 +569,7 @@ private:
     const auto *closure = md->getParent();
     if (closure->isLambda()) {
       // What a closure's result refers to comes from its captures.
-      if (auto p = placeOf(obj); p && facts_.carrier(md->getReturnType()))
+      if (auto p = placeOf(obj); p && facts_.carrier(md->getReturnType()) && !closureResult(*p, md, obj, out))
         out.push_back({Source::copyStrong, p->root});
       // A coroutine lambda's frame reads its captures through the closure object, which must outlive the frame
       // (Rust: an async closure's future borrows the closure), and keeps its reference parameters.
@@ -1102,6 +1103,47 @@ private:
       op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
       emit(std::move(op));
     }
+  }
+
+  // What calling a known closure returns, capture by capture as its body shows (Rust: `|| ts.here()` returns what
+  // `ts` borrows, not a borrow of `ts`): a borrow of a by-reference capture the result refers to, what the capture
+  // carries when the result carries only that. False when the closure is not a local lambda seen here, or it holds
+  // `this` or a by-copy capture that borrows: then the result carries everything the closure does.
+  bool closureResult(const Place &p, const CXXMethodDecl *md, const Expr *obj, Sources &out) {
+    if (p.deref || !p.path.empty())
+      return false;
+    auto it = closures_.find(p.root);
+    if (it == closures_.end() || it->second->getCallOperator()->getCanonicalDecl() != md->getCanonicalDecl())
+      return false;
+    const LambdaExpr *le = it->second;
+    Sources found;
+    for (const LambdaCapture &c : le->captures()) {
+      if (c.capturesThis() || c.capturesVLAType())
+        return false;
+      if (!c.capturesVariable())
+        continue;
+      const ValueDecl *var = c.getCapturedVar();
+      if (c.getCaptureKind() != LCK_ByRef) {
+        if (facts_.carrier(var->getType().getNonReferenceType()))
+          return false;
+        continue;
+      }
+      const int level = facts_.captureLevel(md, var);
+      if (level == Facts::noLevel)
+        continue;
+      auto q = varPlace(var);
+      if (!q)
+        return false;
+      if (level == 0) {
+        if (q->deref)
+          found.push_back({Source::copy, q->root});
+        found.push_back({Source::loan, newLoan(*q, obj->getBeginLoc())});
+      } else {
+        found.push_back({q->deref ? Source::deref : Source::copy, q->root});
+      }
+    }
+    out.append(found.begin(), found.end());
+    return true;
   }
 
   // Calling a closure does to its by-reference captures what its body does.

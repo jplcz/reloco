@@ -1087,6 +1087,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   if (auto known = recall(result_, key))
     return *known;
   const Stmt *body = bodyOf(md);
+  if (auto closure = closureResult(md, body))
+    return closure->first;
   // A coroutine's frame keeps `this` (a closure's captures live in the closure, not the frame): its result, the
   // handle to that frame, refers to the object and to what the object borrows, as an async method's future.
   if (llvm::isa_and_nonnull<CoroutineBodyStmt>(body) && !md->isStatic())
@@ -1273,6 +1275,10 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           raise(facts->ownedField(fd)    ? ResultFrom::object
                 : facts->mayOwnField(fd) ? ResultFrom::both
                                          : ResultFrom::objectsBorrows);
+        else if (fd && fd->getType()->isReferenceType() && self && self->hasTrivialDestructor())
+          // A reference member refers to what the object borrows (Rust's `&'s T` field, handed out as `&'s T`);
+          // a class with a destructor ends a lease when it goes, so what it hands out borrows it, as above.
+          raise(ResultFrom::objectsBorrows);
         else if (reference || (fd && !facts->carrier(fd->getType())))
           raise(ResultFrom::object);
         else
@@ -1576,7 +1582,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
     return flows(ce->getSubExpr(), o, depth + 1);
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
-    if (o.param && dre->getDecl() == o.param)
+    if ((o.param && dre->getDecl() == o.param) || (o.captured && dre->getDecl() == o.captured))
       return true;
     const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
     if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
@@ -2118,7 +2124,7 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
     return levelOf(ptr, o, depth + 1);
   };
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
-    if (o.param && dre->getDecl() == o.param)
+    if ((o.param && dre->getDecl() == o.param) || (o.captured && dre->getDecl() == o.captured))
       return 0;
     const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
     if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
@@ -2310,9 +2316,76 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
   return settle(levels_, key, level, before);
 }
 
+int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
+  const Stmt *body = md ? bodyOf(md) : nullptr;
+  if (!body || !var || llvm::isa<CoroutineBodyStmt>(body))
+    return 0; // nothing seen: the variable itself, as the closure's loan on it says
+  if (depth_ > maxDepth)
+    return cutoff(0);
+  const auto key = std::make_pair(md->getCanonicalDecl(), var);
+  if (auto known = recall(captureLevels_, key))
+    return *known;
+  const unsigned before = enter(captureLevels_, key, 0);
+  ++depth_;
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    Origin o;
+    int level = noLevel;
+    bool untraced = false;
+    bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool VisitReturnStmt(ReturnStmt *r) {
+      if (const Expr *rv = r->getRetValue()) {
+        const int l = facts->levelOf(rv, o, 0);
+        level = std::min(level, l);
+        // A flow the levels cannot trace: the variable itself, as for a parameter whose level is untold.
+        if (l == noLevel && facts->flows(rv, o, 0))
+          untraced = true;
+      }
+      return level > 0 && !untraced;
+    }
+  } v;
+  v.facts = this;
+  v.o.captured = var;
+  v.TraverseStmt(const_cast<Stmt *>(body));
+  --depth_;
+  const int level = v.untraced ? 0 : (v.level == noLevel ? noLevel : std::max(v.level, 0));
+  return settle(captureLevels_, key, level, before);
+}
+
+// A closure's call operator, from its captures (its body names them as variables, not as members of `this`): a
+// by-reference capture the result reaches is something the closure borrows; only what it carries when the capture's
+// level is 1 or more. A by-copy capture is part of the closure: its own level says object or object's borrows.
+// Nothing (nullopt) for other functions, a coroutine, or a closure holding `this` (the visit below tells those).
+std::optional<std::pair<Facts::ResultFrom, bool>> Facts::closureResult(const CXXMethodDecl *md, const Stmt *body) {
+  const CXXRecordDecl *closure = md->getParent();
+  if (!closure->isLambda() || !body || llvm::isa<CoroutineBodyStmt>(body) || md->isStatic())
+    return std::nullopt;
+  int from = 0;
+  bool inner = true;
+  for (const LambdaCapture &c : closure->captures()) {
+    if (c.capturesThis() || c.capturesVLAType())
+      return std::nullopt;
+    if (!c.capturesVariable())
+      continue;
+    const int level = captureLevel(md, c.getCapturedVar());
+    if (level == noLevel)
+      continue;
+    if (c.getCaptureKind() == LCK_ByRef) {
+      from |= static_cast<int>(ResultFrom::objectsBorrows);
+      inner = inner && level >= 1;
+    } else {
+      from |= static_cast<int>(level == 0 ? ResultFrom::object : ResultFrom::objectsBorrows);
+      inner = false;
+    }
+  }
+  return std::make_pair(static_cast<ResultFrom>(from), inner && from == static_cast<int>(ResultFrom::objectsBorrows));
+}
+
 bool Facts::memberResultInner(const CXXMethodDecl *md) {
   if (!md || memberResult(md) != ResultFrom::objectsBorrows || stdMemberResult(md) || md->isStatic())
     return false;
+  if (auto closure = closureResult(md, bodyOf(md)))
+    return closure->second;
   if (honorHints && (thisBound(md) || namedMemberResult(md)))
     return false;
   const Stmt *body = bodyOf(md);

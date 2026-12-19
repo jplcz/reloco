@@ -24,6 +24,8 @@ namespace reloco::tidy {
 // Where a borrow may come from: a parameter, a field of `this`, or (anyThis) anything of `this`.
 struct Origin {
   const clang::ParmVarDecl *param = nullptr;
+  // In a closure's body: a variable the closure captured by reference, which names the variable's own place there.
+  const clang::ValueDecl *captured = nullptr;
   const clang::FieldDecl *field = nullptr;
   bool anyThis = false;
   // False: only what refers to the origin itself; a copy of it (a class passed or built by value) carries the
@@ -96,6 +98,13 @@ public:
   }
   // The same for a member function's object: its result carries only what the object's borrows refer to carry.
   bool memberResultInner(const clang::CXXMethodDecl *md);
+  // The same for a variable a closure captured by reference, seen from the closure's call operator: 0 when its
+  // result refers to the variable itself, 1 when it carries what the variable carries (Rust: `|| ts.here()` returns
+  // an error borrowing the source, not `ts`), deeper for less, noLevel when nothing of it reaches the result.
+  int captureLevel(const clang::CXXMethodDecl *callOperator, const clang::ValueDecl *var);
+  // What a closure's call operator returns, from its captures: where its result comes from, and whether only what
+  // its borrows carry (memberResultInner). nullopt for any other function.
+  std::optional<std::pair<ResultFrom, bool>> closureResult(const clang::CXXMethodDecl *md, const clang::Stmt *body);
 
   // Rust's lifetime parameters of a struct: which part of a value holds which borrows. A slot is a leaf member
   // (a reference, pointer, view or other carrier with no carrier members of its own to look into) of the value's
@@ -257,6 +266,7 @@ private:
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> flows_;
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, int> levels_;
   Memo<const clang::CXXMethodDecl *, bool> memberInner_;
+  Memo<std::pair<const clang::CXXMethodDecl *, const clang::ValueDecl *>, int> captureLevels_;
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> constructs_;
   Memo<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
