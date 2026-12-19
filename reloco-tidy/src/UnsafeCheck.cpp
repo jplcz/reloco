@@ -6,6 +6,7 @@
 
 #include "Facts.h"
 #include "SendSync.h"
+#include "StaticString.h"
 
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
@@ -636,6 +637,9 @@ const Decl *enclosing(const MatchFinder::MatchResult &result, const Stmt *s) {
 } // namespace
 
 bool UnsafeCheck::unsafeFieldType(QualType t) {
+  // A static string (RELOCO_STATIC_STR) is &'static str: reloco-static-string proves each value written to it.
+  if (t->isPointerType() && t->getPointeeType().isConstQualified() && isStaticString(t))
+    return false;
   t = t.getCanonicalType().getNonReferenceType();
   if (t->isArrayType())
     return true; // a C array carries no bounds

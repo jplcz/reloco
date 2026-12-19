@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "SendSync.h"
+#include "StaticString.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 
@@ -203,6 +204,9 @@ bool SendSync::record(Trait k, const CXXRecordDecl *rd, QualType t, std::string 
 bool SendSync::field(Trait k, const FieldDecl *f, std::string *why, int depth) {
   const QualType ft = f->getType().getCanonicalType();
   const std::string name = f->getName().empty() ? std::string("an unnamed member") : "'" + f->getNameAsString() + "'";
+  // A static string (RELOCO_STATIC_STR) is Rust's &'static str: read-only for the whole program, Send and Sync.
+  if (ft->isPointerType() && ft->getPointeeType().isConstQualified() && isStaticString(f->getType()))
+    return true;
   if (ft->isPointerType() && !ft->isFunctionPointerType()) {
     const QualType pointee = ft->getPointeeType();
     if (!facts_.ownedField(f) || Facts::sharedOwner(llvm::dyn_cast<CXXRecordDecl>(f->getParent()))) {
@@ -533,7 +537,8 @@ std::optional<QualType> SendSync::subst(QualType t, const Bindings &bind) {
     const auto args = tst->template_arguments();
     if (td && td->getIdentifier() && inStd(td) && args.size() == 1 && args[0].getKind() == TemplateArgument::Type) {
       const llvm::StringRef n = td->getName();
-      if (n == "remove_cv_t" || n == "remove_cvref_t" || n == "remove_reference_t" || n == "decay_t") {
+      if (n == "remove_cv_t" || n == "remove_const_t" || n == "remove_volatile_t" || n == "remove_cvref_t" ||
+          n == "remove_reference_t" || n == "decay_t") {
         auto a = subst(args[0].getAsType(), bind);
         if (!a)
           return std::nullopt;

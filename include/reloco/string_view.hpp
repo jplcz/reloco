@@ -9,6 +9,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "optional.hpp"
+#include "send_sync.hpp"
 #include "type_id.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -1424,6 +1425,14 @@ private:
 
 using string_view = basic_string_view<char>;
 using wstring_view = basic_string_view<wchar_t>;
+
+/** @brief A view borrows characters it never changes, as Rust's `&str`, which is Send and Sync. */
+template <typename CharT, typename TraitsT>
+struct RELOCO_UNSAFE("it only reads the characters it borrows, which nothing changes while it does (as &str)")
+    is_send<basic_string_view<CharT, TraitsT>> : std::true_type {};
+template <typename CharT, typename TraitsT>
+struct RELOCO_UNSAFE("it only reads the characters it borrows, which nothing changes while it does (as &str)")
+    is_sync<basic_string_view<CharT, TraitsT>> : std::true_type {};
 
 } // namespace reloco
 

@@ -14,6 +14,7 @@
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "detail/stable_sort.hpp"
+#include "send_sync.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "from_bytes.hpp"
@@ -1853,5 +1854,16 @@ template <typename T, std::size_t N> constexpr span<T> array<T, N>::as_span() & 
 template <typename T, std::size_t N> constexpr span<const T> array<T, N>::as_span() const & noexcept {
   return span<const T>(data_, N);
 }
+
+/**
+ * @brief A span shares its elements, as Rust's `&[T]`: Send and Sync when the elements are Sync. A writable span
+ * asks the same, which is stricter than Rust's `&mut [T]` (Send when the elements are Send).
+ */
+template <typename T>
+struct RELOCO_UNSAFE("a span is a borrow of its elements: sharing or moving it shares them, which their Sync allows")
+    is_send<span<T>> : is_sync<std::remove_const_t<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("a span is a borrow of its elements: sharing it shares them, which their Sync allows")
+    is_sync<span<T>> : is_sync<std::remove_const_t<T>> {};
 
 } // namespace reloco

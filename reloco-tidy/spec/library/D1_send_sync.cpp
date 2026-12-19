@@ -22,6 +22,8 @@
 #include <reloco/io/fd_ops.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/scope.hpp>
+#include <reloco/span.hpp>
+#include <reloco/string_view.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/vector.hpp>
 
@@ -231,4 +233,37 @@ void bad_thread_bound_parameter_spawned_on_multi_threaded_reactor(const mt_react
 // case: good send_parameter_spawned_on_multi_threaded_reactor
 void good_send_parameter_spawned_on_multi_threaded_reactor(const mt_reactor &mt) {
   (void)reloco::io::spawn(mt, d1::counts_to(3));
+}
+
+// case: good views_shared_with_a_scoped_thread run tsan
+// A string_view is &str and a span of Sync elements is &[T]: both are Send and Sync, as is a static string
+// (RELOCO_STATIC_STR, &'static str) held in a record.
+namespace d1 {
+struct tagged_text {
+  const char *RELOCO_STATIC_STR tag = "d1";
+  reloco::string_view text;
+};
+} // namespace d1
+void good_views_shared_with_a_scoped_thread() {
+  const reloco::array<int, 3> values{{1, 2, 3}};
+  const reloco::span<const int> all(values);
+  const d1::tagged_text record{"d1", "shared text"};
+  long seen = 0;
+  auto r = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto h = s.spawn([&all, &record]() noexcept { sink(all[0] + static_cast<int>(record.text.size())); });
+    seen = all[2] + static_cast<long>(record.text.size());
+  });
+  sink(r.has_value() ? seen : -1);
+}
+
+// case: bad span_of_cells_shared_with_a_scoped_thread
+// A cell is not Sync, so neither is a span over cells: the thread could change them while the caller reads.
+void bad_span_of_cells_shared_with_a_scoped_thread() {
+  const reloco::array<reloco::cell<int>, 2> counters{{reloco::cell<int>(0), reloco::cell<int>(0)}};
+  const reloco::span<const reloco::cell<int>> all(counters);
+  auto r = reloco::scope([&](reloco::thread_scope &s) noexcept {
+    auto h = s.spawn([&all]() noexcept { all[0].set(1); }); // expect: reloco-send-sync
+    sink(all[0].get());
+  });
+  sink(r.has_value() ? 1 : 0);
 }
