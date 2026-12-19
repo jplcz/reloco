@@ -226,8 +226,8 @@ TEST_F(BtreeTest, SequentialInsertStaysShallow) {
     ASSERT_TRUE(set->try_remove(i));
   }
   EXPECT_EQ(set->size(), 50000U);
-  EXPECT_EQ(set->try_first().value().get(), 1U);
-  EXPECT_EQ(set->try_last().value().get(), 99999U);
+  EXPECT_EQ(set->try_first().value(), 1U);
+  EXPECT_EQ(set->try_last().value(), 99999U);
 }
 
 TEST_F(BtreeTest, MapApiMirrorsTreeMap) {
@@ -236,14 +236,14 @@ TEST_F(BtreeTest, MapApiMirrorsTreeMap) {
   ASSERT_TRUE(map->try_insert(1, counted(10)));
   EXPECT_EQ(map->try_insert(1, counted(11)).error(), error::already_exists);
   ASSERT_TRUE(map->try_at(1));
-  map->try_at(1).value().get().value = 12; // mapped values are mutable through try_at
-  EXPECT_EQ(map->try_at(1).value().get().value, 12);
+  map->try_at(1).value().value = 12; // mapped values are mutable through try_at
+  EXPECT_EQ(map->try_at(1).value().value, 12);
   EXPECT_EQ(map->try_at(2).error(), error::not_found);
-  EXPECT_EQ(map->try_entry_or_insert(2, counted(20)).value().get().value, 20);
-  EXPECT_EQ(map->try_entry_or_insert(2, counted(21)).value().get().value, 20);
+  EXPECT_EQ(map->try_entry_or_insert(2, counted(20)).value().value, 20);
+  EXPECT_EQ(map->try_entry_or_insert(2, counted(21)).value().value, 20);
   auto modified = map->try_entry_and_modify(2, [](counted &c) noexcept { c.value += 1; });
   ASSERT_TRUE(modified);
-  EXPECT_EQ(modified->get().value, 21);
+  EXPECT_EQ(modified->value, 21);
   EXPECT_TRUE(map->contains(2));
   EXPECT_EQ(map->try_first_key_value().value().first.get(), 1);
   EXPECT_EQ(map->try_last_key_value().value().first.get(), 2);
@@ -251,7 +251,7 @@ TEST_F(BtreeTest, MapApiMirrorsTreeMap) {
     EXPECT_EQ(key, 2);
     value.value = 99;
   }
-  EXPECT_EQ(map->try_at(2).value().get().value, 99);
+  EXPECT_EQ(map->try_at(2).value().value, 99);
 }
 
 TEST_F(BtreeTest, RangesFollowBounds) {
@@ -352,9 +352,9 @@ TEST_F(BtreeTest, AppendMovesEverythingAndOverwritesCollisions) {
   }
   ASSERT_TRUE(a->try_append(*b));
   EXPECT_TRUE(b->empty());
-  EXPECT_EQ(a->try_at(6).value().get().value, 2); // in both: b's value wins
-  EXPECT_EQ(a->try_at(4).value().get().value, 1);
-  EXPECT_EQ(a->try_at(9).value().get().value, 2);
+  EXPECT_EQ(a->try_at(6).value().value, 2); // in both: b's value wins
+  EXPECT_EQ(a->try_at(4).value().value, 1);
+  EXPECT_EQ(a->try_at(9).value().value, 2);
   EXPECT_EQ(a->size(), 100U + 100U - 34U);
 }
 
@@ -420,7 +420,7 @@ TEST_F(BtreeTest, StringKeysWithHeterogeneousLookup) {
   for (int i = 0; i < 200; ++i) {
     ASSERT_TRUE(map->try_insert("key" + std::to_string(i), i));
   }
-  EXPECT_EQ(map->try_at("key42").value().get(), 42);
+  EXPECT_EQ(map->try_at("key42").value(), 42);
   EXPECT_TRUE(map->try_remove("key42"));
   EXPECT_FALSE(map->contains("key42"));
   // Removing by a key that lives inside the tree itself.

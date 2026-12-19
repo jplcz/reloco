@@ -97,9 +97,9 @@
  *   a non-movable @c Lock and so cannot itself be returned by value from
  *   a fallible factory function -- construct it once, in place, like
  *   `pool_allocator`).
- * - `try_find(owner)` -> `result<reference_wrapper<T>>`: fails with
+ * - `try_find(owner)` -> `result<T &>`: fails with
  *   `error::not_found` if @p owner has no node yet.
- * - `get_or_create(owner, alloc, initial)` -> `result<reference_wrapper<T>>`:
+ * - `get_or_create(owner, alloc, initial)` -> `result<T &>`:
  *   returns the existing node's value if present, otherwise allocates
  *   and links a new one seeded with @p initial. Fails only if @p alloc's
  *   allocation fails.
@@ -269,16 +269,16 @@ public:
   }
 
   /** @brief Fails with `error::not_found` if @p owner has no node yet. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_find(const OwnerKey &owner) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_find(const OwnerKey &owner) & noexcept RELOCO_LIFETIMEBOUND {
     unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (!found) {
       locked.unlock();
       return reloco::unexpected(found.error());
     }
-    T &value = found->get().value;
+    T &value = found->value;
     locked.unlock();
-    return std::ref(value);
+    return value;
   }
 
   /**
@@ -288,16 +288,16 @@ public:
    * for the unlock/allocate/relock discipline this follows. Fails only
    * if @p alloc's allocation fails.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>>
+  [[nodiscard]] result<T &>
   get_or_create(const OwnerKey &owner,
                 allocator_ref alloc RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS = default_allocator(),
                 T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
     unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (found) {
-      T &value = found->get().value;
+      T &value = found->value;
       locked.unlock();
-      return std::ref(value);
+      return value;
     }
     locked.unlock(); // never call into alloc (may block/sleep) while holding lock_.
 
@@ -309,13 +309,13 @@ public:
     locked.lock();
     auto raced = table_.try_find(owner); // another caller may have created one while we were unlocked.
     if (raced) {
-      T &value = raced->get().value;
+      T &value = raced->value;
       locked.unlock();
       RELOCO_UNSAFE(
           "n is the node allocate_node just made and never linked, so destroying it ends the only reference") {
         destroy_node(*n);
       }
-      return std::ref(value);
+      return value;
     }
     RELOCO_UNSAFE(
         "n is the node allocate_node just made, not yet linked; its key is absent (checked under lock_ above)") {
@@ -323,7 +323,7 @@ public:
       RELOCO_ASSERT(inserted.has_value(), "reloco::keyed_intrusive_registry::get_or_create: unexpected duplicate key");
       T &value = n->value;
       locked.unlock();
-      return std::ref(value);
+      return value;
     }
   }
 
@@ -336,7 +336,7 @@ public:
     unique_lock<Lock> locked(lock_);
     auto found = table_.try_find(owner);
     if (found) {
-      found->get().value = std::move(value);
+      found->value = std::move(value);
       locked.unlock();
       return {};
     }
@@ -351,7 +351,7 @@ public:
     auto raced = table_.try_find(owner);
     if (raced) {
       RELOCO_UNSAFE("n is the unlinked node allocate_node just made, and raced is a node of table_ found under lock_") {
-        raced->get().value = std::move(n->value);
+        raced->value = std::move(n->value);
       }
       locked.unlock();
       RELOCO_UNSAFE(
@@ -382,7 +382,7 @@ public:
       locked.unlock();
       return reloco::unexpected(found.error());
     }
-    node &n = found->get();
+    node &n = found.value();
     RELOCO_UNSAFE("n is a node of table_ found under lock_, as remove requires") { table_.remove(n); }
     locked.unlock();
     destroy_node(n);
@@ -397,8 +397,8 @@ public:
   size_type suggest_bucket_count_for_remove(size_type n, size_type min_buckets, size_type max_buckets,
                                             size_type elements_per_bucket = 1) && = delete;
   result<void> rehash(span<node *> new_buckets) && = delete;
-  result<std::reference_wrapper<T>> try_find(const OwnerKey &owner) && = delete;
-  result<std::reference_wrapper<T>> get_or_create(const OwnerKey &owner, allocator_ref alloc = default_allocator(),
+  result<T &> try_find(const OwnerKey &owner) && = delete;
+  result<T &> get_or_create(const OwnerKey &owner, allocator_ref alloc = default_allocator(),
                                                   T initial = T{}) && = delete;
   result<void> set(const OwnerKey &owner, T value, allocator_ref alloc = default_allocator()) && = delete;
   result<void> erase(const OwnerKey &owner) && = delete;

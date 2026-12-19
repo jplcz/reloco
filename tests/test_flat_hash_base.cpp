@@ -61,13 +61,13 @@ TEST(FlatHashBaseTest, InsertAndFindSingleElement) {
 
   auto ins = table->try_insert(42);
   ASSERT_TRUE(ins);
-  EXPECT_EQ(ins->get(), 42);
+  EXPECT_EQ(ins.value(), 42);
   EXPECT_EQ(table->size(), 1u);
 
   EXPECT_TRUE(table->contains(42));
   auto found = table->try_find(42);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->get(), 42);
+  EXPECT_EQ(found.value(), 42);
 }
 
 TEST(FlatHashBaseTest, DuplicateInsertFails) {
@@ -249,7 +249,7 @@ TEST(FlatHashBaseTest, MapLikeUsageWithPairKeyOf) {
 
   auto found = table->try_find(2);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->get().second, "two");
+  EXPECT_EQ(found->second, "two");
 
   std::vector<int> keys;
   for (const auto &kv : *table) {

@@ -52,7 +52,7 @@ TEST(IntrusiveSplayTreeTest, InsertFindContains) {
 
   auto found = tree.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get().value, "one");
+  EXPECT_EQ(found->value, "one");
 }
 
 TEST(IntrusiveSplayTreeTest, DuplicateKeyRejected) {
@@ -93,7 +93,7 @@ TEST(IntrusiveSplayTreeTest, FindSplaysFoundNodeToRoot) {
     for (const auto &n : tree)
       observed.push_back(n.key);
     EXPECT_EQ(observed, (std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9}));
-    EXPECT_EQ(&found->get(), &nodes[3]);
+    EXPECT_EQ(&found.value(), &nodes[3]);
   }
 }
 
@@ -126,15 +126,15 @@ TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
     const tree_type &const_tree = tree;
 
     // Overload resolution must pick the const, non-splaying peek here; it still
-    // returns reference_wrapper<node> (mutable), same as the non-const try_find,
+    // returns node & (mutable), same as the non-const try_find,
     // since the tree doesn't own its nodes and const-qualifying the tree itself
     // says nothing about node mutability.
     auto found = const_tree.try_find(3);
     ASSERT_TRUE(found.has_value());
-    static_assert(std::is_same<decltype(found)::value_type, std::reference_wrapper<node>>::value,
+    static_assert(std::is_same<decltype(found)::value_type, node &>::value,
                   "const try_find must still return a mutable reference");
-    EXPECT_EQ(found->get().key, 3);
-    EXPECT_EQ(&found->get(), &nodes[3]);
+    EXPECT_EQ(found->key, 3);
+    EXPECT_EQ(&found.value(), &nodes[3]);
 
     auto missing = const_tree.try_find(42);
     ASSERT_FALSE(missing.has_value());
@@ -144,7 +144,7 @@ TEST(IntrusiveSplayTreeTest, ConstTryFindIsReadOnlyPeek) {
     for (std::size_t i = 0; i < 5; ++i) {
       auto peek = const_tree.try_find(static_cast<int>(i));
       ASSERT_TRUE(peek.has_value());
-      EXPECT_EQ(&peek->get(), &nodes[i]);
+      EXPECT_EQ(&peek.value(), &nodes[i]);
     }
     std::vector<int> observed;
     for (const auto &n : tree)
@@ -165,15 +165,15 @@ TEST(IntrusiveSplayTreeTest, ConstTryFirstTryLastAreReadOnlyPeeks) {
 
     auto first = const_tree.try_first();
     ASSERT_TRUE(first.has_value());
-    static_assert(std::is_same<decltype(first)::value_type, std::reference_wrapper<node>>::value,
+    static_assert(std::is_same<decltype(first)::value_type, node &>::value,
                   "const try_first must still return a mutable reference");
-    EXPECT_EQ(first->get().key, 0);
+    EXPECT_EQ(first->key, 0);
 
     auto last = const_tree.try_last();
     ASSERT_TRUE(last.has_value());
-    static_assert(std::is_same<decltype(last)::value_type, std::reference_wrapper<node>>::value,
+    static_assert(std::is_same<decltype(last)::value_type, node &>::value,
                   "const try_last must still return a mutable reference");
-    EXPECT_EQ(last->get().key, 4);
+    EXPECT_EQ(last->key, 4);
 
     // Repeated const peeks must leave contents/order/size untouched.
     std::ignore = const_tree.try_first();
@@ -278,19 +278,19 @@ TEST(IntrusiveSplayTreeTest, FirstLastPopFirstPopLast) {
 
     auto first = tree.try_first();
     ASSERT_TRUE(first.has_value());
-    EXPECT_EQ(first->get().key, 0);
+    EXPECT_EQ(first->key, 0);
     auto last = tree.try_last();
     ASSERT_TRUE(last.has_value());
-    EXPECT_EQ(last->get().key, 4);
+    EXPECT_EQ(last->key, 4);
 
     auto popped_first = tree.try_pop_first();
     ASSERT_TRUE(popped_first.has_value());
-    EXPECT_EQ(popped_first->get().key, 0);
+    EXPECT_EQ(popped_first->key, 0);
     EXPECT_FALSE(nodes[0].hook.is_linked());
 
     auto popped_last = tree.try_pop_last();
     ASSERT_TRUE(popped_last.has_value());
-    EXPECT_EQ(popped_last->get().key, 4);
+    EXPECT_EQ(popped_last->key, 4);
     EXPECT_FALSE(nodes[4].hook.is_linked());
 
     EXPECT_EQ(tree.size(), 3);
@@ -392,7 +392,7 @@ TEST(IntrusiveSplayTreeTest, StressInsertRemovePreservesOrderAndSize) {
     for (std::size_t i = 0; i < n / 2; ++i) {
       auto found = tree.try_find(keys[i]);
       ASSERT_TRUE(found.has_value());
-      tree.remove(found->get());
+      tree.remove(found.value());
     }
     EXPECT_EQ(tree.size(), n / 2);
 
@@ -615,7 +615,7 @@ TEST(IntrusiveSplayTreeTest, SpliceRetainsConflictsInSource) {
     ASSERT_TRUE(source.contains(20));
     auto found_20 = source.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "s20");
+    EXPECT_EQ(found_20->value, "s20");
 
     EXPECT_EQ(target.size(), 4);
     EXPECT_TRUE(target.contains(10));
@@ -624,7 +624,7 @@ TEST(IntrusiveSplayTreeTest, SpliceRetainsConflictsInSource) {
     ASSERT_TRUE(target.contains(20));
     auto found_20_target = target.try_find(20);
     ASSERT_TRUE(found_20_target.has_value());
-    EXPECT_EQ(found_20_target->get().value, "t20"); // target's own node wins, untouched
+    EXPECT_EQ(found_20_target->value, "t20"); // target's own node wins, untouched
   }
 }
 
@@ -666,7 +666,7 @@ TEST(IntrusiveSplayTreeTest, SpliceReplaceEvictsConflictingTargetNode) {
     ASSERT_TRUE(target.contains(20));
     auto found_20 = target.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "s20"); // source's node won
+    EXPECT_EQ(found_20->value, "s20"); // source's node won
     EXPECT_TRUE(target.contains(10));
     EXPECT_TRUE(target.contains(40));
     EXPECT_FALSE(tgt_nodes[0].hook.is_linked()); // the evicted node is unlinked
@@ -695,7 +695,7 @@ TEST(IntrusiveSplayTreeTest, SpliceDiscardKeepsExistingTargetNode) {
     ASSERT_TRUE(target.contains(20));
     auto found_20 = target.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "t20"); // target's own node is retained
+    EXPECT_EQ(found_20->value, "t20"); // target's own node is retained
     EXPECT_TRUE(target.contains(10));
     EXPECT_TRUE(target.contains(40));
     EXPECT_FALSE(src_nodes[1].hook.is_linked()); // the discarded node is unlinked

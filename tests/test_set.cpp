@@ -54,8 +54,8 @@ TEST(SetTest, SortedAndDuplicates) {
   auto first = set.try_first();
   auto last = set.try_last();
   ASSERT_TRUE(first.has_value() && last.has_value());
-  EXPECT_EQ(first->get(), 5);
-  EXPECT_EQ(last->get(), 30);
+  EXPECT_EQ(first.value(), 5);
+  EXPECT_EQ(last.value(), 30);
 }
 
 TEST(SetTest, StaysBalancedOnSortedInput) {
@@ -99,8 +99,8 @@ TEST(SetTest, RandomizedAgainstStdSet) {
         EXPECT_FALSE(last.has_value());
       } else {
         ASSERT_TRUE(first.has_value() && last.has_value());
-        EXPECT_EQ(first->get(), *ref.begin());
-        EXPECT_EQ(last->get(), *ref.rbegin());
+        EXPECT_EQ(first.value(), *ref.begin());
+        EXPECT_EQ(last.value(), *ref.rbegin());
         EXPECT_EQ(*set.begin(), *ref.begin());
       }
       if (step % 1500 == 0) {
@@ -130,7 +130,7 @@ TEST(SetTest, ReferencesStayValidAcrossOtherChanges) {
   {
     auto kept_res = set.try_insert("kept");
     ASSERT_TRUE(kept_res.has_value());
-    kept = reinterpret_cast<std::uintptr_t>(&kept_res->get());
+    kept = reinterpret_cast<std::uintptr_t>(&kept_res.value());
   }
   for (int i = 0; i < 1000; ++i)
     ASSERT_TRUE(set.try_insert("k" + std::to_string(i)).has_value());
@@ -138,7 +138,7 @@ TEST(SetTest, ReferencesStayValidAcrossOtherChanges) {
     ASSERT_TRUE(set.try_remove("k" + std::to_string(i)).has_value());
   auto found = set.try_find("kept");
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&found->get()), kept);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&found.value()), kept);
 }
 
 TEST(SetTest, RetainAppendCloneAndPredicates) {

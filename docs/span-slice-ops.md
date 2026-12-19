@@ -14,7 +14,7 @@ These members give you the same vocabulary with reloco's safety tiers.
 - **Checked** (`split_first`, `copy_from`, ...): `RELOCO_ASSERT` on misuse.
 - **`try_*`**: returns `result<T>` with `error::out_of_bounds`, `container_empty`, `invalid_argument` or `not_found`.
 - **Mutating members** are `const &` (a span is a view; it does not own the elements) and require a non-const `T`.
-- **Reference results** are `result<std::reference_wrapper<T>>` (`try_find`, `try_max`, ...). Results are
+- **Reference results** are `result<T &>` (`try_find`, `try_max`, ...). Results are
   lifetime-bound; name the result before dereferencing it (rvalue access is blocked).
 - Rust's `min`/`max`/`find` are spelled `try_min`/`try_max`/`try_find` because they can fail.
 - Rust's `split_at_mut` and `get(range)` already exist as `split_at` and `try_subspan`.
@@ -130,11 +130,11 @@ struct job { int priority; const char *name; };
 job jobs[] = {{2, "build"}, {9, "deploy"}, {5, "test"}};
 reloco::span<job> js(jobs);
 
-// try_find_if() returns result<reference_wrapper<job>>: a reference INTO the array (not a copy), or
+// try_find_if() returns result<job &>: a reference INTO the array (not a copy), or
 // error::not_found. Name the result first; hardened results cannot be dereferenced as temporaries.
 auto urgent = js.try_find_if([](const job &j) { return j.priority > 8; });
 if (urgent)
-  urgent->get().priority = 0; // mutates jobs[1]
+  urgent->priority = 0; // mutates jobs[1]
 
 // try_max_by_key() picks the element with the largest key (the LAST one on ties); try_min_by_key()
 // returns the FIRST minimum. Empty span -> error::container_empty.

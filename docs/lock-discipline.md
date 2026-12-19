@@ -20,10 +20,10 @@ through a guard.
 
 ```cpp
 // "Unlock, allocate, relock" without a raw unlock: the guard releases on every path.
-result<std::reference_wrapper<T>> get_or_create(const key &k) & noexcept {
+result<T &> get_or_create(const key &k) & noexcept {
   unique_lock<Lock> locked(lock_);
   if (auto found = table_.try_find(k))
-    return std::ref(found->get().value);   // the guard unlocks on return
+    return found->value;   // the guard unlocks on return
   locked.unlock();                         // never call into the allocator while holding lock_
   auto created = allocate_node(k);
   if (!created)

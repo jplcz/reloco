@@ -108,11 +108,11 @@ public:
   /** @brief Element at the given indexes, or `out_of_bounds` if any index is outside the shape. */
   template <std::integral... I>
     requires(sizeof...(I) == Rank)
-  [[nodiscard]] constexpr result<std::reference_wrapper<T>> try_at(I... indexes) const noexcept {
+  [[nodiscard]] constexpr result<T &> try_at(I... indexes) const noexcept {
     const reloco::array<std::size_t, Rank> idx{static_cast<std::size_t>(indexes)...};
     if (!in_shape(idx))
       return reloco::unexpected(error::out_of_bounds);
-    return std::ref(element(offset_of(idx)));
+    return element(offset_of(idx));
   }
 
   /** @brief Element at the given indexes with only a debug-build range check; the caller guarantees the range. */

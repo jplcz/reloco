@@ -353,17 +353,17 @@ public:
    * nodes, so a `const` *tree* reference says nothing about whether the
    * caller may mutate the nodes it already has pointers/references to.
    */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) const & noexcept {
+  template <typename K> [[nodiscard]] result<T &> try_find(const K &key) const & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
     RELOCO_UNSAFE("found is not null (checked above), and every node linked in this tree is an element try_insert "
                   "borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), so it outlives the tree, and its hook links form a "
                   "well-formed tree rooted at root_") {
-      return std::ref(*found);
+      return *found;
     }
   }
-  template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) const && = delete;
+  template <typename K> result<T &> try_find(const K &key) const && = delete;
 
   /**
    * @brief Walks to find @p key, then unlinks it. Fails with
@@ -395,31 +395,31 @@ public:
   void remove(T &&node) & noexcept = delete;
 
   /** @brief Reference to the smallest element, without removing it. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_first() const & noexcept {
+  [[nodiscard]] result<T &> try_first() const & noexcept {
     RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
                   "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *node = leftmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
-      return std::ref(*node);
+      return *node;
     }
   }
-  result<std::reference_wrapper<T>> try_first() const && = delete;
+  result<T &> try_first() const && = delete;
 
   /** @brief Reference to the greatest element, without removing it. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_last() const & noexcept {
+  [[nodiscard]] result<T &> try_last() const & noexcept {
     RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
                   "so it outlives the tree, and its hook links form a well-formed tree rooted at root_") {
       T *node = rightmost(root_);
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
-      return std::ref(*node);
+      return *node;
     }
   }
-  result<std::reference_wrapper<T>> try_last() const && = delete;
+  result<T &> try_last() const && = delete;
 
   /** @brief Unlinks and returns the smallest element. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_pop_first() & noexcept {
+  [[nodiscard]] result<T &> try_pop_first() & noexcept {
     RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
                   "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the node is "
                   "unlinked before it is returned, and its owner still holds it") {
@@ -427,12 +427,12 @@ public:
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
       derived().unlink(*node);
-      return std::ref(*node);
+      return *node;
     }
   }
 
   /** @brief Unlinks and returns the greatest element. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_pop_last() & noexcept {
+  [[nodiscard]] result<T &> try_pop_last() & noexcept {
     RELOCO_UNSAFE("every node linked in this tree is an element try_insert borrowed (RELOCO_LIFETIME_CAPTURE_BY_THIS), "
                   "so it outlives the tree, and its hook links form a well-formed tree rooted at root_; the node is "
                   "unlinked before it is returned, and its owner still holds it") {
@@ -440,7 +440,7 @@ public:
       if (node == nullptr)
         return reloco::unexpected(error::container_empty);
       derived().unlink(*node);
-      return std::ref(*node);
+      return *node;
     }
   }
 

@@ -40,7 +40,18 @@ MAX_STRING = 256
 
 
 def _m(val, name):
-    return val.GetChildMemberWithName(name)
+    member = val.GetChildMemberWithName(name)
+    if member.IsValid():
+        return member
+    # LLDB does not look inside an anonymous union in a base class (optional's storage): search the unnamed
+    # children (anonymous members and base classes) too.
+    for i in range(val.GetNumChildren()):
+        child = val.GetChildAtIndex(i)
+        if not child.GetName() or child.GetType().GetTypeClass() in (lldb.eTypeClassStruct, lldb.eTypeClassClass, lldb.eTypeClassUnion) and child.GetName().startswith(("reloco::", "std::")):
+            found = _m(child, name)
+            if found.IsValid():
+                return found
+    return member
 
 
 def _u(val):
@@ -202,10 +213,18 @@ def _boxed_slice_children(v):
 
 
 def _optional_children(v):
+    ptr = v.GetChildMemberWithName("ptr_")
+    if ptr.IsValid():  # the reference form optional<T &>
+        return [_named("value", ptr.Dereference())] if _u(ptr) else []
     return [_named("value", _m(v, "value_"))] if _u(_m(v, "has_value_")) else []
 
 
 def _expected_children(v):
+    inner = v.GetChildMemberWithName("inner_")
+    if inner.IsValid():  # the reference form expected<T &, E> keeps an expected<T *, E>
+        if _u(_m(inner, "m_has_value")):
+            return [_named("value", _m(inner, "m_value").Dereference())]
+        return [_named("error", _m(inner, "m_error"))]
     if _u(_m(v, "m_has_value")):
         value = _m(v, "m_value")
         return [_named("value", value)] if value.IsValid() else []
@@ -328,10 +347,14 @@ def _string_summary(v):
 
 
 def _optional_summary(v):
-    return None if _u(_m(v, "has_value_")) else "reloco::optional [no value]"
+    ptr = v.GetChildMemberWithName("ptr_")
+    present = _u(ptr) if ptr.IsValid() else _u(_m(v, "has_value_"))
+    return None if present else "reloco::optional [no value]"
 
 
 def _expected_summary(v):
+    if v.GetChildMemberWithName("inner_").IsValid():
+        return None
     if _u(_m(v, "m_has_value")) and not _m(v, "m_value").IsValid():
         return "reloco::expected<void, ...> [value]"
     return None

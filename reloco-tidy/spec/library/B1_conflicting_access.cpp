@@ -188,7 +188,7 @@ void bad_reloco_slot_map_lookup_then_insert() {
   reloco::slot_map<std::string> m;
   auto ins = m.try_insert(std::string(40, 'x'));
   auto got = m.try_get(*ins);
-  std::string &r = got->get();
+  std::string &r = *got;
   for (int i = 0; i < 64; ++i)
     (void)m.try_insert(std::string(40, 'y')); // expect: reloco-borrow
   sink(r.at(0));
@@ -199,7 +199,7 @@ void bad_reloco_flat_map_lookup_then_insert() {
   reloco::flat_map<int, std::string> m;
   (void)m.try_insert(0, std::string(40, 'x'));
   auto got = m.try_at(0);
-  std::string &r = got->get();
+  std::string &r = *got;
   for (int i = 1; i < 64; ++i)
     (void)m.try_insert(i, std::string(40, 'y')); // expect: reloco-borrow
   sink(r.at(0));

@@ -67,7 +67,7 @@ TEST(IntrusiveHashTableTest, InsertFindContains) {
 
   auto found = table.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get().value, "one");
+  EXPECT_EQ(found->value, "one");
 }
 
 TEST(IntrusiveHashTableTest, DuplicateKeyRejected) {
@@ -177,7 +177,7 @@ TEST(IntrusiveHashTableTest, RehashPreservesAllNodes) {
 
   auto found = table.try_find(2);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get().value, "two");
+  EXPECT_EQ(found->value, "two");
 }
 
 TEST(IntrusiveHashTableTest, RehashThenInsertMore) {

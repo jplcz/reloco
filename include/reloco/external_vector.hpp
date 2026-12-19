@@ -152,26 +152,26 @@ public:
 
   // ---- fallible tier: reloco::result instead of trapping ----
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index < size_, checked above") { return std::ref(data_.unsafe_at(index)); }
+    RELOCO_UNSAFE("index < size_, checked above") { return data_.unsafe_at(index); }
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index < size_, checked above") { return std::cref(data_.unsafe_at(index)); }
+    RELOCO_UNSAFE("index < size_, checked above") { return data_.unsafe_at(index); }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("the vector is not empty, checked above") { return std::ref(data_.unsafe_at(0)); }
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return data_.unsafe_at(0); }
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("the vector is not empty, checked above") { return std::cref(data_.unsafe_at(0)); }
+    RELOCO_UNSAFE("the vector is not empty, checked above") { return data_.unsafe_at(0); }
   }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND {

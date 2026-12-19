@@ -39,9 +39,9 @@ TEST(OnceCellTest, StartsEmptyAndSetsOnce) {
     EXPECT_FALSE(cell.try_get());
     ASSERT_TRUE(cell.try_set(5));
     ASSERT_TRUE(cell.try_get());
-    EXPECT_EQ(cell.try_get().value().get(), 5);
+    EXPECT_EQ(cell.try_get().value(), 5);
     EXPECT_EQ(cell.try_set(6).error(), reloco::error::already_exists);
-    EXPECT_EQ(cell.try_get().value().get(), 5);
+    EXPECT_EQ(cell.try_get().value(), 5);
   }
 }
 
@@ -66,7 +66,7 @@ TEST(OnceCellTest, FailedInitializerLeavesCellEmpty) {
     EXPECT_FALSE(cell.try_get());
     auto ok = cell.get_or_try_init([]() -> reloco::result<int> { return 3; });
     ASSERT_TRUE(ok);
-    EXPECT_EQ(ok.value().get(), 3);
+    EXPECT_EQ(ok.value(), 3);
   }
 }
 
@@ -75,7 +75,7 @@ TEST(OnceCellTest, GetMutAndTake) {
     reloco::once_cell<int> cell;
     EXPECT_EQ(cell.take().error(), reloco::error::not_initialized);
     ASSERT_TRUE(cell.try_set(1));
-    cell.try_get_mut().value().get() = 2;
+    cell.try_get_mut().value() = 2;
     auto v = cell.take();
     ASSERT_TRUE(v);
     EXPECT_EQ(*v, 2);

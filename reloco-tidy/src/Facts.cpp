@@ -1217,6 +1217,30 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         classify(mv->getArg(0), deref); // a cast: what is moved is classified as itself
         return;
       }
+      // A pointer or reference cast, or std::launder, names the same memory: `*std::launder(reinterpret_cast<const
+      // T *>(node_->storage) + i)` is classified as `node_->storage`.
+      if (const auto *lc = llvm::dyn_cast<CallExpr>(e);
+          lc && lc->getNumArgs() == 1 && isStd(lc->getDirectCallee(), "launder")) {
+        classify(lc->getArg(0), deref);
+        return;
+      }
+      if (const auto *cast = llvm::dyn_cast<ExplicitCastExpr>(e);
+          cast && (llvm::isa<CXXNamedCastExpr>(cast) || llvm::isa<CStyleCastExpr>(cast)) &&
+          (cast->getType()->isPointerType() || cast->getType()->isReferenceType() || cast->isGLValue())) {
+        classify(cast->getSubExpr(), deref);
+        return;
+      }
+      // `p_->m` with p_ a pointer field of this: a member of what p_ points to, not of this object (a ring
+      // iterator's `buf_->data_`, a tree iterator's `node_->storage`). It is classified as `*p_`: the object's own
+      // memory if it owns p_, else what the object borrows.
+      if (const auto *am = llvm::dyn_cast<MemberExpr>(e); am && am->isArrow()) {
+        const auto *base = llvm::dyn_cast<MemberExpr>(strip(am->getBase()));
+        const auto *field = base ? llvm::dyn_cast<FieldDecl>(base->getMemberDecl()) : nullptr;
+        if (field && field->getType()->isPointerType() && rootedAtThis(base)) {
+          classify(base, true);
+          return;
+        }
+      }
       if (llvm::isa<CXXThisExpr>(e)) {
         raise(ResultFrom::object);
         return;

@@ -69,7 +69,7 @@ TEST(FlatSetTest, EnforcesUniqueness) {
   // First insertion succeeds
   auto ins1 = set.try_insert(42);
   ASSERT_TRUE(ins1.has_value());
-  EXPECT_EQ(ins1->get(), 42);
+  EXPECT_EQ(ins1.value(), 42);
   EXPECT_EQ(set.size(), 1);
 
   // Duplicate insertion fails with already_exists
@@ -98,7 +98,7 @@ TEST(FlatSetTest, ContainsAndTryFind) {
   // Test try_find success
   auto found = set.try_find(200);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 200);
+  EXPECT_EQ(found.value(), 200);
 
   // Test try_find failure
   auto not_found = set.try_find(999);
@@ -160,9 +160,10 @@ TEST(FlatSetTest, MutableContainerRefIntegration) {
   EXPECT_EQ(cref.size(), 2);
 
   // Access via find / try_at
-  auto val = cref.try_at(25);
+  const int key = 25;
+  auto val = cref.try_at(key);
   ASSERT_TRUE(val.has_value());
-  EXPECT_EQ(val->get(), 25);
+  EXPECT_EQ(val.value(), 25);
 
   // Erase via ref
   ASSERT_TRUE(cref.try_erase(25).has_value());

@@ -30,7 +30,7 @@
  *   the cell is already initialized (matching Rust's `OnceLock::set`,
  *   minus recovering the rejected value -- reloco's single `error` enum
  *   carries no payload).
- * - `get_or_try_init(F)` -> `result<std::reference_wrapper<const T>>`, where `F` is invocable as
+ * - `get_or_try_init(F)` -> `result<const T &>`, where `F` is invocable as
  *   `result<T>()`: returns the existing value if already initialized,
  *   otherwise blocks concurrent callers while exactly one of them runs
  *   `F` and stores its result. If `F` fails, the cell reverts to empty so
@@ -118,25 +118,25 @@ public:
    * @brief The stored value, or `error::not_initialized` if the cell has not
    * been initialized yet. Never blocks. Rust's `OnceLock::get(&self)`.
    */
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (state_.load(std::memory_order_acquire) != ready)
       return reloco::unexpected(error::not_initialized);
     RELOCO_UNSAFE("state_ says storage_ holds a live T, published by the release store that set ready") {
-      return std::cref(*ptr());
+      return *ptr();
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const && = delete;
+  [[nodiscard]] result<const T &> try_get() const && = delete;
 
   /**
    * @brief The stored value, mutable, or `error::not_initialized`. Taking
    * the cell exclusively excludes every other user, as Rust's
    * `OnceLock::get_mut(&mut self)` does.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (state_.load(std::memory_order_acquire) != ready)
       return reloco::unexpected(error::not_initialized);
-    RELOCO_UNSAFE("state_ says storage_ holds a live T; the cell is borrowed exclusively") { return std::ref(*ptr()); }
+    RELOCO_UNSAFE("state_ says storage_ holds a live T; the cell is borrowed exclusively") { return *ptr(); }
   }
 
   /**
@@ -179,11 +179,11 @@ public:
    * `OnceLock::get_or_try_init`.
    */
   template <typename F>
-  [[nodiscard]] result<std::reference_wrapper<const T>>
+  [[nodiscard]] result<const T &>
   get_or_try_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (state_.load(std::memory_order_acquire) == ready)
-        return std::cref(*ptr());
+        return *ptr();
 
       for (;;) {
         std::uint32_t expected = empty;
@@ -191,7 +191,7 @@ public:
                                            std::memory_order_acquire))
           break;
         if (expected == ready)
-          return std::cref(*ptr());
+          return *ptr();
         // expected == initializing: wait for the racing call to settle, then retry the claim.
         futex_wait(state_, initializing);
       }
@@ -207,7 +207,7 @@ public:
       ::new (static_cast<void *>(slot())) T(std::move(*init_result));
       state_.store(ready, std::memory_order_release);
       futex_wake_all(state_);
-      return std::cref(*ptr());
+      return *ptr();
     }
   }
 
@@ -223,7 +223,7 @@ public:
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_lock::get_or_init: unreachable -- wrapped closure never fails");
-    return init_result.value().get();
+    return init_result.value();
   }
 
   /**

@@ -65,7 +65,7 @@ TEST(FlatMapTest, EnforcesUniqueKeys) {
 
   auto ins1 = map.try_insert(42, 1);
   ASSERT_TRUE(ins1.has_value());
-  EXPECT_EQ(ins1->get(), 1);
+  EXPECT_EQ(ins1.value(), 1);
   EXPECT_EQ(map.size(), 1);
 
   auto ins2 = map.try_insert(42, 2);
@@ -87,7 +87,7 @@ TEST(FlatMapTest, ContainsAndTryAt) {
 
   auto found = map.try_at(2);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "two");
+  EXPECT_EQ(found.value(), "two");
 
   auto not_found = map.try_at(999);
   ASSERT_FALSE(not_found.has_value());
@@ -103,11 +103,11 @@ TEST(FlatMapTest, TryAtAllowsMutatingMappedValue) {
 
   auto found = map.try_at(1);
   ASSERT_TRUE(found.has_value());
-  found->get() = 999;
+  found.value() = 999;
 
   auto found2 = map.try_at(1);
   ASSERT_TRUE(found2.has_value());
-  EXPECT_EQ(found2->get(), 999);
+  EXPECT_EQ(found2.value(), 999);
 }
 
 TEST(FlatMapTest, TryAtConstReturnsReadOnlyReference) {
@@ -118,7 +118,7 @@ TEST(FlatMapTest, TryAtConstReturnsReadOnlyReference) {
   const auto &map = *map_res;
   auto found = map.try_at(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 100);
+  EXPECT_EQ(found.value(), 100);
 }
 
 TEST(FlatMapTest, TryRemoveErasesEntry) {
@@ -200,9 +200,10 @@ TEST(FlatMapTest, MutableContainerRefIntegration) {
   ASSERT_TRUE(cref.try_insert_at(25, 250).has_value());
   EXPECT_EQ(cref.size(), 2);
 
-  auto val = cref.try_at(25);
+  const int key = 25;
+  auto val = cref.try_at(key);
   ASSERT_TRUE(val.has_value());
-  EXPECT_EQ(val->get(), 250);
+  EXPECT_EQ(val.value(), 250);
 
   ASSERT_TRUE(cref.try_erase(25).has_value());
   EXPECT_EQ(cref.size(), 1);
@@ -244,7 +245,7 @@ TEST(FlatMapTest, BoundsPopAndRetain) {
     return key != 20;
   });
   ASSERT_EQ(map.size(), 1U);
-  EXPECT_EQ(map.try_at(30).value().get(), "30!");
+  EXPECT_EQ(map.try_at(30).value(), "30!");
 
   ASSERT_TRUE(map.try_pop_first());
   EXPECT_EQ(map.try_pop_first().error(), reloco::error::container_empty);

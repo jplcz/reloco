@@ -102,7 +102,7 @@ TEST(OutlineVectorTest, TryEmplaceBackConstructsInPlace) {
   outline_vector<reloco::string> v(storage.as_span());
   auto res = v.try_emplace_back(reloco::string_view("xxx"));
   ASSERT_TRUE(res);
-  EXPECT_EQ(res->get(), reloco::string_view("xxx"));
+  EXPECT_EQ(res.value(), reloco::string_view("xxx"));
 }
 
 TEST(OutlineVectorTest, TryPopBackRemovesLastElement) {
@@ -237,7 +237,7 @@ TEST(OutlineVectorTest, TryAtChecksBounds) {
   ASSERT_TRUE(v.try_push_back(42));
   auto res = v.try_at(0);
   ASSERT_TRUE(res);
-  EXPECT_EQ(res->get(), 42);
+  EXPECT_EQ(res.value(), 42);
   auto oob = v.try_at(5);
   ASSERT_FALSE(oob);
   EXPECT_EQ(oob.error(), error::out_of_bounds);

@@ -27,11 +27,8 @@
 
 namespace {
 
-// tls_provider<T, Tag>::get() yields reference_wrapper<T> or T by value,
+// tls_provider<T, Tag>::get() yields result<T &> or result<T>,
 // depending on the model and T.
-template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref) noexcept {
-  return ref.get();
-}
 template <typename T> [[nodiscard]] T value_of(T value) noexcept { return value; }
 
 using pointer_slot = reloco::tls_provider<int *, so_test::pointer_tag>;
@@ -54,7 +51,7 @@ SO_PLUGIN_EXPORT void SO_FN(set_record)(std::int64_t first) noexcept {
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(get_record)() noexcept {
   const auto slot = record_slot::get();
-  return slot.has_value() ? slot->get().values[0] : -1;
+  return slot.has_value() ? slot->values[0] : -1;
 }
 
 SO_PLUGIN_EXPORT std::int64_t SO_FN(bump_cpu)() noexcept {
@@ -84,8 +81,8 @@ SO_PLUGIN_EXPORT std::int64_t SO_FN(add_local_slot)(std::int64_t value) noexcept
   auto slot = reloco::tls_local_slots<>::get_or_create<std::int64_t, so_test::index_tag>();
   if (!slot.has_value())
     return -1;
-  slot->get() += value;
-  return slot->get();
+  slot.value() += value;
+  return slot.value();
 }
 
 SO_PLUGIN_EXPORT so_masked_bytes SO_FN(mask)(int *pointer) noexcept {

@@ -692,7 +692,7 @@ RELOCO_API result<detail::json_node *> json::append(string_view key, json &&v) n
 
 RELOCO_API bool json::contains(string_view key) const noexcept { return find(key) != nullptr; }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_at(string_view key) & noexcept {
+RELOCO_API result<json &> json::try_at(string_view key) & noexcept {
   if (type_ != json_type::object) {
     return reloco::unexpected(error::invalid_argument);
   }
@@ -703,11 +703,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(string_view key) & 
   RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
                 "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
                 "node that holds it)") {
-    return std::ref(n->value);
+    return n->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view key) const & noexcept {
+RELOCO_API result<const json &> json::try_at(string_view key) const & noexcept {
   if (type_ != json_type::object) {
     return reloco::unexpected(error::invalid_argument);
   }
@@ -718,11 +718,11 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(string_view k
   RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
                 "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
                 "node that holds it)") {
-    return std::cref(n->value);
+    return n->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) & noexcept {
+RELOCO_API result<json &> json::try_at(std::size_t index) & noexcept {
   if (type_ != json_type::array) {
     return reloco::unexpected(error::invalid_argument);
   }
@@ -733,11 +733,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_at(std::size_t index) 
   RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
                 "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
                 "node that holds it)") {
-    return std::ref(n->value);
+    return n->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t index) const & noexcept {
+RELOCO_API result<const json &> json::try_at(std::size_t index) const & noexcept {
   if (type_ != json_type::array) {
     return reloco::unexpected(error::invalid_argument);
   }
@@ -748,11 +748,11 @@ RELOCO_API result<std::reference_wrapper<const json>> json::try_at(std::size_t i
   RELOCO_UNSAFE("n is not null (checked above) and is a node of this value (an array or object owns its block_ (null "
                 "when empty-born), and every node linked from it, each holding a live value; a value's home_ is the "
                 "node that holds it)") {
-    return std::cref(n->value);
+    return n->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, json v) & noexcept {
+RELOCO_API result<json &> json::try_set(string_view key, json v) & noexcept {
   if (type_ == json_type::null) {
     type_ = json_type::object;
   }
@@ -767,7 +767,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
                   "and every node linked from it, each holding a live value; a value's home_ is the node that holds "
                   "it); adopt() succeeded, so v may replace its value") {
       n->value = std::move(v);
-      return std::ref(n->value);
+      return n->value;
     }
   }
   auto n = append(key, std::move(v));
@@ -777,11 +777,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, j
   RELOCO_UNSAFE(
       "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
       "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
-    return std::ref((*n)->value);
+    return (*n)->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, string_view s) & noexcept {
+RELOCO_API result<json &> json::try_set(string_view key, string_view s) & noexcept {
   if (type_ != json_type::null && type_ != json_type::object) {
     return reloco::unexpected(error::invalid_argument);
   }
@@ -792,7 +792,7 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_set(string_view key, s
   return try_set(key, std::move(*v));
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_append(string_view key, json v) & noexcept {
+RELOCO_API result<json &> json::try_append(string_view key, json v) & noexcept {
   if (type_ == json_type::null) {
     type_ = json_type::object;
   }
@@ -806,11 +806,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_append(string_view key
   RELOCO_UNSAFE(
       "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
       "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
-    return std::ref((*n)->value);
+    return (*n)->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & noexcept {
+RELOCO_API result<json &> json::try_push_back(json v) & noexcept {
   if (type_ == json_type::null) {
     type_ = json_type::array;
   }
@@ -824,11 +824,11 @@ RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(json v) & no
   RELOCO_UNSAFE(
       "n holds the node just appended to this value (an array or object owns its block_ (null when empty-born), and "
       "every node linked from it, each holding a live value; a value's home_ is the node that holds it)") {
-    return std::ref((*n)->value);
+    return (*n)->value;
   }
 }
 
-RELOCO_API result<std::reference_wrapper<json>> json::try_push_back(string_view s) & noexcept {
+RELOCO_API result<json &> json::try_push_back(string_view s) & noexcept {
   if (type_ != json_type::null && type_ != json_type::array) {
     return reloco::unexpected(error::invalid_argument);
   }

@@ -29,7 +29,7 @@ TEST(StringViewTest, ProvidesCheckedOperations) {
   reloco::string_view view = "value";
 
   ASSERT_TRUE(view.try_front().has_value());
-  EXPECT_EQ(view.try_front().value().get(), 'v');
+  EXPECT_EQ(view.try_front().value(), 'v');
   ASSERT_TRUE(view.try_substr(1, 3).has_value());
   EXPECT_EQ(view.try_substr(1, 3).value(), "alu");
   EXPECT_FALSE(view.try_at(view.size()).has_value());

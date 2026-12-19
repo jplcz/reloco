@@ -54,13 +54,13 @@ struct module_tag {};                                  // distinguishes this mod
 reloco::result<void> record(int sample) noexcept {
   auto block = reloco::tls_provider<module_block, module_tag>::get();   // zero-filled per thread on first use
   RELOCO_TRY(block);
-  return block->get().scratch_slot.try_with_mut(&make_scratch,          // init: runs only when empty
+  return block->scratch_slot.try_with_mut(&make_scratch,          // init: runs only when empty
       [&](scratch &v) noexcept { return v.try_push_back(sample); });    // f: runs with the object
 }
 
 void thread_exit() noexcept {                          // the owner of the block destroys its slots
   if (auto block = reloco::tls_provider<module_block, module_tag>::get(); block.has_value()) {
-    block->get().scratch_slot.destroy();
+    block->scratch_slot.destroy();
   }
 }
 ```

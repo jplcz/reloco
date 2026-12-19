@@ -134,7 +134,7 @@ TEST(VariantTest, TryGetReturnsResultOnMatch) {
 
   auto ok = v.try_get<int>();
   ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok.value().get(), 42);
+  EXPECT_EQ(ok.value(), 42);
 
   auto err = v.try_get<std::string>();
   ASSERT_FALSE(err.has_value());
@@ -146,7 +146,7 @@ TEST(VariantTest, TryGetConstReturnsConstReference) {
 
   auto ok = v.try_get<std::string>();
   ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok.value().get(), "const");
+  EXPECT_EQ(ok.value(), "const");
 
   EXPECT_FALSE(v.try_get<int>().has_value());
 }
@@ -156,7 +156,7 @@ TEST(VariantTest, TryGetMutableReferenceCanModifyActiveAlternative) {
 
   auto ok = v.try_get<int>();
   ASSERT_TRUE(ok.has_value());
-  ok.value().get() = 100;
+  ok.value() = 100;
 
   EXPECT_EQ(std::get<int>(v), 100);
 }

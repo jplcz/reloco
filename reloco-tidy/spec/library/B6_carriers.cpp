@@ -21,6 +21,8 @@
 #include <reloco/executor.hpp>
 #include <reloco/function.hpp>
 #include <reloco/inplace_function.hpp>
+#include <reloco/error.hpp>
+#include <reloco/expected.hpp>
 #include <reloco/optional_ref.hpp>
 #include <reloco/vector.hpp>
 
@@ -204,5 +206,32 @@ std::size_t good_optional_ref_reads_while_the_referent_lives() {
 reloco::optional_ref<const int> bad_returned_optional_ref_to_a_local() {
   const int local = 3;
   const reloco::optional_ref<const int> found = local; // expect: reloco-borrow
+  return found;
+}
+
+// case: bad result_ref_outlives_its_referent
+// A reference result borrows what it refers to (Rust's Result<&'a T, E>): it may not outlive it.
+void bad_result_ref_outlives_its_referent() {
+  reloco::result<const std::string &> found = reloco::unexpected(reloco::error::not_found);
+  {
+    const std::string name(40, 'x');
+    found = name; // expect: reloco-borrow
+  }
+  if (found) {
+    sink(found->size());
+  }
+}
+
+// case: good result_ref_reads_while_the_referent_lives
+std::size_t good_result_ref_reads_while_the_referent_lives() {
+  const std::string name(40, 'x');
+  const reloco::result<const std::string &> found = name;
+  return found ? found->size() : 0;
+}
+
+// case: bad returned_result_ref_to_a_local
+reloco::result<const int &> bad_returned_result_ref_to_a_local() {
+  const int local = 3;
+  const reloco::result<const int &> found = local; // expect: reloco-borrow
   return found;
 }

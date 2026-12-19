@@ -201,6 +201,13 @@ template <typename T, typename E> [[nodiscard]] constexpr T try_unwrap(::reloco:
   return std::move(res).value(); // the value moves out, as `?` in Rust
 }
 
+// Overload for result<T &>: a statement expression yields a copy, never a reference, so the reference travels in a
+// std::reference_wrapper, which converts back implicitly (`T &r = RELOCO_TRY(...)`); `auto` keeps the handle.
+template <typename T, typename E>
+[[nodiscard]] constexpr std::reference_wrapper<T> try_unwrap(::reloco::expected<T &, E> &&res) noexcept {
+  return std::reference_wrapper<T>(res.value());
+}
+
 // Overload for result<void> - Does nothing seamlessly
 template <typename E> constexpr void try_unwrap(::reloco::expected<void, E> &&) noexcept {}
 

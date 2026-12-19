@@ -55,16 +55,16 @@
  *   present, matching Rust's `LruCache::put` (this reloco port always
  *   drops the evicted entry rather than handing it back -- unlike
  *   `LruCache::push`, which returns the evicted `(K, V)` pair).
- * - `try_get(key)` -> `result<std::reference_wrapper<Mapped>>`: looks up
+ * - `try_get(key)` -> `result<Mapped &>`: looks up
  *   @p key and promotes it to most-recently-used, matching
  *   `LruCache::get_mut` (this port has no separate immutable `get`,
  *   `try_get`'s reference is always mutable -- `try_peek` below is the
  *   promotion-free option, plain reloco `const`-overload-on-reference
  *   would only differ in mutability, not promotion, so is not useful
  *   here).
- * - `try_peek(key)` -> `result<std::reference_wrapper<const Mapped>>`:
+ * - `try_peek(key)` -> `result<const Mapped &>`:
  *   looks up @p key *without* promoting it, matching `LruCache::peek`.
- * - `try_peek_mut(key)` -> `result<std::reference_wrapper<Mapped>>`: like
+ * - `try_peek_mut(key)` -> `result<Mapped &>`: like
  *   `try_peek`, but mutable, matching `LruCache::peek_mut`.
  * - `contains(key)` -> `bool`: never promotes, matching
  *   `LruCache::contains`.
@@ -292,7 +292,7 @@ public:
    */
   [[nodiscard]] result<void> try_put(Key key, Mapped value) & noexcept {
     if (auto existing = index_.try_at(key)) {
-      size_type idx = existing->get();
+      size_type idx = existing.value();
       nodes_[idx].value().value = std::move(value);
       list_touch(idx);
       return {};
@@ -336,13 +336,13 @@ public:
    * `error::not_found` if absent.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<Mapped>> try_get(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<Mapped &> try_get(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());
-    size_type idx = found->get();
+    size_type idx = found.value();
     list_touch(idx);
-    return std::ref(nodes_[idx].value().value);
+    return nodes_[idx].value().value;
   }
 
   /**
@@ -350,12 +350,12 @@ public:
    * reference to its value. Fails with `error::not_found` if absent.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<const Mapped>>
+  [[nodiscard]] result<const Mapped &>
   try_peek(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());
-    return std::cref(nodes_[found->get()].value().value);
+    return nodes_[found.value()].value().value;
   }
 
   /**
@@ -363,11 +363,11 @@ public:
    * promoting @p key.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<Mapped>> try_peek_mut(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<Mapped &> try_peek_mut(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = index_.try_at(key);
     if (!found)
       return reloco::unexpected(found.error());
-    return std::ref(nodes_[found->get()].value().value);
+    return nodes_[found.value()].value().value;
   }
 
   /**

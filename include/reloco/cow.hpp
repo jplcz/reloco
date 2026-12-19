@@ -169,7 +169,7 @@ public:
    * then returns a mutable reference to the now-owned value. A no-op
    * (beyond the reference) if already owned.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> to_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> to_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (!owned_) {
       RELOCO_UNSAFE("not owned_, so ptr_ is the borrowed value, which outlives this cow (get() asserts it is set)") {
         auto cloned = traits_type::try_clone(alloc_, *ptr_);
@@ -178,7 +178,7 @@ public:
         construct_owned(std::move(*cloned));
       }
     }
-    RELOCO_UNSAFE("owned_ is set here or above: storage_ holds a live T") { return std::ref(*owned_ptr()); }
+    RELOCO_UNSAFE("owned_ is set here or above: storage_ holds a live T") { return *owned_ptr(); }
   }
 
   /**

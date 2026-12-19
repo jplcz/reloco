@@ -5,16 +5,16 @@
 #pragma once
 
 /** @file optional_ref.hpp
- * @brief `optional_ref<T>`: a reference to a `T`, or nothing, as Rust's `Option<&'a T>` (`optional_ref<const T>`)
- * and `Option<&'a mut T>` (`optional_ref<T>`).
+ * @brief `optional<T &>` (also named `optional_ref<T>`): a reference to a `T`, or nothing, as Rust's
+ * `Option<&'a T>` (`optional<const T &>`) and `Option<&'a mut T>` (`optional<T &>`).
  *
  * It is made only from a reference (or empty), so it borrows what it refers to, as a reference does, and reading
  * through it needs no unsafe code: dereferencing an empty one is a checked error (`RELOCO_ASSERT`, never disabled),
  * like Rust's `Option::unwrap`. It is trivially copyable and usable in constant expressions, like `Option<&T>`,
- * which is `Copy`. Prefer it to `optional<std::reference_wrapper<T>>`.
+ * which is `Copy`. Assigning to one rebinds it (it never assigns through), as assigning an `Option<&T>` does.
  *
  * @code
- * reloco::optional_ref<const config> find(const registry &r RELOCO_LIFETIMEBOUND, string_view name) noexcept;
+ * reloco::optional<const config &> find(const registry &r RELOCO_LIFETIMEBOUND, string_view name) noexcept;
  *
  * if (auto c = find(r, "net")) {
  *   use(c->port);
@@ -27,6 +27,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/nullopt.hpp"
+#include "detail/optional_fwd.hpp"
 #include "lifetime.hpp"
 
 #include <memory>
@@ -34,28 +35,24 @@
 
 namespace reloco {
 
-template <typename T> class optional;
-
-template <typename T> class RELOCO_POINTER optional_ref {
-  static_assert(!std::is_reference_v<T>, "optional_ref<T> refers to a T: name the type, not a reference to it");
-
+template <typename T> class RELOCO_POINTER optional<T &, void> {
 public:
   using value_type = T;
 
-  constexpr optional_ref() noexcept = default;
+  constexpr optional() noexcept = default;
   // Converts from nullopt implicitly, as optional does.
-  constexpr optional_ref(nullopt_t) noexcept {}
+  constexpr optional(nullopt_t) noexcept {}
 
   // Converts from a reference implicitly, as Rust's Some(&x) coerces to Option<&T> at a call.
-  constexpr optional_ref(T &value RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+  constexpr optional(T &value RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : ptr_(std::addressof(value)) {}
   /** @brief No reference to a temporary: it would dangle at the end of the full expression. */
-  optional_ref(const std::remove_const_t<T> &&) = delete;
+  optional(const std::remove_const_t<T> &&) = delete;
 
   /** @brief From a reference to a `U` convertible to a `T` reference (`T` to `const T`, derived to base). */
   template <typename U, std::enable_if_t<!std::is_same_v<U, T> && std::is_convertible_v<U *, T *>, int> = 0>
   // Widening, as `&mut T` coerces to `&T` in Rust.
-  constexpr optional_ref(optional_ref<U> other RELOCO_LIFETIMEBOUND) noexcept : ptr_(other.ptr_) {}
+  constexpr optional(optional<U &> other RELOCO_LIFETIMEBOUND) noexcept : ptr_(other.ptr_) {}
 
   [[nodiscard]] constexpr bool has_value() const noexcept { return ptr_ != nullptr; }
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
@@ -88,23 +85,26 @@ public:
   }
 
   /** @brief Takes the reference out, leaving this empty (Rust's `Option::take`). */
-  constexpr optional_ref take() noexcept {
-    const optional_ref taken = *this;
+  constexpr optional take() noexcept {
+    const optional taken = *this;
     ptr_ = nullptr;
     return taken;
   }
 
   constexpr void reset() noexcept { ptr_ = nullptr; }
 
-  [[nodiscard]] friend constexpr bool operator==(optional_ref r, nullopt_t) noexcept { return !r.has_value(); }
-  [[nodiscard]] friend constexpr bool operator==(nullopt_t, optional_ref r) noexcept { return !r.has_value(); }
-  [[nodiscard]] friend constexpr bool operator!=(optional_ref r, nullopt_t) noexcept { return r.has_value(); }
-  [[nodiscard]] friend constexpr bool operator!=(nullopt_t, optional_ref r) noexcept { return r.has_value(); }
+  [[nodiscard]] friend constexpr bool operator==(optional r, nullopt_t) noexcept { return !r.has_value(); }
+  [[nodiscard]] friend constexpr bool operator==(nullopt_t, optional r) noexcept { return !r.has_value(); }
+  [[nodiscard]] friend constexpr bool operator!=(optional r, nullopt_t) noexcept { return r.has_value(); }
+  [[nodiscard]] friend constexpr bool operator!=(nullopt_t, optional r) noexcept { return r.has_value(); }
 
 private:
-  template <typename> friend class optional_ref;
+  template <typename, typename> friend class optional;
 
   T *ptr_ = nullptr;
 };
+
+/** @brief Another name for `optional<T &>`: a reference to a `T`, or nothing. */
+template <typename T> using optional_ref = optional<T &>;
 
 } // namespace reloco

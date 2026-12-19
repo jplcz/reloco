@@ -96,7 +96,7 @@ TYPED_TEST(OwningListTest, CursorInsertsAfter) {
   auto c = TestFixture::make_123();
   auto cur = c.cursor_front();
   ASSERT_TRUE(cur.try_emplace_after(9).has_value());
-  EXPECT_EQ(cur.current().value().get().value, 1); // the cursor stays
+  EXPECT_EQ(cur.current().value().value, 1); // the cursor stays
   EXPECT_EQ(values(c), (std::vector<int>{1, 9, 2, 3}));
   EXPECT_EQ(c.size(), 4u);
 }
@@ -247,7 +247,7 @@ TYPED_TEST(DoublySplice, WholeListBeforeCursor) {
   auto cur = a.cursor_front();
   cur.move_next(); // before 2
   ASSERT_TRUE(cur.try_splice_before(std::move(b)).has_value());
-  EXPECT_EQ(cur.current().value().get().value, 2); // the cursor stays
+  EXPECT_EQ(cur.current().value().value, 2); // the cursor stays
   EXPECT_EQ(values(a), (std::vector<int>{1, 10, 11, 2, 3}));
   EXPECT_EQ(a.size(), 5u);
 }
@@ -259,7 +259,7 @@ TYPED_TEST(DoublySplice, SingleElementAndRange) {
   from.move_next(); // 11
   auto one = from.try_remove_current_as_list();
   ASSERT_TRUE(one.has_value());
-  EXPECT_EQ(from.current().value().get().value, 12); // moved to the element that followed
+  EXPECT_EQ(from.current().value().value, 12); // moved to the element that followed
   auto to = a.cursor_front();
   ASSERT_TRUE(to.try_splice_before(std::move(*one)).has_value());
   EXPECT_EQ(values(a), (std::vector<int>{11, 1, 2, 3}));
@@ -396,9 +396,9 @@ TEST(SinglyLinkedTest, EraseAfter) {
     auto removed = c.try_remove_next();
     ASSERT_TRUE(removed.has_value());
     EXPECT_EQ(removed->value, 2);
-    EXPECT_EQ(c.current().value().get().value, 1); // the cursor stays
+    EXPECT_EQ(c.current().value().value, 1); // the cursor stays
     c.move_next();
-    EXPECT_EQ(c.current().value().get().value, 3);
+    EXPECT_EQ(c.current().value().value, 3);
     EXPECT_EQ(c.try_remove_next().error(), reloco::error::out_of_bounds); // nothing after the last element
     c.move_next();
     ASSERT_TRUE(c.at_ghost());
@@ -444,7 +444,7 @@ TEST(TailqTest, EraseAndInsertBefore) {
     auto c = q.cursor_front();
     c.move_next();
     EXPECT_EQ(c.try_remove_current().value().value, 2);
-    EXPECT_EQ(c.current().value().get().value, 3); // moved to the element that followed
+    EXPECT_EQ(c.current().value().value, 3); // moved to the element that followed
     c.move_next();
     EXPECT_EQ(c.try_remove_current().value().value, 4); // the tail
     EXPECT_TRUE(c.at_ghost());
@@ -492,12 +492,12 @@ TEST(CircularListTest, BidirectionalIteration) {
     c.move_prev();
     c.move_prev();
     c.move_prev();
-    EXPECT_EQ(c.current().value().get().value, 2);
+    EXPECT_EQ(c.current().value().value, 2);
     ASSERT_TRUE(c.try_insert_before(tracked(7)).has_value());
     EXPECT_EQ(values(l), (std::vector<int>{1, 7, 2, 3, 4}));
     c.move_prev();
     EXPECT_EQ(c.try_remove_current().value().value, 7);
-    EXPECT_EQ(c.current().value().get().value, 2);
+    EXPECT_EQ(c.current().value().value, 2);
     EXPECT_EQ(l.pop_back().value, 4);
   }
 }

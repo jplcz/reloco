@@ -4,10 +4,13 @@
 
 #include <gtest/gtest.h>
 #include <reloco/error.hpp>
+#include <reloco/array.hpp>
 #include <reloco/expected.hpp>
+#include <reloco/span.hpp>
 
 #include <memory>
 #include <string>
+#include <type_traits>
 
 TEST(ExpectedTest, HoldsAndReportsAValue) {
   reloco::expected<int, std::string> result(42);
@@ -301,9 +304,9 @@ TEST(ExpectedTest, AsDerefBorrowsThePointee) {
     reloco::expected<std::unique_ptr<int>, reloco::error> ok(std::make_unique<int>(4));
     auto ro = ok.as_deref();
     ASSERT_TRUE(ro.has_value());
-    EXPECT_EQ(ro->get(), 4);
+    EXPECT_EQ(ro.value(), 4);
     auto rw = ok.as_deref_mut();
-    rw->get() = 8;
+    rw.value() = 8;
     EXPECT_EQ(*ok.value(), 8);
 
     reloco::expected<std::unique_ptr<int>, reloco::error> bad = reloco::unexpected(reloco::error::out_of_range);
@@ -364,4 +367,98 @@ TEST(ExpectedTest, ABoolResultCopiesAsItself) {
   const nested wrapped = reloco::result<int>(7); // an inner result is still a value of an outer one
   ASSERT_TRUE(wrapped.has_value());
   EXPECT_EQ(wrapped.value().value(), 7);
+}
+
+// ============================================================================
+// expected<T &, E>: a reference or an error (Rust's Result<&T, E>)
+// ============================================================================
+
+namespace expected_ref_test {
+
+struct base {
+  int id = 1;
+};
+struct derived : base {};
+
+reloco::result<int &> find(reloco::span<int> values, std::size_t index) {
+  if (index >= values.size()) {
+    return reloco::unexpected(reloco::error::out_of_bounds);
+  }
+  return values[index];
+}
+
+reloco::result<int &> second_of(reloco::span<int> values) {
+  int &found = RELOCO_TRY(find(values, 1));
+  return found;
+}
+
+} // namespace expected_ref_test
+
+static_assert(std::is_same_v<decltype(std::declval<reloco::result<int &>>().value()), int &>);
+static_assert(std::is_same_v<reloco::result<int &>::value_type, int &>);
+// No reference to a temporary, and no conversion that would move out of the referent.
+static_assert(!std::is_constructible_v<reloco::result<const int &>, int &&>);
+static_assert(!std::is_constructible_v<reloco::result<int>, reloco::result<int &> &&>);
+
+TEST(ExpectedRefTest, RefersToTheValue) {
+  reloco::array<int, 3> values{{1, 2, 3}};
+  reloco::result<int &> r = expected_ref_test::find(values.as_span(), 2);
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(&r.value(), &values[2]);
+  *r = 30;
+  EXPECT_EQ(values[2], 30);
+  // The reference outlives the result: reading through a temporary is fine.
+  EXPECT_EQ(expected_ref_test::find(values.as_span(), 0).value(), 1);
+  EXPECT_EQ(*expected_ref_test::find(values.as_span(), 1), 2);
+}
+
+TEST(ExpectedRefTest, CarriesTheError) {
+  reloco::array<int, 1> values{{1}};
+  const reloco::result<int &> r = expected_ref_test::find(values.as_span(), 5);
+  ASSERT_FALSE(r.has_value());
+  EXPECT_EQ(r.error(), reloco::error::out_of_bounds);
+  int fallback = 9;
+  EXPECT_EQ(&r.value_or(fallback), &fallback);
+  EXPECT_FALSE(r.ok().has_value());
+}
+
+TEST(ExpectedRefTest, AssignmentRebinds) {
+  int a = 1;
+  int b = 2;
+  reloco::result<int &> r = a;
+  r = b;
+  EXPECT_EQ(a, 1);
+  EXPECT_EQ(&r.value(), &b);
+}
+
+TEST(ExpectedRefTest, WidensToConstAndBase) {
+  expected_ref_test::derived d;
+  const reloco::result<expected_ref_test::derived &> rd = d;
+  const reloco::result<const expected_ref_test::base &> rb = rd;
+  EXPECT_EQ(&rb.value(), &d);
+  EXPECT_EQ(rb->id, 1);
+}
+
+TEST(ExpectedRefTest, CopiesAndMaps) {
+  reloco::array<int, 2> values{{4, 5}};
+  const reloco::result<int &> r = values[0];
+  const reloco::result<int> copy = r.cloned();
+  values[0] = 40;
+  EXPECT_EQ(copy.value(), 4);
+  EXPECT_EQ(r.map([](int &v) { return v + 1; }).value(), 41);
+  EXPECT_EQ(&r.ok().value(), &values[0]);
+  EXPECT_EQ(expected_ref_test::second_of(values.as_span()).value(), 5);
+  EXPECT_FALSE(expected_ref_test::second_of(values.as_span().first(1)).has_value());
+}
+
+TEST(ExpectedRefTest, ComparesTheReferencedValues) {
+  int a = 3;
+  int b = 3;
+  EXPECT_TRUE(reloco::result<int &>(a) == reloco::result<int &>(b));
+  EXPECT_FALSE(reloco::result<int &>(a) == reloco::result<int &>(reloco::unexpected(reloco::error::not_found)));
+}
+
+TEST(ExpectedRefDeathTest, ValueOnAnErrorAsserts) {
+  const reloco::result<int &> r = reloco::unexpected(reloco::error::not_found);
+  EXPECT_DEATH((void)r.value(), "");
 }

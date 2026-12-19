@@ -24,16 +24,16 @@ checks reject sharing them between threads. Use `once_lock` for that.
 reloco::once_cell<reloco::string> name;
 
 auto& s = name.get_or_init([] { return make_default_name(); });  // runs once
-auto again = name.try_get();                                     // already set: again.value().get()
+auto again = name.try_get();                                     // already set: again.value()
 ```
 
 | Function | Meaning |
 |---|---|
-| `try_get()` | The value (`result<std::reference_wrapper<const T>>`), or `error::not_initialized` if empty |
+| `try_get()` | The value (`result<const T &>`), or `error::not_initialized` if empty |
 | `try_get_mut()` | The value, mutable, or `error::not_initialized`; takes the cell exclusively |
 | `try_set(v)` | Store `v`; `error::already_exists` if already set |
 | `get_or_init(f)` | Return the value, calling `f()` (returns `T`) if empty |
-| `get_or_try_init(f)` | Same, but `f()` returns `result<T>` and the value comes back as `result<std::reference_wrapper<const T>>`; a failure leaves the cell empty so you can retry |
+| `get_or_try_init(f)` | Same, but `f()` returns `result<T>` and the value comes back as `result<const T &>`; a failure leaves the cell empty so you can retry |
 | `take()` | Move the value out and empty the cell; `error::not_initialized` if empty |
 
 ### Re-entrancy

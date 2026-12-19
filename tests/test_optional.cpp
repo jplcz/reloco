@@ -110,7 +110,7 @@ TEST_F(OptionalTest, ValueStateAndAccessTiers) {
   // Fallible tier
   auto res = opt.try_value();
   ASSERT_TRUE(res.has_value());
-  EXPECT_EQ(res.value().get(), 42);
+  EXPECT_EQ(res.value(), 42);
 
   // Unsafe tier
   RELOCO_UNSAFE("opt holds a value (assigned above), which unsafe_value requires") {

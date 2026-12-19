@@ -41,11 +41,11 @@ template <typename T, typename Tag> struct per_cpu_provider {
   [[nodiscard]] static std::size_t cpu_count() noexcept { return static_cast<std::size_t>(mp_ncpus); }
 
   /** Another CPU's block, for bring-up and reporting code that is not on that CPU. */
-  [[nodiscard]] static result<std::reference_wrapper<T>> get_cpu(std::size_t cpu) noexcept {
+  [[nodiscard]] static result<T &> get_cpu(std::size_t cpu) noexcept {
     if (cpu >= cpu_count()) {
       return reloco::unexpected(error::out_of_bounds);
     }
-    return std::ref(*static_cast<T *>(zpcpu_get_cpu(base(), static_cast<int>(cpu))));
+    return *static_cast<T *>(zpcpu_get_cpu(base(), static_cast<int>(cpu)));
   }
 
 private:

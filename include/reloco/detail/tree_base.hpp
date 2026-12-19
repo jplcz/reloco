@@ -482,7 +482,7 @@ public:
    * parameter accepts both lvalues (one copy) and rvalues (moved in with
    * no extra copy) uniformly.
    */
-  [[nodiscard]] result<std::reference_wrapper<value_type>>
+  [[nodiscard]] result<value_type &>
   try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     const key_type &key = key_of(value);
@@ -537,7 +537,7 @@ public:
       Balance::after_insert(root_, node);
       ++size_;
 
-      return std::ref(value_of(node));
+      return value_of(node);
     }
   }
 
@@ -546,12 +546,12 @@ public:
   }
 
   template <typename Key>
-  [[nodiscard]] result<std::reference_wrapper<const value_type>>
+  [[nodiscard]] result<const value_type &>
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = find_node(key);
     if (!node)
       return reloco::unexpected(error::not_found);
-    return std::cref(value_of(node));
+    return value_of(node);
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
@@ -571,11 +571,11 @@ public:
    * a reference to the smallest element by `Compare`, without removing it.
    * Fails with `error::container_empty` if the tree is empty.
    */
-  [[nodiscard]] result<std::reference_wrapper<const value_type>> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const value_type &> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = first_;
     if (!node)
       return reloco::unexpected(error::container_empty);
-    return std::cref(value_of(node));
+    return value_of(node);
   }
 
   /**
@@ -583,11 +583,11 @@ public:
    * reference to the greatest element by `Compare`, without removing it.
    * Fails with `error::container_empty` if the tree is empty.
    */
-  [[nodiscard]] result<std::reference_wrapper<const value_type>> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const value_type &> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = last_;
     if (!node)
       return reloco::unexpected(error::container_empty);
-    return std::cref(value_of(node));
+    return value_of(node);
   }
 
   auto try_first() const && = delete;

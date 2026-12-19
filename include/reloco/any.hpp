@@ -40,7 +40,7 @@
  * Access follows reloco's usual tri-tier convention: `get<T>()` asserts
  * (via `RELOCO_ASSERT`) that the stored value is present and holds exactly
  * `T`; `try_get<T>()` is the checked alternative, returning
- * `result<std::reference_wrapper<T>>` (failing with `error::container_empty`
+ * `result<T &>` (failing with `error::container_empty`
  * if empty, or `error::invalid_argument` on a type mismatch); `unsafe_get<T>()`
  * skips the check entirely (only a `RELOCO_DEBUG_ASSERT`).
  *
@@ -311,26 +311,25 @@ public:
    * instance, or `error::invalid_argument` if the held type is not
    * `std::decay_t<T>`, instead of asserting.
    */
-  template <typename T> [[nodiscard]] result<std::reference_wrapper<T>> try_get() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T> [[nodiscard]] result<T &> try_get() & noexcept RELOCO_LIFETIMEBOUND {
     if (!vtable_)
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
       RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
     RELOCO_UNSAFE("checked above: vtable_ is T's table, so its data() points at the live T in storage_") {
-      return result<std::reference_wrapper<T>>(std::ref(*static_cast<T *>(vtable_->data(&storage_))));
+      return result<T &>(*static_cast<T *>(vtable_->data(&storage_)));
     }
   }
 
   /** @brief `const`-qualified overload of @ref try_get. */
   template <typename T>
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!vtable_)
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
       RELOCO_UNLIKELY { return reloco::unexpected(error::invalid_argument); }
     RELOCO_UNSAFE("checked above: vtable_ is T's table, so its data() points at the live T in storage_") {
-      return result<std::reference_wrapper<const T>>(
-          std::cref(*static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)))));
+      return result<const T &>(*static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_))));
     }
   }
 

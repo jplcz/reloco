@@ -72,7 +72,7 @@ TEST(CowTest, ToMutClonesOnFirstMutationAndLeavesSourceUntouched) {
   auto mut_ref = c.to_mut();
   ASSERT_TRUE(mut_ref.has_value());
   EXPECT_TRUE(c.is_owned());
-  ASSERT_TRUE(mut_ref.value().get().try_push_back('!').has_value());
+  ASSERT_TRUE(mut_ref.value().try_push_back('!').has_value());
 
   EXPECT_EQ(c->size(), 3u);
   EXPECT_EQ(original.size(), 2u); // the original borrowed string is untouched
@@ -87,11 +87,11 @@ TEST(CowTest, ToMutOnAlreadyOwnedIsANoOpBeyondTheReference) {
   {
     auto mut_ref = c.to_mut();
     ASSERT_TRUE(mut_ref.has_value());
-    first = reinterpret_cast<std::uintptr_t>(&mut_ref.value().get());
+    first = reinterpret_cast<std::uintptr_t>(&mut_ref.value());
   }
   auto mut_ref = c.to_mut();
   ASSERT_TRUE(mut_ref.has_value());
-  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&mut_ref.value().get()), first);
+  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&mut_ref.value()), first);
 }
 
 TEST(CowTest, IntoOwnedFromBorrowedClones) {
@@ -121,7 +121,7 @@ TEST(CowTest, TryCloneProducesAnIndependentOwnedCow) {
 
   // Mutating the clone must not affect the original cow.
   auto mut_ref = cloned->to_mut();
-  ASSERT_TRUE(mut_ref.value().get().try_push_back('c').has_value());
+  ASSERT_TRUE(mut_ref.value().try_push_back('c').has_value());
   EXPECT_EQ((*cloned)->size(), 3u);
   EXPECT_EQ(c->size(), 2u);
 }
@@ -148,7 +148,7 @@ TEST(CowTest, WorksWithNothrowCopyConstructibleValueTypes) {
   EXPECT_TRUE(c.is_borrowed());
   auto mut_ref = c.to_mut();
   ASSERT_TRUE(mut_ref.has_value());
-  mut_ref.value().get().x = 42;
+  mut_ref.value().x = 42;
   EXPECT_EQ(c->x, 42);
   EXPECT_EQ(p.x, 1); // untouched
 }
@@ -163,6 +163,6 @@ TEST(CowTest, CustomCowTraitsSpecializationIsUsedForCloning) {
     auto mut_ref = c.to_mut();
     ASSERT_TRUE(mut_ref.has_value());
     EXPECT_EQ(tracked::clone_count, 1);
-    EXPECT_EQ(mut_ref.value().get().value, 5);
+    EXPECT_EQ(mut_ref.value().value, 5);
   }
 }

@@ -25,7 +25,7 @@ using current_thread_parker_slot = tls_provider<shared_ptr<parker>, current_thre
 RELOCO_API shared_ptr<parker> current_thread_parker() noexcept {
   auto slot = current_thread_parker_slot::get();
   RELOCO_ASSERT(slot.has_value(), "this_thread: parker TLS slot allocation failed");
-  shared_ptr<parker> &existing = slot->get();
+  shared_ptr<parker> &existing = slot.value();
   if (existing)
     return shared_ptr<parker>(existing);
   auto created = try_create_combined_shared<parker>();

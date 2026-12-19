@@ -44,7 +44,7 @@
  *      elsewhere (see `detail/assert.hpp`'s `RELOCO_KERNEL` support), so a
  *      throwing-only checked accessor doesn't fit the rest of the library.
  *   2. **Fallible:** `try_get<T>()` returns
- *      `result<reference_wrapper<T>>` (present and bound to the active
+ *      `result<T &>` (present and bound to the active
  *      alternative if it holds a `T`, `reloco::unexpected(error::not_found)`
  *      otherwise), matching `optional<T>::try_value()`'s established
  *      convention for bridging into a `result<T>` pipeline. `as<T>()` is
@@ -137,27 +137,27 @@ public:
 
   /**
    * @brief Fallible-tier accessor: like `std::get_if<T>(this)`, but
-   * bridges into `result<std::reference_wrapper<T>>` instead of a raw
+   * bridges into `result<T &>` instead of a raw
    * pointer -- present and bound to the active alternative if it holds a
    * `T`, `reloco::unexpected(error::not_found)` otherwise. Matches
    * `optional<T>::try_value()`'s established convention for bridging a
    * "maybe absent" reference-returning accessor into a `result<T>`
    * pipeline.
    */
-  template <typename T> [[nodiscard]] result<std::reference_wrapper<T>> try_get() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T> [[nodiscard]] result<T &> try_get() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
       if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
-        return std::ref(*value);
+        return *value;
     }
     return reloco::unexpected(error::not_found);
   }
 
   /** @copydoc try_get() & */
   template <typename T>
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
       if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
-        return std::cref(*value);
+        return *value;
     }
     return reloco::unexpected(error::not_found);
   }

@@ -422,7 +422,7 @@ TEST_F(spy_fixture, CheckedAndFallibleAccessors) {
   EXPECT_EQ(v.back(), 8);
   auto second = v.try_at(1);
   ASSERT_TRUE(second);
-  EXPECT_EQ(second->get(), 8);
+  EXPECT_EQ(second.value(), 8);
   RELOCO_UNSAFE("the vector holds one element (pushed above), so data()[0] is in range") {
     EXPECT_EQ(v.data()[0], 7);
 

@@ -492,20 +492,20 @@ public:
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const CharT &> try_front() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the view is not empty (checked above); data_ points at size_ characters that outlive the view") {
-      return std::cref(data_[0]);
+      return data_[0];
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const CharT &> try_back() const noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the view is not empty (checked above), so size_ - 1 indexes a character; data_ points at size_ "
                   "characters that outlive the view") {
-      return std::cref(data_[size_ - 1]);
+      return data_[size_ - 1];
     }
   }
 
@@ -547,11 +547,11 @@ public:
     return basic_string_view(data_ + pos, std::min(count, size_ - pos));
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const CharT &> try_at(size_type pos) const noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size())
       return reloco::unexpected(error::out_of_bounds);
     RELOCO_UNSAFE("pos < size() (checked above); data_ points at size_ characters that outlive the view") {
-      return std::cref(data_[pos]);
+      return data_[pos];
     }
   }
 

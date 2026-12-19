@@ -78,7 +78,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
 | [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
 | [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
-| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 5 good | 15 of 15 |
+| [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 12 bad, 6 good | 18 of 18 |
 | [B7](#library-b7-closures) | A closure borrows what it captures by reference for as long as the closure lives, and calling it does what its body does to those captures: a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [B8](#library-b8-destructor-use) | Destroying an object uses what its destructor reaches. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
 | [B9](#library-b9-member-order) | Within one object, a member that borrows another member must be declared after it (members are destroyed in reverse order, so it is destroyed first), and an object whose member borrows another of its members may not be moved or copied: the copy would still borrow the original's member. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
@@ -1638,7 +1638,7 @@ Accepted (`library_once_cell_take_after_use`):
 void good_library_once_cell_take_after_use() {
   reloco::once_cell<std::string> cell;
   (void)cell.try_set(std::string(40, 'x'));
-  const std::string &p = cell.try_get().value().get();
+  const std::string &p = cell.try_get().value();
   sink(p.at(0));
   auto taken = cell.take();
   sink(taken ? taken.value().at(0) : 0);
@@ -1876,7 +1876,7 @@ void good_vector_of_views_inside_scope() {
 }
 ```
 
-All cases: bad: `vector_of_views_outlives_strings`, `callbacks_outlive_captured_local`, `inplace_functions_outlive_captured_local`, `optional_container_outlives_arena`, `allocator_handle_through_helper`, `task_outlives_referenced_local`, `function_wrapper_member_outlives_capture`, `borrowed_descriptor_outlives_its_owner`, `optional_ref_outlives_its_referent`, `returned_optional_ref_to_a_local`; good: `vector_of_views_inside_scope`, `callbacks_capture_copies`, `task_runs_while_local_lives`, `standard_descriptor_borrows_nothing`, `optional_ref_reads_while_the_referent_lives`.
+All cases: bad: `vector_of_views_outlives_strings`, `callbacks_outlive_captured_local`, `inplace_functions_outlive_captured_local`, `optional_container_outlives_arena`, `allocator_handle_through_helper`, `task_outlives_referenced_local`, `function_wrapper_member_outlives_capture`, `borrowed_descriptor_outlives_its_owner`, `optional_ref_outlives_its_referent`, `returned_optional_ref_to_a_local`, `result_ref_outlives_its_referent`, `returned_result_ref_to_a_local`; good: `vector_of_views_inside_scope`, `callbacks_capture_copies`, `task_runs_while_local_lives`, `standard_descriptor_borrows_nothing`, `optional_ref_reads_while_the_referent_lives`, `result_ref_reads_while_the_referent_lives`.
 
 <a id="library-b7-closures"></a>
 
@@ -2275,7 +2275,7 @@ Accepted (`variant_checked_access`):
 void good_variant_checked_access() {
   reloco::variant<long, std::string> v(std::string(40, 'x'));
   if (auto s = v.try_get<std::string>())
-    sink(static_cast<long>(s.value().get().size()));
+    sink(static_cast<long>(s.value().size()));
 }
 ```
 

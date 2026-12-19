@@ -91,7 +91,7 @@ auto first = scores->try_insert("alice", 10);
 // Look up and update in place: try_at returns a reference to the mapped
 // value; it stays valid across inserts/erases of *other* keys.
 if (auto score = scores->try_at("alice"))
-  score->get() += 5;
+  *score += 5;
 
 // Walk in ascending key order (read-only iteration keeps the order intact).
 for (const auto &[name, value] : *scores) {

@@ -338,7 +338,7 @@ public:
   /** @brief Fails with `error::not_found` if this context has no value
    * for `(T, Tag)` yet. */
   template <typename T, typename Tag>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_find() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_find() & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     unique_lock<Lock> locked(lock_);
     RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
@@ -349,7 +349,7 @@ public:
       }
       T &value = *static_cast<T *>(slots_[index]);
       locked.unlock();
-      return std::ref(value);
+      return value;
     }
   }
 
@@ -360,7 +360,7 @@ public:
    * grow the slot array or allocate the new value.
    */
   template <typename T, typename Tag>
-  [[nodiscard]] result<std::reference_wrapper<T>> get_or_create(T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> get_or_create(T initial = T{}) & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());
@@ -372,7 +372,7 @@ public:
 
         T &value = *static_cast<T *>(slots_[index]);
         locked.unlock();
-        return std::ref(value);
+        return value;
       }
     }
     locked.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
@@ -393,14 +393,14 @@ public:
         T &value = *static_cast<T *>(slots_[index]);
         locked.unlock();
         destroy_value(p);
-        return std::ref(value);
+        return value;
       }
       slots_[index] = p;
     }
     locked.unlock();
     RELOCO_UNSAFE("p is the value this call created or found under lock_, owned by this vector, which the result "
                   "borrows (see the findings on unlocking)") {
-      return std::ref(*p);
+      return *p;
     }
   }
 
@@ -468,8 +468,8 @@ public:
   allocator_ref allocator() const && = delete;
   void clear() && = delete;
   result<void> reserve(std::size_t min_capacity) && = delete;
-  template <typename T, typename Tag> result<std::reference_wrapper<T>> try_find() && = delete;
-  template <typename T, typename Tag> result<std::reference_wrapper<T>> get_or_create(T initial = T{}) && = delete;
+  template <typename T, typename Tag> result<T &> try_find() && = delete;
+  template <typename T, typename Tag> result<T &> get_or_create(T initial = T{}) && = delete;
   template <typename T, typename Tag> result<void> set(T value) && = delete;
   template <typename T, typename Tag> result<void> erase() && = delete;
 
@@ -613,7 +613,7 @@ public:
 
   /** @brief Fails with `error::not_found` if this context never created
    * a `(T, Tag2)` value (or never created a vector at all yet). */
-  template <typename T, typename Tag2> [[nodiscard]] static result<std::reference_wrapper<T>> try_find() noexcept {
+  template <typename T, typename Tag2> [[nodiscard]] static result<T &> try_find() noexcept {
     slot_vector *vec = current();
     if (vec == nullptr)
       return reloco::unexpected(error::not_found);
@@ -625,7 +625,7 @@ public:
   /** @brief See `tls_slot_vector::get_or_create`; lazily creates this
    * context's vector itself (through @p alloc) first, if needed. */
   template <typename T, typename Tag2>
-  [[nodiscard]] static result<std::reference_wrapper<T>>
+  [[nodiscard]] static result<T &>
   get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(), T initial = T{}) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)

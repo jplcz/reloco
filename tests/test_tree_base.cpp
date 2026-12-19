@@ -46,13 +46,13 @@ TEST(TreeBaseTest, InsertAndFindSingleElement) {
 
   auto ins = tree->try_insert(42);
   ASSERT_TRUE(ins);
-  EXPECT_EQ(ins->get(), 42);
+  EXPECT_EQ(ins.value(), 42);
   EXPECT_EQ(tree->size(), 1u);
 
   EXPECT_TRUE(tree->contains(42));
   auto found = tree->try_find(42);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->get(), 42);
+  EXPECT_EQ(found.value(), 42);
 }
 
 TEST(TreeBaseTest, DuplicateInsertFails) {
@@ -265,7 +265,7 @@ TEST(TreeBaseTest, MapLikeUsageWithPairKeyOf) {
 
   auto found = tree->try_find(2);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->get().second, "two");
+  EXPECT_EQ(found->second, "two");
 
   std::vector<int> keys;
   for (const auto &kv : *tree) {
@@ -303,11 +303,11 @@ TEST(TreeBaseTest, TryFirstAndTryLastReturnExtremes) {
 
   auto first = tree->try_first();
   ASSERT_TRUE(first);
-  EXPECT_EQ(first->get(), 10);
+  EXPECT_EQ(first.value(), 10);
 
   auto last = tree->try_last();
   ASSERT_TRUE(last);
-  EXPECT_EQ(last->get(), 70);
+  EXPECT_EQ(last.value(), 70);
 
   EXPECT_EQ(tree->size(), 5);
 }
@@ -428,7 +428,7 @@ TEST(TreeBaseTest, AppendOnKeyCollisionOverwritesWithOthersValue) {
   EXPECT_TRUE(tree2->empty());
   auto found = tree1->try_find(2);
   ASSERT_TRUE(found);
-  EXPECT_EQ(found->get().second, "two-new");
+  EXPECT_EQ(found->second, "two-new");
 }
 
 TEST(TreeBaseTest, AppendEmptyOtherIsNoOp) {

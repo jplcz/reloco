@@ -1364,7 +1364,7 @@ public:
   public:
     ring_iterator() = default;
 
-    reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
+    reference operator*() const noexcept {
       RELOCO_ASSERT(buf_ != nullptr, "Dereferencing an uninitialized ring_iterator");
       RELOCO_UNSAFE("buf_ is the ring the iterator borrows (begin() is lifetimebound), not null (asserted above)") {
         RELOCO_ASSERT(logical_idx_ < buf_->len_, "Out-of-bounds ring_iterator dereference (likely dereferenced end())");
@@ -1377,7 +1377,7 @@ public:
       }
     }
 
-    pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return &(**this); }
+    pointer operator->() const noexcept { return &(**this); }
 
     ring_iterator &operator++() noexcept {
       ++logical_idx_;

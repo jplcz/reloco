@@ -130,6 +130,8 @@ template <std::size_t D = 4, typename T>
   if (res.has_value()) {
     if constexpr (std::is_void_v<T>) {
       return chained_result<T, D>();
+    } else if constexpr (std::is_reference_v<T>) {
+      return chained_result<T, D>(res.value());
     } else {
       return chained_result<T, D>(std::move(res.value()));
     }

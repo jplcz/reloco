@@ -45,13 +45,13 @@
 namespace reloco {
 
 template <typename T, typename Tag> struct tls_provider {
-  [[nodiscard]] static result<std::reference_wrapper<T>> get(allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] static result<T &> get(allocator_ref alloc = default_allocator()) noexcept {
     (void)alloc; // kernel storage below always comes from malloc(9), not `alloc`.
     mtx_lock(&list_state::lock);
     for (node *n = list_state::head; n != nullptr; n = n->next) {
       if (n->owner == curthread) {
         mtx_unlock(&list_state::lock);
-        return std::ref(n->value);
+        return n->value;
       }
     }
     mtx_unlock(&list_state::lock);

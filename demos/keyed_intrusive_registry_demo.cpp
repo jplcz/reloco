@@ -89,7 +89,7 @@ void handle_requests(std::size_t worker_id, thread_registry &threads, cpu_regist
       std::fprintf(stderr, "worker %zu: thread_registry::get_or_create failed\n", worker_id);
       return;
     }
-    thread_count->get() += 1;
+    thread_count.value() += 1;
 
     // Simulates one interrupt/request serviced "on" this CPU -- safe
     // without an atomic increment only because this worker is the sole
@@ -99,7 +99,7 @@ void handle_requests(std::size_t worker_id, thread_registry &threads, cpu_regist
       std::fprintf(stderr, "worker %zu: cpu_registry::get_or_create failed\n", worker_id);
       return;
     }
-    cpu_count->get() += 1;
+    cpu_count.value() += 1;
   }
 }
 
@@ -146,7 +146,7 @@ int main() {
       return EXIT_FAILURE;
     }
     std::printf("thread %zu handled %zu requests, cpu %zu serviced %zu requests (expected %zu each)\n", worker_id,
-                thread_count->get(), worker_id, cpu_count->get(), kRequestsPerWorker);
+                thread_count.value(), worker_id, cpu_count.value(), kRequestsPerWorker);
   }
 
   std::printf("thread_registry size = %zu, cpu_registry size = %zu (expected %zu each)\n", threads.size(), cpus.size(),

@@ -115,7 +115,7 @@ public:
     const auto found = index_.try_at(text);
     if (!found)
       return nullopt;
-    return symbol{found->get()};
+    return symbol{found.value()};
   }
 
   /** @brief The text of @p s, which must come from this interner (asserted). Valid until `clear()` or

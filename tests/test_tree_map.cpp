@@ -58,7 +58,7 @@ TEST(TreeMapTest, EnforcesUniqueKeys) {
 
   auto ins1 = map.try_insert(42, 1);
   ASSERT_TRUE(ins1.has_value());
-  EXPECT_EQ(ins1->get(), 1);
+  EXPECT_EQ(ins1.value(), 1);
   EXPECT_EQ(map.size(), 1);
 
   auto ins2 = map.try_insert(42, 2);
@@ -80,7 +80,7 @@ TEST(TreeMapTest, ContainsAndTryAt) {
 
   auto found = map.try_at(2);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "two");
+  EXPECT_EQ(found.value(), "two");
 
   auto not_found = map.try_at(999);
   ASSERT_FALSE(not_found.has_value());
@@ -96,11 +96,11 @@ TEST(TreeMapTest, TryAtAllowsMutatingMappedValue) {
 
   auto found = map.try_at(1);
   ASSERT_TRUE(found.has_value());
-  found->get() = 999;
+  found.value() = 999;
 
   auto found2 = map.try_at(1);
   ASSERT_TRUE(found2.has_value());
-  EXPECT_EQ(found2->get(), 999);
+  EXPECT_EQ(found2.value(), 999);
 }
 
 TEST(TreeMapTest, TryAtConstReturnsReadOnlyReference) {
@@ -111,7 +111,7 @@ TEST(TreeMapTest, TryAtConstReturnsReadOnlyReference) {
   const auto &map = *map_res;
   auto found = map.try_at(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 100);
+  EXPECT_EQ(found.value(), 100);
 }
 
 TEST(TreeMapTest, TryRemoveErasesEntry) {
@@ -186,12 +186,12 @@ TEST(TreeMapTest, TryEntryOrInsert) {
 
   auto inserted = map.try_entry_or_insert(1, 10);
   ASSERT_TRUE(inserted.has_value());
-  EXPECT_EQ(inserted->get(), 10);
+  EXPECT_EQ(inserted.value(), 10);
 
   // Existing key: value is not overwritten.
   auto existing = map.try_entry_or_insert(1, 999);
   ASSERT_TRUE(existing.has_value());
-  EXPECT_EQ(existing->get(), 10);
+  EXPECT_EQ(existing.value(), 10);
   EXPECT_EQ(map.size(), 1);
 }
 
@@ -204,7 +204,7 @@ TEST(TreeMapTest, TryEntryAndModify) {
 
   auto modified = map.try_entry_and_modify(1, [](int &value) { value += 5; });
   ASSERT_TRUE(modified.has_value());
-  EXPECT_EQ(modified->get(), 15);
+  EXPECT_EQ(modified.value(), 15);
 
   auto missing = map.try_entry_and_modify(2, [](int &value) { value += 5; });
   ASSERT_FALSE(missing.has_value());
@@ -225,9 +225,10 @@ TEST(TreeMapTest, MutableContainerRefIntegration) {
   ASSERT_TRUE(cref.try_insert_at(25, 250).has_value());
   EXPECT_EQ(cref.size(), 2);
 
-  auto val = cref.try_at(25);
+  const int key = 25;
+  auto val = cref.try_at(key);
   ASSERT_TRUE(val.has_value());
-  EXPECT_EQ(val->get(), 250);
+  EXPECT_EQ(val.value(), 250);
 
   ASSERT_TRUE(cref.try_erase(25).has_value());
   EXPECT_EQ(cref.size(), 1);
@@ -323,11 +324,11 @@ TEST(TreeMapTest, Retain) {
 
   auto two = map.try_at(2);
   ASSERT_TRUE(two.has_value());
-  EXPECT_EQ(two->get(), "two-kept");
+  EXPECT_EQ(two.value(), "two-kept");
 
   auto four = map.try_at(4);
   ASSERT_TRUE(four.has_value());
-  EXPECT_EQ(four->get(), "four-kept");
+  EXPECT_EQ(four.value(), "four-kept");
 }
 
 TEST(TreeMapTest, Append) {
@@ -350,16 +351,16 @@ TEST(TreeMapTest, Append) {
 
   auto one = map1.try_at(1);
   ASSERT_TRUE(one.has_value());
-  EXPECT_EQ(one->get(), "one");
+  EXPECT_EQ(one.value(), "one");
 
   // Colliding key 2: other's value wins, matching Rust BTreeMap::append.
   auto two = map1.try_at(2);
   ASSERT_TRUE(two.has_value());
-  EXPECT_EQ(two->get(), "two-new");
+  EXPECT_EQ(two.value(), "two-new");
 
   auto three = map1.try_at(3);
   ASSERT_TRUE(three.has_value());
-  EXPECT_EQ(three->get(), "three");
+  EXPECT_EQ(three.value(), "three");
 }
 
 namespace {
@@ -428,16 +429,16 @@ TEST(TreeMapTest, RangeMutEditsValues) {
   }
   auto at10 = map.try_at(10);
   ASSERT_TRUE(at10.has_value());
-  EXPECT_EQ(at10->get(), 100);
+  EXPECT_EQ(at10.value(), 100);
   auto at20 = map.try_at(20);
   ASSERT_TRUE(at20.has_value());
-  EXPECT_EQ(at20->get(), 201);
+  EXPECT_EQ(at20.value(), 201);
   auto at30 = map.try_at(30);
   ASSERT_TRUE(at30.has_value());
-  EXPECT_EQ(at30->get(), 301);
+  EXPECT_EQ(at30.value(), 301);
   auto at40 = map.try_at(40);
   ASSERT_TRUE(at40.has_value());
-  EXPECT_EQ(at40->get(), 400);
+  EXPECT_EQ(at40.value(), 400);
 }
 
 TEST(TreeMapTest, IntoKeysAndValues) {

@@ -86,12 +86,12 @@ public:
    * with `error::already_exists` if @p key is already present, returning a
    * reference to the newly inserted mapped value on success.
    */
-  [[nodiscard]] result<std::reference_wrapper<mapped_type>>
+  [[nodiscard]] result<mapped_type &>
   try_insert(key_type key, mapped_type mapped) & noexcept RELOCO_LIFETIMEBOUND {
     auto res = base::try_insert(value_type(std::move(key), std::move(mapped)));
     if (!res)
       return reloco::unexpected(res.error());
-    return std::ref(res->get().second);
+    return res->second;
   }
 
   /**
@@ -99,7 +99,7 @@ public:
    * value on success or `error::not_found` otherwise.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<mapped_type>> try_at(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<mapped_type &> try_at(const K &key) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
       return reloco::unexpected(found.error());
@@ -111,8 +111,8 @@ public:
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     RELOCO_UNSAFE("this map is borrowed mutably here; its entries are non-const value_type objects, and only the "
                   "mapped half, which the ordering and hashing ignore, is written through the result") {
-      auto &mutable_pair = const_cast<value_type &>(found->get());
-      return std::ref(mutable_pair.second);
+      auto &mutable_pair = const_cast<value_type &>(found.value());
+      return mutable_pair.second;
     }
   }
 
@@ -121,12 +121,12 @@ public:
    * value on success or `error::not_found` otherwise.
    */
   template <typename K>
-  [[nodiscard]] result<std::reference_wrapper<const mapped_type>>
+  [[nodiscard]] result<const mapped_type &>
   try_at(const K &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto found = base::try_find(key);
     if (!found)
       return reloco::unexpected(found.error());
-    return std::cref(found->get().second);
+    return found->second;
   }
 
   /**
@@ -137,7 +137,7 @@ public:
    * `error::allocation_failed`/`error::capacity_exceeded`, depending on
    * the concrete map type); an existing key is never overwritten.
    */
-  [[nodiscard]] result<std::reference_wrapper<mapped_type>>
+  [[nodiscard]] result<mapped_type &>
   try_entry_or_insert(key_type key, mapped_type default_value) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = try_at(key);
     if (found)
@@ -151,7 +151,7 @@ public:
    * constructs the mapped value) when @p key is actually absent.
    */
   template <typename F>
-  [[nodiscard]] result<std::reference_wrapper<mapped_type>>
+  [[nodiscard]] result<mapped_type &>
   try_entry_or_insert_with(key_type key, F &&default_factory) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = try_at(key);
     if (found)
@@ -170,11 +170,11 @@ public:
    * m.try_entry_or_insert(k, v);`
    */
   template <typename K, typename F>
-  [[nodiscard]] result<std::reference_wrapper<mapped_type>>
+  [[nodiscard]] result<mapped_type &>
   try_entry_and_modify(const K &key, F &&modify) & noexcept RELOCO_LIFETIMEBOUND {
     auto found = try_at(key);
     if (found)
-      modify(found->get());
+      modify(*found);
     return found;
   }
 
@@ -232,7 +232,7 @@ template <typename Key, typename Mapped, typename Compare> struct container_ref_
     if (!found_res) {
       return nullptr;
     }
-    return &found_res->get();
+    return &found_res.value();
   }
 
   // Type-erased visitor context handed back to the visitor unchanged.

@@ -38,16 +38,16 @@ TEST(TlsSlotVectorTest, GetOrCreateThenFind) {
   reloco::tls_slot_vector<> vec;
   auto created = vec.get_or_create<int, int_tag>(42);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 42);
+  EXPECT_EQ(created.value(), 42);
 
   auto found = vec.try_find<int, int_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 42);
+  EXPECT_EQ(found.value(), 42);
 
   // Second get_or_create returns the existing value, not a fresh default.
   auto again = vec.get_or_create<int, int_tag>(999);
   ASSERT_TRUE(again.has_value());
-  EXPECT_EQ(again->get(), 42);
+  EXPECT_EQ(again.value(), 42);
 }
 
 TEST(TlsSlotVectorTest, TryFindMissingFails) {
@@ -63,13 +63,13 @@ TEST(TlsSlotVectorTest, SetCreatesThenOverwrites) {
   ASSERT_TRUE(set_one.has_value());
   auto found = vec.try_find<std::string, string_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "one");
+  EXPECT_EQ(found.value(), "one");
 
   auto set_uno = vec.set<std::string, string_tag>("uno");
   ASSERT_TRUE(set_uno.has_value());
   found = vec.try_find<std::string, string_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "uno");
+  EXPECT_EQ(found.value(), "uno");
 }
 
 TEST(TlsSlotVectorTest, EraseRemovesValue) {
@@ -98,9 +98,9 @@ TEST(TlsSlotVectorTest, DistinctTagsGetDistinctSlots) {
   auto found_int = vec.try_find<int, int_tag>();
   auto found_string = vec.try_find<std::string, string_tag>();
   auto found_other_int = vec.try_find<int, other_int_tag>();
-  EXPECT_EQ(found_int->get(), 1);
-  EXPECT_EQ(found_string->get(), "a");
-  EXPECT_EQ(found_other_int->get(), 2);
+  EXPECT_EQ(found_int.value(), 1);
+  EXPECT_EQ(found_string.value(), "a");
+  EXPECT_EQ(found_other_int.value(), 2);
 }
 
 TEST(TlsSlotVectorTest, ClearRunsDestructorsAndAllowsReuse) {
@@ -139,7 +139,7 @@ TEST(TlsSlotVectorTest, AllocatorAccessorMatchesConstruction) {
   // the destructor at scope exit.
   auto created = vec.get_or_create<int, int_tag>(1);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 1);
+  EXPECT_EQ(created.value(), 1);
 }
 
 TEST(TlsSlotVectorTest, ReserveGrowsCapacityUpFront) {
@@ -153,7 +153,7 @@ TEST(TlsSlotVectorTest, ReserveGrowsCapacityUpFront) {
   // subsequent use behaves exactly like it would without reserve().
   auto created = vec.get_or_create<int, int_tag>(7);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 7);
+  EXPECT_EQ(created.value(), 7);
 }
 
 TEST(TlsSlotVectorTest, ReserveOfZeroIsANoOp) {
@@ -173,23 +173,23 @@ TEST(TlsSlotVectorTest, GetOrCreateAndSetDoNotDeadlockUnderSpinLock) {
   reloco::tls_slot_vector<reloco::spin_lock> vec;
   auto created = vec.get_or_create<int, int_tag>(11);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 11);
+  EXPECT_EQ(created.value(), 11);
 
   auto was_set = vec.set<int, other_int_tag>(22);
   ASSERT_TRUE(was_set.has_value());
   auto found = vec.try_find<int, other_int_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 22);
+  EXPECT_EQ(found.value(), 22);
 }
 
 TEST(TlsLocalSlotsTest, GetOrCreateThenFindPerThread) {
   auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), 42);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 42);
+  EXPECT_EQ(created.value(), 42);
 
   auto found = local_slots::try_find<int, int_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 42);
+  EXPECT_EQ(found.value(), 42);
 
   local_slots::clear_current();
   auto missing = local_slots::try_find<int, int_tag>();
@@ -211,12 +211,12 @@ TEST(TlsLocalSlotsTest, DistinctThreadsGetIndependentValues) {
       {
         auto h = s.spawn([i, &failures]() noexcept {
           auto created = local_slots::get_or_create<int, int_tag>(reloco::default_allocator(), i);
-          if (!created || created->get() != i) {
+          if (!created || created.value() != i) {
             ++failures;
             return;
           }
           auto found = local_slots::try_find<int, int_tag>();
-          if (!found || found->get() != i) {
+          if (!found || found.value() != i) {
             ++failures;
             return;
           }
@@ -238,6 +238,6 @@ TEST(TlsLocalSlotsTest, CustomTraitsTagIsIndependentStorage) {
   ASSERT_TRUE(set_result.has_value());
   auto found = tagged_local_slots::try_find<int, int_tag>();
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 5);
+  EXPECT_EQ(found.value(), 5);
   tagged_local_slots::clear_current();
 }

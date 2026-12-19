@@ -19,7 +19,7 @@ Per-CPU storage for kernel-style code. The C++ side of kif's `static per_cpu` ce
 |---|---|
 | `get()` | The current CPU's `T &`. `RELOCO_ATOMIC_ONLY`. Never fails. |
 | `cpu_count()` | Number of CPUs. |
-| `get_cpu(i)` | CPU `i`'s block as `result<reference_wrapper<T>>`; `error::out_of_bounds` past the end. For bring-up and reports. |
+| `get_cpu(i)` | CPU `i`'s block as `result<T &>`; `error::out_of_bounds` past the end. For bring-up and reports. |
 
 `RELOCO_PER_CPU_MODEL` picks the backend:
 
@@ -57,7 +57,7 @@ using provider = reloco::per_cpu_provider<module_block, module_tag>;
 void module_load() noexcept {                              // bring-up: every CPU's block, once
   for (std::size_t cpu = 0; cpu < provider::cpu_count(); ++cpu) {
     if (auto block = provider::get_cpu(cpu); block.has_value()) {   // out_of_bounds cannot happen here
-      block->get().stats.init(&make_counters);
+      block->stats.init(&make_counters);
     }
   }
 }

@@ -133,7 +133,7 @@ template <typename T, typename Compare> struct container_ref_traits<tree_set<T, 
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not change "
                   "what the ordering or hash reads (see findings: set elements handed out writable)") {
-      return const_cast<element_type *>(&found_res->get());
+      return const_cast<element_type *>(&found_res.value());
     }
   }
 

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include <gtest/gtest.h>
+#include <reloco/array.hpp>
 #include <reloco/span.hpp>
 #include <reloco/vector.hpp>
 
@@ -41,13 +42,29 @@ template <typename Span>
 struct can_borrow_temporary_span_unsafe_back<Span, std::void_t<decltype(std::declval<Span &&>().unsafe_back())>>
     : std::true_type {};
 
-static_assert(!can_index_temporary_span<reloco::span<int>>::value);
-static_assert(!can_borrow_temporary_span_data<reloco::span<int>>::value);
-static_assert(!can_iterate_temporary_span<reloco::span<int>>::value);
-static_assert(!can_borrow_temporary_span_unsafe_front<reloco::span<int>>::value);
-static_assert(!can_borrow_temporary_span_unsafe_back<reloco::span<int>>::value);
+// Like a Rust slice, what a span yields borrows the data, not the span object: reading through a temporary span is fine.
+static_assert(can_index_temporary_span<reloco::span<int>>::value);
+static_assert(can_borrow_temporary_span_data<reloco::span<int>>::value);
+static_assert(can_iterate_temporary_span<reloco::span<int>>::value);
+static_assert(can_borrow_temporary_span_unsafe_front<reloco::span<int>>::value);
+static_assert(can_borrow_temporary_span_unsafe_back<reloco::span<int>>::value);
+
+// Compiled with -Wreturn-stack-address and -Wlifetime-safety: an element of a by-value span outlives the span.
+int &first_of(reloco::span<int> values) { return values.front(); }
+reloco::result<int &> try_first_of(reloco::span<int> values) { return values.try_front(); }
 
 } // namespace
+
+TEST(SpanTest, ElementsOutliveTheSpanObject) {
+  reloco::array<int, 3> values{{1, 2, 3}};
+  int &head = first_of(values.as_span());
+  head = 10;
+  EXPECT_EQ(values[0], 10);
+  ASSERT_TRUE(try_first_of(values.as_span()).has_value());
+  *try_first_of(values.as_span()) = 11;
+  EXPECT_EQ(values[0], 11);
+  EXPECT_EQ(values.as_span().subspan(1)[1], 3);
+}
 
 TEST(SpanTest, CastToSmallerByteLikeUnits) {
   RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
@@ -176,14 +193,14 @@ TEST(SpanTest, ProvidesCheckedAndFallibleAccess) {
     EXPECT_EQ(*view.rbegin(), 40);
 
     ASSERT_TRUE(view.try_at(1).has_value());
-    EXPECT_EQ(view.try_at(1).value().get(), 20);
+    EXPECT_EQ(view.try_at(1).value(), 20);
     EXPECT_FALSE(view.try_at(view.size()).has_value());
     EXPECT_EQ(view.try_at(view.size()).error(), reloco::error::out_of_bounds);
 
     ASSERT_TRUE(view.try_front().has_value());
-    EXPECT_EQ(view.try_front().value().get(), 10);
+    EXPECT_EQ(view.try_front().value(), 10);
     ASSERT_TRUE(view.try_back().has_value());
-    EXPECT_EQ(view.try_back().value().get(), 40);
+    EXPECT_EQ(view.try_back().value(), 40);
     ASSERT_TRUE(view.try_data().has_value());
     EXPECT_EQ(view.try_data().value(), values);
 
@@ -378,7 +395,8 @@ TEST(SpanTest, StdSpanInteroperability) {
   std::span<char> roundtrip = custom_s.operator std::span<char>();
   EXPECT_EQ(roundtrip.data(), data);
 
-  static_assert(!std::is_convertible_v<reloco::span<char> &&, std::span<char>>);
+  // The std::span views the data, not the reloco span, so converting a temporary is fine.
+  static_assert(std::is_convertible_v<reloco::span<char> &&, std::span<char>>);
 }
 #endif
 

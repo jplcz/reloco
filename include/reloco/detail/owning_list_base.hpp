@@ -87,7 +87,7 @@ public:
 
   // Dereferencing `end()` is a precondition violation, exactly as for the standard containers.
   [[nodiscard]] reference operator*() const noexcept { return inner_->value(); }
-  [[nodiscard]] pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return std::addressof(inner_->value()); }
+  [[nodiscard]] pointer operator->() const noexcept { return std::addressof(inner_->value()); }
 
   list_iterator &operator++() & noexcept {
     ++inner_;
@@ -246,38 +246,38 @@ public:
 
   // ---- fallible tier ----
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
     RELOCO_UNSAFE("the list is not empty (checked above), and queue_ links exactly the nodes this list made "
                   "(make_node), each holding a live element") {
-      return std::ref(queue_.front()->value());
+      return queue_.front()->value();
     }
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::cref(queue_.front()->value());
+    return queue_.front()->value();
   }
 
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
     RELOCO_UNSAFE("the list is not empty (checked above), and queue_ links exactly the nodes this list made "
                   "(make_node), each holding a live element") {
-      return std::ref(queue_.back()->value());
+      return queue_.back()->value();
     }
   }
   template <typename P = Policy, std::enable_if_t<P::has_back, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::cref(queue_.back()->value());
+    return queue_.back()->value();
   }
 
   // ---- explicitly-unsafe tier ----
@@ -320,7 +320,7 @@ public:
   // ---- insertion ----
 
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_front(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_front(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     auto node = make_node(std::forward<Args>(args)...);
     if (!node) {
       return reloco::unexpected(node.error());
@@ -331,16 +331,16 @@ public:
     ++size_;
     RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
                   "now linked into this list") {
-      return std::ref((*node)->value());
+      return (*node)->value();
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_push_front(T value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_push_front(T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace_front(std::move(value));
   }
 
   template <typename... Args, typename P = Policy, std::enable_if_t<P::has_push_back, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     auto node = make_node(std::forward<Args>(args)...);
     if (!node) {
       return reloco::unexpected(node.error());
@@ -351,12 +351,12 @@ public:
     ++size_;
     RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
                   "now linked into this list") {
-      return std::ref((*node)->value());
+      return (*node)->value();
     }
   }
 
   template <typename P = Policy, std::enable_if_t<P::has_push_back, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_push_back(T value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_push_back(T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace_back(std::move(value));
   }
 
@@ -369,7 +369,7 @@ private:
 
   // Inserts a new element right after pos. Fails with `invalid_argument` if pos is `end()`.
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_after(const_iterator pos,
+  [[nodiscard]] result<T &> try_emplace_after(const_iterator pos,
                                                                     Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
       return reloco::unexpected(error::invalid_argument);
@@ -386,11 +386,11 @@ private:
     ++size_;
     RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
                   "now linked into this list") {
-      return std::ref((*node)->value());
+      return (*node)->value();
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_insert_after(const_iterator pos,
+  [[nodiscard]] result<T &> try_insert_after(const_iterator pos,
                                                                    T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace_after(pos, std::move(value));
   }
@@ -400,7 +400,7 @@ private:
    * otherwise `end()` is rejected with `invalid_argument`).
    */
   template <typename... Args, typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace(const_iterator pos,
+  [[nodiscard]] result<T &> try_emplace(const_iterator pos,
                                                               Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
       if constexpr (Policy::has_push_back) {
@@ -421,13 +421,13 @@ private:
       ++size_;
       RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
                     "now linked into this list") {
-        return std::ref((*node)->value());
+        return (*node)->value();
       }
     }
   }
 
   template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_insert(const_iterator pos,
+  [[nodiscard]] result<T &> try_insert(const_iterator pos,
                                                              T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace(pos, std::move(value));
   }
@@ -547,12 +547,12 @@ public:
 
     /** @brief The element at the cursor; `out_of_bounds` at the ghost position (Rust: `current() -> Option<&mut T>`).
      */
-    [[nodiscard]] result<std::reference_wrapper<T>> current() const noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> current() const noexcept RELOCO_LIFETIMEBOUND {
       if (pos_ == list_.cend())
         return reloco::unexpected(error::out_of_bounds);
       RELOCO_UNSAFE("list_ is the list the cursor borrows mutably for its whole life, and pos_ is a node of that list "
                     "(not cend(), checked above)") {
-        return std::ref(list_.mutable_node(pos_)->value());
+        return list_.mutable_node(pos_)->value();
       }
     }
 
@@ -596,7 +596,7 @@ public:
 
     /** @brief Inserts after the cursor (at the front from the ghost); the cursor stays where it is. */
     template <typename... Args>
-    [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_after(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> try_emplace_after(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
       if (pos_ == list_.cend()) {
         auto placed = list_.try_emplace_front(std::forward<Args>(args)...);
         pos_ = list_.cend(); // an empty list's ghost is its begin(); keep naming the ghost
@@ -605,7 +605,7 @@ public:
       return list_.try_emplace_after(pos_, std::forward<Args>(args)...);
     }
 
-    [[nodiscard]] result<std::reference_wrapper<T>> try_insert_after(T value) noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> try_insert_after(T value) noexcept RELOCO_LIFETIMEBOUND {
       return try_emplace_after(std::move(value));
     }
 
@@ -614,7 +614,7 @@ public:
      * fails with `invalid_argument`); the cursor stays where it is.
      */
     template <typename... Args, typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-    [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_before(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> try_emplace_before(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_UNSAFE("list_ is the list the cursor borrows mutably for its whole life, and pos_ is cend() or a node of "
                     "that list") {
         const bool ghost = pos_ == list_.cend();
@@ -626,7 +626,7 @@ public:
     }
 
     template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-    [[nodiscard]] result<std::reference_wrapper<T>> try_insert_before(T value) noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> try_insert_before(T value) noexcept RELOCO_LIFETIMEBOUND {
       return try_emplace_before(std::move(value));
     }
 

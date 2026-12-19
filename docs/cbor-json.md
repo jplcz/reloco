@@ -148,7 +148,7 @@ reloco::json reply = reloco::json::object();
 if (!reply.try_set("ok", true) || !reply.try_set("iface", "eth0"))
   return reloco::error::allocation_failed;
 auto list = reply.try_set("addrs", reloco::json::array());
-if (!list || !list->get().try_push_back("10.0.0.1"))
+if (!list || !list->try_push_back("10.0.0.1"))
   return reloco::error::allocation_failed;
 
 auto text_out = reply.dump();                    // result<reloco::string>
@@ -159,7 +159,7 @@ How it differs from nlohmann::json:
 
 | nlohmann::json | reloco::json |
 |---|---|
-| `j["k"] = v` inserts | `j.try_set("k", v)` returns `result<std::reference_wrapper<json>>` |
+| `j["k"] = v` inserts | `j.try_set("k", v)` returns `result<json &>` |
 | `j.push_back(v)` | `j.try_push_back(v)` |
 | `j.at("k")` throws | `j.try_at("k")`: `error::not_found`, or `error::invalid_argument` if not an object |
 | `j["k"]` on a const value is undefined behaviour when missing | returns a `json_cref` view; reading a missing one is `error::not_found` |
@@ -185,7 +185,7 @@ model for configuration, messages and boot data, not an index.
 **Changing.** `try_set` on a null value makes it an object, and
 `try_push_back` on a null value makes it an array. `erase(key)`,
 `erase(index)` and `clear()` remove entries. Moving a child over its own
-parent works: `j = std::move(j.try_at("list")->get())`.
+parent works: `j = std::move(*j.try_at("list"))`.
 
 **Iterating.** `for (json &v : j)` visits an array's or object's values.
 `for (auto e : j.items())` gives `e.key()` and `e.value()`.

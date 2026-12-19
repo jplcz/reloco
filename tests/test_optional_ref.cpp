@@ -116,3 +116,7 @@ TEST(OptionalRefDeathTest, DereferencingAnEmptyOneTraps) {
   const optional_ref<int> empty;
   EXPECT_DEATH((void)empty.value(), "");
 }
+
+// optional<T &> is the reference form; optional_ref<T> names the same type.
+static_assert(std::is_same_v<reloco::optional<int &>, optional_ref<int>>);
+static_assert(std::is_same_v<reloco::optional<const int &>, optional_ref<const int>>);

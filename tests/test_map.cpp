@@ -25,11 +25,11 @@ TEST(MapTest, InsertLookupRemove) {
 
   auto one = map.try_at(1);
   ASSERT_TRUE(one.has_value());
-  EXPECT_EQ(one->get(), "one");
-  one->get() = "uno";
+  EXPECT_EQ(one.value(), "one");
+  one.value() = "uno";
   auto const_one = std::as_const(map).try_at(1);
   ASSERT_TRUE(const_one.has_value());
-  EXPECT_EQ(const_one->get(), "uno");
+  EXPECT_EQ(const_one.value(), "uno");
   EXPECT_EQ(map.try_at(3).error(), reloco::error::not_found);
 
   auto first = map.try_first_key_value();
@@ -87,11 +87,11 @@ TEST(MapTest, EntryRetainAppendClone) {
   ASSERT_TRUE(a.try_entry_or_insert(1, 10).has_value());
   auto existing = a.try_entry_or_insert(1, 99);
   ASSERT_TRUE(existing.has_value());
-  EXPECT_EQ(existing->get(), 10);
+  EXPECT_EQ(existing.value(), 10);
   ASSERT_TRUE(a.try_entry_and_modify(1, [](int &v) { v += 1; }).has_value());
   auto eleven = a.try_at(1);
   ASSERT_TRUE(eleven.has_value());
-  EXPECT_EQ(eleven->get(), 11);
+  EXPECT_EQ(eleven.value(), 11);
 
   ASSERT_TRUE(b.try_insert(1, 500).has_value());
   ASSERT_TRUE(b.try_insert(2, 600).has_value());
@@ -99,7 +99,7 @@ TEST(MapTest, EntryRetainAppendClone) {
   EXPECT_TRUE(b.empty());
   auto replaced = a.try_at(1);
   ASSERT_TRUE(replaced.has_value());
-  EXPECT_EQ(replaced->get(), 500);
+  EXPECT_EQ(replaced.value(), 500);
 
   auto clone = a.try_clone();
   ASSERT_TRUE(clone.has_value());

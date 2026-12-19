@@ -41,7 +41,7 @@ that also needs O(1) erase, `circular_list` when you need to walk backwards.
 
 struct job { int id; };
 
-// Allocation can fail, so every inserting operation returns reloco::result<std::reference_wrapper<T>>
+// Allocation can fail, so every inserting operation returns reloco::result<T &>
 // instead of throwing. The container uses reloco::default_allocator() unless you pass an allocator_ref.
 reloco::tailq<job> queue;
 

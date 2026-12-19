@@ -124,5 +124,5 @@ TEST(SipHashTest, WorksAsHashContainerFunctor) {
   ASSERT_TRUE(map.try_insert("two", 2).has_value());
   auto two = map.try_at("two");
   ASSERT_TRUE(two.has_value());
-  EXPECT_EQ(2, two->get());
+  EXPECT_EQ(2, two.value());
 }

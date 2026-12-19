@@ -77,5 +77,5 @@ void good_checked_access() {
   reloco::vector<int> v;
   (void)v.try_push_back(1);
   if (auto got = v.try_at(3))
-    sink(got->get());
+    sink(*got);
 }

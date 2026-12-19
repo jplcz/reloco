@@ -50,12 +50,12 @@ public:
   [[nodiscard]] const T &get() const && = delete;
 
   /** @brief The value if it was already initialized, else `error::not_initialized`; never runs the initializer. */
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get_if_initialized() const & noexcept
+  [[nodiscard]] result<const T &> try_get_if_initialized() const & noexcept
       RELOCO_LIFETIMEBOUND {
     return cell_.try_get();
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get_if_initialized() const && = delete;
+  [[nodiscard]] result<const T &> try_get_if_initialized() const && = delete;
 
 private:
   RELOCO_UNSAFE(

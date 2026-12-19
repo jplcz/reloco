@@ -283,7 +283,7 @@ public:
    * sink parameter accepts both lvalues (one copy) and rvalues (moved in
    * with no extra copy) uniformly.
    */
-  [[nodiscard]] result<std::reference_wrapper<value_type>>
+  [[nodiscard]] result<value_type &>
   try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     const key_type &key = key_of(value);
@@ -298,19 +298,19 @@ public:
 
     T &placed = slots_[index].emplace(std::move(value));
     ++size_;
-    return std::ref(placed);
+    return placed;
   }
 
   template <typename Key> [[nodiscard]] bool contains(const Key &key) const noexcept { return find_slot(key) != npos; }
 
   template <typename Key>
-  [[nodiscard]] result<std::reference_wrapper<const value_type>>
+  [[nodiscard]] result<const value_type &>
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     size_type index = find_slot(key);
     if (index == npos)
       return reloco::unexpected(error::not_found);
 
-    return std::cref(*slots_[index]);
+    return *slots_[index];
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {

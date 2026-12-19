@@ -1053,7 +1053,7 @@ template <typename T> result<void> fields_from_dom(const json &j, T &v, context 
         return false;
       }
     }
-    status = from_dom(child->get(), m, c);
+    status = from_dom(child.value(), m, c);
     if (!status) {
       c.key(name);
     }

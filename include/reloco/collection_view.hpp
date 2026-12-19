@@ -315,11 +315,11 @@ public:
    * @brief Attempts to access an element without trapping.
    * @param index Zero-based index of the element to access.
    */
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("vtbl_ is checked first, and index against its size, before the element is read") {
       if (!vtbl_ || index >= vtbl_->size(ctx_))
         return reloco::unexpected(error::out_of_bounds);
-      return std::cref(vtbl_->at(ctx_, index));
+      return vtbl_->at(ctx_, index);
     }
   }
 
@@ -545,11 +545,11 @@ public:
    * @brief Attempts to access an element without trapping.
    * @param index Zero-based index of the element to access.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) noexcept RELOCO_LIFETIMEBOUND {
     if (!mvtbl_ || index >= this->size())
       return reloco::unexpected(error::out_of_bounds);
     RELOCO_UNSAFE("checked above: mvtbl_ is set and index is below the container's size") {
-      return std::ref(mvtbl_->at(this->context(), index));
+      return mvtbl_->at(this->context(), index);
     }
   }
 

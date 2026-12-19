@@ -13,8 +13,8 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
 - `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.
-- `optional_ref<T>` (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable;
-  `optional::as_ref()`/`as_mut()`.
+- `optional<T &>`, also named `optional_ref<T>` (Rust's `Option<&T>`), and `expected<T &, E>` (Rust's
+  `Result<&T, E>`): made only from a reference, safe to read, rebind on assignment; `optional::as_ref()`/`as_mut()`.
 - `lifetime.hpp`: `RELOCO_SHARED_OWNER`, `RELOCO_FREES(i)`, `RELOCO_LT_INNER`, `RELOCO_REQUIRE_SEND_IF`,
   `RELOCO_MAY_MIGRATE`/`_IF` and `RELOCO_STAYS_ON_THREAD`.
 - reloco-tidy rules B13 (nested lifetimes), T3 (sleeping in atomic context) and T4 (Send across coroutine
@@ -73,14 +73,19 @@ Breaking, threads and sharing:
 
 Other breaking changes:
 
-- `once_cell`/`once_lock`: `try_get()`/`try_get_mut()` return `result<std::reference_wrapper<...>>`;
+- Reference results are `result<T &>` / `optional<T &>` instead of `result<std::reference_wrapper<T>>` /
+  `optional<std::reference_wrapper<T>>`, everywhere: `r->get()` becomes `*r`, `r->get().m` becomes `r->m`.
+  `RELOCO_TRY` on one yields a `std::reference_wrapper<T>` (a statement expression cannot yield a reference).
+- `once_cell`/`once_lock`: `try_get()`/`try_get_mut()` return reference results;
   `lazy_cell::try_get_if_initialized()`; `deferred_allocator_context::try_bound()`.
+- `optional` and `expected` have a hidden trailing template parameter (so clang's lifetime analysis can tell the
+  owning and reference forms apart); forward-declare them only through `optional.hpp`/`expected.hpp`.
+- `mutable_container_ref::try_at(key)` borrows the key, as `at(key)` does.
 - `flatten()`/`flat_map()` over ranges held by value yield elements by value (the references dangled).
 - `arena_mark` is a plain value.
 - `optional<T>` of a trivially copyable `T` is trivially copyable and `constexpr`, as Rust's `Option<T: Copy>`: a
   move copies and leaves the source as it was (other `T` still empty the source).
-- `optional::as_deref()`/`as_deref_mut()` and `variant::as<T>()` return `optional_ref` instead of
-  `optional<std::reference_wrapper<T>>`.
+- `optional::as_deref()`/`as_deref_mut()` and `variant::as<T>()` return `optional<T &>`.
 
 Also changed:
 

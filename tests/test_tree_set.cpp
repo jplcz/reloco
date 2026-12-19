@@ -54,7 +54,7 @@ TEST(TreeSetTest, EnforcesUniqueness) {
 
   auto ins1 = set.try_insert(42);
   ASSERT_TRUE(ins1.has_value());
-  EXPECT_EQ(ins1->get(), 42);
+  EXPECT_EQ(ins1.value(), 42);
   EXPECT_EQ(set.size(), 1);
 
   auto ins2 = set.try_insert(42);
@@ -80,7 +80,7 @@ TEST(TreeSetTest, ContainsAndTryFind) {
 
   auto found = set.try_find(200);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 200);
+  EXPECT_EQ(found.value(), 200);
 
   auto not_found = set.try_find(999);
   ASSERT_FALSE(not_found.has_value());
@@ -169,9 +169,10 @@ TEST(TreeSetTest, MutableContainerRefIntegration) {
   ASSERT_TRUE(cref.try_insert_at(25, 25).has_value());
   EXPECT_EQ(cref.size(), 2);
 
-  auto val = cref.try_at(25);
+  const int key = 25;
+  auto val = cref.try_at(key);
   ASSERT_TRUE(val.has_value());
-  EXPECT_EQ(val->get(), 25);
+  EXPECT_EQ(val.value(), 25);
 
   ASSERT_TRUE(cref.try_erase(25).has_value());
   EXPECT_EQ(cref.size(), 1);
@@ -202,11 +203,11 @@ TEST(TreeSetTest, TryFirstAndTryLast) {
 
   auto first = set.try_first();
   ASSERT_TRUE(first.has_value());
-  EXPECT_EQ(first->get(), 10);
+  EXPECT_EQ(first.value(), 10);
 
   auto last = set.try_last();
   ASSERT_TRUE(last.has_value());
-  EXPECT_EQ(last->get(), 30);
+  EXPECT_EQ(last.value(), 30);
 
   // Not removed.
   EXPECT_EQ(set.size(), 3);

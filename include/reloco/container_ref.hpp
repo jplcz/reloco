@@ -337,11 +337,11 @@ public:
    * @brief Attempts to access an existing element without trapping.
    * @param index Zero-based index of the element to access.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) noexcept {
+  [[nodiscard]] result<T &> try_at(size_type index) noexcept {
     RELOCO_UNSAFE("vtbl_ is checked first, and index against its size, before the element is read") {
       if (!vtbl_ || index >= vtbl_->size(ctx_))
         return reloco::unexpected(error::out_of_bounds);
-      return std::ref(vtbl_->at(ctx_, index));
+      return vtbl_->at(ctx_, index);
     }
   }
 
@@ -589,7 +589,9 @@ public:
   /**
    * @brief Attempts to access the entry mapped to `key` without trapping.
    */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(const key_type &key) noexcept {
+  // The key is marked borrowed, as in at(): `find` is a type-erased call, so the analyzer cannot tell that the
+  // element it returns lives in the container rather than in the key.
+  [[nodiscard]] result<T &> try_at(const key_type &key RELOCO_LIFETIMEBOUND) noexcept {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
     RELOCO_UNSAFE(
@@ -597,7 +599,7 @@ public:
       T *found = vtbl_->find(ctx_, key);
       if (!found)
         return reloco::unexpected(error::not_found);
-      return std::ref(*found);
+      return *found;
     }
   }
 

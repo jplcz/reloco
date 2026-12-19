@@ -41,16 +41,16 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   RELOCO_BLOCK_RVALUE_ACCESS(T);
   RELOCO_GENERATE_STATIC_OWNING_ITERATORS(T, data_, N)
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return std::ref(data_[index]); }
+    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return data_[index]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= N)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return std::cref(data_[index]); }
+    RELOCO_UNSAFE("index < N (checked above); data_ holds N elements") { return data_[index]; }
   }
 
   [[nodiscard]] constexpr T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
@@ -99,20 +99,20 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
     RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return data_[N - 1]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return std::ref(data_[0]); }
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return data_[0]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return std::cref(data_[0]); }
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return data_[0]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return std::ref(data_[N - 1]); }
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return data_[N - 1]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return std::cref(data_[N - 1]); }
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("N > 0 in this template, so N - 1 indexes an element") { return data_[N - 1]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() & noexcept
@@ -241,27 +241,27 @@ template <typename T> struct array<T, 0> {
   RELOCO_BLOCK_RVALUE_ACCESS(T);
   RELOCO_GENERATE_EMPTY_CONTIGUOUS_ITERATORS(T)
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type) & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::out_of_bounds);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type) const & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::out_of_bounds);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::container_empty);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::container_empty);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::container_empty);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     return reloco::unexpected(error::container_empty);
   }
 

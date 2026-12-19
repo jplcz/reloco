@@ -114,11 +114,11 @@ public:
   [[nodiscard]] bool is_bound() const noexcept { return cell_.try_get().has_value(); }
 
   /** @brief The bound real allocator, or `error::not_initialized` if not yet bound. Never blocks. */
-  [[nodiscard]] result<std::reference_wrapper<const allocator_ref>> try_bound() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const allocator_ref &> try_bound() const & noexcept RELOCO_LIFETIMEBOUND {
     return cell_.try_get();
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const allocator_ref>> try_bound() const && = delete;
+  [[nodiscard]] result<const allocator_ref &> try_bound() const && = delete;
 
 private:
   once_lock<allocator_ref> cell_;
@@ -141,7 +141,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
       if (!real)
         return reloco::unexpected(error::not_initialized);
 
-      return real.value().get().allocate(bytes, alignment);
+      return real.value().allocate(bytes, alignment);
     }
   }
 
@@ -158,7 +158,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
       RELOCO_DEBUG_ASSERT(real.has_value(), "deferred_allocator: deallocate() called while still unbound");
 
       if (real)
-        real.value().get().deallocate(ptr, bytes);
+        real.value().deallocate(ptr, bytes);
     }
   }
 
@@ -173,7 +173,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
       if (!real)
         return reloco::unexpected(error::unsupported_operation);
 
-      return real.value().get().expand_in_place(ptr, old_size, new_size);
+      return real.value().expand_in_place(ptr, old_size, new_size);
     }
   }
 
@@ -190,7 +190,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
       if (!real)
         return reloco::unexpected(error::unsupported_operation);
 
-      return real.value().get().reallocate(ptr, old_size, new_size, alignment);
+      return real.value().reallocate(ptr, old_size, new_size, alignment);
     }
   }
 
@@ -203,7 +203,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
       auto real = ctx->try_bound();
 
       if (real)
-        real.value().get().advise(ptr, bytes, hint);
+        real.value().advise(ptr, bytes, hint);
     }
   }
 };

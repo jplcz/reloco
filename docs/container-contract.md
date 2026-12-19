@@ -36,7 +36,6 @@ attribute.
 #include "expected.hpp"         // reloco::result<T>
 #include "lifetime.hpp"         // RELOCO_LIFETIMEBOUND / RELOCO_OWNER / RELOCO_POINTER / RELOCO_UNSAFE
 #include "rvalue_safety.hpp"    // RELOCO_BLOCK_RVALUE_ACCESS
-#include <functional>            // std::reference_wrapper / std::ref / std::cref
 ```
 
 Wrap each raw pointer-arithmetic statement of the implementation in its own
@@ -133,24 +132,24 @@ swap the bounds check as needed (e.g. non-empty vs. in-range).
 
   // ---- fallible tier: reloco::result instead of trapping ----
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
     return std::ref(data_[index]);
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
     return std::cref(data_[index]);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     return std::ref(data_[0]);
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     return std::cref(data_[0]);
@@ -213,10 +212,10 @@ Rules baked into every line above, and non-negotiable for a new container:
   `string.hpp`/`inline_string.hpp`) and gate it the same way as
   `unsafe_data()` above; there is no checked or `try_*` counterpart because
   there is no safe bounded alternative to it.
-* `try_*` accessors that return a borrow use
-  `result<std::reference_wrapper<T>>` (never `result<T &>` — references are
-  not assignable, so `expected` cannot store one directly) or a raw pointer
-  for `try_data()`; both still need `RELOCO_LIFETIMEBOUND`.
+* `try_*` accessors that return a borrow use `result<T &>` (Rust's
+  `Result<&T, E>`: it holds a reference, made only from an lvalue, and
+  rebinds on assignment) or a raw pointer for `try_data()`; both still need
+  `RELOCO_LIFETIMEBOUND`.
 * `unsafe_*` accessors use `RELOCO_DEBUG_ASSERT`, never `RELOCO_ASSERT` —
   the entire point of the unsafe tier is that the precondition is the
   caller's responsibility in release builds.

@@ -126,7 +126,7 @@ application expects to handle.
 reloco::string_view input = receive_field();
 
 if (auto first = input.try_front()) {
-  consume(first.value().get());
+  consume(first.value());
 } else {
   report_empty_field();
 }
@@ -259,9 +259,12 @@ static_assert(std::is_trivially_copyable_v<reloco::optional<int>>);
 static_assert(reloco::optional<int>(7).has_value());
 ```
 
-An optional *reference* is `reloco::optional_ref<T>` (Rust's `Option<&T>`),
-not `optional<std::reference_wrapper<T>>`: it is made only from a
-reference, reads without unsafe code, and is trivially copyable.
+An optional *reference* is `reloco::optional<T &>`, also named
+`optional_ref<T>` (Rust's `Option<&T>`), and a fallible one is
+`reloco::result<T &>` (Rust's `Result<&T, E>`). Both are made only from a
+reference, read without unsafe code, and rebind on assignment instead of
+assigning through. Reading through a temporary is fine, since the reference
+lives elsewhere: `v.try_at(i)->size()`.
 
 ## Configure assertion reporting
 

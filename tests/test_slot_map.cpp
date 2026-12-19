@@ -23,7 +23,7 @@ template <typename Map, typename T> reloco::slot_key insert(Map &map, T value) {
 template <typename Map> typename Map::value_type get(Map &map, reloco::slot_key key) {
   auto v = map.try_get(key);
   EXPECT_TRUE(v.has_value());
-  return v.has_value() ? v->get() : typename Map::value_type{};
+  return v.has_value() ? v.value() : typename Map::value_type{};
 }
 
 } // namespace
@@ -41,7 +41,7 @@ TEST(SlotMapTest, InsertGetAndKeysAreDistinct) {
   EXPECT_EQ(30, get(map, c));
   auto ref = map.try_get(b);
   ASSERT_TRUE(ref.has_value());
-  ref->get() = 21;
+  ref.value() = 21;
   EXPECT_EQ(21, get(map, b));
 }
 
@@ -118,7 +118,7 @@ TEST(SlotMapTest, HoldsMoveOnlyValuesAndMovesWhole) {
   reloco::slot_map<reloco::unique_ptr<int>> moved(std::move(map));
   auto got = moved.try_get(key);
   ASSERT_TRUE(got.has_value());
-  EXPECT_EQ(7, *got->get());
+  EXPECT_EQ(7, *got.value());
   auto out = moved.remove(key);
   ASSERT_TRUE(out.has_value());
   EXPECT_EQ(7, **out);

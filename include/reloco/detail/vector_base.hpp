@@ -747,7 +747,7 @@ public:
    * to the type-erased base engine via `try_insert_at_base`.
    */
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // INLINED FAST PATH: Zero function calls, zero vtable jumps when capacity exists
     if (this->size_ < this->capacity())
       RELOCO_LIKELY {
@@ -758,7 +758,7 @@ public:
             RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
           ++this->size_;
-          return std::ref(*ptr);
+          return *ptr;
         }
       }
 
@@ -1278,7 +1278,7 @@ public:
    * capacity management, shifting, and relocation are delegated to `try_insert_at_base`.
    */
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_insert_at(size_type index,
+  [[nodiscard]] result<T &> try_insert_at(size_type index,
                                                                 Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->size_)
       return reloco::unexpected(error::out_of_bounds);
@@ -1308,23 +1308,23 @@ public:
         RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
       T *ptr = static_cast<T *>(*res);
-      return std::ref(*ptr);
+      return *ptr;
     }
   }
 
   // ---- element access ----
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index is below the size, checked above") { return std::ref(static_cast<T *>(this->data_)[index]); }
+    RELOCO_UNSAFE("index is below the size, checked above") { return static_cast<T *>(this->data_)[index]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
     RELOCO_UNSAFE("index is below the size, checked above") {
-      return std::cref(static_cast<const T *>(this->data_)[index]);
+      return static_cast<const T *>(this->data_)[index];
     }
   }
 
@@ -1379,37 +1379,37 @@ public:
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the vector is not empty, checked above: element 0 is live") {
-      return std::ref(static_cast<T *>(this->data_)[0]);
+      return static_cast<T *>(this->data_)[0];
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the vector is not empty, checked above: element 0 is live") {
-      return std::cref(static_cast<const T *>(this->data_)[0]);
+      return static_cast<const T *>(this->data_)[0];
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
 
     RELOCO_UNSAFE("the vector is not empty, checked above: element size_ - 1 is live") {
-      return std::ref(static_cast<T *>(this->data_)[this->size_ - 1]);
+      return static_cast<T *>(this->data_)[this->size_ - 1];
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (Base::empty())
       return reloco::unexpected(error::container_empty);
 
     RELOCO_UNSAFE("the vector is not empty, checked above: element size_ - 1 is live") {
-      return std::cref(static_cast<const T *>(this->data_)[this->size_ - 1]);
+      return static_cast<const T *>(this->data_)[this->size_ - 1];
     }
   }
 
@@ -1473,7 +1473,7 @@ public:
 
 private:
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>>
+  [[nodiscard]] result<T &>
   try_emplace_back_slow(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&args...](void *dest) noexcept -> result<void> {
@@ -1493,7 +1493,7 @@ private:
 
       // *res returns the raw void* pointer to the newly constructed element
       T *ptr = static_cast<T *>(*res);
-      return std::ref(*ptr);
+      return *ptr;
     }
   }
 };
@@ -1774,7 +1774,7 @@ public:
   }
 
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_front(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_front(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // INLINED FAST PATH
     if (this->len_ < this->cap_)
       RELOCO_LIKELY {
@@ -1791,7 +1791,7 @@ public:
               return reloco::unexpected(res.error());
             }
           ++this->len_;
-          return std::ref(*ptr);
+          return *ptr;
         }
       }
     return try_emplace_front_slow(std::forward<Args>(args)...);
@@ -1823,7 +1823,7 @@ public:
   }
 
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // INLINED FAST PATH
     if (this->len_ < this->cap_)
       RELOCO_LIKELY {
@@ -1839,7 +1839,7 @@ public:
             RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
 
           ++this->len_;
-          return std::ref(*ptr);
+          return *ptr;
         }
       }
     return try_emplace_back_slow(std::forward<Args>(args)...);
@@ -1900,18 +1900,18 @@ public:
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
 
-    return std::ref((*this)[index]);
+    return (*this)[index];
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->len_)
       return reloco::unexpected(error::out_of_bounds);
 
-    return std::cref((*this)[index]);
+    return (*this)[index];
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
@@ -2143,7 +2143,7 @@ public:
    * left exactly as it was found.
    */
   template <typename... Args>
-  [[nodiscard]] result<std::reference_wrapper<T>> try_emplace_at(size_type index,
+  [[nodiscard]] result<T &> try_emplace_at(size_type index,
                                                                  Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->len_)
       return reloco::unexpected(error::out_of_bounds);
@@ -2165,7 +2165,7 @@ public:
     }
     this->rotate_right(index);
 
-    return std::ref((*this)[index]);
+    return (*this)[index];
   }
 
   [[nodiscard]] result<void> try_insert_at(size_type index, const T &value) & noexcept {
@@ -2223,7 +2223,7 @@ public:
 
 private:
   template <typename... Args>
-  result<std::reference_wrapper<T>> try_emplace_front_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+  result<T &> try_emplace_front_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
@@ -2242,12 +2242,12 @@ private:
         return reloco::unexpected(ctor_res.error());
       }
       ++this->len_;
-      return std::ref(*ptr);
+      return *ptr;
     }
   }
 
   template <typename... Args>
-  result<std::reference_wrapper<T>> try_emplace_back_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+  result<T &> try_emplace_back_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
@@ -2266,7 +2266,7 @@ private:
         return reloco::unexpected(ctor_res.error());
 
       ++this->len_;
-      return std::ref(*ptr);
+      return *ptr;
     }
   }
 };

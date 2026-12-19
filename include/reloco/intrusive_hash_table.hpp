@@ -473,26 +473,26 @@ public:
   template <typename K> bool contains(const K &key) const && = delete;
 
   /** @brief Fails with `error::not_found` if @p key is absent. */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) & noexcept {
+  template <typename K> [[nodiscard]] result<T &> try_find(const K &key) & noexcept {
     T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
     RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this table, borrowed with it") {
-      return std::ref(*found);
+      return *found;
     }
   }
 
   /** @brief Fails with `error::not_found` if @p key is absent. */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<const T>> try_find(const K &key) const & noexcept {
+  template <typename K> [[nodiscard]] result<const T &> try_find(const K &key) const & noexcept {
     const T *found = find_ptr(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
     RELOCO_UNSAFE("found is not null (checked above) and is a node linked into this table, borrowed with it") {
-      return std::cref(*found);
+      return *found;
     }
   }
 
-  template <typename K> result<std::reference_wrapper<const T>> try_find(const K &key) const && = delete;
+  template <typename K> result<const T &> try_find(const K &key) const && = delete;
 
   /**
    * @brief Hashes+walks to find @p key, then unlinks it. Fails with

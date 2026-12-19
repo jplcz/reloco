@@ -60,7 +60,7 @@ TEST(CollectionViewTest, TryAtReportsOutOfBounds) {
 
   auto ok = cv.try_at(1);
   ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok->get(), 20);
+  EXPECT_EQ(ok.value(), 20);
 
   auto oob = cv.try_at(2);
   ASSERT_FALSE(oob.has_value());
@@ -112,7 +112,7 @@ TEST(CollectionViewTest, MutableViewOverRelocoArrayMutatesThroughAt) {
 
   auto at_result = mcv.try_at(1);
   ASSERT_TRUE(at_result.has_value());
-  at_result->get() = 200;
+  at_result.value() = 200;
   EXPECT_EQ(a[1], 200);
 }
 

@@ -134,9 +134,9 @@ TEST(SpanSliceOps, Searching) {
     EXPECT_FALSE(s.rposition(7).has_value());
     EXPECT_EQ(*s.rposition_if([](int v) { return v < 3; }), 3u);
 
-    EXPECT_EQ(lv(s.try_find(5))->get(), 5);
+    EXPECT_EQ(lv(s.try_find(5)).value(), 5);
     EXPECT_EQ(s.try_find(7).error(), reloco::error::not_found);
-    lv(s.try_find_if([](int v) { return v > 4; }))->get() = 50; // reference into the data
+    lv(s.try_find_if([](int v) { return v > 4; })).value() = 50; // reference into the data
     EXPECT_EQ(s[4], 50);
 
     EXPECT_TRUE(s.any([](int v) { return v == 8; }));
@@ -155,17 +155,17 @@ TEST(SpanSliceOps, MinMaxFamily) {
     };
     item data[] = {{3, 0}, {1, 1}, {3, 2}, {1, 3}};
     reloco::span<item> s(data);
-    EXPECT_EQ(lv(s.try_max_by_key([](const item &i) { return i.key; }))->get().tag, 2); // last maximum
-    EXPECT_EQ(lv(s.try_min_by_key([](const item &i) { return i.key; }))->get().tag, 1); // first minimum
+    EXPECT_EQ(lv(s.try_max_by_key([](const item &i) { return i.key; }))->tag, 2); // last maximum
+    EXPECT_EQ(lv(s.try_min_by_key([](const item &i) { return i.key; }))->tag, 1); // first minimum
     auto by_tag = [](const item &a, const item &b) { return a.tag < b.tag; };
-    EXPECT_EQ(lv(s.try_max_by(by_tag))->get().tag, 3);
-    EXPECT_EQ(lv(s.try_min_by(by_tag))->get().tag, 0);
+    EXPECT_EQ(lv(s.try_max_by(by_tag))->tag, 3);
+    EXPECT_EQ(lv(s.try_min_by(by_tag))->tag, 0);
 
     int values[] = {4, 9, 2, 9, 2};
     reloco::span<int> v(values);
-    EXPECT_EQ(lv(v.try_max())->get(), 9);
-    EXPECT_EQ(&lv(v.try_max())->get(), &v[3]);
-    EXPECT_EQ(&lv(v.try_min())->get(), &v[2]);
+    EXPECT_EQ(lv(v.try_max()).value(), 9);
+    EXPECT_EQ(&lv(v.try_max()).value(), &v[3]);
+    EXPECT_EQ(&lv(v.try_min()).value(), &v[2]);
     auto mm = v.try_minmax();
     ASSERT_TRUE(mm.has_value());
     EXPECT_EQ(mm->first.get(), 2);

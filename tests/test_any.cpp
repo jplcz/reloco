@@ -231,7 +231,7 @@ TEST(AnyTest, TryGetReturnsAWritableReference) {
   ASSERT_TRUE(a);
   auto res = a->template try_get<int>();
   ASSERT_TRUE(res);
-  res->get() = 7;
+  res.value() = 7;
   EXPECT_EQ(a->template get<int>(), 7);
 }
 
@@ -241,7 +241,7 @@ TEST(AnyTest, ConstTryGetReturnsAReadOnlyReference) {
   const reloco::any a = std::move(*created);
   auto res = a.try_get<int>();
   ASSERT_TRUE(res);
-  EXPECT_EQ(res->get(), 42);
+  EXPECT_EQ(res.value(), 42);
 }
 
 TEST(AnyTest, UnsafeGetSkipsTheCheck) {

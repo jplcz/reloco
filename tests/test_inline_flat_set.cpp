@@ -80,7 +80,7 @@ TEST(InlineFlatSetTest, ContainsAndTryFind) {
 
   auto found = set.try_find(200);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 200);
+  EXPECT_EQ(found.value(), 200);
 
   auto not_found = set.try_find(999);
   ASSERT_FALSE(not_found.has_value());
@@ -155,9 +155,10 @@ TEST(InlineFlatSetTest, MutableContainerRefIntegration) {
   ASSERT_TRUE(cref.try_insert_at(25, 25).has_value());
   EXPECT_EQ(cref.size(), 2);
 
-  auto val = cref.try_at(25);
+  const int key = 25;
+  auto val = cref.try_at(key);
   ASSERT_TRUE(val.has_value());
-  EXPECT_EQ(val->get(), 25);
+  EXPECT_EQ(val.value(), 25);
 
   ASSERT_TRUE(cref.try_erase(25).has_value());
   EXPECT_EQ(cref.size(), 1);

@@ -29,11 +29,8 @@ namespace slot_ownership {
 
 namespace {
 
-// tls_provider<T, Tag>::get() returns result<reference_wrapper<T>> or
+// tls_provider<T, Tag>::get() returns result<T &> or
 // result<T>, depending on the model (see tls_provider.hpp).
-template <typename T> [[nodiscard]] T value_of(std::reference_wrapper<T> ref) noexcept {
-  return ref.get();
-}
 template <typename T> [[nodiscard]] T value_of(T value) noexcept { return value; }
 
 } // namespace
@@ -50,7 +47,7 @@ std::int32_t owner_value() noexcept {
 
 std::int64_t owner_record() noexcept {
   const auto slot = reloco::tls_provider<record, record_tag>::get();
-  return slot.has_value() ? slot->get().values[0] : -1;
+  return slot.has_value() ? slot->values[0] : -1;
 }
 
 std::int64_t owner_cpu_hits() noexcept {

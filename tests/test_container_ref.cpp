@@ -125,7 +125,7 @@ TEST(ContainerRefTest, TryAtReportsOutOfBounds) {
 
   auto ok = ref.try_at(1);
   ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok->get(), 2);
+  EXPECT_EQ(ok.value(), 2);
 
   auto oob = ref.try_at(2);
   ASSERT_FALSE(oob.has_value());
@@ -221,11 +221,13 @@ TEST(ContainerRefTest, TryAtReportsNotFound) {
   std::map<std::string, int> m{{"a", 1}};
   mutable_container_ref<int, std::string> ref(m);
 
-  auto ok = ref.try_at("a");
+  const std::string present = "a";
+  auto ok = ref.try_at(present);
   ASSERT_TRUE(ok.has_value());
-  EXPECT_EQ(ok->get(), 1);
+  EXPECT_EQ(ok.value(), 1);
 
-  auto missing = ref.try_at("missing");
+  const std::string absent = "missing";
+  auto missing = ref.try_at(absent);
   ASSERT_FALSE(missing.has_value());
   EXPECT_EQ(missing.error(), reloco::error::not_found);
 }

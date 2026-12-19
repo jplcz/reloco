@@ -51,7 +51,7 @@ void bad_take_without_exclusive() {
 void bad_library_once_cell_get_then_take() {
   reloco::once_cell<std::vector<int>> cell;
   (void)cell.try_set(std::vector<int>(8, 7));
-  const int &first = cell.try_get().value().get().at(0);
+  const int &first = cell.try_get().value().at(0);
   (void)cell.take(); // expect: reloco-borrow
   sink(first);
 }
@@ -60,7 +60,7 @@ void bad_library_once_cell_get_then_take() {
 void good_library_once_cell_take_after_use() {
   reloco::once_cell<std::string> cell;
   (void)cell.try_set(std::string(40, 'x'));
-  const std::string &p = cell.try_get().value().get();
+  const std::string &p = cell.try_get().value();
   sink(p.at(0));
   auto taken = cell.take();
   sink(taken ? taken.value().at(0) : 0);
@@ -70,7 +70,7 @@ void good_library_once_cell_take_after_use() {
 void good_library_once_cell_set_while_viewing() {
   reloco::once_cell<std::string> cell;
   (void)cell.try_set(std::string(40, 'x'));
-  const std::string &p = cell.try_get().value().get();
+  const std::string &p = cell.try_get().value();
   (void)cell.try_set(std::string(40, 'y')); // fails: an initialised cell never changes through a shared borrow
   sink(p.at(0));
 }

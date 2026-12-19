@@ -66,7 +66,7 @@ int main() {
   auto published = worker_handle.try_get();
   while (!published)
     published = worker_handle.try_get();
-  const reloco::thread_handle &handle = published.value().get();
+  const reloco::thread_handle &handle = published.value();
 
   for (int ping = 0; ping < kNumPings; ++ping) {
     std::printf("main: sending ping %d\n", ping);

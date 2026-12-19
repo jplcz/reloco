@@ -291,7 +291,7 @@ TEST(KernelTensorTest, TryAtReportsEachOutOfRangeIndex) {
     EXPECT_EQ(m.try_at(-1, 0).error(), error::out_of_bounds);
     auto cell = m.try_at(1, 1);
     ASSERT_TRUE(cell.has_value());
-    cell->get() = 5;
+    cell.value() = 5;
     EXPECT_EQ(data[4], 5);
   }
 }

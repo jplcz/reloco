@@ -64,5 +64,5 @@ void bad_union_reads_other_member() {
 void good_variant_checked_access() {
   reloco::variant<long, std::string> v(std::string(40, 'x'));
   if (auto s = v.try_get<std::string>())
-    sink(static_cast<long>(s.value().get().size()));
+    sink(static_cast<long>(s.value().size()));
 }

@@ -49,7 +49,7 @@
  * automatically for a non-`const` tree and the peek version for a `const`
  * one; call through a `const` reference/pointer explicitly to get the peek
  * behavior on an otherwise-mutable tree. These `const &` overloads still
- * return a mutable `T &` (via `result<std::reference_wrapper<T>>`, the
+ * return a mutable `T &` (via `result<T &>`, the
  * same as the non-`const` overloads) rather than `const T &`: the tree
  * doesn't own its nodes, so `const`-qualifying the *tree* says nothing
  * about whether the caller may mutate the nodes it already has
@@ -70,7 +70,7 @@
  * - `try_insert(node)` -> `result<void>`: fails with
  *   `error::already_exists` if an equivalent key is already present,
  *   otherwise splays the newly inserted node to the root.
- * - `try_find(key)` -> `result<std::reference_wrapper<T>>`: splays the
+ * - `try_find(key)` -> `result<T &>`: splays the
  *   found node to the root; fails with `error::not_found` if absent (still
  *   splaying the last node visited along the failed search path).
  * - `try_remove(key)`/`remove(node)`: splays the target to the root, then
@@ -218,15 +218,15 @@ public:
    * found node (or, on a miss, the last node visited along the search
    * path) to the root -- see the file-level doc comment.
    */
-  template <typename K> [[nodiscard]] result<std::reference_wrapper<T>> try_find(const K &key) & noexcept {
+  template <typename K> [[nodiscard]] result<T &> try_find(const K &key) & noexcept {
     T *found = find_and_splay(key);
     if (found == nullptr)
       return reloco::unexpected(error::not_found);
     RELOCO_UNSAFE("found is not null (checked above) and is a node of this tree, borrowed with it") {
-      return std::ref(*found);
+      return *found;
     }
   }
-  template <typename K> result<std::reference_wrapper<T>> try_find(const K &key) && = delete;
+  template <typename K> result<T &> try_find(const K &key) && = delete;
 
   /**
    * @brief Walks to find @p key (splaying it to the root), then unlinks
@@ -255,7 +255,7 @@ public:
   void remove(T &&node) & noexcept = delete;
 
   /** @brief Reference to the smallest element, splaying it to the root. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_first() & noexcept {
+  [[nodiscard]] result<T &> try_first() & noexcept {
     RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its hook "
                   "links parent and children; the node is checked for null before use") {
       T *node = this->leftmost(this->root_);
@@ -263,12 +263,12 @@ public:
         return reloco::unexpected(error::container_empty);
 
       splay(node);
-      return std::ref(*node);
+      return *node;
     }
   }
 
   /** @brief Reference to the greatest element, splaying it to the root. Fails with `error::container_empty`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_last() & noexcept {
+  [[nodiscard]] result<T &> try_last() & noexcept {
     RELOCO_UNSAFE("every node linked into this tree is live while linked (try_insert captures it by this) and its hook "
                   "links parent and children; the node is checked for null before use") {
       T *node = this->rightmost(this->root_);
@@ -276,7 +276,7 @@ public:
         return reloco::unexpected(error::container_empty);
 
       splay(node);
-      return std::ref(*node);
+      return *node;
     }
   }
 

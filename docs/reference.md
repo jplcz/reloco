@@ -14,7 +14,7 @@ where, not a tutorial.
 
 | Header | Type(s) | One-line summary |
 |---|---|---|
-| `expected.hpp` | `expected<T, E>`, `unexpected<E>` | Allocation-free value-or-error result |
+| `expected.hpp` | `expected<T, E>`, `expected<T &, E>`, `unexpected<E>` | Allocation-free value-or-error result; `expected<T &, E>` holds a reference (Rust's `Result<&T, E>`) |
 | `error.hpp` | `error`, `result<T>` | The one error enum every fallible reloco operation returns, and its `expected<T, error>` alias |
 | `error_std.hpp` | `error_category()`, `make_error_code(error)`, `make_error_condition(error)` | Opt-in `<system_error>` binding: makes `reloco::error` convert to `std::error_code`/`std::error_condition` |
 | `error_errno.hpp` | `to_errno(error)`, `from_errno(int)` | Opt-in, allocation-free `reloco::error` -> POSIX `errno` mapping (no `<system_error>`) |
@@ -41,7 +41,7 @@ where, not a tutorial.
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
-| `optional_ref.hpp` | `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable |
+| `optional_ref.hpp` | `optional<T &>`, `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable; `optional_ref<T>` is another name for `optional<T &>` |
 | `tuple.hpp` | `tuple<Ts...>`, `make_tuple`, `tie`, `forward_as_tuple` | `std::tuple` with Rust-style `map`/`zip`/`append`/`concat`, runtime `visit_at` and hardened rvalue access (see [tuple.md](tuple.md)) |
 | `variant.hpp` | `variant<Ts...>`, `overloaded<Fs...>` | `std::variant<Ts...>` with Rust-style `match()` and tri-tier access on top |
 | `function_ref.hpp` | `function_ref<R(Args...)>` | Non-owning, zero-allocation borrow of any callable |
@@ -254,7 +254,7 @@ Rust `Result<T, E>`-parity methods:
   into `expected<T, E>`.
 - `as_deref()` / `as_deref_mut()` — Rust's `Result::as_deref`/`as_deref_mut`
   for an `expected` holding a pointer-like value: an
-  `expected<reference_wrapper<Pointee>, E>` that keeps the error as is. A
+  `expected<Pointee &, E>` that keeps the error as is. A
   null pointer inside a success value fails `RELOCO_ASSERT`. Lvalue-only.
 
 ## `error`
@@ -1365,7 +1365,7 @@ if (!m)
 auto ok = m->try_insert(2, "two");
 ok = m->try_insert(1, "one");
 auto found = m->try_at(1);
-assert(found && found->get() == "one");
+assert(found && *found == "one");
 ```
 
 `try_insert(Key key, Mapped mapped)` is a fallible-insertion convenience
@@ -1444,7 +1444,7 @@ the same `try_insert(key, mapped)`/`try_at(key)` surface as `flat_map`
 reloco::inline_flat_map<int, std::string, 4> m;
 auto ok = m.try_insert(1, "one");
 auto found = m.try_at(1);
-assert(found && found->get() == "one");
+assert(found && *found == "one");
 ```
 
 `reloco::is_trivially_relocatable<inline_flat_map<Key, Mapped, Capacity,
@@ -1522,7 +1522,7 @@ if (!m)
 auto ok = m->try_insert(2, "two");
 ok = m->try_insert(1, "one");
 auto found = m->try_at(1);
-assert(found && found->get() == "one");
+assert(found && *found == "one");
 ```
 
 `reloco::tree_map<Key, Mapped, Compare>` is trivially relocatable exactly
@@ -1599,7 +1599,7 @@ if (!m)
 auto ok = m->try_insert(2, "two");
 ok = m->try_insert(1, "one");
 auto found = m->try_at(1);
-assert(found && found->get() == "one");
+assert(found && *found == "one");
 ```
 
 `reloco::flat_hash_map<Key, Mapped, Hash, KeyEqual>` is trivially
@@ -1925,9 +1925,9 @@ using my_tree = reloco::intrusive_splay_tree<my_node, &my_node::hook, my_node_ke
   intrusive_splay_tree &` or would rather not pay a rotation cost.
   Overload resolution picks the splaying version automatically for a
   non-`const` tree and the read-only peek for a `const` one. These `const
-  &` overloads still return `result<std::reference_wrapper<T>>` -- a
+  &` overloads still return `result<T &>` -- a
   mutable reference, the same as their splaying counterparts -- rather
-  than `reference_wrapper<const T>`: the tree doesn't own its nodes, so
+  than `result<const T &>`: the tree doesn't own its nodes, so
   `const`-qualifying the tree itself says nothing about node mutability,
   and returning `const T &` would only force every caller into a
   `const_cast`.
@@ -2215,8 +2215,8 @@ here, matching this library's allocation-averse design):
 ```cpp
 std::vector<int> v{1, 2, 3};
 auto it = reloco::iter(v).peekable();
-assert(it.peek()->get() == 1); // look ahead without consuming
-assert(it.peek()->get() == 1); // idempotent
+assert(*it.peek() == 1); // look ahead without consuming
+assert(*it.peek() == 1); // idempotent
 auto first = it.next(); // consumes the peeked item -- 1
 
 std::vector<std::vector<int>> vv{{1, 2}, {3}, {}, {4, 5}};
@@ -2290,7 +2290,7 @@ as `flat_map` (including the same rationale for omitting `operator[]`).
 auto map = reloco::sso_flat_map<int, std::string, 4>::try_create();
 auto ok = map->try_insert(1, "one");
 auto found = map->try_at(1);
-assert(found && found->get() == "one");
+assert(found && *found == "one");
 ```
 
 `reloco::is_trivially_relocatable<sso_flat_map<Key, Mapped, InlineCapacity,
@@ -2354,7 +2354,7 @@ assert(maybe.value() == 42);
 
 Access follows the checked/fallible/unsafe convention used throughout
 reloco: `value()`/`operator*`/`operator->` use `RELOCO_ASSERT` to trap on
-empty access; `try_value()` returns `result<std::reference_wrapper<T>>` and
+empty access; `try_value()` returns `result<T &>` and
 `ok_or(error)` bridges directly into a `result<T>` pipeline; `unsafe_value()`/
 `unsafe_ptr()` are marked `RELOCO_UNSAFE`, debug-only-checked
 escape hatches. `emplace(...)` destroys any held value and constructs a new
@@ -2444,7 +2444,7 @@ Further Rust `Option<T>`-parity additions round out the API:
   Useful when each step of a loop may be absent or may fail.
 - `as_deref()` / `as_deref_mut()` — Rust's `Option::as_deref`/`as_deref_mut`
   for an `optional` of a pointer-like type (raw pointer, `unique_ptr`,
-  `value_ptr`, ...): an `optional<reference_wrapper<const Pointee>>` (or a
+  `value_ptr`, ...): an `optional<const Pointee &>` (or a
   writable one), empty when the optional is empty or the pointer is null.
   It borrows from the `optional`, so it works on lvalues only. Containers
   are not dereferenced to views; use `as_span` (`as_ref.hpp`) for that.
@@ -2483,7 +2483,7 @@ re-derived; only genuine gaps are added:
      elsewhere, so a throwing-only checked accessor doesn't fit the rest
      of the library. Available on `&`/`const &`/`&&` overloads.
   2. **Fallible:** `try_get<T>()` returns
-     `result<std::reference_wrapper<T>>` (`const T` on the `const &`
+     `result<T &>` (`const T` on the `const &`
      overload) -- present and bound to the active alternative if it
      holds a `T`, `reloco::unexpected(error::not_found)` otherwise -- matching
      `optional<T>::try_value()`'s established convention for bridging a
@@ -2507,7 +2507,7 @@ int doubled = v.match([](int i) { return i * 2; }, [](const std::string &s) { re
 assert(doubled == 84);
 
 if (auto as_int = v.as<int>())
-  assert(as_int.value().get() == 42);
+  assert(as_int.value() == 42);
 ```
 
 `is_trivially_relocatable<variant<Ts...>>` follows every `Ts`'s own
@@ -3102,7 +3102,7 @@ failing with `error::unsupported_operation` if none of those apply (or if
 the instance is empty). `is<T>()` reports whether the instance is non-empty
 and holds exactly `std::decay_t<T>`. Access follows the usual tri-tier
 convention: `get<T>()` asserts non-empty and type-matching; `try_get<T>()` is
-the checked alternative, returning `result<std::reference_wrapper<T>>`
+the checked alternative, returning `result<T &>`
 (failing with `error::container_empty` if empty, or `error::invalid_argument`
 on a type mismatch); `unsafe_get<T>()` skips the check entirely (only a
 `RELOCO_DEBUG_ASSERT`). `reloco::is_trivially_relocatable<any>` is always
@@ -3604,7 +3604,7 @@ assert(sum.error() == reloco::error::integer_overflow);
 
 auto chained = reloco::checked<int>(10).try_div(reloco::checked<int>(2)).and_then(
     [](reloco::checked<int> half) { return half.try_mul(reloco::checked<int>(3)); });
-assert(chained.value().get() == 15);
+assert(chained.value() == 15);
 ```
 
 ## `fixed_point<Rep, FracBits>`
@@ -4069,7 +4069,7 @@ default-constructed key is null.
 ```cpp
 reloco::slot_map<texture> textures;
 auto key = textures.try_insert(load("grass.png"));
-if (auto tex = textures.try_get(*key)) bind(tex->get());
+if (auto tex = textures.try_get(*key)) bind(*tex);
 textures.remove(*key);   // *key is stale from now on
 ```
 
@@ -5085,9 +5085,9 @@ is `RELOCO_TLS_MODEL` (same customization shape as
 struct my_tag {};
 using my_slot = reloco::tls_provider<reloco::string, my_tag>;
 
-auto value = my_slot::get(); // result<std::reference_wrapper<string>>
+auto value = my_slot::get(); // result<string &>
 if (value)
-  value->get() = "hello";
+  *value = "hello";
 ```
 
 `get()`/`set(T, allocator_ref = default_allocator())` are both fallible
@@ -5096,13 +5096,10 @@ initialization itself fails (e.g. `RELOCO_TLS_MODEL_PTHREAD`'s
 `pthread_key_create`, reported as `error::resource_exhausted`), and
 `RELOCO_TLS_MODEL_PTHREAD`'s heap-allocated specialization can
 additionally fail with whatever `error` the allocator reports.
-`get()` returns `result<std::reference_wrapper<T>>` wherever the model has
+`get()` returns `result<T &>` wherever the model has
 genuine addressable per-thread storage to reference (`THREAD_LOCAL`,
-`SINGLE`, `OS`, and `PTHREAD`'s heap-allocated specialization) --
-`expected<T, E>` requires a nothrow-move-constructible value type, which
-no reference type satisfies, so a reference is wrapped rather than
-returned directly (the same `result<std::reference_wrapper<T>>` idiom used
-elsewhere for "fallibly return a reference"). `PTHREAD`'s raw-pointer/
+`SINGLE`, `OS`, and `PTHREAD`'s heap-allocated specialization), the same
+`result<T &>` used elsewhere to fallibly return a reference. `PTHREAD`'s raw-pointer/
 small-trivial specializations have no such addressable storage (the value
 lives only as a bit pattern inside the key itself), so their `get()`
 returns `result<T>` by value instead.
@@ -5131,7 +5128,7 @@ reloco::keyed_intrusive_registry<my_value, std::uintptr_t, thread_id_tag>
 
 auto* slot = registry.get_or_create(current_thread_key, default_allocator());
 if (slot)
-  slot->get().touch();
+  slot->touch();
 ```
 
 Bucket growth is manual (the caller owns the bucket array's lifetime and
@@ -5219,7 +5216,7 @@ per `get()`/`set()` for `O(1)` slot indexing:
   is intentionally *not* `tls_provider<tls_slot_vector*, Tag>`: that
   type's shape differs across backends for pointer `T` (a bare
   `result<T*>` under `RELOCO_TLS_MODEL_PTHREAD` vs.
-  `result<reference_wrapper<T>>` elsewhere), which would complicate this
+  `result<T &>` elsewhere), which would complicate this
   otherwise backend-agnostic vector-indexing code for no benefit.
 - `tls_local_slots<Lock, Growth, Tag>` ties the three pieces together into
   a static-only convenience API (`get_or_create/try_find/set/erase`,
@@ -5515,14 +5512,14 @@ auto entry = config_path.get_or_try_init([]() -> reloco::result<reloco::string> 
   return load_config_path(); // returns result<string>
 });
 if (entry)
-  use_path(entry.value().get());
+  use_path(entry.value());
 ```
 
 - `try_set(T)` -> `result<void>`: fails with `error::already_exists` if
   the cell is already initialized (matching Rust's `OnceLock::set`, minus
   recovering the rejected value -- reloco's single `error` enum carries no
   payload).
-- `get_or_try_init(F)` -> `result<std::reference_wrapper<const T>>`, where `F` is invocable as
+- `get_or_try_init(F)` -> `result<const T &>`, where `F` is invocable as
   `result<T>()`: returns the existing value if already initialized,
   otherwise blocks concurrent callers while exactly one of them runs `F`
   and stores its result. If `F` fails, the cell reverts to empty so a
@@ -5532,8 +5529,8 @@ if (entry)
   `result<T>()`) and assumed to never fail: infallible convenience
   wrapper around `get_or_try_init`, matching Rust's stable
   `OnceLock::get_or_init`.
-- `try_get()`/`try_get_mut()` -> `result<std::reference_wrapper<const T>>`/
-  `result<std::reference_wrapper<T>>`: `error::not_initialized` if not yet
+- `try_get()`/`try_get_mut()` -> `result<const T &>`/
+  `result<T &>`: `error::not_initialized` if not yet
   initialized, never blocking. `try_get_mut` takes the cell exclusively, as
   Rust's `get_mut(&mut self)` does.
 - `take()` -> `result<T>`: resets the cell to empty and returns the

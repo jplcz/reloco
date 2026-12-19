@@ -277,13 +277,13 @@ public:
 
   [[nodiscard]] RELOCO_API bool contains(string_view key) const noexcept;
   /** @brief The entry @p key (`error::not_found`; `error::invalid_argument` if not an object). */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>> try_at(string_view key) & noexcept RELOCO_LIFETIMEBOUND;
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<const json>>
+  [[nodiscard]] RELOCO_API result<json &> try_at(string_view key) & noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] RELOCO_API result<const json &>
   try_at(string_view key) const & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Element @p index (`error::out_of_bounds`; `error::invalid_argument` if not an array). */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>>
+  [[nodiscard]] RELOCO_API result<json &>
   try_at(std::size_t index) & noexcept RELOCO_LIFETIMEBOUND;
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<const json>>
+  [[nodiscard]] RELOCO_API result<const json &>
   try_at(std::size_t index) const & noexcept RELOCO_LIFETIMEBOUND;
 
   // ---- changing ------------------------------------------------------------------------------------------------
@@ -292,26 +292,26 @@ public:
    * @brief Sets @p key to @p v, replacing an existing entry; a null value becomes an object first
    * (`error::invalid_argument` for any other non-object).
    */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>> try_set(string_view key,
+  [[nodiscard]] RELOCO_API result<json &> try_set(string_view key,
                                                                         json v) & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Sets @p key to a copy of the string @p s. */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>> try_set(string_view key,
+  [[nodiscard]] RELOCO_API result<json &> try_set(string_view key,
                                                                         string_view s) & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Sets @p key to null (which takes this value's allocator). */
-  result<std::reference_wrapper<json>> try_set(string_view key, std::nullptr_t) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_set(string_view key, std::nullptr_t) & noexcept RELOCO_LIFETIMEBOUND {
     return try_set(key, json(nullptr));
   }
   /** @brief `try_set(key, json(v))` for a value that needs no allocation. */
   template <typename T,
             std::enable_if_t<std::is_constructible_v<json, T> && !std::is_convertible_v<T, string_view>, int> = 0>
-  result<std::reference_wrapper<json>> try_set(string_view key, T v) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_set(string_view key, T v) & noexcept RELOCO_LIFETIMEBOUND {
     return try_set(key, json(v));
   }
   /** @brief Sets @p key to `try_from(v)`, for a type `json_serialize.hpp` can convert. */
   template <typename T, std::enable_if_t<!std::is_constructible_v<json, const T &> &&
                                              !std::is_convertible_v<const T &, string_view> && !std::is_same_v<T, json>,
                                          int> = 0>
-  result<std::reference_wrapper<json>> try_set(string_view key, const T &v) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_set(string_view key, const T &v) & noexcept RELOCO_LIFETIMEBOUND {
     auto j = try_from(v, alloc_);
     if (!j) {
       return reloco::unexpected(j.error());
@@ -322,25 +322,25 @@ public:
    * @brief Adds the entry @p key without looking for an existing one (an object then holds the key twice, and
    * lookups find the newer entry); a null value becomes an object first. Faster than `try_set` for building.
    */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>> try_append(string_view key,
+  [[nodiscard]] RELOCO_API result<json &> try_append(string_view key,
                                                                            json v) & noexcept RELOCO_LIFETIMEBOUND;
   /** @brief Appends @p v; a null value becomes an array first (`error::invalid_argument` for a non-array). */
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>> try_push_back(json v) & noexcept RELOCO_LIFETIMEBOUND;
-  [[nodiscard]] RELOCO_API result<std::reference_wrapper<json>>
+  [[nodiscard]] RELOCO_API result<json &> try_push_back(json v) & noexcept RELOCO_LIFETIMEBOUND;
+  [[nodiscard]] RELOCO_API result<json &>
   try_push_back(string_view s) & noexcept RELOCO_LIFETIMEBOUND;
-  result<std::reference_wrapper<json>> try_push_back(std::nullptr_t) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_push_back(std::nullptr_t) & noexcept RELOCO_LIFETIMEBOUND {
     return try_push_back(json(nullptr));
   }
   template <typename T,
             std::enable_if_t<std::is_constructible_v<json, T> && !std::is_convertible_v<T, string_view>, int> = 0>
-  result<std::reference_wrapper<json>> try_push_back(T v) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_push_back(T v) & noexcept RELOCO_LIFETIMEBOUND {
     return try_push_back(json(v));
   }
   /** @brief Appends `try_from(v)`, for a type `json_serialize.hpp` can convert. */
   template <typename T, std::enable_if_t<!std::is_constructible_v<json, const T &> &&
                                              !std::is_convertible_v<const T &, string_view> && !std::is_same_v<T, json>,
                                          int> = 0>
-  result<std::reference_wrapper<json>> try_push_back(const T &v) & noexcept RELOCO_LIFETIMEBOUND {
+  result<json &> try_push_back(const T &v) & noexcept RELOCO_LIFETIMEBOUND {
     auto j = try_from(v, alloc_);
     if (!j) {
       return reloco::unexpected(j.error());
@@ -633,11 +633,11 @@ public:
   [[nodiscard]] constexpr bool exists() const noexcept { return p_ != nullptr; }
   constexpr explicit operator bool() const noexcept { return exists(); }
   /** @brief The value (`error::not_found` when missing). */
-  [[nodiscard]] result<std::reference_wrapper<const json>> try_get() const noexcept {
+  [[nodiscard]] result<const json &> try_get() const noexcept {
     if (p_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    RELOCO_UNSAFE("p_ is not null (checked above) and is the value this reference borrows") { return std::cref(*p_); }
+    RELOCO_UNSAFE("p_ is not null (checked above) and is the value this reference borrows") { return *p_; }
   }
 
   [[nodiscard]] json_type type() const noexcept {

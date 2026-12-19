@@ -124,12 +124,22 @@ int main() {
   // GDB_CHECK: opt_empty => reloco::optional [no value]
   reloco::optional<int> opt_full(42);
   // GDB_CHECK: opt_full => value = 42
+  int opt_target = 43;
+  reloco::optional<int &> opt_ref(opt_target);
+  // GDB_CHECK: opt_ref => value = 43
+  reloco::optional<int &> opt_ref_empty;
+  // GDB_CHECK: opt_ref_empty => reloco::optional [no value]
 
   // -- expected ------------------------------------------------------------
   reloco::expected<int, reloco::error> exp_ok(7);
   // GDB_CHECK: exp_ok => value = 7
   reloco::expected<int, reloco::error> exp_err{reloco::unexpected(reloco::error::out_of_range)};
   // GDB_CHECK: exp_err => out_of_range
+  int exp_target = 8;
+  reloco::expected<int &, reloco::error> exp_ref(exp_target);
+  // GDB_CHECK: exp_ref => value = 8
+  reloco::expected<int &, reloco::error> exp_ref_err{reloco::unexpected(reloco::error::not_found)};
+  // GDB_CHECK: exp_ref_err => not_found
 
   // -- unique_ptr ------------------------------------------------------------
   auto uptr_res = reloco::unique_ptr<int>::try_create(99);

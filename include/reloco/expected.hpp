@@ -8,6 +8,7 @@
 #include "detail/compat.hpp"
 #include "detail/pointer_like.hpp"
 #include "lifetime.hpp"
+#include "optional_ref.hpp"
 #include "relocatable.hpp"
 #include "rvalue_safety.hpp"
 #include <functional>
@@ -17,6 +18,7 @@
 #include <utility>
 
 namespace reloco {
+
 
 template <typename E> class unexpected {
   E m_error;
@@ -33,6 +35,20 @@ public:
 template <typename E> unexpected(E) -> unexpected<E>;
 
 struct RELOCO_EXPORT expected_tag_t {};
+
+/**
+ * `expected<T, E>` holds a `T` or an `E`, `expected<T &, E>` a reference or an `E`, `expected<void, E>` nothing or
+ * an `E`. The primary template is never defined and carries no lifetime attribute: clang's lifetime analysis gives
+ * every specialization the primary's attribute too, so the owning forms (`[[gsl::Owner]]`) and the reference form
+ * (`[[gsl::Pointer]]`) are all partial specializations, told apart by the hidden third parameter. Always name it
+ * `expected<T, E>`.
+ */
+template <typename T, typename E, typename = void> class expected;
+
+namespace detail {
+template <typename T>
+using expected_owning_t = std::enable_if_t<!std::is_reference_v<T> && !std::is_void_v<T>>;
+} // namespace detail
 
 namespace detail {
 
@@ -53,7 +69,8 @@ inline constexpr bool converts_to_value_v =
 } // namespace detail
 
 // reloco types are trivially relocatable: copy/move are the implicit, bitwise ones.
-template <typename T, typename E> class RELOCO_OWNER [[nodiscard]] expected : expected_tag_t {
+template <typename T, typename E>
+class RELOCO_OWNER [[nodiscard]] expected<T, E, detail::expected_owning_t<T>> : expected_tag_t {
   static_assert(std::is_nothrow_move_constructible_v<T>, "T must be nothrow move constructible");
   static_assert(std::is_nothrow_move_constructible_v<E>, "E must be nothrow move constructible");
 
@@ -88,7 +105,10 @@ public:
 
   template <
       typename U, typename G,
-      std::enable_if_t<std::is_nothrow_constructible_v<T, U &&> && std::is_nothrow_constructible_v<E, G &&>, int> = 0>
+      std::enable_if_t<!std::is_reference_v<U> && std::is_nothrow_constructible_v<T, U &&> &&
+                           std::is_nothrow_constructible_v<E, G &&>,
+                       int> = 0>
+  // Not from `expected<U &, G>`: that would move out of the referent; use `cloned()`.
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   constexpr expected(expected<U, G> &&other) noexcept : m_has_value(other.has_value()) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
@@ -293,9 +313,9 @@ public:
    * Borrows from `*this`, so it is lvalue-only.
    */
   template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0>
-  [[nodiscard]] expected<std::reference_wrapper<const typename detail::pointer_like<Q>::target>, E>
+  [[nodiscard]] expected<const typename detail::pointer_like<Q>::target &, E>
   as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
-    using result_t = expected<std::reference_wrapper<const typename detail::pointer_like<Q>::target>, E>;
+    using result_t = expected<const typename detail::pointer_like<Q>::target &, E>;
     if (!m_has_value) {
       RELOCO_UNSAFE("m_has_value is false here, checked above: m_error is live") {
         return result_t(reloco::unexpected(m_error));
@@ -305,7 +325,7 @@ public:
     RELOCO_ASSERT(p != nullptr, "as_deref on a null pointer");
     RELOCO_UNSAFE("p is the non-null target, asserted above, of the owning pointer this expected holds (owns_pointee): "
                   "it lives while this expected, which the result borrows, holds it") {
-      return result_t(std::cref(*p));
+      return result_t(*p);
     }
   }
   template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0> void as_deref() const && = delete;
@@ -314,9 +334,9 @@ public:
   template <typename Q = T,
             std::enable_if_t<detail::owns_pointee_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
                              int> = 0>
-  [[nodiscard]] expected<std::reference_wrapper<typename detail::pointer_like<Q>::target>, E>
+  [[nodiscard]] expected<typename detail::pointer_like<Q>::target &, E>
   as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    using result_t = expected<std::reference_wrapper<typename detail::pointer_like<Q>::target>, E>;
+    using result_t = expected<typename detail::pointer_like<Q>::target &, E>;
     if (!m_has_value) {
       RELOCO_UNSAFE("m_has_value is false here, checked above: m_error is live") {
         return result_t(reloco::unexpected(m_error));
@@ -326,7 +346,7 @@ public:
     RELOCO_ASSERT(p != nullptr, "as_deref_mut on a null pointer");
     RELOCO_UNSAFE("p is the non-null target, asserted above, of the owning pointer this expected holds (owns_pointee): "
                   "it lives while this expected, which the result borrows, holds it") {
-      return result_t(std::ref(*p));
+      return result_t(*p);
     }
   }
 
@@ -497,8 +517,203 @@ public:
   constexpr bool operator!=(const expected &other) const noexcept { return !(*this == other); }
 };
 
+/**
+ * @brief `expected<T &, E>`: a reference to a `T`, or an error, as Rust's `Result<&'a T, E>`
+ * (`expected<const T &, E>`) and `Result<&'a mut T, E>` (`expected<T &, E>`).
+ *
+ * It is made only from a reference (or an error), so it borrows what it refers to, and reading through it needs no
+ * unsafe code: `value()` on an error is a checked error (`RELOCO_ASSERT`, never disabled), like Rust's `unwrap`.
+ * The reference outlives the `expected` itself, so `value()`, `*` and `->` work on a temporary too:
+ * `map.try_get(key)->size()`. Assigning to one rebinds it; it never assigns through the reference.
+ */
+template <typename T, typename E> class RELOCO_POINTER [[nodiscard]] expected<T &, E, void> : expected_tag_t {
+public:
+  using value_type = T &;
+  using error_type = E;
+
+  // Converts from a reference implicitly, as `Ok(&x)`.
+  constexpr expected(T &value RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : inner_(std::addressof(value)) {}
+  /** @brief No reference to a temporary: it would dangle at the end of the full expression. */
+  expected(const std::remove_const_t<T> &&) = delete;
+
+  /** @brief From a reference to a `U` convertible to a `T` reference (`T` to `const T`, derived to base). */
+  template <typename U, typename G,
+            std::enable_if_t<!(std::is_same_v<U, T> && std::is_same_v<G, E>) && std::is_convertible_v<U *, T *> &&
+                                 std::is_nothrow_constructible_v<E, G &&>,
+                             int> = 0>
+  // Widening, as `&mut T` coerces to `&T` in Rust.
+  constexpr expected(expected<U &, G> other RELOCO_LIFETIMEBOUND) noexcept
+      : inner_(other.inner_.has_value() ? inner_type(static_cast<T *>(other.inner_.value()))
+                                        : inner_type(reloco::unexpected<E>(E(std::move(other.inner_).error())))) {}
+
+  template <typename G, std::enable_if_t<std::is_constructible_v<E, G &&>, int> = 0>
+  // mirrors std::expected: implicit construction from an error is the API.
+  constexpr expected(reloco::unexpected<G> &&err) noexcept : inner_(std::move(err)) {}
+  // mirrors std::expected: implicit construction from an error is the API.
+  constexpr expected(const reloco::unexpected<E> &err) noexcept : inner_(err) {}
+
+  [[nodiscard]] constexpr bool has_value() const noexcept { return inner_.has_value(); }
+  constexpr explicit operator bool() const noexcept { return inner_.has_value(); }
+  [[nodiscard]] constexpr bool is_ok() const noexcept { return inner_.has_value(); }
+  [[nodiscard]] constexpr bool is_err() const noexcept { return !inner_.has_value(); }
+
+  /** @brief The referenced `T`; asserts (always on) on an error, as Rust's `Result::unwrap` panics. */
+  [[nodiscard]] constexpr T &value() const noexcept { return deref(inner_.value()); }
+  [[nodiscard]] constexpr T &unwrap() const noexcept { return value(); }
+  [[nodiscard]] constexpr T &expect(const char *RELOCO_STATIC_STR msg) const noexcept {
+    return deref(inner_.expect(msg));
+  }
+  [[nodiscard]] constexpr T &operator*() const noexcept { return value(); }
+  [[nodiscard]] constexpr T *operator->() const noexcept { return std::addressof(value()); }
+
+  constexpr E &error() & noexcept RELOCO_LIFETIMEBOUND { return inner_.error(); }
+  constexpr const E &error() const & noexcept RELOCO_LIFETIMEBOUND { return inner_.error(); }
+  constexpr E error() && noexcept { return std::move(inner_).error(); }
+  E error() const && = delete; // a const rvalue cannot be consumed (Rust: unwrap_err(self))
+  constexpr E &unwrap_err() & noexcept RELOCO_LIFETIMEBOUND { return error(); }
+  constexpr const E &unwrap_err() const & noexcept RELOCO_LIFETIMEBOUND { return error(); }
+  constexpr E unwrap_err() && noexcept { return std::move(*this).error(); }
+  constexpr E &expect_err(const char *RELOCO_STATIC_STR msg) & noexcept RELOCO_LIFETIMEBOUND {
+    return inner_.expect_err(msg);
+  }
+  constexpr const E &expect_err(const char *RELOCO_STATIC_STR msg) const & noexcept RELOCO_LIFETIMEBOUND {
+    return inner_.expect_err(msg);
+  }
+  constexpr E expect_err(const char *RELOCO_STATIC_STR msg) && noexcept { return std::move(inner_).expect_err(msg); }
+
+  /** @brief The referenced `T`, or @p fallback on an error (Rust's `Result::unwrap_or`). */
+  [[nodiscard]] constexpr T &value_or(T &fallback RELOCO_LIFETIMEBOUND) const noexcept {
+    return has_value() ? value() : fallback;
+  }
+  T &value_or(const std::remove_const_t<T> &&) const = delete;
+  [[nodiscard]] constexpr T &unwrap_or(T &fallback RELOCO_LIFETIMEBOUND) const noexcept { return value_or(fallback); }
+  T &unwrap_or(const std::remove_const_t<T> &&) const = delete;
+
+  /** @brief A copy of the referenced value, or the error (Rust's `Result::cloned`). */
+  template <typename U = std::remove_const_t<T>> [[nodiscard]] expected<U, E> cloned() const noexcept {
+    if (has_value()) {
+      return expected<U, E>(U(value()));
+    }
+    return expected<U, E>(reloco::unexpected<E>(error()));
+  }
+
+  /** @brief The reference, or nothing (Rust's `Result::ok`). */
+  [[nodiscard]] constexpr optional<T &> ok() const noexcept {
+    if (has_value()) {
+      return optional<T &>(value());
+    }
+    return optional<T &>();
+  }
+
+  template <typename F> auto transform(F &&f) const noexcept {
+    using NewValue = decltype(f(value()));
+    if (has_value())
+      return expected<NewValue, E>(f(value()));
+    return expected<NewValue, E>(reloco::unexpected<E>(error()));
+  }
+  /** @brief Rust `Result::map` alias for `transform`. */
+  template <typename F> auto map(F &&f) const noexcept { return transform(std::forward<F>(f)); }
+
+  template <typename F> auto and_then(F &&f) const noexcept {
+    if (has_value())
+      return f(value());
+    return decltype(f(value()))(reloco::unexpected<E>(error()));
+  }
+
+  template <typename F> auto map_err(F &&f) const noexcept {
+    using NewError = decltype(f(error()));
+    if (has_value())
+      return expected<T &, NewError>(value());
+    return expected<T &, NewError>(reloco::unexpected<NewError>(f(error())));
+  }
+
+  /** @brief Adds a note to the error (see `error_context.hpp`, include it to use this). Consumes the result. */
+  template <typename Self = expected>
+  auto context(const char *RELOCO_STATIC_STR note) && noexcept -> decltype(with_context(std::declval<Self>(), note)) {
+    return with_context(std::move(*this), note);
+  }
+
+  /** @brief Rust `Result::and`: @p other if this holds a reference, otherwise this error. */
+  template <typename U> [[nodiscard]] expected<U, E> and_(expected<U, E> other) const noexcept {
+    if (has_value()) {
+      return other;
+    }
+    return expected<U, E>(reloco::unexpected<E>(error()));
+  }
+
+  /** @brief Rust `Result::or`: this reference if there is one, otherwise @p other. */
+  template <typename G> [[nodiscard]] expected<T &, G> or_(expected<T &, G> other) const noexcept {
+    if (has_value()) {
+      return expected<T &, G>(value());
+    }
+    return other;
+  }
+
+  template <typename F> auto or_else(F &&f) const noexcept {
+    using Ret = decltype(f(error()));
+    if (has_value())
+      return Ret(value());
+    return f(error());
+  }
+
+  /** @brief The referenced `T`, or what @p f (given the error) refers to. */
+  template <typename F> [[nodiscard]] T &unwrap_or_else(F &&f) const noexcept {
+    if (has_value())
+      return value();
+    return f(error());
+  }
+
+  template <typename U, typename F> U map_or(U default_value, F &&f) const noexcept {
+    if (has_value())
+      return f(value());
+    return default_value;
+  }
+
+  template <typename D, typename F> auto map_or_else(D &&default_fn, F &&f) const noexcept {
+    if (has_value())
+      return f(value());
+    return default_fn(error());
+  }
+
+  template <typename F> bool is_ok_and(F &&f) const noexcept { return has_value() && f(value()); }
+  template <typename F> bool is_err_and(F &&f) const noexcept { return !has_value() && f(error()); }
+
+  template <typename F> void inspect(F &&f) const noexcept {
+    if (has_value())
+      f(value());
+  }
+  template <typename F> void inspect_err(F &&f) const noexcept {
+    if (!has_value())
+      f(error());
+  }
+
+  /** @brief Equal when both hold equal referenced values, or both hold equal errors (as Rust's `&T: PartialEq`). */
+  constexpr bool operator==(const expected &other) const noexcept {
+    if (has_value() != other.has_value())
+      return false;
+    if (has_value())
+      return value() == other.value();
+    return error() == other.error();
+  }
+  constexpr bool operator!=(const expected &other) const noexcept { return !(*this == other); }
+
+private:
+  template <typename, typename, typename> friend class expected;
+  using inner_type = expected<T *, E>;
+
+  static constexpr T &deref(T *ptr RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("ptr comes from inner_, which is only ever set from a reference that this object borrows: it is "
+                  "not null and the referent is alive") {
+      return *ptr;
+    }
+  }
+
+  inner_type inner_;
+};
+
 // reloco types are trivially relocatable: copy/move are the implicit, bitwise ones.
-template <typename E> class RELOCO_OWNER [[nodiscard]] expected<void, E> {
+template <typename E> class RELOCO_OWNER [[nodiscard]] expected<void, E, void> {
   static_assert(std::is_nothrow_move_constructible_v<E>, "E must be nothrow move constructible");
 
   // discriminated by has_value_; storage for the active alternative only, never type-punned.

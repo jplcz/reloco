@@ -511,17 +511,17 @@ public:
     RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<CharT>> try_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<CharT &> try_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("pos was checked to be below size_ above") { return std::ref(data_[pos]); }
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>>
+  [[nodiscard]] result<const CharT &>
   try_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
     if (pos >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("pos was checked to be below size_ above") { return std::cref(data_[pos]); }
+    RELOCO_UNSAFE("pos was checked to be below size_ above") { return data_[pos]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") reference
@@ -546,16 +546,16 @@ public:
     RELOCO_UNSAFE("the string was checked not to be empty") { return data_[0]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<CharT>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<CharT &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("the string was checked not to be empty") { return std::ref(data_[0]); }
+    RELOCO_UNSAFE("the string was checked not to be empty") { return data_[0]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const CharT &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
-    RELOCO_UNSAFE("the string was checked not to be empty") { return std::cref(data_[0]); }
+    RELOCO_UNSAFE("the string was checked not to be empty") { return data_[0]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
@@ -574,19 +574,19 @@ public:
     RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") { return data_[size_ - 1]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<CharT>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<CharT &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") {
-      return std::ref(data_[size_ - 1]);
+      return data_[size_ - 1];
     }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const CharT>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const CharT &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     if (empty())
       return reloco::unexpected(error::container_empty);
     RELOCO_UNSAFE("the string was checked not to be empty, so size_ - 1 is a valid index") {
-      return std::cref(data_[size_ - 1]);
+      return data_[size_ - 1];
     }
   }
 

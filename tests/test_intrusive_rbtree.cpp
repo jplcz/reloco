@@ -51,7 +51,7 @@ TEST(IntrusiveRbtreeTest, InsertFindContains) {
 
   auto found = tree.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get().value, "one");
+  EXPECT_EQ(found->value, "one");
 }
 
 TEST(IntrusiveRbtreeTest, DuplicateKeyRejected) {
@@ -161,19 +161,19 @@ TEST(IntrusiveRbtreeTest, FirstLastPopFirstPopLast) {
 
     auto first = tree.try_first();
     ASSERT_TRUE(first.has_value());
-    EXPECT_EQ(first->get().key, 0);
+    EXPECT_EQ(first->key, 0);
     auto last = tree.try_last();
     ASSERT_TRUE(last.has_value());
-    EXPECT_EQ(last->get().key, 4);
+    EXPECT_EQ(last->key, 4);
 
     auto popped_first = tree.try_pop_first();
     ASSERT_TRUE(popped_first.has_value());
-    EXPECT_EQ(popped_first->get().key, 0);
+    EXPECT_EQ(popped_first->key, 0);
     EXPECT_FALSE(nodes[0].hook.is_linked());
 
     auto popped_last = tree.try_pop_last();
     ASSERT_TRUE(popped_last.has_value());
-    EXPECT_EQ(popped_last->get().key, 4);
+    EXPECT_EQ(popped_last->key, 4);
     EXPECT_FALSE(nodes[4].hook.is_linked());
 
     EXPECT_EQ(tree.size(), 3);
@@ -276,7 +276,7 @@ TEST(IntrusiveRbtreeTest, StressInsertRemovePreservesOrderAndSize) {
     for (std::size_t i = 0; i < n / 2; ++i) {
       auto found = tree.try_find(keys[i]);
       ASSERT_TRUE(found.has_value());
-      tree.remove(found->get());
+      tree.remove(found.value());
     }
     EXPECT_EQ(tree.size(), n / 2);
 
@@ -499,7 +499,7 @@ TEST(IntrusiveRbtreeTest, SpliceRetainsConflictsInSource) {
     ASSERT_TRUE(source.contains(20));
     auto found_20 = source.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "s20");
+    EXPECT_EQ(found_20->value, "s20");
 
     EXPECT_EQ(target.size(), 4);
     EXPECT_TRUE(target.contains(10));
@@ -508,7 +508,7 @@ TEST(IntrusiveRbtreeTest, SpliceRetainsConflictsInSource) {
     ASSERT_TRUE(target.contains(20));
     auto found_20_target = target.try_find(20);
     ASSERT_TRUE(found_20_target.has_value());
-    EXPECT_EQ(found_20_target->get().value, "t20"); // target's own node wins, untouched
+    EXPECT_EQ(found_20_target->value, "t20"); // target's own node wins, untouched
   }
 }
 
@@ -550,7 +550,7 @@ TEST(IntrusiveRbtreeTest, SpliceReplaceEvictsConflictingTargetNode) {
     ASSERT_TRUE(target.contains(20));
     auto found_20 = target.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "s20"); // source's node won
+    EXPECT_EQ(found_20->value, "s20"); // source's node won
     EXPECT_TRUE(target.contains(10));
     EXPECT_TRUE(target.contains(40));
     EXPECT_FALSE(tgt_nodes[0].hook.is_linked()); // the evicted node is unlinked
@@ -579,7 +579,7 @@ TEST(IntrusiveRbtreeTest, SpliceDiscardKeepsExistingTargetNode) {
     ASSERT_TRUE(target.contains(20));
     auto found_20 = target.try_find(20);
     ASSERT_TRUE(found_20.has_value());
-    EXPECT_EQ(found_20->get().value, "t20"); // target's own node is retained
+    EXPECT_EQ(found_20->value, "t20"); // target's own node is retained
     EXPECT_TRUE(target.contains(10));
     EXPECT_TRUE(target.contains(40));
     EXPECT_FALSE(src_nodes[1].hook.is_linked()); // the discarded node is unlinked

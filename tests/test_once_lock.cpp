@@ -23,7 +23,7 @@ TEST(OnceLockTest, TrySetInitializesAnEmptyCell) {
     reloco::once_lock<int> cell;
     ASSERT_TRUE(cell.try_set(42));
     ASSERT_TRUE(cell.try_get());
-    EXPECT_EQ(cell.try_get().value().get(), 42);
+    EXPECT_EQ(cell.try_get().value(), 42);
   }
 }
 
@@ -35,7 +35,7 @@ TEST(OnceLockTest, TrySetFailsOnAnAlreadyInitializedCell) {
     auto second = cell.try_set(2);
     ASSERT_FALSE(second);
     EXPECT_EQ(second.error(), reloco::error::already_exists);
-    EXPECT_EQ(cell.try_get().value().get(), 1); // unchanged
+    EXPECT_EQ(cell.try_get().value(), 1); // unchanged
   }
 }
 
@@ -46,12 +46,12 @@ TEST(OnceLockTest, GetMutAllowsInPlaceMutation) {
 
     auto mut = cell.try_get_mut();
     ASSERT_TRUE(mut);
-    mut.value().get() += " world";
+    mut.value() += " world";
 
     const auto get_v = cell.try_get();
     ASSERT_TRUE(get_v);
 
-    EXPECT_EQ(get_v.value().get(), "hello world");
+    EXPECT_EQ(get_v.value(), "hello world");
   }
 }
 
@@ -65,7 +65,7 @@ TEST(OnceLockTest, GetOrTryInitRunsInitializerExactlyOnceOnAnEmptyCell) {
       return 7;
     });
     ASSERT_TRUE(first);
-    EXPECT_EQ(first.value().get(), 7);
+    EXPECT_EQ(first.value(), 7);
     EXPECT_EQ(init_calls, 1);
 
     auto second = cell.get_or_try_init([&]() -> reloco::result<int> {
@@ -73,7 +73,7 @@ TEST(OnceLockTest, GetOrTryInitRunsInitializerExactlyOnceOnAnEmptyCell) {
       return 99;
     });
     ASSERT_TRUE(second);
-    EXPECT_EQ(second.value().get(), 7);   // still the first value
+    EXPECT_EQ(second.value(), 7);   // still the first value
     EXPECT_EQ(init_calls, 1); // initializer not called again
   }
 }
@@ -90,7 +90,7 @@ TEST(OnceLockTest, GetOrTryInitPropagatesInitializerFailureAndAllowsRetry) {
 
     auto retried = cell.get_or_try_init([]() -> reloco::result<int> { return 5; });
     ASSERT_TRUE(retried);
-    EXPECT_EQ(retried.value().get(), 5);
+    EXPECT_EQ(retried.value(), 5);
   }
 }
 
@@ -138,7 +138,7 @@ TEST(OnceLockTest, TakeResetsAnInitializedCellAndReturnsThePreviousValue) {
     EXPECT_FALSE(cell.try_get());
 
     ASSERT_TRUE(cell.try_set(4));
-    EXPECT_EQ(cell.try_get().value().get(), 4);
+    EXPECT_EQ(cell.try_get().value(), 4);
   }
 }
 
@@ -159,7 +159,7 @@ TEST(OnceLockTest, ConcurrentGetOrTryInitFromMultipleThreadsRunsInitializerExact
         init_calls.fetch_add(1, std::memory_order_relaxed);
         return 123;
       });
-      return result ? result.value().get() : -1;
+      return result ? result.value() : -1;
     };
 
     auto h1_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {

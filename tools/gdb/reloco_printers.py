@@ -374,27 +374,39 @@ class RelocoSsoStringPrinter:
         return "string"
 
 
+def _has_field(val, name):
+    return any(f.name == name for f in val.type.strip_typedefs().fields())
+
+
 class RelocoOptionalPrinter:
-    """Pretty printer for `reloco::optional<T>`."""
+    """Pretty printer for `reloco::optional<T>` and the reference form `optional<T &>` (a `ptr_`)."""
 
     def __init__(self, val):
         self.val = val
+        self.is_ref = _has_field(val, "ptr_")
+
+    def _has_value(self):
+        if self.is_ref:
+            return int(self.val["ptr_"]) != 0
+        return bool(self.val["has_value_"])
 
     def to_string(self):
-        if not bool(self.val["has_value_"]):
+        if not self._has_value():
             return "reloco::optional [no value]"
         return None
 
     def children(self):
-        if bool(self.val["has_value_"]):
-            yield ("value", self.val["value_"])
+        if self._has_value():
+            yield ("value", self.val["ptr_"].dereference() if self.is_ref else self.val["value_"])
 
 
 class RelocoExpectedPrinter:
     """Pretty printer for `reloco::expected<T, E>` (and its `void` specialization)."""
 
     def __init__(self, val):
-        self.val = val
+        # The reference form `expected<T &, E>` keeps an `expected<T *, E>` in `inner_`.
+        self.is_ref = _has_field(val, "inner_")
+        self.val = val["inner_"] if self.is_ref else val
 
     def _has_value(self):
         return bool(self.val["m_has_value"])
@@ -411,7 +423,8 @@ class RelocoExpectedPrinter:
     def children(self):
         if self._has_value():
             try:
-                yield ("value", self.val["m_value"])
+                value = self.val["m_value"]
+                yield ("value", value.dereference() if self.is_ref else value)
             except gdb.error:
                 pass
         else:

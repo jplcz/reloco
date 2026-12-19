@@ -59,7 +59,7 @@ TEST(ArrayTest, SupportsAggregateAccessAndStructuredBindings) {
 
   values[1] = 7;
   ASSERT_TRUE(values.try_at(1).has_value());
-  EXPECT_EQ(values.try_at(1).value().get(), 7);
+  EXPECT_EQ(values.try_at(1).value(), 7);
   EXPECT_FALSE(values.try_at(values.size()).has_value());
 
   const auto [first, second, third] = values;

@@ -57,18 +57,18 @@ public:
   }
 
   /** @brief The value, or `error::not_initialized` if the cell is still empty. Rust's `OnceCell::get(&self)`. */
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (state_ != ready)
       return reloco::unexpected(error::not_initialized);
-    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return std::cref(*ptr()); }
+    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return *ptr(); }
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get() const && = delete;
+  [[nodiscard]] result<const T &> try_get() const && = delete;
 
   /** @brief Mutable access to the value, or `error::not_initialized`. Rust's `OnceCell::get_mut(&mut self)`. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (state_ != ready)
       return reloco::unexpected(error::not_initialized);
-    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return std::ref(*ptr()); }
+    RELOCO_UNSAFE("state_ says storage_ holds a live T") { return *ptr(); }
   }
 
   /** @brief Stores `value`; fails with `error::already_exists` if the cell is
@@ -88,11 +88,11 @@ public:
    * (returning `result<T>`) if the cell is empty. A failed initializer
    * leaves the cell empty so it can be retried. */
   template <typename F>
-  [[nodiscard]] result<std::reference_wrapper<const T>>
+  [[nodiscard]] result<const T &>
   get_or_try_init(F &&f) const & noexcept(std::is_nothrow_invocable_v<F &>) RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
       if (state_ == ready)
-        return std::cref(*ptr());
+        return *ptr();
       RELOCO_ASSERT(state_ == empty, "once_cell::get_or_try_init: re-entrant initialization of the same cell");
 
       state_ = initializing;
@@ -103,7 +103,7 @@ public:
       }
       ::new (static_cast<void *>(slot())) T(std::move(*init_result));
       state_ = ready;
-      return std::cref(*ptr());
+      return *ptr();
     }
   }
 
@@ -114,7 +114,7 @@ public:
     auto init_result = get_or_try_init(
         [&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<T> { return result<T>(std::forward<F>(f)()); });
     RELOCO_ASSERT(init_result.has_value(), "once_cell::get_or_init: unreachable -- wrapped closure never fails");
-    return init_result.value().get();
+    return init_result.value();
   }
 
   /** @brief Moves the value out and leaves the cell empty;

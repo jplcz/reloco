@@ -240,16 +240,16 @@ public:
 
   [[nodiscard]] const T &operator[](size_type index) const && = delete;
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return std::ref(ptr_[index]); }
+    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return ptr_[index]; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return std::cref(ptr_[index]); }
+    RELOCO_UNSAFE("index was checked against size_ above; ptr_ holds size_ elements") { return ptr_[index]; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept

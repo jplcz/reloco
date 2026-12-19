@@ -177,7 +177,7 @@ TEST(SsoStringTest, ElementAccessTiers) {
 
   auto at_ok = s->try_at(0);
   ASSERT_TRUE(at_ok);
-  EXPECT_EQ(at_ok->get(), 'x');
+  EXPECT_EQ(at_ok.value(), 'x');
 
   auto at_bad = s->try_at(99);
   ASSERT_FALSE(at_bad);

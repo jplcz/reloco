@@ -125,7 +125,7 @@ TEST(InlineStringTest, ElementAccessTiers) {
 
   // Fallible tier
   EXPECT_TRUE(s.try_at(1).has_value());
-  EXPECT_EQ(s.try_at(1).value().get(), 'e');
+  EXPECT_EQ(s.try_at(1).value(), 'e');
 
   EXPECT_FALSE(s.try_at(4).has_value());
   EXPECT_EQ(s.try_at(4).error(), error::out_of_bounds);

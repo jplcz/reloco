@@ -61,7 +61,7 @@ void handle_requests(std::size_t worker_id) {
       std::fprintf(stderr, "worker %zu: get_or_create failed\n", worker_id);
       return;
     }
-    counter->get() += 1;
+    counter.value() += 1;
   }
 
   auto counter = worker_tls::try_find<std::size_t, request_counter_tag>();
@@ -69,7 +69,7 @@ void handle_requests(std::size_t worker_id) {
     std::fprintf(stderr, "worker %zu: try_find failed\n", worker_id);
     return;
   }
-  std::printf("worker %zu handled %zu requests (own TLS counter, expected %zu)\n", worker_id, counter->get(),
+  std::printf("worker %zu handled %zu requests (own TLS counter, expected %zu)\n", worker_id, counter.value(),
               kRequestsPerWorker);
 
   // Normally left implicit (the thread_local guard above runs this at

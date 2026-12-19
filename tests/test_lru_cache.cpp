@@ -42,7 +42,7 @@ TEST(LruCacheTest, PutAndGet) {
 
   auto found = cache.try_get(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "one");
+  EXPECT_EQ(found.value(), "one");
 }
 
 TEST(LruCacheTest, GetPromotesEntryEvictionSpareOldest) {
@@ -73,7 +73,7 @@ TEST(LruCacheTest, PutOnExistingKeyUpdatesAndPromotesWithoutEviction) {
   EXPECT_EQ(cache.size(), 2);
   auto found = cache.try_peek(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "ONE");
+  EXPECT_EQ(found.value(), "ONE");
   EXPECT_TRUE(cache.contains(2));
 }
 
@@ -102,13 +102,13 @@ TEST(LruCacheTest, PeekMutMutatesWithoutPromoting) {
 
   auto mut_ref = cache.try_peek_mut(1);
   ASSERT_TRUE(mut_ref.has_value());
-  mut_ref->get() = 111;
+  mut_ref.value() = 111;
 
   ASSERT_TRUE(cache.try_put(3, 300).has_value()); // 1 is still LRU -- gets evicted
   EXPECT_FALSE(cache.contains(1));
   auto peeked = cache.try_peek(2);
   ASSERT_TRUE(peeked.has_value());
-  EXPECT_EQ(peeked->get(), 200);
+  EXPECT_EQ(peeked.value(), 200);
 }
 
 TEST(LruCacheTest, GetOnMissingKeyFails) {

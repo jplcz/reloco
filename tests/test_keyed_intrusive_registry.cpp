@@ -22,17 +22,17 @@ TEST(KeyedIntrusiveRegistryTest, GetOrCreateThenFind) {
 
   auto created = registry.get_or_create(1, reloco::default_allocator(), 42);
   ASSERT_TRUE(created.has_value());
-  EXPECT_EQ(created->get(), 42);
+  EXPECT_EQ(created.value(), 42);
   EXPECT_EQ(registry.size(), 1u);
 
   auto found = registry.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 42);
+  EXPECT_EQ(found.value(), 42);
 
   // Second get_or_create for the same key returns the existing value, not a fresh default.
   auto again = registry.get_or_create(1, reloco::default_allocator(), 999);
   ASSERT_TRUE(again.has_value());
-  EXPECT_EQ(again->get(), 42);
+  EXPECT_EQ(again.value(), 42);
   EXPECT_EQ(registry.size(), 1u);
 }
 
@@ -54,12 +54,12 @@ TEST(KeyedIntrusiveRegistryTest, SetCreatesThenOverwrites) {
   ASSERT_TRUE(registry.set(1, "one", reloco::default_allocator()).has_value());
   auto found = registry.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), "one");
+  EXPECT_EQ(found.value(), "one");
 
   ASSERT_TRUE(registry.set(1, "uno", reloco::default_allocator()).has_value());
   auto again = registry.try_find(1);
   ASSERT_TRUE(again.has_value());
-  EXPECT_EQ(again->get(), "uno");
+  EXPECT_EQ(again.value(), "uno");
   EXPECT_EQ(registry.size(), 1u);
 }
 
@@ -95,7 +95,7 @@ TEST(KeyedIntrusiveRegistryTest, MultipleKeysCoexistAcrossBucketChains) {
   for (int i = 0; i < 20; ++i) {
     auto found = registry.try_find(i);
     ASSERT_TRUE(found.has_value()) << "key=" << i;
-    EXPECT_EQ(found->get(), i * 10);
+    EXPECT_EQ(found.value(), i * 10);
   }
 
   for (int i = 0; i < 20; ++i)
@@ -122,7 +122,7 @@ TEST(KeyedIntrusiveRegistryTest, RehashGrowsBucketArrayAndPreservesEntries) {
   for (int i = 0; i < 10; ++i) {
     auto found = registry.try_find(i);
     ASSERT_TRUE(found.has_value()) << "key=" << i;
-    EXPECT_EQ(found->get(), i);
+    EXPECT_EQ(found.value(), i);
   }
 }
 
@@ -145,5 +145,5 @@ TEST(KeyedIntrusiveRegistryTest, UsableWithASpinLock) {
   ASSERT_TRUE(registry.get_or_create(1, reloco::default_allocator(), 7).has_value());
   auto found = registry.try_find(1);
   ASSERT_TRUE(found.has_value());
-  EXPECT_EQ(found->get(), 7);
+  EXPECT_EQ(found.value(), 7);
 }

@@ -225,17 +225,11 @@ namespace detail {
 /** @brief `tls_provider<T, Tag>::get()` returns `result<T>` by value on
  * backends with no addressable per-thread storage to reference (e.g.
  * `RELOCO_TLS_MODEL_PTHREAD`'s raw-pointer specialization, selected here
- * since `T = void *`), and `result<std::reference_wrapper<T>>` on every
+ * since `T = void *`), and `result<T &>` on every
  * other backend (see `tls_provider.hpp`'s own file-level docs). This
  * unwraps either shape down to the plain `void *` value, so the code
  * below stays portable across every `RELOCO_TLS_MODEL`. */
-template <typename R> [[nodiscard]] inline void *tls_slot_value(const R &value) noexcept {
-  if constexpr (std::is_same_v<R, std::reference_wrapper<void *>>) {
-    return value.get();
-  } else {
-    return value;
-  }
-}
+template <typename R> [[nodiscard]] inline void *tls_slot_value(const R &value) noexcept { return value; }
 
 #if RELOCO_FAULT_INJECTION_UNLIMITED_TLS
 

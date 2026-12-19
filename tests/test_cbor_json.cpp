@@ -548,10 +548,10 @@ TEST_F(JsonValueTest, ParseAndRead) {
   EXPECT_EQ(str(j.value("name", "none")), "eth0");
   EXPECT_EQ(str(j["addrs"].value("x", "none")), "none");
   EXPECT_TRUE(j.contains("up"));
-  EXPECT_EQ(str(j["addrs"].try_get().value().get().type_name()), "array");
+  EXPECT_EQ(str(j["addrs"].try_get().value().type_name()), "array");
   EXPECT_EQ(j.try_at("absent").error(), error::not_found);
   EXPECT_EQ(j.try_at(std::size_t{0}).error(), error::invalid_argument);
-  EXPECT_EQ(j["addrs"].try_get().value().get().try_at(std::size_t{5}).error(), error::out_of_bounds);
+  EXPECT_EQ(j["addrs"].try_get().value().try_at(std::size_t{5}).error(), error::out_of_bounds);
   // The last of repeated keys wins, as when parsing into a map.
   const auto repeated = json::parse(R"({"k":1,"k":2})");
   EXPECT_EQ(repeated.value()["k"].get<int>().value(), 2);
@@ -569,7 +569,7 @@ TEST_F(JsonValueTest, FloatsNeedTheOptIn) {
     const auto bytes = unhex("82f93e00fb3ff199999999999a");
     auto j = json::from_cbor(view(bytes));
     ASSERT_TRUE(j);
-    EXPECT_EQ(j.value()[0].try_get().value().get().float_bits().value(), 0x3ff8000000000000ULL);
+    EXPECT_EQ(j.value()[0].try_get().value().float_bits().value(), 0x3ff8000000000000ULL);
     std::vector<std::byte> out(32);
     auto n = j.value().to_cbor(reloco::span<std::byte>(out.data(), out.size()));
     ASSERT_TRUE(n);
@@ -590,9 +590,9 @@ TEST_F(JsonValueTest, BuildAndModify) {
   ASSERT_TRUE(j.try_set("count", 3U));
   auto list = j.try_set("list", json::array());
   ASSERT_TRUE(list);
-  ASSERT_TRUE(list.value().get().try_push_back(1));
-  ASSERT_TRUE(list.value().get().try_push_back("two"));
-  ASSERT_TRUE(list.value().get().try_push_back(json::object()));
+  ASSERT_TRUE(list.value().try_push_back(1));
+  ASSERT_TRUE(list.value().try_push_back("two"));
+  ASSERT_TRUE(list.value().try_push_back(json::object()));
   EXPECT_EQ(str(j.dump().value().view()), R"({"ok":true,"iface":"eth0","count":3,"list":[1,"two",{}]})");
 
   ASSERT_TRUE(j.try_set("ok", false)); // replaces in place
@@ -604,7 +604,7 @@ TEST_F(JsonValueTest, BuildAndModify) {
 
   EXPECT_TRUE(j.erase("count"));
   EXPECT_FALSE(j.erase("count"));
-  EXPECT_TRUE(j.try_at("list").value().get().erase(std::size_t{1}));
+  EXPECT_TRUE(j.try_at("list").value().erase(std::size_t{1}));
   EXPECT_EQ(str(j.dump().value().view()), R"({"ok":false,"iface":"eth0","list":[1,{}]})");
 
   std::string keys;
@@ -619,7 +619,7 @@ TEST_F(JsonValueTest, BuildAndModify) {
   EXPECT_EQ(values, 2U);
 
   // Moving a child over its own parent.
-  j = std::move(j.try_at("list").value().get());
+  j = std::move(j.try_at("list").value());
   EXPECT_EQ(str(j.dump().value().view()), "[1,{}]");
   j.clear();
   EXPECT_TRUE(j.is_array());
@@ -682,8 +682,8 @@ TEST_F(JsonValueTest, EqualityAndClone) {
   // An array inside an object, parsed or built, is the same value (its entries carry no key).
   json built = json::object();
   ASSERT_TRUE(built.try_set("a", json::array()));
-  ASSERT_TRUE(built.try_at("a").value().get().try_push_back(1));
-  ASSERT_TRUE(built.try_at("a").value().get().try_push_back(2));
+  ASSERT_TRUE(built.try_at("a").value().try_push_back(1));
+  ASSERT_TRUE(built.try_at("a").value().try_push_back(2));
   EXPECT_EQ(json::parse(R"({"a":[1,2]})").value(), built);
   auto cbor = built.to_cbor();
   ASSERT_TRUE(cbor);
@@ -702,9 +702,9 @@ TEST_F(JsonValueTest, DeepValuesUseNoStack) {
     for (int i = 0; i < 200000; ++i) {
       auto next = p->try_push_back(json::object());
       ASSERT_TRUE(next);
-      auto inner = next.value().get().try_set("k", json::array());
+      auto inner = next.value().try_set("k", json::array());
       ASSERT_TRUE(inner);
-      p = &inner.value().get();
+      p = &inner.value();
     }
     auto copy = deep.try_clone();
     ASSERT_TRUE(copy);

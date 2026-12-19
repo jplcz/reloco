@@ -77,7 +77,7 @@
  *   interface. Never actually fails, same rationale as
  *   `RELOCO_TLS_MODEL_THREAD_LOCAL` above.
  *
- * `get()` returns `result<std::reference_wrapper<T>>` rather than
+ * `get()` returns `result<T &>` rather than
  * `result<T &>` (`expected<T, E>` requires its value type to be nothrow
  * move constructible, which no reference type satisfies) wherever the
  * model has genuine addressable per-thread storage to reference
@@ -235,9 +235,9 @@ template <typename T, typename Tag> struct tls_provider {
    * actually fails (no allocation happens); @p alloc is accepted only to
    * keep the same signature as every other `RELOCO_TLS_MODEL`.
    */
-  [[nodiscard]] static inline result<std::reference_wrapper<T>>
+  [[nodiscard]] static inline result<T &>
   get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    return std::ref(slot());
+    return slot();
   }
 
   /**
@@ -406,7 +406,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
    * allocation fails (only possible the first time this thread calls
    * `get()`/`set()` for this `Tag`).
    */
-  [[nodiscard]] static result<std::reference_wrapper<T>>
+  [[nodiscard]] static result<T &>
   get(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     auto ensured = key_holder::ensure(&deleter);
     if (!ensured)
@@ -422,7 +422,7 @@ struct tls_provider<T, Tag, std::enable_if_t<!std::is_pointer_v<T> && !detail::t
     RELOCO_UNSAFE(
         "the key was created by ensure() above, and this thread's value for it is null or what this specialization "
         "stored: a live record this thread allocated, freed only by deleter() at thread exit") {
-      return std::ref(static_cast<record *>(ptr)->value);
+      return static_cast<record *>(ptr)->value;
     }
   }
 
@@ -543,9 +543,9 @@ namespace reloco {
 template <typename T, typename Tag> struct tls_provider {
   /** @brief Gets a reference to the global static instance. Never
    * actually fails -- see the file-level documentation above. */
-  [[nodiscard]] static inline result<std::reference_wrapper<T>>
+  [[nodiscard]] static inline result<T &>
   get([[maybe_unused]] allocator_ref alloc = default_allocator()) noexcept {
-    return std::ref(slot());
+    return slot();
   }
 
   /** @brief Sets the global static instance value. Never actually fails

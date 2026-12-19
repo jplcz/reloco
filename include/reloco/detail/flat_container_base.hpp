@@ -207,7 +207,7 @@ public:
    * exactly as if `try_insert` had been written as two overloads (`const
    * value_type &`/`value_type &&`).
    */
-  [[nodiscard]] result<std::reference_wrapper<value_type>>
+  [[nodiscard]] result<value_type &>
   try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     // Bind through a named functor instance (rather than calling operator() on
     // a temporary `KeyOf{}`) to avoid a GCC -Wdangling-reference false
@@ -231,12 +231,12 @@ public:
   }
 
   template <typename Key>
-  [[nodiscard]] result<std::reference_wrapper<const value_type>>
+  [[nodiscard]] result<const value_type &>
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     auto it = find_pos(key);
     const KeyOf keyOf;
     if (it != data_.end() && !comp_(key, keyOf(*it))) {
-      return std::cref(*it);
+      return *it;
     }
     return reloco::unexpected(error::not_found);
   }

@@ -106,7 +106,7 @@ template <typename T, typename Compare> struct container_ref_traits<flat_set<T, 
   }
 
   static element_type *find(container_type &c, const key_type &key) noexcept {
-    // flat_set's try_find returns result<std::reference_wrapper<const T>>.
+    // flat_set's try_find returns result<const T &>.
     // For associative container refs, we need a mutable T*. We can safely
     // cast away constness if we obtain a mutable iterator/pointer from the underlying vector,
     // or provide a mutable find method on flat_set.
@@ -119,7 +119,7 @@ template <typename T, typename Compare> struct container_ref_traits<flat_set<T, 
     // elements are stored const to protect the key; the mapped value is mutable by the API contract.
     RELOCO_UNSAFE("the set is borrowed mutably (c), and its elements are non-const objects; the caller must not change "
                   "what the ordering or hash reads (see findings: set elements handed out writable)") {
-      return const_cast<element_type *>(&found_res->get());
+      return const_cast<element_type *>(&found_res.value());
     }
   }
 

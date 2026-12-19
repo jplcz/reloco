@@ -177,7 +177,7 @@ TEST(SsoVectorTest, TryEmplaceBackConstructsInPlace) {
   sso_vector<reloco::string, 2> v;
   auto res = v.try_emplace_back(reloco::string_view("xxx"));
   ASSERT_TRUE(res);
-  EXPECT_EQ(res->get().view(), "xxx");
+  EXPECT_EQ(res->view(), "xxx");
   EXPECT_EQ(v[0].view(), "xxx");
 }
 
@@ -326,7 +326,7 @@ TEST(SsoVectorTest, TryAtChecksBounds) {
   ASSERT_TRUE(v.try_push_back(42));
   auto res = v.try_at(0);
   ASSERT_TRUE(res);
-  EXPECT_EQ(res->get(), 42);
+  EXPECT_EQ(res.value(), 42);
   auto bad = v.try_at(1);
   ASSERT_FALSE(bad);
   EXPECT_EQ(bad.error(), error::out_of_bounds);

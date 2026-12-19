@@ -772,13 +772,13 @@ TEST_F(JsonSerializeTest, JsonValuesShareTheirDocumentsAllocator) {
       json doc = json::object(A);
       auto list = doc.try_set("list", nullptr);
       ASSERT_TRUE(list);
-      EXPECT_TRUE(list.value().get().get_allocator() == A); // took the document's allocator
-      ASSERT_TRUE(list.value().get().try_push_back(1));
-      ASSERT_TRUE(list.value().get().try_push_back(json::try_string("s", other.ref()).value())); // copied into A
-      list.value().get() = json(2); // assignment keeps the entry's allocator
-      EXPECT_TRUE(list.value().get().get_allocator() == A);
-      list.value().get() = nullptr;
-      ASSERT_TRUE(list.value().get().try_push_back("t"));
+      EXPECT_TRUE(list.value().get_allocator() == A); // took the document's allocator
+      ASSERT_TRUE(list.value().try_push_back(1));
+      ASSERT_TRUE(list.value().try_push_back(json::try_string("s", other.ref()).value())); // copied into A
+      list.value() = json(2); // assignment keeps the entry's allocator
+      EXPECT_TRUE(list.value().get_allocator() == A);
+      list.value() = nullptr;
+      ASSERT_TRUE(list.value().try_push_back("t"));
       ASSERT_TRUE(doc.try_set("text", json::try_string("u", other.ref()).value()));
       expect_json_uses(doc, A);
       EXPECT_EQ(counted_live<4>, 0);

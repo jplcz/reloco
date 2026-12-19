@@ -81,7 +81,7 @@ public:
                                  const node *root RELOCO_LIFETIMEBOUND) noexcept
       : node_(n), index_(index), root_(root) {}
 
-  [[nodiscard]] reference operator*() const noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] reference operator*() const noexcept {
     RELOCO_ASSERT(node_ != nullptr, "dereferencing a B-tree end() iterator");
     RELOCO_UNSAFE(
         "node_ is a live node of the tree this iterator borrows (begin() and find() are RELOCO_LIFETIMEBOUND), and the "
@@ -89,7 +89,7 @@ public:
       return *std::launder(reinterpret_cast<const T *>(node_->storage) + index_);
     }
   }
-  [[nodiscard]] pointer operator->() const noexcept RELOCO_LIFETIMEBOUND { return &**this; }
+  [[nodiscard]] pointer operator->() const noexcept { return &**this; }
 
   btree_const_iterator &operator++() noexcept {
     RELOCO_ASSERT(node_ != nullptr, "incrementing a B-tree end() iterator");
@@ -352,13 +352,13 @@ public:
    * or the allocator's error; on failure the tree is unchanged. The reference stays valid until the next insertion
    * or removal.
    */
-  [[nodiscard]] result<std::reference_wrapper<value_type>>
+  [[nodiscard]] result<value_type &>
   try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     auto plan = prepare_insert(KeyOf{}(value));
     if (!plan) {
       return reloco::unexpected(plan.error());
     }
-    return std::ref(commit_insert(*plan, std::move(value)));
+    return commit_insert(*plan, std::move(value));
   }
 
   template <typename Key> [[nodiscard]] bool contains(const Key &key) const noexcept {
@@ -366,13 +366,13 @@ public:
   }
 
   template <typename Key>
-  [[nodiscard]] result<std::reference_wrapper<const value_type>>
+  [[nodiscard]] result<const value_type &>
   try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     const const_iterator it = find(key);
     if (it.node_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    return std::cref(*it);
+    return *it;
   }
 
   /** @brief Removes the element with @p key; `error::not_found` if there is none. Never allocates. */
@@ -385,18 +385,18 @@ public:
     return {};
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const value_type>> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const value_type &> try_first() const & noexcept RELOCO_LIFETIMEBOUND {
     if (root_ == nullptr) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::cref(*begin());
+    return *begin();
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const value_type>> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const value_type &> try_last() const & noexcept RELOCO_LIFETIMEBOUND {
     if (root_ == nullptr) {
       return reloco::unexpected(error::container_empty);
     }
-    return std::cref(*std::prev(end()));
+    return *std::prev(end());
   }
 
   auto try_first() const && = delete;

@@ -188,7 +188,7 @@ TEST(TlsSlotTest, ABlockOfCellsIsZeroValidAndPerThread) {
   static_assert(std::is_standard_layout_v<module_block>);
   auto mine = reloco::tls_provider<module_block, module_tag>::get();
   ASSERT_TRUE(mine.has_value());
-  module_block &block = mine->get();
+  module_block &block = mine.value();
   EXPECT_EQ(block.counter, 0);
   EXPECT_FALSE(block.state.is_ready());
   ASSERT_TRUE(block.state.try_with(&make_ok, [](const tracked &) { return 0; }).has_value());
@@ -196,7 +196,7 @@ TEST(TlsSlotTest, ABlockOfCellsIsZeroValidAndPerThread) {
   auto handle_scope = reloco::scope([&](reloco::thread_scope &s) noexcept {
     auto handle = s.spawn([&]() noexcept {
       auto theirs = reloco::tls_provider<module_block, module_tag>::get();
-      other_thread_ready = theirs.has_value() && theirs->get().state.is_ready();
+      other_thread_ready = theirs.has_value() && theirs->state.is_ready();
     });
     ASSERT_TRUE(handle.has_value());
     std::move(*handle).join();

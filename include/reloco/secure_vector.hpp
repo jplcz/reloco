@@ -262,7 +262,7 @@ public:
   }
 
   /** @brief Inserts @p value at @p index, shifting later elements up; wipes @p value after use. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_insert_at(size_type index,
+  [[nodiscard]] result<T &> try_insert_at(size_type index,
                                                                 T value) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > data_.size()) {
       secure_wipe(value);
@@ -306,23 +306,23 @@ public:
   // Element access: fallible tier (reloco::result instead of trapping)
   // -------------------------------------------------------------------------
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_at(index);
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_at(index);
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_front() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_front();
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_front();
   }
-  [[nodiscard]] result<std::reference_wrapper<T>> try_back() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_back();
   }
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_back();
   }
 

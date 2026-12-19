@@ -22,7 +22,7 @@
  * reloco::slot_map<texture> textures;
  * auto key = textures.try_insert(load("grass.png"));
  * if (!key) return reloco::unexpected(key.error());
- * if (auto tex = textures.try_get(*key)) bind(tex->get());
+ * if (auto tex = textures.try_get(*key)) bind(*tex);
  * textures.remove(*key);          // *key is now stale
  * textures.contains(*key);        // false, also once the slot is reused
  * @endcode
@@ -142,19 +142,19 @@ public:
   [[nodiscard]] bool contains(slot_key key) const noexcept { return live_position(key).has_value(); }
 
   /** @brief The value @p key names, or `error::not_found` when the key is null or stale. */
-  [[nodiscard]] result<std::reference_wrapper<T>> try_get(slot_key key) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_get(slot_key key) & noexcept RELOCO_LIFETIMEBOUND {
     const auto pos = live_position(key);
     if (!pos)
       return reloco::unexpected(error::not_found);
-    return std::ref(values_[*pos]);
+    return values_[*pos];
   }
 
   /** @copydoc try_get */
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_get(slot_key key) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get(slot_key key) const & noexcept RELOCO_LIFETIMEBOUND {
     const auto pos = live_position(key);
     if (!pos)
       return reloco::unexpected(error::not_found);
-    return std::cref(values_[*pos]);
+    return values_[*pos];
   }
 
   /** @brief Removes the value @p key names and returns it; none when the key is null or stale. */

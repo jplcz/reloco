@@ -13,7 +13,7 @@
  *
  * 1. **Checked (Default):** `value()`, `operator*`, and `operator->` use
  *    `RELOCO_ASSERT` to trap safely if empty.
- * 2. **Fallible:** `try_value()` returns `result<reference_wrapper<T>>`, and
+ * 2. **Fallible:** `try_value()` returns `result<T &>`, and
  *    `ok_or(error)` bridges the optional directly into a `result<T>` pipeline.
  * 3. **Unsafe:** `unsafe_value()` and `unsafe_ptr()` are explicitly marked
  *    `RELOCO_UNSAFE` and only checked via `RELOCO_DEBUG_ASSERT`.
@@ -27,7 +27,7 @@
  * `Option<T: Copy>` is `Copy`, the optional is trivially copyable, usable in
  * constant expressions, and a move is a copy that leaves the source as it was.
  * For an optional reference, use `optional_ref<T>` (`Option<&T>`), not
- * `optional<std::reference_wrapper<T>>`. See docs/hardened-containers.md.
+ * `optional<T &>`. See docs/hardened-containers.md.
  *
  * It manages memory inline without dynamic allocation and natively integrates
  * with `is_trivially_relocatable<T>` to ensure zero-overhead swaps and moves
@@ -52,6 +52,7 @@
 #include "relocatable.hpp"
 
 #include "detail/nullopt.hpp"
+#include "detail/optional_fwd.hpp"
 #include "optional_ref.hpp"
 
 #include <functional>
@@ -277,7 +278,7 @@ template <> struct optional_move_assign_gate<false> {
 } // namespace detail
 
 template <typename T>
-class RELOCO_OWNER optional
+class RELOCO_OWNER optional<T, detail::optional_owning_t<T>>
     : private detail::optional_storage<T>,
       private detail::optional_copy_ctor_gate<std::is_copy_constructible_v<T>>,
       private detail::optional_move_ctor_gate<std::is_move_constructible_v<T>>,
@@ -430,16 +431,16 @@ public:
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::addressof(value_); }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<T>> try_value() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_value() & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return std::ref(value_); }
+    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return value_; }
   }
 
-  [[nodiscard]] result<std::reference_wrapper<const T>> try_value() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_value() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!has_value_)
       return reloco::unexpected(error::not_found);
-    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return std::cref(value_); }
+    RELOCO_UNSAFE("has_value_ is checked above: value_ is live") { return value_; }
   }
 
   /**

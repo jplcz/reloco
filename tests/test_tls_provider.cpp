@@ -17,10 +17,8 @@ struct int_tag {};
 struct string_tag {};
 struct other_int_tag {};
 
-template <typename> constexpr bool is_reference_wrapper_v = false;
-template <typename U> constexpr bool is_reference_wrapper_v<std::reference_wrapper<U>> = true;
 
-// tls_provider<T, Tag>::get() returns result<std::reference_wrapper<T>> for
+// tls_provider<T, Tag>::get() returns result<T &> for
 // every model/specialization with genuine addressable per-thread storage
 // (every model apart from RELOCO_TLS_MODEL_PTHREAD's raw-pointer/small-
 // trivial specializations, which return result<T> by value instead, since
@@ -30,22 +28,14 @@ template <typename U> constexpr bool is_reference_wrapper_v<std::reference_wrapp
 template <typename Provider> auto get_value() {
   auto result = Provider::get();
   EXPECT_TRUE(result.has_value());
-  using value_type = std::decay_t<decltype(*result)>;
-  if constexpr (is_reference_wrapper_v<value_type>) {
-    return result->get();
-  } else {
-    return *result;
-  }
+  // A copy of the value, whether the model hands out a reference (result<T &>) or a value (result<T>).
+  return std::decay_t<decltype(*result)>(*result);
 }
 template <typename Provider> auto get_value(reloco::allocator_ref alloc) {
   auto result = Provider::get(alloc);
   EXPECT_TRUE(result.has_value());
-  using value_type = std::decay_t<decltype(*result)>;
-  if constexpr (is_reference_wrapper_v<value_type>) {
-    return result->get();
-  } else {
-    return *result;
-  }
+  // A copy of the value, whether the model hands out a reference (result<T &>) or a value (result<T>).
+  return std::decay_t<decltype(*result)>(*result);
 }
 } // namespace
 
