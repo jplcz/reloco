@@ -6,5 +6,5 @@
 
 int main() {
   reloco::string_view view = "value";
-  return view.try_front().has_value() && view.try_front().value().get() == 'v' ? 0 : 1;
+  return view.try_front().has_value() && view.try_front().value() == 'v' ? 0 : 1;
 }

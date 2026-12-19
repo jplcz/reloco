@@ -117,8 +117,8 @@ Rules:
   assert are exempt.
 * **3.5** An unbounded, null-terminated pointer (`c_str()`-style) is **unsafe tier only**
   (`unsafe_c_str()`), with no checked or `try_*` twin.
-* **3.6** `try_*` accessors that return a borrow use `result<std::reference_wrapper<T>>` (never
-  `result<T &>`) or a raw pointer for `try_data()`.
+* **3.6** `try_*` accessors that return a borrow use `result<T &>` (Rust's `Result<&T, E>`), never
+  `result<std::reference_wrapper<T>>`; `try_data()` returns a raw pointer.
 * **3.7** `operator[]`, unary `*` and `->` check their argument (`RELOCO_ASSERT`), as Rust's indexing
   and `unwrap()` do. An operator that does not check (std's `operator[]`, `data()[i]`) belongs to unsafe
   code, however well the index is guarded around it. *(`reloco-unsafe`)*

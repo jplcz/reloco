@@ -387,10 +387,12 @@ reloco::result<int &> find(reloco::span<int> values RELOCO_LIFETIMEBOUND, std::s
   return values[index];
 }
 
+#if defined(__GNUC__) || defined(__clang__) // RELOCO_TRY needs GNU statement expressions.
 reloco::result<int &> second_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) {
   int &found = RELOCO_TRY(find(values, 1));
   return found;
 }
+#endif
 
 } // namespace expected_ref_test
 
@@ -447,8 +449,10 @@ TEST(ExpectedRefTest, CopiesAndMaps) {
   EXPECT_EQ(copy.value(), 4);
   EXPECT_EQ(r.map([](int &v) { return v + 1; }).value(), 41);
   EXPECT_EQ(&r.ok().value(), &values[0]);
+#if defined(__GNUC__) || defined(__clang__)
   EXPECT_EQ(expected_ref_test::second_of(values.as_span()).value(), 5);
   EXPECT_FALSE(expected_ref_test::second_of(values.as_span().first(1)).has_value());
+#endif
 }
 
 TEST(ExpectedRefTest, ComparesTheReferencedValues) {

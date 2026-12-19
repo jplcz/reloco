@@ -289,9 +289,11 @@ class RELOCO_OWNER optional<T, detail::optional_owning_t<T>>
 public:
   using value_type = T;
 
-  RELOCO_SANITIZER_CONSTEXPR optional() noexcept : storage() {}
+  // constexpr whenever the storage's constructor is: always for a trivially copyable T (Rust's Option<T: Copy>), not
+  // when a sanitizer poisons the empty storage of another T.
+  constexpr optional() noexcept : storage() {}
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
-  RELOCO_SANITIZER_CONSTEXPR optional(nullopt_t) noexcept : storage() {}
+  constexpr optional(nullopt_t) noexcept : storage() {}
 
   // mirrors std::expected/std::optional: implicit construction from a value or error is the API.
   constexpr optional(const T &value) noexcept(std::is_nothrow_copy_constructible_v<T>)
