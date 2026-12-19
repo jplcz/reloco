@@ -99,6 +99,9 @@ Also changed:
   intrusive lists, `fd_table`, `inflate`).
 - `ref_cell::try_borrow_mut()`/`borrow_mut()` are `const`.
 - reloco-tidy: a move of a Copy type (trivially copyable and destructible) is a copy, not a move (B5).
+- reloco-tidy: a closure's result borrows only what its body returns from each capture (`[&ts] { return
+  ts.error_here(); }` borrows the source, not `ts`), and a reference member handed out borrows what the object
+  borrows, not the object (B7, B13).
 - `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed
