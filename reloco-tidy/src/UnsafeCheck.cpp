@@ -785,8 +785,10 @@ bool patternMatches(QualType pat, QualType t, llvm::DenseMap<std::pair<unsigned,
       if (pargs[i].getKind() == TemplateArgument::Type && targs[i].getKind() == TemplateArgument::Type) {
         if (!patternMatches(pargs[i].getAsType(), targs[i].getAsType(), bound, depth + 1))
           return false;
+      } else if (pargs[i].isDependent()) {
+        continue; // a value parameter (`array<T, N>`): any value, as `impl<T, const N: usize>` takes every N
       } else if (!pargs[i].structurallyEquals(targs[i])) {
-        return false; // a value argument the pattern leaves open (`array<T, N>`) is not followed: no impl found
+        return false;
       }
     }
     return true;
@@ -794,10 +796,56 @@ bool patternMatches(QualType pat, QualType t, llvm::DenseMap<std::pair<unsigned,
   return pat == t;
 }
 
+bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int depth = 0);
+
+// What a partial specialization's argument, written in its parameters, names once @p bound binds them: a parameter
+// (`T`), or one with its qualifiers taken off (`std::remove_cv_t<T>`). Null for any other form.
+QualType boundType(QualType arg, const llvm::DenseMap<std::pair<unsigned, unsigned>, QualType> &bound) {
+  if (const auto *tst = arg->getAs<TemplateSpecializationType>(); tst && tst->isTypeAlias()) {
+    const TemplateDecl *td = tst->getTemplateName().getAsTemplateDecl();
+    const auto args = tst->template_arguments();
+    if (td && td->getIdentifier() && args.size() == 1 && args[0].getKind() == TemplateArgument::Type &&
+        td->isInStdNamespace()) {
+      const llvm::StringRef n = td->getName();
+      if (n == "remove_cv_t" || n == "remove_const_t" || n == "remove_volatile_t") {
+        const QualType inner = boundType(args[0].getAsType(), bound);
+        return inner.isNull() ? inner : inner.getCanonicalType().getUnqualifiedType();
+      }
+    }
+  }
+  if (const auto *tp = arg.getCanonicalType()->getAs<TemplateTypeParmType>())
+    if (auto it = bound.find({tp->getDepth(), tp->getIndex()}); it != bound.end())
+      return it->second;
+  return {};
+}
+
+// A generic impl that forwards to the trait for its parameter (`is_from_bytes<array<T, N>> :
+// is_from_bytes<remove_cv_t<T>>`), as `impl<T: FromBytes> FromBytes for [T; N]`: whether @p t's bound parameter is
+// from bytes. Nullopt when the impl has no such base.
+std::optional<bool> forwardedImpl(const ClassTemplatePartialSpecializationDecl *ps, const ClassTemplateDecl *trait,
+                                  const llvm::DenseMap<std::pair<unsigned, unsigned>, QualType> &bound,
+                                  std::string &why, int depth) {
+  for (const CXXBaseSpecifier &b : ps->bases()) {
+    const auto *tst = b.getType()->getAs<TemplateSpecializationType>();
+    if (!tst)
+      continue;
+    const TemplateDecl *td = tst->getTemplateName().getAsTemplateDecl();
+    const auto args = tst->template_arguments();
+    if (!td || td->getCanonicalDecl() != trait->getCanonicalDecl() || args.size() != 1 ||
+        args[0].getKind() != TemplateArgument::Type)
+      continue;
+    const QualType of = boundType(args[0].getAsType(), bound);
+    if (of.isNull())
+      continue;
+    return fromBytes(of, trait, why, depth + 1);
+  }
+  return std::nullopt;
+}
+
 // Whether every bit pattern of @p t is a value, as the trait states it: the built-in types as the trait's primary
 // template decides them, a class by its own positive specialization (derive(FromBytes) needs every field FromBytes,
 // not only fields whose bits happen to fit). @p why names what is not.
-bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int depth = 0) {
+bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int depth) {
   t = t.getCanonicalType().getUnqualifiedType();
   if (depth > 8)
     return false;
@@ -833,9 +881,12 @@ bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int
     for (const ClassTemplatePartialSpecializationDecl *ps : partials) {
       const TemplateArgumentList &pa = ps->getTemplateArgs();
       llvm::DenseMap<std::pair<unsigned, unsigned>, QualType> bound;
-      if (pa.size() == 1 && pa[0].getKind() == TemplateArgument::Type &&
-          patternMatches(pa[0].getAsType(), t, bound) && positiveImpl(ps))
+      if (pa.size() != 1 || pa[0].getKind() != TemplateArgument::Type || !patternMatches(pa[0].getAsType(), t, bound))
+        continue;
+      if (positiveImpl(ps))
         return true;
+      if (const std::optional<bool> fwd = forwardedImpl(ps, trait, bound, why, depth))
+        return *fwd;
     }
     why = "'" + rd->getNameAsString() + "' is not declared from bytes";
     return false;

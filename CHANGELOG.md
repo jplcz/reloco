@@ -105,7 +105,8 @@ Also changed:
 - reloco-tidy: an argument holding a borrow (a closure, a view) keeps it for the whole call, so
   `grow(v, [&v] { ... })` with a callee that writes `v` is reported (B2); recursive member functions no longer
   make their results borrow the object itself (B13).
-- reloco-tidy: a generic `is_from_bytes` impl (a partial specialization) counts for the fields it covers (C16).
+- reloco-tidy: a generic `is_from_bytes` impl (a partial specialization) counts for the fields it covers, also
+  one that forwards to its element and takes any length, as `[T; N]` (C16).
 - `string_view` is Send and Sync (`&str`), and so is a `span` of Sync elements (`&[T]`). reloco-tidy treats a
   `RELOCO_STATIC_STR` field as `&'static str`: Send, Sync and not an unsafe field type (D1).
 - reloco-tidy: making a pointer from an address (`reinterpret_cast<T *>(addr)`) is safe, as Rust's

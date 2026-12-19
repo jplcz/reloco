@@ -227,3 +227,31 @@ RULES_FROM_BYTES(c16_bytes_generic::mixed_task); // expect: reloco-unsafe
 void bad_from_bytes_field_outside_the_generic_impl() {
   sink(reloco::is_from_bytes_v<c16_bytes_generic::mixed_task>);
 }
+
+// case: good from_bytes_field_of_a_forwarding_impl
+// An impl that forwards to its element (Rust: `impl<T: FromBytes, const N: usize> FromBytes for [T; N]`) covers a
+// field of `buffer<char, 16>`: char is from bytes, for any length.
+namespace c16_bytes_forward {
+template <typename T, unsigned N> struct buffer {
+  RULES_UNSAFE("indexed only within N") T items[N];
+};
+struct named {
+  unsigned id;
+  buffer<char, 16> name;
+};
+struct flagged {
+  buffer<bool, 4> flags;
+};
+} // namespace c16_bytes_forward
+template <typename T, unsigned N>
+struct RULES_UNSAFE("its only field is its N elements")
+    reloco::is_from_bytes<c16_bytes_forward::buffer<T, N>> : reloco::is_from_bytes<std::remove_cv_t<T>> {};
+RULES_FROM_BYTES(c16_bytes_forward::named);
+void good_from_bytes_field_of_a_forwarding_impl() { sink(reloco::is_from_bytes_v<c16_bytes_forward::named>); }
+
+// case: bad from_bytes_field_the_forwarding_impl_refuses
+// The same impl forwards `buffer<bool, 4>` to bool, which is not from bytes.
+RULES_FROM_BYTES(c16_bytes_forward::flagged); // expect: reloco-unsafe
+void bad_from_bytes_field_the_forwarding_impl_refuses() {
+  sink(reloco::is_from_bytes_v<c16_bytes_forward::flagged>);
+}
