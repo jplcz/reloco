@@ -83,19 +83,13 @@ bool prefix(const Place &a, const Place &b) {
 // Two places overlap when one contains the other. Behind a reference or pointer (`*data`, a parameter's referent)
 // two sibling fields of the referent are disjoint, as Rust's `&mut data.a` and `&mut data.b`; past a reference or
 // pointer member the path reaches another object, which another member may refer to as well, so it is not followed.
-bool overlap(const Place &a, const Place &b, const Body &body) {
+bool overlap(const Place &a, const Place &b) {
   if (a.root != b.root)
     return false;
-  if (a.deref != b.deref) {
-    // What an owner or a view refers to through itself (a box's value, a span's elements) is reached through the
-    // whole object: borrowing or writing the whole of it overlaps that (Rust's `*b` is part of `b: Box<T>`). A
-    // reference or pointer variable is not what it points to.
-    const Place &whole = a.deref ? b : a;
-    const auto *d = body.locals[a.root].decl;
-    if (!d || d->getType()->isReferenceType() || d->getType()->isPointerType())
-      return false;
-    return whole.path.empty();
-  }
+  // What a reference, pointer, iterator or view refers to is not the variable itself. (An owner's element, `*box`,
+  // is the owner's place: Mir lowers it to the owner.)
+  if (a.deref != b.deref)
+    return false;
   if (!a.deref)
     return prefix(a, b) || prefix(b, a);
   const size_t n = std::min(a.path.size(), b.path.size());
@@ -376,12 +370,15 @@ private:
     // A range-for's own range variable: its end iterator is part of the loop's borrow (rule B1, `rangeFor`).
     if (const auto *vd = llvm::dyn_cast_or_null<VarDecl>(body_.locals[op.local].decl); vd && vd->isImplicit())
       return;
+    // Only a variable's own use names a place (an argument held for a call is used where the call ends).
+    if (op.place.root != op.local)
+      return;
     for (unsigned l : live.set_bits()) {
       if (l == op.local || s.moved.test(l) || s.from[op.local].test(l))
         continue;
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
-        if (!exclusive_.test(id) || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place, body_))
+        if (!exclusive_.test(id) || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place))
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
@@ -404,7 +401,7 @@ private:
           continue;
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
-          if (loan.weak || (fresh.closure && loan.closure == fresh.closure) || !overlap(loan.place, fresh.place, body_))
+          if (loan.weak || (fresh.closure && loan.closure == fresh.closure) || !overlap(loan.place, fresh.place))
             continue;
           if (!reported_.insert(fresh.origin.getRawEncoding()).second)
             return;
@@ -470,7 +467,7 @@ private:
           continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
-          if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place, body_))
+          if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))
             continue;
           if (!reported_.insert(op.loc.getRawEncoding()).second)
             return;
@@ -492,7 +489,7 @@ private:
         continue; // its borrows moved on with its value
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
-        if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place, body_))
+        if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place))
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
