@@ -218,7 +218,7 @@ template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_de
   sp_deleter_storage<D> deleter_;
   allocator_ref alloc_;
 
-  sp_control_block_deleter(T *ptr RELOCO_LIFETIMEBOUND, D &&deleter, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
+  sp_control_block_deleter(T *ptr, D &&deleter, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(ptr), deleter_(std::move(deleter)), alloc_(alloc) {}
 
   void destroy_object() noexcept override {
@@ -768,7 +768,7 @@ template <typename T, typename D> constexpr void check_shared_deleter() noexcept
  */
 template <typename T, typename D>
 [[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
-                                                     T *ptr RELOCO_LIFETIMEBOUND, D deleter) noexcept {
+                                                     T *ptr, D deleter) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
     detail::check_shared_deleter<T, D>();
@@ -792,7 +792,7 @@ template <typename T, typename D>
 
 /** @brief `try_adopt_shared` using the process-wide default allocator for the control block. */
 template <typename T, typename D>
-[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(T *ptr RELOCO_LIFETIMEBOUND, D deleter) noexcept {
+[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(T *ptr, D deleter) noexcept {
   return try_adopt_shared<T>(default_allocator(), ptr, std::move(deleter));
 }
 

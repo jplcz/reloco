@@ -137,9 +137,9 @@ template <typename M, bool Ordered> void run_on(M &m, input &in) {
       const auto it = ref.find(key);
       RELOCO_FUZZ_CHECK(r.has_value() == (it != ref.end()));
       if (r) {
-        RELOCO_FUZZ_CHECK(r->get().value == it->second);
+        RELOCO_FUZZ_CHECK(r->value == it->second);
         // Mapped values are mutable in place.
-        r->get().value = ++counter;
+        r->value = ++counter;
         it->second = counter;
       } else {
         RELOCO_FUZZ_CHECK(r.error() == error::not_found);

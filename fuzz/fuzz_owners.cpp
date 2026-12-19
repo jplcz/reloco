@@ -345,7 +345,7 @@ void run_boxed(input &in) {
         auto e = s[a]->try_at(arg);
         RELOCO_FUZZ_CHECK(e.has_value() == (arg < m[a].size()));
         if (e) {
-          e->get().t.value = ++counter;
+          e->t.value = ++counter;
           m[a][arg] = counter;
         }
       }
@@ -369,7 +369,7 @@ void run_boxed(input &in) {
         RELOCO_FUZZ_CHECK(s[i]->size() == m[i].size());
         for (std::size_t k = 0; k < m[i].size(); ++k) {
           auto e = s[i]->try_at(k);
-          RELOCO_FUZZ_CHECK(e.has_value() && e->get().t.value == m[i][k]);
+          RELOCO_FUZZ_CHECK(e.has_value() && e->t.value == m[i][k]);
         }
         expect += static_cast<long>(m[i].size());
       }
@@ -468,10 +468,10 @@ void run_any(input &in) {
       ++expect;
       if (m[i].large) {
         auto g = s[i].try_get<big>();
-        RELOCO_FUZZ_CHECK(g.has_value() && g->get().t.value == m[i].value && g->get().intact());
+        RELOCO_FUZZ_CHECK(g.has_value() && g->t.value == m[i].value && g->intact());
       } else {
         auto g = s[i].try_get<tracked>();
-        RELOCO_FUZZ_CHECK(g.has_value() && g->get().value == m[i].value);
+        RELOCO_FUZZ_CHECK(g.has_value() && g->value == m[i].value);
       }
     }
     RELOCO_FUZZ_CHECK(tracked::live == expect);
@@ -550,7 +550,7 @@ std::vector<std::uint32_t> contents(const values &v) {
   for (std::size_t i = 0; i < v.size(); ++i) {
     const auto e = v.try_at(i);
     RELOCO_FUZZ_CHECK(e.has_value());
-    out.push_back(e->get().value);
+    out.push_back(e->value);
   }
   return out;
 }
@@ -586,7 +586,7 @@ void run_cow(input &in) {
         if (r) {
           if (!owned || arg % 2U == 0) {
             const std::uint32_t v = ++counter;
-            if (r->get().try_push_back(tracked(v))) {
+            if (r->try_push_back(tracked(v))) {
               m.push_back(v);
             }
           }
@@ -707,7 +707,7 @@ void run_inplace_function(input &in) {
 std::uint32_t value_of(const reloco::optional<tracked> &o) {
   const auto v = o.try_value();
   RELOCO_FUZZ_CHECK(v.has_value());
-  return v->get().value;
+  return v->value;
 }
 
 void run_optional(input &in) {

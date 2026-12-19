@@ -105,7 +105,7 @@ template <typename C, bool Doubly, bool HasBack> void run(input &in, reloco::all
 
     auto created = [&](const auto &r, std::size_t where, std::uint32_t value) {
       if (r) {
-        RELOCO_FUZZ_CHECK(!will_fail && r->get().value == value);
+        RELOCO_FUZZ_CHECK(!will_fail && r->value == value);
         me.model.insert(me.model.begin() + static_cast<std::ptrdiff_t>(where), value);
       } else {
         RELOCO_FUZZ_CHECK(will_fail && r.error() == error::allocation_failed);
@@ -172,7 +172,7 @@ template <typename C, bool Doubly, bool HasBack> void run(input &in, reloco::all
           RELOCO_FUZZ_CHECK(r->value == me.model[pos]);
           me.model.erase(me.model.begin() + static_cast<std::ptrdiff_t>(pos));
           RELOCO_FUZZ_CHECK(cur.at_ghost() == (pos == me.model.size())); // moved to the element that followed
-          RELOCO_FUZZ_CHECK(cur.at_ghost() || cur.current().value().get().value == me.model[pos]);
+          RELOCO_FUZZ_CHECK(cur.at_ghost() || cur.current().value().value == me.model[pos]);
         }
       } else {
         auto r = cur.try_remove_next(); // from the ghost: the front
@@ -189,10 +189,10 @@ template <typename C, bool Doubly, bool HasBack> void run(input &in, reloco::all
     }
     case 6: {
       auto f = me.list.try_front();
-      RELOCO_FUZZ_CHECK(f.has_value() == (n > 0) && (!f || f->get().value == me.model.front()));
+      RELOCO_FUZZ_CHECK(f.has_value() == (n > 0) && (!f || f->value == me.model.front()));
       if constexpr (HasBack) {
         auto b = me.list.try_back();
-        RELOCO_FUZZ_CHECK(b.has_value() == (n > 0) && (!b || b->get().value == me.model.back()));
+        RELOCO_FUZZ_CHECK(b.has_value() == (n > 0) && (!b || b->value == me.model.back()));
       }
       break;
     }

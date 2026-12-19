@@ -104,7 +104,7 @@ void run_heap(input &in) {
     alloc_state.fail_next = false;
     RELOCO_FUZZ_CHECK(h.size() == ref.size());
     const auto top = h.try_peek();
-    RELOCO_FUZZ_CHECK(top.has_value() == !ref.empty() && (!top || top->get().v == *ref.rbegin()));
+    RELOCO_FUZZ_CHECK(top.has_value() == !ref.empty() && (!top || top->v == *ref.rbegin()));
     std::multiset<std::uint16_t> seen;
     for (const prio &p : h) {
       seen.insert(p.v);
@@ -159,7 +159,7 @@ void run_lru(input &in) {
       auto it = find(key);
       RELOCO_FUZZ_CHECK(r.has_value() == (it != ref.end()));
       if (r) {
-        RELOCO_FUZZ_CHECK(r->get().value == it->second);
+        RELOCO_FUZZ_CHECK(r->value == it->second);
         ref.splice(ref.begin(), ref, it);
       } else {
         RELOCO_FUZZ_CHECK(r.error() == error::not_found);
@@ -169,7 +169,7 @@ void run_lru(input &in) {
     case 3: {
       auto r = cache.try_peek(key);
       auto it = find(key);
-      RELOCO_FUZZ_CHECK(r.has_value() == (it != ref.end()) && (!r || r->get().value == it->second));
+      RELOCO_FUZZ_CHECK(r.has_value() == (it != ref.end()) && (!r || r->value == it->second));
       RELOCO_FUZZ_CHECK(cache.contains(key) == (it != ref.end()));
       break;
     }
@@ -243,7 +243,7 @@ void run_slot_map(input &in) {
       auto r = m.try_get(key);
       const auto it = live.find(key);
       RELOCO_FUZZ_CHECK(r.has_value() == (it != live.end()) && m.contains(key) == (it != live.end()));
-      RELOCO_FUZZ_CHECK(!r || r->get().value == it->second);
+      RELOCO_FUZZ_CHECK(!r || r->value == it->second);
       break;
     }
     case 3: {

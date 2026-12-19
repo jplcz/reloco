@@ -148,7 +148,7 @@ template <typename Tree, auto Hook, bool RedBlack> void run_tree(input &in) {
     case 5: {
       auto f = t.try_find(key);
       const auto it = ref.find(key);
-      RELOCO_FUZZ_CHECK(f.has_value() == (it != ref.end()) && (!f || &f->get() == it->second));
+      RELOCO_FUZZ_CHECK(f.has_value() == (it != ref.end()) && (!f || &*f == it->second));
       RELOCO_FUZZ_CHECK(t.contains(key) == (it != ref.end()));
       auto lb = t.lower_bound(key);
       auto ub = t.upper_bound(key);
@@ -163,7 +163,7 @@ template <typename Tree, auto Hook, bool RedBlack> void run_tree(input &in) {
       auto last = t.try_last();
       RELOCO_FUZZ_CHECK(first.has_value() == !ref.empty() && last.has_value() == !ref.empty());
       if (first) {
-        RELOCO_FUZZ_CHECK(&first->get() == ref.begin()->second && &last->get() == ref.rbegin()->second);
+        RELOCO_FUZZ_CHECK(&*first == ref.begin()->second && &*last == ref.rbegin()->second);
       }
       break;
     }
@@ -172,7 +172,7 @@ template <typename Tree, auto Hook, bool RedBlack> void run_tree(input &in) {
       RELOCO_FUZZ_CHECK(p.has_value() == !ref.empty());
       if (p) {
         const auto it = (key & 1U) != 0 ? ref.begin() : std::prev(ref.end());
-        RELOCO_FUZZ_CHECK(&p->get() == it->second && !hook<Hook>(p->get()).is_linked());
+        RELOCO_FUZZ_CHECK(&*p == it->second && !hook<Hook>(*p).is_linked());
         ref.erase(it);
       } else {
         RELOCO_FUZZ_CHECK(p.error() == error::container_empty);
@@ -298,7 +298,7 @@ void run_table(input &in) {
     case 5: {
       auto f = t.try_find(key);
       const auto it = ref.find(key);
-      RELOCO_FUZZ_CHECK(f.has_value() == (it != ref.end()) && (!f || &f->get() == it->second));
+      RELOCO_FUZZ_CHECK(f.has_value() == (it != ref.end()) && (!f || &*f == it->second));
       RELOCO_FUZZ_CHECK(t.contains(key) == (it != ref.end()));
       break;
     }

@@ -33,7 +33,7 @@ void check_same(const reloco::secure_vector<secret> &v, const model &ref) {
   RELOCO_FUZZ_CHECK(v.size() == ref.size() && v.capacity() >= v.size());
   for (std::size_t i = 0; i < ref.size(); ++i) {
     auto e = v.try_at(i);
-    RELOCO_FUZZ_CHECK(e.has_value() && e->get() == ref[i]);
+    RELOCO_FUZZ_CHECK(e.has_value() && *e == ref[i]);
   }
   RELOCO_FUZZ_CHECK(!v.try_at(ref.size()).has_value());
 }
@@ -89,7 +89,7 @@ void run(input &in) {
       const secret s = next();
       auto r = v.try_insert_at(at, s);
       if (r) {
-        RELOCO_FUZZ_CHECK(at <= ref.size() && r->get() == s);
+        RELOCO_FUZZ_CHECK(at <= ref.size() && *r == s);
         ref.insert(ref.begin() + static_cast<std::ptrdiff_t>(at), s);
       } else {
         RELOCO_FUZZ_CHECK(at > ref.size() || memory_error(r.error()));
@@ -143,8 +143,8 @@ void run(input &in) {
       auto r = v.try_at(at);
       RELOCO_FUZZ_CHECK(r.has_value() == (at < ref.size()));
       if (r) {
-        r->get() = next();
-        ref[at] = r->get();
+        *r = next();
+        ref[at] = *r;
       }
       break;
     }

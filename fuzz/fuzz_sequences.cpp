@@ -61,7 +61,7 @@ template <typename C> void check_equal(const C &c, const model &ref) {
   RELOCO_FUZZ_CHECK(c.size() == ref.size());
   for (std::size_t i = 0; i < ref.size(); ++i) {
     auto e = c.try_at(i);
-    RELOCO_FUZZ_CHECK(e.has_value() && e->get().value == ref[i]);
+    RELOCO_FUZZ_CHECK(e.has_value() && e->value == ref[i]);
   }
   RELOCO_FUZZ_CHECK(!c.try_at(ref.size()).has_value());
 }
@@ -208,7 +208,7 @@ template <typename C> void run_on(C &c, input &in) {
       auto r = c.try_at(index);
       RELOCO_FUZZ_CHECK(r.has_value() == (index < ref.size()));
       if (r) {
-        r->get().value = ++counter;
+        r->value = ++counter;
         ref[index] = counter;
       }
       break;

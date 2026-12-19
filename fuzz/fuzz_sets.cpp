@@ -98,7 +98,7 @@ template <typename S, bool Ordered, std::size_t Capacity> void run_on(S &s, inpu
     case 2: {
       auto r = s.try_insert(elem(key));
       if (r) {
-        RELOCO_FUZZ_CHECK(r->get().key == key);
+        RELOCO_FUZZ_CHECK(r->key == key);
         RELOCO_FUZZ_CHECK(ref.insert(key).second);
       } else if (r.error() == error::already_exists) {
         RELOCO_FUZZ_CHECK(ref.count(key) == 1);
@@ -131,7 +131,7 @@ template <typename S, bool Ordered, std::size_t Capacity> void run_on(S &s, inpu
         auto l = s.try_last();
         RELOCO_FUZZ_CHECK(f.has_value() == !ref.empty() && l.has_value() == !ref.empty());
         if (f) {
-          RELOCO_FUZZ_CHECK(f->get().key == *ref.begin() && l->get().key == *ref.rbegin());
+          RELOCO_FUZZ_CHECK(f->key == *ref.begin() && l->key == *ref.rbegin());
         }
       }
       break;
