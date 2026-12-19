@@ -723,9 +723,15 @@ private:
       for (auto [p, a] : others) {
         const QualType pt = fd->getParamDecl(p)->getType();
         Sources src;
-        if (pt->isLValueReferenceType())
+        if (pt->isReferenceType()) {
           bind(a, src);
-        else if (facts_.carrier(pt))
+          // A reference to a place that itself borrows (a closure, a view, a temporary built from a borrow) holds
+          // that borrow too for as long as the reference lives (Rust: `&'b Holder<'a>` needs 'a: 'b), so the
+          // call's writes conflict with it: `run(ts, [&ts] { ... })` with `run(Stream &, F &&)`. The callee may
+          // call a closure at any point, so its captures are borrowed for the whole call.
+          if (auto q = placeOf(a); q && !q->deref && facts_.carrier(a->getType().getNonReferenceType()))
+            src.push_back({Source::copyStrong, q->root});
+        } else if (facts_.carrier(pt))
           value(a, src);
         if (src.empty())
           continue;

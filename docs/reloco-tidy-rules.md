@@ -32,14 +32,14 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good | 17 of 17 |
 | [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 7 good | 15 of 15 |
 | [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 16 bad, 13 good | 29 of 29 |
-| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
+| [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
 | [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 5 good | 13 of 13 |
 | [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 4 good | 11 of 11 |
 | [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 3 good | 8 of 8 |
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
-| [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 4 good | 7 of 7 |
+| [B7](#core-b7-closures) | A closure refers to what it captures by reference for as long as the closure (or anything holding it) lives, so the captures must outlive it; calling it does what its body does to them, so a call that mutates a capture conflicts with borrows of it (B1). | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
-| [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 4 good | 10 of 10 |
+| [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 5 good | 11 of 11 |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
 | [C11](#core-c11-static-string) | A pointer type marked static (RELOCO_STATIC_STR) points at storage that lives for the whole program. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
 | [C12](#core-c12-unsafe-blocks) | Unsafe code is marked RELOCO_UNSAFE("reason"), on a block or on a function, and nothing else marks it. | unsafe | 14 bad, 7 good | 21 of 21 |
@@ -228,7 +228,7 @@ All cases: bad: `ref_then_push`, `pointer_then_clear`, `iterator_loop_push`, `vi
 
 An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held.
 
-- **Rust:** "cannot borrow `v` as immutable because it is also borrowed as mutable" in `v.extend(&v)`; a value copied out before the call is fine (two-phase borrows: `v.push(v[0])`).
+- **Rust:** "cannot borrow `v` as immutable because it is also borrowed as mutable" in `v.extend(&v)`, and in `grow(&mut v, || v[0])` (a closure, or any argument holding a borrow, keeps it for the whole call); a value copied out before the call is fine (two-phase borrows: `v.push(v[0])`).
 - **Prevents:** a callee reading memory it frees or moves through the other parameter.
 - **Derived:** which parameters the callee writes, from its body (Facts::writesParam, writesObject).
 - **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
@@ -257,7 +257,7 @@ void good_copy_of_the_element() {
 }
 ```
 
-All cases: bad: `element_of_the_vector_it_grows`, `vector_appended_to_itself`; good: `copy_of_the_element`, `vector_appended_from_another`, `value_copied_before_the_call`.
+All cases: bad: `element_of_the_vector_it_grows`, `vector_appended_to_itself`, `closure_reading_the_vector_it_grows`, `named_closure_reading_the_vector_it_grows`, `holder_of_the_vector_it_grows`; good: `copy_of_the_element`, `vector_appended_from_another`, `value_copied_before_the_call`, `closure_reading_another_vector`.
 
 <a id="core-b3-outlives"></a>
 
@@ -452,7 +452,7 @@ void good_closure_captures_copy() {
 }
 ```
 
-All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `result_of_call_outlives_mutation`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `mutation_between_calls`.
+All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `result_of_call_outlives_mutation`, `closure_result_borrows_capture`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `mutation_between_calls`, `closure_result_borrows_what_capture_borrows`.
 
 <a id="core-b12-struct-lifetimes"></a>
 
@@ -535,7 +535,7 @@ void good_element_copy_outlives_the_table() {
 }
 ```
 
-All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, `member_result_is_the_view`, `table_outlives_what_it_holds`, `element_written_through_a_view`, `element_written_through_an_accessor`; good: `element_copy_outlives_the_table`, `member_result_copies_an_element`, `copied_out_of_a_written_view`, `view_writes_what_outlives_the_table`.
+All cases: bad: `element_copy_outlives_its_source`, `reference_into_the_table`, `member_result_is_the_view`, `table_outlives_what_it_holds`, `element_written_through_a_view`, `element_written_through_an_accessor`; good: `element_copy_outlives_the_table`, `member_result_copies_an_element`, `copied_out_of_a_written_view`, `view_writes_what_outlives_the_table`, `reference_member_hands_out_what_object_borrows`.
 
 ## Core rules: Unsafe operations
 

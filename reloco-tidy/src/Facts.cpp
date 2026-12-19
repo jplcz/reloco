@@ -2396,7 +2396,9 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
   const CXXMethodDecl *key = md->getCanonicalDecl();
   if (auto known = recall(memberInner_, key))
     return *known;
-  const unsigned before = enter(memberInner_, key, false);
+  // A recursion through itself assumes the deepest answer: its returns pass on what this call returns, so the
+  // other returns decide (the fixpoint, as a recursive Rust function is checked against its own signature).
+  const unsigned before = enter(memberInner_, key, true);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;

@@ -102,6 +102,9 @@ Also changed:
 - reloco-tidy: a closure's result borrows only what its body returns from each capture (`[&ts] { return
   ts.error_here(); }` borrows the source, not `ts`), and a reference member handed out borrows what the object
   borrows, not the object (B7, B13).
+- reloco-tidy: an argument holding a borrow (a closure, a view) keeps it for the whole call, so
+  `grow(v, [&v] { ... })` with a callee that writes `v` is reported (B2); recursive member functions no longer
+  make their results borrow the object itself (B13).
 - `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed
