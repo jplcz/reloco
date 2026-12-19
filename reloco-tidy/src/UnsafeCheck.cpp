@@ -10,6 +10,7 @@
 #include "clang/ASTMatchers/ASTMatchFinder.h"
 #include "clang/Lex/Preprocessor.h"
 
+#include "llvm/ADT/DenseMap.h"
 #include "llvm/ADT/StringSwitch.h"
 
 #include <cstdint>
@@ -729,6 +730,64 @@ bool fromBytesTrait(const ClassTemplateDecl *t) {
   return ns && ns->getIdentifier() && ns->getName() == "reloco";
 }
 
+// Whether the partial specialization's pattern @p pat (`box<T>`, `pair<T, int>`) covers the concrete type @p t: a
+// template parameter takes any type, the same one wherever it appears; the rest must be the same. Enough to find the
+// impl that applies, as `impl<T> FromBytes for Box<T>` covers every `Box<_>`, without Sema to deduce.
+bool patternMatches(QualType pat, QualType t, llvm::DenseMap<std::pair<unsigned, unsigned>, QualType> &bound,
+                    int depth = 0) {
+  if (depth > 8)
+    return false;
+  t = t.getCanonicalType();
+  pat = pat.getCanonicalType();
+  if (const auto *tp = pat->getAs<TemplateTypeParmType>()) {
+    // `const T` takes `const char`: the parameter binds what remains once the pattern's qualifiers are taken off.
+    const Qualifiers pq = pat.getLocalQualifiers();
+    Qualifiers tq = t.getLocalQualifiers();
+    if ((tq.getCVRQualifiers() & pq.getCVRQualifiers()) != pq.getCVRQualifiers())
+      return false;
+    tq.removeCVRQualifiers(pq.getCVRQualifiers());
+    const QualType rest(t.getTypePtr(), tq.getAsOpaqueValue());
+    auto [it, fresh] = bound.try_emplace({tp->getDepth(), tp->getIndex()}, rest);
+    return fresh || it->second.getCanonicalType() == rest.getCanonicalType();
+  }
+  if (pat.getLocalQualifiers() != t.getLocalQualifiers())
+    return false;
+  if (const auto *pp = pat->getAs<PointerType>()) {
+    const auto *tp = t->getAs<PointerType>();
+    return tp && patternMatches(pp->getPointeeType(), tp->getPointeeType(), bound, depth + 1);
+  }
+  if (const auto *pa = llvm::dyn_cast<ArrayType>(pat.getTypePtr())) {
+    const auto *ta = llvm::dyn_cast<ArrayType>(t.getTypePtr());
+    if (!ta)
+      return false;
+    const auto *pc = llvm::dyn_cast<ConstantArrayType>(pa);
+    const auto *tc = llvm::dyn_cast<ConstantArrayType>(ta);
+    if (pc && (!tc || pc->getSize() != tc->getSize()))
+      return false;
+    return patternMatches(pa->getElementType(), ta->getElementType(), bound, depth + 1);
+  }
+  if (const auto *ps = pat->getAs<TemplateSpecializationType>()) {
+    const auto *ts = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+    const TemplateDecl *td = ps->getTemplateName().getAsTemplateDecl();
+    if (!ts || !td || ts->getSpecializedTemplate()->getCanonicalDecl() != td->getCanonicalDecl())
+      return false;
+    const llvm::ArrayRef<TemplateArgument> pargs = ps->template_arguments();
+    const llvm::ArrayRef<TemplateArgument> targs = ts->getTemplateArgs().asArray();
+    if (pargs.size() != targs.size())
+      return false;
+    for (size_t i = 0; i < pargs.size(); ++i) {
+      if (pargs[i].getKind() == TemplateArgument::Type && targs[i].getKind() == TemplateArgument::Type) {
+        if (!patternMatches(pargs[i].getAsType(), targs[i].getAsType(), bound, depth + 1))
+          return false;
+      } else if (!pargs[i].structurallyEquals(targs[i])) {
+        return false; // a value argument the pattern leaves open (`array<T, N>`) is not followed: no impl found
+      }
+    }
+    return true;
+  }
+  return pat == t;
+}
+
 // Whether every bit pattern of @p t is a value, as the trait states it: the built-in types as the trait's primary
 // template decides them, a class by its own positive specialization (derive(FromBytes) needs every field FromBytes,
 // not only fields whose bits happen to fit). @p why names what is not.
@@ -762,6 +821,16 @@ bool fromBytes(QualType t, const ClassTemplateDecl *trait, std::string &why, int
             const_cast<ClassTemplateDecl *>(trait)->findSpecialization(arg, pos);
         spec && positiveImpl(spec))
       return true;
+    // A generic impl (`template <typename T> struct is_from_bytes<box<T>> : std::true_type`) covers every box.
+    llvm::SmallVector<ClassTemplatePartialSpecializationDecl *, 4> partials;
+    const_cast<ClassTemplateDecl *>(trait)->getPartialSpecializations(partials);
+    for (const ClassTemplatePartialSpecializationDecl *ps : partials) {
+      const TemplateArgumentList &pa = ps->getTemplateArgs();
+      llvm::DenseMap<std::pair<unsigned, unsigned>, QualType> bound;
+      if (pa.size() == 1 && pa[0].getKind() == TemplateArgument::Type &&
+          patternMatches(pa[0].getAsType(), t, bound) && positiveImpl(ps))
+        return true;
+    }
     why = "'" + rd->getNameAsString() + "' is not declared from bytes";
     return false;
   }

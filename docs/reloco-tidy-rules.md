@@ -46,7 +46,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C13](#core-c13-unsafe-fields) | A field whose value outside code may not set freely is an unsafe field, as in Rust's unsafe-fields proposal: a public field of an unsafe field type. | unsafe | 8 bad, 7 good | 15 of 15 |
 | [C14](#core-c14-aliasing) | Operations that alias memory the type system cannot see are unsafe code. | unsafe | 8 bad, 5 good | 13 of 13 |
 | [C15](#core-c15-uninitialized) | A variable is initialized before it is used, on every path. | uninit, unsafe | 12 bad, 9 good | 21 of 21 |
-| [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 8 bad, 7 good | 15 of 15 |
+| [C16](#core-c16-unsafe-traits) | A trait whose specializations make a promise other code relies on for soundness is an unsafe trait, marked RELOCO_UNSAFE("what a specialization promises") on its primary template; a specialization that can be true is an unsafe implementation, marked RELOCO_UNSAFE("why it holds"). | unsafe | 9 bad, 8 good | 17 of 17 |
 | [C17](#core-c17-invalid-values) | A value is made only from what its type holds. | unsafe | 5 bad, 4 good | 9 of 9 |
 | [C18](#core-c18-promises-and-escapes) | A promise to the optimizer and a way out of the language's rules are unsafe code. | unsafe | 8 bad, 3 good | 11 of 11 |
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 3 good | 6 of 6 |
@@ -811,7 +811,7 @@ struct RULES_UNSAFE("handle holds only a pointer to memory it does not own, neve
 void good_marked_specialization() { sink(c16::relocatable_v<c16::handle> ? 1 : 0); }
 ```
 
-All cases: bad: `unmarked_specialization`, `conditional_specialization`, `sync_without_reason`, `from_bytes_with_a_bool_field`, `from_bytes_with_a_pointer_field`, `from_bytes_with_an_undeclared_class_field`, `from_bytes_forwarded_for_another_type`, `from_bytes_macro_on_a_pointer_holder`; good: `marked_specialization`, `negative_specialization`, `specialization_of_a_safe_trait`, `sync_with_reason`, `from_bytes_derived_from_fields`, `from_bytes_unsafe_impl`, `from_bytes_declared_by_macro`.
+All cases: bad: `unmarked_specialization`, `conditional_specialization`, `sync_without_reason`, `from_bytes_with_a_bool_field`, `from_bytes_with_a_pointer_field`, `from_bytes_with_an_undeclared_class_field`, `from_bytes_forwarded_for_another_type`, `from_bytes_macro_on_a_pointer_holder`, `from_bytes_field_outside_the_generic_impl`; good: `marked_specialization`, `negative_specialization`, `specialization_of_a_safe_trait`, `sync_with_reason`, `from_bytes_derived_from_fields`, `from_bytes_unsafe_impl`, `from_bytes_declared_by_macro`, `from_bytes_field_covered_by_a_generic_impl`.
 
 <a id="core-c17-invalid-values"></a>
 

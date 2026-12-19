@@ -192,3 +192,38 @@ void good_from_bytes_declared_by_macro() { sink(reloco::is_from_bytes_v<c16_byte
 // case: bad from_bytes_macro_on_a_pointer_holder
 RULES_FROM_BYTES(c16_bytes_macro::holder); // expect: reloco-unsafe
 void bad_from_bytes_macro_on_a_pointer_holder() { sink(reloco::is_from_bytes_v<c16_bytes_macro::holder>); }
+
+// case: good from_bytes_field_covered_by_a_generic_impl
+// An impl for every `addr32<T>` (Rust: `unsafe impl<T> FromBytes for Addr32<T>`) covers a field of `addr32<const char>`.
+namespace c16_bytes_generic {
+template <typename T> struct addr32 {
+  unsigned value;
+};
+template <typename A, typename B> struct both {
+  A first;
+  B second;
+};
+struct task {
+  unsigned id;
+  addr32<const char> name;
+  addr32<void> stack;
+};
+struct mixed_task {
+  both<unsigned, float> ids;
+};
+} // namespace c16_bytes_generic
+template <typename T>
+struct RULES_UNSAFE("its only field is an address, which any bits are")
+    reloco::is_from_bytes<c16_bytes_generic::addr32<T>> : std::true_type {};
+template <typename T>
+struct RULES_UNSAFE("both halves are the same from-bytes type")
+    reloco::is_from_bytes<c16_bytes_generic::both<T, T>> : reloco::is_from_bytes<T> {};
+RULES_FROM_BYTES(c16_bytes_generic::task);
+void good_from_bytes_field_covered_by_a_generic_impl() { sink(reloco::is_from_bytes_v<c16_bytes_generic::task>); }
+
+// case: bad from_bytes_field_outside_the_generic_impl
+// The impl for `both<T, T>` says nothing of `both<unsigned, float>`.
+RULES_FROM_BYTES(c16_bytes_generic::mixed_task); // expect: reloco-unsafe
+void bad_from_bytes_field_outside_the_generic_impl() {
+  sink(reloco::is_from_bytes_v<c16_bytes_generic::mixed_task>);
+}
