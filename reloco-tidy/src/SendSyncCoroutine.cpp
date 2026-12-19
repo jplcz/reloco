@@ -86,7 +86,26 @@ const Stmt *visibleBody(const FunctionDecl *fd) {
   return nullptr;
 }
 
-// RELOCO_MAY_MIGRATE / RELOCO_MAY_MIGRATE_IF(cond) / RELOCO_STAYS_ON_THREAD on any declaration of the function.
+// RELOCO_STAYS_ON_THREAD_IF(cond) on a task class, with cond true: every coroutine returning it stays on its thread
+// (reloco::local_task, Rust's future that is not Send).
+bool typeStays(QualType t) {
+  const CXXRecordDecl *rd = recordOf(t);
+  if (!rd)
+    return false;
+  for (const auto *a : rd->specific_attrs<AnnotateAttr>()) {
+    if (a->getAnnotation() != "reloco_stays_on_thread" || a->args_size() == 0)
+      continue;
+    const Expr *cond = *a->args_begin();
+    if (cond->isValueDependent())
+      continue;
+    if (auto v = cond->getIntegerConstantExpr(rd->getASTContext()))
+      return v->getBoolValue();
+  }
+  return false;
+}
+
+// RELOCO_MAY_MIGRATE / RELOCO_MAY_MIGRATE_IF(cond) / RELOCO_STAYS_ON_THREAD on any declaration of the function, or
+// a thread-bound task type it returns.
 std::optional<bool> declaredMigrates(const FunctionDecl *fd) {
   const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
   for (const FunctionDecl *f : {fd, pattern})
@@ -101,6 +120,8 @@ std::optional<bool> declaredMigrates(const FunctionDecl *fd) {
           if (auto v = cond->getIntegerConstantExpr(fd->getASTContext()))
             return v->getBoolValue();
         }
+  if (typeStays(fd->getReturnType()))
+    return false;
   return std::nullopt;
 }
 
@@ -315,6 +336,10 @@ SendSyncCheck::Crossing SendSyncCheck::crossing(const CoroutineSuspendExpr *e) {
                "') resumes the coroutine on another thread";
     return c;
   }
+  // A thread-bound task finishes on the thread that runs it, wherever it came from (its type says so, and each
+  // coroutine returning it is checked).
+  if (typeStays(e->getOperand()->getType()))
+    return c;
   const Origins o = origins(e->getOperand());
   for (const FunctionDecl *fd : o.fns) {
     if (!derivedMigrates(fd) && !declaredMigrates(fd)) {
@@ -612,7 +637,10 @@ void SendSyncCheck::coroutine(const FunctionDecl *fd, ASTContext &ctx) {
     const SourceLocation at = fd->getLocation();
     if (at.isValid() && !sm.isInSystemHeader(sm.getExpansionLoc(at)) &&
         reported_.insert(sm.getExpansionLoc(at).getRawEncoding()).second) {
-      if (anyCrossing)
+      if (anyCrossing && typeStays(fd->getReturnType()))
+        diag(at, "'%0' returns a thread-bound task ('%1'), but it may resume on another thread: %2")
+            << nameOf(fd) << fd->getReturnType().getUnqualifiedType().getAsString() << firstReason;
+      else if (anyCrossing)
         diag(at, "'%0' is declared to stay on its thread, but it may resume on another: %1") << nameOf(fd)
                                                                                               << firstReason;
       else

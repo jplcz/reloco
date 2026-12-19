@@ -29,6 +29,7 @@
 #define REQUIRE_SEND [[clang::annotate("reloco_require_send")]]
 #define MAY_MIGRATE [[clang::annotate("reloco_may_migrate", true)]]
 #define STAYS_ON_THREAD [[clang::annotate("reloco_may_migrate", false)]]
+#define STAYS_ON_THREAD_IF(cond) [[clang::annotate("reloco_stays_on_thread", cond)]]
 
 using rules::sink;
 
@@ -251,3 +252,72 @@ struct sloppy_awaiter {
   }
   void await_resume() noexcept {}
 };
+
+namespace t4_local {
+// A thread-bound task type (reloco::local_task): every coroutine returning it stays on the thread that runs it,
+// which reloco-tidy checks in each body and relies on where the coroutine is not visible.
+template <bool Local> struct STAYS_ON_THREAD_IF(Local) basic_task {
+  struct promise_type {
+    std::coroutine_handle<> cont = std::noop_coroutine();
+    basic_task get_return_object() noexcept {
+      return basic_task{std::coroutine_handle<promise_type>::from_promise(*this)};
+    }
+    std::suspend_always initial_suspend() noexcept { return {}; }
+    struct final_awaiter {
+      bool await_ready() noexcept { return false; }
+      std::coroutine_handle<> await_suspend(std::coroutine_handle<promise_type> h) noexcept { return h.promise().cont; }
+      void await_resume() noexcept {}
+    };
+    final_awaiter final_suspend() noexcept { return {}; }
+    void return_void() noexcept {}
+    void unhandled_exception() noexcept {}
+  };
+  explicit basic_task(std::coroutine_handle<promise_type> h) noexcept : h_(h) {}
+  basic_task(basic_task &&o) noexcept : h_(std::exchange(o.h_, {})) {}
+  ~basic_task() {
+    if (h_)
+      h_.destroy();
+  }
+  bool await_ready() noexcept { return false; }
+  std::coroutine_handle<> await_suspend(std::coroutine_handle<> parent) noexcept {
+    h_.promise().cont = parent;
+    return h_;
+  }
+  void await_resume() noexcept {}
+  std::coroutine_handle<promise_type> h_;
+};
+using local_task = basic_task<true>;
+using any_task = basic_task<false>;
+
+// Type-erased steps: which coroutine they run is not known here.
+local_task (*next_local_step)() noexcept = nullptr;
+any_task (*next_any_step)() noexcept = nullptr;
+} // namespace t4_local
+
+// case: good thread_bound_task_through_pointer
+// The type says the step finishes on this thread, though its coroutine is not visible.
+task good_thread_bound_task_through_pointer() {
+  long n = 0;
+  const local_ref r{&n};
+  RULES_UNSAFE("reads the step pointer, set once before any task runs") { co_await t4_local::next_local_step(); }
+  sink(read(r));
+}
+
+// case: bad plain_task_through_pointer
+// The same step without the bound may finish anywhere.
+task bad_plain_task_through_pointer() {
+  long n = 0;
+  const local_ref r{&n};
+  RULES_UNSAFE("reads the step pointer, set once before any task runs") {
+    co_await t4_local::next_any_step(); // expect: reloco-send-sync
+  }
+  sink(read(r));
+}
+
+// case: bad thread_bound_task_hops
+t4_local::local_task bad_thread_bound_task_hops(const pool &p) { // expect: reloco-send-sync
+  co_await to_pool{p};
+}
+
+// case: good thread_bound_task_stays
+t4_local::local_task good_thread_bound_task_stays(const local_loop &l) { co_await to_loop{l}; }

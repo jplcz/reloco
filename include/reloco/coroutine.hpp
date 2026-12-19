@@ -44,6 +44,7 @@
 #include "expected.hpp"
 
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "waker.hpp"
 #include <coroutine>
 #include <cstddef>
@@ -62,7 +63,15 @@
 
 namespace reloco {
 
-template <typename T = void> class task;
+template <typename T = void, bool Local = false> class task;
+
+/**
+ * @brief A task that never leaves the thread that runs it, as a Rust future that is not Send, run on a `LocalSet`:
+ * its coroutine may not await anything that resumes it on another thread (reloco-tidy checks the body), so a
+ * coroutine awaiting one stays where it is even when it cannot see that coroutine (a function pointer, a vtable).
+ * It is not Send.
+ */
+template <typename T = void> using local_task = task<T, true>;
 
 namespace detail {
 
@@ -126,7 +135,7 @@ private:
 // Everything except `return_value`/`return_void`, which a promise must not
 // declare both of and so live in the `task_promise<T>` / `task_promise<void>`
 // wrappers below. `Derived` is that wrapper (the real promise type).
-template <typename T, typename Derived> class task_promise_core : public coro_promise_base {
+template <typename T, typename Derived, bool Local = false> class task_promise_core : public coro_promise_base {
 public:
   task_promise_core() noexcept {}
   task_promise_core(const task_promise_core &) = delete;
@@ -138,7 +147,7 @@ public:
     }
   }
 
-  RELOCO_CORO_WRAPPER [[nodiscard]] task<T> get_return_object() noexcept;
+  RELOCO_CORO_WRAPPER [[nodiscard]] task<T, Local> get_return_object() noexcept;
 
   std::suspend_always initial_suspend() noexcept { return {}; }
 
@@ -238,7 +247,8 @@ private:
   bool has_ = false;
 };
 
-template <typename T> class task_promise : public task_promise_core<T, task_promise<T>> {
+template <typename T, bool Local = false>
+class task_promise : public task_promise_core<T, task_promise<T, Local>, Local> {
 public:
   // Not a result<bool> into a task<bool>: that would co_return its has_value() (detail::converts_to_value_v).
   template <typename U = T, std::enable_if_t<detail::converts_to_value_v<T, U, void>, int> = 0>
@@ -250,14 +260,15 @@ public:
 
   // Declared on the promise itself (not the CRTP base): some front ends only
   // accept the hook when it is a member of the exact promise type.
-  RELOCO_CORO_WRAPPER static task<T> get_return_object_on_allocation_failure() noexcept;
+  RELOCO_CORO_WRAPPER static task<T, Local> get_return_object_on_allocation_failure() noexcept;
 };
 
-template <> class task_promise<void> : public task_promise_core<void, task_promise<void>> {
+template <bool Local>
+class task_promise<void, Local> : public task_promise_core<void, task_promise<void, Local>, Local> {
 public:
-  void return_void() noexcept { emplace_result(); }
+  void return_void() noexcept { this->emplace_result(); }
 
-  RELOCO_CORO_WRAPPER static task<void> get_return_object_on_allocation_failure() noexcept;
+  RELOCO_CORO_WRAPPER static task<void, Local> get_return_object_on_allocation_failure() noexcept;
 };
 
 } // namespace detail
@@ -286,9 +297,9 @@ public:
  * Drive a top-level task with `resume()` until `done()`, then `take()`.
  * Dropping a task destroys its frame (including a suspended one).
  */
-template <typename T> class [[nodiscard]] RELOCO_CORO_LIFETIMEBOUND task {
+template <typename T, bool Local> class [[nodiscard]] RELOCO_CORO_LIFETIMEBOUND RELOCO_STAYS_ON_THREAD_IF(Local) task {
 public:
-  using promise_type = detail::task_promise<T>;
+  using promise_type = detail::task_promise<T, Local>;
   using value_type = T;
 
   task() noexcept = default;
@@ -373,8 +384,8 @@ public:
   [[nodiscard]] awaiter operator co_await() && noexcept { return awaiter{std::move(*this)}; }
 
 private:
-  friend class detail::task_promise_core<T, detail::task_promise<T>>;
-  friend class detail::task_promise<T>;
+  friend class detail::task_promise_core<T, detail::task_promise<T, Local>, Local>;
+  friend class detail::task_promise<T, Local>;
 
   explicit task(std::coroutine_handle<promise_type> h) noexcept : h_(h) {}
   explicit task(error err) noexcept : err_(err) {}
@@ -402,19 +413,26 @@ template <typename P> [[nodiscard]] waker current_waker(std::coroutine_handle<P>
 }
 
 namespace detail {
-template <typename T, typename D> RELOCO_CORO_WRAPPER task<T> task_promise_core<T, D>::get_return_object() noexcept {
+template <typename T, typename D, bool Local>
+RELOCO_CORO_WRAPPER task<T, Local> task_promise_core<T, D, Local>::get_return_object() noexcept {
   RELOCO_UNSAFE("*this is the promise of a coroutine of type D (task_promise_core is only a base of D), so "
                 "from_promise gets its frame") {
-    return task<T>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this)));
+    return task<T, Local>(std::coroutine_handle<D>::from_promise(static_cast<D &>(*this)));
   }
 }
-template <typename T> RELOCO_CORO_WRAPPER task<T> task_promise<T>::get_return_object_on_allocation_failure() noexcept {
-  return task<T>(error::allocation_failed);
+template <typename T, bool Local>
+RELOCO_CORO_WRAPPER task<T, Local> task_promise<T, Local>::get_return_object_on_allocation_failure() noexcept {
+  return task<T, Local>(error::allocation_failed);
 }
-RELOCO_CORO_WRAPPER inline task<void> task_promise<void>::get_return_object_on_allocation_failure() noexcept {
-  return task<void>(error::allocation_failed);
+template <bool Local>
+RELOCO_CORO_WRAPPER task<void, Local> task_promise<void, Local>::get_return_object_on_allocation_failure() noexcept {
+  return task<void, Local>(error::allocation_failed);
 }
 } // namespace detail
+
+/** @brief A `local_task` stays on its thread: it is neither Send nor Sync (Rust: a future that is not Send). */
+template <typename T> struct is_send<task<T, true>> : std::false_type {};
+template <typename T> struct is_sync<task<T, true>> : std::false_type {};
 
 } // namespace reloco
 

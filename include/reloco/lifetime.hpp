@@ -296,6 +296,19 @@
 #endif
 
 /**
+ * @def RELOCO_STAYS_ON_THREAD_IF
+ * @brief On a task class: where @p cond holds, every coroutine returning it stays on the thread that resumes it, as a
+ * Rust future that is not Send runs on one thread (rule T4). reloco-tidy checks each such coroutine's body, and relies
+ * on it where a coroutine awaits one it cannot see (through a function pointer or a vtable). `reloco::local_task` is
+ * `task` with it set. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_STAYS_ON_THREAD_IF(cond) [[clang::annotate("reloco_stays_on_thread", cond)]]
+#else
+#define RELOCO_STAYS_ON_THREAD_IF(cond)
+#endif
+
+/**
  * @def RELOCO_KEEPS_BORROWS
  * @brief Marks a member function's parameter whose borrows the object keeps until it is destroyed, though the
  * argument itself is moved somewhere the analyzer cannot follow (a thread the object waits for): what the argument

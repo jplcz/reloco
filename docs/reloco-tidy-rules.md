@@ -60,7 +60,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 10 good | 18 of 18 |
 | [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
 | [T3](#core-t3-atomic-context) | Nothing sleeps in atomic context, and what needs atomic context runs only in it. | atomic-context | 19 bad, 12 good | 31 of 31 |
-| [T4](#core-t4-coroutines) | What a coroutine holds across a suspension that may resume it on another thread is Send. | send-sync | 11 bad, 7 good | 18 of 18 |
+| [T4](#core-t4-coroutines) | What a coroutine holds across a suspension that may resume it on another thread is Send. | send-sync | 13 bad, 9 good | 22 of 22 |
 
 ## Library rules
 
@@ -1363,7 +1363,7 @@ task good_local_across_loop_hop(const local_loop &l) {
 }
 ```
 
-All cases: bad: `local_across_pool_hop`, `parameter_across_pool_hop`, `temporary_across_pool_hop`, `child_finishes_elsewhere`, `undeclared_child`, `declared_migrating_child`, `declaration_contradicts_body`, `unknown_task_awaited`, `unbounded_task_parameter`, `spawn_with_thread_bound_parameter`, `awaiter_hides_its_boundary`; good: `local_across_loop_hop`, `local_scope_ends_before_hop`, `synchronized_reference_across_pool_hop`, `child_stays`, `declared_staying_child`, `unknown_task_bounded`, `spawn_with_send_parameters`.
+All cases: bad: `local_across_pool_hop`, `parameter_across_pool_hop`, `temporary_across_pool_hop`, `child_finishes_elsewhere`, `undeclared_child`, `declared_migrating_child`, `declaration_contradicts_body`, `unknown_task_awaited`, `unbounded_task_parameter`, `spawn_with_thread_bound_parameter`, `awaiter_hides_its_boundary`, `plain_task_through_pointer`, `thread_bound_task_hops`; good: `local_across_loop_hop`, `local_scope_ends_before_hop`, `synchronized_reference_across_pool_hop`, `child_stays`, `declared_staying_child`, `unknown_task_bounded`, `spawn_with_send_parameters`, `thread_bound_task_through_pointer`, `thread_bound_task_stays`.
 
 ## Library rules: Borrowing types
 

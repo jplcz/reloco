@@ -10,6 +10,8 @@ examples, is in `docs/reloco-tidy-rules.md`.
 
 - `RELOCO_UNSAFE("reason")`: unsafe blocks and functions (Rust's `unsafe { }` / `unsafe fn`); the reason is required.
 - `unsafe_cell<T>` (Rust's `UnsafeCell`).
+- `local_task<T>`: a task that never leaves the thread running it (a Rust future that is not Send, on a `LocalSet`);
+  reloco-tidy checks each such coroutine stays, and trusts the type where the coroutine is not visible (T4).
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
 - `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.
