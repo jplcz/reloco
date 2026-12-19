@@ -536,10 +536,10 @@ private:
           (hole <= scan) ? (hole < ideal && ideal <= scan) : (hole < ideal || ideal <= scan);
       if (reachable_without_moving)
         continue;
-      // optional's move-assignment already empties the source (Rust
-      // `Option`-style semantics), so slots_[scan] is left empty here
-      // without an explicit reset().
-      slots_[hole] = std::move(slots_[scan]);
+      // take() empties slots_[scan] for every T: a move alone does not when
+      // the slot is trivially copyable (optional<T> is then Copy, as Rust's
+      // Option<T: Copy> is).
+      slots_[hole] = slots_[scan].take();
       hole = scan;
     }
   }

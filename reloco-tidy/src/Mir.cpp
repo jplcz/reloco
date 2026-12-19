@@ -630,6 +630,15 @@ private:
     emit(std::move(op));
   }
 
+  // Rust's Copy: trivially copyable and trivially destructible (Copy cannot have Drop, E0184). Moving one copies it,
+  // so the source keeps its value. A dependent type is not known to be Copy.
+  bool isCopyType(clang::QualType t) const {
+    t = t.getNonReferenceType().getUnqualifiedType();
+    if (t.isNull() || t->isDependentType() || t->isIncompleteType())
+      return false;
+    return t.isTriviallyCopyableType(ctx_) && t.isDestructedType() == clang::QualType::DK_none;
+  }
+
   // The local an xvalue `std::move(x)` / `static_cast<T &&>(x)` moves from.
   const Expr *movedFrom(const Expr *a) {
     a = a->IgnoreParenImpCasts();
@@ -673,6 +682,11 @@ private:
       const QualType pt = fd->getParamDecl(p)->getType();
       if (pt->isRValueReferenceType()) {
         if (const Expr *src = movedFrom(a)) {
+          // A Copy type is copied, not moved (Rust: a move of an i32 leaves it usable): only a read.
+          if (isCopyType(src->getType())) {
+            others.push_back({p, a});
+            continue;
+          }
           effects.push_back({src, AccessKind::move});
           continue;
         }

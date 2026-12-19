@@ -41,6 +41,7 @@ where, not a tutorial.
 | `slot_map.hpp` | `slot_map<T>`, `slot_key` | Dense value storage addressed by generational keys: a removed value's keys go stale and never match again, even after its slot is reused |
 | `bloom_filter.hpp` | `bloom_filter<T, H>` | Probabilistic set: exact "not present", ~1% false positives at 10 bits per value; integer-only sizing |
 | `optional.hpp` | `optional<T>`, `nullopt_t`, `nullopt` | Zero-allocation, conditionally-present value wrapper with tri-tier access |
+| `optional_ref.hpp` | `optional_ref<T>` | A reference or nothing (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable |
 | `tuple.hpp` | `tuple<Ts...>`, `make_tuple`, `tie`, `forward_as_tuple` | `std::tuple` with Rust-style `map`/`zip`/`append`/`concat`, runtime `visit_at` and hardened rvalue access (see [tuple.md](tuple.md)) |
 | `variant.hpp` | `variant<Ts...>`, `overloaded<Fs...>` | `std::variant<Ts...>` with Rust-style `match()` and tri-tier access on top |
 | `function_ref.hpp` | `function_ref<R(Args...)>` | Non-owning, zero-allocation borrow of any callable |
@@ -2489,7 +2490,7 @@ re-derived; only genuine gaps are added:
      "maybe absent" reference-returning accessor into a `result<T>`
      pipeline. `as<T>()` is the `optional`-returning sibling of the same
      tier: like `std::get_if<T>(this)`, but bridges into
-     `optional<std::reference_wrapper<T>>` instead of a raw pointer.
+     `optional_ref<T>` instead of a raw pointer.
   3. **Unsafe:** `unsafe_get<T>()` is explicitly marked
      `RELOCO_UNSAFE` and only checked via
      `RELOCO_DEBUG_ASSERT`, exactly like `optional<T>::unsafe_value()`.

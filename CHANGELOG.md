@@ -13,6 +13,8 @@ examples, is in `docs/reloco-tidy-rules.md`.
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
 - `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.
+- `optional_ref<T>` (Rust's `Option<&T>`): made only from a reference, safe to read, trivially copyable;
+  `optional::as_ref()`/`as_mut()`.
 - `lifetime.hpp`: `RELOCO_SHARED_OWNER`, `RELOCO_FREES(i)`, `RELOCO_LT_INNER`, `RELOCO_REQUIRE_SEND_IF`,
   `RELOCO_MAY_MIGRATE`/`_IF` and `RELOCO_STAYS_ON_THREAD`.
 - reloco-tidy rules B13 (nested lifetimes), T3 (sleeping in atomic context) and T4 (Send across coroutine
@@ -75,6 +77,10 @@ Other breaking changes:
   `lazy_cell::try_get_if_initialized()`; `deferred_allocator_context::try_bound()`.
 - `flatten()`/`flat_map()` over ranges held by value yield elements by value (the references dangled).
 - `arena_mark` is a plain value.
+- `optional<T>` of a trivially copyable `T` is trivially copyable and `constexpr`, as Rust's `Option<T: Copy>`: a
+  move copies and leaves the source as it was (other `T` still empty the source).
+- `optional::as_deref()`/`as_deref_mut()` and `variant::as<T>()` return `optional_ref` instead of
+  `optional<std::reference_wrapper<T>>`.
 
 Also changed:
 
@@ -84,6 +90,7 @@ Also changed:
 - Internals restructured so borrows no longer overlap (`lru_cache`, `intrusive_hash_table`, `channel`, the
   intrusive lists, `fd_table`, `inflate`).
 - `ref_cell::try_borrow_mut()`/`borrow_mut()` are `const`.
+- reloco-tidy: a move of a Copy type (trivially copyable and destructible) is a copy, not a move (B5).
 - `lz4_decompress_block` rejects a block ending with fewer than five literals; `json_reader` reads `-0` as unsigned 0.
 
 ### Removed

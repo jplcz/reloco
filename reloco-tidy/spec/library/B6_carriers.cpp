@@ -21,6 +21,7 @@
 #include <reloco/executor.hpp>
 #include <reloco/function.hpp>
 #include <reloco/inplace_function.hpp>
+#include <reloco/optional_ref.hpp>
 #include <reloco/vector.hpp>
 
 #include <functional>
@@ -177,3 +178,31 @@ void bad_borrowed_descriptor_outlives_its_owner(const reloco::string &path) {
 
 // case: good standard_descriptor_borrows_nothing
 b6_fd::borrowed good_standard_descriptor_borrows_nothing() { return b6_fd::borrowed::out(); }
+
+// case: bad optional_ref_outlives_its_referent
+// An optional reference borrows what it refers to (Rust's Option<&'a T>): it may not outlive it.
+void bad_optional_ref_outlives_its_referent() {
+  reloco::optional_ref<const std::string> found;
+  {
+    const std::string name(40, 'x');
+    found = name; // expect: reloco-borrow
+  }
+  if (found) {
+    sink(found->size());
+  }
+}
+
+// case: good optional_ref_reads_while_the_referent_lives
+std::size_t good_optional_ref_reads_while_the_referent_lives() {
+  const std::string name(40, 'x');
+  const reloco::optional_ref<const std::string> found = name;
+  return found ? found->size() : 0;
+}
+
+// case: bad returned_optional_ref_to_a_local
+// (`return local;` does not compile: a returned local is an rvalue, and an optional_ref of a temporary is deleted.)
+reloco::optional_ref<const int> bad_returned_optional_ref_to_a_local() {
+  const int local = 3;
+  const reloco::optional_ref<const int> found = local; // expect: reloco-borrow
+  return found;
+}

@@ -504,10 +504,10 @@ TEST(OptionalDerefTest, BorrowsThePointee) {
     optional<std::unique_ptr<int>> held(std::move(owner));
     auto ro = held.as_deref();
     ASSERT_TRUE(ro.has_value());
-    EXPECT_EQ(ro->get(), 5);
+    EXPECT_EQ(*ro, 5);
     auto rw = held.as_deref_mut();
     ASSERT_TRUE(rw.has_value());
-    rw->get() = 9;
+    *rw = 9;
     EXPECT_EQ(**held, 9);
 
     optional<std::unique_ptr<int>> empty;
@@ -520,4 +520,39 @@ TEST(OptionalDerefTest, BorrowsThePointee) {
     static_assert(detail_deref_ok<optional<std::unique_ptr<int>>>::value);
     static_assert(!detail_deref_rvalue_ok<optional<std::unique_ptr<int>>>::value);
   }
+}
+
+// A trivially copyable T makes optional<T> trivially copyable and usable in constant expressions, as Rust's
+// Option<T: Copy> is Copy: a move copies, and the source keeps its value.
+static_assert(std::is_trivially_copyable_v<optional<int>>);
+static_assert(std::is_trivially_copyable_v<optional<const char *>>);
+static_assert(!std::is_trivially_copyable_v<optional<std::string>>);
+static_assert(optional<int>(7).has_value());
+static_assert(!optional<int>().has_value());
+static_assert(*optional<int>(7) == 7);
+
+TEST(OptionalTrivialTest, MoveOfACopyTypeCopies) {
+  optional<int> source(3);
+  const optional<int> moved = std::move(source);
+  EXPECT_EQ(*moved, 3);
+  EXPECT_EQ(*source, 3); // as Rust: let b = a; leaves an Option<i32> a usable
+  source = nullopt;
+  EXPECT_FALSE(source.has_value());
+  source.emplace(5);
+  EXPECT_EQ(*source, 5);
+}
+
+TEST(OptionalAsRefTest, BorrowsTheHeldValue) {
+  optional<std::string> held(std::string("text"));
+  const optional_ref<const std::string> ro = held.as_ref();
+  ASSERT_TRUE(ro.has_value());
+  EXPECT_EQ(*ro, "text");
+
+  optional_ref<std::string> rw = held.as_mut();
+  ASSERT_TRUE(rw);
+  rw->append("!");
+  EXPECT_EQ(*held, "text!");
+
+  const optional<std::string> empty;
+  EXPECT_FALSE(empty.as_ref().has_value());
 }

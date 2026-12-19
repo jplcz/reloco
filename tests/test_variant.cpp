@@ -28,7 +28,7 @@ TEST(VariantTest, AsReturnsPresentOptionalOnMatch) {
 
   auto as_int = v.as<int>();
   ASSERT_TRUE(as_int.has_value());
-  EXPECT_EQ(as_int.value().get(), 42);
+  EXPECT_EQ(*as_int, 42);
 
   auto as_string = v.as<std::string>();
   EXPECT_FALSE(as_string.has_value());
@@ -39,7 +39,7 @@ TEST(VariantTest, AsMutableReferenceCanModifyActiveAlternative) {
 
   auto as_int = v.as<int>();
   ASSERT_TRUE(as_int.has_value());
-  as_int.value().get() = 99;
+  *as_int = 99;
 
   EXPECT_EQ(std::get<int>(v), 99);
 }
@@ -49,7 +49,8 @@ TEST(VariantTest, AsConstReturnsConstReference) {
 
   auto as_string = v.as<std::string>();
   ASSERT_TRUE(as_string.has_value());
-  EXPECT_EQ(as_string.value().get(), "const");
+  EXPECT_EQ(*as_string, "const");
+  static_assert(std::is_same_v<decltype(as_string), reloco::optional_ref<const std::string>>);
 }
 
 TEST(VariantTest, MatchDispatchesToActiveAlternative) {

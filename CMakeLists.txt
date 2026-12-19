@@ -438,6 +438,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_span.cpp
         tests/test_span_slice_ops.cpp
         tests/test_static_ref.cpp
+        tests/test_optional_ref.cpp
         tests/test_string_view.cpp
         tests/test_string_view_ops.cpp
         tests/test_string_ops.cpp

@@ -232,35 +232,36 @@ together when adding a new container.
 ## `optional<T>` move semantics: Rust `Option`, not `std::optional`
 
 `reloco::optional<T>`'s move constructor and move-assignment operator
-**always leave the moved-from source empty** (`has_value() == false`),
-exactly like a plain Rust move (checked at compile time) or
-`Option::take()` (checked at run time) -- never `std::optional<T>`'s
-behavior of leaving the source "engaged," still holding a moved-from `T`.
+**leave the moved-from source empty** (`has_value() == false`), exactly
+like a plain Rust move (checked at compile time) or `Option::take()`
+(checked at run time) -- never `std::optional<T>`'s behavior of leaving the
+source "engaged," still holding a moved-from `T`. Any later use (`*a`,
+`a.value()`, ...) traps via `RELOCO_ASSERT` instead of reading stale data.
 
 ```cpp
-reloco::optional<int> a(42);
-reloco::optional<int> b(std::move(a));
+reloco::optional<std::string> a(std::string("text"));
+reloco::optional<std::string> b(std::move(a));
 
-// b.has_value() == true, *b == 42
-// a.has_value() == false -- NOT "true, holding a moved-from int"
+// b.has_value() == true, *b == "text"
+// a.has_value() == false -- NOT "true, holding a moved-from string"
 ```
 
-This is a deliberate safety choice, not an oversight relative to
-`std::optional`. `std::optional<T>::has_value()` is unchanged by being
-moved from, so a moved-from `std::optional<void *>` or
-`std::optional<int>` still reads as "present," silently holding
-whatever unspecified moved-from value `T`'s own move left behind --
-easy to mistake for "moving an optional doesn't touch the source" and a
-recurring source of use-after-move bugs, especially for scalar/pointer
-`T` where there is no obviously-moved-from sentinel the way there is for
-e.g. a moved-from `std::string`/`std::vector`. `reloco::optional<T>`
-closes that gap: after a move, the source is unconditionally empty, so
-any later use (`*a`, `a.value()`, ...) traps via `RELOCO_ASSERT` instead
-of silently reading stale data.
+A trivially copyable `T` (`int`, a pointer, an enum) is the exception, as
+in Rust, where `Option<T: Copy>` is `Copy` and a move is a copy: the
+optional is trivially copyable (so it can sit in a `seqlock`, a ring
+buffer or any type that must be trivially copyable), can be built in a
+constant expression, and the source keeps its value.
 
-`reloco::optional<T>::swap()` already followed this "always leave a
-clean, well-defined state behind" discipline; the move constructor and
-move-assignment operator now match it.
+```cpp
+reloco::optional<int> c(42);
+reloco::optional<int> d(std::move(c)); // c.has_value() == true, *c == 42
+static_assert(std::is_trivially_copyable_v<reloco::optional<int>>);
+static_assert(reloco::optional<int>(7).has_value());
+```
+
+An optional *reference* is `reloco::optional_ref<T>` (Rust's `Option<&T>`),
+not `optional<std::reference_wrapper<T>>`: it is made only from a
+reference, reads without unsafe code, and is trivially copyable.
 
 ## Configure assertion reporting
 

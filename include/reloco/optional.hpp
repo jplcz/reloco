@@ -18,17 +18,16 @@
  * 3. **Unsafe:** `unsafe_value()` and `unsafe_ptr()` are explicitly marked
  *    `RELOCO_UNSAFE` and only checked via `RELOCO_DEBUG_ASSERT`.
  *
- * **Move semantics deliberately diverge from `std::optional<T>`:** moving
- * out of a `reloco::optional<T>` (move-construction or move-assignment)
- * always empties the source (`has_value()` becomes `false` even if it was
- * previously engaged), matching Rust `Option<T>` move/`take()` semantics
- * rather than `std::optional<T>`, which leaves the source engaged with an
- * unspecified moved-from `T` inside. This is a safety feature, not a bug:
- * `std::optional<void *>`/`std::optional<int>` moved-from sources read as
- * "still present" with no obvious moved-from sentinel, which invites
- * accidental use-after-move; `reloco::optional<T>` instead traps on any
- * subsequent access to a moved-from source via `RELOCO_ASSERT`, the same
- * as any other empty optional. See docs/hardened-containers.md for more.
+ * **Move semantics follow Rust, not `std::optional<T>`:** moving out of a
+ * `reloco::optional<T>` (move-construction or move-assignment) empties the
+ * source (`has_value()` becomes `false`), as a Rust move or `Option::take()`
+ * does, rather than leaving it engaged with an unspecified moved-from `T`
+ * inside; a later access traps on `RELOCO_ASSERT` like any empty optional.
+ * The exception is a trivially copyable `T` (`int`, a pointer): as Rust's
+ * `Option<T: Copy>` is `Copy`, the optional is trivially copyable, usable in
+ * constant expressions, and a move is a copy that leaves the source as it was.
+ * For an optional reference, use `optional_ref<T>` (`Option<&T>`), not
+ * `optional<std::reference_wrapper<T>>`. See docs/hardened-containers.md.
  *
  * It manages memory inline without dynamic allocation and natively integrates
  * with `is_trivially_relocatable<T>` to ensure zero-overhead swaps and moves
@@ -52,6 +51,9 @@
 #include "lifetime.hpp"
 #include "relocatable.hpp"
 
+#include "detail/nullopt.hpp"
+#include "optional_ref.hpp"
+
 #include <functional>
 #include <memory>
 #include <new>
@@ -60,21 +62,23 @@
 
 namespace reloco {
 
-struct RELOCO_EXPORT nullopt_t {
-  struct init {};
-  constexpr explicit nullopt_t(init) noexcept {}
-};
-
-inline constexpr nullopt_t nullopt{nullopt_t::init{}};
-
 namespace detail {
+
+/**
+ * @brief Whether `optional<T>` is itself trivially copyable: `T` is trivially copyable, copy-assignable and
+ * destructible. Then the optional is `Copy`, as Rust's `Option<T: Copy>` is: a move is the same trivial copy, and the
+ * source keeps its value.
+ */
+template <typename T>
+inline constexpr bool optional_is_trivial_v = std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T> &&
+                                              std::is_trivially_copy_assignable_v<T>;
 
 /**
  * @brief Storage and special-member logic of `optional<T>`. Kept in a base so
  * `optional` can default its copy/move operations and have them deleted
  * (via the gates below) when `T` is not copyable/movable.
  */
-template <typename T> class optional_storage {
+template <typename T, bool Trivial = optional_is_trivial_v<T>> class optional_storage {
 public:
   RELOCO_SANITIZER_CONSTEXPR optional_storage() noexcept : has_value_(false) {
     RELOCO_UNSAFE("value_ holds no live T (has_value_ is false): only its address is taken, to mark the storage "
@@ -105,10 +109,9 @@ public:
    * `false`), exactly like a plain Rust move does at compile time or
    * `Option::take()` does at runtime -- never leaves behind an engaged
    * optional wrapping an unspecified moved-from `T`, which is easy to
-   * mistake for "moving doesn't touch the source" (it especially
-   * invites bugs with types like `optional<void *>`/`optional<int>`
-   * where a moved-from value looks perfectly ordinary instead of
-   * obviously-moved-from).
+   * mistake for "moving doesn't touch the source". A trivially copyable `T`
+   * uses the specialization below instead: as Rust's `Option<T: Copy>`, a
+   * move copies.
    */
   optional_storage(optional_storage &&other) noexcept(std::is_nothrow_move_constructible_v<T>) : has_value_(false) {
     if (other.has_value_) {
@@ -199,6 +202,40 @@ protected:
   bool has_value_;
 };
 
+/**
+ * @brief Storage of `optional<T>` for a trivially copyable `T`: copying, moving and destroying are trivial, so the
+ * optional is trivially copyable and usable in constant expressions. As Rust's `Option<T: Copy>`, a move is a copy:
+ * the source keeps its value. An empty one is not poisoned for ASan: a trivial copy reads every byte.
+ */
+template <typename T> class optional_storage<T, true> {
+public:
+  constexpr optional_storage() noexcept : dummy_(), has_value_(false) {}
+  // Nullopt converts to an empty optional implicitly, as in std.
+  constexpr optional_storage(nullopt_t) noexcept : dummy_(), has_value_(false) {}
+
+  template <typename... Args>
+  constexpr explicit optional_storage(std::in_place_t,
+                                      Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>)
+      : value_(std::forward<Args>(args)...), has_value_(true) {}
+
+protected:
+  constexpr void destroy() noexcept { has_value_ = false; }
+
+  template <typename... Args> void construct(Args &&...args) noexcept(std::is_nothrow_constructible_v<T, Args...>) {
+    RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
+      new (std::addressof(value_)) T(std::forward<Args>(args)...);
+      has_value_ = true;
+    }
+  }
+
+  // discriminated by the engaged flag; storage for the active alternative only, never type-punned.
+  union {
+    char dummy_;
+    T value_;
+  };
+  bool has_value_;
+};
+
 // Empty bases that conditionally delete a special member of the deriving class.
 template <bool Enabled> struct optional_copy_ctor_gate {};
 template <> struct optional_copy_ctor_gate<false> {
@@ -268,9 +305,11 @@ public:
 
   /**
    * @brief Rust `Option<T>` move semantics, not `std::optional<T>`'s:
-   * moving out of the source always empties it (`has_value()` becomes
+   * moving out of the source empties it (`has_value()` becomes
    * `false`), exactly like a plain Rust move does at compile time or
-   * `Option::take()` does at runtime. Deleted when `T` is not move
+   * `Option::take()` does at runtime. For a trivially copyable `T` the
+   * optional is trivially copyable and a move copies, as Rust's
+   * `Option<T: Copy>` is `Copy`. Deleted when `T` is not move
    * constructible.
    */
   optional(optional &&) = default;
@@ -336,57 +375,57 @@ public:
     }
   }
 
-  [[nodiscard]] T &value() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
 
-  [[nodiscard]] const T &value() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const T &value() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
 
-  [[nodiscard]] T &&value() && noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &&value() && noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::move(value_); }
   }
 
   /** @brief Rust `Option::unwrap()` alias for `value()`. */
-  [[nodiscard]] T &unwrap() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] constexpr T &unwrap() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
   /** @brief Rust `Option::unwrap()` alias for `value()`. */
-  [[nodiscard]] const T &unwrap() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] constexpr const T &unwrap() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
   /** @brief Rust `Option::unwrap()` alias for `value()`. */
-  [[nodiscard]] T &&unwrap() && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).value(); }
+  [[nodiscard]] constexpr T &&unwrap() && noexcept RELOCO_LIFETIMEBOUND { return std::move(*this).value(); }
 
   /**
    * @brief Rust `Option::expect(msg)` equivalent: like `value()`, but
    * @p msg is used as the `RELOCO_ASSERT_MSG` failure message instead of a
    * generic one, for a more actionable trap site.
    */
-  [[nodiscard]] T &expect(const char *RELOCO_STATIC_STR msg) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &expect(const char *RELOCO_STATIC_STR msg) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
   /** @copydoc expect(const char *) & */
-  [[nodiscard]] const T &expect(const char *RELOCO_STATIC_STR msg) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const T &expect(const char *RELOCO_STATIC_STR msg) const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return value_; }
   }
   /** @copydoc expect(const char *) & */
-  [[nodiscard]] T &&expect(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T &&expect(const char *RELOCO_STATIC_STR msg) && noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT_MSG(has_value_, msg);
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::move(value_); }
   }
 
-  [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
-  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] constexpr T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return value(); }
+  [[nodiscard]] constexpr const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return value(); }
 
-  [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::addressof(value_); }
   }
 
-  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(has_value_, "optional has no value");
     RELOCO_UNSAFE("has_value_ is asserted above: value_ is live") { return std::addressof(value_); }
   }
@@ -658,14 +697,14 @@ public:
    * pointer is null. Borrows from `*this`, so it is lvalue-only.
    */
   template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0>
-  [[nodiscard]] optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>
+  [[nodiscard]] optional_ref<const typename detail::pointer_like<Q>::target>
   as_deref() const & noexcept RELOCO_LIFETIMEBOUND {
-    using result_t = optional<std::reference_wrapper<const typename detail::pointer_like<Q>::target>>;
+    using result_t = optional_ref<const typename detail::pointer_like<Q>::target>;
     if (has_value_) {
       if (auto *p = detail::pointer_like<Q>::raw(**this)) {
         RELOCO_UNSAFE("p is the non-null target of the owning pointer this optional holds (owns_pointee): it lives "
                       "while this optional, which the result borrows, holds it") {
-          return result_t(std::cref(*p));
+          return result_t(*p);
         }
       }
     }
@@ -673,18 +712,35 @@ public:
   }
   template <typename Q = T, std::enable_if_t<detail::owns_pointee_v<Q>, int> = 0> void as_deref() const && = delete;
 
+  /** @brief Rust `Option::as_ref`: a reference to the held value, or nothing. Borrows from `*this`. */
+  [[nodiscard]] optional_ref<const T> as_ref() const & noexcept RELOCO_LIFETIMEBOUND {
+    if (!has_value_) {
+      return nullopt;
+    }
+    return **this;
+  }
+  void as_ref() const && = delete;
+
+  /** @brief Rust `Option::as_mut`: a writable reference to the held value, or nothing. Borrows from `*this`. */
+  [[nodiscard]] optional_ref<T> as_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (!has_value_) {
+      return nullopt;
+    }
+    return **this;
+  }
+
   /** @brief Rust `Option::as_deref_mut`: like `as_deref`, with a writable reference to the pointee. */
   template <typename Q = T,
             std::enable_if_t<detail::owns_pointee_v<Q> && !std::is_const_v<typename detail::pointer_like<Q>::target>,
                              int> = 0>
-  [[nodiscard]] optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>
+  [[nodiscard]] optional_ref<typename detail::pointer_like<Q>::target>
   as_deref_mut() & noexcept RELOCO_LIFETIMEBOUND {
-    using result_t = optional<std::reference_wrapper<typename detail::pointer_like<Q>::target>>;
+    using result_t = optional_ref<typename detail::pointer_like<Q>::target>;
     if (has_value_) {
       if (auto *p = detail::pointer_like<Q>::raw(**this)) {
         RELOCO_UNSAFE("p is the non-null target of the owning pointer this optional holds (owns_pointee): it lives "
                       "while this optional, which the result borrows, holds it") {
-          return result_t(std::ref(*p));
+          return result_t(*p);
         }
       }
     }

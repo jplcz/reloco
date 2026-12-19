@@ -50,7 +50,7 @@
  *      convention for bridging into a `result<T>` pipeline. `as<T>()` is
  *      the `optional`-returning sibling of the same tier -- like
  *      `std::get_if<T>(this)`, but bridges into
- *      `optional<std::reference_wrapper<T>>` instead of a raw pointer.
+ *      `optional_ref<T>` instead of a raw pointer.
  *   3. **Unsafe:** `unsafe_get<T>()` is explicitly marked
  *      `RELOCO_UNSAFE` and only checked via
  *      `RELOCO_DEBUG_ASSERT`, exactly like `optional<T>::unsafe_value()`.
@@ -163,28 +163,25 @@ public:
   }
 
   /**
-   * @brief Like `std::get_if<T>(this)`, but returns
-   * `optional<std::reference_wrapper<T>>` instead of a raw pointer:
-   * present and bound to the active alternative if it holds a `T`, empty
-   * otherwise.
+   * @brief Like `std::get_if<T>(this)`, but returns an `optional_ref<T>`
+   * instead of a raw pointer: bound to the active alternative if it holds
+   * a `T`, empty otherwise.
    */
-  template <typename T> [[nodiscard]] auto as() & noexcept RELOCO_LIFETIMEBOUND {
-    using Result = optional<std::reference_wrapper<T>>;
+  template <typename T> [[nodiscard]] optional_ref<T> as() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
       if (auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this)))
-        return Result(std::ref(*value));
+        return optional_ref<T>(*value);
     }
-    return Result(nullopt);
+    return nullopt;
   }
 
   /** @copydoc as() & */
-  template <typename T> [[nodiscard]] auto as() const & noexcept RELOCO_LIFETIMEBOUND {
-    using Result = optional<std::reference_wrapper<const T>>;
+  template <typename T> [[nodiscard]] optional_ref<const T> as() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("get_if returns null or the live alternative of this variant; only a non-null result is read") {
       if (const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this)))
-        return Result(std::cref(*value));
+        return optional_ref<const T>(*value);
     }
-    return Result(nullopt);
+    return nullopt;
   }
 
   /**
