@@ -123,6 +123,8 @@ Also changed:
   old value (now a debug assert).
 - `expected`'s converting constructor turned a `false` `result<bool>` into `true` on gcc 11 and 12.
 - Containers grow on allocators without `reallocate`.
+- `try_adopt_shared` no longer marks its pointer `RELOCO_LIFETIMEBOUND`: the result owns the object, it does not
+  borrow it (clang's `-Wlifetime-safety` reported freeing it after a failed adopt).
 - `vec_deque::clear()` with non-trivial destructors; `json_serialize` with empty byte sequences; `wrapping_mul` of
   narrow types; string padding, replacement, assignment and growth; `token_bucket` overflow;
   `ring_buffer::align_write_head`; `shuffle` self-swaps; `lru_cache::try_put` error handling.
