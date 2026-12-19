@@ -148,8 +148,8 @@ void good_atomic_capture_in_multi_threaded_callback(const mt_reactor &r) {
 // The async_* functions carry the same bound, checked where they are called.
 void bad_unsynchronized_capture_in_multi_threaded_operation_handler(const mt_reactor &r, int fd) {
   reloco::cell<long> got(0);
+  reloco::array<std::byte, 16> buf{}; // before the operation, which keeps it until it ends
   reloco::io::read_some_operation<mt_reactor> op(r);
-  reloco::array<std::byte, 16> buf{};
   reloco::io::async_read_some(op, fd, reloco::span<std::byte>(buf),
                               [&got](reloco::result<std::size_t> n) noexcept { // expect: reloco-send-sync
                                 got.set(n.has_value() ? static_cast<long>(*n) : -1);

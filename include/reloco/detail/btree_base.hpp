@@ -660,7 +660,7 @@ private:
       return static_cast<const internal *>(n)->children[i];
     }
   }
-  static void set_child(node *n, std::size_t i, node *c) noexcept {
+  static void set_child(node *n RELOCO_LIFETIME_CAPTURE_BY(c), std::size_t i, node *c) noexcept {
 
     RELOCO_UNSAFE(
         "private: every caller passes a live internal node, i at most count + 1 (below 2 * B), and a live child c") {

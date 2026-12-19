@@ -20,6 +20,9 @@
 
 #include "BorrowCheck.h"
 
+#include <map>
+#include <set>
+
 #include "Facts.h"
 #include "Mir.h"
 
@@ -47,12 +50,26 @@ namespace {
 using Held = std::pair<LoanId, const clang::FieldDecl *>;
 using LoanSet = std::set<Held>;
 
+using FieldPath = llvm::SmallVector<const clang::FieldDecl *, 2>;
 struct State {
   std::vector<LoanSet> holds;        // per local: the loans it may hold
   std::vector<llvm::BitVector> from; // per local: the locals its loans were copied from, transitively
   llvm::BitVector moved;             // per local: may have been moved from
-  bool operator==(const State &o) const { return holds == o.holds && from == o.from && moved == o.moved; }
+  // Moved-out parts (Rust's partial moves, `drop(x.a)`), sorted: the rest of the local stays usable.
+  std::map<LocalId, std::set<FieldPath>> movedParts;
+  bool operator==(const State &o) const {
+    return holds == o.holds && from == o.from && moved == o.moved && movedParts == o.movedParts;
+  }
 };
+
+// One field path inside the other: `x.a` and `x.a.f` (or `x` and anything).
+bool pathOverlap(llvm::ArrayRef<const clang::FieldDecl *> a, llvm::ArrayRef<const clang::FieldDecl *> b) {
+  const size_t n = std::min(a.size(), b.size());
+  for (size_t i = 0; i < n; ++i)
+    if (a[i] != b[i])
+      return false;
+  return true;
+}
 
 bool prefix(const Place &a, const Place &b) {
   if (a.path.size() > b.path.size())
@@ -122,6 +139,8 @@ public:
           merged.from[l] |= s.from[l];
         }
         merged.moved |= s.moved;
+        for (const auto &[l, parts] : s.movedParts)
+          merged.movedParts[l].insert(parts.begin(), parts.end());
         if (!seen[succ] || !(merged == in_[succ])) {
           in_[succ] = std::move(merged);
           seen[succ] = true;
@@ -160,8 +179,12 @@ private:
     case Op::assignThrough:
       live.set(op.local); // the reference is read to store through it
       break;
-    case Op::assignPartial:
     case Op::write:
+      // Writing through a reference or pointer reads it (Rust's `*r = v` uses `r`).
+      if (op.place.deref)
+        live.set(op.place.root);
+      break;
+    case Op::assignPartial:
     case Op::storageDead:
       break;
     }
@@ -228,7 +251,7 @@ private:
   void step(const Op &op, State &s, const llvm::BitVector *liveAfter) {
     switch (op.kind) {
     case Op::use:
-      if (liveAfter && s.moved.test(op.local))
+      if (liveAfter && (s.moved.test(op.local) || partMoved(s, op.local, op.place.path)))
         reportMovedUse(op);
       break;
     case Op::dropUse:
@@ -240,6 +263,7 @@ private:
       s.from[op.local].reset();
       derive(op, s);
       s.moved.reset(op.local);
+      s.movedParts.erase(op.local);
       break;
     case Op::assignPartial: {
       LoanSet add = strengthen(op, resolve(op.sources, s));
@@ -270,8 +294,26 @@ private:
     case Op::write:
       if (liveAfter)
         conflicts(op, s, *liveAfter);
-      if (op.access == AccessKind::move && op.place.path.empty() && !op.place.deref)
+      if (!op.place.deref && op.place.path.empty() && op.access == AccessKind::move) {
+        if (liveAfter && partMoved(s, op.place.root, op.place.path))
+          reportMovedUse(op, op.place.root); // the whole of a partly moved value
         s.moved.set(op.place.root);
+      }
+      if (!op.place.deref && !op.place.path.empty()) {
+        auto it = s.movedParts.find(op.place.root);
+        if (op.access == AccessKind::move) {
+          if (liveAfter && (s.moved.test(op.place.root) || partMoved(s, op.place.root, op.place.path)))
+            reportMovedUse(op, op.place.root);
+          s.movedParts[op.place.root].insert(FieldPath(op.place.path.begin(), op.place.path.end()));
+        } else if (op.access == AccessKind::write && it != s.movedParts.end()) {
+          // Assigning the moved part itself reinitialises it; assigning inside it is a use (Rust: E0382).
+          if (it->second.erase(FieldPath(op.place.path.begin(), op.place.path.end())) == 0 && liveAfter &&
+              partMoved(s, op.place.root, op.place.path))
+            reportMovedUse(op, op.place.root);
+          if (it->second.empty())
+            s.movedParts.erase(it);
+        }
+      }
       break;
     case Op::storageDead:
       if (liveAfter)
@@ -279,8 +321,19 @@ private:
       s.holds[op.local].clear();
       s.from[op.local].reset();
       s.moved.reset(op.local);
+      s.movedParts.erase(op.local);
       break;
     }
+  }
+
+  static bool partMoved(const State &s, LocalId l, llvm::ArrayRef<const clang::FieldDecl *> path) {
+    auto it = s.movedParts.find(l);
+    if (it == s.movedParts.end())
+      return false;
+    for (const FieldPath &p : it->second)
+      if (pathOverlap(p, path))
+        return true;
+    return false;
   }
 
   // Kept where unseen code may call it: a closure's weak loans become the borrows they stand for.
@@ -464,10 +517,11 @@ private:
     }
   }
 
-  void reportMovedUse(const Op &op) {
+  void reportMovedUse(const Op &op) { reportMovedUse(op, op.local); }
+  void reportMovedUse(const Op &op, LocalId l) {
     if (!reported_.insert(op.loc.getRawEncoding()).second)
       return;
-    check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[op.local].name();
+    check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[l].name();
   }
 
   const Body &body_;

@@ -129,6 +129,27 @@ bool takesElement(const FunctionDecl *fd, unsigned i) {
 
 } // namespace
 
+// Whether what a std container holds may borrow: false only for one with an allocator argument and no other type
+// argument that carries a borrow (a `pmr::string`), whose borrow is its allocator's.
+bool Facts::elementsBorrow(const CXXRecordDecl *rd) {
+  const auto *cs = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  if (!cs)
+    return true;
+  bool allocator = false;
+  for (const TemplateArgument &a : cs->getTemplateArgs().asArray()) {
+    if (a.getKind() != TemplateArgument::Type)
+      continue;
+    const CXXRecordDecl *ard = a.getAsType()->getAsCXXRecordDecl();
+    if (ard && ard->getIdentifier() && ard->getName().contains("allocator")) {
+      allocator = true;
+      continue;
+    }
+    if (carrier(a.getAsType()))
+      return true;
+  }
+  return !allocator;
+}
+
 Facts::StdKind Facts::stdKind(const CXXRecordDecl *rd) {
   if (!rd || !inStd(rd) || !rd->getIdentifier())
     return StdKind::none;
@@ -282,6 +303,18 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
     return false; // elements that borrow nothing
   if (!ctor && !*stdWritesObject(md))
     return false;
+  if (kind == StdKind::owner && !elementsBorrow(md->getParent())) {
+    // It borrows only through its allocator (a `pmr::string`): only an allocator, or a whole container that brings
+    // its own, can bring a borrow in; text or elements are copied into memory it owns.
+    const CXXRecordDecl *rd = pt.getNonReferenceType()->getAsCXXRecordDecl();
+    if (!rd)
+      return false;
+    if (rd->getIdentifier() && rd->getName().contains("allocator"))
+      return true;
+    const auto *ps = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
+    const auto *os = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+    return ps && os && ps->getSpecializedTemplate()->getCanonicalDecl() == os->getSpecializedTemplate()->getCanonicalDecl();
+  }
   return takesElement(fd, i);
 }
 

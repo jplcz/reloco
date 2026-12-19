@@ -122,6 +122,9 @@ public:
 
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
   bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+  // Parameter i's borrow is stored into what parameter j (a reference or pointer) refers to:
+  // `lifetime_capture_by(j)`, Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
+  bool storesParamInto(const clang::FunctionDecl *fd, unsigned i, unsigned j, bool itself = false);
   // The function builds a value from parameter `j` in the storage pointer parameter `k` points to (placement new, as
   // a construct_at helper does): the storage's owner keeps what the value carries.
   bool constructsThrough(const clang::FunctionDecl *fd, unsigned j, unsigned k, bool itself);
@@ -141,6 +144,7 @@ public:
   // signature, as an extern declaration's is in Rust; elsewhere reloco-annotation checks them against the body.
   static bool paramBound(const clang::FunctionDecl *fd, unsigned i);
   static bool paramCapturedByThis(const clang::FunctionDecl *fd, unsigned i);
+  static bool paramCapturedByParam(const clang::FunctionDecl *fd, unsigned i, unsigned j);
   static bool thisBound(const clang::FunctionDecl *fd); // [[clang::lifetimebound]] after the parameter list
   static bool hinted(const clang::FunctionDecl *fd);    // any of the three
   // Rust's named lifetimes, for a signature clang's hints cannot state: RELOCO_LT_RETURN(a) on a function says its
@@ -188,6 +192,7 @@ private:
   std::optional<ResultFrom> stdMemberResult(const clang::CXXMethodDecl *md);
   std::optional<bool> stdWritesObject(const clang::CXXMethodDecl *md);
   std::optional<bool> stdWritesParam(const clang::FunctionDecl *fd, unsigned i);
+  bool elementsBorrow(const clang::CXXRecordDecl *rd);
   std::optional<bool> stdStoresParam(const clang::FunctionDecl *fd, unsigned i, bool itself);
   std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
   std::optional<bool> stdReleasesParam(const clang::FunctionDecl *fd, unsigned i);
@@ -205,7 +210,8 @@ private:
   // origin, a value's the depth of what it refers to. noLevel when it does not.
   int levelOf(const clang::Expr *e, const Origin &o, int depth);
   int callLevel(const clang::FunctionDecl *fd, unsigned i, const clang::Expr *arg, const Origin &o, int depth);
-  bool storesInto(const clang::Stmt *body, const Origin &o, int depth);
+  // into: null for the object (`*this`), else a reference or pointer parameter whose referent is the place.
+  bool storesInto(const clang::Stmt *body, const Origin &o, int depth, const clang::ParmVarDecl *into = nullptr);
   bool releases(const clang::Stmt *body, const Origin &o);
   // The function overwrites `field` of the argument bound to `param`: what it read from there was taken.
   bool takenFrom(const clang::ParmVarDecl *param, const clang::FieldDecl *field);

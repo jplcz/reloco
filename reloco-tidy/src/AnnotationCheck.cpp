@@ -222,6 +222,27 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
       Hint &c = h.capture[i];
       note(false, flows, true, c.needed, c.justified, c.written, c.seen);
     }
+    // Stored into what another parameter refers to (`attach(owner, holder)` setting the holder's backref):
+    // lifetime_capture_by(j), Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
+    for (unsigned j = 0; j < fd->getNumParams(); ++j) {
+      if (j == i)
+        continue;
+      const QualType jt = fd->getParamDecl(j)->getType();
+      if (!jt->isReferenceType() && !jt->isPointerType())
+        continue;
+      const bool intoItself = ref && facts_.storesParamInto(fd, i, j, true);
+      const bool intoFlow = facts_.storesParamInto(fd, i, j, false);
+      const bool intoCarried = intoFlow && !genericCarrier(patternParamType(fd, i));
+      const bool written = Facts::paramCapturedByParam(fd, i, j);
+      if (!intoItself && !intoFlow && !written)
+        continue;
+      // Into a `T &`: what it keeps depends on what T is (Rust's `v: &mut T` with `T: Deserialize<'de>`), so an
+      // instantiation that keeps nothing does not refute the mark.
+      const bool generic = genericCarrier(patternParamType(fd, j));
+      Hint &c = h.captureParam[{i, j}];
+      note(ref ? intoItself : intoCarried, intoItself || intoFlow || (written && generic), written, c.needed,
+           c.justified, c.written, c.seen);
+    }
   }
   namedLifetimes(fd, unseen, hints);
   if (member && hints) {
@@ -831,6 +852,18 @@ void AnnotationCheck::onEndOfTranslationUnit() {
             << p;
       else if (c.seen && c.written && !c.justified)
         diag(p->getLocation(), "%0 is marked lifetime_capture_by(this), but the object never keeps it") << p;
+      for (const auto &[ij, cp] : h.captureParam) {
+        if (ij.first != i || ij.second >= first->getNumParams())
+          continue;
+        const ParmVarDecl *into = first->getParamDecl(ij.second);
+        if (cp.seen && cp.needed && !cp.written)
+          diag(p->getLocation(), "%0 is stored into what %1 refers to: mark it lifetime_capture_by(%2) "
+                                 "(RELOCO_LIFETIME_CAPTURE_BY(%2)) so clang sees the borrow")
+              << p << into << into->getName();
+        else if (cp.seen && cp.written && !cp.justified)
+          diag(p->getLocation(), "%0 is marked lifetime_capture_by(%2), but %1 never keeps it")
+              << p << into << into->getName();
+      }
       const Hint &r = h.releases[i];
       if (r.seen && r.needed && !r.written)
         diag(first->getLocation(), "%0 frees what %1 points to: declare it RELOCO_FREES(%2) so callers that see "

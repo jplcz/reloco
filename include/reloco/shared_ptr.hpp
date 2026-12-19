@@ -767,7 +767,7 @@ template <typename T, typename D> constexpr void check_shared_deleter() noexcept
  * caller's responsibility: it may run on whichever thread releases the last reference.
  */
 template <typename T, typename D>
-[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+[[nodiscard]] result<shared_ptr<T>> try_adopt_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY(ptr),
                                                      T *ptr, D deleter) noexcept {
   RELOCO_UNSAFE(
       "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {

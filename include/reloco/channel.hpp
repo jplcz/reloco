@@ -173,7 +173,7 @@ template <typename T> struct channel_shared {
  * the whole `channel_shared`, whose mutex the caller's lock is holding. */
 template <typename T>
 RELOCO_UNSAFE("callers pass tail: null exactly when head is empty, else the last node of the chain head owns")
-void push_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_t &queue_len,
+void push_node(unique_ptr<channel_node<T>> &head RELOCO_LIFETIME_CAPTURE_BY(tail), channel_node<T> *&tail, std::size_t &queue_len,
                unique_ptr<channel_node<T>> node) noexcept {
   RELOCO_UNSAFE("this function's contract: tail is null exactly when head is empty, else the last node of head's "
                 "chain, so slot is the chain's end") {

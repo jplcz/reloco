@@ -1487,7 +1487,7 @@ template <typename W, typename T> result<void> write(W &w, const T &v, context &
 
 // ---- reader -> T --------------------------------------------------------------------------------------------------
 
-template <typename R, typename T> result<void> read(R &r, data_event e, T &v, context &c) noexcept;
+template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c) noexcept;
 
 template <typename R, typename T> result<void> read_fields(R &r, T &v, context &c) noexcept {
   std::uint64_t seen = 0;
@@ -1576,7 +1576,7 @@ template <typename R, typename S> result<void> read_string(R &r, const data_even
   return n ? result<void>{} : result<void>(reloco::unexpected(n.error()));
 }
 
-template <typename R, typename T> result<void> read(R &r, data_event e, T &v, context &c) noexcept {
+template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LIFETIME_CAPTURE_BY(v), T &v, context &c) noexcept {
   while (e.kind == data_kind::tag) {
     auto n = r.next();
     if (!n) {

@@ -277,3 +277,58 @@ private:
   reloco::guarded_mutex<box> b_;
 };
 } // namespace a2_guard
+
+// Stored into what another parameter refers to: `lifetime_capture_by(holder)` on the stored parameter, as Rust's
+// `fn attach<'a>(owner: &'a Owner, holder: &mut Holder<'a>)`. The mark is derived and checked like
+// `lifetime_capture_by(this)`, and the caller's holder borrows the argument from the call on.
+namespace a2_param {
+struct owner {
+  long id = 0;
+};
+struct holder {
+  reloco::optional<owner &> parent{};
+  void set(owner &o RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { parent = o; }
+};
+void attach(owner &o RELOCO_LIFETIME_CAPTURE_BY(h), holder &h) noexcept { h.set(o); }
+long parent_id(const holder &h) noexcept { return h.parent ? h.parent->id : -1; }
+} // namespace a2_param
+
+// case: good stored_into_another_parameter
+void good_stored_into_another_parameter() {
+  a2_param::owner o;
+  a2_param::holder h;
+  a2_param::attach(o, h);
+  sink(a2_param::parent_id(h));
+}
+
+// case: bad stored_into_another_parameter_unmarked
+namespace a2_param {
+void attach_unmarked(owner &o, holder &h) noexcept { h.set(o); } // expect: reloco-annotation
+} // namespace a2_param
+
+// case: bad marked_but_never_stored_into_parameter
+namespace a2_param {
+void attach_nothing(owner &o RELOCO_LIFETIME_CAPTURE_BY(h), holder &h) noexcept { // expect: reloco-annotation
+  sink(o.id + (h.parent ? 1 : 0));
+}
+} // namespace a2_param
+
+// case: bad holder_outlives_owner_stored_by_parameter
+void bad_holder_outlives_owner_stored_by_parameter() {
+  a2_param::holder h;
+  {
+    a2_param::owner o;
+    a2_param::attach(o, h); // expect: reloco-borrow
+  }
+  sink(a2_param::parent_id(h));
+}
+
+// case: bad holder_outlives_owner_stored_through_guard
+void bad_holder_outlives_owner_stored_through_guard() {
+  reloco::guarded_mutex<a2_param::holder> g;
+  {
+    a2_param::owner o;
+    g.lock()->set(o); // expect: reloco-borrow
+  }
+  sink(a2_param::parent_id(*g.lock()));
+}

@@ -15,6 +15,8 @@
 // written in unsafe code, so they are checked there too.
 #pragma once
 
+#include <map>
+
 #include "Facts.h"
 
 #include "Unsafe.h"
@@ -53,6 +55,7 @@ private:
     llvm::SmallVector<Hint, 4> capture;  // lifetime_capture_by(this) on parameter i
     Hint boundThis;                      // lifetimebound on the implicit object
     llvm::SmallVector<Hint, 4> releases; // RELOCO_FREES naming parameter i
+    std::map<std::pair<unsigned, unsigned>, Hint> captureParam; // lifetime_capture_by(j) on parameter i
   };
   struct ClassHints {
     Hint owner;   // [[gsl::Owner]]

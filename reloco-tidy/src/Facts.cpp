@@ -92,6 +92,48 @@ bool rootedAtThis(const Expr *e) {
   }
 }
 
+// A place inside what reference (or pointer) parameter `p` refers to: `p.x`, `p.*field`, `p->x`, `p.arr[i]`.
+static bool rootedAtParam(const Expr *e, const ParmVarDecl *p) {
+  const bool byPointer = p->getType()->isPointerType();
+  e = strip(e);
+  for (;;) {
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
+      return dre->getDecl() == p && p->getType()->isReferenceType();
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+      const Expr *base = as->getBase()->IgnoreParens();
+      const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(base);
+      if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay)
+        return false;
+      e = strip(decay->getSubExpr());
+      continue;
+    }
+    if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e)) {
+      if (bo->getOpcode() == BO_PtrMemD) {
+        e = strip(bo->getLHS());
+        continue;
+      }
+      if (bo->getOpcode() == BO_PtrMemI) {
+        const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(bo->getLHS()));
+        return byPointer && dre && dre->getDecl() == p;
+      }
+      return false;
+    }
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(u->getSubExpr()));
+      return byPointer && dre && dre->getDecl() == p;
+    }
+    const auto *me = llvm::dyn_cast<MemberExpr>(e);
+    if (!me)
+      return false;
+    const Expr *base = strip(me->getBase());
+    if (me->isArrow()) {
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(base);
+      return byPointer && dre && dre->getDecl() == p;
+    }
+    e = base;
+  }
+}
+
 bool Facts::carrier(QualType t) {
   if (t.isNull() || isStaticString(t))
     return false; // &'static str: it can never dangle
@@ -289,13 +331,34 @@ bool Facts::paramCapturedByThis(const FunctionDecl *fd, unsigned i) {
   for (const FunctionDecl *r : fd->redecls()) {
     if (i >= r->getNumParams())
       continue;
-    if (const auto *a = r->getParamDecl(i)->getAttr<LifetimeCaptureByAttr>()) {
+    for (const auto *a : r->getParamDecl(i)->specific_attrs<LifetimeCaptureByAttr>()) {
       if (a->isThis())
         return true;
-      for (int p : a->params())
-        if (p == LifetimeCaptureByAttr::This)
-          return true;
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(r);
+      if (md && md->isInstance())
+        for (int p : a->params())
+          if (p == LifetimeCaptureByAttr::This)
+            return true;
     }
+  }
+  return false;
+}
+
+// Clang numbers what lifetime_capture_by names from the implicit object: in a member function 0 is `this` and
+// parameter k is k + 1; elsewhere parameter k is k.
+static int captureIndexOf(const FunctionDecl *fd, unsigned param) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  return static_cast<int>(param) + (md && md->isInstance() ? 1 : 0);
+}
+
+bool Facts::paramCapturedByParam(const FunctionDecl *fd, unsigned i, unsigned j) {
+  for (const FunctionDecl *r : fd->redecls()) {
+    if (i >= r->getNumParams())
+      continue;
+    for (const auto *a : r->getParamDecl(i)->specific_attrs<LifetimeCaptureByAttr>())
+      for (int p : a->params())
+        if (p >= 0 && p == captureIndexOf(r, j))
+          return true;
   }
   return false;
 }
@@ -1719,7 +1782,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         return true;
       args = args.drop_front();
     }
-    if (isStd(fd, "move") || isStd(fd, "forward"))
+    if (isStd(fd, "move") || isStd(fd, "forward") || isStd(fd, "addressof"))
       return !args.empty() && flows(args[0], o, depth + 1);
     if (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd))))
       return false;
@@ -1733,11 +1796,18 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
 
 // Whether `body` stores a borrow flowing from `o` into its object: assigns it to a member, or passes it to a
 // member's function that stores it.
-bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
+bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl *into) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     const Origin *o;
+    const ParmVarDecl *into = nullptr;
     bool found = false;
+    // The place stored into: the object, or what parameter `into` refers to.
+    bool rootIs(const Expr *e) const {
+      if (into)
+        return rootedAtParam(e, into);
+      return llvm::isa<CXXThisExpr>(strip(e)) || rootedAtThis(e);
+    }
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
     bool atThis(const Expr *e) const {
       e = strip(e);
@@ -1749,10 +1819,14 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       // `self.m.lock().insert(x)` needs `x` to outlive the object's lifetime parameter.
       int locals = 0;
       for (int hops = 0; hops < 8; ++hops) {
-        if (llvm::isa<CXXThisExpr>(e) || rootedAtThis(e))
+        if (rootIs(e))
           return true;
         if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow()) {
           e = strip(me->getBase());
+          continue;
+        }
+        if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e); bo && bo->getOpcode() == BO_PtrMemD) {
+          e = strip(bo->getLHS()); // `(holder.*field)`
           continue;
         }
         // `*p`, `&x`: the place they lead to (a range-for's element is `*__begin`).
@@ -1788,7 +1862,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
         // A reference into the object; a pointer into it (a guard's `operator->`, an array's `begin()`); or a
         // borrowing value it hands out (`lock()`, an iterator).
         const bool arrow = rt->isPointerType();
-        const bool lent = !rt->isReferenceType() && !rt->isPointerType() && rt->isRecordType() && facts->carrier(rt);
+        const bool lent = !rt->isReferenceType() && !rt->isPointerType() && rt->isRecordType() && facts->carrier(rt) &&
+                          (static_cast<int>(facts->memberResult(md)) & static_cast<int>(Facts::ResultFrom::object));
         // A pointer or lent value reaches what it borrows (the mutex the object lent a guard), not only itself.
         const Facts::ResultFrom from = facts->memberResult(md);
         // As memberElement: memory the object borrows (an iterator's element, a view's) is kept by it as well.
@@ -1820,7 +1895,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       if (!md || !obj || depth > 8 || obj->getType()->isPointerType() || !md->getReturnType()->isReferenceType() ||
           facts->memberResult(md) == Facts::ResultFrom::nothing)
         return false;
-      return rootedAtThis(strip(obj)) || memberElement(obj, depth + 1);
+      return rootIs(obj) || memberElement(obj, depth + 1);
     }
     // The object's own memory: its members, and what an owned pointer member points to (a Vec's buffer).
     bool ownPlace(const Expr *e) const {
@@ -1839,9 +1914,9 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
       if (through) {
         const auto *me = llvm::dyn_cast<MemberExpr>(strip(through));
         const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
-        return f && rootedAtThis(me) && facts->ownedField(f);
+        return f && rootIs(me) && facts->ownedField(f);
       }
-      return rootedAtThis(e);
+      return rootIs(e);
     }
     bool VisitBinaryOperator(BinaryOperator *b) {
       found |= b->getOpcode() == BO_Assign && ownPlace(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
@@ -1892,7 +1967,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
         at = c->getArg(0);
       else if (!llvm::isa<MemberExpr>(at) || !at->getType()->isArrayType())
         return true; // otherwise only a byte-array member, decayed: `new (storage_) T(...)`, as inplace_function
-      found |= rootedAtThis(at) && facts->carrier(n->getAllocatedType()) && facts->flowsFrom(n->getInitializer(), *o);
+      found |= rootIs(at) && facts->carrier(n->getAllocatedType()) && facts->flowsFrom(n->getInitializer(), *o);
       return !found;
     }
     // The object's own buffer, as a pointer: `static_cast<T *>(data_) + n`, directly or through a local so made.
@@ -1914,7 +1989,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
         }
         const auto *me = llvm::dyn_cast<MemberExpr>(e);
         const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
-        return f && f->getType()->isPointerType() && rootedAtThis(me) && facts->ownedField(f);
+        return f && f->getType()->isPointerType() && rootIs(me) && facts->ownedField(f);
       }
     }
     // A helper that constructs in the object's own buffer from the origin: `try_construct(alloc, ptr, args...)`.
@@ -1951,6 +2026,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int) {
   } v;
   v.facts = this;
   v.o = &o;
+  v.into = into;
   v.TraverseStmt(const_cast<Stmt *>(body));
   return v.found;
 }
@@ -2068,6 +2144,35 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
             result = ce->getConstructor()->getParamDecl(k)->getType().getNonReferenceType()->isPointerType() &&
                      !ce->getArg(k)->getType()->isNullPtrType() && flowsFrom(ce->getArg(k), o);
     }
+  --depth_;
+  return settle(stores_, key, result, before);
+}
+
+bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool itself) {
+  if (!fd || i == j || i >= fd->getNumParams() || j >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+    return false;
+  const QualType into = fd->getParamDecl(j)->getType();
+  if (!into->isReferenceType() && !into->isPointerType())
+    return false;
+  if (into->getPointeeType().isConstQualified())
+    return false; // nothing is stored through a const view (interior mutability aside)
+  if (honorHints && paramCapturedByParam(fd, i, j))
+    return true;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def) // its hints are its signature
+    return paramCapturedByParam(fd, i, j);
+  if (depth_ > maxDepth)
+    return cutoff(false);
+  // Keys apart from storesParam's (which stay below 2^16): the top bit set.
+  const auto key = std::make_pair(def, 0x80000000u | ((i * 64 + j) * 2 + (itself ? 1 : 0)));
+  if (auto known = recall(stores_, key))
+    return *known;
+  const unsigned before = enter(stores_, key, false);
+  ++depth_;
+  Origin o;
+  o.param = def->getParamDecl(i);
+  o.throughCopies = !itself;
+  const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
   --depth_;
   return settle(stores_, key, result, before);
 }
@@ -2468,6 +2573,21 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
 }
 
 bool Facts::lambdaWritesCapture(const LambdaExpr *le, const ValueDecl *captured) {
+  // A generic lambda's template body leaves its calls unresolved: what its instantiations write, when there are any.
+  if (le->isGenericLambda())
+    if (const CXXMethodDecl *op = le->getCallOperator())
+      if (const FunctionTemplateDecl *ft = op->getDescribedFunctionTemplate()) {
+        bool any = false;
+        for (const FunctionDecl *spec : ft->specializations()) {
+          if (!spec->getBody())
+            continue;
+          any = true;
+          if (writesVia(spec->getBody(), captured, 0))
+            return true;
+        }
+        if (any)
+          return false;
+      }
   return writesVia(le->getBody(), captured, 0);
 }
 

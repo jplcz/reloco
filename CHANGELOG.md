@@ -17,6 +17,8 @@ examples, is in `docs/reloco-tidy-rules.md`.
   `RELOCO_IO_PLATFORM_HEADER` names the header of a `RELOCO_IO_PLATFORM`; `io::task_handle` joins or aborts a task.
 - reloco-tidy: a static built only of atomics, locks and constants (an array of atomics) is safe to use, as a Rust
   `static` of a Sync type (C14).
+- reloco-tidy: `lifetime_capture_by(param)` is derived and checked like `lifetime_capture_by(this)`, and the
+  argument's holder borrows it at the call (A2).
 - `is_from_bytes_v<T>` and `RELOCO_FROM_BYTES(T)` (zerocopy's `FromBytes`), with `from_ref`, `bytes_of_mut` and
   `read_from_prefix<T>`.
 - `static_ref<T>` and `static_ptr<T>` (Rust's `&'static T` and `Option<&'static T>`); they carry no borrow.
@@ -153,6 +155,11 @@ Also changed:
 - reloco-tidy: a member that stores an argument through a lock guard, a range-for element, a local reference or an
   `optional<T &>` assignment now needs (and justifies) `lifetime_capture_by(this)`; passing a `&` argument on to a
   member that stores it is no longer reported as a use while the object borrows it (A2).
+- reloco-tidy, found by porting rustc's borrow-check tests (`reloco-tidy/spec/rustc`): writing through a reference
+  uses it; assigning to a value with a destructor drops the old one; an argument's borrow starts where it is
+  evaluated; a closure argument's writes are the call's, and so are a lambda's called where it is made (B1, B7,
+  B8); moving a member out leaves the rest usable and the member moved (B5). `pmr` containers copy the text they
+  are given.
 - `json_reader` and `cbor_reader` errors are final.
 - Builds: gcc 11 and 12; GCC warnings (`crc.hpp`, `expected<void, E>`, tests); macOS (`io/posix.ipp`); MSVC
   (`thread_scope::spawn`, io callbacks that take no handle). Clang builds add `-Wshadow-uncaptured-local`, so they

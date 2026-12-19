@@ -431,7 +431,7 @@ public:
   /** @brief Starts @p op; the `async_*` functions call this. @p handler gets the outcome on the reactor. */
   template <typename Handler>
   void start(Op op, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             value_ptr<const cancel_signal> cancel) noexcept {
+             value_ptr<const cancel_signal> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     static_assert(std::is_nothrow_invocable_v<Handler &, result<value_type>>,
                   "io: the handler must be callable noexcept with result<T>");
     RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
