@@ -49,6 +49,7 @@ API:
 ### Added
 
 - `RELOCO_UNSAFE`, `unsafe_cell<T>`, `phantom_borrow<T>`/`RELOCO_PHANTOM_BORROW`.
+- `RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(params)`: `this` and parameters capture one argument, on every clang.
 - `optional<T &>` (`optional_ref<T>`), `expected<T &, E>`, `optional::as_ref()`/`as_mut()`.
 - `static_ref<T>`/`static_ptr<T>` (`&'static T`).
 - `is_from_bytes_v<T>`/`RELOCO_FROM_BYTES(T)`, `from_ref`, `bytes_of_mut`, `read_from_prefix<T>`.
@@ -96,7 +97,8 @@ API:
   `lru_cache::try_put` errors; `json_serialize` with empty byte sequences.
 - `basic_reactor::poll` runs each object at most once per pass; `json_reader`/`cbor_reader` errors are final;
   `pmr` containers copy their text; `try_adopt_shared` no longer claims to borrow.
-- Builds: gcc 11/12, GCC warnings, macOS, MSVC; clang adds `-Wshadow-uncaptured-local`.
+- Builds: gcc 11/12, GCC warnings, macOS, MSVC, clang 21 (`io/reactor.hpp`); clang adds
+  `-Wshadow-uncaptured-local`.
 
 ### reloco-tidy v2
 
@@ -107,6 +109,8 @@ API:
   E0713); uninitialized use (E0381).
 - Raw pointers and `value_ptr` hold no borrow that conflicts, only one that must not dangle (`*mut T`).
 - Header functions and template instantiations are checked.
+- A member function that stores its object into a parameter (`cmds.add_all(shell)`) lends the object to it:
+  derived, and marked `RELOCO_LIFETIME_CAPTURE_BY(param)` after the parameter list.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 

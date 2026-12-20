@@ -34,6 +34,9 @@ struct Origin {
   // False: a result of code the analyzer cannot see (an indirect call, no definition) does not flow from its
   // arguments; the enclosing function's declaration says instead.
   bool opaqueFlows = true;
+  // A store into a raw pointer (or value_ptr) does not count: it keeps only a borrow that must not dangle, as Rust's
+  // `*mut T` (an intrusive back-link set by `menu.add(item)`).
+  bool skipRawStores = false;
 };
 
 class Facts {

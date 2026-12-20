@@ -1938,12 +1938,14 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     }
     bool VisitBinaryOperator(BinaryOperator *b) {
       found |= b->getOpcode() == BO_Assign && ownPlace(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
+               !(o->skipRawStores && Facts::rawPointerType(b->getLHS()->getType())) &&
                facts->flowsFrom(b->getRHS(), *o);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !ownPlace(c->getArg(0)) ||
-          !facts->carrier(c->getArg(0)->getType()))
+          !facts->carrier(c->getArg(0)->getType()) ||
+          (o->skipRawStores && Facts::rawPointerType(c->getArg(0)->getType())))
         return true;
       // A copy or move assignment copies the value, as a copy constructor does; another assignment operator
       // stores what its own body stores.
@@ -2248,6 +2250,7 @@ bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
   Origin o;
   o.anyThis = true;
   o.throughCopies = !itself;
+  o.skipRawStores = true;
   const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
   --depth_;
   return settle(stores_, key, result, before);
