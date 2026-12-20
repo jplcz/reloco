@@ -90,6 +90,7 @@ that is missing or wrong.
 | `RELOCO_LIFETIME_CAPTURE_BY_THIS` / `RELOCO_LIFETIME_CAPTURE_BY(x)` | The parameter is stored in the object (or in `x`) |
 | `RELOCO_OWNER` / `RELOCO_POINTER` | The class owns memory it hands out references to (`gsl::Owner`), or the class is a view (`gsl::Pointer`) |
 | `RELOCO_SHARED_OWNER` | A reference-counted co-owner, like Rust's `Rc` |
+| `RELOCO_PIN_LINK` | An immovable link that unlinks itself as it goes (`pin_list_hook`): its links keep no borrow, like Rust's `Pin` + `Drop` |
 | `RELOCO_FREES(i)` | A function with no visible body frees its parameter `i` |
 | `RELOCO_LT(a)`, `RELOCO_LT_RETURN(a)`, `RELOCO_LT_THIS(a)` | Named lifetimes, for a function with no visible body whose result borrows something other than what elision says |
 | `RELOCO_STATIC_STR` | The parameter must be a string with static storage |

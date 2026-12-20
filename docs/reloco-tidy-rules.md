@@ -97,7 +97,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [D2](#library-d2-thread-borrows) | A thread may borrow a local only inside a scope, which joins it before the scope returns. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
 | [D3](#library-d3-guarded-data) | Data a lock protects is reached only while that lock is held: through the guard, and no reference or pointer into it outlives the guard. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
 | [D4](#library-d4-globals) | A mutable object with static storage is reached by every thread, so it must be Sync: an atomic, a lock, or state guarded by one. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 1 good | 2 of 2 |
-| [E1](#library-e1-pinning) | An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 1 good | 3 of 3 |
+| [E1](#library-e1-pinning) | An object whose address is held elsewhere (a member pointing into the object itself, a list or registry it is linked into) may not be moved or copied while that address is held: the copy is at another address and the original dies. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [E2](#library-e2-async-operations) | A buffer or object handed to an operation that completes later (a reactor read, a timer callback, a submitted request) is borrowed until the operation completes or its cancellation is confirmed, not only until the call that started it returns. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
 | [E3](#library-e3-coroutines) | A coroutine frame outlives the call that created it. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
 | [E4](#library-e4-allocators) | Memory is returned to the allocator that handed it out. | borrow, send-sync, static-string, uninit, unsafe | 1 bad, 2 good | 3 of 3 |
@@ -2699,8 +2699,9 @@ An object whose address is held elsewhere (a member pointing into the object its
 
 - **Rust:** Pin<&mut T> for !Unpin types; self-referential types cannot be moved once pinned; safe code keeps an index instead of a pointer into itself, and a move that re-points the address is unsafe code.
 - **Prevents:** reaching the moved-from or destroyed original through a stale self-pointer or registration.
+- **Declared:** RELOCO_PIN_LINK on a link that cannot move and unlinks itself as it goes (reloco::pin_list_hook): storing into its links, or reading them, keeps no borrow; its shape is checked.
 - **Derived:** members initialised from the object's own address or its other members (`cur_(buf_)`); moves and copies of objects other code has borrowed (B1); the class's move and copy operations.
-- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`, `reloco-annotation`
 - **Spec:** `reloco-tidy/spec/library/E1_pinning.cpp`
 
 Reported (`self_pointer_survives_move`):
@@ -2755,7 +2756,7 @@ void good_self_pointer_fixed_on_move() {
 }
 ```
 
-All cases: bad: `self_pointer_survives_move`, `linked_node_moved_by_container`; good: `self_pointer_fixed_on_move`.
+All cases: bad: `self_pointer_survives_move`, `linked_node_moved_by_container`, `pin_link_that_can_move`, `pin_link_that_never_unlinks`; good: `self_pointer_fixed_on_move`, `pinned_node_used_while_linked`, `pinned_node_destroyed_while_linked`.
 
 <a id="library-e2-async-operations"></a>
 

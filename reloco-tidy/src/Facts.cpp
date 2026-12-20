@@ -594,6 +594,21 @@ bool Facts::sharedOwner(const CXXRecordDecl *rd) {
   return pattern && marked(pattern);
 }
 
+bool Facts::pinLink(const CXXRecordDecl *rd) {
+  if (!rd)
+    return false;
+  auto marked = [](const CXXRecordDecl *r) {
+    for (const auto *a : r->specific_attrs<AnnotateAttr>())
+      if (a->getAnnotation() == "reloco_pin_link")
+        return true;
+    return false;
+  };
+  if (marked(rd))
+    return true;
+  const CXXRecordDecl *pattern = rd->getTemplateInstantiationPattern();
+  return pattern && marked(pattern);
+}
+
 bool Facts::phantomBorrow(const CXXRecordDecl *rd) {
   if (!rd)
     return false;
@@ -1678,6 +1693,11 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (llvm::isa<CXXThisExpr>(e))
     return o.anyThis || o.field;
   if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+    // A link of a pinned-link class (RELOCO_PIN_LINK) carries no lifetime: what it reaches unlinks itself as it goes,
+    // so reading it borrows neither the link nor what holds it (Rust's raw links under Pin and Drop).
+    if (const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+        f && f->getType()->isPointerType() && pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent())))
+      return false;
     const Expr *base = strip(me->getBase());
     if (llvm::isa<CXXThisExpr>(base))
       return o.anyThis || (o.field && me->getMemberDecl() == o.field);
@@ -1936,16 +1956,23 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       }
       return rootIs(e);
     }
+    // A link of a pinned-link class (RELOCO_PIN_LINK): it unlinks itself as it goes, and what it links does too, so
+    // the store keeps no borrow (Rust's intrusive list nodes under Pin and Drop).
+    static bool pinLinkPlace(const Expr *e) {
+      const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+      const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
+      return f && Facts::pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent()));
+    }
     bool VisitBinaryOperator(BinaryOperator *b) {
       found |= b->getOpcode() == BO_Assign && ownPlace(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
-               !(o->skipRawStores && Facts::rawPointerType(b->getLHS()->getType())) &&
+               !(o->skipRawStores && Facts::rawPointerType(b->getLHS()->getType())) && !pinLinkPlace(b->getLHS()) &&
                facts->flowsFrom(b->getRHS(), *o);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !ownPlace(c->getArg(0)) ||
           !facts->carrier(c->getArg(0)->getType()) ||
-          (o->skipRawStores && Facts::rawPointerType(c->getArg(0)->getType())))
+          (o->skipRawStores && Facts::rawPointerType(c->getArg(0)->getType())) || pinLinkPlace(c->getArg(0)))
         return true;
       // A copy or move assignment copies the value, as a copy constructor does; another assignment operator
       // stores what its own body stores.

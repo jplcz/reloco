@@ -189,6 +189,20 @@
 #endif
 
 /**
+ * @def RELOCO_PIN_LINK
+ * @brief Declares a class a pinned link, like the node of tokio's intrusive `LinkedList` with `Pin` and `Drop`: it
+ * cannot move, and it unlinks itself as it goes, so its pointer members never outlive what they point at. Storing
+ * into its links keeps no borrow of the node linked. reloco-tidy's `reloco-annotation` checks the shape behind the
+ * promise: copy and move are deleted, and the destructor unlinks. `reloco::pin_list_hook` is the one reloco declares;
+ * place it after the class key. Compiles to nothing for GCC/MSVC.
+ */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_PIN_LINK [[clang::annotate("reloco_pin_link")]]
+#else
+#define RELOCO_PIN_LINK
+#endif
+
+/**
  * @def RELOCO_FREES
  * @brief Declares that a function frees (or gives up, as `realloc` does) what the parameters it names point to,
  * counting from 0, like a Rust `extern` function whose signature takes ownership. reloco-tidy derives this from a

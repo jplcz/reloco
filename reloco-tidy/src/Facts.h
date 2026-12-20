@@ -190,6 +190,9 @@ public:
   // Declared RELOCO_PHANTOM_BORROW, as Rust's PhantomData<&'a T>: it holds nothing, yet carries a borrow of what
   // its constructor's reference parameters name.
   static bool phantomBorrow(const clang::CXXRecordDecl *rd);
+  // Declared RELOCO_PIN_LINK: an immovable link that unlinks itself as it goes (Pin and Drop); stores into its
+  // pointer members keep no borrow.
+  static bool pinLink(const clang::CXXRecordDecl *rd);
 
   // The standard library's classes, as StdModel.cpp states them.
   enum class StdKind { none, owner, erased, shared, view };

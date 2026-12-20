@@ -729,6 +729,21 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
     h.sharedRetains |= retains;
     h.sharedReleases |= releases;
   }
+  if (Facts::pinLink(rd)) {
+    // The declaration is a promise; its shape is checked: no copy or move, and a destructor that unlinks.
+    bool movable = false;
+    for (const CXXConstructorDecl *c : rd->ctors())
+      movable |= (c->isCopyConstructor() || c->isMoveConstructor()) && !c->isDeleted();
+    for (const CXXMethodDecl *m : rd->methods())
+      movable |= (m->isCopyAssignmentOperator() || m->isMoveAssignmentOperator()) && !m->isDeleted();
+    movable |= rd->needsImplicitCopyConstructor() || rd->needsImplicitMoveConstructor() ||
+               rd->needsImplicitCopyAssignment() || rd->needsImplicitMoveAssignment();
+    const CXXDestructorDecl *dtor = rd->getDestructor();
+    const auto *dtorBody = llvm::dyn_cast_or_null<CompoundStmt>(dtor ? bodyOrPattern(dtor) : nullptr);
+    h.pinSeen = true;
+    h.pinMovable |= movable;
+    h.pinUnlinks |= dtorBody && !dtorBody->body_empty();
+  }
   // Owner tells clang that references handed out die with the object: true of inline storage (an array member)
   // as well; it is required only where the memory is reached indirectly.
   note(built && ownsMemory(facts_, rd, false, 0, true) && handsOut,
@@ -916,6 +931,14 @@ void AnnotationCheck::onEndOfTranslationUnit() {
     if (h.sharedSeen && !(h.sharedCopies && h.sharedRetains))
       diag(rd->getLocation(), "%0 is declared a shared owner (RELOCO_SHARED_OWNER), but no copy of it retains what it "
                               "shares: a copy would borrow the original")
+          << rd;
+    if (h.pinSeen && h.pinMovable)
+      diag(rd->getLocation(), "%0 is declared a pinned link (RELOCO_PIN_LINK), but it can be copied or moved: delete "
+                              "its copy and move, or its links would point at the old place")
+          << rd;
+    if (h.pinSeen && !h.pinUnlinks)
+      diag(rd->getLocation(), "%0 is declared a pinned link (RELOCO_PIN_LINK), but its destructor does nothing: it "
+                              "must unlink, or its links would outlive it")
           << rd;
     if (h.sharedSeen && !h.sharedReleases)
       diag(rd->getLocation(), "%0 is declared a shared owner (RELOCO_SHARED_OWNER), but its destructor releases "

@@ -66,6 +66,10 @@ private:
     bool sharedCopies = false;
     bool sharedRetains = false;
     bool sharedReleases = false;
+    // RELOCO_PIN_LINK's shape: seen, cannot be copied or moved, has a destructor that does something (unlinks).
+    bool pinSeen = false;
+    bool pinMovable = false;
+    bool pinUnlinks = false;
   };
 
   void function(const clang::FunctionDecl *fd, bool hints);

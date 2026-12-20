@@ -9,14 +9,19 @@
 // Rust:      Pin<&mut T> for !Unpin types; self-referential types cannot be moved once pinned; safe code keeps an
 //            index instead of a pointer into itself, and a move that re-points the address is unsafe code.
 // Prevents:  reaching the moved-from or destroyed original through a stale self-pointer or registration.
+// Declared:  RELOCO_PIN_LINK on a link that cannot move and unlinks itself as it goes (reloco::pin_list_hook):
+//            storing into its links, or reading them, keeps no borrow; its shape is checked.
 // Derived:   members initialised from the object's own address or its other members (`cur_(buf_)`); moves and
 //            copies of objects other code has borrowed (B1); the class's move and copy operations.
+
+// checks: reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe,reloco-annotation
 
 #include "rules.hpp"
 
 #include <reloco/array.hpp>
 #include <reloco/intrusive_c_list.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/pin_list.hpp>
 #include <reloco/unique_ptr.hpp>
 #include <reloco/vector.hpp>
 
@@ -90,4 +95,66 @@ void bad_linked_node_moved_by_container() {
   for (int i = 2; i < 64; ++i)
     (void)nodes.try_emplace_back(i); // expect: reloco-borrow
   RULES_UNSAFE("front() is the node linked above") { sink(list.front()->value); }
+}
+
+// case: good pinned_node_used_while_linked run
+namespace e1_pin {
+struct timer {
+  reloco::pin_list_hook hook;
+  int deadline = 0;
+};
+using timer_list = reloco::pin_list<timer, &timer::hook>;
+} // namespace e1_pin
+void good_pinned_node_used_while_linked() {
+  e1_pin::timer_list pending;
+  e1_pin::timer t;
+  pending.push_back(t); // keeps no borrow: t unlinks itself as it goes
+  t.deadline = 5;
+  pending.for_each([](e1_pin::timer &x) noexcept { ++x.deadline; });
+  sink(t.deadline);
+}
+
+// case: good pinned_node_destroyed_while_linked run
+void good_pinned_node_destroyed_while_linked() {
+  e1_pin::timer_list pending;
+  e1_pin::timer kept;
+  pending.push_back(kept);
+  {
+    auto gone = reloco::unique_ptr<e1_pin::timer>::try_create().value();
+    pending.push_back(*gone);
+  } // leaves the list as it goes
+  int n = 0;
+  pending.for_each([&n](e1_pin::timer &) noexcept { ++n; });
+  sink(n);
+}
+
+// case: bad pin_link_that_can_move
+namespace e1_pin_movable {
+class RELOCO_PIN_LINK link { // expect: reloco-annotation
+public:
+  link() = default;
+  ~link() { next_ = nullptr; }
+  link *next_ = nullptr;
+};
+} // namespace e1_pin_movable
+void bad_pin_link_that_can_move() {
+  e1_pin_movable::link a;
+  e1_pin_movable::link b = a;
+  sink(b.next_ == nullptr);
+}
+
+// case: bad pin_link_that_never_unlinks
+namespace e1_pin_stays {
+class RELOCO_PIN_LINK link { // expect: reloco-annotation
+public:
+  link() = default;
+  link(const link &) = delete;
+  link &operator=(const link &) = delete;
+  ~link() {}
+  link *next_ = nullptr;
+};
+} // namespace e1_pin_stays
+void bad_pin_link_that_never_unlinks() {
+  e1_pin_stays::link a;
+  sink(a.next_ == nullptr);
 }

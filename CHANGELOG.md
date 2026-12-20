@@ -58,6 +58,8 @@ API:
 - `lifetime.hpp`: `RELOCO_SHARED_OWNER`, `RELOCO_FREES(i)`, `RELOCO_LT_INNER`, `RELOCO_REQUIRE_SEND_IF`,
   `RELOCO_MAY_MIGRATE`/`_IF`, `RELOCO_STAYS_ON_THREAD`.
 - `local_task<T>`: a task that stays on its thread.
+- `pin_list<T, &T::hook>`/`pin_list_hook`: intrusive list of immovable nodes that unlink themselves; linking keeps
+  no borrow (Rust's `Pin` + `Drop`). `RELOCO_PIN_LINK` declares such a link.
 - io: `reactor::poller`, `reactor::event` with `event_waiter`/`wait_event`, `io::task_handle`,
   `io_completion::poster()`, `basic_reactor::stopper()`, `RELOCO_IO_PLATFORM_HEADER`.
 - `c_file.hpp` (`c_file`, `owned_c_file`), `c_fd.hpp` (`basic_c_fd`, `basic_owned_c_fd`, POSIX `c_fd`),
