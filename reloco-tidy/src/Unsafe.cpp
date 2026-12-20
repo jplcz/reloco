@@ -3,7 +3,6 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Unsafe.h"
-#include <cstdlib>
 
 #include "clang/AST/Attr.h"
 #include "clang/AST/DeclCXX.h"
@@ -19,8 +18,7 @@ namespace reloco::tidy {
 bool UnsafeRegions::contains(const SourceManager &sm, SourceLocation loc) const {
   loc = sm.getExpansionLoc(loc);
   auto [fid, offset] = sm.getDecomposedLoc(loc);
-  static const bool ignoreBlocks = std::getenv("RELOCO_TIDY_IGNORE_BLOCKS") != nullptr; // TEMPORARY
-  if (auto b = blocks_.find(fid); !ignoreBlocks && b != blocks_.end())
+  if (auto b = blocks_.find(fid); b != blocks_.end())
     for (const Range &r : b->second)
       if (r.begin <= offset && offset <= r.end)
         return true;

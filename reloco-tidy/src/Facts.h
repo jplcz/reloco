@@ -39,6 +39,9 @@ struct Origin {
   // A store into a raw pointer (or value_ptr) does not count: it keeps only a borrow that must not dangle, as Rust's
   // `*mut T` (an intrusive back-link set by `menu.add(item)`).
   bool skipRawStores = false;
+  // Only pointer members declared owned point into the origin: a view's (RELOCO_POINTER) other pointers are what it
+  // borrows, whatever a translation unit's code does with them.
+  bool declaredOwnersOnly = false;
 };
 
 class Facts {

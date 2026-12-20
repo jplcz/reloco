@@ -132,6 +132,9 @@ API:
 - Fixed: a class template redeclared after its definition (`template <class T> class value_ptr;` in a later
   header) was read as having no members, so whether a `value_ptr` store held a raw (non-conflicting) borrow
   depended on include order.
+- Fixed: in a `[[gsl::Pointer]]` class, a result pointing into the object's own storage
+  (`string_view(buf_.data(), n)`) was taken to borrow only what the object borrows; what a reference member
+  refers to no longer counts as the object's storage.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 

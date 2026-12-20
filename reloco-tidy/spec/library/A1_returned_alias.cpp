@@ -17,8 +17,10 @@
 #include "rules.hpp"
 
 #include <reloco/arena_allocator.hpp>
+#include <reloco/array.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/optional.hpp>
+#include <reloco/string_view.hpp>
 #include <reloco/vector.hpp>
 
 #include <optional>
@@ -220,4 +222,63 @@ void bad_override_returns_what_its_trait_does_not_mark() {
   const a1_trait::picker_t &p = e;
   const std::string &r = p.pick(std::string(40, 'x')); // through the trait, which says it borrows only p
   sink(r.size());
+}
+
+// case: bad view_result_into_its_own_buffer run
+namespace a1_view {
+// A view over a name that also spells it into a buffer of its own: a result from that buffer borrows the view, as
+// `&self.buf[..n]` borrows `self`, not only what the view borrows.
+class RELOCO_POINTER spelled {
+public:
+  explicit spelled(reloco::string_view name RELOCO_LIFETIMEBOUND) noexcept : name_(name) {}
+  [[nodiscard]] reloco::string_view upper() noexcept { // expect: reloco-annotation
+    length_ = name_.size() < buf_.size() ? name_.size() : buf_.size();
+    for (std::size_t i = 0; i < length_; ++i) {
+      const char c = name_[i];
+      buf_[i] = c >= 'a' && c <= 'z' ? static_cast<char>(c - 'a' + 'A') : c;
+    }
+    return reloco::string_view(buf_.data(), length_);
+  }
+
+private:
+  reloco::string_view name_;
+  reloco::array<char, 16> buf_{};
+  std::size_t length_ = 0;
+};
+} // namespace a1_view
+void bad_view_result_into_its_own_buffer() {
+  const reloco::string_view name = "abc";
+  reloco::string_view r;
+  {
+    a1_view::spelled s(name);
+    r = s.upper(); // expect: reloco-borrow @dies
+  }
+  sink(r[0]);
+}
+
+// case: good view_hands_on_its_reference_member run
+namespace a1_view {
+struct host {
+  int n = 0;
+};
+// A view hands on the reference it holds: the result borrows the host, not the view (Rust's `&*self.host` of a
+// `&'a mut Host` field has `'a`), so it outlives the view.
+class RELOCO_POINTER handle {
+public:
+  explicit handle(host &h RELOCO_LIFETIMEBOUND) noexcept : host_(h) {}
+  [[nodiscard]] reloco::optional<host &> get() noexcept { return host_; }
+
+private:
+  host &host_;
+};
+} // namespace a1_view
+void good_view_hands_on_its_reference_member() {
+  a1_view::host h;
+  reloco::optional<a1_view::host &> got;
+  {
+    a1_view::handle v(h);
+    got = v.get();
+  }
+  got->n = 1;
+  sink(h.n);
 }

@@ -1530,6 +1530,17 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           raise(ResultFrom::object);
           return;
         }
+        // A pointer into the object's own storage (`string_view(text_.data(), n)` of an inline buffer) refers to
+        // the object, as `&self.buf[..n]` borrows `self`, also in a view.
+        Origin own;
+        own.anyThis = true;
+        own.throughCopies = false;
+        own.opaqueFlows = false;
+        own.declaredOwnersOnly = true;
+        if (facts->flowsFrom(e, own)) {
+          raise(ResultFrom::object);
+          return;
+        }
         Origin view;
         view.anyThis = true;
         view.throughCopies = true;
@@ -1761,7 +1772,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       const Expr *read = strip(ic->getSubExpr());
       if (const auto *me = llvm::dyn_cast<MemberExpr>(read)) {
         const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
-        if (!fd || !fd->getType()->isPointerType() || !mayOwnField(fd))
+        if (!fd || !fd->getType()->isPointerType() || !(o.declaredOwnersOnly ? ownedField(fd) : mayOwnField(fd)))
           return false;
         // Taken out of the argument (Rust's mem::take): the function also overwrites that member of it, so the
         // owned memory moves to the reader instead of being borrowed from the argument.
@@ -1804,6 +1815,11 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     // so reading it borrows neither the link nor what holds it (Rust's raw links under Pin and Drop).
     if (const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
         f && f->getType()->isPointerType() && pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent())))
+      return false;
+    // What a reference member refers to is not the object's storage (Rust's `&*self.app` has the field's lifetime,
+    // not `self`'s): only a copy of the borrow carries it.
+    if (!o.throughCopies && me->getMemberDecl()->getType()->isReferenceType() &&
+        !(o.field && me->getMemberDecl() == o.field))
       return false;
     const Expr *base = strip(me->getBase());
     if (llvm::isa<CXXThisExpr>(base))
