@@ -45,6 +45,7 @@ jobs:
               - "cmake/**"
               - "include/**"
               - "tests/**"
+              - "reloco-tidy/**"
               - "scripts/build-matrix.sh"
 
   build:

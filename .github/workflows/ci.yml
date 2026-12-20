@@ -45,6 +45,7 @@ jobs:
               - "cmake/**"
               - "include/**"
               - "tests/**"
+              - "reloco-tidy/**"
               - "scripts/run-native-ci.sh"
 
   build:

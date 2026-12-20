@@ -2013,12 +2013,42 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       }
     }
     // A helper that constructs in the object's own buffer from the origin: `try_construct(alloc, ptr, args...)`.
+    // A call that stores argument i into what argument j refers to, where j is the object itself
+    // (`ev.reactor_->wait_event(ev, *this)`): the object keeps argument i. The callee's written capture_by(j) is its
+    // signature, as a Rust signature binds the caller.
+    void intoThisArgument(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+      if (!fd || into)
+        return;
+      const unsigned n = std::min<unsigned>(args.size(), fd->getNumParams());
+      for (unsigned j = 0; j < n && !found; ++j) {
+        const QualType jt = fd->getParamDecl(j)->getType();
+        // `const_cast<waiter &>(*this)` in a const member (state behind the lock): still the object.
+        const Expr *arg = strip(args[j]);
+        if (const auto *cc = llvm::dyn_cast<CXXConstCastExpr>(arg))
+          arg = cc->getSubExpr();
+        if (!jt->isReferenceType() || jt.getNonReferenceType().isConstQualified() || !atThis(arg))
+          continue;
+        for (unsigned i = 0; i < n && !found; ++i) {
+          if (i == j)
+            continue;
+          const bool byValue = !fd->getParamDecl(i)->getType()->isReferenceType();
+          found = (facts->storesParamInto(fd, i, j, !o->throughCopies && !byValue) ||
+                   (!byValue && Facts::paramCapturedByParam(fd, i, j))) &&
+                  facts->flowsFrom(args[i], *o);
+        }
+      }
+    }
     bool VisitCallExpr(CallExpr *c) {
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c))
+        intoThisArgument(mc->getMethodDecl(), {mc->getArgs(), mc->getNumArgs()});
       if (llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
-        return true;
+        return !found;
       const FunctionDecl *fd = c->getDirectCallee();
       if (!fd)
         return true;
+      intoThisArgument(fd, {c->getArgs(), c->getNumArgs()});
+      if (found)
+        return false;
       const unsigned n = std::min<unsigned>(c->getNumArgs(), fd->getNumParams());
       for (unsigned k = 0; k < n && !found; ++k) {
         if (!fd->getParamDecl(k)->getType()->isPointerType() || !ownBuffer(c->getArg(k)))

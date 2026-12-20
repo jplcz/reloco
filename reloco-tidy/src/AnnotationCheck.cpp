@@ -215,8 +215,11 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
       const bool storesCarried = storesFlow && !genericCarrier(patternParamType(fd, i));
       Hint &c = h.capture[i];
       const bool linked = linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i));
-      note(ref ? storesItself : storesCarried, storesItself || storesFlow || linked, Facts::paramCapturedByThis(fd, i),
-           c.needed, c.justified, c.written, c.seen);
+      // A forwarding reference (`emplace(Args &&...args)`) is stored, or not, by the type an instantiation builds from
+      // it, as Rust's `fn emplace<A>(a: A) where T: From<A>`: the lifetime is in the type, no hint is asked for.
+      const bool forwarded = forwardingParam(patternParamType(fd, i));
+      note(ref ? storesItself && !forwarded : storesCarried, storesItself || storesFlow || linked,
+           Facts::paramCapturedByThis(fd, i), c.needed, c.justified, c.written, c.seen);
     } else if (ctor && Facts::paramCapturedByThis(fd, i)) {
       // A constructor's lifetimebound says it all; capture_by(this) there is allowed when it is true.
       Hint &c = h.capture[i];

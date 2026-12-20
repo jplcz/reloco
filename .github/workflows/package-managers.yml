@@ -30,6 +30,7 @@ on:
       - packaging/**
       - test_package/**
       - tests/cmake/**
+      - "reloco-tidy/**"
       - .github/workflows/package-managers.yml
   workflow_dispatch:
 
