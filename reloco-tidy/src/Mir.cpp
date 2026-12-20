@@ -1501,7 +1501,8 @@ private:
       for (unsigned i = 0; i < n; ++i)
         if (i != j && facts_.storesParamInto(fd, i, j))
           argument(fd->getParamDecl(i)->getType(), args[i], facts_.storesParamInto(fd, i, j, true), src);
-      // The object itself, lent to the holder (`cmds.lend_to(shell)`): Rust's `fn lend_to(&'a mut self, h: &mut H<'a>)`.
+      // The object itself, lent to the holder (`cmds.lend_to(shell)`): Rust's `fn lend_to(&'a mut self, h: &mut
+      // H<'a>)`.
       if (obj && !obj->getType()->isPointerType() && facts_.storesThisInto(fd, j)) {
         if (facts_.storesThisInto(fd, j, true)) {
           const size_t first = src.size();
@@ -1627,6 +1628,10 @@ private:
       op.sources = std::move(*s);
       op.strong = true;
       op.noSelf = s == &raw;
+      // Into a raw pointer object (`link_ = &x` on a value_ptr member): it holds no borrow that conflicts, as a raw
+      // pointer member assigned directly.
+      op.rawMember = Facts::rawPointerType(obj->getType());
+      op.rawRoot = p ? p->root : 0;
       op.loc = args.empty() ? obj->getBeginLoc() : args.front()->getBeginLoc();
       emit(std::move(op));
     }
@@ -1798,6 +1803,8 @@ void dump(const Body &body, const SourceManager &sm) {
         else if (!s.keepSlots)
           os << "[reset]";
       }
+      if (op.rawMember)
+        os << " raw";
       os << " @" << line(op.loc) << "\n";
     }
   }

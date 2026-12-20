@@ -158,3 +158,47 @@ void bad_pin_link_that_never_unlinks() {
   e1_pin_stays::link a;
   sink(a.next_ == nullptr);
 }
+
+// case: good raw_back_link_store_after_redeclaration run
+namespace e1_link {
+// A raw link type declared again after its definition, as a header that only names it does: the analyzer must still
+// find its unsafe dereference, whichever declaration of the template it is handed.
+template <typename T> class RELOCO_POINTER link_ptr {
+public:
+  link_ptr() noexcept = default;
+  link_ptr(T *p RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : p_(p) {}
+  RELOCO_UNSAFE("callers ensure the pointee is still alive") T &operator*() const noexcept { return *p_; }
+  RELOCO_UNSAFE("callers ensure the pointee is still alive") T *operator->() const noexcept { return p_; }
+
+private:
+  T *p_ = nullptr;
+};
+template <typename T> class link_ptr; // the most recent declaration has no members
+struct bar;
+// A view and its scroll bar point at each other, each link stored in unsafe code (Pin + Drop: they unlink each
+// other as either goes).
+struct client {
+  link_ptr<bar> bar_{};
+  int moved = 0;
+  void attach(bar &b) noexcept;
+};
+struct bar {
+  link_ptr<client> client_{};
+  int position = 0;
+  void set_client(client &c) noexcept {
+    RULES_UNSAFE("a client and its bar unlink each other when either goes") { client_ = &c; }
+  }
+};
+inline void client::attach(bar &b) noexcept {
+  RULES_UNSAFE("a client and its bar unlink each other when either goes") { bar_ = &b; }
+  b.set_client(*this); // the bar is written while this holds a raw link to it: no conflict
+  b.position = 1;
+  ++moved;
+}
+} // namespace e1_link
+void good_raw_back_link_store_after_redeclaration() {
+  e1_link::client c;
+  e1_link::bar b;
+  c.attach(b);
+  sink(b.position + c.moved);
+}

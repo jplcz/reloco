@@ -916,8 +916,8 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
       bool part = atThis(init);
       if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(init); !part && mc)
         part = mc->getImplicitObjectArgument() && atThis(mc->getImplicitObjectArgument());
-      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(init); !part && oc && oc->getNumArgs() > 0 &&
-                                                                       llvm::isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(init);
+          !part && oc && oc->getNumArgs() > 0 && llvm::isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
         part = atThis(oc->getArg(0));
       if (part)
         aliases.insert(vd);
@@ -1382,8 +1382,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       // A class with a destructor (a lock guard) ends a lease when it goes: what it hands out borrows it, as
       // MutexGuard's deref borrows the guard.
       const CXXRecordDecl *self = md ? md->getParent()->getDefinition() : nullptr;
-      if (const auto *am = llvm::dyn_cast<MemberExpr>(e);
-          am && am->isArrow() && self && self->hasTrivialDestructor()) {
+      if (const auto *am = llvm::dyn_cast<MemberExpr>(e); am && am->isArrow() && self && self->hasTrivialDestructor()) {
         const auto *base = llvm::dyn_cast<MemberExpr>(strip(am->getBase()));
         const auto *field = base ? llvm::dyn_cast<FieldDecl>(base->getMemberDecl()) : nullptr;
         if (field && field->getType()->isPointerType() && rootedAtThis(base)) {
@@ -1471,7 +1470,8 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         // when it goes, so what it hands out borrows it, as for a reference field read directly.
         if (const auto *field = llvm::dyn_cast_or_null<MemberExpr>(obj);
             field && rootedAtThis(field) && self && !endsLease(self))
-          if (const auto *fd = llvm::dyn_cast<FieldDecl>(field->getMemberDecl()); fd && fd->getType()->isReferenceType()) {
+          if (const auto *fd = llvm::dyn_cast<FieldDecl>(field->getMemberDecl());
+              fd && fd->getType()->isReferenceType()) {
             if (from != 0)
               raise(ResultFrom::objectsBorrows);
             return;
@@ -2289,8 +2289,13 @@ bool Facts::rawPointerType(QualType t) {
   const auto *rd = t->getAsCXXRecordDecl();
   if (!rd || !rd->hasDefinition())
     return false;
-  if (const auto *ct = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd))
+  if (const auto *ct = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd)) {
+    // The template's definition: a forward declaration seen first (`template <class T> class value_ptr;`) has no
+    // members, and would make the answer depend on what the translation unit included first.
     rd = ct->getSpecializedTemplate()->getTemplatedDecl();
+    if (const CXXRecordDecl *def = rd->getDefinition())
+      rd = def;
+  }
   bool deref = false;
   for (const auto *d : rd->decls()) {
     const auto *fd = d->getAsFunction();
@@ -2305,7 +2310,6 @@ bool Facts::rawPointerType(QualType t) {
   }
   return deref;
 }
-
 
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
@@ -3057,8 +3061,7 @@ static bool assignedAfterInit(const VarDecl *vd) {
     }
     bool VisitVarDecl(VarDecl *other) {
       found |= other != vd && other->getType()->isReferenceType() &&
-               !other->getType()->getPointeeType().isConstQualified() && other->getInit() &&
-               names(other->getInit());
+               !other->getType()->getPointeeType().isConstQualified() && other->getInit() && names(other->getInit());
       return !found;
     }
   } v;

@@ -47,7 +47,8 @@ bool genericCarrier(QualType t) {
     return false;
   if (const auto *ts = t->getAs<TemplateSpecializationType>())
     if (const auto *ct = llvm::dyn_cast_or_null<ClassTemplateDecl>(ts->getTemplateName().getAsTemplateDecl()))
-      if (const CXXRecordDecl *rd = ct->getTemplatedDecl(); rd && rd->hasAttr<PointerAttr>())
+      if (const CXXRecordDecl *rd = ct->getTemplatedDecl();
+          rd && (rd->getDefinition() ? rd->getDefinition() : rd)->hasAttr<PointerAttr>())
         return false;
   return true;
 }

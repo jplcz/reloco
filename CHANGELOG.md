@@ -129,6 +129,9 @@ API:
   elision); an override whose result refers to more is reported.
 - A value built from `this` itself (a handle naming its model) borrows the object, also in a `[[gsl::Pointer]]`
   class: before, it was taken to borrow only what the object borrows, and could outlive it unreported.
+- Fixed: a class template redeclared after its definition (`template <class T> class value_ptr;` in a later
+  header) was read as having no members, so whether a `value_ptr` store held a raw (non-conflicting) borrow
+  depended on include order.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 

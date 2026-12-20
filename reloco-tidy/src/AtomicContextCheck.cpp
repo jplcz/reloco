@@ -34,7 +34,8 @@ bool declHas(const Decl *d, llvm::StringRef name) {
 
 const CXXRecordDecl *patternOf(const CXXRecordDecl *rd) {
   if (const auto *spec = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd))
-    return spec->getSpecializedTemplate()->getTemplatedDecl();
+    if (const CXXRecordDecl *pattern = spec->getSpecializedTemplate()->getTemplatedDecl()) // its definition, not a
+      return pattern->getDefinition() ? pattern->getDefinition() : pattern;                // forward declaration
   return rd;
 }
 
@@ -106,7 +107,7 @@ bool scopeRecord(const CXXRecordDecl *rd) {
   if (classHas(rd, "reloco_atomic_scope"))
     return true;
   const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
-  if (!spec || !declHas(spec->getSpecializedTemplate()->getTemplatedDecl(), "reloco_atomic_guard"))
+  if (!spec || !declHas(patternOf(spec), "reloco_atomic_guard"))
     return false;
   for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
     if (a.getKind() == TemplateArgument::Type && atomicLock(recordOf(a.getAsType())))
