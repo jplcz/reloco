@@ -68,14 +68,14 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
-| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 5 good | 10 of 10 |
+| [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 6 bad, 6 good | 12 of 12 |
 | [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 14 bad, 13 good | 27 of 27 |
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
 | [A5](#library-a5-exclusive-members) | A member that destroys, replaces or moves out state that a const member hands out references into takes the object exclusively (non-const): no borrow of the object may be alive when it is called. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
 | [B1](#library-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer, iterator or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path; while a mutable borrow is alive, the object may not be used through any other path. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 4 good | 22 of 22 |
 | [B2](#library-b2-aliased-arguments) | An argument passed for mutation may not alias another argument of the same call (including the object a member is called on). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
-| [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
+| [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 10 bad, 5 good | 15 of 15 |
 | [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 4 good | 10 of 10 |
 | [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
 | [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 7 good | 20 of 20 |
@@ -1418,7 +1418,7 @@ void good_accessor_with_hint() {
 }
 ```
 
-All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`.
+All cases: bad: `accessor_without_hint`, `second_parameter_returned`, `hint_on_wrong_parameter`, `carrier_factory_without_hint`, `c_str_of_temporary`, `override_returns_what_its_trait_does_not_mark`; good: `accessor_with_hint`, `both_parameters_hinted`, `returns_a_copy`, `carrier_factory_with_hint`, `c_str_of_local`, `trait_result_borrows_only_the_object`.
 
 <a id="library-a2-stored-borrow"></a>
 
@@ -1759,7 +1759,7 @@ void good_intrusive_node_outlives_list() {
 }
 ```
 
-All cases: bad: `pointer_to_inner_scope`, `view_of_temporary`, `intrusive_node_dies_linked`, `intrusive_node_freed_linked`, `arena_dies_before_container`, `arena_released_under_container`, `stack_buffer_dies_under_container`, `loose_ref_to_temporary_closure`, `loose_ref_stored_in_member`; good: `intrusive_node_outlives_list`, `arena_released_after_container`, `loose_ref_definition`, `loose_ref_as_parameter`, `library_function_ref_to_named_closure`.
+All cases: bad: `pointer_to_inner_scope`, `view_of_temporary`, `intrusive_node_dies_linked`, `intrusive_node_freed_linked`, `arena_dies_before_container`, `arena_released_under_container`, `stack_buffer_dies_under_container`, `loose_ref_to_temporary_closure`, `loose_ref_stored_in_member`, `handle_naming_its_view_owner_outlives_it`; good: `intrusive_node_outlives_list`, `arena_released_after_container`, `loose_ref_definition`, `loose_ref_as_parameter`, `library_function_ref_to_named_closure`.
 
 <a id="library-b4-escape"></a>
 

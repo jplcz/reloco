@@ -37,6 +37,7 @@ Threads and sharing:
 API:
 
 - Reference results are `result<T &>`/`optional<T &>`, not `reference_wrapper`: `r->get()` becomes `*r`.
+- `any::downcast_ref<T>()`/`downcast_mut<T>()` return `optional<const T &>`/`optional<T &>`, not raw pointers.
   Affects `once_cell`/`once_lock::try_get()`, `lazy_cell::try_get_if_initialized()`,
   `deferred_allocator_context::try_bound()`, `optional::as_deref()`, `variant::as<T>()`.
 - `optional`/`expected` have a hidden trailing template parameter: forward-declare them only via their headers.
@@ -124,6 +125,10 @@ API:
 - Writes through a local reference to a member count as writes of the object. A result reached through a reference
   member, or a local set once from one, carries only that member's borrow (Rust's `Builder<'s, 'm>`); only a
   user-provided destructor makes such a result borrow the object.
+- A pure virtual's result borrows only what its declaration marks, with none only the object (Rust's trait
+  elision); an override whose result refers to more is reported.
+- A value built from `this` itself (a handle naming its model) borrows the object, also in a `[[gsl::Pointer]]`
+  class: before, it was taken to borrow only what the object borrows, and could outlive it unreported.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 
