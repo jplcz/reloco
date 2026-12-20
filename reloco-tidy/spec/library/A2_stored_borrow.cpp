@@ -417,3 +417,52 @@ void bad_object_written_while_lent() {
   s.a.v = 3; // expect: reloco-borrow
   sink(static_cast<bool>(r.last));
 }
+
+// case: good forwarded_arguments_need_no_capture_mark
+// A forwarding pack (`emplace(Args &&...args)`) is stored, or not, by the type an instantiation builds from it, as
+// Rust's `fn emplace<A>(a: A) where T: From<A>`: the lifetime is in the type, no capture_by(this) is asked for.
+namespace a2_fwd {
+struct RELOCO_POINTER view_t {
+  const int *p = nullptr;
+  explicit view_t(const int &x RELOCO_LIFETIMEBOUND) : p(&x) {}
+};
+template <typename T> struct slot_t {
+  reloco::optional<T> value;
+  template <typename... Args> void emplace(Args &&...args) { value.emplace(std::forward<Args>(args)...); }
+};
+} // namespace a2_fwd
+void good_forwarded_arguments_need_no_capture_mark() {
+  const int x = 1;
+  a2_fwd::slot_t<a2_fwd::view_t> s;
+  s.emplace(x);
+  sink(static_cast<bool>(s.value));
+}
+
+// case: good stored_through_the_object_passed_as_an_argument
+// `reg.link(ev, *this)` stores ev into the object through the callee's capture_by(w): the object keeps ev, so its
+// capture_by(this) is justified.
+namespace a2_arg {
+struct event_t;
+struct waiter_t;
+struct registry_t {
+  void link(const event_t &ev RELOCO_LIFETIME_CAPTURE_BY(w), waiter_t &w) const;
+};
+struct event_t {
+  int set = 0;
+};
+struct waiter_t {
+  reloco::value_ptr<const event_t> event{};
+  reloco::value_ptr<const registry_t> reg{};
+  void wait(const event_t &ev RELOCO_LIFETIME_CAPTURE_BY_THIS) {
+    RELOCO_UNSAFE("reg is bound to a registry that outlives the waiter") { reg->link(ev, *this); }
+  }
+};
+inline void registry_t::link(const event_t &ev, waiter_t &w) const { w.event = &ev; }
+} // namespace a2_arg
+void good_stored_through_the_object_passed_as_an_argument() {
+  const a2_arg::registry_t r;
+  const a2_arg::event_t ev;
+  a2_arg::waiter_t w;
+  w.reg = &r;
+  w.wait(ev);
+}

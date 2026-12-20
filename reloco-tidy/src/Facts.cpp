@@ -2626,6 +2626,14 @@ std::optional<std::pair<Facts::ResultFrom, bool>> Facts::closureResult(const CXX
   int from = 0;
   bool inner = true;
   for (const LambdaCapture &c : closure->captures()) {
+    // `[this]` copies the pointer: what the result reaches through it is the enclosing object, which the closure
+    // borrows (Rust's `move || self.x` with `self: &Self`), as with a by-reference capture. `[*this]` copies the
+    // object into the closure: the visit below tells.
+    if (c.capturesThis() && c.getCaptureKind() == LCK_This) {
+      from |= static_cast<int>(ResultFrom::objectsBorrows);
+      inner = false;
+      continue;
+    }
     if (c.capturesThis() || c.capturesVLAType())
       return std::nullopt;
     if (!c.capturesVariable())

@@ -110,7 +110,9 @@ API:
 - Raw pointers and `value_ptr` hold no borrow that conflicts, only one that must not dangle (`*mut T`).
 - Header functions and template instantiations are checked.
 - A member function that stores its object into a parameter (`cmds.add_all(shell)`) lends the object to it:
-  derived, and marked `RELOCO_LIFETIME_CAPTURE_BY(param)` after the parameter list.
+  derived, and marked `RELOCO_LIFETIME_CAPTURE_BY(param)` after the parameter list. Also derived through a call
+  that is given the object (`reg.link(ev, *this)`) and through `[this]` closures.
+- Forwarding parameters (`emplace(Args &&...)`) need no `capture_by(this)`: the instantiated type carries it.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 

@@ -168,3 +168,30 @@ void bad_closure_over_a_reference_while_the_field_is_written() {
   ep.ring.n = 0; // expect: reloco-borrow
   put(2);
 }
+
+// case: good closure_capturing_this_lends_the_object
+// `[this]` copies the pointer: what its result reaches is the enclosing object, which the closure borrows (Rust's
+// `move || self.x` with `self: &Self`), not the closure itself. A holder built from the result may outlive the
+// closure.
+namespace b7 {
+class [[gsl::Pointer]] ref_t {
+public:
+  explicit ref_t(const int &x [[clang::lifetimebound]]) : x_(x) {}
+  int get() const { return x_; }
+
+private:
+  const int &x_;
+};
+struct owner_t {
+  int x = 3;
+  template <typename Make> static ref_t build(Make make) { return make(); }
+  ref_t view() const [[clang::lifetimebound]] {
+    return build([this] { return ref_t(x); });
+  }
+};
+} // namespace b7
+void good_closure_capturing_this_lends_the_object() {
+  const b7::owner_t o;
+  const b7::ref_t r = o.view();
+  sink(r.get());
+}
