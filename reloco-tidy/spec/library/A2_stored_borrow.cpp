@@ -19,6 +19,7 @@
 
 #include "rules.hpp"
 
+#include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/function.hpp>
 #include <reloco/guarded_mutex.hpp>
@@ -32,6 +33,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 using rules::sink;
 
@@ -519,4 +521,20 @@ void bad_override_keeps_more_than_its_trait() {
     s.show(t); // through the trait, which lets it keep nothing
   }
   sink(k.last->n);
+}
+
+// case: bad wrapper_hands_its_parameter_to_an_any run
+namespace a2_any {
+// What v views reaches an any: the parameter must say it lives as long as the program (Rust's `T: 'static`).
+inline reloco::any boxed(std::string_view v) noexcept { // expect: reloco-annotation
+  return reloco::any::try_create(v).value();
+}
+} // namespace a2_any
+void bad_wrapper_hands_its_parameter_to_an_any() {
+  reloco::any a;
+  {
+    const std::string s(40, 'x');
+    a = a2_any::boxed(s);
+  }
+  sink(static_cast<long>(a.get<std::string_view>().at(0)));
 }

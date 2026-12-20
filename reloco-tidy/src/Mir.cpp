@@ -67,7 +67,8 @@ public:
     resultLocal_ = addLocal(exitLocal("the result"));
     outLocal_ = addLocal(exitLocal("what a parameter refers to"));
     globalLocal_ = addLocal(exitLocal("a global"));
-    staticLocal_ = addLocal(exitLocal("a thread, which may outlive it"));
+    staticLocal_ =
+        addLocal(exitLocal("what may keep it for the rest of the program (RELOCO_REQUIRE_STATIC: a thread, an any)"));
     body_.locals[staticLocal_].staticOnly = true;
     struct RangeFors : RecursiveASTVisitor<RangeFors> {
       Lowerer *l;

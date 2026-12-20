@@ -15,6 +15,7 @@
 
 #include "rules.hpp"
 
+#include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/array.hpp>
 #include <reloco/c_fd.hpp>
@@ -265,4 +266,25 @@ void bad_result_ref_through_try_outlives_its_referent() {
   if (found) {
     sink(*found);
   }
+}
+
+// case: bad any_holds_a_view_of_a_local run
+// As Rust's `Any: 'static`: an any keeps no borrow, so a view of a local put into one could outlive the local.
+void bad_any_holds_a_view_of_a_local() {
+  reloco::any a;
+  {
+    const std::string s(40, 'x');
+    a = reloco::any::try_create(std::string_view(s)).value(); // expect: reloco-borrow @dies
+  }
+  sink(static_cast<long>(a.get<std::string_view>().at(0)));
+}
+
+// case: good any_holds_an_owning_value run
+void good_any_holds_an_owning_value() {
+  reloco::any a;
+  {
+    const std::string s(40, 'x');
+    a = reloco::any::try_create(std::string(s)).value(); // a copy that owns its data
+  }
+  sink(static_cast<long>(a.get<std::string>().at(0)));
 }

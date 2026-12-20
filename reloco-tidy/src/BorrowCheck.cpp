@@ -644,7 +644,8 @@ private:
       if (!reported_.insert(loan.origin.getRawEncoding()).second)
         continue;
       check_.diag(loan.origin, "'%0' does not live long enough: it is handed to %1, so it must live as long as the "
-                               "program (borrow it in a thread_scope instead, which joins its threads first)")
+                               "program (pass a value that owns its data; for a thread, borrow it in a thread_scope, "
+                               "which joins its threads first)")
           << root.name() << body_.locals[op.local].name();
       check_.diag(op.loc, "handed over here", DiagnosticIDs::Note);
     }

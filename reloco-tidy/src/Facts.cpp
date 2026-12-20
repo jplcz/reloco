@@ -2327,6 +2327,47 @@ bool Facts::rawPointerType(QualType t) {
   return deref;
 }
 
+bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
+  if (!fd || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+    return false;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def || !def->getBody() || i >= def->getNumParams())
+    return false;
+  if (auto known = reachesStatic_.find({def, i}); known != reachesStatic_.end())
+    return known->second;
+  reachesStatic_[{def, i}] = false; // while scanning: a call back into fd adds nothing
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts = nullptr;
+    const ParmVarDecl *param = nullptr;
+    bool found = false;
+    void arg(const FunctionDecl *callee, unsigned j, const Expr *a) {
+      if (found || !callee || j >= callee->getNumParams() ||
+          !Facts::paramRequires(callee, j, Facts::Requires::staticLifetime))
+        return;
+      Origin o;
+      o.param = param;
+      found = facts->flowsFrom(a, o);
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *callee = c->getDirectCallee();
+      const unsigned skip = llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(callee) ? 1U : 0U;
+      for (unsigned k = skip; k < c->getNumArgs(); ++k)
+        arg(callee, k - skip, c->getArg(k));
+      return !found;
+    }
+    bool VisitCXXConstructExpr(CXXConstructExpr *c) {
+      for (unsigned k = 0; k < c->getNumArgs(); ++k)
+        arg(c->getConstructor(), k, c->getArg(k));
+      return !found;
+    }
+  } v;
+  v.facts = this;
+  v.param = def->getParamDecl(i);
+  v.TraverseStmt(def->getBody());
+  reachesStatic_[{def, i}] = v.found;
+  return v.found;
+}
+
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
   if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))

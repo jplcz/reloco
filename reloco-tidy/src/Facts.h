@@ -130,6 +130,9 @@ public:
 
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
   bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+  // What parameter i carries reaches a parameter that requires 'static (RELOCO_REQUIRE_STATIC) in fd's body:
+  // fd's own parameter must say so, as Rust's `fn wrap<T: 'static>(v: T)` does.
+  bool paramReachesStatic(const clang::FunctionDecl *fd, unsigned i);
   // A raw pointer, or a class wrapping one whose dereference is unsafe (`value_ptr`, Rust's `*const T`).
   static bool rawPointerType(clang::QualType t);
   // Parameter i's borrow is stored into what parameter j (a reference or pointer) refers to:
@@ -291,6 +294,7 @@ private:
   Memo<const clang::CXXMethodDecl *, bool> memberInner_;
   Memo<std::pair<const clang::CXXMethodDecl *, const clang::ValueDecl *>, int> captureLevels_;
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> stores_;
+  std::map<std::pair<const clang::FunctionDecl *, unsigned>, bool> reachesStatic_;
   Memo<std::pair<const clang::FunctionDecl *, unsigned>, bool> constructs_;
   Memo<std::pair<const clang::FunctionDecl *, const clang::FieldDecl *>, bool> memberFlows_;
   Memo<const clang::CXXMethodDecl *, bool> writes_;

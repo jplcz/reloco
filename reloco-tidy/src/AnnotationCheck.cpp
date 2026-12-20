@@ -160,6 +160,7 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
   h.bound.resize(std::max<size_t>(h.bound.size(), fd->getNumParams()));
   h.capture.resize(h.bound.size());
   h.releases.resize(h.bound.size());
+  h.statik.resize(h.bound.size());
   // RELOCO_FREES is what callers that see only a declaration know: it is required where the definition is apart
   // from the first declaration (a header declares, a source file defines), and must be true wherever it is written.
   const FunctionDecl *first = patternOf(fd)->getFirstDecl();
@@ -204,6 +205,19 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     // function does with it (adopting it) is its callers' duty. What it frees is its interface, checked above.
     if (!hints || (rawHandle(pt) && inUnsafeTier(fd)))
       continue;
+    // Handed on where it must live as long as the program (an any, a thread): the parameter says so, as Rust's
+    // `T: 'static` bound. A value that owns its memory has what it borrows in its type, as above.
+    {
+      bool reaches = facts_.paramReachesStatic(fd, i);
+      if (!ref)
+        if (const CXXRecordDecl *rd = pt->getAsCXXRecordDecl();
+            rd && !rd->hasAttr<PointerAttr>() &&
+            (rd->hasAttr<OwnerAttr>() || Facts::sharedOwner(rd) || ownsMemory(facts_, rd, true)))
+          reaches = false;
+      Hint &s = h.statik[i];
+      note(reaches, reaches, Facts::paramRequires(fd, i, Facts::Requires::staticLifetime), s.needed, s.justified,
+           s.written, s.seen);
+    }
     Hint &b = h.bound[i];
     const bool inner = flows && !itself && !ctor && facts_.paramFlowsInner(fd, i);
     b.inner |= inner;
@@ -892,6 +906,10 @@ void AnnotationCheck::onEndOfTranslationUnit() {
                                      "callers through it take the result to borrow only the object; mark that "
                                      "declaration's parameter lifetimebound (RELOCO_LIFETIMEBOUND)")
                   << p << base;
+      if (const Hint &s = h.statik[i]; s.seen && s.needed && !s.written)
+        diag(p->getLocation(), "what %0 carries is handed on where it must live as long as the program: mark it "
+                               "RELOCO_REQUIRE_STATIC (Rust's `'static` bound) so callers are held to it")
+            << p;
       const Hint &c = h.capture[i];
       if (c.seen && c.needed && !c.written)
         diag(p->getLocation(), "%0 is stored in the object: mark it lifetime_capture_by(this) "

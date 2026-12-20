@@ -3086,7 +3086,10 @@ buffer (`any::soo_capacity` bytes, alignment up to
 `alignof(std::max_align_t)`), or a single heap allocation for anything
 larger. `try_allocate(allocator_ref, std::in_place_type<T>, args...)`/
 `try_create(std::in_place_type<T>, args...)` construct `T` in place instead,
-avoiding the extra move/copy.
+avoiding the extra move/copy. As Rust's `Any: 'static`, the value must borrow nothing that dies
+before the program ends: every constructor takes it `RELOCO_REQUIRE_STATIC`,
+and reloco-tidy reports a view of a local or of an object's data put into an
+`any`. Store an owning value instead (a `reloco::string`, not a view of one).
 
 ```cpp
 auto value = reloco::any::try_create(42);

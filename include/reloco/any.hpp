@@ -59,6 +59,12 @@
  * operation returns `reloco::result<T>` (see `error.hpp`) and handing back
  * the original, differently-typed `any` would require a second error type.
  *
+ * As Rust's `Any: 'static`, an `any` holds only a value that borrows nothing
+ * that dies before the program ends: its constructors take the value
+ * `RELOCO_REQUIRE_STATIC`, so reloco-tidy reports a view of a local or of
+ * an object's own data put into one. Store an owning value (a
+ * `reloco::string`, not a `string_view` of one).
+ *
  * Like `function.hpp`/`unique_ptr.hpp`, this file keeps its raw operations
  * in narrow `RELOCO_UNSAFE("reason")` blocks: the vtable functions placement-new/
  * placement-destroy directly into raw storage (the inline buffer or an
@@ -104,7 +110,8 @@ public:
    * inline SOO buffer, or a single heap allocation.
    */
   template <typename T, typename Decayed = std::decay_t<T>, std::enable_if_t<!std::is_same_v<Decayed, any>, int> = 0>
-  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, T &&value) noexcept {
+  [[nodiscard]] static result<any> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                T &&value RELOCO_REQUIRE_STATIC) noexcept {
     return try_allocate_impl<Decayed>(alloc, std::forward<T>(value));
   }
 
@@ -115,7 +122,7 @@ public:
    */
   template <typename T, typename... Args>
   [[nodiscard]] static result<any> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, std::in_place_type_t<T>,
-                                                Args &&...args) noexcept {
+                                                Args &&...args RELOCO_REQUIRE_STATIC) noexcept {
     return try_allocate_impl<T>(alloc, std::forward<Args>(args)...);
   }
 
@@ -124,7 +131,7 @@ public:
    * `default_allocator()`).
    */
   template <typename T, typename Decayed = std::decay_t<T>, std::enable_if_t<!std::is_same_v<Decayed, any>, int> = 0>
-  [[nodiscard]] static result<any> try_create(T &&value) noexcept {
+  [[nodiscard]] static result<any> try_create(T &&value RELOCO_REQUIRE_STATIC) noexcept {
     return try_allocate(default_allocator(), std::forward<T>(value));
   }
 
@@ -132,7 +139,7 @@ public:
    * @brief In-place `try_allocate` using the process-wide default allocator.
    */
   template <typename T, typename... Args>
-  [[nodiscard]] static result<any> try_create(std::in_place_type_t<T>, Args &&...args) noexcept {
+  [[nodiscard]] static result<any> try_create(std::in_place_type_t<T>, Args &&...args RELOCO_REQUIRE_STATIC) noexcept {
     return try_allocate(default_allocator(), std::in_place_type<T>, std::forward<Args>(args)...);
   }
 
@@ -199,8 +206,7 @@ public:
    * this instance is empty or holds a different type. See `get<T>()`/
    * `try_get<T>()` for the asserted/`result`-returning tiers.
    */
-  template <typename T>
-  [[nodiscard]] optional<std::decay_t<T> &> downcast_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T> [[nodiscard]] optional<std::decay_t<T> &> downcast_mut() & noexcept RELOCO_LIFETIMEBOUND {
     using decayed = std::decay_t<T>;
     if (!is<decayed>()) {
       return nullopt;
@@ -326,8 +332,7 @@ public:
   }
 
   /** @brief `const`-qualified overload of @ref try_get. */
-  template <typename T>
-  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T> [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!vtable_)
       RELOCO_UNLIKELY { return reloco::unexpected(error::container_empty); }
     if (!is<T>())
@@ -384,7 +389,7 @@ private:
 
   template <typename T, typename... Args>
   [[nodiscard]] static result<any> try_allocate_impl(allocator_ref alloc RELOCO_LIFETIMEBOUND,
-                                                     Args &&...args) noexcept {
+                                                     Args &&...args RELOCO_REQUIRE_STATIC) noexcept {
     static_assert(!std::is_void_v<T>, "any: cannot store void");
     static_assert(std::is_constructible_v<T, Args &&...>, "any: T must be constructible from the given arguments");
 
