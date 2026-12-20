@@ -357,3 +357,63 @@ void good_value_ptr_link_does_not_lock() {
   a2::connect(sig, s);
   sink(static_cast<bool>(s.signal));
 }
+
+// case: good object_lent_to_a_parameter
+// A member function that stores the object (or one of its members) into what a parameter refers to lends the
+// object to it: Rust's `fn lend_to(&'a mut self, holder: &mut Registry<'a>)`. Marked lifetime_capture_by(holder)
+// after the parameter list; the object then outlives the holder.
+namespace a2_lend {
+struct item_t {
+  int v = 0;
+};
+struct registry_t {
+  reloco::value_ptr<item_t> last{};
+  void add(item_t &i RELOCO_LIFETIME_CAPTURE_BY_THIS) { last = &i; }
+  ~registry_t() {
+    RELOCO_UNSAFE("last was stored by add, whose argument outlives the registry") {
+      if (last)
+        last->v = 0;
+    }
+  }
+};
+struct item_set {
+  item_t a;
+  void lend_to(registry_t &r) RELOCO_LIFETIME_CAPTURE_BY(r) { r.add(a); }
+};
+} // namespace a2_lend
+void good_object_lent_to_a_parameter() {
+  a2_lend::item_set s;
+  a2_lend::registry_t r;
+  s.lend_to(r);
+}
+
+// case: bad object_lent_without_the_mark
+// The body lends the object; the declaration must say so.
+namespace a2_lend {
+struct unmarked_set {
+  item_t a;
+  void lend_to(registry_t &r) { r.add(a); } // expect: reloco-annotation
+};
+} // namespace a2_lend
+void bad_object_lent_without_the_mark() {
+  a2_lend::unmarked_set s;
+  a2_lend::registry_t r;
+  s.lend_to(r);
+}
+
+// case: bad object_lent_dies_first
+// The holder still uses the object when it is destroyed.
+void bad_object_lent_dies_first() {
+  a2_lend::registry_t r;
+  a2_lend::item_set s;
+  s.lend_to(r); // expect: reloco-borrow @dies
+}
+
+// case: bad object_written_while_lent
+void bad_object_written_while_lent() {
+  a2_lend::item_set s;
+  a2_lend::registry_t r;
+  s.lend_to(r);
+  s.a.v = 3; // expect: reloco-borrow
+  sink(static_cast<bool>(r.last));
+}

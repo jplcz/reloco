@@ -245,6 +245,22 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     }
   }
   namedLifetimes(fd, unseen, hints);
+  // The object lent to what a parameter refers to (`cmds.lend_to(shell)`): lifetime_capture_by(j) after the
+  // parameter list, Rust's `fn lend_to(&'a mut self, holder: &mut H<'a>)`.
+  if (member && hints && md->isInstance()) {
+    for (unsigned j = 0; j < fd->getNumParams(); ++j) {
+      const QualType jt = fd->getParamDecl(j)->getType();
+      if (!jt->isReferenceType() && !jt->isPointerType())
+        continue;
+      const bool itself = facts_.storesThisInto(fd, j, true);
+      const bool flow = facts_.storesThisInto(fd, j, false);
+      const bool written = Facts::thisCapturedByParam(fd, j);
+      if (!itself && !flow && !written)
+        continue;
+      Hint &c = h.thisInto[j];
+      note(itself, itself || flow, written, c.needed, c.justified, c.written, c.seen);
+    }
+  }
   if (member && hints) {
     const auto from = static_cast<int>(facts_.memberResult(md));
     const bool object = (from & static_cast<int>(Facts::ResultFrom::object)) != 0;
@@ -872,6 +888,18 @@ void AnnotationCheck::onEndOfTranslationUnit() {
       else if (r.seen && r.written && !r.justified)
         diag(first->getLocation(), "%0 is declared RELOCO_FREES(%2), but it never frees what %1 points to")
             << first << p << i;
+    }
+    for (const auto &[j, c] : h.thisInto) {
+      if (j >= first->getNumParams())
+        continue;
+      const ParmVarDecl *into = first->getParamDecl(j);
+      if (c.seen && c.needed && !c.written)
+        diag(first->getLocation(), "%0 lends the object to what %1 refers to: mark it lifetime_capture_by(%2) "
+                                   "(RELOCO_LIFETIME_CAPTURE_BY(%2) after the parameter list) so clang sees the borrow")
+            << first << into << into->getName();
+      else if (c.seen && c.written && !c.justified)
+        diag(first->getLocation(), "%0 is marked lifetime_capture_by(%2), but %1 never keeps the object")
+            << first << into << into->getName();
     }
     const Hint &t = h.boundThis;
     if (t.seen && t.needed && !t.written)

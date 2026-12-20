@@ -56,6 +56,7 @@ private:
     Hint boundThis;                      // lifetimebound on the implicit object
     llvm::SmallVector<Hint, 4> releases; // RELOCO_FREES naming parameter i
     std::map<std::pair<unsigned, unsigned>, Hint> captureParam; // lifetime_capture_by(j) on parameter i
+    std::map<unsigned, Hint> thisInto; // lifetime_capture_by(j) after the parameter list (the object lent to j)
   };
   struct ClassHints {
     Hint owner;   // [[gsl::Owner]]

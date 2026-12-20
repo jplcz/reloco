@@ -363,6 +363,24 @@ bool Facts::paramCapturedByParam(const FunctionDecl *fd, unsigned i, unsigned j)
   return false;
 }
 
+// `[[clang::lifetime_capture_by(j)]]` after the parameter list: an attribute on the function's type.
+bool Facts::thisCapturedByParam(const FunctionDecl *fd, unsigned j) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  if (!md || !md->isInstance())
+    return false;
+  for (const FunctionDecl *r : fd->redecls()) {
+    QualType t = r->getType();
+    while (const auto *at = t->getAs<AttributedType>()) {
+      if (const auto *a = llvm::dyn_cast_or_null<LifetimeCaptureByAttr>(at->getAttr()))
+        for (int p : a->params())
+          if (p >= 0 && p == captureIndexOf(r, j))
+            return true;
+      t = at->getModifiedType();
+    }
+  }
+  return false;
+}
+
 // `[[clang::lifetimebound]]` after the parameter list: an attribute on the function's type.
 bool Facts::thisBound(const FunctionDecl *fd) {
   for (const FunctionDecl *r : fd->redecls()) {
@@ -2019,7 +2037,11 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
           // A parameter taken by value is the callee's own copy: nothing outside can refer to it, so what matters
           // is whether the callee stores what the copy carries.
           const bool byValue = i < md->getNumParams() && !md->getParamDecl(i)->getType()->isReferenceType();
-          found = facts->storesParam(md, i, !o->throughCopies && !byValue) && facts->flowsFrom(c->getArg(i), *o);
+          // The callee's written capture_by(this) is its signature: it binds this caller whatever its body shows
+          // (a store into a raw pointer member keeps no derivable borrow), as a Rust signature does.
+          found = (facts->storesParam(md, i, !o->throughCopies && !byValue) ||
+                   (!byValue && Facts::paramCapturedByThis(md, i))) &&
+                  facts->flowsFrom(c->getArg(i), *o);
         }
       return !found;
     }
@@ -2197,6 +2219,34 @@ bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool
   ++depth_;
   Origin o;
   o.param = def->getParamDecl(i);
+  o.throughCopies = !itself;
+  const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
+  --depth_;
+  return settle(stores_, key, result, before);
+}
+
+bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
+  const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
+  if (!md || !md->isInstance() || j >= fd->getNumParams())
+    return false;
+  const QualType into = fd->getParamDecl(j)->getType();
+  if ((!into->isReferenceType() && !into->isPointerType()) || into->getPointeeType().isConstQualified())
+    return false;
+  if (honorHints && thisCapturedByParam(fd, j))
+    return true;
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def)
+    return thisCapturedByParam(fd, j);
+  if (depth_ > maxDepth)
+    return cutoff(false);
+  // Keys apart from storesParam's and storesParamInto's: the top two bits set.
+  const auto key = std::make_pair(def, 0xC0000000u | (j * 2 + (itself ? 1 : 0)));
+  if (auto known = recall(stores_, key))
+    return *known;
+  const unsigned before = enter(stores_, key, false);
+  ++depth_;
+  Origin o;
+  o.anyThis = true;
   o.throughCopies = !itself;
   const bool result = def->getBody() && storesInto(def->getBody(), o, depth_, def->getParamDecl(j));
   --depth_;

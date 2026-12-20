@@ -2154,7 +2154,7 @@ private:
     unlink_slot(s);
     RELOCO_UNSAFE("s is a slot of this reactor (its reactor_ is this), under the lock") { return remove_node(s); }
   }
-  void connect_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_LIFETIME_CAPTURE_BY(sig), cancel_signal &sig) const noexcept {
+  void connect_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(sig), cancel_signal &sig) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!s.reactor_ || s.reactor_.get() == this, "io: slot of another reactor");

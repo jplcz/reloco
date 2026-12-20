@@ -53,6 +53,14 @@
 #define RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_LIFETIME_CAPTURE_BY(this)
 #endif
 
+/** Declares that both `this` and the named parameters capture a borrow (one attribute where the compiler takes only
+ * one; `this` inside `lifetime_capture_by` is deprecated where `lifetime_capture_by_this` exists). */
+#if RELOCO_HAS_CPP_ATTRIBUTE(clang::lifetime_capture_by_this) || RELOCO_HAS_ATTRIBUTE(lifetime_capture_by_this)
+#define RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(...) RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_LIFETIME_CAPTURE_BY(__VA_ARGS__)
+#else
+#define RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(...) RELOCO_LIFETIME_CAPTURE_BY(this, __VA_ARGS__)
+#endif
+
 /**
  * Declares that a method completely resets the object's state.
  * Suppresses use-after-move warnings when the object is reused after calling this method.
@@ -365,9 +373,9 @@
 /**
  * @def RELOCO_STATIC_STR
  * @brief Declares that a `const char *` (or any pointer: `static_ref` marks its own) has static storage duration
- * (a string literal, or storage that lives for the whole program), so it can never dangle. `reloco-no-raw-pointer` accepts such a pointer; any other
- * `const char *` must be a `reloco::string_view`. `reloco-static-string` verifies that every value returned or
- * passed through a RELOCO_STATIC_STR declaration really is static. Place it after the `*`:
+ * (a string literal, or storage that lives for the whole program), so it can never dangle. `reloco-no-raw-pointer`
+ * accepts such a pointer; any other `const char *` must be a `reloco::string_view`. `reloco-static-string` verifies
+ * that every value returned or passed through a RELOCO_STATIC_STR declaration really is static. Place it after the `*`:
  * `const char *RELOCO_STATIC_STR name() const noexcept;`. Compiles to nothing for GCC/MSVC.
  */
 #if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate_type)

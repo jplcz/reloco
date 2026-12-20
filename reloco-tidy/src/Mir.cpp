@@ -1422,7 +1422,7 @@ private:
         // moves `i: &'a mut T` into the call, which is not a use of `i` while `self` holds it).
         call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
-        storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
+        storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;
       }
       call(oc->getDirectCallee(), oc->arguments(), 0, at);
@@ -1441,7 +1441,7 @@ private:
            llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write,
            writes ? nullptr : mc->getImplicitObjectArgument());
       stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()}); // after the call's accesses
-      storesInto(md, {mc->getArgs(), mc->getNumArgs()});
+      storesInto(md, {mc->getArgs(), mc->getNumArgs()}, mc->getImplicitObjectArgument());
       return;
     }
     if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {
@@ -1489,7 +1489,7 @@ private:
 
   // A function that stores an argument's borrow into what another argument refers to (`lifetime_capture_by(j)`,
   // rule A2): that place now holds it too, as Rust's `attach(&owner, &mut holder)` makes `holder` borrow `owner`.
-  void storesInto(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
+  void storesInto(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const Expr *obj = nullptr) {
     if (!fd)
       return;
     const unsigned n = std::min<unsigned>(args.size(), fd->getNumParams());
@@ -1501,6 +1501,16 @@ private:
       for (unsigned i = 0; i < n; ++i)
         if (i != j && facts_.storesParamInto(fd, i, j))
           argument(fd->getParamDecl(i)->getType(), args[i], facts_.storesParamInto(fd, i, j, true), src);
+      // The object itself, lent to the holder (`cmds.lend_to(shell)`): Rust's `fn lend_to(&'a mut self, h: &mut H<'a>)`.
+      if (obj && !obj->getType()->isPointerType() && facts_.storesThisInto(fd, j)) {
+        if (facts_.storesThisInto(fd, j, true)) {
+          const size_t first = src.size();
+          bind(obj, src);
+          if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && md->isConst())
+            markShared(src, first);
+        }
+        copyOf(obj, src);
+      }
       if (src.empty())
         continue;
       const Expr *at = args[j];

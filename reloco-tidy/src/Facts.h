@@ -127,6 +127,9 @@ public:
   // Parameter i's borrow is stored into what parameter j (a reference or pointer) refers to:
   // `lifetime_capture_by(j)`, Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
   bool storesParamInto(const clang::FunctionDecl *fd, unsigned i, unsigned j, bool itself = false);
+  // The member function stores a borrow of its object (or what the object carries) into what parameter j refers to:
+  // `lifetime_capture_by(j)` after the parameter list, Rust's `fn lend_to(&'a mut self, holder: &mut H<'a>)`.
+  bool storesThisInto(const clang::FunctionDecl *fd, unsigned j, bool itself = false);
   // The function builds a value from parameter `j` in the storage pointer parameter `k` points to (placement new, as
   // a construct_at helper does): the storage's owner keeps what the value carries.
   bool constructsThrough(const clang::FunctionDecl *fd, unsigned j, unsigned k, bool itself);
@@ -147,6 +150,7 @@ public:
   static bool paramBound(const clang::FunctionDecl *fd, unsigned i);
   static bool paramCapturedByThis(const clang::FunctionDecl *fd, unsigned i);
   static bool paramCapturedByParam(const clang::FunctionDecl *fd, unsigned i, unsigned j);
+  static bool thisCapturedByParam(const clang::FunctionDecl *fd, unsigned j); // capture_by(j) after the parameters
   static bool thisBound(const clang::FunctionDecl *fd); // [[clang::lifetimebound]] after the parameter list
   static bool hinted(const clang::FunctionDecl *fd);    // any of the three
   // Rust's named lifetimes, for a signature clang's hints cannot state: RELOCO_LT_RETURN(a) on a function says its
