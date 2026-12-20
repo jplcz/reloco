@@ -6,6 +6,7 @@
 
 #include <reloco/optional.hpp>
 #include <reloco/optional_ref.hpp>
+#include <reloco/value_ptr.hpp>
 
 #include <string>
 #include <type_traits>
@@ -120,3 +121,20 @@ TEST(OptionalRefDeathTest, DereferencingAnEmptyOneTraps) {
 // optional<T &> is the reference form; optional_ref<T> names the same type.
 static_assert(std::is_same_v<reloco::optional<int &>, optional_ref<int>>);
 static_assert(std::is_same_v<reloco::optional<const int &>, optional_ref<const int>>);
+
+TEST(OptionalRef, FromValuePtrAsRefAndAsMut) {
+  int x = 4;
+  const reloco::value_ptr<int> p = &x;
+  const reloco::value_ptr<int> none;
+  RELOCO_UNSAFE("p points at x, which outlives every use below") {
+    const reloco::optional<const int &> r = p.as_ref();
+    ASSERT_TRUE(r.has_value());
+    EXPECT_EQ(*r, 4);
+    const reloco::optional<int &> m = p.as_mut();
+    ASSERT_TRUE(m.has_value());
+    *m = 5;
+    EXPECT_FALSE(none.as_ref().has_value());
+    EXPECT_FALSE(none.as_mut().has_value());
+  }
+  EXPECT_EQ(x, 5);
+}

@@ -9,6 +9,7 @@
 
 #include "detail/assert.hpp"
 #include "lifetime.hpp"
+#include "optional_ref.hpp"
 #include <cstddef>
 #include <type_traits>
 
@@ -73,6 +74,30 @@ public:
   }
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
+
+  /**
+   * @brief The pointee as a shared reference, or nothing when null (Rust's unsafe `<*const T>::as_ref`). Unsafe: the
+   * caller states why the pointee outlives every use of the reference; a safe accessor wrapping this is where that
+   * invariant lives.
+   */
+  template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
+  RELOCO_UNSAFE("callers ensure the pointee outlives the reference")
+  [[nodiscard]] constexpr optional<const U &> as_ref() const noexcept {
+    if (ptr_ == nullptr) {
+      return nullopt;
+    }
+    RELOCO_UNSAFE("not null, checked above; the pointee's lifetime is the caller's promise") { return *ptr_; }
+  }
+
+  /** @brief The pointee as a mutable reference, or nothing when null (Rust's unsafe `<*mut T>::as_mut`). */
+  template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
+  RELOCO_UNSAFE("callers ensure the pointee outlives the reference and nothing else accesses it meanwhile")
+  [[nodiscard]] constexpr optional<U &> as_mut() const noexcept {
+    if (ptr_ == nullptr) {
+      return nullopt;
+    }
+    RELOCO_UNSAFE("not null, checked above; the pointee's lifetime is the caller's promise") { return *ptr_; }
+  }
 
 private:
   template <typename> friend class value_ptr;
