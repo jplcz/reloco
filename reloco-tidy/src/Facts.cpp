@@ -879,23 +879,61 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     bool found = false;
-    static bool atThis(const Expr *e) {
+    // Local references to a part of the object (`T &v = field_;`, `T &v = field_.get_mut();`): writing through one
+    // writes the object, as Rust's `let v = &mut self.field;`.
+    llvm::SmallPtrSet<const VarDecl *, 4> aliases;
+    bool aliasRooted(const Expr *e) const {
+      e = strip(e);
+      for (;;) {
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+          const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+          return vd && aliases.count(vd);
+        }
+        if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+          const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(as->getBase()->IgnoreParens());
+          if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay)
+            return false;
+          e = strip(decay->getSubExpr());
+          continue;
+        }
+        const auto *me = llvm::dyn_cast<MemberExpr>(e);
+        if (!me || me->isArrow())
+          return false;
+        e = strip(me->getBase());
+      }
+    }
+    bool rooted(const Expr *e) const { return rootedAtThis(e) || aliasRooted(e); }
+    bool atThis(const Expr *e) const {
       e = strip(e);
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
         e = strip(u->getSubExpr());
-      return llvm::isa<CXXThisExpr>(e) || rootedAtThis(e);
+      return llvm::isa<CXXThisExpr>(e) || rooted(e);
+    }
+    bool VisitVarDecl(VarDecl *vd) {
+      if (!vd->hasLocalStorage() || !nonConstLvalueRef(vd->getType()) || !vd->getInit())
+        return true;
+      const Expr *init = strip(vd->getInit());
+      bool part = atThis(init);
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(init); !part && mc)
+        part = mc->getImplicitObjectArgument() && atThis(mc->getImplicitObjectArgument());
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(init); !part && oc && oc->getNumArgs() > 0 &&
+                                                                       llvm::isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()))
+        part = atThis(oc->getArg(0));
+      if (part)
+        aliases.insert(vd);
+      return true;
     }
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
     bool VisitBinaryOperator(BinaryOperator *b) {
-      found |= b->isAssignmentOp() && rootedAtThis(b->getLHS());
+      found |= b->isAssignmentOp() && rooted(b->getLHS());
       return !found;
     }
     bool VisitUnaryOperator(UnaryOperator *u) {
-      found |= u->isIncrementDecrementOp() && rootedAtThis(u->getSubExpr());
+      found |= u->isIncrementDecrementOp() && rooted(u->getSubExpr());
       return !found;
     }
     bool VisitCXXDeleteExpr(CXXDeleteExpr *d) {
-      found |= rootedAtThis(d->getArgument());
+      found |= rooted(d->getArgument());
       return !found;
     }
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
@@ -928,7 +966,7 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
         const unsigned p = i++;
         if (!fd || p >= fd->getNumParams())
           continue;
-        if (nonConstLvalueRef(fd->getParamDecl(p)->getType()) && rootedAtThis(a) && facts->writesParam(fd, p))
+        if (nonConstLvalueRef(fd->getParamDecl(p)->getType()) && rooted(a) && facts->writesParam(fd, p))
           found = true;
       }
       return !found;
@@ -1163,6 +1201,16 @@ bool viewType(Facts &facts, QualType t) {
 }
 } // namespace
 
+// A class whose own destructor does something, as a lock guard's releases its lease: what it hands out through a
+// reference member borrows it (Rust's `MutexGuard::deref`). A defaulted or implicit one (drop glue) only destroys
+// the members.
+static bool endsLease(const CXXRecordDecl *rd) {
+  const CXXDestructorDecl *d = rd->getDestructor();
+  return d && d->isUserProvided();
+}
+
+static bool assignedAfterInit(const VarDecl *vd);
+
 Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   if (auto stated = stdMemberResult(md))
     return *stated;
@@ -1347,6 +1395,35 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
         raise(ResultFrom::object);
         return;
       }
+      // A local carrier set once (`result<T &> made = arena_.try_alloc(..); return made;`): what its initializer
+      // hands out, as Rust's `let made = self.arena.alloc(..);` keeps the arena's lifetime. Returned, it is copied
+      // or moved: the copy holds what the local held.
+      const Expr *local = e;
+      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+          ce && ce->getConstructor()->isCopyOrMoveConstructor() && ce->getNumArgs() == 1)
+        local = strip(ce->getArg(0));
+      if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(local))
+        if (const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+            vd && vd->isLocalVarDecl() && !vd->isStaticLocal() && vd->getInit() && !vd->getType()->isReferenceType() &&
+            facts->carrier(vd->getType()) && !assignedAfterInit(vd) && !linkedIntoThis(local)) {
+          const Expr *init = strip(vd->getInit());
+          if (llvm::isa<CXXMemberCallExpr>(init) || llvm::isa<CXXOperatorCallExpr>(init)) {
+            classify(init, deref);
+            return;
+          }
+        }
+      // A carrier made only from values that carry nothing (`result<T &>` from an error a member returned) refers
+      // to nothing, as Rust's `Err(e)` of a `Result<&'a T, E>`.
+      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
+          ce && !ce->getConstructor()->isCopyOrMoveConstructor() && ce->getNumArgs() > 0) {
+        bool carriesNothing = true;
+        for (const Expr *arg : ce->arguments()) {
+          const Expr *a = strip(arg);
+          carriesNothing &= !a->isGLValue() && !facts->carrier(a->getType()) && !a->getType()->isPointerType();
+        }
+        if (carriesNothing)
+          return;
+      }
       // Placement new returns a pointer into the storage it was given (`new (&storage_) T(...)`).
       if (const auto *ne = llvm::dyn_cast<CXXNewExpr>(e); ne && ne->getNumPlacementArgs() > 0) {
         for (const Expr *arg : ne->placement_arguments())
@@ -1371,9 +1448,10 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           raise(facts->ownedField(fd)    ? ResultFrom::object
                 : facts->mayOwnField(fd) ? ResultFrom::both
                                          : ResultFrom::objectsBorrows);
-        else if (fd && fd->getType()->isReferenceType() && self && self->hasTrivialDestructor())
+        else if (fd && fd->getType()->isReferenceType() && self && !endsLease(self))
           // A reference member refers to what the object borrows (Rust's `&'s T` field, handed out as `&'s T`);
-          // a class with a destructor ends a lease when it goes, so what it hands out borrows it, as above.
+          // a class whose destructor does something (a guard's) ends a lease when it goes, so what it hands out
+          // borrows it, as above. Destroying members only (a defaulted destructor, Rust's drop glue) ends none.
           raise(ResultFrom::objectsBorrows);
         else if (reference || (fd && !facts->carrier(fd->getType())))
           raise(ResultFrom::object);
@@ -1388,6 +1466,16 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
           return;
         }
         const int from = static_cast<int>(facts->memberResult(mc->getMethodDecl()));
+        // `ref_.f()` with ref_ a reference field: f's object is what ref_ refers to, which the object borrows (Rust's
+        // `self.arena.alloc(..)` with `arena: &'s Arena` hands out `&'s T`). A class with a destructor ends a lease
+        // when it goes, so what it hands out borrows it, as for a reference field read directly.
+        if (const auto *field = llvm::dyn_cast_or_null<MemberExpr>(obj);
+            field && rootedAtThis(field) && self && !endsLease(self))
+          if (const auto *fd = llvm::dyn_cast<FieldDecl>(field->getMemberDecl()); fd && fd->getType()->isReferenceType()) {
+            if (from != 0)
+              raise(ResultFrom::objectsBorrows);
+            return;
+          }
         if (obj && (llvm::isa<CXXThisExpr>(obj) || rootedAtThis(obj) || selfReference(obj)))
           raise(facts->memberResult(mc->getMethodDecl()));
         else if (obj && (from & static_cast<int>(ResultFrom::object)) != 0)
@@ -2219,8 +2307,11 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
           if (a->getAnnotation() == "reloco_keeps_borrows")
             return true;
   const FunctionDecl *def = definitionOf(fd);
-  if (!def) // its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst
-    return hinted(fd) ? paramCapturedByThis(fd, i) : !md->isConst();
+  // Its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst. A pure
+  // virtual is a trait method: its declaration is the contract every override is held to (reloco-annotation
+  // reports an override that keeps more), so it keeps only what it declares, as a trait fn's elided lifetimes do.
+  if (!def)
+    return hinted(fd) || md->isPureVirtual() ? paramCapturedByThis(fd, i) : !md->isConst();
   if (depth_ > maxDepth)
     return cutoff(false);
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
@@ -2906,6 +2997,43 @@ static bool isThisObject(const Expr *e) {
   return false;
 }
 
+// Whether the body assigns local @p vd after its initialization (`x = ...`, `x.operator=(...)`), or takes a
+// non-const reference to it, through which it could be.
+static bool assignedAfterInit(const VarDecl *vd) {
+  const auto *fd = llvm::dyn_cast_or_null<FunctionDecl>(vd->getParentFunctionOrMethod());
+  if (!fd || !fd->getBody())
+    return true;
+  struct V : RecursiveASTVisitor<V> {
+    const VarDecl *vd;
+    bool found = false;
+    bool names(const Expr *e) const {
+      const auto *d = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+      return d && d->getDecl() == vd;
+    }
+    bool VisitBinaryOperator(BinaryOperator *b) {
+      found |= b->isAssignmentOp() && names(b->getLHS());
+      return !found;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      found |= c->isAssignmentOp() && c->getNumArgs() > 0 && names(c->getArg(0));
+      return !found;
+    }
+    bool VisitUnaryOperator(UnaryOperator *u) {
+      found |= u->getOpcode() == UO_AddrOf && names(u->getSubExpr());
+      return !found;
+    }
+    bool VisitVarDecl(VarDecl *other) {
+      found |= other != vd && other->getType()->isReferenceType() &&
+               !other->getType()->getPointeeType().isConstQualified() && other->getInit() &&
+               names(other->getInit());
+      return !found;
+    }
+  } v;
+  v.vd = vd;
+  v.TraverseStmt(fd->getBody());
+  return v.found;
+}
+
 bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out, int depth) {
   e = strip(e);
   if (!e || depth > 8)
@@ -2914,8 +3042,23 @@ bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out
     return true; // carries nothing
   if (const auto *c = llvm::dyn_cast<ExplicitCastExpr>(e))
     return slotsOf(c->getSubExpr(), out, depth + 1);
+  // A local the body set once from a slot (`result<T &> made = arena_.try_alloc(); ... return made;`) carries what
+  // its initializer carries, as Rust's `let made = self.arena.alloc(..);` keeps 's.
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+    const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
+    if (!vd || !vd->isLocalVarDecl() || vd->isStaticLocal() || !vd->getInit() || assignedAfterInit(vd))
+      return false;
+    return slotsOf(vd->getInit(), out, depth + 1);
+  }
+  // What a local carrier refers to (`kept->value`, `*made`): what the carrier carries.
+  if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+      oc && oc->getNumArgs() == 1 && (oc->getOperator() == OO_Arrow || oc->getOperator() == OO_Star) &&
+      !isThisObject(oc->getArg(0)))
+    return slotsOf(oc->getArg(0), out, depth + 1);
   if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
     const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+    if (f && me->isArrow() && llvm::isa<CXXOperatorCallExpr>(strip(me->getBase())))
+      return slotsOf(me->getBase(), out, depth + 1); // a member of what a local carrier refers to
     if (!f || !isThisObject(me->getBase()))
       return false;
     if (leafSlot(f)) {
@@ -2929,6 +3072,20 @@ bool Facts::slotsOf(const Expr *e, llvm::SmallPtrSetImpl<const FieldDecl *> &out
   }
   if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
     const CXXMethodDecl *md = mc->getMethodDecl();
+    // `ref_.f()` with ref_ a reference slot: what f hands out comes from what ref_ refers to, that slot's borrow
+    // (Rust: `self.arena.alloc(..)` of a `Builder<'s, 'm>` carries only 's).
+    if (const auto *fm = llvm::dyn_cast<MemberExpr>(strip(mc->getImplicitObjectArgument()));
+        md && fm && isThisObject(fm->getBase()))
+      if (const auto *f = llvm::dyn_cast<FieldDecl>(fm->getMemberDecl());
+          f && f->getType()->isReferenceType() && leafSlot(f)) {
+        out.insert(f);
+        return true;
+      }
+    // What a local carrier's member hands out from what it refers to (`chars->data()`, `made.value()`): what
+    // the carrier carries.
+    if (md && mc->getImplicitObjectArgument() && !isThisObject(mc->getImplicitObjectArgument()) &&
+        (static_cast<int>(memberResult(md)) & static_cast<int>(ResultFrom::object)))
+      return slotsOf(mc->getImplicitObjectArgument(), out, depth + 1);
     if (!md || !isThisObject(mc->getImplicitObjectArgument()))
       return false;
     if (static_cast<int>(memberResult(md)) & static_cast<int>(ResultFrom::object))

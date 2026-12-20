@@ -886,6 +886,16 @@ void AnnotationCheck::onEndOfTranslationUnit() {
             << p;
       else if (c.seen && c.written && !c.justified)
         diag(p->getLocation(), "%0 is marked lifetime_capture_by(this), but the object never keeps it") << p;
+      // An override is held to the pure virtual it implements, as a Rust impl to its trait's signature: callers
+      // through the base see only what that declaration lets the object keep.
+      if (c.seen && c.needed)
+        if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd))
+          for (const CXXMethodDecl *base : md->overridden_methods())
+            if (base->isPureVirtual() && i < base->getNumParams() && !Facts::paramCapturedByThis(base, i))
+              diag(p->getLocation(), "%0 is stored in the object, but %1, which this overrides, does not let it keep "
+                                     "it: mark that declaration's parameter lifetime_capture_by(this) "
+                                     "(RELOCO_LIFETIME_CAPTURE_BY_THIS)")
+                  << p << base;
       for (const auto &[ij, cp] : h.captureParam) {
         if (ij.first != i || ij.second >= first->getNumParams())
           continue;

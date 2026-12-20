@@ -60,6 +60,8 @@ API:
 - `local_task<T>`: a task that stays on its thread.
 - `pin_list<T, &T::hook>`/`pin_list_hook`: intrusive list of immovable nodes that unlink themselves; linking keeps
   no borrow (Rust's `Pin` + `Drop`). `RELOCO_PIN_LINK` declares such a link.
+- `typed_arena<T>`: hands out objects through shared access (Rust's `typed_arena::Arena`); `at_pair` takes two at
+  once (`get_disjoint_mut`).
 - io: `reactor::poller`, `reactor::event` with `event_waiter`/`wait_event`, `io::task_handle`,
   `io_completion::poster()`, `basic_reactor::stopper()`, `RELOCO_IO_PLATFORM_HEADER`.
 - `c_file.hpp` (`c_file`, `owned_c_file`), `c_fd.hpp` (`basic_c_fd`, `basic_owned_c_fd`, POSIX `c_fd`),
@@ -117,6 +119,11 @@ API:
   derived, and marked `RELOCO_LIFETIME_CAPTURE_BY(param)` after the parameter list. Also derived through a call
   that is given the object (`reg.link(ev, *this)`) and through `[this]` closures.
 - Forwarding parameters (`emplace(Args &&...)`) need no `capture_by(this)`: the instantiated type carries it.
+- A pure virtual is a trait method: it keeps only what its declaration marks, and an override that keeps more is
+  reported.
+- Writes through a local reference to a member count as writes of the object. A result reached through a reference
+  member, or a local set once from one, carries only that member's borrow (Rust's `Builder<'s, 'm>`); only a
+  user-provided destructor makes such a result borrow the object.
 - New rules: B13 (nested lifetimes), C14/C16, D5, T3, T4. Regression specs include ported rustc borrowck tests
   (`reloco-tidy/spec/rustc`).
 

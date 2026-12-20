@@ -19,6 +19,8 @@
 #include <reloco/cell.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
+#include <reloco/optional_ref.hpp>
+#include <reloco/typed_arena.hpp>
 #include <reloco/unique_lock.hpp>
 
 #include <atomic>
@@ -133,4 +135,100 @@ void bad_mutable_container_lent() {
   const std::string &f = n.first();
   n.grow(); // a shared borrow, as `&self`: the false promise is the `mutable` member's
   sink(f.at(0));
+}
+
+// case: good arena_alloc_is_shared run
+namespace a4_arena {
+// An arena hands out its objects through shared access (Rust's `Arena::alloc(&self) -> &mut T`): the objects made
+// borrow the arena, not each other, so a builder keeps making them while it holds the ones it made.
+struct node {
+  explicit node(int v) noexcept : value(v) {}
+  int value;
+  reloco::optional<node &> next{};
+};
+} // namespace a4_arena
+void good_arena_alloc_is_shared() {
+  const reloco::typed_arena<a4_arena::node> nodes;
+  a4_arena::node &a = nodes.try_alloc(1).value();
+  a4_arena::node &b = nodes.try_alloc(2).value();
+  b.value += a.value; // both live at once
+  a.next = b;         // b goes into a, as `a.next = Some(b)`
+  sink(a.next->value);
+}
+
+// case: bad arena_cleared_while_borrowed run
+void bad_arena_cleared_while_borrowed() {
+  reloco::typed_arena<a4_arena::node> nodes;
+  const a4_arena::node &a = nodes.try_alloc(1).value();
+  nodes.clear(); // expect: reloco-borrow
+  sink(a.value);
+}
+
+// case: bad write_through_local_alias run
+namespace a4_alias {
+// A non-const member that changes the object through a local reference to a part of it (Rust's
+// `let v = &mut self.items;`) changes the object as if it wrote the part directly.
+class names {
+public:
+  const std::string &first() const RELOCO_LIFETIMEBOUND { return items_.at(0); }
+  void grow() {
+    std::vector<std::string> &items = items_;
+    for (int i = 0; i < 64; ++i)
+      items.emplace_back(40, 'y');
+  }
+
+private:
+  std::vector<std::string> items_{std::string(40, 'x')};
+};
+} // namespace a4_alias
+void bad_write_through_local_alias() {
+  a4_alias::names n;
+  const std::string &f = n.first();
+  n.grow(); // expect: reloco-borrow
+  sink(f.at(0));
+}
+
+// case: good builder_keeps_making_from_arena run
+namespace a4_builder {
+// A builder borrows the arena shared and its own bookkeeping exclusively (Rust's `Builder<'s, 'm>`): what it makes
+// carries only the arena's borrow, so the builder goes on making while it holds what it made. Destroying what it
+// owns (`names_`) ends no lease: only a destructor of its own (a guard's) would.
+class builder {
+public:
+  builder(const reloco::typed_arena<a4_arena::node> &arena RELOCO_LIFETIMEBOUND,
+          std::vector<int> &made RELOCO_LIFETIMEBOUND) noexcept
+      : arena_(arena), made_(made) {}
+  reloco::result<a4_arena::node &> make(int v) noexcept {
+    made_.push_back(v);
+    names_.emplace_back(40, 'n');
+    reloco::result<a4_arena::node &> made = arena_.try_alloc(v);
+    if (!made)
+      return reloco::unexpected(made.error());
+    return made;
+  }
+
+private:
+  const reloco::typed_arena<a4_arena::node> &arena_;
+  std::vector<int> &made_;
+  std::vector<std::string> names_;
+};
+} // namespace a4_builder
+void good_builder_keeps_making_from_arena() {
+  const reloco::typed_arena<a4_arena::node> arena;
+  std::vector<int> made;
+  a4_builder::builder b(arena, made);
+  a4_arena::node &x = b.make(1).value();
+  a4_arena::node &y = b.make(2).value();
+  x.next = y;
+  sink(x.next->value + static_cast<int>(made.size()));
+}
+
+// case: bad builder_result_outlives_arena_clear run
+void bad_builder_result_outlives_arena_clear() {
+  reloco::typed_arena<a4_arena::node> arena;
+  std::vector<int> made;
+  a4_builder::builder b(arena, made);
+  const a4_arena::node &x = b.make(1).value();
+  arena.clear(); // expect: reloco-borrow
+  sink(x.value);
 }

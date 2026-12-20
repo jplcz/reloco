@@ -466,3 +466,57 @@ void good_stored_through_the_object_passed_as_an_argument() {
   w.reg = &r;
   w.wait(ev);
 }
+
+// case: good trait_method_keeps_only_what_it_declares run
+namespace a2_trait {
+struct table {
+  int n = 0;
+};
+// A trait: its pure virtuals' signatures are what callers through it rely on, as a Rust trait's are.
+struct sink_t {
+  sink_t() = default;
+  sink_t(const sink_t &) = delete;
+  sink_t &operator=(const sink_t &) = delete;
+  virtual ~sink_t() = default;
+  virtual void show(const table &t) noexcept = 0;
+};
+struct counter final : sink_t {
+  int seen = 0;
+  void show(const table &t) noexcept override { seen += t.n; }
+};
+struct host {
+  sink_t &out;
+  table links; // declared after out, which is only lent it per call
+  explicit host(sink_t &o RELOCO_LIFETIMEBOUND) noexcept : out(o) {}
+  void frame() noexcept {
+    out.show(links);
+    ++links.n;
+  }
+};
+} // namespace a2_trait
+void good_trait_method_keeps_only_what_it_declares() {
+  a2_trait::counter c;
+  {
+    a2_trait::host h(c);
+    h.frame();
+    h.frame();
+  }
+  sink(c.seen);
+}
+
+// case: bad override_keeps_more_than_its_trait run
+namespace a2_trait {
+struct keeper final : sink_t {
+  reloco::optional<const table &> last{};
+  void show(const table &t) noexcept override { last = t; } // expect: reloco-annotation
+};
+} // namespace a2_trait
+void bad_override_keeps_more_than_its_trait() {
+  a2_trait::keeper k;
+  {
+    a2_trait::table t;
+    a2_trait::sink_t &s = k;
+    s.show(t); // through the trait, which lets it keep nothing
+  }
+  sink(k.last->n);
+}
