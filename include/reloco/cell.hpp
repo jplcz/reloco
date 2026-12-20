@@ -41,6 +41,7 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "send_sync.hpp"
+#include "span.hpp"
 
 #include <cstddef>
 #include <type_traits>
@@ -109,6 +110,21 @@ private:
       "cell is not Sync, and every access moves or copies the whole value: no reference to it is ever lent out")
   mutable T value_;
 };
+
+/**
+ * @brief Views @p s as cells: every holder of the view may get and set its elements through a shared reference, as
+ * Rust's `Cell::from_mut(s).as_slice_of_cells()`. @p s is lent for as long as the view lives. Single-threaded, as
+ * `cell` (`!Sync`).
+ */
+template <typename T> [[nodiscard]] span<const cell<T>> cells_of(span<T> s RELOCO_LIFETIMEBOUND) noexcept {
+  static_assert(!std::is_const_v<T>, "cells_of needs elements it may set (Rust's Cell::from_mut takes &mut)");
+  static_assert(sizeof(cell<T>) == sizeof(T) && alignof(cell<T>) == alignof(T) && std::is_standard_layout_v<cell<T>>,
+                "cell<T> must be laid out as exactly one T");
+  RELOCO_UNSAFE("cell<T> is a standard-layout wrapper of exactly one T (checked above), so the elements are viewed "
+                "in place; the span's exclusive borrow becomes the cells' shared one, as Cell::from_mut") {
+    return span<const cell<T>>(reinterpret_cast<const cell<T> *>(s.data()), s.size());
+  }
+}
 
 /**
  * @brief Interior-mutability wrapper that tracks its borrow state at

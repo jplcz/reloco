@@ -49,6 +49,7 @@ API:
 ### Added
 
 - `RELOCO_UNSAFE`, `unsafe_cell<T>`, `phantom_borrow<T>`/`RELOCO_PHANTOM_BORROW`.
+- `cells_of(span<T>)`: a span viewed as shared `cell<T>`s (Rust's `Cell::as_slice_of_cells`).
 - `RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(params)`: `this` and parameters capture one argument, on every clang.
 - `optional<T &>` (`optional_ref<T>`), `expected<T &, E>`, `optional::as_ref()`/`as_mut()`.
 - `static_ref<T>`/`static_ptr<T>` (`&'static T`).

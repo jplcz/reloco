@@ -173,3 +173,15 @@ TEST(RefCellTest, GetMutBypassesBorrowTrackingForAnExclusiveReference) {
   auto borrowed = rc.try_borrow();
   EXPECT_TRUE(borrowed.has_value());
 }
+
+TEST(CellsOf, ViewsElementsAsCellsThatSetInPlace) {
+  reloco::array<int, 3> values{1, 2, 3};
+  const auto cells = reloco::cells_of(reloco::span<int>(values));
+  const auto again = cells; // a shared view: both copies set the same elements
+  ASSERT_EQ(cells.size(), 3u);
+  cells[1].set(20);
+  again[2].set(cells[0].get() + 29);
+  EXPECT_EQ(values[0], 1);
+  EXPECT_EQ(values[1], 20);
+  EXPECT_EQ(values[2], 30);
+}
