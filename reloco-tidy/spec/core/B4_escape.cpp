@@ -116,6 +116,24 @@ void good_out_parameter_from_parameter() {
   RULES_UNSAFE("p points to s, which is alive") { sink((*p)[0]); }
 }
 
+// case: bad local_filled_through_an_argument_escapes run
+// A call that stores a borrow into a local through an argument (`bind(h, v)`, an out-parameter) gives the local that
+// borrow, as `h.s = toy::span<int>(v)` would.
+namespace b4_fill {
+struct holder {
+  toy::span<int> s;
+};
+inline void bind(holder &h, toy::vec<int> &v) { h.s = toy::span<int>(v); }
+inline holder make() {
+  toy::vec<int> v;
+  v.push(1);
+  holder h;
+  bind(h, v); // expect: reloco-borrow
+  return h;
+}
+} // namespace b4_fill
+void bad_local_filled_through_an_argument_escapes() { sink(b4_fill::make().s[0]); }
+
 // case: bad stored_in_member run
 namespace b4_member {
 struct registry {

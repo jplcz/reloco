@@ -137,6 +137,8 @@ public:
   static bool rawPointerType(clang::QualType t);
   // Parameter i's borrow is stored into what parameter j (a reference or pointer) refers to:
   // `lifetime_capture_by(j)`, Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
+  // What calls store into local `vd` through an argument that refers to it (`init(&local.ctx, page)`).
+  void localStores(const clang::VarDecl *vd, llvm::SmallVectorImpl<const clang::Expr *> &out);
   bool storesParamInto(const clang::FunctionDecl *fd, unsigned i, unsigned j, bool itself = false);
   // The member function stores a borrow of its object (or what the object carries) into what parameter j refers to:
   // `lifetime_capture_by(j)` after the parameter list, Rust's `fn lend_to(&'a mut self, holder: &mut H<'a>)`.

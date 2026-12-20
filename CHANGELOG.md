@@ -136,6 +136,8 @@ API:
   `RELOCO_REQUIRE_STATIC`.
 - reloco-tidy derives `RELOCO_REQUIRE_STATIC` (Rust's `T: 'static` bound): a parameter whose borrow reaches one must
   say so; the report no longer assumes a thread.
+- Fixed: a local filled through an argument (`init(&r.ctx, page)`, a C-style out-parameter) was taken to borrow
+  nothing that call stored into it.
 - Fixed: a constructor inherited from a standard class (`reloco::variant`'s, from `std::variant`) was taken to keep
   nothing it was given.
 - Fixed: in a `[[gsl::Pointer]]` class, a result pointing into the object's own storage

@@ -282,3 +282,33 @@ void good_view_hands_on_its_reference_member() {
   got->n = 1;
   sink(h.n);
 }
+
+// case: good result_filled_through_an_out_parameter run
+// A result set up by a C-style init call (`ring_init(&r.ctx, page)`, which keeps `page` in what its first parameter
+// points at) refers to what that call stored: the lifetimebound on `page` is the borrow the body makes.
+namespace a1_init {
+struct ring_ctx {
+  int *page;
+};
+RELOCO_UNSAFE("c points at a ring_ctx; page outlives it")
+inline void ring_init(ring_ctx *c, int *page) { c->page = page; }
+class RELOCO_POINTER ring {
+public:
+  static ring mount(int &page RELOCO_LIFETIMEBOUND) noexcept {
+    ring r;
+    RELOCO_UNSAFE("r.ctx_ is a local ring_ctx; page is borrowed by the result") { ring_init(&r.ctx_, &page); }
+    return r;
+  }
+  [[nodiscard]] int read() const noexcept {
+    RELOCO_UNSAFE("ctx_.page is the page mount was given, which the ring borrows") { return *ctx_.page; }
+  }
+
+private:
+  ring_ctx ctx_{};
+};
+} // namespace a1_init
+void good_result_filled_through_an_out_parameter() {
+  int page = 7;
+  const a1_init::ring r = a1_init::ring::mount(page);
+  sink(r.read());
+}

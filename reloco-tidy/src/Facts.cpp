@@ -1707,6 +1707,56 @@ static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
   v.TraverseStmt(fn->getBody());
 }
 
+// What calls store into the local through an argument that refers to it: `init(&local.ctx, page)`, where `init`
+// keeps `page` in what its first parameter points at (the out-parameter form of `local.ctx.page = page`).
+void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
+  const auto *fn = llvm::dyn_cast<FunctionDecl>(vd->getDeclContext());
+  if (!fn || !fn->getBody())
+    return;
+  struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
+    const VarDecl *vd;
+    llvm::SmallVectorImpl<const Expr *> *out;
+    // The local, or a member of it reached without a pointer.
+    bool local(const Expr *e) const {
+      e = e->IgnoreParenImpCasts();
+      while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+        if (me->isArrow())
+          return false;
+        e = me->getBase()->IgnoreParenImpCasts();
+      }
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
+      return dre && dre->getDecl() == vd;
+    }
+    // The argument refers to the local: its address for a pointer parameter, itself for a reference one.
+    bool refersToLocal(const QualType param, const Expr *arg) const {
+      if (param->isReferenceType())
+        return !param.getNonReferenceType().isConstQualified() && local(arg);
+      const auto *u = llvm::dyn_cast<UnaryOperator>(arg->IgnoreParenImpCasts());
+      return param->isPointerType() && !param->getPointeeType().isConstQualified() && u &&
+             u->getOpcode() == UO_AddrOf && local(u->getSubExpr());
+    }
+    bool VisitCallExpr(CallExpr *c) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      if (!fd || llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
+        return true;
+      const unsigned n = std::min<unsigned>(c->getNumArgs(), fd->getNumParams());
+      for (unsigned j = 0; j < n; ++j) {
+        if (!refersToLocal(fd->getParamDecl(j)->getType(), c->getArg(j)))
+          continue;
+        for (unsigned i = 0; i < n; ++i)
+          if (i != j && facts->storesParamInto(fd, i, j, false))
+            out->push_back(c->getArg(i));
+      }
+      return true;
+    }
+  } v;
+  v.facts = this;
+  v.vd = vd;
+  v.out = &out;
+  v.TraverseStmt(fn->getBody());
+}
+
 // Parameter `i` takes a class by value: the callee gets a copy.
 static bool byValueClass(const FunctionDecl *fd, unsigned i) {
   if (i >= fd->getNumParams())
@@ -1803,6 +1853,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       return false;
     llvm::SmallVector<const Expr *, 4> values;
     localValues(vd, values);
+    localStores(vd, values);
     for (const Expr *v : values)
       if (flows(v, o, depth + 1))
         return true;
