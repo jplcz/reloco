@@ -49,6 +49,7 @@ private:
     // which binds the argument, would overstate it.
     bool inner = false;
     bool unseen = false; // its callers may see only a declaration: an inner flow must be named (RELOCO_LT_INNER)
+    bool flows = false;  // the result refers to the argument or carries what it carries
   };
   struct FunctionHints {
     llvm::SmallVector<Hint, 4> bound;    // lifetimebound on parameter i

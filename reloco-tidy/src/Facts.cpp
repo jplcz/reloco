@@ -1521,6 +1521,15 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
       // carries what it borrows. A view's own pointers name what it borrows: a subview of a view is a copy of
       // that borrow, as `&s[1..]` of a `&str` borrows the string, not the `&str`.
       if (md && md->getParent()->hasAttr<PointerAttr>() && !reference) {
+        // A value built from `this` itself, the object's address (an index naming its model), refers to the
+        // object, as `Handle<'s>` from `&'s self` does, whatever the object borrows.
+        Origin self;
+        self.thisValue = true;
+        self.opaqueFlows = false;
+        if (facts->flowsFrom(e, self)) {
+          raise(ResultFrom::object);
+          return;
+        }
         Origin view;
         view.anyThis = true;
         view.throughCopies = true;
@@ -1725,6 +1734,16 @@ bool Facts::takenFrom(const ParmVarDecl *param, const FieldDecl *field) {
   return v.found;
 }
 
+// `*this` bound to a reference parameter the callee keeps or returns: the object itself, lent by address (Rust's
+// `Handle::new(self)` with `self: &'s Model`), not a copy of it.
+static bool objectLent(Facts &facts, const FunctionDecl *fd, unsigned i, const Expr *arg, const Origin &o) {
+  if (!o.thisValue || !fd || i >= fd->getNumParams() || !fd->getParamDecl(i)->getType()->isReferenceType())
+    return false;
+  const auto *u = llvm::dyn_cast<UnaryOperator>(arg->IgnoreParenImpCasts());
+  return u && u->getOpcode() == UO_Deref && llvm::isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts()) &&
+         facts.paramFlows(fd, i, true);
+}
+
 bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (!e || depth > 16)
     return false;
@@ -1779,7 +1798,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     return false;
   }
   if (llvm::isa<CXXThisExpr>(e))
-    return o.anyThis || o.field;
+    return o.anyThis || o.field || o.thisValue;
   if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
     // A link of a pinned-link class (RELOCO_PIN_LINK) carries no lifetime: what it reaches unlinks itself as it goes,
     // so reading it borrows neither the link nor what holds it (Rust's raw links under Pin and Drop).
@@ -1791,8 +1810,13 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       return o.anyThis || (o.field && me->getMemberDecl() == o.field);
     return flows(base, o, depth + 1);
   }
-  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e))
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e)) {
+    // `*this` is the object, not its address: a copy of it carries what it borrows.
+    if (o.thisValue && !o.anyThis && !o.field && u->getOpcode() == UO_Deref &&
+        llvm::isa<CXXThisExpr>(strip(u->getSubExpr())))
+      return false;
     return flows(u->getSubExpr(), o, depth + 1);
+  }
   if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e))
     return flows(as->getBase(), o, depth + 1);
   if (const auto *bo = llvm::dyn_cast<BinaryOperator>(e)) {
@@ -1846,6 +1870,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       if ((copyLike || paramFlows(ctor, i, !o.throughCopies && !byValueClass(ctor, i) && !pointerValue)) &&
           flows(ce->getArg(i), o, depth + 1))
         return true;
+      if (!copyLike && objectLent(*this, ctor, i, ce->getArg(i), o))
+        return true;
     }
     return false;
   }
@@ -1884,7 +1910,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       // view built from the origin itself hands out (`std::reference_wrapper<T> w(x); return w.get();`). A value
       // such a view returns (a parser's result) carries only what the origin borrows.
       const auto from = static_cast<int>(memberResult(md));
-      if (o.throughCopies ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
+      if (o.throughCopies && !o.thisValue ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0)
         return true;
       const QualType ret = md->getReturnType();
       if (!o.throughCopies && (ret->isReferenceType() || ret->isPointerType()) &&
@@ -1893,7 +1919,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         return true;
     }
     for (unsigned i = 0; i < mc->getNumArgs(); ++i)
-      if (paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)) && flows(mc->getArg(i), o, depth + 1))
+      if ((paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)) && flows(mc->getArg(i), o, depth + 1)) ||
+          objectLent(*this, md, i, mc->getArg(i), o))
         return true;
     return false;
   }
@@ -1913,7 +1940,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd))))
       return false;
     for (unsigned i = 0; i < args.size(); ++i)
-      if ((!fd || paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i))) && flows(args[i], o, depth + 1))
+      if (((!fd || paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i))) && flows(args[i], o, depth + 1)) ||
+          objectLent(*this, fd, i, args[i], o))
         return true;
     return false;
   }
@@ -2420,8 +2448,13 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   // refers to the argument itself, a value parameter carries what the argument carries.
   if (def && llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     return !itself || fd->getParamDecl(i)->getType()->isReferenceType();
-  if (!def) // its hints are its signature; without any, assume the worst
-    return hinted(fd) ? paramBound(fd, i) || namedParamFlows(fd, i) : true;
+  // Its hints are its signature; without any, assume the worst. A pure virtual is a trait method: its result
+  // borrows only what its declaration marks, and with no marks only the object (Rust's elision with `&self`);
+  // reloco-annotation reports an override whose result refers to more.
+  if (!def) {
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+    return hinted(fd) || (md && md->isPureVirtual()) ? paramBound(fd, i) || namedParamFlows(fd, i) : true;
+  }
   if (depth_ > maxDepth)
     return cutoff(true);
   const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));

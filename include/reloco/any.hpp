@@ -51,10 +51,8 @@
  * gives an optional, game-engine-style debug name if one was registered
  * for the held type via `RELOCO_TYPE_ID_NAME` (see `type_id.hpp`),
  * `nullptr` otherwise; `downcast_ref<T>()`/
- * `downcast_mut<T>()` (Rust's `Any::downcast_ref`/`downcast_mut`) return a
- * nullable `const T *`/`T *` instead of asserting, reloco's usual analog
- * of Rust's `Option<&T>`/`Option<&mut T>` for a checked-but-non-asserting
- * accessor (see e.g. `flat_map`'s `find`); and `downcast<T>() &&` (Rust's
+ * `downcast_mut<T>()` (Rust's `Any::downcast_ref`/`downcast_mut`) return
+ * `optional<const T &>`/`optional<T &>` instead of asserting; and `downcast<T>() &&` (Rust's
  * `Any::downcast`, consuming) moves the held `T` out into a `result<T>` --
  * `error::container_empty`/`error::invalid_argument` on failure, rather
  * than Rust's `Result<Box<T>, Box<dyn Any>>`, since every fallible reloco
@@ -73,6 +71,7 @@
 #include "detail/assert.hpp"
 #include "error.hpp"
 #include "lifetime.hpp"
+#include "optional.hpp"
 #include "relocatable.hpp"
 #include "type_id.hpp"
 
@@ -196,33 +195,38 @@ public:
   }
 
   /**
-   * @brief Rust `Any::downcast_mut` equivalent: a mutable pointer to the
-   * held `std::decay_t<T>`, or `nullptr` if this instance is empty or
-   * holds a different type -- reloco's usual nullable-pointer analog of
-   * Rust's `Option<&mut T>` for a checked, non-asserting accessor (see
-   * e.g. `flat_map::find`). See `get<T>()`/`try_get<T>()` for the
-   * asserted/`result`-returning tiers.
+   * @brief Rust `Any::downcast_mut`: the held `std::decay_t<T>`, or none if
+   * this instance is empty or holds a different type. See `get<T>()`/
+   * `try_get<T>()` for the asserted/`result`-returning tiers.
    */
-  template <typename T> [[nodiscard]] T *downcast_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T>
+  [[nodiscard]] optional<std::decay_t<T> &> downcast_mut() & noexcept RELOCO_LIFETIMEBOUND {
     using decayed = std::decay_t<T>;
+    if (!is<decayed>()) {
+      return nullopt;
+    }
     RELOCO_UNSAFE("is<T>() is checked first: vtable_ is T's table, so its data() points at the live T in storage_") {
-      return is<decayed>() ? static_cast<decayed *>(vtable_->data(&storage_)) : nullptr;
+      return *static_cast<decayed *>(vtable_->data(&storage_));
     }
   }
+  template <typename T> optional<std::decay_t<T> &> downcast_mut() && = delete;
 
   /**
-   * @brief Rust `Any::downcast_ref` equivalent: a `const` pointer to the
-   * held `std::decay_t<T>`, or `nullptr` if this instance is empty or
-   * holds a different type. See @ref downcast_mut for details.
+   * @brief Rust `Any::downcast_ref`: the held `std::decay_t<T>`, or none if
+   * this instance is empty or holds a different type.
    */
-  template <typename T> [[nodiscard]] const T *downcast_ref() const & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T>
+  [[nodiscard]] optional<const std::decay_t<T> &> downcast_ref() const & noexcept RELOCO_LIFETIMEBOUND {
     using decayed = std::decay_t<T>;
+    if (!is<decayed>()) {
+      return nullopt;
+    }
     RELOCO_UNSAFE("is<T>() is checked first: vtable_ is T's table, so its data() points at the live T in storage_") {
-      return is<decayed>() ? static_cast<const decayed *>(vtable_->data(const_cast<storage *>(&storage_))) : nullptr;
+      return *static_cast<const decayed *>(vtable_->data(const_cast<storage *>(&storage_)));
     }
   }
 
-  template <typename T> [[nodiscard]] const T *downcast_ref() const && = delete;
+  template <typename T> optional<const std::decay_t<T> &> downcast_ref() const && = delete;
 
   /**
    * @brief Rust `Any::downcast` equivalent (consuming): moves the held

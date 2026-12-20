@@ -322,45 +322,41 @@ TEST(AnyTest, TypeIdNameSurfacesTheHeldTypesRegisteredDebugName) {
   EXPECT_STREQ(a->type_id().name(), "int");
 }
 
-TEST(AnyTest, DowncastMutReturnsAWritablePointerOnMatch) {
-  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
-    auto a = reloco::any::try_create(42);
-    ASSERT_TRUE(a);
-    int *ptr = a->template downcast_mut<int>();
-    ASSERT_NE(ptr, nullptr);
-    *ptr = 7;
-    EXPECT_EQ(a->template get<int>(), 7);
-  }
-}
-
-TEST(AnyTest, DowncastMutReturnsNullptrOnTypeMismatchOrEmpty) {
+TEST(AnyTest, DowncastMutReturnsTheHeldValueOnMatch) {
   auto a = reloco::any::try_create(42);
   ASSERT_TRUE(a);
-  EXPECT_EQ(a->template downcast_mut<double>(), nullptr);
+  reloco::optional<int &> held = a->template downcast_mut<int>();
+  ASSERT_TRUE(held);
+  *held = 7;
+  EXPECT_EQ(a->template get<int>(), 7);
+}
+
+TEST(AnyTest, DowncastMutReturnsNoneOnTypeMismatchOrEmpty) {
+  auto a = reloco::any::try_create(42);
+  ASSERT_TRUE(a);
+  EXPECT_FALSE(a->template downcast_mut<double>());
 
   reloco::any empty;
-  EXPECT_EQ(empty.downcast_mut<int>(), nullptr);
+  EXPECT_FALSE(empty.downcast_mut<int>());
 }
 
-TEST(AnyTest, DowncastRefReturnsAReadOnlyPointerOnMatch) {
-  RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
-    auto created = reloco::any::try_create(42);
-    ASSERT_TRUE(created);
-    const reloco::any a = std::move(*created);
-    const int *ptr = a.downcast_ref<int>();
-    ASSERT_NE(ptr, nullptr);
-    EXPECT_EQ(*ptr, 42);
-  }
-}
-
-TEST(AnyTest, DowncastRefReturnsNullptrOnTypeMismatchOrEmpty) {
+TEST(AnyTest, DowncastRefReturnsTheHeldValueOnMatch) {
   auto created = reloco::any::try_create(42);
   ASSERT_TRUE(created);
   const reloco::any a = std::move(*created);
-  EXPECT_EQ(a.downcast_ref<double>(), nullptr);
+  const reloco::optional<const int &> held = a.downcast_ref<int>();
+  ASSERT_TRUE(held);
+  EXPECT_EQ(*held, 42);
+}
+
+TEST(AnyTest, DowncastRefReturnsNoneOnTypeMismatchOrEmpty) {
+  auto created = reloco::any::try_create(42);
+  ASSERT_TRUE(created);
+  const reloco::any a = std::move(*created);
+  EXPECT_FALSE(a.downcast_ref<double>());
 
   const reloco::any empty;
-  EXPECT_EQ(empty.downcast_ref<int>(), nullptr);
+  EXPECT_FALSE(empty.downcast_ref<int>());
 }
 
 TEST(AnyTest, DowncastMovesTheValueOutOnMatch) {

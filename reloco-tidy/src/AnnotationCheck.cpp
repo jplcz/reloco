@@ -207,6 +207,7 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     const bool inner = flows && !itself && !ctor && facts_.paramFlowsInner(fd, i);
     b.inner |= inner;
     b.unseen |= unseen;
+    b.flows |= flows;
     note((ref ? itself : carried) && !inner, flows && !inner, Facts::paramBound(fd, i), b.needed, b.justified,
          b.written, b.seen);
     if (member) {
@@ -879,6 +880,17 @@ void AnnotationCheck::onEndOfTranslationUnit() {
         diag(p->getLocation(), ctor ? "%0 is marked lifetimebound, but the object never keeps it"
                                     : "%0 is marked lifetimebound, but the result never refers to it")
             << p;
+      // An override is held to the pure virtual it implements: callers through the base, as through a Rust trait,
+      // take its result to borrow only what that declaration marks (with none, only the object: elision).
+      if (b.seen && b.flows)
+        if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd))
+          for (const CXXMethodDecl *base : md->overridden_methods())
+            if (base->isPureVirtual() && i < base->getNumParams() && !Facts::paramBound(base, i) &&
+                !Facts::namedParamFlows(base, i))
+              diag(p->getLocation(), "the result may refer to %0, but %1, which this overrides, does not say so: "
+                                     "callers through it take the result to borrow only the object; mark that "
+                                     "declaration's parameter lifetimebound (RELOCO_LIFETIMEBOUND)")
+                  << p << base;
       const Hint &c = h.capture[i];
       if (c.seen && c.needed && !c.written)
         diag(p->getLocation(), "%0 is stored in the object: mark it lifetime_capture_by(this) "

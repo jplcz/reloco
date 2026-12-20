@@ -3116,9 +3116,8 @@ held value's `reloco::type_id` (the "no type" sentinel if empty) --
 `type_id().name()` additionally gives an optional debug name if one was
 registered for the held type (see [`type_id`](#type_id--type_id_oft)
 above), `nullptr` otherwise; `downcast_ref<T>()`/`downcast_mut<T>()` (Rust's `Any::downcast_ref`/
-`downcast_mut`) return a nullable `const T *`/`T *` instead of asserting --
-reloco's usual analog of Rust's `Option<&T>`/`Option<&mut T>` for a
-checked-but-non-asserting accessor (compare `flat_map::find`); and
+`downcast_mut`) return `optional<const T &>`/`optional<T &>` instead of
+asserting; and
 `downcast<T>() &&` (Rust's `Any::downcast`, consuming) moves the held `T`
 out into a `result<T>` (`error::container_empty`/`error::invalid_argument`
 on failure) rather than Rust's `Result<Box<T>, Box<dyn Any>>`, since every

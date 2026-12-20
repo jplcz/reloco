@@ -28,6 +28,8 @@ struct Origin {
   const clang::ValueDecl *captured = nullptr;
   const clang::FieldDecl *field = nullptr;
   bool anyThis = false;
+  // Only `this` itself, the object's address (not its members, nor a copy of `*this`).
+  bool thisValue = false;
   // False: only what refers to the origin itself; a copy of it (a class passed or built by value) carries the
   // origin's borrows but does not borrow the origin.
   bool throughCopies = true;

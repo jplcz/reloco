@@ -196,3 +196,38 @@ void good_library_function_ref_to_named_closure() {
   reloco::function_ref<long()> f(read);
   sink(f());
 }
+
+// case: bad handle_naming_its_view_owner_outlives_it run
+namespace b3_handle {
+struct model;
+// A handle that names the model it came from, as an item model's index does.
+class RELOCO_POINTER handle {
+public:
+  handle() noexcept = default;
+  [[nodiscard]] int value() const noexcept;
+
+private:
+  friend struct model;
+  explicit handle(const model &m RELOCO_LIFETIMEBOUND) noexcept : m_(&m) {}
+  const model *m_ = nullptr;
+};
+// The model borrows an allocator, so it is itself a borrowing type ([[gsl::Pointer]]): a handle built from `this`
+// still refers to the model, not only to what the model borrows.
+struct RELOCO_POINTER model {
+  reloco::allocator_ref alloc;
+  int id = 7;
+  explicit model(reloco::allocator_ref a RELOCO_LIFETIMEBOUND) noexcept : alloc(a) {}
+  [[nodiscard]] handle make() const noexcept RELOCO_LIFETIMEBOUND { return handle(*this); }
+};
+inline int handle::value() const noexcept {
+  RULES_UNSAFE("m_ points at the model the handle came from; the borrow check keeps it alive") { return m_->id; }
+}
+} // namespace b3_handle
+void bad_handle_naming_its_view_owner_outlives_it() {
+  b3_handle::handle keep;
+  {
+    const b3_handle::model m(reloco::default_allocator());
+    keep = m.make(); // expect: reloco-borrow @dies
+  }
+  sink(keep.value()); // expect: reloco-borrow @dies
+}

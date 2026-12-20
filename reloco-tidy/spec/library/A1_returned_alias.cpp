@@ -18,6 +18,7 @@
 
 #include <reloco/arena_allocator.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/vector.hpp>
 
 #include <optional>
@@ -158,4 +159,65 @@ void good_c_str_of_local() {
   const std::string s(40, 'x');
   const char *p = s.c_str();
   RULES_UNSAFE("p points to s's characters, alive and not empty") { sink(p[0]); }
+}
+
+// case: good trait_result_borrows_only_the_object run
+namespace a1_trait {
+// A handle to a row of a model, as a cursor that names its model: it borrows the model, not other cursors.
+class RELOCO_POINTER cursor {
+public:
+  cursor() noexcept = default;
+  explicit cursor(int row, const int &model RELOCO_LIFETIMEBOUND) noexcept : row_(row), model_(model) {}
+  [[nodiscard]] int row() const noexcept { return row_; }
+
+private:
+  int row_ = 0;
+  reloco::optional<const int &> model_{};
+};
+// A trait: elision ties the result to the object only (`fn up(&self, at: &Cursor) -> Cursor<'_>`).
+struct model_t {
+  model_t() = default;
+  model_t(const model_t &) = delete;
+  model_t &operator=(const model_t &) = delete;
+  virtual ~model_t() = default;
+  [[nodiscard]] virtual cursor up(const cursor &at) const noexcept = 0;
+};
+struct rows final : model_t {
+  int id = 7;
+  [[nodiscard]] cursor up(const cursor &at) const noexcept RELOCO_LIFETIMEBOUND override {
+    return cursor(at.row() > 0 ? at.row() - 1 : 0, id);
+  }
+};
+} // namespace a1_trait
+void good_trait_result_borrows_only_the_object() {
+  const a1_trait::rows r;
+  const a1_trait::model_t &m = r;
+  a1_trait::cursor at = m.up(a1_trait::cursor(3, r.id));
+  for (int i = 0; i < 3; ++i) {
+    const a1_trait::cursor next = m.up(at);
+    at = next; // `next` borrows the model, not `at`
+  }
+  sink(at.row());
+}
+
+// case: bad override_returns_what_its_trait_does_not_mark run
+namespace a1_trait {
+struct picker_t {
+  picker_t() = default;
+  picker_t(const picker_t &) = delete;
+  picker_t &operator=(const picker_t &) = delete;
+  virtual ~picker_t() = default;
+  [[nodiscard]] virtual const std::string &pick(const std::string &s) const noexcept = 0;
+};
+struct echo final : picker_t {
+  [[nodiscard]] const std::string &pick(const std::string &s RELOCO_LIFETIMEBOUND) const noexcept override { // expect: reloco-annotation
+    return s;
+  }
+};
+} // namespace a1_trait
+void bad_override_returns_what_its_trait_does_not_mark() {
+  const a1_trait::echo e;
+  const a1_trait::picker_t &p = e;
+  const std::string &r = p.pick(std::string(40, 'x')); // through the trait, which says it borrows only p
+  sink(r.size());
 }
