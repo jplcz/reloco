@@ -132,6 +132,12 @@ API:
 - Fixed: a class template redeclared after its definition (`template <class T> class value_ptr;` in a later
   header) was read as having no members, so whether a `value_ptr` store held a raw (non-conflicting) borrow
   depended on include order.
+- Breaking: `any` holds only values that borrow nothing, as Rust's `Any: 'static`: its constructors take the value
+  `RELOCO_REQUIRE_STATIC`.
+- reloco-tidy derives `RELOCO_REQUIRE_STATIC` (Rust's `T: 'static` bound): a parameter whose borrow reaches one must
+  say so; the report no longer assumes a thread.
+- Fixed: a constructor inherited from a standard class (`reloco::variant`'s, from `std::variant`) was taken to keep
+  nothing it was given.
 - Fixed: in a `[[gsl::Pointer]]` class, a result pointing into the object's own storage
   (`string_view(buf_.data(), n)`) was taken to borrow only what the object borrows; what a reference member
   refers to no longer counts as the object's storage.

@@ -2369,6 +2369,12 @@ bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
 }
 
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
+  // A constructor inherited from a base (`using std::variant<Ts...>::variant;`) keeps what the base's does: the
+  // derived object is built by it.
+  if (const auto *c = llvm::dyn_cast_or_null<CXXConstructorDecl>(fd); c && c->isInheritingConstructor())
+    if (const CXXConstructorDecl *base = c->getInheritedConstructor().getConstructor();
+        base && i < base->getNumParams())
+      return storesParam(base, i, itself);
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
   if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
     return false;

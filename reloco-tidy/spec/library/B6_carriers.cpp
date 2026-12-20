@@ -27,6 +27,7 @@
 #include <reloco/expected.hpp>
 #include <reloco/optional_ref.hpp>
 #include <reloco/span.hpp>
+#include <reloco/variant.hpp>
 #include <reloco/vector.hpp>
 
 #include <functional>
@@ -287,4 +288,15 @@ void good_any_holds_an_owning_value() {
     a = reloco::any::try_create(std::string(s)).value(); // a copy that owns its data
   }
   sink(static_cast<long>(a.get<std::string>().at(0)));
+}
+
+// case: bad variant_keeps_a_view_through_its_inherited_constructor run
+// reloco::variant inherits std::variant's constructors: one built from a view keeps what the view borrows.
+void bad_variant_keeps_a_view_through_its_inherited_constructor() {
+  reloco::variant<int, std::string_view> v;
+  {
+    const std::string s(40, 'x');
+    v = reloco::variant<int, std::string_view>(std::string_view(s)); // expect: reloco-borrow @dies
+  }
+  sink(static_cast<long>(v.get<std::string_view>().at(0)));
 }
