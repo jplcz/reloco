@@ -140,3 +140,28 @@ void bad_stored_in_member() {
   r.note();
   RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink(r.last->at(0)); }
 }
+
+// case: good reference_through_pointer_held_in_result
+// A pointer held in a local `optional`/`expected` points at an object the local does not own: a reference reached
+// through it escapes with what the pointer points to, not with the local holding the pointer.
+namespace b4 {
+struct payload {
+  int v = 0;
+  int &value() RELOCO_LIFETIMEBOUND { return v; }
+};
+struct pool {
+  payload slot;
+  std::optional<payload *> make() RELOCO_LIFETIMEBOUND {
+    RULES_UNSAFE("the address of a member this pool owns") { return &slot; }
+  }
+  int &first() RELOCO_LIFETIMEBOUND {
+    auto made = make();
+    RULES_UNSAFE("made holds the address of slot, which this pool owns") { return (*made)->value(); }
+  }
+};
+} // namespace b4
+void good_reference_through_pointer_held_in_result() {
+  b4::pool p;
+  p.first() = 1;
+  sink(p.slot.v);
+}

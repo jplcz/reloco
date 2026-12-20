@@ -182,7 +182,8 @@ public:
   json &operator=(const json &) = delete;
   /** @brief Swaps two values whole, allocators included. Neither may be inside the other. */
   friend void swap(json &a, json &b) noexcept {
-    json t(std::move(a));
+    json t(a.alloc_);
+    t.take(a);
     a.take(b);
     b.take(t);
   }

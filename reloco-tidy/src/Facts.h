@@ -122,6 +122,8 @@ public:
 
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
   bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+  // A raw pointer, or a class wrapping one whose dereference is unsafe (`value_ptr`, Rust's `*const T`).
+  static bool rawPointerType(clang::QualType t);
   // Parameter i's borrow is stored into what parameter j (a reference or pointer) refers to:
   // `lifetime_capture_by(j)`, Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
   bool storesParamInto(const clang::FunctionDecl *fd, unsigned i, unsigned j, bool itself = false);

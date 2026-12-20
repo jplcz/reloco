@@ -2084,6 +2084,32 @@ bool Facts::constructsThrough(const FunctionDecl *fd, unsigned j, unsigned k, bo
   return settle(constructs_, key, v.found, before);
 }
 
+// A raw pointer, or a class wrapping one whose dereference is unsafe (`value_ptr`, Rust's `*const T`).
+bool Facts::rawPointerType(QualType t) {
+  t = t.getNonReferenceType();
+  if (t->isPointerType())
+    return true;
+  const auto *rd = t->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  if (const auto *ct = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd))
+    rd = ct->getSpecializedTemplate()->getTemplatedDecl();
+  bool deref = false;
+  for (const auto *d : rd->decls()) {
+    const auto *fd = d->getAsFunction();
+    if (!fd || !fd->isOverloadedOperator())
+      continue;
+    const auto op = fd->getOverloadedOperator();
+    if (op != OO_Star && op != OO_Arrow)
+      continue;
+    if (!unsafeMark(fd) && !(llvm::isa<FunctionTemplateDecl>(d) && unsafeMark(d)))
+      return false;
+    deref = true;
+  }
+  return deref;
+}
+
+
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
   if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))

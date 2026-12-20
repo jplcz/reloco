@@ -318,3 +318,23 @@ void good_value_moved_into_itself(toy::box<int> foo) {
   foo = std::move(foo);
   sink(foo.get() != nullptr ? 1 : 0);
 }
+
+// case: good cursor_reassigned_through_itself
+// NLL's problem case #4 (a cursor walking a list by `&mut`): assigning the cursor ends the borrows of what it pointed
+// to before, so writing through its new value does not conflict with them.
+namespace tp {
+struct link_node {
+  int value = 0;
+  link_node *next = nullptr;
+};
+} // namespace tp
+void good_cursor_reassigned_through_itself(tp::link_node *&first, tp::link_node &entry) {
+  RULES_UNSAFE("the list links only live nodes") {
+    for (tp::link_node **link = &first; *link != nullptr; link = &(*link)->next)
+      if (*link == &entry) {
+        *link = entry.next;
+        entry.next = nullptr;
+        return;
+      }
+  }
+}

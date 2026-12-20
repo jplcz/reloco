@@ -1551,9 +1551,9 @@ public:
   try_select_nth_unstable(std::size_t nth) const & noexcept {
     if (nth >= m_size)
       return reloco::unexpected(error::out_of_bounds);
-    auto parts = select_nth_unstable(nth);
-    return std::tuple<span<T>, std::reference_wrapper<T>, span<T>>(std::get<0>(parts), std::ref(std::get<1>(parts)),
-                                                                   std::get<2>(parts));
+    std::ignore = select_nth_unstable(nth);
+    return std::tuple<span<T>, std::reference_wrapper<T>, span<T>>(first(nth), std::ref((*this)[nth]),
+                                                                   subspan(nth + 1));
   }
 
   // ===== Rust slice API: in-place mutation (non-const T only) =====

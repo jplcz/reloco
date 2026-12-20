@@ -47,15 +47,17 @@ public:
       return reloco::unexpected(error::capacity_exceeded);
     }
 
-    entry &e = entries_[count_];
+    // Everything done through w comes before the table keeps pointers to it.
+    watch_base *const watch = std::addressof(static_cast<watch_base &>(w));
+    fd_slot &slot = w.platform_data();
+    slot.index = count_;
+    entry &e = entries_[count_++];
     e.fd = fd;
     e.wanted = what;
     e.enabled = true;
     e.oneshot = how == trigger::oneshot;
-    e.watch = std::addressof(static_cast<watch_base &>(w));
-    fd_slot &slot = w.platform_data();
+    e.watch = watch;
     e.slot = std::addressof(slot);
-    slot.index = count_++;
     return {};
   }
 

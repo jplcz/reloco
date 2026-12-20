@@ -391,7 +391,7 @@ private:
       return reloco::unexpected(res.error());
     }
     wipe_storage();
-    data_ = std::move(fresh.data_);
+    data_ = std::exchange(fresh.data_, storage_t(get_allocator()));
     return {};
   }
 

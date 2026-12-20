@@ -332,9 +332,11 @@ public:
     if (index == npos)
       return reloco::unexpected(error::not_found);
 
-    value_type value(std::move(*slots_[index]));
-    erase_slot(index);
-    return value;
+    RELOCO_UNSAFE("moves the value out of its slot, which is erased right after; nothing reads the moved-from value") {
+      value_type value(std::move(*slots_[index]));
+      erase_slot(index);
+      return value;
+    }
   }
 
   [[nodiscard]] const_iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -501,7 +503,9 @@ private:
 
       while (new_slots[index].has_value())
         index = (index + 1) & new_mask;
-      new_slots[index].emplace(std::move(*slot));
+      RELOCO_UNSAFE("relocation: the old slots are dropped after the loop, nothing reads a moved-from value") {
+        new_slots[index].emplace(std::move(*slot));
+      }
     }
 
     slots_ = std::move(new_slots);

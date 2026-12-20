@@ -192,8 +192,10 @@ public:
 
       // f is consumed here (Rust's FnOnce), so it and what it captured are destroyed before guard tells the scope
       // the thread is done: a capture's destructor may use what f borrows, which dies once scope() returns.
-      auto consumed = std::move(captured_f);
-      return consumed();
+      RELOCO_UNSAFE("the thread calls this closure once (Rust's FnOnce): captured_f is not used after it is taken") {
+        auto consumed = std::move(captured_f);
+        return consumed();
+      }
     };
 
     // The scope keeps what f borrows until it ends (RELOCO_KEEPS_BORROWS), and scope() does not return before f

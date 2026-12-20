@@ -231,12 +231,8 @@ template <typename T, typename Rng> constexpr void shuffle(span<T> items, Rng &r
   static_assert(std::is_nothrow_swappable_v<T>, "shuffle: T must be nothrow-swappable");
   for (std::size_t i = items.size(); i > 1; --i) {
     const auto j = static_cast<std::size_t>(uniform_below(rng, i));
-    if (j != i - 1) { // swapping an element with itself would self-move-assign it
-      using std::swap;
-
-      swap(items[i - 1], items[j]);
-      // J != i - 1, checked above
-    }
+    if (j != i - 1) // swapping an element with itself would self-move-assign it
+      items.swap_at(i - 1, j);
   }
 }
 

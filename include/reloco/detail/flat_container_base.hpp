@@ -324,11 +324,14 @@ private:
       return reloco::unexpected(error::container_empty);
     }
 
-    value_type taken(std::move(data_[index]));
-    if (auto res = data_.try_erase_at(index); !res) {
-      return reloco::unexpected(res.error());
+    RELOCO_UNSAFE("moves the element out of its slot, which is erased right after; nothing reads the moved-from "
+                  "element (Rust's Vec::remove reads it with ptr::read)") {
+      value_type taken(std::move(data_[index]));
+      if (auto res = data_.try_erase_at(index); !res) {
+        return reloco::unexpected(res.error());
+      }
+      return taken;
     }
-    return taken;
   }
 
   template <typename Key> [[nodiscard]] auto find_pos(const Key &key) const noexcept RELOCO_LIFETIMEBOUND {

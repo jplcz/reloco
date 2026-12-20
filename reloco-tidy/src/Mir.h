@@ -33,6 +33,8 @@ struct Local {
   // What lives as long as the program (Rust's 'static): a thread a value is handed to. Only a loan of a global may
   // flow into it.
   bool staticOnly = false;
+  // A raw pointer argument held for a call: in unsafe code it holds no borrow that conflicts.
+  bool rawPointer = false;
   std::string name() const;
 };
 
@@ -55,6 +57,12 @@ struct Loan {
   // is not `self`. Writing the place itself still conflicts with the loan. Every loan has one twin of each kind.
   bool shared = false;
   LoanId sharedTwin = 0;
+  // The loan as a raw pointer member keeps it (Rust's `*mut T`): weak, so it conflicts with nothing, but the place
+  // must still outlive it. Every loan has one; a raw twin is its own.
+  LoanId rawTwin = 0;
+  // A borrow of what a raw pointer local points to (`&*p`): weak, but releasing the pointee (`delete p`) while it
+  // lives still dangles it.
+  bool throughRaw = false;
   // A closure's by-reference capture (rule B7): the closure borrows the place from its creation, mutably when its
   // body writes it (exclusive), shared otherwise. Its own calls access the place through it.
   const clang::LambdaExpr *closure = nullptr;
@@ -106,6 +114,18 @@ struct Op {
   bool noSelf = false;
   // The access is a closure's call reaching its capture: the closure's own loans of it do not conflict with it.
   const clang::LambdaExpr *via = nullptr;
+  // The closure local the call goes through, when it is one: nothing it holds conflicts with the call's own accesses
+  // (a capture of a reference variable copies what that reference holds).
+  std::optional<LocalId> viaHolder;
+  // A move out of what the function does not own (Rust: E0507, E0509), reported outside unsafe code.
+  enum class MoveOut { none, behindRef, ofSelf, ofCapture, withDestructor, element } moveOut = MoveOut::none;
+  const clang::NamedDecl *moved = nullptr; // the member or capture moved, for the message
+  // Stored into a raw pointer member (`root_.next = &root_`, `data_ = inline_buf_`): it carries no borrow of the
+  // object it is stored in (Rust's `*mut T` holds no lifetime; dereferencing it is unsafe code's to justify), so a
+  // sentinel linking to itself does not lock its own object.
+  bool rawMember = false;
+  LocalId rawRoot = 0; // for a store escaping through a parameter: the parameter whose own loans it does not keep
+  bool atExit = false; // the exit's use of what outlives the function: an escape check, not a read of its value
 };
 
 struct Block {

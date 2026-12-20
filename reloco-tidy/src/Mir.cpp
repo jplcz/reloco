@@ -116,11 +116,14 @@ public:
     ops_ = &body_.blocks[cfg_->getExit().getBlockID()].ops;
     const SourceLocation at = fn_->getBody()->getEndLoc();
     for (const ParmVarDecl *p : fn_->parameters())
-      if (!p->getType()->isReferenceType())
+      if (!p->getType()->isReferenceType()) {
+        drop(varLocal_[p], p->getType(), at);
         end(varLocal_[p], at);
+      }
     for (LocalId id : {resultLocal_, outLocal_, globalLocal_, thisLocal_}) {
       Op use{Op::use};
       use.local = id;
+      use.atExit = true;
       use.loc = at;
       emit(use);
     }
@@ -259,10 +262,14 @@ private:
           p->path.push_back(fd);
         return p;
       }
-      // Through a reference too: Rust's `&mut r.a` and `&mut r.b` are disjoint parts of `*r`.
+      // Through a reference too: Rust's `&mut r.a` and `&mut r.b` are disjoint parts of `*r`. Past a reference
+      // member the place is what it refers to, not part of the object (Rust's `*self.r`).
       auto p = placeOf(me->getBase());
-      if (p)
+      if (p) {
         p->path.push_back(fd);
+        if (fd->getType()->isReferenceType())
+          p->deref = true;
+      }
       return p;
     }
     // An element of an array: a part of the array, which indexing borrows whole (Rust indexes an array or a slice
@@ -311,6 +318,11 @@ private:
     e = e->IgnoreParens();
     if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e); ic && ic->getCastKind() == CK_LValueToRValue)
       if (auto p = placeOf(ic->getSubExpr())) {
+        // What a raw pointer member points to is not part of the object holding it, and dereferencing it is unsafe
+        // code's to justify (Rust's `*mut T` is not borrow-checked): an access through it is not tracked.
+        if (!p->path.empty() && p->path.back()->getType()->isPointerType() &&
+            !llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
+          return std::nullopt;
         Place d;
         d.root = p->root;
         d.deref = true;
@@ -347,12 +359,35 @@ private:
     return id;
   }
 
-  // Adds the loan and its shared twin; a shared loan is its own twin.
+  // Adds the loan, its shared twin (a shared loan is its own twin) and their raw twin.
   LoanId withSharedTwin(Loan l) {
     const auto id = static_cast<LoanId>(body_.loans.size());
+    // A borrow of what a raw pointer points to has no lifetime Rust checks (`&*p` is unbounded): it conflicts with
+    // nothing, and its pointee is no local that could die first.
+    if (l.place.deref && !l.closure) {
+      const Local &root = body_.locals[l.place.root];
+      // A pointer, or a reference to one with a member path (`tail->next` for `node *&tail`): the path can only go
+      // through the pointer.
+      const QualType t = root.decl ? root.decl->getType() : QualType();
+      if (root.decl && !root.isThis &&
+          (t->isPointerType() ||
+           (t->isReferenceType() && t.getNonReferenceType()->isPointerType() && !l.place.path.empty()))) {
+        l.weak = true;
+        l.throughRaw = true;
+      }
+    }
     l.sharedTwin = id + 1;
+    l.rawTwin = id + 2;
+    if (l.throughRaw)
+      l.strongTwin = id; // stays weak where it is copied
     body_.loans.push_back(l);
     l.shared = true;
+    if (l.throughRaw)
+      l.strongTwin = id + 1;
+    body_.loans.push_back(l);
+    l.weak = true;
+    l.sharedTwin = id + 2;
+    l.strongTwin = id + 2; // kept where unseen code may use it, it stays raw
     body_.loans.push_back(l);
     return id;
   }
@@ -378,6 +413,12 @@ private:
       return;
     }
     if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
+      // A pointer read out of an element (`(*opt)->f()`, `v[i]->f()`): the object is what the pointer points to,
+      // which is what the pointer value carries, not the element holding it.
+      if (ic->getCastKind() == CK_LValueToRValue && ic->getType()->isPointerType() && !placeOf(ic->getSubExpr())) {
+        value(ic, out);
+        return;
+      }
       bind(ic->getSubExpr(), out);
       return;
     }
@@ -662,7 +703,112 @@ private:
 
   void emit(Op op) { ops_->push_back(std::move(op)); }
 
+  // A parameter typed as the class's own iterator (`insert(const_iterator pos, ...)`, `erase(iterator)`): a position
+  // in the object the call works on, as Rust's index into a Vec, not a borrow held while the object is written.
+  static bool positionInObject(const FunctionDecl *fd, QualType pt) {
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+    if (!md)
+      return false;
+    for (QualType t = pt.getNonReferenceType(); const auto *td = t->getAs<TypedefType>();
+         t = td->getDecl()->getUnderlyingType()) {
+      const auto *ctx = llvm::dyn_cast<CXXRecordDecl>(td->getDecl()->getDeclContext());
+      if (ctx && td->getDecl()->getName().contains("iterator") &&
+          (ctx->getCanonicalDecl() == md->getParent()->getCanonicalDecl() || md->getParent()->isDerivedFrom(ctx)))
+        return true;
+    }
+    return false;
+  }
+
+  // `p[i]` or `*p` of a raw pointer (not an array, not an iterator class).
+  static bool throughRawPointer(const Expr *e) {
+    e = e->IgnoreParenImpCasts();
+    if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
+      const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(as->getBase()->IgnoreParens());
+      return !(ic && ic->getCastKind() == CK_ArrayToPointerDecay);
+    }
+    if (const auto *uo = llvm::dyn_cast<UnaryOperator>(e))
+      return uo->getOpcode() == UO_Deref;
+    return false;
+  }
+
+  // Where a move takes its value from, when that is not the function's to give away (Rust: E0507, E0509).
+  Op::MoveOut moveOutOf(const Expr *src, const NamedDecl *&what) {
+    if (isCopyType(src->getType()))
+      return Op::MoveOut::none;
+    auto p = placeOf(src);
+    bool indexed = false;
+    if (!p) {
+      p = ownerOfElement(src);
+      if (!p)
+        return Op::MoveOut::none;
+      // `*box`, `opt.value()`: moving out of an owner the function owns consumes it (Rust's `*b` of a Box,
+      // `opt.unwrap()`); an element picked by index stays in the container (E0507 for `v[i]`).
+      const Expr *e = src->IgnoreParenImpCasts();
+      for (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow(); me = llvm::dyn_cast<MemberExpr>(e))
+        e = me->getBase()->IgnoreParenImpCasts();
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e))
+        indexed = oc->getOperator() == OO_Subscript;
+      else if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e))
+        if (const auto *md = mc->getMethodDecl(); md && md->getIdentifier())
+          indexed = md->getName() == "at" || md->getName() == "front" || md->getName() == "back";
+    }
+    const Local &root = body_.locals[p->root];
+    // An init-capture (`[i = std::move(i)]`) is the closure's member, named as a variable in its body.
+    if (const auto *vd = llvm::dyn_cast_or_null<VarDecl>(root.decl); vd && vd->isInitCapture() && !p->deref) {
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
+      if (md && md->getParent()->isLambda()) {
+        what = vd;
+        return Op::MoveOut::ofCapture;
+      }
+    }
+    if (root.isThis) {
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
+      if (p->path.empty() || !md)
+        return Op::MoveOut::none;
+      what = p->path.front();
+      if (md->getParent()->isLambda())
+        return Op::MoveOut::ofCapture; // the closure may be called again (Rust: FnMut)
+      if (md->getRefQualifier() == RQ_RValue || llvm::isa<CXXDestructorDecl>(md))
+        return Op::MoveOut::none; // `&&`-qualified: the object is the function's (Rust: `self`)
+      return Op::MoveOut::ofSelf;
+    }
+    if (p->deref) {
+      // An rvalue-reference parameter or variable owns what it refers to (Rust: a by-value `self` or parameter).
+      if (root.decl && root.decl->getType()->isRValueReferenceType())
+        return indexed ? Op::MoveOut::element : Op::MoveOut::none;
+      return Op::MoveOut::behindRef;
+    }
+    if (indexed)
+      return Op::MoveOut::element;
+    // A member of a value whose destructor runs afterwards, and would see the member moved (E0509).
+    for (const FieldDecl *f : p->path) {
+      const auto *rd = llvm::dyn_cast<CXXRecordDecl>(f->getParent());
+      if (rd && rd->hasUserDeclaredDestructor() && !rd->isLambda()) {
+        what = f;
+        return Op::MoveOut::withDestructor;
+      }
+      if (f->getType()->isReferenceType() || f->getType()->isPointerType())
+        break;
+    }
+    return Op::MoveOut::none;
+  }
+
   void access(const Expr *e, AccessKind kind, SourceLocation at) {
+    if (kind == AccessKind::move) {
+      const NamedDecl *what = nullptr;
+      if (const Op::MoveOut out = moveOutOf(e, what); out != Op::MoveOut::none) {
+        Op op{Op::use};
+        auto p = placeOf(e);
+        if (!p)
+          p = ownerOfElement(e);
+        op.local = p ? p->root : thisLocal_;
+        op.place.root = op.local;
+        op.moveOut = out; // BorrowCheck reports it and checks nothing else for this op
+        op.moved = what;
+        op.loc = at;
+        emit(std::move(op));
+      }
+    }
     auto p = placeOf(e);
     // An element an owner hands out (`*box`, `vec[i]`): writing it writes the owner (Rust's IndexMut, DerefMut).
     if (!p && kind == AccessKind::write)
@@ -865,6 +1011,8 @@ private:
         if ((closureOf(a) != nullptr) != closures)
           continue;
         const QualType pt = fd->getParamDecl(p)->getType();
+        if (positionInObject(fd, pt))
+          continue;
         Sources src;
         if (pt->isReferenceType()) {
           bind(a, src);
@@ -880,6 +1028,7 @@ private:
           continue;
         Local l;
         l.label = "argument " + std::to_string(p + 1) + " of " + fd->getNameAsString();
+        l.rawPointer = pt->isPointerType();
         const LocalId id = addLocal(std::move(l));
         Op op{Op::assign};
         op.local = id;
@@ -904,6 +1053,9 @@ private:
     for (const Effect &e : effects) {
       access(e.target, e.kind, at);
       if (e.kind != AccessKind::write || effects.size() < 2)
+        continue;
+      // Through a raw pointer (`swap(p[a], p[b])`): Rust's ptr::swap, which holds no borrow.
+      if (throughRawPointer(e.target))
         continue;
       Sources src;
       bind(e.target, src);
@@ -933,12 +1085,13 @@ private:
   void usedPath(const DeclRefExpr *dre, llvm::SmallVectorImpl<const FieldDecl *> &path) {
     const Stmt *child = dre;
     for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
-      if (llvm::isa<ParenExpr>(parent) || (llvm::isa<ImplicitCastExpr>(parent) &&
-                                           llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))
+      if (llvm::isa<ParenExpr>(parent) ||
+          (llvm::isa<ImplicitCastExpr>(parent) && llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))
         continue;
       const auto *me = llvm::dyn_cast<MemberExpr>(parent);
       const auto *fd = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
-      if (!fd || me->isArrow() || me->getBase()->IgnoreParenImpCasts() != llvm::cast<Expr>(child)->IgnoreParenImpCasts() ||
+      if (!fd || me->isArrow() ||
+          me->getBase()->IgnoreParenImpCasts() != llvm::cast<Expr>(child)->IgnoreParenImpCasts() ||
           fd->getType()->isReferenceType())
         return;
       path.push_back(fd);
@@ -996,11 +1149,12 @@ private:
     return ownerOfElement(obj, depth + 1);
   }
 
-  void storeThrough(LocalId holder, Sources src, SourceLocation at) {
+  void storeThrough(LocalId holder, Sources src, SourceLocation at, bool rawMember = false) {
     if (src.empty())
       return;
     Op op{Op::assignThrough};
     op.local = holder;
+    op.rawMember = rawMember;
     op.sources = std::move(src);
     op.loc = at;
     emit(std::move(op));
@@ -1024,8 +1178,7 @@ private:
       obj = mc->getImplicitObjectArgument();
     else if (llvm::isa<CXXOperatorCallExpr>(call) && md && call->getNumArgs() > 0)
       obj = call->getArg(0);
-    if (!md || !obj || obj->getType()->isPointerType() ||
-        facts_.memberResult(md) != Facts::ResultFrom::objectsBorrows)
+    if (!md || !obj || obj->getType()->isPointerType() || facts_.memberResult(md) != Facts::ResultFrom::objectsBorrows)
       return std::nullopt;
     return placeOf(obj);
   }
@@ -1053,6 +1206,9 @@ private:
           Op op{Op::assignPartial};
           op.local = owner->root;
           op.sources = std::move(src);
+          // A raw pointer element (`pointers[i] = &x`) holds no borrow that conflicts, as a raw pointer member.
+          op.rawMember = Facts::rawPointerType(lhs->getType());
+          op.rawRoot = owner->root;
           op.loc = at;
           emit(std::move(op));
         }
@@ -1065,10 +1221,15 @@ private:
       else
         copyOf(rhs, src);
     }
+    const bool rawMember =
+        p && ((!p->path.empty() && Facts::rawPointerType(p->path.back()->getType())) ||
+              (llvm::isa<ArraySubscriptExpr>(lhs->IgnoreParenImpCasts()) && Facts::rawPointerType(lhs->getType())));
     if (auto target = escapeTarget(lhs, p); target && !src.empty()) {
       Op op{Op::assignPartial};
       op.local = *target;
       op.sources = src;
+      op.rawMember = rawMember;
+      op.rawRoot = p ? p->root : 0;
       op.loc = at;
       emit(std::move(op));
     }
@@ -1095,7 +1256,7 @@ private:
     if (p->deref) {
       // A write through a reference or pointer: the local itself keeps its loans, and what it refers to gets the
       // value's.
-      storeThrough(p->root, std::move(src), at);
+      storeThrough(p->root, std::move(src), at, rawMember);
       return;
     }
     // One element written: the others keep theirs.
@@ -1103,6 +1264,7 @@ private:
     Op op{p->path.empty() && !element ? Op::assign : Op::assignPartial};
     op.local = p->root;
     op.sources = std::move(src);
+    op.rawMember = rawMember;
     op.loc = at;
     emit(std::move(op));
   }
@@ -1123,12 +1285,7 @@ private:
       const SourceLocation at = le->getTriggerStmt()->getEndLoc();
       // Blocks are lowered in ID order, so a scope may end in a block lowered before the one declaring the variable.
       if (auto id = varLocal(vd)) {
-        if (facts_.dropUses(vd->getType())) {
-          Op use{Op::dropUse};
-          use.local = *id;
-          use.loc = at;
-          emit(use);
-        }
+        drop(*id, vd->getType(), at);
         end(*id, at);
       }
       if (auto it = extended_.find(vd); it != extended_.end())
@@ -1141,6 +1298,37 @@ private:
         end(it->second, td->getBindTemporaryExpr()->getEndLoc());
       return;
     }
+  }
+
+  // A value's destructor runs: it uses what the value borrows (Rust's drop check), and a user-written one gets the
+  // object mutably (Rust's `Drop::drop(&mut self)`), so it may write what a reference member refers to
+  // (Rust: E0713, a borrow through such a member must end before the destructor runs).
+  void drop(LocalId id, QualType t, SourceLocation at) {
+    if (facts_.dropUses(t)) {
+      Op use{Op::dropUse};
+      use.local = id;
+      use.loc = at;
+      emit(use);
+    }
+    const auto *rd = t->getAsCXXRecordDecl();
+    const CXXDestructorDecl *dd = rd && rd->hasDefinition() ? rd->getDestructor() : nullptr;
+    if (!dd || !dd->isUserProvided() || rd->isLambda())
+      return;
+    bool reaches = false;
+    for (const FieldDecl *f : rd->fields()) {
+      const QualType ft = f->getType();
+      // A pointer member is usually what the class owns (a container's buffer, which Rust's may_dangle covers).
+      if (ft->isLValueReferenceType() && !ft->getPointeeType().isConstQualified())
+        reaches = true;
+    }
+    if (!reaches)
+      return;
+    Op op{Op::write};
+    op.place.root = id;
+    op.place.deref = true;
+    op.access = AccessKind::write;
+    op.loc = at;
+    emit(std::move(op));
   }
 
   void end(LocalId id, SourceLocation at) {
@@ -1486,8 +1674,8 @@ private:
         a = m->getSubExpr();
       else if (const auto *b = llvm::dyn_cast<CXXBindTemporaryExpr>(a))
         a = b->getSubExpr();
-      else if (const auto *c = llvm::dyn_cast<CXXConstructExpr>(a); c && c->getNumArgs() == 1 &&
-                                                                      c->getConstructor()->isCopyOrMoveConstructor())
+      else if (const auto *c = llvm::dyn_cast<CXXConstructExpr>(a);
+               c && c->getNumArgs() == 1 && c->getConstructor()->isCopyOrMoveConstructor())
         a = c->getArg(0);
       else if (auto p = placeOf(a); p && !p->deref && p->path.empty()) {
         auto it = closures_.find(p->root);
@@ -1503,6 +1691,9 @@ private:
     const LambdaExpr *le = closureOf(obj);
     if (!le)
       return;
+    std::optional<LocalId> holder;
+    if (auto hp = placeOf(obj); hp && !hp->deref && hp->path.empty())
+      holder = hp->root;
     for (const LambdaCapture &c : le->captures()) {
       if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByRef)
         continue;
@@ -1516,6 +1707,7 @@ private:
         op.place.root = *id;
         op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
         op.via = le;
+        op.viaHolder = holder;
         op.loc = at;
         emit(std::move(op));
         continue;
@@ -1525,6 +1717,7 @@ private:
       op.place.deref = c.getCapturedVar()->getType()->isReferenceType();
       op.access = AccessKind::write;
       op.via = le;
+      op.viaHolder = holder;
       op.loc = at;
       emit(std::move(op));
     }
@@ -1567,8 +1760,8 @@ void dump(const Body &body, const SourceManager &sm) {
     place(body.loans[i].place);
     os << " @" << line(body.loans[i].origin) << "\n";
   }
-  static const char *const kinds[] = {"use", "assign", "assignPartial", "write", "storageDead", "dropUse",
-                                      "assignThrough"};
+  static const char *const kinds[] = {"use",         "assign",  "assignPartial", "write",
+                                      "storageDead", "dropUse", "assignThrough"};
   static const char *const access[] = {"write", "move", "drop"};
   for (size_t b = 0; b < body.blocks.size(); ++b) {
     os << "  bb" << b << " ->";

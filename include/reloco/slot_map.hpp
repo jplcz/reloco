@@ -163,9 +163,11 @@ public:
     if (!pos)
       return nullopt;
 
-    optional<T> out(std::move(values_[*pos]));
-    erase_at(*pos);
-    return out;
+    RELOCO_UNSAFE("moves the value out of its slot, which is erased right after; nothing reads the moved-from value") {
+      optional<T> out(std::move(values_[*pos]));
+      erase_at(*pos);
+      return out;
+    }
   }
 
   /** @brief Removes the value @p key names. `false` when the key is null or stale. */

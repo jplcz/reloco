@@ -323,6 +323,25 @@ TEST(IteratorTest, FlatMapOverOwnedRangesYieldsValues) {
   EXPECT_FALSE(it.next().has_value());
 }
 
+// The adaptor's position points into the inner range it holds: a copy or a move of the adaptor mid-range carries on
+// from the same element of its own copy (the copied iterators used to point into the source's inline array).
+TEST(IteratorTest, FlattenMovedOrCopiedMidRangeContinues) {
+  std::vector<int> v{1, 2};
+  // Long strings: a moved-from one is left empty, so an iterator into the source's array would read "".
+  auto word = [](int x, int k) { return std::string(40, static_cast<char>('a' + x * 3 + k)); };
+  auto it = reloco::iter(v).flat_map(
+      [&word](int x) { return std::array<std::string, 3>{word(x, 0), word(x, 1), word(x, 2)}; });
+  EXPECT_EQ(it.next().value(), word(1, 0));
+  auto moved = std::move(it);
+  EXPECT_EQ(moved.next().value(), word(1, 1));
+  auto copy = moved;
+  EXPECT_EQ(copy.next().value(), word(1, 2));
+  EXPECT_EQ(moved.next().value(), word(1, 2));
+  std::vector<std::string> rest;
+  copy.for_each([&](std::string x) { rest.push_back(std::move(x)); });
+  EXPECT_EQ(rest, (std::vector<std::string>{word(2, 0), word(2, 1), word(2, 2)}));
+}
+
 // Ranges that live elsewhere are flattened into references to their elements.
 TEST(IteratorTest, FlattenOverReferencedRangesYieldsReferences) {
   RELOCO_UNSAFE("test code: indexes stay within the sizes the test set up") {

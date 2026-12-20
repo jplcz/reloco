@@ -1128,6 +1128,39 @@ public:
 
   explicit flatten_iterator(Upstream upstream) noexcept : upstream_(std::move(upstream)) {}
 
+  // inner_it_ and inner_end_ point into current_ (Rust would need Pin): a copy or a move points them into its own
+  // current_ again, at the same position.
+  flatten_iterator(const flatten_iterator &other) noexcept(std::is_nothrow_copy_constructible_v<Upstream> &&
+                                                           std::is_nothrow_copy_constructible_v<inner_item_type>)
+      : upstream_(other.upstream_), current_(other.current_), consumed_(other.consumed_) {
+    reseat();
+  }
+  flatten_iterator(flatten_iterator &&other) noexcept
+      : upstream_(std::move(other.upstream_)), current_(std::move(other.current_)), consumed_(other.consumed_) {
+    reseat();
+  }
+  flatten_iterator &
+  operator=(const flatten_iterator &other) noexcept(std::is_nothrow_copy_assignable_v<Upstream> &&
+                                                    std::is_nothrow_copy_constructible_v<inner_item_type>) {
+    if (this != &other) {
+      upstream_ = other.upstream_;
+      current_ = other.current_;
+      consumed_ = other.consumed_;
+      reseat();
+    }
+    return *this;
+  }
+  flatten_iterator &operator=(flatten_iterator &&other) noexcept {
+    if (this != &other) {
+      upstream_ = std::move(other.upstream_);
+      current_ = std::move(other.current_);
+      consumed_ = other.consumed_;
+      reseat();
+    }
+    return *this;
+  }
+  ~flatten_iterator() = default;
+
   [[nodiscard]] optional<item_type> next_impl() noexcept {
     for (;;) {
       if (current_.has_value()) {
@@ -1136,6 +1169,7 @@ public:
           RELOCO_UNSAFE("inner_it_ != inner_end_ (checked above), and both iterate the inner range current_ holds") {
             ++inner_it_;
           }
+          ++consumed_;
           return item;
         }
         current_.reset();
@@ -1144,12 +1178,28 @@ public:
       if (!outer_item)
         return nullopt;
       current_ = std::move(outer_item);
-      inner_it_ = detail::unwrap_item(*current_).begin();
-      inner_end_ = detail::unwrap_item(*current_).end();
+      consumed_ = 0;
+      reseat();
     }
   }
 
 private:
+  using inner_item_type = typename Upstream::item_type;
+
+  // Points inner_it_ and inner_end_ into current_, consumed_ elements in.
+  void reseat() noexcept {
+    if (!current_.has_value())
+      return;
+    RELOCO_UNSAFE("self-referential: the iterators point into current_, and every copy, move and refill of current_ "
+                  "reseats them; consumed_ never passes the inner range's size, as next_impl steps only before its "
+                  "end") {
+      inner_it_ = detail::unwrap_item(*current_).begin();
+      inner_end_ = detail::unwrap_item(*current_).end();
+      for (std::size_t i = 0; i < consumed_; ++i)
+        ++inner_it_;
+    }
+  }
+
   // The element under `inner_it_`. One of an owned inner range is moved out (that range is destroyed when the adaptor
   // moves on); a trivially copyable owned range (an array of scalars) is copied from.
   optional<item_type> take_current() noexcept {
@@ -1169,7 +1219,8 @@ private:
   }
 
   Upstream upstream_;
-  optional<typename Upstream::item_type> current_{};
+  optional<inner_item_type> current_{};
+  std::size_t consumed_ = 0; // elements of current_ handed out
   decltype(std::declval<inner_type &>().begin()) inner_it_{};
   decltype(std::declval<inner_type &>().end()) inner_end_{};
 };
@@ -1394,7 +1445,9 @@ public:
     if (!has_value_)
       return nullopt;
     has_value_ = false;
-    return optional<item_type>(std::move(value_));
+    RELOCO_UNSAFE("has_value_ is cleared above, so value_ is never read again (Rust's Once takes an Option)") {
+      return optional<item_type>(std::move(value_));
+    }
   }
 
 private:

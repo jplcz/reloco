@@ -135,3 +135,36 @@ const cursor &cursor_through_closure(const toy::str &s [[clang::lifetimebound]])
   auto f = [&c]() -> const cursor & { return c; };
   return f(); // expect: reloco-borrow
 }
+
+// case: good closure_over_a_reference_to_one_field
+// A closure capturing a reference to one field (Rust 2021 captures `ep.ring` alone) leaves the other fields usable
+// between its calls.
+namespace b7 {
+struct ring_t {
+  int n = 0;
+  void push(int v) { n += v; }
+};
+struct endpoint {
+  ring_t ring;
+  int max_packet = 8;
+};
+} // namespace b7
+void good_closure_over_a_reference_to_one_field() {
+  b7::endpoint ep;
+  auto &ring = ep.ring;
+  auto put = [&ring](int v) { ring.push(v); };
+  put(1);
+  sink(ep.max_packet);
+  put(2);
+}
+
+// case: bad closure_over_a_reference_while_the_field_is_written
+// The field it writes is still borrowed between its calls.
+void bad_closure_over_a_reference_while_the_field_is_written() {
+  b7::endpoint ep;
+  auto &ring = ep.ring;
+  auto put = [&ring](int v) { ring.push(v); };
+  put(1);
+  ep.ring.n = 0; // expect: reloco-borrow
+  put(2);
+}

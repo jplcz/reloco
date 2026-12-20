@@ -213,8 +213,9 @@ result<void> manual_platform::attach(backend_type &, Watch &w, source_type sourc
   if (!source) {
     return reloco::unexpected(error::invalid_argument);
   }
+  watch_base *const self = std::addressof(static_cast<watch_base &>(w)); // before d borrows w
   watch_data &d = w.platform_data();
-  d.watch = std::addressof(static_cast<watch_base &>(w));
+  d.watch = self;
   d.source = source;
   d.wanted = what;
   RELOCO_UNSAFE("source is not null (checked above) and is a source that ~manual_source asserts outlives its attached "

@@ -31,6 +31,8 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <utility>
+
 using rules::sink;
 
 namespace b1 {
@@ -472,4 +474,179 @@ void bad_bump_allocation_outlives_buffer() {
     x = a.take(2);                  // expect: reloco-borrow
   }
   sink(x[0]);
+}
+
+// case: bad conflict_in_template_instantiation
+// A template is checked in its instantiations.
+namespace b1 {
+template <typename T> void push_while_viewing(toy::vec<T> &v, T x) {
+  toy::span<T> s(v);
+  v.push(x); // expect: reloco-borrow
+  sink(s[0]);
+}
+} // namespace b1
+void bad_conflict_in_template_instantiation() {
+  toy::vec<int> v = b1::numbers(1);
+  b1::push_while_viewing(v, 2);
+}
+
+// case: good sentinel_linked_to_itself
+// A raw pointer member holds no borrow (Rust's `*mut T`): a list head whose sentinel points at itself does not lock
+// itself, and writing through a raw pointer member is not a write to the object holding it.
+namespace b1 {
+struct raw_link {
+  raw_link *next = nullptr;
+  int value = 0;
+};
+class ring {
+public:
+  ring() {
+    RULES_UNSAFE("the sentinel links to itself while the ring is empty") { root_.next = &root_; }
+  }
+  void bump() {
+    root_.value += 1;
+    RULES_UNSAFE("next points at root_ or a live linked node") { root_.next->value += 1; }
+  }
+  int value() const { return root_.value; }
+
+private:
+  raw_link root_;
+};
+} // namespace b1
+void good_sentinel_linked_to_itself() {
+  b1::ring r;
+  r.bump();
+  sink(r.value());
+}
+
+// case: good swap_through_raw_pointer
+// Rust's ptr::swap: two elements reached through one raw pointer hold no borrows.
+void good_swap_through_raw_pointer() {
+  toy::vec<int> items = b1::numbers(2);
+  RULES_UNSAFE("p points at the two live ints of items") {
+    int *p = &items[0];
+    using std::swap;
+    swap(p[0], p[1]);
+  }
+  sink(items[0]);
+}
+
+// case: good raw_cursor_into_tree
+// A raw pointer set in unsafe code keeps no borrow that conflicts (Rust's `&mut root as *mut T`): a cursor walking a
+// tree it points into does not lock the tree's root.
+namespace b1 {
+struct tree {
+  int value = 0;
+  toy::vec<int> kids;
+};
+} // namespace b1
+void good_raw_cursor_into_tree() {
+  b1::tree root;
+  RULES_UNSAFE("cur points at root, which lives through the loop") {
+    b1::tree *cur = &root;
+    root.value = 1;
+    cur->value += 1;
+    sink(root.value);
+  }
+}
+
+// case: bad raw_pointer_outlives_local run
+// It must still not outlive what it points to.
+void bad_raw_pointer_outlives_local() {
+  RULES_UNSAFE("deliberately wrong: p outlives x") {
+    int *p = nullptr;
+    {
+      int x = 1;
+      p = &x; // expect: reloco-borrow
+    }
+    sink(*p);
+  }
+}
+
+// case: good node_through_raw_pointer_after_linking
+// A borrow of what a raw pointer points to has no lifetime Rust checks (`&*p` is unbounded): a node linked into an
+// intrusive table that keeps it can still be read through the pointer the code holds.
+namespace b1 {
+struct link_node {
+  int value = 0;
+  link_node *next = nullptr;
+};
+struct node_table {
+  link_node *first = nullptr;
+  void link(link_node &n [[clang::lifetime_capture_by(this)]]) {
+    RULES_UNSAFE("n outlives the table: the caller keeps it alive") {
+      n.next = first;
+      first = &n;
+    }
+  }
+};
+} // namespace b1
+void good_node_through_raw_pointer_after_linking() {
+  b1::link_node storage;
+  b1::node_table t;
+  RULES_UNSAFE("n points at storage, which outlives t") {
+    b1::link_node *n = &storage;
+    t.link(*n);
+    int &v = n->value;
+    v = 2;
+    sink(v);
+  }
+}
+
+// case: good append_through_reference_to_tail_pointer
+// `tail->next` for `link_node *&tail` goes through the pointer tail refers to: moving tail on does not overlap it.
+namespace b1 {
+inline void append(link_node *&tail, link_node &n) {
+  RULES_UNSAFE("tail points at the list's last node") {
+    link_node *&slot = tail->next;
+    slot = &n;
+    tail = slot;
+  }
+}
+} // namespace b1
+void good_append_through_reference_to_tail_pointer() {
+  b1::link_node a;
+  b1::link_node b;
+  b1::link_node *tail = &a;
+  append(tail, b);
+  sink(tail == &b);
+}
+
+// case: good raw_pointer_argument_from_the_receiver
+// A raw pointer argument in unsafe code holds no borrow (Rust's `list.splice(list.tail_ptr(), ..)`).
+namespace b1 {
+struct chain {
+  link_node head;
+  link_node *last() { return &head; }
+  void insert_after(link_node *at, link_node &n) {
+    RULES_UNSAFE("at is a node of this chain") {
+      n.next = at->next;
+      at->next = &n;
+    }
+    head.value += 1;
+  }
+};
+} // namespace b1
+void good_raw_pointer_argument_from_the_receiver() {
+  b1::chain c;
+  b1::link_node n;
+  RULES_UNSAFE("the chain's last node is live") { c.insert_after(c.last(), n); }
+  sink(c.head.value);
+}
+
+// case: good raw_pointer_elements_of_an_array
+// Raw pointers stored as array elements hold no borrow (Rust's `[*const T; N]`): the values they point at can still
+// be written while the table lives (a type-erased argument list).
+void good_raw_pointer_elements_of_an_array() {
+  toy::vec<int> values = b1::numbers(2);
+  toy::vec<const int *> pointers;
+  pointers.push(nullptr);
+  pointers.push(nullptr);
+  RULES_UNSAFE("the pointers are read only while values lives and keeps its size") {
+    for (int i = 0; i < 2; ++i) {
+      values[i] = i * 10;
+      pointers[i] = &values[i];
+    }
+    sink(*pointers[1]);
+  }
 }

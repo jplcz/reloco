@@ -31,13 +31,13 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 |---|---|---|---|---|
 | [A1](#core-a1-returned-alias) | A function whose result borrows an argument lends that argument to the caller: the caller may not let it die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 8 good | 17 of 17 |
 | [A2](#core-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object, or the next store that replaces the borrow. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 8 good | 16 of 16 |
-| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 22 bad, 13 good | 35 of 35 |
+| [B1](#core-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path. | borrow, send-sync, static-string, uninit, unsafe | 24 bad, 20 good | 44 of 44 |
 | [B2](#core-b2-aliased-arguments) | An argument the callee may change may not alias another argument of the same call, the object a member is called on included: while the call runs, the other arguments' borrows are held. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
 | [B3](#core-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 8 bad, 5 good | 13 of 13 |
 | [B4](#core-b4-escape) | A function may not let a borrow of its own locals or by-value parameters leave it: through its result, a parameter it writes through, the object it is a member of, or a global. | borrow, send-sync, static-string, uninit, unsafe | 7 bad, 4 good | 11 of 11 |
 | [B5](#core-b5-use-after-move) | An object that was moved from may not be used again until it is assigned; a borrow of it taken before the move may not be used after it either. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 3 good | 8 of 8 |
 | [B6](#core-b6-carriers) | A value that carries borrows passes them on to whatever keeps it, and still uses them when it is destroyed: a buffer returns its memory to the heap it came from, so the heap must outlive the buffer. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 5 good | 9 of 9 |
-| [B7](#core-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 5 good | 10 of 10 |
+| [B7](#core-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure (or anything holding it) lives, so the captures must outlive it. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 6 good | 12 of 12 |
 | [B12](#core-b12-struct-lifetimes) | A value built from several borrows keeps each in its own part, and what is read from one part carries only that part's borrow: a binding of an output and an input span hands out a writable view of the output while a view of the input is alive, as long as nothing else borrows the output. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
 | [B13](#core-b13-nested-lifetimes) | A borrow has depth. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 5 good | 11 of 11 |
 | [C10](#core-c10-raw-allocation) | Raw allocation and release are unsafe operations: `new`, `delete`, the `operator new` and `operator delete` functions, and the C allocator. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
@@ -69,14 +69,14 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | Rule | Summary | Checks | Cases | Holding |
 |---|---|---|---|---|
 | [A1](#library-a1-returned-alias) | A function whose result borrows an argument (or the object it is called on) lends that argument to the caller, and the caller may not let the argument die or change while the result is used. | borrow, send-sync, static-string, uninit, unsafe, annotation | 5 bad, 5 good | 10 of 10 |
-| [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 10 bad, 8 good | 18 of 18 |
+| [A2](#library-a2-stored-borrow) | A constructor or member function that stores a borrow carried by a parameter into the object makes the object borrow the argument: the argument must outlive the object (or the next store that replaces it). | borrow, send-sync, static-string, uninit, unsafe, annotation | 10 bad, 9 good | 19 of 19 |
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 3 good | 5 of 5 |
 | [A5](#library-a5-exclusive-members) | A member that destroys, replaces or moves out state that a const member hands out references into takes the object exclusively (non-const): no borrow of the object may be alive when it is called. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
 | [B1](#library-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer, iterator or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path; while a mutable borrow is alive, the object may not be used through any other path. | borrow, send-sync, static-string, uninit, unsafe | 18 bad, 4 good | 22 of 22 |
 | [B2](#library-b2-aliased-arguments) | An argument passed for mutation may not alias another argument of the same call (including the object a member is called on). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 9 bad, 5 good | 14 of 14 |
-| [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 3 good | 9 of 9 |
+| [B4](#library-b4-escape) | A function may not let a borrow of its own locals (or of parameters its signature does not lend) leave the function: through its result, an out-parameter, a member, or a global. | borrow, send-sync, static-string, uninit, unsafe | 6 bad, 4 good | 10 of 10 |
 | [B5](#library-b5-use-after-move) | An object that was moved from may not be used again until it is assigned or reset; a closure or view that refers to it may not be used either. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 1 good | 4 of 4 |
 | [B6](#library-b6-carriers) | A value that carries borrows passes them on to whatever keeps it. | borrow, send-sync, static-string, uninit, unsafe | 13 bad, 7 good | 20 of 20 |
 | [B7](#library-b7-closures) | A closure borrows what it captures by reference from its creation for as long as the closure lives, mutably (exclusively, B1) when its body writes the capture, and calling it does what its body does to those captures. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
@@ -221,7 +221,7 @@ void good_push_then_ref() {
 }
 ```
 
-All cases: bad: `ref_then_push`, `pointer_then_clear`, `iterator_loop_push`, `view_then_push`, `read_owner_while_mutable_ref`, `owner_reset_under_pointer`, `c_str_then_reassign`, `borrow_on_one_branch`, `write_through_alias_while_borrowed`, `write_through_iterator_of_alias`, `iterator_loop_writes`, `mutable_argument_overlaps_borrowed_argument`, `scalar_write_while_borrowed`, `separate_end_iterator_while_writing`, `owner_write_through_element_reference`, `ref_then_push_released_through_interface`, `write_while_whole_object_borrowed`, `pointer_across_self_replacement`, `iterator_of_parameter_across_push`, `bump_reset_while_allocated`, `bump_write_buffer_while_allocated`, `bump_allocation_outlives_buffer`; good: `push_then_ref`, `ref_dead_before_push`, `read_owner_after_mutable_ref`, `shared_refs_then_read`, `owner_reset_after_use`, `borrow_reassigned_to_new_target`, `element_loop_reads_size_first`, `mutable_argument_with_unrelated_borrow`, `overlapping_arguments_callee_only_reads`, `range_for_element_writes`, `accessor_passing_member_by_reference_is_not_a_write`, `parameter_iterator_ends_before_push`, `bump_allocations_live_together`.
+All cases: bad: `ref_then_push`, `pointer_then_clear`, `iterator_loop_push`, `view_then_push`, `read_owner_while_mutable_ref`, `owner_reset_under_pointer`, `c_str_then_reassign`, `borrow_on_one_branch`, `write_through_alias_while_borrowed`, `write_through_iterator_of_alias`, `iterator_loop_writes`, `mutable_argument_overlaps_borrowed_argument`, `scalar_write_while_borrowed`, `separate_end_iterator_while_writing`, `owner_write_through_element_reference`, `ref_then_push_released_through_interface`, `write_while_whole_object_borrowed`, `pointer_across_self_replacement`, `iterator_of_parameter_across_push`, `bump_reset_while_allocated`, `bump_write_buffer_while_allocated`, `bump_allocation_outlives_buffer`, `conflict_in_template_instantiation`, `raw_pointer_outlives_local`; good: `push_then_ref`, `ref_dead_before_push`, `read_owner_after_mutable_ref`, `shared_refs_then_read`, `owner_reset_after_use`, `borrow_reassigned_to_new_target`, `element_loop_reads_size_first`, `mutable_argument_with_unrelated_borrow`, `overlapping_arguments_callee_only_reads`, `range_for_element_writes`, `accessor_passing_member_by_reference_is_not_a_write`, `parameter_iterator_ends_before_push`, `bump_allocations_live_together`, `sentinel_linked_to_itself`, `swap_through_raw_pointer`, `raw_cursor_into_tree`, `node_through_raw_pointer_after_linking`, `append_through_reference_to_tail_pointer`, `raw_pointer_argument_from_the_receiver`, `raw_pointer_elements_of_an_array`.
 
 <a id="core-b2-aliased-arguments"></a>
 
@@ -453,7 +453,7 @@ void good_closure_captures_copy() {
 }
 ```
 
-All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `mutation_between_calls`, `result_of_call_outlives_mutation`, `closure_result_borrows_capture`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `closure_made_after_mutation`, `closure_result_borrows_what_capture_borrows`.
+All cases: bad: `closure_outlives_capture`, `call_invalidates_reference`, `mutation_between_calls`, `result_of_call_outlives_mutation`, `closure_result_borrows_capture`, `closure_over_a_reference_while_the_field_is_written`; good: `closure_captures_copy`, `call_before_reference`, `reading_closure_with_shared_reference`, `closure_made_after_mutation`, `closure_result_borrows_what_capture_borrows`, `closure_over_a_reference_to_one_field`.
 
 <a id="core-b12-struct-lifetimes"></a>
 
@@ -1475,7 +1475,7 @@ void good_pointer_member_with_hint() {
 }
 ```
 
-All cases: bad: `pointer_member_without_hint`, `setter_without_hint`, `allocator_handle_in_owner`, `callback_registry_without_hint`, `forwarded_to_member_store`, `store_through_guard_unmarked`, `stored_into_another_parameter_unmarked`, `marked_but_never_stored_into_parameter`, `holder_outlives_owner_stored_by_parameter`, `holder_outlives_owner_stored_through_guard`; good: `pointer_member_with_hint`, `allocator_handle_in_owner_hinted`, `callback_registry_hinted`, `callback_without_captures`, `copies_the_argument`, `uses_without_storing`, `store_through_guard`, `stored_into_another_parameter`.
+All cases: bad: `pointer_member_without_hint`, `setter_without_hint`, `allocator_handle_in_owner`, `callback_registry_without_hint`, `forwarded_to_member_store`, `store_through_guard_unmarked`, `stored_into_another_parameter_unmarked`, `marked_but_never_stored_into_parameter`, `holder_outlives_owner_stored_by_parameter`, `holder_outlives_owner_stored_through_guard`; good: `pointer_member_with_hint`, `allocator_handle_in_owner_hinted`, `callback_registry_hinted`, `callback_without_captures`, `copies_the_argument`, `uses_without_storing`, `store_through_guard`, `stored_into_another_parameter`, `value_ptr_link_does_not_lock`.
 
 <a id="library-a3-borrowing-type"></a>
 
@@ -1615,9 +1615,8 @@ public:
   void set(std::vector<int> v) { value_.emplace(std::move(v)); }
   const std::vector<int> &get() const RELOCO_LIFETIMEBOUND { return value_.value(); }
   std::vector<int> take() {
-    std::vector<int> out = std::move(value_.value());
-    value_.reset();
-    return out;
+    std::optional<std::vector<int>> out = std::exchange(value_, std::nullopt); // Rust's Option::take
+    return std::move(out).value();
   }
 
 private:
@@ -1800,7 +1799,7 @@ inline const std::string &name() {
 void good_return_ref_to_static() { sink(b4_ref_ok::name().at(0)); }
 ```
 
-All cases: bad: `return_ref_to_local`, `out_param_escapes_local`, `returned_lambda_captures_local`, `container_from_local_arena`, `container_stored_through_param`, `stored_in_member`; good: `return_ref_to_static`, `returned_lambda_owns_copy`, `container_from_callers_allocator`.
+All cases: bad: `return_ref_to_local`, `out_param_escapes_local`, `returned_lambda_captures_local`, `container_from_local_arena`, `container_stored_through_param`, `stored_in_member`; good: `return_ref_to_static`, `returned_lambda_owns_copy`, `container_from_callers_allocator`, `reference_through_pointer_held_in_result`.
 
 <a id="library-b5-use-after-move"></a>
 

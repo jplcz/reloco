@@ -188,7 +188,9 @@ private:
   static constexpr T take_from(checked_value &other) noexcept {
     RELOCO_ASSERT(!other.moved_from_, "checked_value: move from an already moved-from value");
     other.moved_from_ = true;
-    return std::move(other.value_);
+    RELOCO_UNSAFE("moved_from_ is set above: other's value is never read again, only destroyed") {
+      return std::move(other.value_);
+    }
   }
 
   T value_;

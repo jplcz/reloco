@@ -125,7 +125,9 @@ public:
     return sync_.finish_setup(); // nothing of *this after this line
   }
 
-  [[nodiscard]] result<value_type> await_resume() noexcept { return std::move(outcome_); }
+  [[nodiscard]] result<value_type> await_resume() noexcept {
+    return std::exchange(outcome_, reloco::unexpected(error::invalid_state));
+  }
 
 private:
   enum : int { idle, attempting, done };

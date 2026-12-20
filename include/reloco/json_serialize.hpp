@@ -1088,7 +1088,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    return fields_from_dom(j, v, c);
+    return fields_from_dom(j, v, l.c);
   } else if constexpr (std::is_same_v<T, bool> || is_integer_v<T>) {
     auto r = j.get<T>();
     if (!r) {
@@ -1203,14 +1203,14 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    if (auto rb = rebind(v, c); !rb) {
+    if (auto rb = rebind(v, l.c); !rb) {
       return rb;
     }
     v.clear();
     const allocator_ref elements = allocator_of(v);
     for (auto e : j.items()) {
-      auto k = make<typename T::key_type>(c, elements);
-      auto m = make<typename T::mapped_type>(c, elements);
+      auto k = make<typename T::key_type>(l.c, elements);
+      auto m = make<typename T::mapped_type>(l.c, elements);
       result<void> r = !k   ? result<void>(reloco::unexpected(k.error()))
                        : !m ? result<void>(reloco::unexpected(m.error()))
                             : result<void>{};
@@ -1218,7 +1218,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         r = k->try_append(e.key());
       }
       if (r) {
-        r = from_dom(e.value(), *m, c);
+        r = from_dom(e.value(), *m, l.c);
       }
       if (r) {
         if (auto ins = v.try_insert(std::move(*k), std::move(*m)); !ins) {
@@ -1226,7 +1226,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         }
       }
       if (!r) {
-        c.key(e.key());
+        l.c.key(e.key());
         return r;
       }
     }
@@ -1244,7 +1244,7 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
         return reloco::unexpected(error::invalid_argument);
       }
     } else {
-      if (auto rb = rebind(v, c); !rb) {
+      if (auto rb = rebind(v, l.c); !rb) {
         return rb;
       }
       v.clear();
@@ -1253,16 +1253,16 @@ template <typename T> result<void> from_dom(const json &j, T &v, context &c) noe
     for (const json &e : j) {
       result<void> r{};
       if constexpr (is_fixed_array<T>::value) {
-        r = from_dom(e, v[i], c);
+        r = from_dom(e, v[i], l.c);
       } else {
-        auto x = make<typename T::value_type>(c, allocator_of(v));
-        r = x ? from_dom(e, *x, c) : result<void>(reloco::unexpected(x.error()));
+        auto x = make<typename T::value_type>(l.c, allocator_of(v));
+        r = x ? from_dom(e, *x, l.c) : result<void>(reloco::unexpected(x.error()));
         if (r) {
           r = v.try_push_back(std::move(*x));
         }
       }
       if (!r) {
-        c.index(i);
+        l.c.index(i);
         return r;
       }
       ++i;
@@ -1317,8 +1317,8 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
     }
     out = json::object(a);
     result<void> status{};
-    reloco_json_fields(v, [&out, &c, &status](string_view name, const auto &m) noexcept {
-      status = put(out, name, m, c);
+    reloco_json_fields(v, [&out, &l, &status](string_view name, const auto &m) noexcept {
+      status = put(out, name, m, l.c);
       return static_cast<bool>(status);
     });
     return status;
@@ -1375,7 +1375,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
     }
     out = json::object(a);
     for (const auto &e : v) {
-      if (auto r = put(out, key_view(e.first), e.second, c); !r) {
+      if (auto r = put(out, key_view(e.first), e.second, l.c); !r) {
         return r;
       }
     }
@@ -1387,7 +1387,7 @@ template <typename T> result<void> to_dom(json &out, const T &v, context &c) noe
     }
     out = json::array(a);
     for (const auto &e : v) {
-      if (auto r = put(out, e, c); !r) {
+      if (auto r = put(out, e, l.c); !r) {
         return r;
       }
     }
@@ -1606,7 +1606,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    return read_fields(r, v, c);
+    return read_fields(r, v, l.c);
   } else if constexpr (std::is_same_v<T, bool>) {
     if (e.kind != data_kind::boolean) {
       return reloco::unexpected(error::invalid_argument);
@@ -1717,7 +1717,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
     if (!l.ok) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    if (auto rb = rebind(v, c); !rb) {
+    if (auto rb = rebind(v, l.c); !rb) {
       return rb;
     }
     v.clear();
@@ -1730,38 +1730,38 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
       if (k->kind == data_kind::end_object) {
         return {};
       }
-      auto key = make<typename T::key_type>(c, elements);
+      auto key = make<typename T::key_type>(l.c, elements);
       if (!key) {
         return reloco::unexpected(key.error());
       }
-      auto m = make<typename T::mapped_type>(c, elements);
+      auto m = make<typename T::mapped_type>(l.c, elements);
       if (!m) {
         return reloco::unexpected(m.error());
       }
-      if (auto s = read_string(r, *k, *key, c); !s) {
+      if (auto s = read_string(r, *k, *key, l.c); !s) {
         return reloco::unexpected(k->kind == data_kind::text ? s.error() : error::unsupported_operation);
       }
       auto val = r.next();
       if (!val) {
         return reloco::unexpected(val.error());
       }
-      if (auto s = read(r, *val, *m, c); !s) {
-        c.key(as_view(*key));
+      if (auto s = read(r, *val, *m, l.c); !s) {
+        l.c.key(as_view(*key));
         return s;
       }
       // The insert consumes the key, so a decoded (escaped) key is recorded first, in case it fails; a plain key's
       // text stays in the reader's input.
       if (k->encoded) {
-        c.key(as_view(*key));
+        l.c.key(as_view(*key));
       }
       if (auto ins = v.try_insert(std::move(*key), std::move(*m)); !ins) {
         if (!k->encoded) {
-          c.key(k->text());
+          l.c.key(k->text());
         }
         return reloco::unexpected(ins.error());
       }
       if (k->encoded) {
-        c.forget();
+        l.c.forget();
       }
     }
   } else if constexpr (is_fixed_array<T>::value || is_sequence<T>::value) {
@@ -1773,7 +1773,7 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
       return reloco::unexpected(error::capacity_exceeded);
     }
     if constexpr (!is_fixed_array<T>::value) {
-      if (auto rb = rebind(v, c); !rb) {
+      if (auto rb = rebind(v, l.c); !rb) {
         return rb;
       }
       v.clear();
@@ -1796,19 +1796,19 @@ template <typename R, typename T> result<void> read(R &r, data_event e RELOCO_LI
         if (i >= v.size()) {
           return reloco::unexpected(error::invalid_argument);
         }
-        s = read(r, *x, v[i], c);
+        s = read(r, *x, v[i], l.c);
       } else {
-        auto item = make<typename T::value_type>(c, allocator_of(v));
+        auto item = make<typename T::value_type>(l.c, allocator_of(v));
         if (!item) {
           return reloco::unexpected(item.error());
         }
-        s = read(r, *x, *item, c);
+        s = read(r, *x, *item, l.c);
         if (s) {
           s = v.try_push_back(std::move(*item));
         }
       }
       if (!s) {
-        c.index(i);
+        l.c.index(i);
         return s;
       }
     }

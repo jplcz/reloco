@@ -89,9 +89,7 @@ public:
    */
   [[nodiscard]] constexpr T replace(T value) const & noexcept(std::is_nothrow_move_constructible_v<T> &&
                                                               std::is_nothrow_move_assignable_v<T>) {
-    T old = std::move(value_);
-    value_ = std::move(value);
-    return old;
+    return std::exchange(value_, std::move(value));
   }
 
   /**

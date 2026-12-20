@@ -601,9 +601,7 @@ public:
 
   /** @brief The outcome, once finished (moved out: a second call yields `invalid_state`). */
   [[nodiscard]] result<T> take() noexcept {
-    result<T> r = std::move(outcome_);
-    outcome_ = reloco::unexpected(error::invalid_state);
-    return r;
+    return std::exchange(outcome_, reloco::unexpected(error::invalid_state));
   }
 
   /** @brief `co_await`: waits until the task finishes, and yields its outcome (`take`). */
@@ -716,12 +714,20 @@ public:
     start_all(std::index_sequence_for<T...>{});
     return state_.join.setup_done();
   }
-  [[nodiscard]] tuple<result<T>...> await_resume() noexcept { return std::move(state_.results); }
+  [[nodiscard]] tuple<result<T>...> await_resume() noexcept {
+    RELOCO_UNSAFE("the coroutine resumes its awaiter once: the results are taken once, and nothing reads them after") {
+      return std::move(state_.results);
+    }
+  }
 
 private:
   template <std::size_t... I> void start_all(std::index_sequence<I...>) noexcept { (start<I>(), ...); }
   template <std::size_t I> void start() noexcept {
-    if (!detail::when_all_child<I>(state_, detail::joined_task{std::move(tasks_.template get<I>())}).started) {
+    bool started = false;
+    RELOCO_UNSAFE("await_suspend runs once: each task is handed to its child once, and tasks_ is not used after") {
+      started = detail::when_all_child<I>(state_, detail::joined_task{std::move(tasks_.template get<I>())}).started;
+    }
+    if (!started) {
       state_.results.template get<I>() = reloco::unexpected(error::allocation_failed);
       state_.join.arrive();
     }
@@ -798,7 +804,11 @@ public:
     for (std::size_t i = 0; i < N; ++i) {
       // i stays below the number of tasks, the size of tasks_
 
-      if (!detail::when_any_child(state_, detail::joined_task{std::move(tasks_[i])}, i).started) {
+      bool started = false;
+      RELOCO_UNSAFE("await_suspend runs once: each task is handed to its child once, and tasks_ is not used after") {
+        started = detail::when_any_child(state_, detail::joined_task{std::move(tasks_[i])}, i).started;
+      }
+      if (!started) {
         state_.join.arrive();
       }
     }
@@ -809,7 +819,9 @@ public:
     if (w == state_type::none) {
       return when_any_result<T>{w, result<T>(reloco::unexpected(error::allocation_failed))};
     }
-    return when_any_result<T>{w, std::move(state_.value)};
+    RELOCO_UNSAFE("the coroutine resumes its awaiter once: the winner's value is taken once") {
+      return when_any_result<T>{w, std::move(state_.value)};
+    }
   }
 
 private:

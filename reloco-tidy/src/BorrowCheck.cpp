@@ -272,7 +272,15 @@ private:
   void step(const Op &op, State &s, const llvm::BitVector *liveAfter) {
     switch (op.kind) {
     case Op::use:
-      if (liveAfter && (s.moved.test(op.local) || (!op.place.deref && partMoved(s, op.local, op.place.path))))
+      if (op.moveOut != Op::MoveOut::none) {
+        if (liveAfter)
+          reportMoveOut(op);
+        break;
+      }
+      // At the exit a member moved out of the object is reported where it moved (or is the function's to give
+      // away, in a `&&` member function): the object is not read there.
+      if (liveAfter && !op.atExit &&
+          (s.moved.test(op.local) || (!op.place.deref && partMoved(s, op.local, op.place.path))))
         reportMovedUse(op);
       if (liveAfter)
         usedWhileExclusive(op, s, *liveAfter);
@@ -283,6 +291,16 @@ private:
       if (liveAfter)
         borrowedWhileBorrowed(op, s, *liveAfter);
       s.holds[op.local] = strengthen(op, resolve(op.sources, s));
+      if (rawLocal(op))
+        s.holds[op.local] = rawTwins(s.holds[op.local]);
+      // What the local referred to before is no longer reached through it: loans of that referent (`*link`) stop
+      // conflicting with accesses through the local's new value (Rust kills them on assignment). Holders keep the
+      // old referent's own loans, copied when they borrowed it.
+      for (LoanSet &held : s.holds)
+        for (auto it = held.begin(); it != held.end();) {
+          const Place &pl = body_.loans[it->first].place;
+          it = pl.root == op.local && pl.deref ? held.erase(it) : std::next(it);
+        }
       if (liveAfter)
         selfBorrow(op, s.holds[op.local], *liveAfter);
       s.from[op.local].reset();
@@ -294,9 +312,15 @@ private:
       if (liveAfter)
         borrowedWhileBorrowed(op, s, *liveAfter);
       LoanSet add = strengthen(op, resolve(op.sources, s));
-      if (op.noSelf)
+      // A self-referential store in unsafe code (Rust needs unsafe and Pin for one: the store is a raw pointer
+      // there) keeps no borrow of the object it is stored in; the unsafe reason says why it stays valid on a move.
+      if (op.noSelf || op.rawMember || inUnsafe(op.loc)) {
+        const LocalId self = op.rawMember && body_.locals[op.local].escapes ? op.rawRoot : op.local;
         for (auto it = add.begin(); it != add.end();)
-          it = body_.loans[it->first].place.root == op.local ? add.erase(it) : std::next(it);
+          it = body_.loans[it->first].place.root == self ? add.erase(it) : std::next(it);
+      }
+      if (op.rawMember)
+        add = rawTwins(add);
       if (liveAfter)
         selfBorrow(op, add, *liveAfter);
       if (liveAfter && body_.locals[op.local].staticOnly)
@@ -307,7 +331,12 @@ private:
     }
     case Op::assignThrough: {
       writtenThrough(op.local, s);
-      const LoanSet add = strengthen(op, resolve(op.sources, s));
+      LoanSet add = strengthen(op, resolve(op.sources, s));
+      if (op.rawMember) {
+        for (auto it = add.begin(); it != add.end();)
+          it = body_.loans[it->first].place.root == op.local ? add.erase(it) : std::next(it);
+        add = rawTwins(add);
+      }
       llvm::SmallVector<LocalId, 4> into;
       for (auto [l, slot] : s.holds[op.local])
         targets(l, s, into, 0);
@@ -374,7 +403,7 @@ private:
     if (op.place.root != op.local)
       return;
     for (unsigned l : live.set_bits()) {
-      if (l == op.local || s.moved.test(l) || s.from[op.local].test(l))
+      if (l == op.local || s.moved.test(l) || s.from[op.local].test(l) || op.viaHolder == l)
         continue;
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
@@ -412,6 +441,21 @@ private:
         }
       }
     }
+  }
+
+  // A raw pointer local set in unsafe code (Rust's `&mut x as *mut T`): it keeps no borrow that conflicts, only one
+  // that must not dangle.
+  bool rawLocal(const Op &op) const {
+    const Local &l = body_.locals[op.local];
+    return (l.rawPointer || (l.decl && !l.isThis && l.decl->getType()->isPointerType())) && inUnsafe(op.loc);
+  }
+
+  // Kept by a raw pointer member: the loans' raw twins.
+  LoanSet rawTwins(const LoanSet &loans) const {
+    LoanSet out;
+    for (auto [l, slot] : loans)
+      out.insert({body_.loans[l].rawTwin, slot});
+    return out;
   }
 
   static bool partMoved(const State &s, LocalId l, llvm::ArrayRef<const clang::FieldDecl *> path) {
@@ -463,8 +507,8 @@ private:
       if (t.weak || t.shared)
         continue; // a closure's capture, or a place only lent shared: writing through r does not write it
       for (unsigned l : live.set_bits()) {
-        if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s))
-          continue; // the writer itself, a borrow it was derived from, its loop's end, or a moved value
+        if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s) || op.viaHolder == l)
+          continue; // the writer itself, a borrow it was derived from, its loop's end, a moved value, the closure
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))
@@ -485,11 +529,12 @@ private:
     if (op.place.deref)
       conflictsThrough(op, s, live); // what the reference or pointer was bound to, then its own referent below
     for (unsigned l : live.set_bits()) {
-      if (s.moved.test(l))
-        continue; // its borrows moved on with its value
+      if (s.moved.test(l) || op.viaHolder == l)
+        continue; // its borrows moved on with its value, or the closure the access is made by
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
-        if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place))
+        if ((loan.weak && !(loan.throughRaw && op.access == AccessKind::drop)) || (op.via && loan.closure == op.via) ||
+            !overlap(loan.place, op.place))
           continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
@@ -602,6 +647,45 @@ private:
                                "program (borrow it in a thread_scope instead, which joins its threads first)")
           << root.name() << body_.locals[op.local].name();
       check_.diag(op.loc, "handed over here", DiagnosticIDs::Note);
+    }
+  }
+
+  bool inUnsafe(SourceLocation loc) const {
+    const SourceManager &sm = check_.fn_->getASTContext().getSourceManager();
+    return inUnsafeTier(check_.fn_) || unsafeMark(check_.fn_) || check_.regions_->contains(sm, loc);
+  }
+
+  // Rust: E0507 (out of a borrow), E0509 (out of a value with a destructor). Unsafe code may, as Rust's ptr::read.
+  void reportMoveOut(const Op &op) {
+    if (inUnsafe(op.loc))
+      return;
+    if (!reported_.insert(op.loc.getRawEncoding()).second)
+      return;
+    const std::string name = body_.locals[op.local].name();
+    const char *take = "take it with std::exchange or swap (Rust's mem::replace)";
+    switch (op.moveOut) {
+    case Op::MoveOut::behindRef:
+      check_.diag(op.loc, "cannot move out of '%0', which is behind a reference or pointer: %1") << name << take;
+      break;
+    case Op::MoveOut::ofSelf:
+      check_.diag(op.loc, "cannot move out of %0, a member of '*this', which the function only borrows: %1")
+          << op.moved << take;
+      break;
+    case Op::MoveOut::ofCapture:
+      check_.diag(op.loc, "cannot move out of %0: the closure may be called again (Rust's FnMut); %1")
+          << op.moved << take;
+      break;
+    case Op::MoveOut::withDestructor:
+      check_.diag(op.loc, "cannot move %0 out of '%1': its class has a destructor, which would see it moved "
+                          "(Rust: E0509); %2")
+          << op.moved << name << take;
+      break;
+    case Op::MoveOut::element:
+      check_.diag(op.loc, "cannot move out of an element of '%0' (Rust: E0507): %1, or remove it from the container")
+          << name << take;
+      break;
+    case Op::MoveOut::none:
+      break;
     }
   }
 
@@ -997,12 +1081,17 @@ void BorrowCheck::check(const MatchFinder::MatchResult &result) {
     return;
   }
   const auto *fn = result.Nodes.getNodeAs<FunctionDecl>("fn");
-  if (!fn || !fn->hasBody() || fn->isDependentContext() || fn->isTemplateInstantiation())
+  // A template is checked in its instantiations, where its types are known (Rust checks a generic body once, against
+  // its bounds; C++ templates have none to check against).
+  if (!fn || !fn->hasBody() || fn->isDependentContext())
     return;
   const SourceManager &sm = *result.SourceManager;
-  if (!sm.isInMainFile(sm.getExpansionLoc(fn->getLocation())))
+  // Header code too: clang-tidy's header filter decides which headers' reports are shown.
+  if (sm.isInSystemHeader(sm.getExpansionLoc(fn->getLocation())))
     return;
   checkOwnerConversions(fn);
+  regions_->collect(*result.Context);
+  fn_ = fn;
   Body body;
   if (!lower(fn, *result.Context, facts_, body))
     return;

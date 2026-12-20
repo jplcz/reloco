@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "Unsafe.h"
+
 #include "Facts.h"
 #include "Unsafe.h"
 
@@ -30,6 +32,10 @@ private:
   bool borrowsMember(const clang::Expr *e, const clang::FieldDecl *y, int depth);
   Facts facts_;
   std::set<unsigned> memberReported_;
+
+public:
+  std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
+  const clang::FunctionDecl *fn_ = nullptr; // the function being checked
 };
 
 } // namespace reloco::tidy

@@ -26,6 +26,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/optional.hpp>
+#include <reloco/value_ptr.hpp>
 #include <reloco/vector.hpp>
 
 #include <memory>
@@ -331,4 +332,28 @@ void bad_holder_outlives_owner_stored_through_guard() {
     g.lock()->set(o); // expect: reloco-borrow
   }
   sink(a2_param::parent_id(*g.lock()));
+}
+
+// case: good value_ptr_link_does_not_lock
+// A value_ptr is Rust's `*const T` (dereferencing it is unsafe): storing one keeps no borrow that conflicts, so the
+// function that links them can still write the object it points to. (Its callers still hold the borrow the
+// capture_by hint declares, which keeps the link from dangling.)
+namespace a2 {
+struct slot_t;
+struct signal_t {
+  int emitted = 0;
+};
+struct slot_t {
+  reloco::value_ptr<signal_t> signal{};
+};
+inline void connect(signal_t &sig RELOCO_LIFETIME_CAPTURE_BY(s), slot_t &s) {
+  s.signal = &sig;
+  sig.emitted += 1;
+}
+} // namespace a2
+void good_value_ptr_link_does_not_lock() {
+  a2::signal_t sig;
+  a2::slot_t s;
+  a2::connect(sig, s);
+  sink(static_cast<bool>(s.signal));
 }

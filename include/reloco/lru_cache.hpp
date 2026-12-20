@@ -386,10 +386,12 @@ public:
     size_type idx = found->second;
     list_unlink(idx);
 
-    Mapped value(std::move(nodes_[idx].value().value));
-    nodes_[idx].reset();
-    std::ignore = free_.try_push_back(idx);
-    return value;
+    RELOCO_UNSAFE("moves the value out of its node, which is reset right after; nothing reads the moved-from value") {
+      Mapped value(std::move(nodes_[idx].value().value));
+      nodes_[idx].reset();
+      std::ignore = free_.try_push_back(idx);
+      return value;
+    }
   }
 
   /** @brief Drops every entry. `capacity()` is unchanged. */

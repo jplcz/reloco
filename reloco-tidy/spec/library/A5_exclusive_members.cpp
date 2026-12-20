@@ -30,9 +30,8 @@ public:
   void set(std::vector<int> v) { value_.emplace(std::move(v)); }
   const std::vector<int> &get() const RELOCO_LIFETIMEBOUND { return value_.value(); }
   std::vector<int> take() {
-    std::vector<int> out = std::move(value_.value());
-    value_.reset();
-    return out;
+    std::optional<std::vector<int>> out = std::exchange(value_, std::nullopt); // Rust's Option::take
+    return std::move(out).value();
   }
 
 private:

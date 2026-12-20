@@ -524,8 +524,8 @@ private:
    * called: it may start the next operation, or destroy this one. */
   void deliver() noexcept {
     (void)slot_.disconnect();
-    result<value_type> outcome = std::move(outcome_);
-    handler_type handler = std::move(handler_);
+    result<value_type> outcome = std::exchange(outcome_, reloco::unexpected(error::invalid_state));
+    handler_type handler = std::exchange(handler_, handler_type{});
     busy_.store(false, std::memory_order_release);
     if (handler) {
       handler(std::move(outcome));
