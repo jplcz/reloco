@@ -21,6 +21,7 @@
 
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
+#include <reloco/flat_map.hpp>
 #include <reloco/function.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/inplace_function.hpp>
@@ -28,6 +29,7 @@
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/value_ptr.hpp>
+#include <reloco/vector.hpp>
 #include <reloco/vector.hpp>
 
 #include <memory>
@@ -537,4 +539,104 @@ void bad_wrapper_hands_its_parameter_to_an_any() {
     a = a2_any::boxed(s);
   }
   sink(static_cast<long>(a.get<std::string_view>().at(0)));
+}
+
+// case: good element_inserted_into_a_container_is_kept run
+// An argument of the container's own element type goes into it (Rust's `fn insert(&mut self, k: K, v: V)` ties v's
+// lifetimes to the map's), however the container's body places it: the capture is what the type says.
+namespace a2_elem {
+class RELOCO_OWNER names {
+public:
+  void put(int k, std::string_view v RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { (void)by_key_.try_insert(k, v); }
+  void first(std::string_view v RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { (void)list_.try_insert_at(0, v); }
+  [[nodiscard]] std::size_t size() const noexcept { return by_key_.size() + list_.size(); }
+
+private:
+  reloco::flat_map<int, std::string_view> by_key_;
+  reloco::vector<std::string_view> list_;
+};
+} // namespace a2_elem
+void good_element_inserted_into_a_container_is_kept() {
+  const std::string text(40, 'x');
+  a2_elem::names n;
+  n.put(1, text);
+  n.first(text);
+  sink(static_cast<long>(n.size()));
+}
+
+// case: good store_through_an_element_handle run
+// A store through the handle an accessor gives (`if (auto x = v.try_at(0)) *x = s`) lands in the object, as Rust's
+// `if let Some(x) = self.v.get_mut(0) { *x = s }` does.
+namespace a2_handle {
+class RELOCO_OWNER slots {
+public:
+  slots() noexcept { (void)list_.try_push_back(std::string_view()); }
+  void set_first(std::string_view v RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    if (auto x = list_.try_at(0))
+      *x = v;
+  }
+  [[nodiscard]] std::size_t size() const noexcept { return list_.size(); }
+
+private:
+  reloco::vector<std::string_view> list_;
+};
+} // namespace a2_handle
+void good_store_through_an_element_handle() {
+  const std::string text(40, 'x');
+  a2_handle::slots s;
+  s.set_first(text);
+  sink(static_cast<long>(s.size()));
+}
+
+// case: good object_lent_onward_through_a_call run
+// A call on the object that lends it to what a parameter refers to (`lend(k)`) lends it from here too, as Rust's
+// `self.lend(k)` with `fn lend(&'a self, k: &mut Keeper<'a>)`.
+namespace a2_lend {
+class item;
+class RELOCO_POINTER keeper {
+public:
+  void keep(const item &i RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { held_ = i; }
+  [[nodiscard]] bool holds() const noexcept { return held_.has_value(); }
+
+private:
+  reloco::optional<const item &> held_;
+};
+class item {
+public:
+  void lend(keeper &k) const noexcept RELOCO_LIFETIME_CAPTURE_BY(k) { k.keep(*this); }
+  void lend_twice(keeper &k) const noexcept RELOCO_LIFETIME_CAPTURE_BY(k) { lend(k); }
+};
+} // namespace a2_lend
+void good_object_lent_onward_through_a_call() {
+  const a2_lend::item i;
+  a2_lend::keeper k;
+  i.lend_twice(k);
+  sink(k.holds() ? 1 : 0);
+}
+
+// case: good copies_into_plain_elements_are_not_kept run
+// An element type that carries no borrow (`char`, a length) keeps nothing of what it was computed from: Rust's
+// `fn push(&mut self, v: T)` ties no lifetime for such a `T`.
+namespace a2_plain {
+class RELOCO_OWNER text_log {
+public:
+  void add(std::string_view v) noexcept {
+    (void)lengths_.try_push_back(v.size());
+    for (const char c : v)
+      (void)chars_.try_push_back(c);
+  }
+  [[nodiscard]] std::size_t size() const noexcept { return lengths_.size() + chars_.size(); }
+
+private:
+  reloco::vector<std::size_t> lengths_;
+  reloco::vector<char> chars_;
+};
+} // namespace a2_plain
+void good_copies_into_plain_elements_are_not_kept() {
+  a2_plain::text_log log;
+  {
+    const std::string text(40, 'x');
+    log.add(text);
+  }
+  sink(static_cast<long>(log.size()));
 }

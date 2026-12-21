@@ -2118,10 +2118,51 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
         return false;
       return rootIs(obj) || memberElement(obj, depth + 1);
     }
+    // A borrowing value an accessor of the object hands out (`map_.try_at(k)`, a `result<T &>`): a handle on one of
+    // its places.
+    bool memberHandle(const Expr *e) const {
+      e = strip(e);
+      const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e);
+      const CXXMethodDecl *md = mc ? mc->getMethodDecl() : nullptr;
+      if (!md)
+        return false;
+      const Expr *obj = mc->getImplicitObjectArgument();
+      const QualType rt = md->getReturnType();
+      if (!obj || obj->getType()->isPointerType() || rt->isReferenceType() || rt->isPointerType() ||
+          !rt->isRecordType() || !facts->carrier(rt) ||
+          !(static_cast<int>(facts->memberResult(md)) & static_cast<int>(Facts::ResultFrom::object)))
+        return false;
+      return rootIs(obj) || memberElement(obj);
+    }
+    // A place reached through a local: a reference bound to one of the object's places (`auto &s = slots_[i]`), or
+    // a handle an accessor gave, dereferenced (`if (auto x = map_.try_at(k)) *x = v`), as Rust's
+    // `if let Some(x) = self.map.get_mut(k) { *x = v }` needs `v` to outlive the object's lifetime parameter.
+    bool localPlace(const Expr *e) const {
+      e = strip(e);
+      bool deref = false;
+      if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
+        e = strip(u->getSubExpr());
+        deref = true;
+      } else if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+                 oc && oc->getOperator() == OO_Star && oc->getNumArgs() == 1) {
+        e = strip(oc->getArg(0));
+        deref = true;
+      }
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
+      const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+      if (!vd || !vd->isLocalVarDecl() || !vd->getInit())
+        return false;
+      const QualType t = vd->getType();
+      if (t->isPointerType())
+        return false; // raw pointers: what they reach is not the object's, as with a raw member
+      if (t->isReferenceType())
+        return !deref && memberElement(vd->getInit());
+      return deref && memberHandle(vd->getInit());
+    }
     // The object's own memory: its members, and what an owned pointer member points to (a Vec's buffer).
     bool ownPlace(const Expr *e) const {
       e = strip(e);
-      if (memberElement(e))
+      if (memberElement(e) || localPlace(e))
         return true;
       const Expr *through = nullptr;
       if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
@@ -2248,9 +2289,26 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
         }
       }
     }
+    // The object lent onward by a call on it (`add_functions(sh)` with `add_functions` lending `*this` to what `sh`
+    // refers to): what `into` refers to keeps the object, as Rust's `self.lend_to(holder)` with
+    // `fn lend_to(&'a self, holder: &mut H<'a>)` does.
+    void objectLentInto(const CXXMemberCallExpr *mc) {
+      const CXXMethodDecl *md = mc->getMethodDecl();
+      const Expr *obj = mc->getImplicitObjectArgument();
+      if (!into || !o->anyThis || !md || !obj || (!llvm::isa<CXXThisExpr>(strip(obj)) && !rootedAtThis(obj)))
+        return; // (atThis looks for `into` here, not the object)
+      const unsigned n = std::min<unsigned>(mc->getNumArgs(), md->getNumParams());
+      for (unsigned j = 0; j < n && !found; ++j)
+        found = rootedAtParam(mc->getArg(j), into) &&
+                (Facts::thisCapturedByParam(md, j) || facts->storesThisInto(md, j, !o->throughCopies));
+    }
     bool VisitCallExpr(CallExpr *c) {
-      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c))
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c)) {
+        objectLentInto(mc);
+        if (found)
+          return false;
         intoThisArgument(mc->getMethodDecl(), {mc->getArgs(), mc->getNumArgs()});
+      }
       if (llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
         return !found;
       const FunctionDecl *fd = c->getDirectCallee();
@@ -2419,6 +2477,40 @@ bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
   return v.found;
 }
 
+// A by-value, rvalue or forwarding parameter (`Args &&...`, which builds an element whatever it binds) whose type is
+// one of the class template's own type arguments (its element type).
+bool Facts::elementArgument(const CXXMethodDecl *md, unsigned i) {
+  const QualType t = md->getParamDecl(i)->getType();
+  bool forwarding = false;
+  if (const FunctionDecl *pattern = md->getTemplateInstantiationPattern(); pattern && pattern->getNumParams() > 0) {
+    // The declared type; past a pack's expansion, the pack's own (`Args &&...`).
+    QualType declared;
+    for (unsigned k = 0; k < pattern->getNumParams() && declared.isNull(); ++k)
+      if (pattern->getParamDecl(k)->isParameterPack())
+        declared = pattern->getParamDecl(i >= k ? k : i)->getType();
+    if (declared.isNull() && i < pattern->getNumParams())
+      declared = pattern->getParamDecl(i)->getType();
+    if (const auto *pe = declared.isNull() ? nullptr : declared->getAs<PackExpansionType>())
+      declared = pe->getPattern();
+    if (const auto *rr = declared.isNull() ? nullptr : declared->getAs<RValueReferenceType>()) {
+      QualType pointee = rr->getPointeeTypeAsWritten();
+      if (const auto *pe = pointee->getAs<PackExpansionType>())
+        pointee = pe->getPattern();
+      forwarding = !pointee.hasQualifiers() && pointee->getAs<TemplateTypeParmType>() != nullptr;
+    }
+  }
+  if (t->isLValueReferenceType() && !forwarding)
+    return false; // `const T &` may only be read, a `T &` written (Rust's `&T`, `&mut T`): the body decides
+  const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
+  if (!spec)
+    return false;
+  const QualType bare = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  for (const TemplateArgument &a : spec->getTemplateArgs().asArray())
+    if (a.getKind() == TemplateArgument::Type && a.getAsType().getCanonicalType().getUnqualifiedType() == bare)
+      return true;
+  return false;
+}
+
 bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   // A constructor inherited from a base (`using std::variant<Ts...>::variant;`) keeps what the base's does: the
   // derived object is built by it.
@@ -2452,6 +2544,16 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
         for (const auto *a : f->getParamDecl(i)->specific_attrs<AnnotateAttr>())
           if (a->getAnnotation() == "reloco_keeps_borrows")
             return true;
+  // An argument of the class's own element type, taken by value or as an rvalue by a member that may change the
+  // object (`vector<T>::try_insert_at(i, T &&)`), is kept by it: the T it carries is the object's T, as Rust's
+  // `fn insert(&mut self, i: usize, e: T)` ties e's lifetimes to Self's. The body may hide the store (built off to
+  // the side, placed by a type-erased callback in unsafe code); the type does not.
+  // Only an element that carries a borrow keeps one: Rust's `insert(v: T)` ties no lifetime for a `T` without any,
+  // and a raw pointer carries none (`AtomicPtr::store`, `Vec<*mut T>::push`).
+  if (const QualType et = fd->getParamDecl(i)->getType().getNonReferenceType();
+      !itself && !md->isConst() && !llvm::isa<CXXConstructorDecl>(fd) && elementArgument(md, i) &&
+      !et->isPointerType() && carrier(et))
+    return true;
   const FunctionDecl *def = definitionOf(fd);
   // Its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst. A pure
   // virtual is a trait method: its declaration is the contract every override is held to (reloco-annotation

@@ -140,6 +140,12 @@ API:
   nothing that call stored into it.
 - Fixed: a constructor inherited from a standard class (`reloco::variant`'s, from `std::variant`) was taken to keep
   nothing it was given.
+- Fixed: an element handed to a container's own insert (`v.try_insert_at(0, sv)`, `map.try_insert(k, sv)`) was
+  taken as not kept; only element types that carry a borrow count.
+- Fixed: a store through an accessor's handle (`if (auto x = v.try_at(0)) *x = sv;`) was not seen as a store
+  into the object.
+- Fixed: a member that passes its object on to a call keeping it in a parameter (`lend(k)`) was not seen as
+  lending the object to `k`.
 - Fixed: in a `[[gsl::Pointer]]` class, a result pointing into the object's own storage
   (`string_view(buf_.data(), n)`) was taken to borrow only what the object borrows; what a reference member
   refers to no longer counts as the object's storage.
