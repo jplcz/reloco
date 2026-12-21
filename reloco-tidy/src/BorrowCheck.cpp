@@ -377,6 +377,13 @@ private:
     case Op::storageDead:
       if (liveAfter)
         outlives(op, s, *liveAfter);
+      // Rust kills the loans of a local at its StorageDead: a later use of one was reported just above, and the
+      // next iteration's local of the same name is a fresh place that nothing borrows yet.
+      for (LoanSet &held : s.holds)
+        for (auto it = held.begin(); it != held.end();) {
+          const Loan &loan = body_.loans[it->first];
+          it = loan.place.root == op.local && !loan.place.deref ? held.erase(it) : std::next(it);
+        }
       s.holds[op.local].clear();
       s.from[op.local].reset();
       s.moved.reset(op.local);
@@ -683,6 +690,11 @@ private:
       break;
     case Op::MoveOut::element:
       check_.diag(op.loc, "cannot move out of an element of '%0' (Rust: E0507): %1, or remove it from the container")
+          << name << take;
+      break;
+    case Op::MoveOut::ofShared:
+      check_.diag(op.loc, "cannot move out of what '%0' shares with its other owners (Rust: E0507, out of an Rc): "
+                          "%1, or hold a value that can be taken (a cell or optional)")
           << name << take;
       break;
     case Op::MoveOut::none:

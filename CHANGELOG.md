@@ -146,6 +146,23 @@ API:
   into the object.
 - Fixed: a member that passes its object on to a call keeping it in a parameter (`lend(k)`) was not seen as
   lending the object to `k`.
+- Changed: a member returning `*this` needs `RELOCO_LIFETIMEBOUND` (Rust's elision ties `&mut Self` to `self`);
+  only `operator=`, compound assignments and `++`/`--` are exempt.
+- Fixed (found by ported rustc tests): stores through reference locals (`auto &v = p.first; v = x;`), views kept
+  in locals or local struct fields, calls of closures and closure-like structs that write their captures, loans of
+  a local surviving its scope into the next loop iteration, temporaries of `return` and expression statements, and
+  lifetime-extended temporaries.
+- Fixed: a lookup through an owned container's iterator (`flat_map::try_at`) was taken to borrow only what the
+  map borrows; a null pointer made from an argument (`result<void *>(nullptr)`) was taken to borrow it.
+- Fixed (more rustc ports): moving out of an `rc`/`shared_ptr` (E0507); a `&&`-qualified call on `std::move(x)`
+  (`std::move(opt).value()`) moves `x`; moving out of `*box` moves the box; a closure writing an element
+  (`p[0] = 5`) writes its owner; `&v[0].f` through overloaded operators borrows `v`; a class template's members
+  are owned even when the destructor is not instantiated in the file.
+- Changed: a member declared `RELOCO_REINITIALIZES` (`[[clang::reinitializes]]`) is an assignment: a moved value
+  may take it, and it ends what the old value held. Standard containers' `clear`/`assign` and smart pointers' and
+  `std::optional`'s `reset` count as declared. `unique_ptr`, `rc`, `intrusive_ptr` and `shared_ptr` mark `reset()`.
+- Fixed: `co_await` on a `result` moved the result out of the awaiter's `this`; the awaiter now takes it once.
+- Changed: io signal registry state is reached only through its lock's guard (Rust's `Mutex<T>`).
 - Fixed: in a `[[gsl::Pointer]]` class, a result pointing into the object's own storage
   (`string_view(buf_.data(), n)`) was taken to borrow only what the object borrows; what a reference member
   refers to no longer counts as the object's storage.

@@ -403,7 +403,7 @@ public:
 
   /** @brief Releases ownership, destroying the object if this was the last
    * owner, and resets this pointer to the null state. */
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     if (block_ != nullptr) {
       RELOCO_UNSAFE("block_ is not null, checked above: the control block this shared_ptr holds a strong count in, "
                     "released here once") {
@@ -620,7 +620,7 @@ public:
 
   [[nodiscard]] bool ptr_eq(const weak_ptr &other) const noexcept { return block_ == other.block_; }
 
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     if (block_ != nullptr) {
       RELOCO_UNSAFE("block_ is not null, checked above: the control block this weak_ptr holds a weak count in, "
                     "released here once") {

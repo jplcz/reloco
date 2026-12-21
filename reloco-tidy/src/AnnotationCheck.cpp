@@ -18,8 +18,28 @@ namespace reloco::tidy {
 
 namespace {
 
-// `T &operator=(...)` and its kind return the object for chaining; clang needs no hint for that.
+// `T &operator=(...)`, the compound assignments and `++`/`--` return the object for chaining; clang needs no hint for
+// that. They are Rust's `Assign`/`AddAssign`, which return `()`: nothing borrows their result. Any other member
+// returning the object (a builder's `set_x(..) -> &mut Self`) ties its result to the object, as Rust's elision does.
 bool returnsSelf(const CXXMethodDecl *md) {
+  switch (md->getOverloadedOperator()) {
+  case OO_Equal:
+  case OO_PlusEqual:
+  case OO_MinusEqual:
+  case OO_StarEqual:
+  case OO_SlashEqual:
+  case OO_PercentEqual:
+  case OO_CaretEqual:
+  case OO_AmpEqual:
+  case OO_PipeEqual:
+  case OO_LessLessEqual:
+  case OO_GreaterGreaterEqual:
+  case OO_PlusPlus: // `++x` is `x += 1`
+  case OO_MinusMinus:
+    break;
+  default:
+    return false;
+  }
   const QualType r = md->getReturnType();
   if (!r->isReferenceType())
     return false;
@@ -658,7 +678,10 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
   }
   // Lifetimebound written instead (Rust's elision, borrowing the object) overstates the borrow, which is allowed: an
   // allocator's blocks come from its own regions and from pools it borrows alike.
-  if (apart && member && hints && !Facts::thisBound(fd) && facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows)
+  // An override cannot narrow what its base declares, as a Rust trait impl keeps the trait's signature: returning
+  // something that lives longer than the base's elision allows is fine there.
+  if (apart && member && hints && !Facts::thisBound(fd) && md->size_overridden_methods() == 0 &&
+      facts_.memberResult(md) == Facts::ResultFrom::objectsBorrows)
     diag(first->getLocation(), "the result of %0 borrows what the object borrows, not the object; callers that see "
                                "only this declaration take it to borrow the object (Rust's elision): tag the field "
                                "RELOCO_LT(name) and %0 RELOCO_LT_RETURN(name)")

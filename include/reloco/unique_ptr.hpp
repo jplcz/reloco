@@ -164,7 +164,7 @@ public:
    * @brief Destroys and deallocates the owned object, if any, and resets
    * this wrapper to the null state.
    */
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
       if (ptr_) {
         ptr_->~T();

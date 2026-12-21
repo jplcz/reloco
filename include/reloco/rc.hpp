@@ -443,7 +443,7 @@ public:
 
   /** @brief Releases ownership, destroying the object if this was the last
    * owner, and resets this pointer to the null state. */
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     if (block_ != nullptr) {
       RELOCO_UNSAFE(
           "block_ is not null, checked above: the control block this rc holds a strong count in, released here once") {
@@ -631,7 +631,7 @@ public:
     return block_ == other.block_ && ptr_ == other.ptr_;
   }
 
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     if (block_ != nullptr) {
       RELOCO_UNSAFE("block_ is not null, checked above: the control block this weak_rc holds a weak count in, released "
                     "here once") {

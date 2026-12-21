@@ -44,6 +44,7 @@
 #include "expected.hpp"
 
 #include "lifetime.hpp"
+#include "optional.hpp"
 #include "send_sync.hpp"
 #include "waker.hpp"
 #include <coroutine>
@@ -165,20 +166,21 @@ public:
 
   // ---- co_await support -------------------------------------------------
 
-  // Awaiting a result<U> yields its value; an error ends this coroutine with it.
+  // Awaiting a result<U> yields its value; an error ends this coroutine with it. The result is taken out once, as
+  // Rust's `Ready(Option<T>)` future takes its value in `poll`.
   template <typename U> struct try_awaiter {
-    result<U> r;
+    optional<result<U>> r;
     task_promise_core *self;
-    bool await_ready() const noexcept { return r.has_value(); }
+    bool await_ready() const noexcept { return r.value().has_value(); }
     std::coroutine_handle<> await_suspend(std::coroutine_handle<>) noexcept {
       RELOCO_UNSAFE(
           "self is the promise whose await_transform built this awaiter; the awaiter lives in its suspended frame") {
-        return self->abandon(r.error());
+        return self->abandon(r.value().error());
       }
     }
     U await_resume() noexcept {
       if constexpr (!std::is_void_v<U>)
-        return std::move(r).value();
+        return r.take().value().value();
     }
   };
 

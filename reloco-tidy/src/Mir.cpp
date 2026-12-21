@@ -222,8 +222,15 @@ private:
           break;
         top = parent;
       }
-      if (const Stmt *parent = pm_.getParent(top); parent && llvm::isa<DeclStmt>(parent))
+      // A declaration's temporaries end after it binds them; a return's after the result is bound (Rust: E0515,
+      // the temporary is dropped while the returned borrow still refers to it).
+      if (const Stmt *parent = pm_.getParent(top);
+          parent && (llvm::isa<DeclStmt>(parent) || llvm::isa<ReturnStmt>(parent)))
         top = parent;
+      // The CFG has no element of its own for the cleanups around an expression statement, only for the expression
+      // inside them: that is where the statement's temporaries end.
+      while (const auto *ec = llvm::dyn_cast<ExprWithCleanups>(top))
+        top = ec->getSubExpr()->IgnoreParens();
       fullExprEnd_[top].push_back(id);
     }
     return id;
@@ -398,6 +405,12 @@ private:
     if (!e)
       return;
     e = e->IgnoreParens();
+    // The cleanups around a full expression (`const Foo &f = id(Foo{3});`): what is bound is the expression inside,
+    // a temporary the reference keeps alive until its own scope ends.
+    if (const auto *ec = llvm::dyn_cast<ExprWithCleanups>(e)) {
+      bind(ec->getSubExpr(), out);
+      return;
+    }
     if (const auto *co = llvm::dyn_cast<ConditionalOperator>(e)) {
       bind(co->getTrueExpr(), out);
       bind(co->getFalseExpr(), out);
@@ -421,6 +434,12 @@ private:
         return;
       }
       bind(ic->getSubExpr(), out);
+      return;
+    }
+    // A member of the object a call designates (`v[0].f`, `(*p).f`): it lies in that object, so binding it borrows
+    // what binding the object would (Rust: `&v[0].f` borrows as `&v[0]` does).
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow() && me->getBase()->isGLValue()) {
+      bind(me->getBase(), out);
       return;
     }
     value(e, out); // a call returning a reference: what that reference borrows
@@ -732,10 +751,33 @@ private:
     return false;
   }
 
+  // The owner a value is reached through when that owner shares it (`(*rc).f`, `rc->f`, `*shared`): what it
+  // hands out belongs to all its owners, so none of them may move it out (Rust: E0507, out of an `Rc`).
+  const Expr *sharedOwnerDeref(const Expr *src) {
+    const Expr *e = src->IgnoreParenImpCasts();
+    for (const auto *me = llvm::dyn_cast<MemberExpr>(e); me; me = llvm::dyn_cast<MemberExpr>(e)) {
+      e = me->getBase()->IgnoreParenImpCasts();
+      if (me->isArrow())
+        break;
+    }
+    const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+    if (!oc || oc->getNumArgs() != 1 || (oc->getOperator() != OO_Star && oc->getOperator() != OO_Arrow))
+      return nullptr;
+    const Expr *owner = oc->getArg(0)->IgnoreParenImpCasts(); // libstdc++'s `->` is a base's
+    const CXXRecordDecl *rd = owner->getType()->getAsCXXRecordDecl();
+    if (!rd)
+      return nullptr;
+    const bool shared =
+        Facts::sharedOwner(rd) || (rd->isInStdNamespace() && rd->getIdentifier() && rd->getName() == "shared_ptr");
+    return shared ? owner : nullptr;
+  }
+
   // Where a move takes its value from, when that is not the function's to give away (Rust: E0507, E0509).
   Op::MoveOut moveOutOf(const Expr *src, const NamedDecl *&what) {
     if (isCopyType(src->getType()))
       return Op::MoveOut::none;
+    if (sharedOwnerDeref(src))
+      return Op::MoveOut::ofShared;
     auto p = placeOf(src);
     bool indexed = false;
     if (!p) {
@@ -767,8 +809,16 @@ private:
       if (p->path.empty() || !md)
         return Op::MoveOut::none;
       what = p->path.front();
-      if (md->getParent()->isLambda())
+      if (md->getParent()->isLambda()) {
+        // A capture's member has no name: say which variable it captures.
+        llvm::DenseMap<const ValueDecl *, FieldDecl *> fields;
+        FieldDecl *thisField = nullptr;
+        md->getParent()->getCaptureFields(fields, thisField);
+        for (const auto &[var, field] : fields)
+          if (field == p->path.front())
+            what = var;
         return Op::MoveOut::ofCapture; // the closure may be called again (Rust: FnMut)
+      }
       if (md->getRefQualifier() == RQ_RValue || llvm::isa<CXXDestructorDecl>(md))
         return Op::MoveOut::none; // `&&`-qualified: the object is the function's (Rust: `self`)
       return Op::MoveOut::ofSelf;
@@ -795,11 +845,14 @@ private:
   }
 
   void access(const Expr *e, AccessKind kind, SourceLocation at) {
+    Op::MoveOut out = Op::MoveOut::none;
     if (kind == AccessKind::move) {
       const NamedDecl *what = nullptr;
-      if (const Op::MoveOut out = moveOutOf(e, what); out != Op::MoveOut::none) {
+      if (out = moveOutOf(e, what); out != Op::MoveOut::none) {
         Op op{Op::use};
         auto p = placeOf(e);
+        if (const Expr *owner = sharedOwnerDeref(e); !p && owner)
+          p = placeOf(owner);
         if (!p)
           p = ownerOfElement(e);
         op.local = p ? p->root : thisLocal_;
@@ -812,7 +865,9 @@ private:
     }
     auto p = placeOf(e);
     // An element an owner hands out (`*box`, `vec[i]`): writing it writes the owner (Rust's IndexMut, DerefMut).
-    if (!p && kind == AccessKind::write)
+    // Moving it out of an owner the function owns consumes the owner (Rust: `let z = *b;` moves out of the Box,
+    // which no borrow of it may outlive and which is not used again until reassigned).
+    if (!p && (kind == AccessKind::write || (kind == AccessKind::move && out == Op::MoveOut::none)))
       p = ownerOfElement(e);
     // The object of `p->f()`: what the pointer points to.
     if (!p && e->getType()->isPointerType())
@@ -848,6 +903,15 @@ private:
       if (const auto *sc = llvm::dyn_cast<CastExpr>(a))
         return sc->getSubExpr();
     return nullptr;
+  }
+
+  // What a `&&`-qualified member called on `std::move(x)` takes: `x` itself (Rust: `fn value(self)`, as in
+  // `if let Some(t) = maybe`), unless its type is copied rather than moved.
+  const Expr *consumedObject(const CXXMethodDecl *md, const Expr *obj) {
+    if (!md || !obj || md->getRefQualifier() != RQ_RValue)
+      return nullptr;
+    const Expr *src = movedFrom(obj);
+    return src && !isCopyType(src->getType()) ? src : nullptr;
   }
 
   // An argument bound to a reference borrows from where it is evaluated until the call (Rust evaluates arguments
@@ -1118,8 +1182,15 @@ private:
       return bo->getOpcode() == BO_Assign && bo->getLHS()->IgnoreParenImpCasts() == dre;
     if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent))
       return oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && oc->getArg(0)->IgnoreParenImpCasts() == dre;
+    if (const auto *me = llvm::dyn_cast<MemberExpr>(parent); me && !me->isArrow())
+      if (const auto *mc = llvm::dyn_cast_or_null<CXXMemberCallExpr>(pm_.getParent(me)))
+        return reinitialises(mc);
     return false;
   }
+
+  // A call that gives the object a fresh value (Facts::reinitializes): an assignment, which a moved-from object may
+  // take and which ends what the old value held.
+  static bool reinitialises(const CXXMemberCallExpr *mc) { return mc && Facts::reinitializes(mc->getMethodDecl()); }
 
   // The object an element accessor hands a reference into (`v[i]`, `a.at(i).x`, `m[k]` on an owner): a write
   // through that reference stores into the object, as Rust's IndexMut does. Nested accessors reach the outermost
@@ -1411,7 +1482,13 @@ private:
       const SourceLocation at = oc->getOperatorLoc();
       if (md && oc->getNumArgs() > 0) {
         if (md->getParent()->isLambda()) {
+          // Calling a closure is calling its body: its arguments are handed over as to any function, and what its
+          // signature says it stores between them is stored (Rust: `closure(&mut p, &y)` with
+          // `F: FnMut(&mut &'b i32, &'b i32)`).
+          const auto args = llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front();
+          call(md, args, 0, at);
           closureCall(oc->getArg(0), at);
+          storesInto(md, args);
           return;
         }
         if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
@@ -1421,7 +1498,10 @@ private:
         }
         // The call's own accesses come first: the borrow it stores begins once it returns (Rust: `self.put(i)`
         // moves `i: &'a mut T` into the call, which is not a use of `i` while `self` holds it).
-        call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
+        if (const Expr *src = consumedObject(md, oc->getArg(0)))
+          call(md, oc->arguments(), 1, at, src, AccessKind::move);
+        else
+          call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;
@@ -1435,14 +1515,28 @@ private:
       if (md && md->getParent()->isLambda()) {
         call(md, mc->arguments(), 0, at);
         closureCall(mc->getImplicitObjectArgument(), at);
+        storesInto(md, {mc->getArgs(), mc->getNumArgs()});
         return;
       }
       const bool writes = md && facts_.writesObject(md);
-      call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
-           llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write,
-           writes ? nullptr : mc->getImplicitObjectArgument());
+      if (const Expr *src = consumedObject(md, mc->getImplicitObjectArgument()))
+        call(md, mc->arguments(), 0, at, src, AccessKind::move);
+      else
+        call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
+             llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write,
+             writes ? nullptr : mc->getImplicitObjectArgument());
+      if (reinitialises(mc))
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
+            dre && assignedWhole(dre))
+          if (auto id = varLocal(dre->getDecl())) {
+            Op op{Op::assign}; // the old value, and what it held, are gone
+            op.local = *id;
+            op.loc = at;
+            emit(std::move(op));
+          }
       stores(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()}); // after the call's accesses
       storesInto(md, {mc->getArgs(), mc->getNumArgs()}, mc->getImplicitObjectArgument());
+      aggregateCall(md, mc->getImplicitObjectArgument(), at);
       return;
     }
     if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {
@@ -1737,6 +1831,150 @@ private:
       op.loc = at;
       emit(std::move(op));
     }
+    closureAssignments(le, at);
+  }
+
+  // A closure written as a struct (`SomeStruct { p: &mut p, y: &y }.invoke()` with `*self.p = self.y`): a member
+  // call on a local aggregate whose body assigns one field's value through a reference field does that to the
+  // places the local was built from, as calling a closure does to its captures. Only a local built once from an
+  // initializer list, and assignments between the object's own fields, are traced.
+  void aggregateCall(const CXXMethodDecl *md, const Expr *obj, SourceLocation at) {
+    if (!md || md->isConst() || !obj || !md->getBody())
+      return;
+    const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(obj));
+    const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+    if (!vd || !vd->hasLocalStorage() || vd->getType()->isReferenceType() || !vd->getInit())
+      return;
+    const auto *il = llvm::dyn_cast<InitListExpr>(vd->getInit()->IgnoreImplicit());
+    if (il && !il->isSemanticForm())
+      il = il->getSemanticForm();
+    if (!il)
+      return;
+    auto initOf = [&](const FieldDecl *f) -> const Expr * {
+      return f->getParent() == md->getParent() && f->getFieldIndex() < il->getNumInits()
+                 ? il->getInit(f->getFieldIndex())
+                 : nullptr;
+    };
+    auto ownField = [](const Expr *e) -> const FieldDecl * {
+      const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+      if (!me || !llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts()))
+        return nullptr;
+      return llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+    };
+    struct V : RecursiveASTVisitor<V> {
+      llvm::SmallVector<std::tuple<const Expr *, const Expr *, bool>, 4> found;
+      bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+      bool VisitBinaryOperator(BinaryOperator *b) {
+        if (b->getOpcode() == BO_Assign)
+          found.push_back({b->getLHS(), b->getRHS(), true});
+        return true;
+      }
+      bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+        if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
+          found.push_back({c->getArg(0), c->getArg(1), false});
+        return true;
+      }
+    } v;
+    v.TraverseStmt(md->getBody());
+    for (const auto &[lhs, rhs, isValue] : v.found) {
+      const FieldDecl *to = ownField(lhs);
+      const FieldDecl *from = ownField(rhs);
+      if (!to || !from || !to->getType()->isLValueReferenceType())
+        continue;
+      const Expr *target = initOf(to);
+      const Expr *source = initOf(from);
+      if (target && source)
+        storeVia(target, source, isValue, at);
+    }
+  }
+
+  // What the body of a closure assigns to its by-reference captures from its other captures (`[&] { p = &y; }`)
+  // happens at each call: the captured variable then holds what was assigned (Rust: calling `|| p = &y` makes `p`
+  // borrow `y`). Assignments from the closure's own parameters or locals are the closure's business: only what
+  // reaches it from the enclosing function is traced here.
+  void closureAssignments(const LambdaExpr *le, SourceLocation at) {
+    const CXXMethodDecl *callOp = le->getCallOperator();
+    struct V : RecursiveASTVisitor<V> {
+      const LambdaExpr *le;
+      const CXXMethodDecl *callOp;
+      llvm::SmallVector<std::tuple<const Expr *, const Expr *, bool>, 4> found; // lhs, rhs, assigned by value
+      bool TraverseLambdaExpr(LambdaExpr *inner) {
+        return inner == le ? RecursiveASTVisitor::TraverseLambdaExpr(inner) : true;
+      }
+      bool byRefCapture(const Expr *e) const {
+        const auto *dre = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+        const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+        if (!vd)
+          return false;
+        for (const LambdaCapture &c : le->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == vd && c.getCaptureKind() == LCK_ByRef)
+            return true;
+        return false;
+      }
+      bool outerOnly(const Expr *e) const {
+        struct R : RecursiveASTVisitor<R> {
+          const CXXMethodDecl *callOp;
+          bool inner = false;
+          bool VisitDeclRefExpr(DeclRefExpr *d) {
+            if (const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
+                vd && vd->hasLocalStorage() && vd->getDeclContext() == callOp)
+              inner = true;
+            return !inner;
+          }
+          bool VisitCXXThisExpr(CXXThisExpr *) {
+            inner = true;
+            return false;
+          }
+        } r;
+        r.callOp = callOp;
+        r.TraverseStmt(const_cast<Expr *>(e));
+        return !r.inner;
+      }
+      bool VisitBinaryOperator(BinaryOperator *b) {
+        if (b->getOpcode() == BO_Assign && byRefCapture(b->getLHS()) && outerOnly(b->getRHS()))
+          found.push_back({b->getLHS(), b->getRHS(), true});
+        return true;
+      }
+      bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+        if (c->getOperator() == OO_Equal && c->getNumArgs() == 2 && byRefCapture(c->getArg(0)) &&
+            outerOnly(c->getArg(1)))
+          found.push_back({c->getArg(0), c->getArg(1), false});
+        return true;
+      }
+    } v;
+    v.le = le;
+    v.callOp = callOp;
+    if (callOp && callOp->getBody())
+      v.TraverseStmt(callOp->getBody());
+    for (const auto &[lhs, rhs, isValue] : v.found)
+      storeVia(lhs, rhs, isValue, at);
+  }
+
+  // What an assignment inside a closure (or a closure-like struct's member) stores, done at its call: the place gets
+  // the value's loans. The write itself was already emitted for the call, as going through the closure's own borrow,
+  // so it is not repeated here; a value that carries no borrow (`first = false`) stores none.
+  void storeVia(const Expr *lhs, const Expr *rhs, bool isValue, SourceLocation at) {
+    if (!facts_.carrier(lhs->getType()))
+      return;
+    auto p = placeOf(lhs);
+    if (!p)
+      return;
+    Sources src;
+    if (isValue)
+      value(rhs, src);
+    else
+      copyOf(rhs, src);
+    if (src.empty())
+      return;
+    if (p->deref) {
+      storeThrough(p->root, std::move(src), at);
+      return;
+    }
+    Op op{p->path.empty() ? Op::assign : Op::assignPartial};
+    op.local = p->root;
+    op.sources = std::move(src);
+    op.loc = at;
+    emit(std::move(op));
   }
 
   const FunctionDecl *fn_;

@@ -198,6 +198,10 @@ public:
   // carry no lifetime of their own, as Rc's NonNull does. Built from another shared owner it is a co-owner, not a
   // borrow; reloco-annotation checks that its copies retain and its destructor releases.
   static bool sharedOwner(const clang::CXXRecordDecl *rd);
+  // A member that gives the object a fresh value whatever it held, as an assignment does (Rust: `x = None`,
+  // `x = Vec::new()`): declared [[clang::reinitializes]] (RELOCO_REINITIALIZES), or, in the standard library, which
+  // cannot be marked, a known container's `clear`/`assign` and a smart pointer's or optional's `reset`.
+  static bool reinitializes(const clang::CXXMethodDecl *md);
   // Declared RELOCO_PHANTOM_BORROW, as Rust's PhantomData<&'a T>: it holds nothing, yet carries a borrow of what
   // its constructor's reference parameters name.
   static bool phantomBorrow(const clang::CXXRecordDecl *rd);

@@ -640,3 +640,23 @@ void good_copies_into_plain_elements_are_not_kept() {
   }
   sink(static_cast<long>(log.size()));
 }
+
+// case: bad map_lookup_result_needs_the_mark
+// A member handing out a map's lookup (`m_.try_at(k)`) returns a reference into the object, as Rust's
+// `fn get(&mut self, k: K) -> Option<&mut V> { self.m.get_mut(&k) }` ties the result to `self`. The map finds the
+// entry through an iterator into its storage (`*it`), and narrows a reference local to the value (`p.second`).
+namespace a2_lookup {
+class RELOCO_OWNER table {
+public:
+  table() noexcept { (void)m_.try_insert(1, 2); }
+  reloco::result<int &> get(int k) noexcept { return m_.try_at(k); } // expect: reloco-annotation
+
+private:
+  reloco::flat_map<int, int> m_;
+};
+} // namespace a2_lookup
+void bad_map_lookup_result_needs_the_mark() {
+  a2_lookup::table t;
+  if (auto v = t.get(1))
+    sink(*v);
+}

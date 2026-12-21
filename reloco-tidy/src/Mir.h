@@ -118,7 +118,7 @@ struct Op {
   // (a capture of a reference variable copies what that reference holds).
   std::optional<LocalId> viaHolder;
   // A move out of what the function does not own (Rust: E0507, E0509), reported outside unsafe code.
-  enum class MoveOut { none, behindRef, ofSelf, ofCapture, withDestructor, element } moveOut = MoveOut::none;
+  enum class MoveOut { none, behindRef, ofSelf, ofCapture, withDestructor, element, ofShared } moveOut = MoveOut::none;
   const clang::NamedDecl *moved = nullptr; // the member or capture moved, for the message
   // Stored into a raw pointer member (`root_.next = &root_`, `data_ = inline_buf_`): it carries no borrow of the
   // object it is stored in (Rust's `*mut T` holds no lifetime; dereferencing it is unsafe code's to justify), so a

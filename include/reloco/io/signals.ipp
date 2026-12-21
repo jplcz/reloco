@@ -6,6 +6,7 @@
 
 #include "../array.hpp"
 #include "../hint.hpp"
+#include "../unsafe_cell.hpp"
 
 #include <atomic>
 #include <cerrno>
@@ -35,33 +36,44 @@ struct slot_state {
   array<std::atomic<std::uint32_t>, max_signal> counts{};
 };
 
-/** @brief The registry's lock: a statically initialized pthread mutex, reached only through `lock_guard`. */
+/** @brief What the registry's lock guards: how many slots have each signal, and the action to restore when none
+ * has it any more. */
+struct locked_state {
+  array<int, max_signal> users{};
+  array<struct ::sigaction, max_signal> previous{};
+};
+
 class lock_guard;
 
+/**
+ * @brief The registry's lock and the state it guards (Rust's `Mutex<locked_state>`): a statically initialized
+ * pthread mutex, never destroyed, so that static destructors running later may still detach. The state is reached
+ * only through a `lock_guard`.
+ */
 class registry_mutex {
   friend class lock_guard;
 
-  void lock() noexcept {
+  void lock() const noexcept {
     RELOCO_UNSAFE("m_ is a mutex initialized with the object (PTHREAD_MUTEX_INITIALIZER), never destroyed") {
       (void)::pthread_mutex_lock(&m_);
     }
   }
-  void unlock() noexcept {
+  void unlock() const noexcept {
     RELOCO_UNSAFE("only lock_guard calls this, once, after its own lock() on the same mutex") {
       (void)::pthread_mutex_unlock(&m_);
     }
   }
 
-  pthread_mutex_t m_ = PTHREAD_MUTEX_INITIALIZER;
+  RELOCO_UNSAFE("a lock: the guard locks and unlocks it through shared access, and its own operations synchronize")
+  mutable pthread_mutex_t m_ = PTHREAD_MUTEX_INITIALIZER;
+  // Changed through shared access only under the lock, which the guard holds (Rust's Mutex<T> holds an UnsafeCell).
+  unsafe_cell<locked_state> state_;
 };
 
 /** @brief Everything process-wide. Constant-initialized: ready before any handler can run. */
 struct registry {
   array<slot_state, slot_count> slots{};
-  // Under `lock`: how many slots have each signal, and the action to restore when none has it any more.
   registry_mutex lock;
-  array<int, max_signal> users{};
-  array<struct ::sigaction, max_signal> previous{};
 };
 
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::uint32_t>::is_always_lock_free &&
@@ -91,9 +103,10 @@ namespace impl {
 // 0 < signo < 64.
 [[nodiscard]] constexpr std::size_t index(int signo) noexcept { return static_cast<std::size_t>(signo); }
 
+/** @brief Holds the registry's lock and hands out the state it guards (Rust's `MutexGuard`). */
 class RELOCO_POINTER lock_guard {
 public:
-  explicit lock_guard(registry_mutex &m RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : m_(&m) {
+  explicit lock_guard(const registry_mutex &m RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : m_(&m) {
     RELOCO_UNSAFE("m_ was just taken from m, which this guard captures and which outlives it") { m_->lock(); }
   }
   ~lock_guard() {
@@ -104,8 +117,14 @@ public:
   lock_guard(const lock_guard &) = delete;
   lock_guard &operator=(const lock_guard &) = delete;
 
+  [[nodiscard]] locked_state &state() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("this guard holds m_'s lock, and the state is reached only through the guard that holds it") {
+      return m_->state_.get();
+    }
+  }
+
 private:
-  value_ptr<registry_mutex> m_;
+  value_ptr<const registry_mutex> m_;
 };
 
 /** @brief The signal handler: async-signal-safe throughout (lock-free atomics and `write`). */
@@ -137,14 +156,14 @@ inline void on_signal(int signo) noexcept {
 }
 
 /** @brief Lock held: installs the handler for @p signo, keeping the previous action. */
-[[nodiscard]] inline result<void> install(registry &reg, int signo) noexcept {
+[[nodiscard]] inline result<void> install(locked_state &st, int signo) noexcept {
   struct ::sigaction sa{};
   sa.sa_handler = &on_signal;
   sa.sa_flags = SA_RESTART; // interrupted system calls elsewhere in the program go on
   RELOCO_UNSAFE("sa and the previous slot are valid sigaction objects; 0 < signo < max_signal (callers validate), and "
                 "the lock is held") {
     (void)sigemptyset(&sa.sa_mask); // unqualified: a macro on macOS
-    if (::sigaction(signo, &sa, &reg.previous[index(signo)]) != 0) {
+    if (::sigaction(signo, &sa, &st.previous[index(signo)]) != 0) {
       return reloco::unexpected(detail::posix::last_error());
     }
   }
@@ -152,22 +171,21 @@ inline void on_signal(int signo) noexcept {
 }
 
 /** @brief Lock held: puts back the action @p signo had before `install`. */
-inline void restore(registry &reg, int signo) noexcept {
+inline void restore(const locked_state &st, int signo) noexcept {
   RELOCO_UNSAFE("the previous slot holds the action install saved for signo; the lock is held") {
-    (void)::sigaction(signo, &reg.previous[index(signo)], nullptr);
+    (void)::sigaction(signo, &st.previous[index(signo)], nullptr);
   }
 }
 
 /** @brief Lock held: removes @p signo from @p s if it has it. */
-inline bool remove_locked(registry &reg, std::size_t slot, int signo) noexcept {
-  slot_state &s = reg.slots[slot];
+inline bool remove_locked(slot_state &s, locked_state &st, int signo) noexcept {
   const std::uint64_t old = s.mask.fetch_and(~bit(signo), std::memory_order_seq_cst);
   if ((old & bit(signo)) == 0) {
     return false;
   }
   s.counts[index(signo)].store(0, std::memory_order_relaxed);
-  if (--reg.users[index(signo)] == 0) {
-    restore(reg, signo);
+  if (--st.users[index(signo)] == 0) {
+    restore(st, signo);
   }
   return true;
 }
@@ -197,9 +215,9 @@ RELOCO_API void detach(std::size_t slot) noexcept {
     return;
   }
   {
-    const impl::lock_guard g(reg.lock);
+    impl::lock_guard g(reg.lock);
     for (int signo = 1; signo < max_signal; ++signo) {
-      (void)impl::remove_locked(reg, slot, signo);
+      (void)impl::remove_locked(reg.slots[slot], g.state(), signo);
     }
   }
   impl::slot_state &s = reg.slots[slot];
@@ -223,16 +241,17 @@ RELOCO_API result<void> add(std::size_t slot, int signo) noexcept {
   if (slot >= impl::slot_count) {
     return reloco::unexpected(error::invalid_state);
   }
-  const impl::lock_guard g(reg.lock);
+  impl::lock_guard g(reg.lock);
+  impl::locked_state &st = g.state();
   if ((reg.slots[slot].mask.load(std::memory_order_relaxed) & impl::bit(signo)) != 0) {
     return {}; // already added
   }
-  if (reg.users[impl::index(signo)] == 0) {
-    if (const auto installed = impl::install(reg, signo); !installed) {
+  if (st.users[impl::index(signo)] == 0) {
+    if (const auto installed = impl::install(st, signo); !installed) {
       return installed;
     }
   }
-  ++reg.users[impl::index(signo)];
+  ++st.users[impl::index(signo)];
   reg.slots[slot].mask.fetch_or(impl::bit(signo), std::memory_order_seq_cst);
   return {};
 }
@@ -242,8 +261,8 @@ RELOCO_API result<void> remove(std::size_t slot, int signo) noexcept {
     return reloco::unexpected(error::not_found);
   }
   impl::registry &reg = the_registry();
-  const impl::lock_guard g(reg.lock);
-  if (!impl::remove_locked(reg, slot, signo)) {
+  impl::lock_guard g(reg.lock);
+  if (!impl::remove_locked(reg.slots[slot], g.state(), signo)) {
     return reloco::unexpected(error::not_found);
   }
   return {};

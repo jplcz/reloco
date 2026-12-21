@@ -178,3 +178,11 @@ void good_borrow_through_value_without_destructor() {
   mob::inner s;
   sink(mob::get_through(mob::wrapper{s}));
 }
+
+// case: bad move_element_out_through_reference
+// nll/cannot-move-block-spans.rs (deref), through a container no code here owns: the element type's vector is only
+// ever reached through a reference, so its destructor is seen only in the class template.
+void bad_move_element_out_through_reference(toy::vec<toy::vec<short>> &v) {
+  toy::vec<short> x = std::move(v[0]); // expect: reloco-borrow
+  sink(static_cast<long>(x.size()));
+}

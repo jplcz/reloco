@@ -311,7 +311,7 @@ public:
   }
 
   /** @brief Releases this reference and resets the pointer to null. */
-  void reset() noexcept {
+  RELOCO_REINITIALIZES void reset() noexcept {
     T *old = ptr_;
     ptr_ = nullptr;
     RELOCO_UNSAFE("old is null or an object this pointer owned a reference to, given up here once") { drop(old); }

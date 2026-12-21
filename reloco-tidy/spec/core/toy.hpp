@@ -119,6 +119,22 @@ private:
   std::size_t n_ = 0;
 };
 
+// A shared reference as a value (Rust's `&'a T`): copied, assigned and kept in containers. Default-built, it refers
+// to nothing, and reading it aborts.
+template <typename T> class ref {
+public:
+  ref() = default;
+  ref(const T &x) : p_(&x) {}
+  const T &get() const {
+    if (p_ == nullptr)
+      std::abort();
+    RULES_UNSAFE("p_ is the address of the T this ref was built from, which it borrows") { return *p_; }
+  }
+
+private:
+  const T *p_ = nullptr;
+};
+
 // A heap string.
 class str {
 public:
@@ -179,7 +195,7 @@ public:
     RULES_UNSAFE("p_ is the live object this box owns, checked non-null above") { return *p_; }
   }
   T *operator->() const { return p_; }
-  void reset() {
+  [[clang::reinitializes]] void reset() {
     RULES_UNSAFE("p_ is null or the object this box owns") { delete p_; }
     p_ = nullptr;
   }

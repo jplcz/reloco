@@ -463,10 +463,12 @@ private:
 
   // Caller must already hold shared_->guard.
   T pop_front() noexcept {
-    unique_ptr<detail::channel_node<T>> node = std::move(shared_->head);
-    shared_->head = std::move(node->next);
-    RELOCO_UNSAFE("the caller holds shared_->guard; tail points at the node just unlinked only when it was the last "
-                  "one, so it is cleared then") {
+    unique_ptr<detail::channel_node<T>> node;
+    RELOCO_UNSAFE("the caller holds shared_->guard, so no other owner of shared_ reaches the queue while the head is "
+                  "taken out of it; tail points at the node just unlinked only when it was the last one, so it is "
+                  "cleared then") {
+      node = std::move(shared_->head);
+      shared_->head = std::move(node->next);
       if (!shared_->head)
         shared_->tail = nullptr;
     }
