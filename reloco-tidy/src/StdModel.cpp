@@ -213,7 +213,23 @@ std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
   return false;
 }
 
+// A standard library iterator (any std class with an `iterator_category`): pointer-like, its `*`, `->` and `[]`
+// hand out what it points into, the container it borrows, not the iterator itself; also when their bodies are not
+// instantiated in the translation unit.
+static bool stdIteratorAccess(const CXXMethodDecl *md) {
+  const CXXRecordDecl *rd = md->getParent();
+  if (!rd || !md->isOverloadedOperator() || !rd->isInStdNamespace())
+    return false;
+  const auto op = md->getOverloadedOperator();
+  if (op != OO_Star && op != OO_Arrow && op != OO_Subscript)
+    return false;
+  const IdentifierInfo &id = rd->getASTContext().Idents.get("iterator_category");
+  return !rd->lookup(DeclarationName(&id)).empty();
+}
+
 std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md) {
+  if (stdIteratorAccess(md))
+    return carrier(md->getReturnType().getCanonicalType()) ? ResultFrom::objectsBorrows : ResultFrom::nothing;
   const StdKind kind = stdKind(md->getParent());
   if (kind == StdKind::none)
     return std::nullopt;
@@ -258,6 +274,13 @@ std::optional<bool> Facts::stdWritesObject(const CXXMethodDecl *md) {
 }
 
 std::optional<bool> Facts::stdWritesParam(const FunctionDecl *fd, unsigned i) {
+  // Functions that hand their argument on as a pointer or reference (`std::addressof(x)` is Rust's `&raw mut x`):
+  // they change nothing; a write through their result is a write where it happens.
+  if (!llvm::isa<CXXMethodDecl>(fd) && inStd(fd) && fd->getIdentifier() &&
+      llvm::StringSwitch<bool>(fd->getName())
+          .Cases({"addressof", "ref", "cref", "as_const"}, true)
+          .Default(false))
+    return false;
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
   const StdKind kind = md ? stdKind(md->getParent()) : StdKind::none;
   if (kind == StdKind::none)
@@ -313,7 +336,8 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
       return true;
     const auto *ps = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
     const auto *os = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
-    return ps && os && ps->getSpecializedTemplate()->getCanonicalDecl() == os->getSpecializedTemplate()->getCanonicalDecl();
+    return ps && os &&
+           ps->getSpecializedTemplate()->getCanonicalDecl() == os->getSpecializedTemplate()->getCanonicalDecl();
   }
   return takesElement(fd, i);
 }

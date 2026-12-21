@@ -800,8 +800,8 @@ public:
   /**
    * @brief Appends copies of every element of @p items (`T` must be copy-constructible). Capacity is reserved up
    * front, so on allocation failure (or `error::capacity_exceeded` for fixed-capacity vectors) the vector is
-   * unchanged. @p items may alias this vector's own elements: its position is re-derived after the reserve moves
-   * the storage, so no temporary copy is needed.
+   * unchanged. @p items may alias this vector's own elements: those are copied by index, one at a time, after the
+   * reserve (Rust's `extend_from_within`).
    */
   [[nodiscard]] result<void> try_append(span<const T> items) & noexcept {
     static_assert(std::is_copy_constructible_v<T>, "appending a span requires a copy-constructible element type");
@@ -809,29 +809,43 @@ public:
       return {};
     }
     const std::size_t offset = own_offset_of(items);
+    if (offset != not_aliased) {
+      return try_append_within(offset, items.size());
+    }
     if (auto res = this->try_reserve(this->size() + items.size()); !res) {
       return res;
     }
-    const T *source = offset == not_aliased ? items.data() : this->data() + offset;
     for (std::size_t i = 0; i < items.size(); ++i) {
-      // Reserved above, so this cannot fail to allocate; `source` stays valid because the storage no longer moves.
-      RELOCO_UNSAFE("source points at items.size() elements, in items or in this vector's own storage, which the "
-                    "reserve above keeps in place; i is below items.size()") {
-        if (auto res = try_push_back(source[i]); !res) {
-          return res;
-        }
+      if (auto res = try_push_back(items[i]); !res) {
+        return res;
       }
     }
     return {};
   }
 
+private:
+  // Appends copies of @p count of this vector's own elements from @p start (Rust's `extend_from_within`): each is
+  // copied out before it is pushed, so no borrow of the vector is held across the push.
+  [[nodiscard]] result<void> try_append_within(std::size_t start, std::size_t count) & noexcept {
+    if (auto res = this->try_reserve(this->size() + count); !res) {
+      return res;
+    }
+    for (std::size_t i = 0; i < count; ++i) {
+      T copy((*this)[start + i]);
+      if (auto res = try_push_back(std::move(copy)); !res) {
+        return res;
+      }
+    }
+    return {};
+  }
+
+public:
   /**
    * @brief Rust `Vec::extend_from_within` equivalent: appends copies of the elements selected by @p r
    * (`range{1, 3}`, `range_from{2}`, `range_full{}`, ...) to the end of this vector.
    *
    * Fails with `error::out_of_bounds`/`error::invalid_argument` for a bad range (see `resolve_range`) and with the
-   * allocator's error if capacity cannot be reserved; in every failure case the vector is unchanged. The source
-   * elements live in this vector, which `try_append` already handles safely across reallocation.
+   * allocator's error if capacity cannot be reserved; in every failure case the vector is unchanged.
    */
   template <typename R, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
   [[nodiscard]] result<void> try_extend_from_within(const R &r) & noexcept {
@@ -840,7 +854,7 @@ public:
       return reloco::unexpected(resolved.error());
     }
     const auto sub = resolved.value();
-    return try_append(span<const T>(this->data() + sub.start, sub.end - sub.start));
+    return try_append_within(sub.start, sub.end - sub.start);
   }
 
   /**
@@ -2159,9 +2173,10 @@ public:
     this->rotate_left(index);
     auto pushed = try_emplace_front(std::forward<Args>(args)...);
     if (!pushed) {
+      const auto err = pushed.error();
       // Restore the original arrangement; `len_` is unchanged since the push failed.
       this->rotate_right(index);
-      return reloco::unexpected(pushed.error());
+      return reloco::unexpected(err);
     }
     this->rotate_right(index);
 
@@ -2178,6 +2193,20 @@ public:
     return res ? result<void>{} : reloco::unexpected(res.error());
   }
 
+  /** @brief Rust `VecDeque::swap(a, b)`: exchanges the elements at indices @p a and @p b. */
+  void swap_at(size_type a, size_type b) & noexcept {
+    RELOCO_ASSERT(a < this->len_ && b < this->len_, "reloco deque: swap_at index out of bounds");
+    if (a == b)
+      return;
+    RELOCO_UNSAFE("a and b are distinct indices below len_ (asserted above): the pointers name two live elements, "
+                  "swapped once (Rust's ptr::swap)") {
+      T *pa = std::addressof((*this)[a]);
+      T *pb = std::addressof((*this)[b]);
+      using std::swap;
+      swap(*pa, *pb);
+    }
+  }
+
   /**
    * @brief Rust `VecDeque::swap_remove_back` equivalent: swaps the element at
    * @p index with the last element, then pops the back. O(1) instead of
@@ -2190,7 +2219,7 @@ public:
     const size_type last = this->len_ - 1;
 
     if (index != last)
-      std::swap((*this)[index], (*this)[last]);
+      swap_at(index, last);
 
     return try_pop_back();
   }
@@ -2206,7 +2235,7 @@ public:
       return reloco::unexpected(error::out_of_bounds);
 
     if (index != 0)
-      std::swap((*this)[index], (*this)[0]);
+      swap_at(index, 0);
 
     return try_pop_front();
   }

@@ -291,9 +291,13 @@ public:
       return reloco::unexpected(vec_res.error());
     }
     vector<T> vec = std::move(*vec_res);
-    for (size_type i = 0; i < this->size(); ++i) {
-
-      auto push_res = vec.try_push_back(std::move((*this)[i]));
+    const size_type n = this->size();
+    for (size_type i = 0; i < n; ++i) {
+      result<void> push_res;
+      RELOCO_UNSAFE("each element is moved out once (Rust's ptr::read); clear() below ends the moved-from "
+                    "elements before this vector is used again") {
+        push_res = vec.try_push_back(std::move((*this)[i]));
+      }
       if (!push_res) {
         this->clear();
         return reloco::unexpected(push_res.error());

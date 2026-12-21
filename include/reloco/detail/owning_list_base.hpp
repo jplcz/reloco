@@ -438,14 +438,16 @@ public:
   /** @brief Removes and returns the first element. Asserts that the container is not empty. */
   [[nodiscard]] T pop_front() & noexcept {
     RELOCO_ASSERT(!empty(), "reloco list container is empty");
-    return take(queue_.pop_front());
+    node_type *node = queue_.pop_front();
+    return take(node);
   }
 
   [[nodiscard]] result<T> try_pop_front() & noexcept {
     if (empty()) {
       return reloco::unexpected(error::container_empty);
     }
-    return take(queue_.pop_front());
+    node_type *node = queue_.pop_front();
+    return take(node);
   }
 
   /** @brief O(1) removal of the last element; only on containers with both a tail and O(1) unlinking. */

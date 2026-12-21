@@ -150,7 +150,7 @@ public:
   bucket_allocator_context(bucket_allocator_context &&) = delete;
   bucket_allocator_context &operator=(bucket_allocator_context &&) = delete;
 
-  [[nodiscard]] result<mem_block> try_allocate_block(std::size_t bytes, std::size_t alignment) noexcept {
+  [[nodiscard]] result<mem_block> try_allocate_block(std::size_t bytes, std::size_t alignment) const noexcept {
     const std::size_t idx = find_bucket(bytes);
     if (idx == bucket_count) {
       // Bigger than every configured bucket: defer straight to upstream_
@@ -167,7 +167,7 @@ public:
   }
 
   RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
-  void deallocate_block(void *ptr, std::size_t bytes) noexcept {
+  void deallocate_block(void *ptr, std::size_t bytes) const noexcept {
     // `bytes` may be smaller than the bucket's actual block size (see the
     // file docs) -- re-derive which bucket this block came from, then
     // hand that bucket's own exact block size to it, since
@@ -187,7 +187,7 @@ public:
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size")
-      result<std::size_t> try_expand_in_place(void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
+      result<std::size_t> try_expand_in_place(void *ptr, std::size_t old_size, std::size_t new_size) const noexcept {
     const std::size_t idx = find_bucket(old_size);
     if (idx == bucket_count) {
       // The block was one of the direct-to-upstream allocations (see
@@ -221,7 +221,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards")
       result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
-                                             std::size_t alignment) noexcept {
+                                             std::size_t alignment) const noexcept {
     if (find_bucket(old_size) == bucket_count) {
       // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
       // generic copy below still works (deallocate_block releases the old block to upstream_), since
@@ -260,7 +260,8 @@ private:
                            allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
         : pools{pool_allocator_context<Lock>(bucket_sizes[Is], alignment, upstream, slab_bytes)...} {}
 
-    [[nodiscard]] constexpr pool_allocator_context<Lock> &operator[](std::size_t idx) noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] constexpr const pool_allocator_context<Lock> &
+    operator[](std::size_t idx) const noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(idx < bucket_count, "bucket_allocator: bucket index out of range");
 
       return pools[idx];

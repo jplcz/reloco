@@ -17,6 +17,7 @@
 #include "rules.hpp"
 
 #include <reloco/cell.hpp>
+#include <reloco/guarded_mutex.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/optional_ref.hpp>
@@ -71,24 +72,48 @@ void good_atomic_counter() {
 
 // case: good guarded_by_lock run
 namespace a4_lock {
-// Writes happen under the member mutex and nothing hands out a reference into the guarded state.
+// The state the lock guards is reached only through the lock's guard (Rust's `Mutex<T>`): `add` changes it from
+// `&self`, and nothing hands out a reference into it past the guard.
+class concrete {
+public:
+  void add() const noexcept {
+    auto g = state_.lock();
+    helper(*g);
+  }
+  long total() const noexcept { return *state_.lock(); }
+
+private:
+  static void helper(long &n) noexcept { ++n; }
+  reloco::guarded_mutex<long> state_;
+};
+} // namespace a4_lock
+void good_guarded_by_lock() {
+  a4_lock::concrete c;
+  c.add();
+  sink(c.total());
+}
+
+// case: bad lock_field_then_mut_self
+namespace a4_lock_field {
+// A lock beside the state it guards: holding its guard borrows the object, so a `&mut self` member called under
+// it conflicts (Rust: E0502, `let g = self.lock.lock(); self.helper();`). The guarded state belongs in the lock.
 class concrete {
 public:
   void add() noexcept {
-    reloco::unique_lock<reloco::mutex> g(lock_);
-    helper();
+    reloco::unique_lock<reloco::mutex> g(lock_); // expect: reloco-borrow @a
+    helper();                                    // expect: reloco-borrow @a
     g.unlock();
   }
   long total() const noexcept { return n_; }
 
 private:
   void helper() noexcept { ++n_; }
-  reloco::mutex lock_; // its API is const: no `mutable` needed
+  reloco::mutex lock_;
   long n_ = 0;
 };
-} // namespace a4_lock
-void good_guarded_by_lock() {
-  a4_lock::concrete c;
+} // namespace a4_lock_field
+void bad_lock_field_then_mut_self() {
+  a4_lock_field::concrete c;
   c.add();
   sink(c.total());
 }

@@ -295,10 +295,11 @@ public:
    * compile at all).
    */
   void wipe() noexcept {
+    const auto nonce = this->get_nonce();
     volatile uint8_t *raw = obfuscated_data_;
     for (size_t i = 0; i < Size; ++i) {
       RELOCO_UNSAFE("raw points at this region's own Size bytes, and i < Size") {
-        raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(this->get_nonce(), i));
+        raw[i] = static_cast<uint8_t>(0x00 ^ security::get_byte_mask(nonce, i));
       }
     }
   }

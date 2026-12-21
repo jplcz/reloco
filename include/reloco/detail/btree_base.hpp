@@ -381,7 +381,13 @@ public:
     if (it.node_ == nullptr) {
       return reloco::unexpected(error::not_found);
     }
-    static_cast<void>(remove_at(mutable_node(it.node_), it.index_));
+    const auto index = it.index_;
+    node *n = nullptr;
+    RELOCO_UNSAFE("the found node as a raw pointer of this tree (Rust's NonNull): the tree is held exclusively, and "
+                  "remove_at is the only use") {
+      n = mutable_node(it.node_);
+    }
+    static_cast<void>(remove_at(n, index));
     return {};
   }
 
@@ -549,7 +555,13 @@ public:
         continue;
       }
       // Removal moves elements around; find the successor again by the removed element's key.
-      const value_type removed = remove_at(mutable_node(it.node_), it.index_);
+      const auto index = it.index_;
+      node *n = nullptr;
+      RELOCO_UNSAFE("the current node as a raw pointer of this tree (Rust's NonNull): the tree is held exclusively, "
+                    "and it is found again by key after the removal") {
+        n = mutable_node(it.node_);
+      }
+      const value_type removed = remove_at(n, index);
       it = upper_bound(key_of(removed));
     }
   }

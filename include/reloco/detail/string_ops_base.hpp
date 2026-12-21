@@ -305,8 +305,8 @@ public:
 
   /// Keeps only the characters for which @p pred returns true.
   template <typename Pred> void retain(Pred pred) & noexcept {
-    CharT *buf = self().data();
     const size_type n = self().size();
+    CharT *buf = self().data();
     size_type w = 0;
     RELOCO_UNSAFE("r and w stay below n, the size of the buffer buf points into") {
       for (size_type r = 0; r < n; ++r)
@@ -318,8 +318,8 @@ public:
 
   /// Collapses runs of identical characters into one.
   void dedup_chars() & noexcept {
-    CharT *buf = self().data();
     const size_type n = self().size();
+    CharT *buf = self().data();
     size_type w = 0;
     RELOCO_UNSAFE("r and w stay below n, the size of the buffer buf points into; w - 1 is read only when w > 0") {
       for (size_type r = 0; r < n; ++r)
@@ -383,27 +383,30 @@ public:
   // ---- ASCII case ---------------------------------------------------------------------------------------------
 
   void make_ascii_uppercase() & noexcept {
+    const size_type n = self().size();
     CharT *buf = self().data();
-    RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
-      for (size_type i = 0; i < self().size(); ++i)
+    RELOCO_UNSAFE("i stays below n, the length of the buffer buf points into") {
+      for (size_type i = 0; i < n; ++i)
         buf[i] = ascii_upper(buf[i]);
     }
   }
 
   void make_ascii_lowercase() & noexcept {
+    const size_type n = self().size();
     CharT *buf = self().data();
-    RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
-      for (size_type i = 0; i < self().size(); ++i)
+    RELOCO_UNSAFE("i stays below n, the length of the buffer buf points into") {
+      for (size_type i = 0; i < n; ++i)
         buf[i] = ascii_lower(buf[i]);
     }
   }
 
   /// Upper-cases the first letter of every whitespace-separated word and lower-cases the rest.
   void make_ascii_titlecase() & noexcept {
+    const size_type n = self().size();
     CharT *buf = self().data();
     bool start = true;
-    for (size_type i = 0; i < self().size(); ++i) {
-      RELOCO_UNSAFE("i stays below size(), the length of the buffer buf points into") {
+    for (size_type i = 0; i < n; ++i) {
+      RELOCO_UNSAFE("i stays below n, the length of the buffer buf points into") {
         const bool space = view_type::is_ascii_space(buf[i]);
         buf[i] = start ? ascii_upper(buf[i]) : ascii_lower(buf[i]);
         start = space;

@@ -555,7 +555,11 @@ public:
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
-    header *node = find_node(key);
+    header *node = nullptr;
+    RELOCO_UNSAFE("the found node as a raw pointer of this tree (Rust's NonNull): the tree is held exclusively while "
+                  "it is unlinked and destroyed below") {
+      node = find_node(key);
+    }
     if (!node)
       return reloco::unexpected(error::not_found);
     unlink_node(node);

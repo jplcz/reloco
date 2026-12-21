@@ -188,7 +188,7 @@ public:
   [[nodiscard]] size_type size() const noexcept { return data_.size(); }
   [[nodiscard]] size_type capacity() const noexcept { return data_.capacity(); }
   [[nodiscard]] bool empty() const noexcept { return data_.empty(); }
-  [[nodiscard]] allocator_ref get_allocator() const & noexcept RELOCO_LIFETIMEBOUND { return data_.get_allocator(); }
+  [[nodiscard]] allocator_ref get_allocator() const & noexcept { return data_.get_allocator(); }
   [[nodiscard]] allocator_ref get_allocator() const && = delete;
 
   // -------------------------------------------------------------------------

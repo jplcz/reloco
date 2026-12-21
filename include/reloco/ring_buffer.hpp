@@ -1847,8 +1847,13 @@ public:
    * exceeds the fixed capacity.
    */
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
-    return ring_growth::try_reserve(*this, Base::get_allocator(), new_cap, sizeof(T), alignof(T),
-                                    Base::get_inline_storage(), Base::inline_capacity(), Base::max_capacity(sizeof(T)));
+    void *inline_storage = nullptr;
+    RELOCO_UNSAFE("this ring's own inline storage as a raw pointer (Rust's *mut u8), handed with the ring itself: "
+                  "try_reserve only moves the elements out of it when growing past it") {
+      inline_storage = Base::get_inline_storage();
+    }
+    return ring_growth::try_reserve(*this, Base::get_allocator(), new_cap, sizeof(T), alignof(T), inline_storage,
+                                    Base::inline_capacity(), Base::max_capacity(sizeof(T)));
   }
 
   /**

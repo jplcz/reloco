@@ -357,6 +357,10 @@ private:
         writtenThrough(op.place.root, s);
       if (liveAfter)
         conflicts(op, s, *liveAfter);
+      // Taken out of the object in unsafe code (Rust's `ptr::read(&self.value)`): the reason says the value is not
+      // used again; the object is not marked moved, as `ptr::read` marks nothing.
+      if (op.access == AccessKind::move && body_.locals[op.place.root].isThis && inUnsafe(op.loc))
+        break;
       if (!op.place.deref && op.place.path.empty() && op.access == AccessKind::move) {
         if (liveAfter && partMoved(s, op.place.root, op.place.path))
           reportMovedUse(op, op.place.root); // the whole of a partly moved value
@@ -547,6 +551,8 @@ private:
         if ((loan.weak && !(loan.throughRaw && op.access == AccessKind::drop)) || (op.via && loan.closure == op.via) ||
             !overlap(loan.place, op.place))
           continue;
+        if (op.access == AccessKind::write && !exclusive_.test(id) && intoCell(loan.place, op.place))
+          continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
         check_.diag(op.loc, "%0 of '%1' while it is borrowed by '%2'")
@@ -555,6 +561,17 @@ private:
         return;
       }
     }
+  }
+
+  // A write into a `mutable` member below what a shared loan covers (Rust: through an `UnsafeCell` reached by
+  // `&self`): it does not conflict with that loan, only with loans of the member itself or exclusive ones.
+  static bool intoCell(const Place &loan, const Place &write) {
+    if (loan.deref != write.deref || loan.path.size() >= write.path.size() || !prefix(loan, write))
+      return false;
+    for (size_t k = loan.path.size(); k < write.path.size(); ++k)
+      if (write.path[k]->isMutable())
+        return true;
+    return false;
   }
 
   void outlives(const Op &op, const State &s, const llvm::BitVector &live) {

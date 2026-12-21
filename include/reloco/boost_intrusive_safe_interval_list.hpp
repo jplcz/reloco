@@ -128,6 +128,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -390,24 +391,31 @@ public:
    */
   template <typename Validator, typename Merger, typename Disposer>
   void merge_adjacent(Validator validator, Merger merger, Disposer disposer) noexcept {
-    auto it = this->begin();
-    if (it == this->end())
-      return;
-    auto next = it;
-    RELOCO_UNSAFE("it is not end() (checked above), so stepping forward stays within this list") { ++next; }
-    while (next != this->end()) {
-      RELOCO_UNSAFE("next is not end() (loop condition) and it precedes it, so both name live elements of this list") {
-        T &a = *it;
-        T &b = *next;
-        if (validator(a, b)) {
-          merger(a, b);
-          next = this->erase(next);
-          disposer(&b);
-          // `it` still denotes `a` (now covering the merged range); re-check
-          // it against the new `next` to absorb further contiguous runs.
+    // Rust's CursorMut over raw element pointers: each step finds the element after `a` again, so no iterator or
+    // reference into the list is held while it changes.
+    T *a = nullptr;
+    RELOCO_UNSAFE("the first element of this list, as a raw pointer (Rust's NonNull)") {
+      if (!this->empty())
+        a = std::addressof(*this->begin());
+    }
+    while (a != nullptr) {
+      T *b = nullptr;
+      RELOCO_UNSAFE("a is a live element of this list: the one after it, if any, as a raw pointer") {
+        auto n = this->iterator_to(*a);
+        ++n;
+        if (n != this->end())
+          b = std::addressof(*n);
+      }
+      if (b == nullptr)
+        return;
+      RELOCO_UNSAFE("a and b are distinct live elements of this list; b is unlinked before it is disposed of, and a "
+                    "is checked again against the element now after it") {
+        if (validator(*a, *b)) {
+          merger(*a, *b);
+          this->erase(this->iterator_to(*b));
+          disposer(b);
         } else {
-          it = next;
-          ++next;
+          a = b;
         }
       }
     }

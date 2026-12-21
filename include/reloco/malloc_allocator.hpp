@@ -163,6 +163,12 @@ struct malloc_arena_header {
   std::size_t total_size;
 };
 
+// The lists a malloc context changes under its lock: the boundary-tag free list and the arenas from upstream.
+struct malloc_lists {
+  malloc_block_header *free_list = nullptr;
+  malloc_arena_header *arena_list = nullptr;
+};
+
 } // namespace detail
 
 /**
@@ -204,41 +210,45 @@ public:
    * this context anymore, exactly like any other destructor.
    */
   ~malloc_allocator_context() noexcept {
-    auto *arena = arena_list_;
+    auto *arena = lists_.arena_list;
     while (arena != nullptr) {
-      RELOCO_UNSAFE("every arena on arena_list_ was allocated through upstream_ with its total_size bytes; each is "
+      RELOCO_UNSAFE("every arena on the arena list was allocated through upstream_ with its total_size bytes; each is "
                     "freed once, as the context ends and no block outlives it (blocks are borrowed from the context)") {
         auto *next = arena->next;
         upstream_.deallocate(arena, arena->total_size);
         arena = next;
       }
     }
-    arena_list_ = nullptr;
-    free_list_ = nullptr;
+    lists_ = {};
   }
 
   /** @brief `malloc(bytes)`: allocates with the platform's natural alignment. */
-  [[nodiscard]] result<mem_block> try_malloc(std::size_t bytes) noexcept {
+  [[nodiscard]] result<mem_block> try_malloc(std::size_t bytes) const noexcept {
     return try_memalign(alignof(std::max_align_t), bytes);
   }
 
   /** @brief `memalign(alignment, bytes)`: allocates with an explicit (power-of-two) alignment. */
-  [[nodiscard]] result<mem_block> try_memalign(std::size_t alignment, std::size_t bytes) noexcept {
+  [[nodiscard]] result<mem_block> try_memalign(std::size_t alignment, std::size_t bytes) const noexcept {
     RELOCO_ASSERT(detail::malloc_allocator_is_power_of_two(alignment),
                   "malloc_allocator: alignment must be a power of two");
     const std::size_t needed = required_block_size(alignment, bytes);
 
     for (;;) {
-      unique_lock<Lock> locked(lock_);
-      auto *blk = find_free_block(needed);
-      if (blk != nullptr) {
-        RELOCO_UNSAFE("blk is a free block of at least needed bytes, found under lock_ just above, as carve requires") {
-          carve(blk, needed);
+      {
+        unique_lock<Lock> locked(lock_);
+        detail::malloc_block_header *blk = nullptr;
+        RELOCO_UNSAFE("a free block of this context's arenas as a raw pointer, found and carved under lock_") {
+          blk = find_free_block(lists_, needed);
         }
-        locked.unlock();
-        return finalize_block(blk, alignment, bytes);
-      }
-      locked.unlock();
+        if (blk != nullptr) {
+          RELOCO_UNSAFE(
+              "blk is a free block of at least needed bytes, found under lock_ just above, as carve requires") {
+            carve(lists_, blk, needed);
+          }
+          locked.unlock();
+          return finalize_block(blk, alignment, bytes);
+        }
+      } // the guard ends before refill() changes the context
 
       // Kernel-style "unlock, allocate, relock": never call into the
       // (potentially slow/blocking) upstream allocator while holding
@@ -252,7 +262,7 @@ public:
 
   /** @brief `free(ptr)`: releases a block without needing its size. A `nullptr` is a no-op. */
   RELOCO_UNSAFE("callers pass null or a live block this context returned, and do not use it afterwards")
-  void free(void *ptr) noexcept {
+  void free(void *ptr) const noexcept {
     if (ptr == nullptr)
       return;
 
@@ -270,7 +280,7 @@ public:
 
       auto *next = reinterpret_cast<detail::malloc_block_header *>(block_start + size);
       if (!next->in_use()) {
-        remove_free(next);
+        remove_free(lists_, next);
         size += next->size();
       }
 
@@ -282,7 +292,7 @@ public:
         const std::size_t prev_size = prev_footer->size_and_flag;
 
         auto *prev_hdr = reinterpret_cast<detail::malloc_block_header *>(block_start - prev_size);
-        remove_free(prev_hdr);
+        remove_free(lists_, prev_hdr);
         hdr = prev_hdr;
         size += prev_size;
       }
@@ -295,7 +305,7 @@ public:
       // idle again -- hand it straight back to upstream_ rather than
       // free-listing it, matching this allocator's transient-heap use case
       // (see the file docs).
-      if (auto *arena = find_and_unlink_whole_arena(hdr); arena != nullptr) {
+      if (auto *arena = find_and_unlink_whole_arena(lists_, hdr); arena != nullptr) {
         locked.unlock();
 
         upstream_.deallocate(arena, arena->total_size);
@@ -303,7 +313,7 @@ public:
         return;
       }
 
-      push_free(hdr);
+      push_free(lists_, hdr);
       locked.unlock();
     }
   }
@@ -316,7 +326,8 @@ public:
    * block's own header.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this context returned")
-      result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/, std::size_t new_size) noexcept {
+      result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/,
+                                              std::size_t new_size) const noexcept {
     auto *hdr = header_from_user_ptr(ptr);
     RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
                   "the block's extent is read and grown under lock_") {
@@ -349,7 +360,7 @@ public:
       while (hdr->size() < grown) {
 
         auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
-        remove_free(next);
+        remove_free(lists_, next);
         hdr->set(hdr->size() + next->size(), true);
       }
 
@@ -372,7 +383,7 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this context returned, and use only the result afterwards")
       result<mem_block> try_reallocate(void *ptr, std::size_t /*old_size*/, std::size_t new_size,
-                                       std::size_t alignment) noexcept {
+                                       std::size_t alignment) const noexcept {
     if (ptr == nullptr)
       return try_memalign(alignment, new_size);
 
@@ -421,7 +432,7 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass a live block this context returned")
-  [[nodiscard]] std::size_t capacity_of_locked(void *ptr) noexcept {
+  [[nodiscard]] std::size_t capacity_of_locked(void *ptr) const noexcept {
     unique_lock<Lock> locked(lock_);
     auto *hdr = header_from_user_ptr(ptr);
     RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
@@ -442,20 +453,20 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
-  void push_free(detail::malloc_block_header *blk) noexcept {
-    blk->next_free = free_list_;
+  static void push_free(detail::malloc_lists &lists, detail::malloc_block_header *blk) noexcept {
+    blk->next_free = lists.free_list;
     blk->prev_free = nullptr;
-    if (free_list_ != nullptr)
-      free_list_->prev_free = blk;
-    free_list_ = blk;
+    if (lists.free_list != nullptr)
+      lists.free_list->prev_free = blk;
+    lists.free_list = blk;
   }
 
   RELOCO_UNSAFE("callers pass a block in this context's free list")
-  void remove_free(detail::malloc_block_header *blk) noexcept {
+  static void remove_free(detail::malloc_lists &lists, detail::malloc_block_header *blk) noexcept {
     if (blk->prev_free != nullptr)
       blk->prev_free->next_free = blk->next_free;
     else
-      free_list_ = blk->next_free;
+      lists.free_list = blk->next_free;
     if (blk->next_free != nullptr)
       blk->next_free->prev_free = blk->prev_free;
   }
@@ -464,10 +475,11 @@ private:
   // deterministic, matching this codebase's other allocators'
   // preference for predictable, easy-to-audit search behavior over
   // micro-optimized (segregated-free-list/binning) alternatives.
-  [[nodiscard]] detail::malloc_block_header *
-  find_free_block(std::size_t required_block_size) noexcept RELOCO_LIFETIMEBOUND {
+  RELOCO_UNSAFE("callers hold lock_, and use the block only while it is free or until they carve it")
+  [[nodiscard]] static detail::malloc_block_header *find_free_block(const detail::malloc_lists &lists,
+                                                                    std::size_t required_block_size) noexcept {
     RELOCO_UNSAFE("the free list links only free blocks of this context's arenas, walked under lock_") {
-      for (auto *b = free_list_; b != nullptr; b = b->next_free) {
+      for (auto *b = lists.free_list; b != nullptr; b = b->next_free) {
 
         if (b->size() >= required_block_size)
           return b;
@@ -482,8 +494,9 @@ private:
   // the whole block (including any small leftover slack) is handed to
   // the caller as-is.
   RELOCO_UNSAFE("callers pass a free block of this context of at least required_block_size bytes")
-  void carve(detail::malloc_block_header *blk, std::size_t required_block_size) noexcept {
-    remove_free(blk);
+  static void carve(detail::malloc_lists &lists, detail::malloc_block_header *blk,
+                    std::size_t required_block_size) noexcept {
+    remove_free(lists, blk);
     const std::size_t total = blk->size();
     const std::size_t remainder = total - required_block_size;
     if (remainder >= detail::malloc_min_block_size) {
@@ -494,7 +507,7 @@ private:
           reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(blk) + required_block_size);
       rem->set(remainder, false);
       write_footer(rem);
-      push_free(rem);
+      push_free(lists, rem);
 
     } else {
       blk->set(total, true);
@@ -531,13 +544,13 @@ private:
   // interior of some arena -- i.e. both its immediate neighbors are that
   // arena's own sentinels -- unlinks and returns that arena so the caller
   // can release it to upstream_; otherwise returns nullptr and leaves
-  // arena_list_ untouched.
+  // the arena list untouched.
   RELOCO_UNSAFE("callers pass a free block header of this context")
-  [[nodiscard]] detail::malloc_arena_header *
-  find_and_unlink_whole_arena(detail::malloc_block_header *hdr) noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] static detail::malloc_arena_header *
+  find_and_unlink_whole_arena(detail::malloc_lists &lists, detail::malloc_block_header *hdr) noexcept {
     auto *block_addr = reinterpret_cast<std::byte *>(hdr);
     detail::malloc_arena_header *prev = nullptr;
-    for (auto *arena = arena_list_; arena != nullptr; arena = arena->next) {
+    for (auto *arena = lists.arena_list; arena != nullptr; arena = arena->next) {
       auto *arena_base = reinterpret_cast<std::byte *>(arena);
 
       const bool spans_whole_arena =
@@ -547,7 +560,7 @@ private:
         if (prev != nullptr)
           prev->next = arena->next;
         else
-          arena_list_ = arena->next;
+          lists.arena_list = arena->next;
         return arena;
       }
       prev = arena;
@@ -558,15 +571,15 @@ private:
   // Obtains one new arena from upstream_, sized to comfortably fit
   // `min_block_size` (the single payload block spanning its whole
   // interior, between its two sentinels), and splices that block onto
-  // free_list_. Called with lock_ NOT held; only reacquires it once the
+  // the free list. Called with lock_ NOT held; only reacquires it once the
   // (potentially slow/blocking) upstream call has already completed.
-  [[nodiscard]] result<void> refill(std::size_t min_block_size) noexcept {
+  [[nodiscard]] result<void> refill(std::size_t min_block_size) const noexcept {
     const std::size_t wanted_payload = default_arena_bytes_ > min_block_size ? default_arena_bytes_ : min_block_size;
     const std::size_t arena_bytes =
         sizeof(detail::malloc_arena_header) + 2 * detail::malloc_min_block_size + wanted_payload;
 
     RELOCO_UNSAFE("arena_bytes covers the arena header, the sentinels and the payload; the new arena is linked into "
-                  "arena_list_ under lock_") {
+                  "the arena list under lock_") {
       auto arena_res = upstream_.allocate(arena_bytes, alignof(std::max_align_t));
       if (!arena_res)
         return reloco::unexpected(arena_res.error());
@@ -595,10 +608,10 @@ private:
       write_footer(tail_sentinel);
 
       unique_lock<Lock> locked(lock_);
-      arena_hdr->next = arena_list_;
+      arena_hdr->next = lists_.arena_list;
       arena_hdr->total_size = actual_bytes;
-      arena_list_ = arena_hdr;
-      push_free(big_block);
+      lists_.arena_list = arena_hdr;
+      push_free(lists_, big_block);
       locked.unlock();
       return {};
     }
@@ -606,9 +619,10 @@ private:
 
   allocator_ref upstream_;
   std::size_t default_arena_bytes_;
-  detail::malloc_block_header *free_list_ = nullptr;
-  detail::malloc_arena_header *arena_list_ = nullptr;
-  RELOCO_NO_UNIQUE_ADDRESS Lock lock_{};
+  RELOCO_UNSAFE("changed only under lock_, and no reference to it leaves a call")
+  mutable detail::malloc_lists lists_;
+  RELOCO_UNSAFE("a lock synchronizes itself: allocating through a shared context only locks and unlocks it")
+  RELOCO_NO_UNIQUE_ADDRESS mutable Lock lock_{};
 };
 
 /**
@@ -646,9 +660,8 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
 
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this allocator returned, with its size, and use only "
-      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx,
-                                                                   void *ptr, std::size_t old_size,
-                                                                   std::size_t new_size,
+      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr,
+                                                                   std::size_t old_size, std::size_t new_size,
                                                                    std::size_t alignment) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from; the caller passes a block from it, or null "
                   "(allocator_ref's contract)") {
@@ -711,24 +724,24 @@ public:
 
   /** @brief Allocates `bytes` with the platform's natural alignment. */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> malloc(
-      std::size_t bytes) noexcept {
+      std::size_t bytes) const noexcept {
     return context_.try_malloc(bytes);
   }
 
   /** @brief Allocates `bytes` with an explicit (power-of-two) `alignment`. */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> memalign(
-      std::size_t alignment, std::size_t bytes) noexcept {
+      std::size_t alignment, std::size_t bytes) const noexcept {
     return context_.try_memalign(alignment, bytes);
   }
 
   /** @brief Releases a block previously returned by `malloc`/`memalign`/`realloc` -- no size needed. */
   RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
-  void free(void *ptr) noexcept { context_.free(ptr); }
+  void free(void *ptr) const noexcept { context_.free(ptr); }
 
   /** @brief Resizes a block previously returned by `malloc`/`memalign`/`realloc`, possibly moving it. */
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass a live block this allocator returned, and use only the returned one afterwards")
-      result<mem_block> realloc(void *ptr, std::size_t new_size) noexcept {
+      result<mem_block> realloc(void *ptr, std::size_t new_size) const noexcept {
     return context_.try_reallocate(ptr, 0, new_size, alignof(std::max_align_t));
   }
 
