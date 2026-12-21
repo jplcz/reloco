@@ -161,8 +161,19 @@ void AnnotationCheck::releaseIndexes(const FunctionDecl *fd) {
 
 void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
-  if (md && md->getParent()->isLambda())
+  if (md && md->getParent()->isLambda()) {
+    // A closure's signature is not inferred from its body where it would need `'static` (Rust: `|x: &i32|
+    // keep_static(x)` is E0521): a parameter handed on where it must live as long as the program says so, and the
+    // closure's callers are held to it.
+    if (hints)
+      for (unsigned i = 0; i < fd->getNumParams(); ++i)
+        if (facts_.paramReachesStatic(fd, i) && !Facts::paramRequires(fd, i, Facts::Requires::staticLifetime))
+          diag(fd->getParamDecl(i)->getLocation(),
+               "what %0 carries is handed on where it must live as long as the program: mark it "
+               "RELOCO_REQUIRE_STATIC (Rust's `'static` bound) so callers are held to it")
+              << fd->getParamDecl(i);
     return;
+  }
   // Copies and moves make an independent value by the language's rules; they take no hint.
   if (const auto *c = llvm::dyn_cast<CXXConstructorDecl>(fd); c && c->isCopyOrMoveConstructor())
     return;

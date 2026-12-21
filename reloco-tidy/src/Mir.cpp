@@ -1037,7 +1037,18 @@ private:
             !Facts::paramRequires(fd, idx - skip, Facts::Requires::staticLifetime))
           continue;
         Sources src;
-        argument(fd->getParamDecl(idx - skip)->getType(), a, false, src);
+        // A reference parameter declared so (`const T &x` marked RELOCO_REQUIRE_STATIC, Rust's `&'static T`) keeps
+        // the reference itself; a forwarding one (`std::thread`'s `F &&`) is decay-copied, keeping what it carries.
+        const FunctionDecl *declared =
+            fd->getTemplateInstantiationPattern() ? fd->getTemplateInstantiationPattern() : fd;
+        bool itself = !fd->isInStdNamespace() && idx - skip < declared->getNumParams() &&
+                      declared->getParamDecl(idx - skip)->getType()->isLValueReferenceType();
+        // This function's own reference parameter handed on: what it refers to is its caller's, held to it by the
+        // parameter's own RELOCO_REQUIRE_STATIC, which the annotation check asks for.
+        if (auto p = placeOf(a); itself && p && p->deref && p->path.empty() && body_.locals[p->root].decl &&
+                                 llvm::isa<ParmVarDecl>(body_.locals[p->root].decl))
+          itself = false;
+        argument(fd->getParamDecl(idx - skip)->getType(), a, itself, src);
         if (src.empty())
           continue;
         Op op{Op::assignPartial};
@@ -1488,6 +1499,7 @@ private:
           const auto args = llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front();
           call(md, args, 0, at);
           closureCall(oc->getArg(0), at);
+          closureKeepsArguments(md, oc->getArg(0), args, at);
           storesInto(md, args);
           return;
         }
@@ -1515,6 +1527,7 @@ private:
       if (md && md->getParent()->isLambda()) {
         call(md, mc->arguments(), 0, at);
         closureCall(mc->getImplicitObjectArgument(), at);
+        closureKeepsArguments(md, mc->getImplicitObjectArgument(), {mc->getArgs(), mc->getNumArgs()}, at);
         storesInto(md, {mc->getArgs(), mc->getNumArgs()});
         return;
       }
@@ -1831,7 +1844,82 @@ private:
       op.loc = at;
       emit(std::move(op));
     }
-    closureAssignments(le, at);
+    closureAssignments(le, obj, at);
+  }
+
+  // A closure that keeps one of its arguments in a by-reference capture (`[&](const int &y) { x = y; }`) keeps, at
+  // each call, the argument given there. Where the lambda is visible the capture is a local here and holds the
+  // argument; where only its type is (`f(x)` in a function given the closure), the capture lies outside, reached
+  // through `f`: what the argument borrows escapes through it (Rust: E0521, borrowed data escapes the closure).
+  void closureKeepsArguments(const CXXMethodDecl *callOp, const Expr *obj, llvm::ArrayRef<const Expr *> args,
+                             SourceLocation at) {
+    if (!callOp || !callOp->getBody() || !callOp->getParent()->isLambda())
+      return;
+    const CXXRecordDecl *closure = callOp->getParent();
+    struct V : RecursiveASTVisitor<V> {
+      const CXXRecordDecl *closure;
+      llvm::SmallVector<std::tuple<const Expr *, const Expr *, bool>, 4> found; // lhs, rhs, assigned by value
+      bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+      bool byRefCapture(const Expr *e) const {
+        const auto *dre = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
+        const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+        if (!vd)
+          return false;
+        for (const LambdaCapture &c : closure->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == vd && c.getCaptureKind() == LCK_ByRef)
+            return true;
+        return false;
+      }
+      bool VisitBinaryOperator(BinaryOperator *b) {
+        if (b->getOpcode() == BO_Assign && byRefCapture(b->getLHS()))
+          found.push_back({b->getLHS(), b->getRHS(), true});
+        return true;
+      }
+      bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+        if (c->getOperator() == OO_Equal && c->getNumArgs() == 2 && byRefCapture(c->getArg(0)))
+          found.push_back({c->getArg(0), c->getArg(1), false});
+        return true;
+      }
+    } v;
+    v.closure = closure;
+    v.TraverseStmt(callOp->getBody());
+    for (const auto &[lhs, rhs, isValue] : v.found) {
+      if (!facts_.carrier(lhs->getType()))
+        continue;
+      Sources src;
+      for (unsigned i = 0; i < callOp->getNumParams() && i < args.size(); ++i) {
+        const ParmVarDecl *pd = callOp->getParamDecl(i);
+        Origin o;
+        o.param = pd;
+        if (!facts_.flowsFrom(rhs, o))
+          continue;
+        if (pd->getType()->isReferenceType())
+          bind(args[i], src); // the parameter is the argument itself: what it refers to is borrowed
+        else
+          value(args[i], src); // a copy: it carries what the argument carries
+      }
+      if (src.empty())
+        continue;
+      if (auto p = placeOf(lhs)) { // the captured variable is a local here
+        if (p->deref)
+          storeThrough(p->root, std::move(src), at);
+        else {
+          Op op{Op::assignPartial};
+          op.local = p->root;
+          op.sources = std::move(src);
+          op.loc = at;
+          emit(std::move(op));
+        }
+      } else if (auto hp = placeOf(obj);
+                 hp && body_.locals[hp->root].decl && llvm::isa<ParmVarDecl>(body_.locals[hp->root].decl)) {
+        // The closure was handed in: its captures refer to places of its caller, which outlive this function.
+        Op op{Op::assignPartial};
+        op.local = outLocal_;
+        op.sources = std::move(src);
+        op.loc = at;
+        emit(std::move(op));
+      }
+    }
   }
 
   // A closure written as a struct (`SomeStruct { p: &mut p, y: &y }.invoke()` with `*self.p = self.y`): a member
@@ -1892,7 +1980,7 @@ private:
   // happens at each call: the captured variable then holds what was assigned (Rust: calling `|| p = &y` makes `p`
   // borrow `y`). Assignments from the closure's own parameters or locals are the closure's business: only what
   // reaches it from the enclosing function is traced here.
-  void closureAssignments(const LambdaExpr *le, SourceLocation at) {
+  void closureAssignments(const LambdaExpr *le, const Expr *obj, SourceLocation at) {
     const CXXMethodDecl *callOp = le->getCallOperator();
     struct V : RecursiveASTVisitor<V> {
       const LambdaExpr *le;
@@ -1946,8 +2034,38 @@ private:
     v.callOp = callOp;
     if (callOp && callOp->getBody())
       v.TraverseStmt(callOp->getBody());
-    for (const auto &[lhs, rhs, isValue] : v.found)
+    for (const auto &[lhs, rhs, isValue] : v.found) {
       storeVia(lhs, rhs, isValue, at);
+      // A capture by copy is the closure's own member: what refers to it borrows the closure (Rust: E0521,
+      // `move || b = Some(&a)` keeps a borrow of the closure's `a` outside it).
+      if (!facts_.carrier(lhs->getType()))
+        continue;
+      Sources src;
+      for (const LambdaCapture &c : le->captures()) {
+        if (!c.capturesVariable() || c.getCaptureKind() != LCK_ByCopy)
+          continue;
+        Origin o;
+        o.captured = c.getCapturedVar();
+        o.throughCopies = false;
+        if (facts_.flowsFrom(rhs, o)) {
+          bind(obj, src);
+          break;
+        }
+      }
+      if (src.empty())
+        continue;
+      if (auto p = placeOf(lhs)) {
+        if (p->deref) {
+          storeThrough(p->root, std::move(src), at);
+        } else {
+          Op op{Op::assignPartial};
+          op.local = p->root;
+          op.sources = std::move(src);
+          op.loc = at;
+          emit(std::move(op));
+        }
+      }
+    }
   }
 
   // What an assignment inside a closure (or a closure-like struct's member) stores, done at its call: the place gets

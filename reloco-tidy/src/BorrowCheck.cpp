@@ -319,7 +319,11 @@ private:
         for (auto it = add.begin(); it != add.end();)
           it = body_.loans[it->first].place.root == self ? add.erase(it) : std::next(it);
       }
-      if (op.rawMember)
+      // Handed out to the caller in unsafe code (Rust: a reference made from a raw pointer, as `IterMut` hands out
+      // one per element): it must not dangle, but does not conflict with the borrows it was made through; the reason
+      // says why the places it reaches stay apart. Stores into locals or the object keep their borrows.
+      const Local &into = body_.locals[op.local];
+      if (op.rawMember || (inUnsafe(op.loc) && into.escapes && !into.decl && !into.isThis))
         add = rawTwins(add);
       if (liveAfter)
         selfBorrow(op, add, *liveAfter);

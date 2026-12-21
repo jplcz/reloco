@@ -13,8 +13,6 @@
 // - loops reborrowing a list through a pair or array of `&mut` (issue-62007-assign-differing-fields.rs,
 //   issue-62007-assign-const-index.rs), and threads (borrowck-loan-blocks-move-cc.rs: see closure_borrow_then_move).
 // - `&mut` borrows never written through (borrow-tuple-fields.rs): see rule B1; the cases write them.
-// - E0503 for a read while mutably borrowed (borrowed-match-issue-45045.rs, borrowck-match-already-borrowed.rs):
-//   reads while mutably borrowed are an approved deviation (see the B rules); writes stay exclusive.
 // - a read through a slice taken from `&mut v` in the arguments of `v.push(..)`
 //   (borrowck-vec-pattern-loan-from-mut.rs): a C++ reference or span is exclusive once written through (rule B1);
 //   this one is only read, before the call changes `v`.
@@ -408,4 +406,36 @@ void bad_borrow_tuple_fields_shared_then_mut() {
   long &b = x.x;       // expect: reloco-borrow @a
   b = 3;               // expect: reloco-borrow @a
   sink(a);             // expect: reloco-borrow @a
+}
+
+// case: bad borrowed_match_issue_45045
+// nll/borrowed-match-issue-45045.rs: `let f = &mut e; let g = f; match e { .. }; *g = Xyz::B;`
+namespace bc {
+enum class Xyz { A, B };
+} // namespace bc
+void bad_borrowed_match_issue_45045() {
+  bc::Xyz e = bc::Xyz::A;
+  bc::Xyz &f = e;
+  bc::Xyz &g = f;                // expect: reloco-borrow @a
+  sink(e == bc::Xyz::A ? 1 : 2); // expect: reloco-borrow @a
+  g = bc::Xyz::B;                // expect: reloco-borrow @a
+}
+
+// case: bad borrowck_match_already_borrowed
+// borrowck/borrowck-match-already-borrowed.rs: `let r = &mut x; match x { x => x + 1, .. }; drop(r);`, `r` used
+// mutably after the read.
+void bad_borrowck_match_already_borrowed() {
+  int x = 1;
+  int &r = x;  // expect: reloco-borrow @a
+  sink(x + 1); // expect: reloco-borrow @a
+  r = 2;       // expect: reloco-borrow @a
+}
+
+// case: good read_after_mutable_borrow_ends
+// The fix: the mutable borrow's last use comes before the read (NLL).
+void good_read_after_mutable_borrow_ends() {
+  int x = 1;
+  int &r = x;
+  r = 2;
+  sink(x + 1);
 }
