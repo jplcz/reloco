@@ -28,6 +28,7 @@
 #include <reloco/cancellation.hpp>
 #include <reloco/channel.hpp>
 #include <reloco/checked.hpp>
+#include <reloco/command_line.hpp>
 #include <reloco/checked_value.hpp>
 #include <reloco/circular_list.hpp>
 #include <reloco/collection_view.hpp>

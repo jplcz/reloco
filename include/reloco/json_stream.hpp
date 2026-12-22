@@ -135,9 +135,7 @@ inline result<std::uint64_t> json_parse_double(string_view text, span<char> scra
   if (scratch.size() <= text.size()) {
     return reloco::unexpected(error::capacity_exceeded);
   }
-  for (std::size_t i = 0; i < text.size(); ++i) {
-    scratch[i] = text[i];
-  }
+  scratch.first(text.size()).copy_from(span<const char>(text));
   scratch[text.size()] = '\0';
   std::uint64_t bits = 0;
   RELOCO_UNSAFE("scratch holds text followed by a NUL (written above), so strtod reads a NUL-terminated string") {

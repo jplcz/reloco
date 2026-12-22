@@ -285,9 +285,7 @@ RELOCO_API result<std::size_t> lz4_compress_frame(span<const std::byte> in, span
       if (out.size() - data_at < raw) {
         return reloco::unexpected(error::capacity_exceeded);
       }
-      for (std::size_t i = 0; i < raw; ++i) {
-        out[data_at + i] = chunk[i];
-      }
+      out.subspan(data_at, raw).copy_from(chunk);
       stored = raw;
       lz4_store32(out, op, static_cast<std::uint32_t>(stored) | 0x80000000U);
     }
@@ -386,9 +384,7 @@ RELOCO_API result<lz4_frame_result> lz4_decompress_frame(span<const std::byte> i
       if (out.size() - produced < size) {
         return reloco::unexpected(error::capacity_exceeded);
       }
-      for (std::size_t i = 0; i < size; ++i) {
-        out[produced + i] = data[i];
-      }
+      out.subspan(produced, size).copy_from(data);
       produced += size;
     } else {
       const std::size_t base = independent ? produced : 0;

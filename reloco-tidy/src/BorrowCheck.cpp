@@ -287,7 +287,7 @@ private:
         break;
       }
       for (auto [l, slot] : got) {
-        if (x.select && slot && slot != x.select && facts_.slotOf(x.selectIn, slot))
+        if (x.select && slot && !facts_.slotWithin(x.select, slot) && facts_.slotOf(x.selectIn, slot))
           continue; // held in another slot of the value: not what the result reads
         out.insert({x.raw      ? body_.loans[l].rawTwin
                     : x.shared ? body_.loans[l].sharedTwin

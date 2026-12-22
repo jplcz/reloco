@@ -3635,6 +3635,25 @@ bool Facts::slotOf(const CXXRecordDecl *rd, const FieldDecl *f) {
   return llvm::is_contained(all, f);
 }
 
+bool Facts::slotWithin(const FieldDecl *f, const FieldDecl *slot) {
+  if (!f || !slot)
+    return false;
+  if (f == slot)
+    return true;
+  const CXXRecordDecl *frd = f->getType()->isReferenceType() ? nullptr : f->getType()->getAsCXXRecordDecl();
+  llvm::SmallVector<const FieldDecl *, 4> inner;
+  leafSlots(frd, inner, 0);
+  return llvm::is_contained(inner, slot);
+}
+
+bool Facts::holdsSlotsOf(const CXXRecordDecl *rd, const FieldDecl *f) {
+  if (!rd || !f)
+    return false;
+  llvm::SmallVector<const FieldDecl *, 4> all;
+  leafSlots(rd, all, 0);
+  return llvm::any_of(all, [&](const FieldDecl *s) { return slotWithin(f, s); });
+}
+
 static Facts::Slot joinSlots(std::optional<Facts::Slot> a, Facts::Slot b) {
   if (!a)
     return b;

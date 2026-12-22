@@ -14,6 +14,7 @@
 #if RELOCO_HAS_STDIO
 
 #include "detail/assert.hpp"
+#include "detail/read_to_end.hpp"
 #include "error.hpp"
 #include "error_errno.hpp"
 #include "fmt.hpp"
@@ -102,6 +103,14 @@ public:
       return reloco::unexpected(error::io_error);
     }
     return got;
+  }
+
+  /**
+   * @brief Reads to the end, appending to @p out (Rust's `Read::read_to_end`); the bytes appended. Each read goes
+   * straight into @p out's spare capacity, which doubles when full. What was read stays in @p out on an error.
+   */
+  template <typename T> result<std::size_t> read_to_end(vector<T> &out) const noexcept {
+    return detail::read_to_end(out, [this](span<std::byte> to) noexcept { return read(to); });
   }
 
   /** @brief Moves back to the start of the stream and clears its error and end-of-file flags. */

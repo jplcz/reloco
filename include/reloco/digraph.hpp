@@ -252,11 +252,7 @@ public:
         break;
     }
     // `path` was built backwards (to -> ... -> from); reverse it in place.
-    for (size_type i = 0, j = path.size() - 1; i < j; ++i, --j) {
-      const size_type tmp = path[i];
-      path[i] = path[j];
-      path[j] = tmp;
-    }
+    span<size_type>(path).reverse();
     return path;
   }
 

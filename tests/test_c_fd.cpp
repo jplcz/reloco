@@ -7,6 +7,7 @@
 #include <reloco/c_fd.hpp>
 #include <reloco/fmt.hpp>
 #include <reloco/string.hpp>
+#include <reloco/vector.hpp>
 
 #include <cstddef>
 #include <string>
@@ -180,6 +181,23 @@ TEST(CFd, AdoptsAPipe) {
       ASSERT_TRUE(writer.borrow().write_all("piped"));
     } // closes the write end, so the reader sees the end of the file
     EXPECT_EQ(read_all(reader.borrow()), "piped");
+  }
+}
+
+TEST(CFd, ReadsAPipeToTheEnd) {
+  reloco::array<int, 2> ends{};
+  RELOCO_UNSAFE("test code: pipe fills the two descriptors of ends") { ASSERT_EQ(::pipe(ends.data()), 0); }
+  RELOCO_UNSAFE("test code: pipe returned two open descriptors, each owned by one owned_c_fd only") {
+    auto reader = reloco::owned_c_fd::from_raw(ends.unsafe_at(0));
+    {
+      const auto writer = reloco::owned_c_fd::from_raw(ends.unsafe_at(1));
+      ASSERT_TRUE(writer.borrow().write_all("piped"));
+    }
+    reloco::vector<char> out;
+    const auto got = reader.borrow().read_to_end(out);
+    ASSERT_TRUE(got);
+    EXPECT_EQ(*got, 5U);
+    EXPECT_EQ(reloco::string_view(reloco::span<const char>(out)), "piped");
   }
 }
 

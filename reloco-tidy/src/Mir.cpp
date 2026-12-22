@@ -809,8 +809,10 @@ private:
         value(e, out); // a temporary carries what the expression that built it borrows
       else if (body_.locals[p->root].temp && p->path.empty())
         out.push_back({Source::copy, p->root}); // a part of a temporary (`*opt`): what the temporary carries
-      else
+      else {
         out.push_back({Source::copy, p->root});
+        selectFieldSlot(*p, out.back());
+      }
       return;
     }
     if (e->isGLValue()) {
@@ -818,6 +820,25 @@ private:
       return;
     }
     value(e, out);
+  }
+
+  // A copy of one member of a local (`b.report_`) carries only the borrows that member's slot holds, as a field of
+  // a Rust struct carries only the lifetime parameters its own type names (`Builder<'a, 'r>`: moving `b.report`
+  // out takes `'r`, not the `'a` of `b.views`). The deepest member on the path that holds slots of the local's
+  // class (one, or several its own class splits into) selects; loans held in no known slot still go with it.
+  void selectFieldSlot(const Place &p, Source &s) {
+    if (p.deref || p.path.empty() || !body_.locals[p.root].decl)
+      return;
+    const CXXRecordDecl *rd = body_.locals[p.root].decl->getType().getNonReferenceType()->getAsCXXRecordDecl();
+    if (!rd || rd->isLambda())
+      return;
+    for (auto it = p.path.rbegin(); it != p.path.rend(); ++it)
+      if (const FieldDecl *f = it->field(); f && facts_.holdsSlotsOf(rd, f)) {
+        s.select = f;
+        s.selectIn = rd;
+        s.keepSlots = false;
+        return;
+      }
   }
 
   // Whether @p e designates the temporary @p temp itself (through materialization and binding), not a part of it
@@ -855,9 +876,10 @@ private:
     Sources refs;
     value(e, refs);
     for (const Source &s : refs) {
-      if (s.kind == Source::loan)
+      if (s.kind == Source::loan) {
         out.push_back({Source::copy, body_.loans[s.id].place.root});
-      else
+        selectFieldSlot(body_.loans[s.id].place, out.back()); // what a member referred to carries: its slot's
+      } else
         out.push_back({Source::deref, s.id});
     }
   }

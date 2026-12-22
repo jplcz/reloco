@@ -111,9 +111,7 @@ public:
     if (piece.size() > out_.size() - size_) {
       return reloco::unexpected(error::capacity_exceeded);
     }
-    for (std::size_t i = 0; i < piece.size(); ++i) {
-      out_[size_ + i] = piece[i];
-    }
+    out_.subspan(size_, piece.size()).copy_from(piece);
     size_ += piece.size();
     return {};
   }

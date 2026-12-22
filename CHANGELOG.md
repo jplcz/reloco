@@ -41,6 +41,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - io: `reactor::poller`, `reactor::event`/`wait_event`, `io::task_handle`, `io_completion::poster()`,
   `basic_reactor::stopper()`, `RELOCO_IO_PLATFORM_HEADER`.
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
+- `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
+  capacity.
+- `command_line` (Rust's `std::env::args`): `main`'s `argv` as string views, with `has`, `value_of`,
+  `integer_of<T>` (checked) and `positional`.
 - `cursor_front()` on owning lists; `flat_map`/`flat_set` `lower_bound`, `upper_bound`, `try_pop_first`,
   `try_pop_last`, `retain`; `spsc_ring_buffer::split()`; `sink::to<&T::write>(object)`.
 

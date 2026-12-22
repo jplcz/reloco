@@ -137,10 +137,8 @@ public:
     if (!vec) {
       return vec;
     }
-    for (const T &item : items) {
-      if (auto res = vec->try_push_back(item); !res) {
-        return reloco::unexpected(res.error());
-      }
+    if (auto res = vec->data_.try_append(items); !res) { // into the capacity allocated: no growth
+      return reloco::unexpected(res.error());
     }
     return vec;
   }
@@ -384,15 +382,10 @@ private:
     return {};
   }
 
+  // Copies @p source in one pass into capacity the caller reserved: never grows, so no unwiped block is left behind.
   [[nodiscard]] result<void> append_all(const storage_t &source) noexcept {
-    for (size_type i = 0; i < source.size(); ++i) {
-      RELOCO_UNSAFE("i < source.size() (loop condition), so unsafe_at(i) is a live element") {
-        if (auto res = data_.try_push_back(source.unsafe_at(i)); !res) {
-          return res;
-        }
-      }
-    }
-    return {};
+    RELOCO_ASSERT(data_.capacity() - data_.size() >= source.size(), "secure_vector: append_all without room");
+    return data_.try_append(span<const T>(source));
   }
 
   [[nodiscard]] result<void> copy_from(const storage_t &source) noexcept {

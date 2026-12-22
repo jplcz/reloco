@@ -176,3 +176,82 @@ D4_LT_RETURN(spelling) const op &first_op(std::span<const op> ops D4_LT_INNER(sp
 } // namespace d4
 
 #include "D4_named_lifetimes.inc"
+
+// A member copied out of a local carries only the borrows its own slot holds, as a field of a Rust struct carries
+// only the lifetime parameters its type names: `struct Builder<'a, 'r> { a: &'a Arena, list: &'r [i32] }`, so
+// `let out = b.list;` borrows `'r`, not the arena.
+namespace d4f {
+struct arena {
+  int n = 0;
+  void touch() { n += 1; }
+};
+struct pair_view { // two carriers: its slots are its own members
+  std::span<const int> first{};
+  std::span<const int> second{};
+};
+struct [[gsl::Pointer]] builder {
+  explicit builder(const arena &a [[clang::lifetimebound]]) : a_(a) {}
+  const arena &a_;
+  std::span<const int> list_{};
+  pair_view pair_{};
+};
+struct [[gsl::Pointer]] listing {
+  explicit listing(std::span<const int> s [[clang::lifetimebound]]) : list_(s) {}
+  std::span<const int> list_;
+  int count = 0;
+};
+} // namespace d4f
+
+// case: good member_copied_out_keeps_only_its_own_borrows run
+void good_member_copied_out_keeps_only_its_own_borrows() {
+  d4f::arena a;
+  std::array<int, 2> xs{1, 2};
+  std::span<const int> out;
+  {
+    d4f::builder b(a);
+    b.list_ = xs;
+    out = b.list_;
+  }
+  a.touch(); // the arena was lent to `a_` only
+  sink(out[0]);
+}
+
+// case: good member_of_several_slots_copied_out run
+void good_member_of_several_slots_copied_out() {
+  d4f::arena a;
+  std::array<int, 2> xs{1, 2};
+  d4f::pair_view out;
+  {
+    d4f::builder b(a);
+    b.pair_.first = xs;
+    out = b.pair_;
+  }
+  a.touch();
+  sink(out.first[0]);
+}
+
+// case: bad member_copied_out_keeps_the_borrow_assigned_to_it
+void bad_member_copied_out_keeps_the_borrow_assigned_to_it() {
+  d4f::arena a;
+  std::array<int, 2> xs{1, 2};
+  std::span<const int> out;
+  {
+    d4f::builder b(a);
+    b.list_ = xs;
+    out = b.list_;
+  }
+  xs[0] = 3; // expect: reloco-borrow
+  sink(out[0]);
+}
+
+// case: bad member_copied_out_keeps_the_borrow_its_constructor_stored
+void bad_member_copied_out_keeps_the_borrow_its_constructor_stored() {
+  std::array<int, 2> xs{1, 2};
+  std::span<const int> out;
+  {
+    const d4f::listing l(xs);
+    out = l.list_;
+  }
+  xs[0] = 3; // expect: reloco-borrow
+  sink(out[0]);
+}

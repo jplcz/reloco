@@ -65,6 +65,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <iterator>
 #include <limits>
@@ -421,14 +422,7 @@ public:
       return out;
     }
     vector<std::byte> &bytes = *out;
-    auto append = [&bytes](span<const std::byte> piece) noexcept -> result<void> {
-      for (const std::byte b : piece) {
-        if (auto r = bytes.try_push_back(b); !r) {
-          return r;
-        }
-      }
-      return {};
-    };
+    auto append = [&bytes](span<const std::byte> piece) noexcept -> result<void> { return bytes.try_append(piece); };
     cbor_writer w(append);
     if (auto r = write(w); !r) {
       return reloco::unexpected(r.error());

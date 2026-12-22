@@ -140,6 +140,10 @@ public:
   const clang::FieldDecl *resultSlot(const clang::CXXMethodDecl *md);
   // The member is one of the class's slots.
   bool slotOf(const clang::CXXRecordDecl *rd, const clang::FieldDecl *f);
+  // The slot lies in member `f`: it is `f`, or one of the slots `f`'s own class splits into.
+  bool slotWithin(const clang::FieldDecl *f, const clang::FieldDecl *slot);
+  // Member `f` holds slots of `rd`: it is one, or its class's slots are.
+  bool holdsSlotsOf(const clang::CXXRecordDecl *rd, const clang::FieldDecl *f);
 
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
   // safeOnly: what it keeps as a safe borrow, not in raw pointers (a back-link lent under Pin and Drop).

@@ -135,6 +135,7 @@
 #include "pool_allocator.hpp" // for null_mutex
 #include "spin_lock.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <functional>
@@ -518,10 +519,8 @@ private:
 
         return {};
       }
-      for (std::size_t i = 0; i < capacity_; ++i)
-        new_slots[i] = slots_[i];
-      for (std::size_t i = capacity_; i < new_capacity; ++i)
-        new_slots[i] = nullptr;
+      std::copy_n(slots_, capacity_, new_slots);
+      std::fill_n(new_slots + capacity_, new_capacity - capacity_, nullptr);
       void **old_slots = slots_;
       std::size_t old_slots_capacity = capacity_;
       slots_ = new_slots;

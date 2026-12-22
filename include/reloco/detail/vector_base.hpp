@@ -800,10 +800,10 @@ public:
   }
 
   /**
-   * @brief Appends copies of every element of @p items (`T` must be copy-constructible). Capacity is reserved up
-   * front, so on allocation failure (or `error::capacity_exceeded` for fixed-capacity vectors) the vector is
-   * unchanged. @p items may alias this vector's own elements: those are copied by index, one at a time, after the
-   * reserve (Rust's `extend_from_within`).
+   * @brief Appends copies of every element of @p items (`T` must be copy-constructible), in one pass after one
+   * reserve (a memcpy for a trivially copyable `T`). On any failure (allocation, `error::capacity_exceeded` for a
+   * fixed-capacity vector, or a fallible copy) the vector is unchanged. @p items may alias this vector's own
+   * elements (Rust's `extend_from_within`).
    */
   [[nodiscard]] result<void> try_append(span<const T> items) & noexcept {
     static_assert(std::is_copy_constructible_v<T>, "appending a span requires a copy-constructible element type");
@@ -817,28 +817,49 @@ public:
     if (auto res = this->try_reserve(this->size() + items.size()); !res) {
       return res;
     }
-    for (std::size_t i = 0; i < items.size(); ++i) {
-      if (auto res = try_push_back(items[i]); !res) {
-        return res;
+    RELOCO_UNSAFE("capacity for every item was reserved above, and items is not this vector's storage (checked)") {
+      return append_reserved(items.data(), items.size());
+    }
+  }
+
+private:
+  // Copies @p count elements from @p from into the slots past size_, in one pass: a memcpy for a trivially
+  // copyable T. A construction that fails destroys the copies made before it: the vector is as it was.
+  RELOCO_UNSAFE("capacity for count more elements is reserved, and from..from+count are live elements that do not "
+                "overlap the slots past size_")
+  [[nodiscard]] result<void> append_reserved(const T *from, std::size_t count) & noexcept {
+    RELOCO_UNSAFE("the caller's promise: the slots from size_ are allocated and empty, and from holds count elements") {
+      T *const at = static_cast<T *>(this->data_) + this->size_;
+      if constexpr (std::is_trivially_copyable_v<T>) {
+        if (count > 0) {
+          std::memcpy(static_cast<void *>(at), static_cast<const void *>(from), count * sizeof(T));
+        }
+        this->size_ += count;
+      } else {
+        const size_type old_size = this->size_;
+        for (std::size_t i = 0; i < count; ++i) {
+          auto res = construction_helpers::try_construct<T>(default_allocator(), at + i, from[i]);
+          if (!res)
+            RELOCO_UNLIKELY {
+              truncate(old_size); // roll back
+              return reloco::unexpected(res.error());
+            }
+          ++this->size_;
+        }
       }
     }
     return {};
   }
 
-private:
-  // Appends copies of @p count of this vector's own elements from @p start (Rust's `extend_from_within`): each is
-  // copied out before it is pushed, so no borrow of the vector is held across the push.
+  // Appends copies of @p count of this vector's own elements from @p start (Rust's `extend_from_within`). After the
+  // reserve the storage stays put, and the copies go past size(), so source and destination do not overlap.
   [[nodiscard]] result<void> try_append_within(std::size_t start, std::size_t count) & noexcept {
     if (auto res = this->try_reserve(this->size() + count); !res) {
       return res;
     }
-    for (std::size_t i = 0; i < count; ++i) {
-      T copy((*this)[start + i]);
-      if (auto res = try_push_back(std::move(copy)); !res) {
-        return res;
-      }
+    RELOCO_UNSAFE("start + count <= size() (the callers' ranges), and capacity for count more was reserved above") {
+      return append_reserved(static_cast<const T *>(this->data_) + start, count);
     }
-    return {};
   }
 
 public:
@@ -877,16 +898,9 @@ public:
       this->clear();
       return try_append(items);
     }
-    // Keep only the sub-range: drop what follows it, then what precedes it.
-    while (this->size() > offset + items.size()) {
-      std::ignore = try_pop_back();
-    }
-    for (std::size_t i = 0; i < offset; ++i) {
-      if (auto res = try_erase_at(0); !res) {
-        return res;
-      }
-    }
-    return {};
+    // Keep only the sub-range: drop what follows it, then what precedes it (one pass each).
+    truncate(offset + items.size());
+    return try_erase_range(0, offset);
   }
 
   /**
@@ -1017,8 +1031,19 @@ public:
 
   /** @brief Shortens the vector to @p new_length elements; no-op if it is already that short. */
   void truncate(size_type new_length) & noexcept {
-    while (this->size() > new_length) {
-      std::ignore = try_pop_back();
+    if (new_length >= this->size_) {
+      return;
+    }
+    if constexpr (std::is_trivially_destructible_v<T>) {
+      this->size_ = new_length;
+    } else {
+      RELOCO_UNSAFE("the slots below size_ hold live elements: each is destroyed once, last first, as size_ drops") {
+        T *const base = static_cast<T *>(this->data_);
+        while (this->size_ > new_length) {
+          --this->size_;
+          base[this->size_].~T();
+        }
+      }
     }
   }
 
@@ -2072,9 +2097,14 @@ public:
   }
 
   void truncate(size_type new_len) & noexcept {
-    while (this->len_ > new_len) {
-      // Safe to ignore result since we just checked length
-      std::ignore = try_pop_back();
+    if constexpr (std::is_trivially_destructible_v<T>) {
+      if (new_len < this->len_) {
+        this->len_ = new_len; // nothing to destroy
+      }
+    } else {
+      while (this->len_ > new_len) {
+        std::ignore = try_pop_back(); // each destroyed, last first
+      }
     }
   }
 
@@ -2094,14 +2124,52 @@ public:
     if (auto res = this->try_reserve(this->len_ + items.size()); !res) {
       return res;
     }
-    for (const T &item : items) {
-      // Reserved above, so this cannot fail to allocate.
-      if (auto res = try_push_back(item); !res) {
-        return res;
+    // Into the free slots after the tail, in at most two runs (up to the end of the ring, then from its start).
+    std::size_t tail = this->head_ + this->len_;
+    if (tail >= this->cap_) {
+      tail -= this->cap_;
+    }
+    const std::size_t first_run = items.size() < this->cap_ - tail ? items.size() : this->cap_ - tail;
+    const size_type old_len = this->len_;
+    result<void> res;
+    RELOCO_UNSAFE("capacity for every item was reserved above: the slots from tail to the end of the ring, then from "
+                  "its start, are allocated and empty; items is not this deque's storage (checked)") {
+      res = copy_run(tail, items.data(), first_run);
+      if (res) {
+        res = copy_run(0, items.data() + first_run, items.size() - first_run);
+      }
+    }
+    if (!res) {
+      truncate(old_len); // a construction failed: the copies made are destroyed, the deque is as it was
+    }
+    return res;
+  }
+
+private:
+  // Copies @p count elements to the empty slots from @p at (no wrap within the run), growing len_ with each: a
+  // memcpy for a trivially copyable T. On a failed construction len_ counts the copies made; the caller rolls back.
+  RELOCO_UNSAFE("slots at..at+count are allocated, empty and below cap_, and from holds count live elements")
+  [[nodiscard]] result<void> copy_run(std::size_t at, const T *from, std::size_t count) & noexcept {
+    RELOCO_UNSAFE("the caller's promise") {
+      T *const to = static_cast<T *>(this->data_) + at;
+      if constexpr (std::is_trivially_copyable_v<T>) {
+        if (count > 0) {
+          std::memcpy(static_cast<void *>(to), static_cast<const void *>(from), count * sizeof(T));
+        }
+        this->len_ += count;
+      } else {
+        for (std::size_t i = 0; i < count; ++i) {
+          auto res = construction_helpers::try_construct<T>(default_allocator(), to + i, from[i]);
+          if (!res)
+            RELOCO_UNLIKELY { return reloco::unexpected(res.error()); }
+          ++this->len_;
+        }
       }
     }
     return {};
   }
+
+public:
 
   /**
    * @brief Replaces the contents with copies of @p items; allocation failure leaves the deque unchanged.

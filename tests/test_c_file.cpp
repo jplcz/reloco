@@ -7,6 +7,7 @@
 #include <reloco/c_file.hpp>
 #include <reloco/fmt.hpp>
 #include <reloco/string.hpp>
+#include <reloco/vector.hpp>
 
 #include <cstdio>
 #include <string>
@@ -64,6 +65,26 @@ TEST(CFile, ReadsPastTheEndAsAShortRead) {
   const auto got = tmp->borrow().read(buffer.as_span());
   ASSERT_TRUE(got);
   EXPECT_EQ(*got, 3U);
+}
+
+TEST(CFile, ReadsToTheEndAppendingAcrossGrowth) {
+  auto tmp = owned_c_file::temporary();
+  ASSERT_TRUE(tmp);
+  reloco::string text;
+  for (int i = 0; i < 3000; ++i) {
+    ASSERT_TRUE(text.try_append("0123456789"));
+  }
+  ASSERT_TRUE(tmp->borrow().write(text.view()));
+  tmp->borrow().rewind();
+  reloco::vector<char> out;
+  const reloco::string_view kept = "kept:";
+  ASSERT_TRUE(out.try_append(reloco::span<const char>(kept)));
+  const auto got = tmp->borrow().read_to_end(out);
+  ASSERT_TRUE(got);
+  EXPECT_EQ(*got, 30000U);
+  ASSERT_EQ(out.size(), 30005U);
+  EXPECT_EQ(reloco::string_view(reloco::span<const char>(out)).substr(0, 5), "kept:");
+  EXPECT_EQ(reloco::string_view(reloco::span<const char>(out)).substr(5), text.view());
 }
 
 TEST(CFile, SinkWritesToTheStream) {

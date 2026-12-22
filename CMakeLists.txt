@@ -508,6 +508,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_byte_cursor.cpp
         tests/test_c_fd.cpp
         tests/test_c_file.cpp
+        tests/test_command_line.cpp
+        tests/test_bulk_append.cpp
         tests/test_bytes.cpp
         tests/test_binary_heap.cpp
         tests/test_boxed_slice.cpp

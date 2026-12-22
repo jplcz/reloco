@@ -30,8 +30,8 @@ struct json_impl {
       }
       auto *n = ::new (mem->ptr) json_node(parent, key, std::move(v));
       auto *k = reinterpret_cast<char *>(n + 1);
-      for (std::size_t i = 0; i < key.size(); ++i) {
-        k[i] = key[i];
+      if (!key.empty()) {
+        std::memcpy(k, key.data(), key.size());
       }
       return n;
     }
@@ -500,8 +500,8 @@ RELOCO_API result<json> json::try_binary(span<const std::byte> b, allocator_ref 
       }
       j.data_ = static_cast<std::byte *>(mem->ptr);
       j.size_ = b.size();
-      for (std::size_t i = 0; i < b.size(); ++i) {
-        j.data_[i] = b[i];
+      if (!b.empty()) {
+        std::memcpy(j.data_, b.data(), b.size());
       }
     }
     return j;

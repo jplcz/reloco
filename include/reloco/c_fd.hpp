@@ -31,6 +31,7 @@
 
 #include "detail/assert.hpp"
 #include "detail/compat.hpp"
+#include "detail/read_to_end.hpp"
 #include "error.hpp"
 #include "fmt.hpp"
 #include "lifetime.hpp"
@@ -132,6 +133,14 @@ public:
 
   /** @brief Reads up to `out.size()` bytes into @p out; 0 at the end of the file. */
   result<std::size_t> read(span<std::byte> out) const noexcept { return System::read(fd_, out); }
+
+  /**
+   * @brief Reads to the end, appending to @p out (Rust's `Read::read_to_end`); the bytes appended. Each read goes
+   * straight into @p out's spare capacity, which doubles when full. What was read stays in @p out on an error.
+   */
+  template <typename T> result<std::size_t> read_to_end(vector<T> &out) const noexcept {
+    return detail::read_to_end(out, [this](span<std::byte> to) noexcept { return read(to); });
+  }
 
   /** @brief Writes up to `bytes.size()` bytes; returns how many were written. */
   result<std::size_t> write(span<const std::byte> bytes) const noexcept { return System::write(fd_, bytes); }

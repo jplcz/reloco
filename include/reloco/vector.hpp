@@ -228,10 +228,8 @@ public:
     if (!vec) {
       return vec;
     }
-    for (const T &item : items) {
-      if (auto res = vec->try_push_back(item); !res) {
-        return reloco::unexpected(res.error());
-      }
+    if (auto res = vec->try_append(items); !res) {
+      return reloco::unexpected(res.error());
     }
     return vec;
   }

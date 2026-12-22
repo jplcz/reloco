@@ -421,9 +421,7 @@ RELOCO_API result<std::size_t> cbor_reader::decode_string(const data_event &e, s
     return reloco::unexpected(error::capacity_exceeded);
   }
   if (!e.encoded) {
-    for (std::size_t i = 0; i < e.raw.size(); ++i) {
-      out[i] = e.raw[i];
-    }
+    out.first(e.raw.size()).copy_from(e.raw);
     return e.raw.size();
   }
   std::size_t n = 0;
@@ -434,9 +432,7 @@ RELOCO_API result<std::size_t> cbor_reader::decode_string(const data_event &e, s
     if (!detail::cbor_argument(e.raw, p, b & 0x1FU, len) || len > e.raw.size() - p || len > out.size() - n) {
       return reloco::unexpected(error::invalid_argument); // not an event of this reader
     }
-    for (std::size_t i = 0; i < len; ++i) {
-      out[n + i] = e.raw[p + i];
-    }
+    out.subspan(n, static_cast<std::size_t>(len)).copy_from(e.raw.subspan(p, static_cast<std::size_t>(len)));
     n += static_cast<std::size_t>(len);
     p += static_cast<std::size_t>(len);
   }
