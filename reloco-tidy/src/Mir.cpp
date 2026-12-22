@@ -2058,7 +2058,7 @@ private:
             op.local = thisLocal_;
             op.place.root = thisLocal_;
             op.sharedFnMutCall = true;
-            op.loc = at;
+            op.loc = oc->getArg(0)->getBeginLoc(); // the closure called, not the call's parenthesis
             emit(std::move(op));
           }
           // Calling a closure is calling its body: its arguments are handed over as to any function, and what its
