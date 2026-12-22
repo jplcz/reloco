@@ -113,7 +113,11 @@ public:
   // The same for a variable a closure captured by reference, seen from the closure's call operator: 0 when its
   // result refers to the variable itself, 1 when it carries what the variable carries (Rust: `|| ts.here()` returns
   // an error borrowing the source, not `ts`), deeper for less, noLevel when nothing of it reaches the result.
+  // `var` null: the enclosing object, through a `[this]` capture.
   int captureLevel(const clang::CXXMethodDecl *callOperator, const clang::ValueDecl *var);
+  // The call operator @p fd calls its parameter @p i with, when the parameter is used only so (`std::forward<F>(f)(x)`,
+  // Rust's `F: FnOnce(&T) -> U` called and not kept): what the result takes from it is what that call returns.
+  const clang::CXXMethodDecl *onlyCalled(const clang::FunctionDecl *fd, unsigned i);
   // What a closure's call operator returns, from its captures: where its result comes from, and whether only what
   // its borrows carry (memberResultInner). nullopt for any other function.
   std::optional<std::pair<ResultFrom, bool>> closureResult(const clang::CXXMethodDecl *md, const clang::Stmt *body);
@@ -133,7 +137,8 @@ public:
   bool slotOf(const clang::CXXRecordDecl *rd, const clang::FieldDecl *f);
 
   // The member function stores a borrow carried by parameter `i` into its object (rule A2).
-  bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false);
+  // safeOnly: what it keeps as a safe borrow, not in raw pointers (a back-link lent under Pin and Drop).
+  bool storesParam(const clang::FunctionDecl *fd, unsigned i, bool itself = false, bool safeOnly = false);
   // What parameter i carries reaches a parameter that requires 'static (RELOCO_REQUIRE_STATIC) in fd's body:
   // fd's own parameter must say so, as Rust's `fn wrap<T: 'static>(v: T)` does.
   bool paramReachesStatic(const clang::FunctionDecl *fd, unsigned i);
@@ -219,6 +224,10 @@ public:
   // Declared RELOCO_PIN_LINK: an immovable link that unlinks itself as it goes (Pin and Drop); stores into its
   // pointer members keep no borrow.
   static bool pinLink(const clang::CXXRecordDecl *rd);
+  // A pinned link (the class or one of its bases RELOCO_PIN_LINK), or a raw pointer or reference to one: linked
+  // anywhere, it keeps no borrow, as the node removes itself from wherever it is linked (tokio's intrusive nodes
+  // under Pin and Drop).
+  static bool pinLinked(clang::QualType t);
 
   // The standard library's classes, as StdModel.cpp states them.
   enum class StdKind { none, owner, erased, shared, view };

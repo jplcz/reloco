@@ -267,6 +267,32 @@ TEST(RefCellTest, MapOfAMoveOnlyValueDerefsToAReference) {
   EXPECT_EQ(*held, 3);
 }
 
+TEST(RefCellTest, TryMapKeepsTheBorrowOnSuccessAndEndsItOnFailure) {
+  const reloco::ref_cell<std::string> rc(std::string("hello"));
+  {
+    auto head = rc.borrow().try_map([](const std::string &s) noexcept -> reloco::result<std::string_view> {
+      return std::string_view(s).substr(0, 2);
+    });
+    ASSERT_TRUE(head.has_value());
+    EXPECT_EQ(**head, "he");
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
+  auto failed = rc.borrow().try_map([](const std::string &) noexcept -> reloco::result<std::string_view> {
+    return reloco::unexpected(reloco::error::allocation_failed);
+  });
+  ASSERT_FALSE(failed.has_value());
+  EXPECT_EQ(failed.error(), reloco::error::allocation_failed);
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
+  {
+    auto first = rc.borrow_mut().try_map([](std::string &s) noexcept -> reloco::result<char &> { return s[0]; });
+    ASSERT_TRUE(first.has_value());
+    **first = 'j';
+    EXPECT_FALSE(rc.try_borrow().has_value());
+  }
+  EXPECT_EQ(*rc.borrow().map([](const std::string &s) noexcept { return std::string_view(s); }), "jello");
+}
+
 TEST(RefCellTest, MapOfAMappedBorrowKeepsTheBorrow) {
   const reloco::ref_cell<std::string> rc(std::string("hello"));
   {

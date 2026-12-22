@@ -19,10 +19,13 @@
 #include "rules.hpp"
 
 #include <reloco/array.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/intrusive_c_list.hpp>
 #include <reloco/lifetime.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/pin_list.hpp>
 #include <reloco/unique_ptr.hpp>
+#include <reloco/value_ptr.hpp>
 #include <reloco/vector.hpp>
 
 #include <utility>
@@ -233,4 +236,202 @@ void good_owner_links_its_own_member_shared() {
   o.first.n = 2;
   o.second.n = 3;
   sink(static_cast<long>(o.sum()));
+}
+
+// case: good shared_registry_links_a_pinned_waiter run
+// tokio's `Notify`: a waiter registers through `&self` and unlinks itself in `Drop`. The registry's own head
+// pointer to it keeps no borrow (the waiter is a pinned link), so the waiter, which borrows the registry, may be
+// declared after it.
+namespace e1_reg {
+class waiter;
+class registry {
+public:
+  void add(waiter &w) const noexcept;
+  void remove(const waiter &w) const noexcept;
+  [[nodiscard]] bool empty() const noexcept {
+    RULES_UNSAFE("a read of the head, which only add and remove change") { return head_ == nullptr; }
+  }
+
+private:
+  RULES_UNSAFE("the list head: changed only by add and remove; a pinned waiter unlinks itself as it goes")
+  mutable waiter *head_ = nullptr;
+};
+class RELOCO_PIN_LINK RELOCO_POINTER waiter {
+public:
+  explicit waiter(const registry &r RELOCO_LIFETIMEBOUND) noexcept : reg_(&r) { r.add(*this); }
+  waiter(const waiter &) = delete;
+  waiter &operator=(const waiter &) = delete;
+  ~waiter() {
+    RULES_UNSAFE("reg_ is the registry this waiter borrows (lifetimebound), so it is alive") { reg_->remove(*this); }
+  }
+
+private:
+  friend class registry;
+  const registry *reg_;
+  waiter *next_ = nullptr;
+};
+inline void registry::add(waiter &w) const noexcept {
+  RULES_UNSAFE("w is a pinned link: it does not move and unlinks itself before it goes") {
+    w.next_ = head_;
+    head_ = &w;
+  }
+}
+inline void registry::remove(const waiter &w) const noexcept {
+  RULES_UNSAFE("every pointer on the list is a live waiter: each unlinks itself before it goes") {
+    for (waiter **at = &head_; *at != nullptr; at = &(*at)->next_) {
+      if (*at == &w) {
+        *at = w.next_;
+        return;
+      }
+    }
+  }
+}
+} // namespace e1_reg
+void good_shared_registry_links_a_pinned_waiter() {
+  const e1_reg::registry r;
+  {
+    const e1_reg::waiter w(r);
+    sink(r.empty() ? 0 : 1);
+  }
+  sink(r.empty() ? 1 : 0);
+}
+
+// case: bad shared_registry_keeps_an_unpinned_entry
+// The same registry for a type that is no pinned link: storing its address keeps it, and `&self` does not hide
+// the store (Rust's `Cell<Option<&'a T>>::set`), so callers must be told.
+namespace e1_reg {
+struct entry {
+  entry *next = nullptr;
+};
+class table {
+public:
+  void add(entry &e) const noexcept { // expect: reloco-annotation
+    RULES_UNSAFE("the head: changed only here") { head_ = &e; }
+  }
+
+private:
+  RULES_UNSAFE("the head: changed only by add") mutable entry *head_ = nullptr;
+};
+} // namespace e1_reg
+void bad_shared_registry_keeps_an_unpinned_entry() {
+  const e1_reg::table t;
+  e1_reg::entry e;
+  t.add(e);
+  sink(e.next == nullptr);
+}
+
+// case: good container_signature_links_a_pinned_waiter run
+// A container whose signature keeps its element (`fn add(&self, w: &'a W)`), given a pinned link: the link removes
+// itself as it goes, so the container keeps no borrow of it (tokio's `LinkedList::push_front` of a pinned node).
+namespace e1_reg {
+template <typename T> class keeper {
+public:
+  void add(T &w RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    RULES_UNSAFE("T unlinks itself from this keeper before it goes") { last_ = &w; }
+  }
+  void forget(const T &w) const noexcept {
+    RULES_UNSAFE("a comparison of addresses") {
+      if (last_ == &w) {
+        last_ = nullptr;
+      }
+    }
+  }
+  [[nodiscard]] bool empty() const noexcept {
+    RULES_UNSAFE("a read of the link") { return last_ == nullptr; }
+  }
+
+private:
+  RULES_UNSAFE("the last element added: changed only by add and forget") mutable T *last_ = nullptr;
+};
+class RELOCO_PIN_LINK RELOCO_POINTER kept {
+public:
+  explicit kept(const keeper<kept> &k RELOCO_LIFETIMEBOUND) noexcept : k_(&k) { k.add(*this); }
+  kept(const kept &) = delete;
+  kept &operator=(const kept &) = delete;
+  ~kept() {
+    RULES_UNSAFE("k_ is the keeper this element borrows (lifetimebound), so it is alive") { k_->forget(*this); }
+  }
+
+private:
+  const keeper<kept> *k_;
+};
+} // namespace e1_reg
+void good_container_signature_links_a_pinned_waiter() {
+  const e1_reg::keeper<e1_reg::kept> k;
+  {
+    const e1_reg::kept w(k);
+    sink(k.empty() ? 0 : 1);
+  }
+  sink(k.empty() ? 1 : 0);
+}
+
+// case: good back_link_lent_through_a_helper run
+// A client lends itself to its bar through the bar's setter, which keeps it in a raw back-link; the client is a
+// pinned link that clears the bar's link as it goes (Pin and Drop). The lend keeps no borrow, however many calls
+// deep the store is.
+namespace e1_bar {
+class client;
+class bar {
+public:
+  void set_client(const client &c) const noexcept {
+    RULES_UNSAFE("a client is a pinned link: it clears this link as it goes") { client_.set(&c); }
+  }
+  void clear_client() const noexcept { client_.set(nullptr); }
+  [[nodiscard]] bool attached() const noexcept { return static_cast<bool>(client_.get()); }
+
+private:
+  reloco::cell<reloco::value_ptr<const client>> client_{};
+};
+class RELOCO_PIN_LINK client {
+public:
+  client(const client &) = delete;
+  client &operator=(const client &) = delete;
+  virtual ~client() {
+    RULES_UNSAFE("bar_ is null or the live bar: a bar outlives the clients attached to it (capture_by)") {
+      if (const reloco::value_ptr<const bar> b = bar_.get()) {
+        b->clear_client();
+      }
+    }
+  }
+  void attach(const bar &b RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    RULES_UNSAFE("the client keeps its bar, which outlives it (capture_by)") { bar_.set(&b); }
+    b.set_client(*this);
+  }
+
+protected:
+  client() = default;
+
+private:
+  reloco::cell<reloco::value_ptr<const bar>> bar_{};
+};
+class view final : public client {};
+} // namespace e1_bar
+void good_back_link_lent_through_a_helper() {
+  const e1_bar::bar b;
+  {
+    const e1_bar::view v;
+    v.attach(b);
+    sink(b.attached() ? 1 : 0);
+  }
+  sink(b.attached() ? 0 : 1);
+}
+
+// case: bad object_lent_safely_through_a_helper
+// The same lend kept as a safe borrow (`Option<&'a Client>` through `&self`): the holder keeps the object, so the
+// lending function must say so.
+namespace e1_bar {
+struct holder {
+  reloco::cell<reloco::optional<const view &>> held_{};
+  void hold(const view &v RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { held_.set(v); }
+};
+struct lender {
+  void lend_to(const holder &h) const noexcept { h.hold(v_); } // expect: reloco-annotation
+  view v_;
+};
+} // namespace e1_bar
+void bad_object_lent_safely_through_a_helper() {
+  const e1_bar::holder h;
+  const e1_bar::lender l;
+  l.lend_to(h);
+  sink(h.held_.get() ? 1 : 0);
 }

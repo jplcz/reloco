@@ -412,3 +412,91 @@ void good_view_through_a_guards_arrow_while_held() {
   const reloco::string_view part = head->substr(1, 1);
   sink(static_cast<int>(part.size()));
 }
+
+// case: bad guard_moved_while_a_value_borrows_it
+// `let v = &g.first[..]; Ref::map(g, |_| v)`: `v` borrows through `g`, which is moved while it does (E0505).
+namespace a4_try_map {
+struct rows {
+  std::string first{"hello"};
+};
+struct model {
+  reloco::ref_cell<rows> rows_{};
+  [[nodiscard]] reloco::cell_ref<reloco::string_view> read() const noexcept RELOCO_LIFETIMEBOUND {
+    auto g = rows_.borrow();
+    const reloco::string_view v(g->first); // expect: reloco-borrow
+    return std::move(g).map([&v](const rows &) noexcept { return v; });
+  }
+  // case: good value_built_inside_a_fallible_projection run
+  // `Ref::filter_map(g, |r| Some(&r.first[..2]))`: built from the borrowed rows, it keeps their borrow.
+  [[nodiscard]] reloco::result<reloco::cell_ref<reloco::string_view>> head() const noexcept RELOCO_LIFETIMEBOUND {
+    return rows_.borrow().try_map([](const rows &r) noexcept -> reloco::result<reloco::string_view> {
+      return reloco::string_view(r.first).substr(0, 2);
+    });
+  }
+};
+} // namespace a4_try_map
+void bad_guard_moved_while_a_value_borrows_it() {
+  const a4_try_map::model m;
+  sink(static_cast<int>((*m.read()).size()));
+}
+void good_value_built_inside_a_fallible_projection() {
+  const a4_try_map::model m;
+  auto h = m.head();
+  sink(h ? static_cast<int>((**h).size()) : 0);
+}
+
+// case: good projection_reads_captures_it_does_not_return run
+// `Ref::filter_map(g, |r| if role == 0 { self.make(&r.first) } else { None })`: the closure borrows `role` and
+// `self`, but its result borrows only the rows (and `self`): `role` may die with the function.
+namespace a4_try_map {
+struct reader {
+  reloco::ref_cell<rows> rows_{};
+  [[nodiscard]] reloco::string_view make(reloco::string_view t RELOCO_LIFETIMEBOUND) const noexcept { return t; }
+  [[nodiscard]] reloco::result<reloco::cell_ref<reloco::string_view>> read(int role) const noexcept
+      RELOCO_LIFETIMEBOUND {
+    return rows_.borrow().try_map([&](const rows &r) noexcept -> reloco::result<reloco::string_view> {
+      if (role == 0) {
+        return make(reloco::string_view(r.first));
+      }
+      return reloco::string_view{};
+    });
+  }
+  // case: bad projection_returns_a_captured_local
+  // The closure returns the captured `role` itself: the result outlives it (E0515).
+  [[nodiscard]] reloco::result<reloco::cell_ref<const int &>> leak(int role) const noexcept RELOCO_LIFETIMEBOUND {
+    return rows_.borrow().try_map(
+        [&](const rows &) noexcept -> reloco::result<const int &> { return role; }); // expect: reloco-borrow
+  }
+};
+} // namespace a4_try_map
+void good_projection_reads_captures_it_does_not_return() {
+  const a4_try_map::reader m;
+  auto h = m.read(0);
+  sink(h ? static_cast<int>((**h).size()) : 0);
+}
+void bad_projection_returns_a_captured_local() {
+  const a4_try_map::reader m;
+  auto h = m.leak(1);
+  sink(h ? **h : 0);
+}
+
+// case: bad closure_with_this_returns_a_captured_local
+// `let c = || { self.touch(); &x }; c()` returned: the result borrows the local `x`, not only `self`.
+namespace a4_try_map {
+struct toucher {
+  int n = 0;
+  [[nodiscard]] int touch() const noexcept { return n; }
+  [[nodiscard]] const int &pick() const noexcept {
+    const int x = 4;
+    const auto c = [this, &x]() noexcept -> const int & {
+      (void)touch();
+      return x;
+    };
+    return c(); // expect: reloco-borrow
+  }
+};
+} // namespace a4_try_map
+void bad_closure_with_this_returns_a_captured_local() {
+  const a4_try_map::toucher t;
+  sink(t.pick());
+}

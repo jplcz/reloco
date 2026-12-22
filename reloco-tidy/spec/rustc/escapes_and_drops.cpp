@@ -27,6 +27,7 @@
 
 #include <reloco/optional.hpp>
 #include <reloco/optional_ref.hpp>
+#include <string_view>
 #include <utility>
 
 using rules::sink;
@@ -94,6 +95,33 @@ void bad_closure_substs_bar1() {
   auto c = [](const int &x) { ed::keep_static(x); }; // expect: reloco-annotation
   static const int v = 1;
   c(v);
+}
+
+// case: good closure_hands_a_copied_field_to_a_static_bound
+// `|r: &Rows| keep(r.key)` with `fn keep<T: 'static>(v: T)`: the `u64` is copied out and carries no borrow, so the
+// closure's parameter needs no `'static` bound.
+namespace ed_fields {
+struct rows {
+  unsigned long key = 3;
+  std::string_view name;
+};
+template <typename T> long keep(T &&v [[clang::annotate("reloco_require_static")]]) noexcept {
+  return static_cast<long>(sizeof(v));
+}
+} // namespace ed_fields
+void good_closure_hands_a_copied_field_to_a_static_bound() {
+  const ed_fields::rows r;
+  const auto f = [](const ed_fields::rows &x) noexcept { return ed_fields::keep(x.key); };
+  sink(static_cast<int>(f(r)));
+}
+
+// case: bad closure_hands_a_borrowing_field_to_a_static_bound
+// `|r: &Rows<'a>| keep(r.name)` with `name: &'a str`: the view carries the caller's borrow, which the closure's
+// signature must bound by `'static` (E0521).
+void bad_closure_hands_a_borrowing_field_to_a_static_bound() {
+  const ed_fields::rows r;
+  const auto f = [](const ed_fields::rows &x) noexcept { return ed_fields::keep(x.name); }; // expect: reloco-annotation
+  sink(static_cast<int>(f(r)));
 }
 
 // case: bad closure_with_static_parameter_given_a_local

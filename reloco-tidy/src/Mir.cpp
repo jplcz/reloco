@@ -845,9 +845,15 @@ private:
       if (p >= fd->getNumParams() || !facts_.paramFlows(fd, p))
         continue;
       const size_t first = out.size();
+      // A closure the callee only calls (`Ref::map(g, |r| ...)`): the result takes what the closure's call returns,
+      // not every borrow the closure holds.
+      const CXXMethodDecl *called = nullptr;
+      if (const LambdaExpr *le = closureOf(a); le && (called = facts_.onlyCalled(fd, p)) &&
+                                               closureResultOf(le, called, a->getBeginLoc(), out))
+        ;
       // Only what the argument's referents carry (an element copied out of a table): not the argument's own borrow
       // (Rust: `fn f<'t, 's>(ops: &'t [Op<'s>]) -> E<'s>`).
-      if (facts_.paramFlowsInner(fd, p))
+      else if (facts_.paramFlowsInner(fd, p))
         pointeeCopy(a, out);
       else
         argument(fd->getParamDecl(p)->getType(), a, facts_.paramFlows(fd, p, true), out);
@@ -2316,11 +2322,32 @@ private:
     if (p.deref || !p.path.empty())
       return false;
     auto it = closures_.find(p.root);
-    if (it == closures_.end() || it->second->getCallOperator()->getCanonicalDecl() != md->getCanonicalDecl())
+    if (it == closures_.end())
       return false;
-    const LambdaExpr *le = it->second;
+    return closureResultOf(it->second, md, obj->getBeginLoc(), out);
+  }
+
+  // What calling @p le through @p md returns borrows: of each capture, what the body's result reaches (Rust infers
+  // a closure's result from its body). False when that cannot be told (a by-copy capture that carries borrows).
+  bool closureResultOf(const LambdaExpr *le, const CXXMethodDecl *md, SourceLocation at, Sources &out) {
+    const CXXMethodDecl *op = le->getCallOperator();
+    const auto *pattern = md->getTemplateInstantiationPattern() ? md->getTemplateInstantiationPattern() : md;
+    if (op->getCanonicalDecl() != md->getCanonicalDecl() && op->getCanonicalDecl() != pattern->getCanonicalDecl())
+      return false;
     Sources found;
+    auto init = le->capture_init_begin();
     for (const LambdaCapture &c : le->captures()) {
+      const Expr *ie = init != le->capture_init_end() ? *init : nullptr;
+      ++init;
+      // `[this]`: what the result reaches through the enclosing object, as that function's own `this->f()`.
+      if (c.capturesThis() && c.getCaptureKind() == LCK_This && ie) {
+        const int level = facts_.captureLevel(md, nullptr);
+        if (level == 0)
+          bind(ie, found);
+        if (level != Facts::noLevel)
+          copyOf(ie, found);
+        continue;
+      }
       if (c.capturesThis() || c.capturesVLAType())
         return false;
       if (!c.capturesVariable())
@@ -2340,7 +2367,7 @@ private:
       if (level == 0) {
         if (q->deref)
           found.push_back({Source::copy, q->root});
-        found.push_back({Source::loan, newLoan(*q, obj->getBeginLoc())});
+        found.push_back({Source::loan, newLoan(*q, at)});
       } else {
         found.push_back({q->deref ? Source::deref : Source::copy, q->root});
       }

@@ -644,6 +644,23 @@ bool Facts::reinitializes(const CXXMethodDecl *md) {
   return false;
 }
 
+bool Facts::pinLinked(QualType t) {
+  t = t.getNonReferenceType();
+  if (t->isPointerType())
+    t = t->getPointeeType();
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  if (!rd || !rd->hasDefinition())
+    return false;
+  if (pinLink(rd))
+    return true;
+  bool found = false;
+  rd->getDefinition()->forallBases([&](const CXXRecordDecl *base) {
+    found |= pinLink(base);
+    return true;
+  });
+  return found;
+}
+
 bool Facts::pinLink(const CXXRecordDecl *rd) {
   if (!rd)
     return false;
@@ -2032,13 +2049,13 @@ void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
       const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
       return dre && dre->getDecl() == vd;
     }
-    // The argument refers to the local: its address for a pointer parameter, itself for a reference one.
+    // The argument refers to the local: its address for a pointer parameter, itself for a reference one. Through
+    // const as well: interior mutability stores there (the callee's body tells).
     bool refersToLocal(const QualType param, const Expr *arg) const {
       if (param->isReferenceType())
-        return !param.getNonReferenceType().isConstQualified() && local(arg);
+        return local(arg);
       const auto *u = llvm::dyn_cast<UnaryOperator>(arg->IgnoreParenImpCasts());
-      return param->isPointerType() && !param->getPointeeType().isConstQualified() && u &&
-             u->getOpcode() == UO_AddrOf && local(u->getSubExpr());
+      return param->isPointerType() && u && u->getOpcode() == UO_AddrOf && local(u->getSubExpr());
     }
     bool VisitCallExpr(CallExpr *c) {
       const FunctionDecl *fd = c->getDirectCallee();
@@ -2497,16 +2514,59 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
       return f && Facts::pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent()));
     }
+    // A raw pointer to a pinned link or into one (`&(n.*hook)`, an intrusive container's link to its node's hook):
+    // it unlinks itself as it goes, so the store keeps no borrow of it.
+    static bool pinLinkAddress(const Expr *e) {
+      if (!e->getType()->isPointerType())
+        return false;
+      if (Facts::pinLinked(e->getType()))
+        return true;
+      e = e->IgnoreParenCasts();
+      const auto *u = llvm::dyn_cast<UnaryOperator>(e);
+      if (!u || u->getOpcode() != UO_AddrOf)
+        return false;
+      for (const Expr *at = u->getSubExpr()->IgnoreParens();;) {
+        if (Facts::pinLinked(at->getType()))
+          return true;
+        if (const auto *me = llvm::dyn_cast<MemberExpr>(at))
+          at = me->getBase()->IgnoreParenImpCasts();
+        else if (const auto *pm = llvm::dyn_cast<BinaryOperator>(at); pm && pm->isPtrMemOp())
+          at = pm->getLHS()->IgnoreParenImpCasts();
+        else
+          return false;
+        if (at->getType()->isPointerType() && Facts::pinLinked(at->getType()))
+          return true;
+      }
+    }
+    // An argument that is a raw pointer to a pinned link, or a raw-pointer wrapper (`value_ptr`) built from one.
+    static bool pinLinkArgument(const Expr *a) {
+      for (int hops = 0; hops < 6; ++hops) {
+        a = a->IgnoreParenImpCasts();
+        if (const auto *m = llvm::dyn_cast<MaterializeTemporaryExpr>(a))
+          a = m->getSubExpr();
+        else if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(a))
+          a = bt->getSubExpr();
+        else if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(a);
+                 ce && ce->getNumArgs() == 1 && !ce->getConstructor()->isCopyOrMoveConstructor() &&
+                 Facts::rawPointerType(ce->getType()) && !ce->getType()->isPointerType())
+          a = ce->getArg(0);
+        else
+          break;
+      }
+      return pinLinkAddress(a);
+    }
     bool VisitBinaryOperator(BinaryOperator *b) {
       found |= b->getOpcode() == BO_Assign && ownPlace(b->getLHS()) && facts->carrier(b->getLHS()->getType()) &&
                !(o->skipRawStores && Facts::rawPointerType(b->getLHS()->getType())) && !pinLinkPlace(b->getLHS()) &&
+               !pinLinkArgument(b->getRHS()) &&
                facts->flowsFrom(b->getRHS(), *o);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       if (c->getOperator() != OO_Equal || c->getNumArgs() != 2 || !ownPlace(c->getArg(0)) ||
           !facts->carrier(c->getArg(0)->getType()) ||
-          (o->skipRawStores && Facts::rawPointerType(c->getArg(0)->getType())) || pinLinkPlace(c->getArg(0)))
+          (o->skipRawStores && Facts::rawPointerType(c->getArg(0)->getType())) || pinLinkPlace(c->getArg(0)) ||
+          pinLinkArgument(c->getArg(1)))
         return true;
       // A copy or move assignment copies the value, as a copy constructor does; another assignment operator
       // stores what its own body stores.
@@ -2587,14 +2647,16 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
         const Expr *arg = strip(args[j]);
         if (const auto *cc = llvm::dyn_cast<CXXConstCastExpr>(arg))
           arg = cc->getSubExpr();
-        if (!jt->isReferenceType() || jt.getNonReferenceType().isConstQualified() || !atThis(arg))
+        // A const one included: interior mutability stores through it (Rust's `Cell::set(&self, v)`).
+        if (!jt->isReferenceType() || !atThis(arg))
           continue;
         for (unsigned i = 0; i < n && !found; ++i) {
           if (i == j)
             continue;
           const bool byValue = !fd->getParamDecl(i)->getType()->isReferenceType();
           found = (facts->storesParamInto(fd, i, j, !o->throughCopies && !byValue) ||
-                   (!byValue && Facts::paramCapturedByParam(fd, i, j))) &&
+                   (!byValue && !Facts::pinLinked(fd->getParamDecl(i)->getType()) &&
+                    Facts::paramCapturedByParam(fd, i, j))) &&
                   facts->flowsFrom(args[i], *o);
         }
       }
@@ -2648,9 +2710,13 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
           // is whether the callee stores what the copy carries.
           const bool byValue = i < md->getNumParams() && !md->getParamDecl(i)->getType()->isReferenceType();
           // The callee's written capture_by(this) is its signature: it binds this caller whatever its body shows
-          // (a store into a raw pointer member keeps no derivable borrow), as a Rust signature does.
-          found = (facts->storesParam(md, i, !o->throughCopies && !byValue) ||
-                   (!byValue && Facts::paramCapturedByThis(md, i))) &&
+          // (a store into a raw pointer member keeps no derivable borrow), as a Rust signature does. A pointer to a
+          // pinned link keeps none (it unlinks itself).
+          if (pinLinkArgument(c->getArg(i)))
+            continue;
+          found = (facts->storesParam(md, i, !o->throughCopies && !byValue, o->skipRawStores) ||
+                   (!byValue && !Facts::pinLinked(md->getParamDecl(i)->getType()) &&
+                    Facts::paramCapturedByThis(md, i))) &&
                   facts->flowsFrom(c->getArg(i), *o);
         }
       return !found;
@@ -2763,6 +2829,14 @@ bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
       if (found || !callee || j >= callee->getNumParams() ||
           !Facts::paramRequires(callee, j, Facts::Requires::staticLifetime))
         return;
+      // As the MIR does: a reference parameter declared so keeps the reference itself; a forwarding or by-value one
+      // is decay-copied, keeping only what the argument's value carries (`keep(r.key)` with `T &&` takes a number).
+      const FunctionDecl *declared =
+          callee->getTemplateInstantiationPattern() ? callee->getTemplateInstantiationPattern() : callee;
+      const bool itself = !callee->isInStdNamespace() && j < declared->getNumParams() &&
+                          declared->getParamDecl(j)->getType()->isLValueReferenceType();
+      if (!itself && !facts->carrier(a->getType().getNonReferenceType()))
+        return;
       Origin o;
       o.param = param;
       found = facts->flowsFrom(a, o);
@@ -2821,16 +2895,19 @@ bool Facts::elementArgument(const CXXMethodDecl *md, unsigned i) {
   return false;
 }
 
-bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
+bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself, bool safeOnly) {
   // A constructor inherited from a base (`using std::variant<Ts...>::variant;`) keeps what the base's does: the
   // derived object is built by it.
   if (const auto *c = llvm::dyn_cast_or_null<CXXConstructorDecl>(fd); c && c->isInheritingConstructor())
     if (const CXXConstructorDecl *base = c->getInheritedConstructor().getConstructor();
         base && i < base->getNumParams())
-      return storesParam(base, i, itself);
+      return storesParam(base, i, itself, safeOnly);
   const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd);
   if (!md || md->isStatic() || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
     return false;
+  // A pinned link's own written capture_by (a generic intrusive container's) gives way to what the body stores: its
+  // raw links to it keep no borrow (it unlinks itself), what it keeps as a safe borrow still does.
+  const bool pinned = pinLinked(fd->getParamDecl(i)->getType());
   if (auto stated = stdStoresParam(fd, i, itself))
     return *stated;
   // A shared owner built or assigned from another one co-owns what it shares; it does not borrow the other.
@@ -2844,7 +2921,8 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   // declaration, as PhantomData<&'a T> is a borrow by type alone.
   if (llvm::isa<CXXConstructorDecl>(fd) && phantomBorrow(md->getParent()))
     return fd->getParamDecl(i)->getType()->isReferenceType();
-  if (honorHints && (paramCapturedByThis(fd, i) || (llvm::isa<CXXConstructorDecl>(fd) && paramBound(fd, i))))
+  if (honorHints && !pinned &&
+      (paramCapturedByThis(fd, i) || (llvm::isa<CXXConstructorDecl>(fd) && paramBound(fd, i))))
     return true;
   // Declared RELOCO_KEEPS_BORROWS: the object keeps what the argument borrows (handed to a thread the object waits
   // for, as a scope's). A declaration that adds a borrow can only make the analysis stricter.
@@ -2861,7 +2939,7 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   // Only an element that carries a borrow keeps one: Rust's `insert(v: T)` ties no lifetime for a `T` without any,
   // and a raw pointer carries none (`AtomicPtr::store`, `Vec<*mut T>::push`).
   if (const QualType et = fd->getParamDecl(i)->getType().getNonReferenceType();
-      !itself && !md->isConst() && !llvm::isa<CXXConstructorDecl>(fd) && elementArgument(md, i) &&
+      !itself && !pinned && !md->isConst() && !llvm::isa<CXXConstructorDecl>(fd) && elementArgument(md, i) &&
       !et->isPointerType() && carrier(et))
     return true;
   const FunctionDecl *def = definitionOf(fd);
@@ -2872,7 +2950,8 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
     return hinted(fd) || md->isPureVirtual() ? paramCapturedByThis(fd, i) : !md->isConst();
   if (depth_ > maxDepth)
     return cutoff(false);
-  const auto key = std::make_pair(def, i * 2 + (itself ? 1 : 0));
+  // Keys apart from storesParamInto's and storesThisInto's (top bits): bit 29 for safeOnly.
+  const auto key = std::make_pair(def, (safeOnly ? 0x20000000u : 0u) | (i * 2 + (itself ? 1 : 0)));
   if (auto known = recall(stores_, key))
     return *known;
   const unsigned before = enter(stores_, key, false);
@@ -2880,6 +2959,7 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
   Origin o;
   o.param = def->getParamDecl(i);
   o.throughCopies = !itself;
+  o.skipRawStores = safeOnly;
   bool result = storesInto(def->getBody(), o, depth_);
   if (const auto *ctor = llvm::dyn_cast<CXXConstructorDecl>(def))
     for (const CXXCtorInitializer *init : ctor->inits()) {
@@ -2907,12 +2987,13 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself) {
 bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool itself) {
   if (!fd || i == j || i >= fd->getNumParams() || j >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
     return false;
+  const bool pinned = pinLinked(fd->getParamDecl(i)->getType()); // see storesParam
   const QualType into = fd->getParamDecl(j)->getType();
   if (!into->isReferenceType() && !into->isPointerType())
     return false;
-  if (into->getPointeeType().isConstQualified())
-    return false; // nothing is stored through a const view (interior mutability aside)
-  if (honorHints && paramCapturedByParam(fd, i, j))
+  // Through a const view only interior mutability stores (Rust's `Cell::set(&self, v)` keeps `v` in what `&self`
+  // refers to): the body tells.
+  if (honorHints && !pinned && paramCapturedByParam(fd, i, j))
     return true;
   const FunctionDecl *def = definitionOf(fd);
   if (!def) // its hints are its signature
@@ -2938,8 +3019,8 @@ bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
   if (!md || !md->isInstance() || j >= fd->getNumParams())
     return false;
   const QualType into = fd->getParamDecl(j)->getType();
-  if ((!into->isReferenceType() && !into->isPointerType()) || into->getPointeeType().isConstQualified())
-    return false;
+  if (!into->isReferenceType() && !into->isPointerType())
+    return false; // through a const view, interior mutability may store: the body tells
   if (honorHints && thisCapturedByParam(fd, j))
     return true;
   const FunctionDecl *def = definitionOf(fd);
@@ -3262,7 +3343,7 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
 
 int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
   const Stmt *body = md ? bodyOf(md) : nullptr;
-  if (!body || !var || llvm::isa<CoroutineBodyStmt>(body))
+  if (!body || llvm::isa<CoroutineBodyStmt>(body))
     return 0; // nothing seen: the variable itself, as the closure's loan on it says
   if (depth_ > maxDepth)
     return cutoff(0);
@@ -3290,6 +3371,7 @@ int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
   } v;
   v.facts = this;
   v.o.captured = var;
+  v.o.anyThis = var == nullptr;
   v.TraverseStmt(const_cast<Stmt *>(body));
   --depth_;
   const int level = v.untraced ? 0 : (v.level == noLevel ? noLevel : std::max(v.level, 0));
@@ -3331,6 +3413,47 @@ std::optional<std::pair<Facts::ResultFrom, bool>> Facts::closureResult(const CXX
     }
   }
   return std::make_pair(static_cast<ResultFrom>(from), inner && from == static_cast<int>(ResultFrom::objectsBorrows));
+}
+
+const CXXMethodDecl *Facts::onlyCalled(const FunctionDecl *fd, unsigned i) {
+  const FunctionDecl *def = definitionOf(fd);
+  if (!def || !def->getBody() || i >= def->getNumParams() || llvm::isa<CoroutineBodyStmt>(def->getBody()))
+    return nullptr;
+  struct V : RecursiveASTVisitor<V> {
+    const ParmVarDecl *param = nullptr;
+    unsigned uses = 0, calls = 0;
+    const CXXMethodDecl *op = nullptr;
+    // The parameter itself, or forwarded or moved (`std::forward<F>(f)`).
+    bool names(const Expr *e) const {
+      e = e->IgnoreParenImpCasts();
+      if (const auto *c = llvm::dyn_cast<CallExpr>(e); c && c->getNumArgs() == 1 &&
+                                                       (isStd(c->getDirectCallee(), "forward") ||
+                                                        isStd(c->getDirectCallee(), "move")))
+        e = c->getArg(0)->IgnoreParenImpCasts();
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
+      return dre && dre->getDecl() == param;
+    }
+    bool VisitDeclRefExpr(DeclRefExpr *d) {
+      uses += d->getDecl() == param ? 1U : 0U;
+      return true;
+    }
+    bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
+      if (c->getOperator() != OO_Call || c->getNumArgs() == 0 || !names(c->getArg(0)))
+        return true;
+      const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
+      if (!md || (op && op->getCanonicalDecl() != md->getCanonicalDecl())) {
+        calls = 0;
+        uses = ~0U; // two call operators, or an unknown one: not told
+        return false;
+      }
+      op = md;
+      ++calls;
+      return true;
+    }
+  } v;
+  v.param = def->getParamDecl(i);
+  v.TraverseStmt(def->getBody());
+  return v.calls > 0 && v.calls == v.uses ? v.op : nullptr;
 }
 
 bool Facts::memberResultInner(const CXXMethodDecl *md) {

@@ -21,6 +21,7 @@
 
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/flat_map.hpp>
 #include <reloco/function.hpp>
 #include <reloco/guarded_mutex.hpp>
@@ -28,6 +29,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/optional.hpp>
+#include <reloco/string_view.hpp>
 #include <reloco/value_ptr.hpp>
 #include <reloco/vector.hpp>
 #include <reloco/vector.hpp>
@@ -659,4 +661,58 @@ void bad_map_lookup_result_needs_the_mark() {
   a2_lookup::table t;
   if (auto v = t.get(1))
     sink(*v);
+}
+
+// case: bad stored_through_a_shared_holders_cell
+// `fn name<'a>(h: &Holder<'a>, t: &'a str) { h.text.set(t) }`: a `Cell` stores through `&Holder`, so the holder
+// keeps the text; a string that dies first leaves it dangling (E0597).
+namespace a2_cell {
+struct holder {
+  reloco::cell<reloco::string_view> text_{};
+};
+inline void name(const holder &h, reloco::string_view t RELOCO_LIFETIME_CAPTURE_BY(h)) noexcept { h.text_.set(t); }
+} // namespace a2_cell
+void bad_stored_through_a_shared_holders_cell() {
+  const a2_cell::holder h;
+  {
+    const std::string s = "abc";
+    a2_cell::name(h, s); // expect: reloco-borrow
+  }
+  sink(static_cast<int>(h.text_.get().size()));
+}
+
+// case: bad store_through_a_shared_holder_unmarked
+// The same store, unmarked: callers cannot see that the holder keeps the text.
+namespace a2_cell {
+inline void rename(const holder &h, reloco::string_view t) noexcept { h.text_.set(t); } // expect: reloco-annotation
+} // namespace a2_cell
+void bad_store_through_a_shared_holder_unmarked() {
+  const a2_cell::holder h;
+  a2_cell::rename(h, "abc");
+  sink(static_cast<int>(h.text_.get().size()));
+}
+
+// case: good handler_kept_by_a_shared_self_through_a_helper run
+// `fn show(&self, app: &App, done: F) where F: 'self { app.open(self, done) }` with `open(d: &'d Dialog, done: F)`
+// keeping `done` in `d`'s cell: the dialog keeps the handler, so show's mark on it is true.
+namespace a2_dialog {
+struct dialog {
+  reloco::cell<reloco::string_view> title_{};
+};
+struct app {
+  void open(const dialog &d, reloco::string_view title RELOCO_LIFETIME_CAPTURE_BY(d)) const noexcept {
+    d.title_.set(title);
+  }
+};
+struct message_box : dialog {
+  void show(const app &a, reloco::string_view title RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    a.open(*this, title);
+  }
+};
+} // namespace a2_dialog
+void good_handler_kept_by_a_shared_self_through_a_helper() {
+  const a2_dialog::app a;
+  const a2_dialog::message_box box;
+  box.show(a, "hello");
+  sink(static_cast<int>(box.title_.get().size()));
 }

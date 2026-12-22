@@ -252,8 +252,12 @@ private:
   mutable bool busy_{false};
 };
 
-/** @brief Something the reactor dispatches: a watch, a timer or a completion. */
-class ready_node {
+/**
+ * @brief Something the reactor dispatches: a watch, a timer or a completion. A pinned link (tokio's intrusive nodes
+ * under `Pin` and `Drop`): it does not move, and every derived handle's destructor takes it out of the reactor's
+ * queues, heap and lists before this one runs, so the reactor's pointers to it never dangle.
+ */
+class RELOCO_PIN_LINK ready_node {
 public:
   static constexpr std::uint32_t events_mask = 0xFFU;
   /** @brief In the state word: the low 8 bits hold pending `io_events`; this bit says the node is queued (or held
@@ -272,7 +276,7 @@ protected:
   };
 
   constexpr explicit ready_node(const node_ops &ops RELOCO_LIFETIMEBOUND) noexcept : ops_(&ops) {}
-  ~ready_node() = default;
+  ~ready_node() { RELOCO_ASSERT(place_ == place::none, "io: a node destroyed while the reactor still links it"); }
 
   /** @brief Its callback is running (on some thread). Under the reactor's lock. */
   [[nodiscard]] bool running() const noexcept { return running_; }
@@ -1524,7 +1528,7 @@ private:
   // ---- queues (lock held) ----
 
   RELOCO_UNSAFE("callers pass a node not linked into any queue")
-  void append_local(node &n RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  void append_local(node &n) const noexcept {
     n.prev_ = tail_;
     n.next_ = nullptr;
     n.place_ = node::place::local;
@@ -1556,7 +1560,7 @@ private:
   // Readiness that remove_node() took off the incoming stack while looking for its node: held back until the next
   // drain_incoming(), so that what became ready during a poll() pass still waits for the next pass.
   RELOCO_UNSAFE("callers pass a node not linked into any queue")
-  void append_held(node &n RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  void append_held(node &n) const noexcept {
     n.prev_ = held_tail_;
     n.next_ = nullptr;
     n.place_ = node::place::held;
@@ -1919,7 +1923,7 @@ private:
     }
   }
 
-  void insert_timer(timer &t RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  void insert_timer(timer &t) const noexcept {
     t.sequence_ = timer_sequence_++;
     const auto inserted = timers_.try_insert(t);
     RELOCO_ASSERT(inserted.has_value(), "io: timer keys are unique");
@@ -1942,7 +1946,7 @@ private:
     }
     return was;
   }
-  void start_timer(timer &t RELOCO_LIFETIME_CAPTURE_BY_THIS, reloco::instant deadline, duration period) const noexcept {
+  void start_timer(timer &t, reloco::instant deadline, duration period) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(t.handler_), "io: timer started without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!t.reactor_ || t.reactor_.get() == this, "io: timer started on another reactor");
@@ -1971,7 +1975,7 @@ private:
 
   // ---- pollers ----
 
-  void start_poller(poller &p RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  void start_poller(poller &p) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(p.handler_), "io: poller started without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!p.reactor_ || p.reactor_.get() == this, "io: poller started on another reactor");
@@ -2014,7 +2018,7 @@ private:
     }
   }
   /** @brief Lock held, after an armed poller's callback returned: to the end of the queue, for the next round. */
-  void requeue_poller(poller &p RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  void requeue_poller(poller &p) const noexcept {
     if (p.queued_or_held()) {
       return;
     }
@@ -2130,7 +2134,7 @@ private:
       }
     }
   }
-  bool queue_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+  bool queue_slot(cancel_slot &s) const noexcept {
     const std::uint32_t old = s.state_.fetch_or(node::queued_bit, std::memory_order_acq_rel);
     if ((old & node::queued_bit) == 0) {
       RELOCO_UNSAFE(
@@ -2165,7 +2169,7 @@ private:
     unlink_slot(s);
     RELOCO_UNSAFE("s is a slot of this reactor (its reactor_ is this), under the lock") { return remove_node(s); }
   }
-  void connect_slot(cancel_slot &s RELOCO_LIFETIME_CAPTURE_BY_THIS_AND(sig), cancel_signal &sig) const noexcept {
+  void connect_slot(cancel_slot &s, cancel_signal &sig) const noexcept {
     RELOCO_DEBUG_ASSERT(static_cast<bool>(s.handler_), "io: cancel_slot connected without a callback");
     guard g(lock_);
     RELOCO_ASSERT(!s.reactor_ || s.reactor_.get() == this, "io: slot of another reactor");

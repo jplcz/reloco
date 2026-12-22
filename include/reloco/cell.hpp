@@ -342,6 +342,36 @@ public:
       }
     }
 
+    /**
+     * @brief `map` whose projection may fail (Rust's `Ref::filter_map`, keeping the error): `f` receives `const T &`
+     * and returns an `expected` of the part. On success the result keeps the shared borrow, as `map`'s does; on
+     * failure the borrow ends here and the error is returned. Consumes this guard.
+     *
+     * Use it to build a value from the cell's contents that may borrow them (a view of its text) where building can
+     * fail, such as by allocating.
+     */
+    template <typename F, typename R = std::invoke_result_t<F, const T &>>
+    [[nodiscard]] expected<cell_ref<typename R::value_type>, typename R::error_type>
+    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>) RELOCO_CALLABLE_WHEN("unconsumed") {
+      using P = typename R::value_type;
+      RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds a shared borrow of it; on success the "
+                    "borrow passes to the result (this guard is consumed), on failure it ends here") {
+        R projected = std::forward<F>(f)(static_cast<const T &>(cell_->value_));
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        if (!projected) {
+          --cell->borrow_state_;
+          return unexpected<typename R::error_type>(std::move(projected).error());
+        }
+        if constexpr (std::is_lvalue_reference_v<P>) {
+          return cell_ref<P>(&cell->borrow_state_, &*projected);
+        } else {
+          return cell_ref<P>(&cell->borrow_state_, std::move(*projected));
+        }
+      }
+    }
+
   private:
     friend class ref_cell;
     explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
@@ -404,6 +434,33 @@ public:
           return cell_ref_mut<P>(&cell->borrow_state_, &projected);
         } else {
           return cell_ref_mut<P>(&cell->borrow_state_, std::move(projected));
+        }
+      }
+    }
+
+    /**
+     * @brief `map` whose projection may fail (Rust's `RefMut::filter_map`, keeping the error): `f` receives `T &` and
+     * returns an `expected` of the part. On success the result keeps the exclusive borrow; on failure the borrow ends
+     * here and the error is returned. Consumes this guard.
+     */
+    template <typename F, typename R = std::invoke_result_t<F, T &>>
+    [[nodiscard]] expected<cell_ref_mut<typename R::value_type>, typename R::error_type>
+    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_CALLABLE_WHEN("unconsumed") {
+      using P = typename R::value_type;
+      RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds the exclusive borrow of it; on success "
+                    "the borrow passes to the result (this guard is consumed), on failure it ends here") {
+        R projected = std::forward<F>(f)(cell_->value_);
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        if (!projected) {
+          cell->borrow_state_ = 0;
+          return unexpected<typename R::error_type>(std::move(projected).error());
+        }
+        if constexpr (std::is_lvalue_reference_v<P>) {
+          return cell_ref_mut<P>(&cell->borrow_state_, &*projected);
+        } else {
+          return cell_ref_mut<P>(&cell->borrow_state_, std::move(*projected));
         }
       }
     }

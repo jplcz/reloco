@@ -113,6 +113,16 @@ const Stmt *bodyOrPattern(const FunctionDecl *fd) {
   return nullptr;
 }
 
+// A function marked `[[clang::annotate("reloco_raw_address")]]` (reloco::ptr::from_mut, from_ref), or its template.
+bool rawAddressFn(const FunctionDecl *fd) {
+  for (const FunctionDecl *f : {fd, static_cast<const FunctionDecl *>(fd->getTemplateInstantiationPattern())})
+    if (f)
+      for (const auto *an : f->specific_attrs<AnnotateAttr>())
+        if (an->getAnnotation() == "reloco_raw_address")
+          return true;
+  return false;
+}
+
 void note(bool needed, bool justified, bool written, bool &n, bool &j, bool &w, bool &seen) {
   n |= needed;
   j |= justified;
@@ -250,6 +260,9 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
            s.written, s.seen);
     }
     Hint &b = h.bound[i];
+    // A raw address (`reloco::ptr::from_mut`, Rust's `ptr::from_mut(&mut x) -> *mut T`): the pointer has no lifetime.
+    if (rawAddressFn(fd))
+      continue;
     const bool inner = flows && !itself && !ctor && facts_.paramFlowsInner(fd, i);
     b.inner |= inner;
     b.unseen |= unseen;
@@ -261,11 +274,16 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
       const bool storesFlow = facts_.storesParam(fd, i, false);
       const bool storesCarried = storesFlow && !genericCarrier(patternParamType(fd, i));
       Hint &c = h.capture[i];
-      const bool linked = linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i));
+      // A pinned link's address linked in unsafe code keeps no borrow: it unlinks itself.
+      const bool linked = !Facts::pinLinked(pt) &&
+                          (linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i)));
       // A forwarding reference (`emplace(Args &&...args)`) is stored, or not, by the type an instantiation builds from
       // it, as Rust's `fn emplace<A>(a: A) where T: From<A>`: the lifetime is in the type, no hint is asked for.
       const bool forwarded = forwardingParam(patternParamType(fd, i));
-      note(ref ? storesItself && !forwarded : storesCarried, storesItself || storesFlow || linked,
+      // An instantiation for a pinned link keeps nothing (it unlinks itself), which does not refute a template's
+      // mark: other element types are kept.
+      const bool pinnedInstance = Facts::pinLinked(pt) && patternParamType(fd, i)->isDependentType();
+      note(ref ? storesItself && !forwarded : storesCarried, storesItself || storesFlow || linked || pinnedInstance,
            Facts::paramCapturedByThis(fd, i), c.needed, c.justified, c.written, c.seen);
     } else if (ctor && Facts::paramCapturedByThis(fd, i)) {
       // A constructor's lifetimebound says it all; capture_by(this) there is allowed when it is true.
