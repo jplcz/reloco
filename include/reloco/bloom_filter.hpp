@@ -118,8 +118,7 @@ public:
 
   /** @brief Removes every value. */
   void clear() noexcept {
-    for (std::size_t i = 0; i < words_.size(); ++i)
-      words_[i] = 0;
+    span<std::uint64_t>(words_).fill(0);
   }
 
   [[nodiscard]] std::size_t bit_count() const noexcept { return words_.size() * 64; }
