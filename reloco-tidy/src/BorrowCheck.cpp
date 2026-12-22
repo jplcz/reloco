@@ -50,7 +50,7 @@ namespace {
 using Held = std::pair<LoanId, const clang::FieldDecl *>;
 using LoanSet = std::set<Held>;
 
-using FieldPath = llvm::SmallVector<const clang::FieldDecl *, 2>;
+using FieldPath = llvm::SmallVector<PathStep, 2>;
 struct State {
   std::vector<LoanSet> holds;        // per local: the loans it may hold
   std::vector<llvm::BitVector> from; // per local: the locals its loans were copied from, transitively
@@ -63,7 +63,7 @@ struct State {
 };
 
 // One field path inside the other: `x.a` and `x.a.f` (or `x` and anything).
-bool pathOverlap(llvm::ArrayRef<const clang::FieldDecl *> a, llvm::ArrayRef<const clang::FieldDecl *> b) {
+bool pathOverlap(llvm::ArrayRef<PathStep> a, llvm::ArrayRef<PathStep> b) {
   const size_t n = std::min(a.size(), b.size());
   for (size_t i = 0; i < n; ++i)
     if (a[i] != b[i])
@@ -85,11 +85,20 @@ bool prefix(const Place &a, const Place &b) {
 // `self.cx`, leaves it valid, as the borrow's prefixes stop at the shared deref).
 static bool behindSharedReference(const Place &loan, size_t m) {
   for (size_t j = m == 0 ? 0 : m - 1; j < loan.path.size(); ++j) {
-    const clang::QualType t = loan.path[j]->getType();
+    const clang::QualType t = loan.path[j].type();
     if (t->isLValueReferenceType() && t->getPointeeType().isConstQualified())
       return true;
   }
   return false;
+}
+
+// Two different steps at one point of two paths that still name the same storage: two members of one union
+// (Rust: `&u.a` and `u.b` conflict), or two elements of one array (Rust's indexing borrows the whole array:
+// `&mut a[0]` and `&mut a[1]` conflict, E0499).
+static bool sameStorage(const PathStep &a, const PathStep &b) {
+  if (a.isElement() && b.isElement())
+    return true;
+  return a.unionOf() && a.unionOf() == b.unionOf();
 }
 
 // Whether an access of place `b` conflicts with a loan of place `a`: when one contains the other. Behind a
@@ -107,7 +116,7 @@ bool overlap(const Place &a, const Place &b) {
     const Place &d = a.deref ? a : b;
     const Place &v = a.deref ? b : a;
     for (size_t k = 0; k < d.path.size(); ++k)
-      if (d.path[k]->getType()->isReferenceType()) {
+      if (d.path[k].type()->isReferenceType()) {
         const size_t n = std::min(k + 1, v.path.size());
         for (size_t i = 0; i < n; ++i)
           if (d.path[i] != v.path[i])
@@ -120,24 +129,21 @@ bool overlap(const Place &a, const Place &b) {
     const size_t n = std::min(a.path.size(), b.path.size());
     for (size_t i = 0; i < n; ++i)
       if (a.path[i] != b.path[i])
-        // Two members of one union are the same storage (Rust: `&u.a` and `u.b` conflict).
-        return a.path[i]->getParent()->isUnion() && a.path[i]->getParent() == b.path[i]->getParent();
+        return sameStorage(a.path[i], b.path[i]);
     return b.path.size() > a.path.size() || !behindSharedReference(a, b.path.size()); // one contains the other
   }
   const size_t n = std::min(a.path.size(), b.path.size());
   for (size_t i = 0; i < n; ++i) {
     if (a.path[i] == b.path[i]) {
-      const clang::QualType t = a.path[i]->getType();
+      const clang::QualType t = a.path[i].type();
       if ((t->isReferenceType() || t->isPointerType()) && i + 1 < n)
         return true; // beyond here, for both: what the member refers to
       continue;
     }
     // Two captures of a closure are two variables of the enclosing function: what they refer to is distinct.
-    if (i == 0 && llvm::cast<clang::CXXRecordDecl>(a.path[0]->getParent())->isLambda() &&
-        llvm::cast<clang::CXXRecordDecl>(b.path[0]->getParent())->isLambda())
+    if (i == 0 && a.path[0].isCapture() && b.path[0].isCapture())
       return false;
-    // Two members of one union are the same storage (Rust: `&u.a` and `u.b` conflict).
-    if (a.path[i]->getParent()->isUnion() && a.path[i]->getParent() == b.path[i]->getParent())
+    if (sameStorage(a.path[i], b.path[i]))
       return true;
     // Sibling fields of one object.
     return false;
@@ -530,7 +536,7 @@ private:
     return out;
   }
 
-  static bool partMoved(const State &s, LocalId l, llvm::ArrayRef<const clang::FieldDecl *> path) {
+  static bool partMoved(const State &s, LocalId l, llvm::ArrayRef<PathStep> path) {
     auto it = s.movedParts.find(l);
     if (it == s.movedParts.end())
       return false;
@@ -626,7 +632,7 @@ private:
     if (loan.deref != write.deref || loan.path.size() >= write.path.size() || !prefix(loan, write))
       return false;
     for (size_t k = loan.path.size(); k < write.path.size(); ++k)
-      if (write.path[k]->isMutable())
+      if (write.path[k].isMutable())
         return true;
     return false;
   }

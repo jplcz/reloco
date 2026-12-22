@@ -85,3 +85,19 @@ void good_moved_while_unseen_result_borrows_nothing() {
   em_cross::drop_str(std::move(s));
   sink(val);
 }
+
+// case: good closure_pushes_a_copy_into_capture
+// borrowck/issue-7573.rs, fixed: the closure keeps a copy of the argument's value, which borrows nothing.
+namespace em {
+template <typename F> void list_numbers(F f) {
+  for (int i = 0; i < 2; ++i) {
+    const crate_id id{i};
+    f(id);
+  }
+}
+} // namespace em
+void good_closure_pushes_a_copy_into_capture() {
+  toy::vec<int> lines_to_use;
+  em::list_numbers([&lines_to_use](const em::crate_id &installed_id) { lines_to_use.push(installed_id.n); });
+  sink(static_cast<int>(lines_to_use.size()));
+}

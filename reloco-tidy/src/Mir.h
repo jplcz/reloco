@@ -14,6 +14,8 @@
 
 #include "llvm/ADT/SmallVector.h"
 
+#include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,10 +40,47 @@ struct Local {
   std::string name() const;
 };
 
+// One step of a place's path: a member, or an element of an array at a constant index (`a[2]`). Moves track
+// constant elements apart, as Rust's slice patterns do (`let [x, .., y] = a;` moves two distinct elements); borrows
+// of two elements still conflict, as Rust's indexing borrows the whole array (overlap()).
+class PathStep {
+public:
+  PathStep(const clang::FieldDecl *field) : field_(field) {} // NOLINT(google-explicit-constructor): a member
+  static PathStep element(uint64_t index, clang::QualType type) {
+    PathStep s(nullptr);
+    s.index_ = index;
+    s.type_ = type;
+    return s;
+  }
+  // The member, or null for an element.
+  const clang::FieldDecl *field() const { return field_; }
+  bool isElement() const { return field_ == nullptr; }
+  uint64_t index() const { return index_; }
+  clang::QualType type() const { return field_ ? field_->getType() : type_; }
+  // A `mutable` member (Rust: an `UnsafeCell` inside the object).
+  bool isMutable() const { return field_ && field_->isMutable(); }
+  // A member of a union: other members of the same union share its storage.
+  const clang::RecordDecl *unionOf() const {
+    return field_ && field_->getParent()->isUnion() ? field_->getParent() : nullptr;
+  }
+  // A closure's capture member.
+  bool isCapture() const;
+  friend bool operator==(const PathStep &a, const PathStep &b) { return a.field_ == b.field_ && a.index_ == b.index_; }
+  friend bool operator!=(const PathStep &a, const PathStep &b) { return !(a == b); }
+  friend bool operator<(const PathStep &a, const PathStep &b) {
+    return a.field_ != b.field_ ? std::less<const clang::FieldDecl *>()(a.field_, b.field_) : a.index_ < b.index_;
+  }
+
+private:
+  const clang::FieldDecl *field_ = nullptr;
+  uint64_t index_ = 0;
+  clang::QualType type_;
+};
+
 // A place: a local, a member path inside it, or (deref) something the local points to.
 struct Place {
   LocalId root = 0;
-  llvm::SmallVector<const clang::FieldDecl *, 2> path;
+  llvm::SmallVector<PathStep, 2> path;
   bool deref = false;
 };
 

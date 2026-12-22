@@ -176,3 +176,40 @@ void good_nested_closure_keeps_outer_local() {
   }
   sink(p.get());
 }
+
+// case: bad borrow_two_elements_mutably
+// borrowck/borrowck-vec-pattern-nesting.rs contrast: indexing borrows the whole array, so `&mut a[0]` and `&mut a[1]`
+// conflict (E0499); only patterns take elements apart.
+void bad_borrow_two_elements_mutably() {
+  int a[2] = {1, 2};
+  int &x = a[0];
+  int &y = a[1]; // expect: reloco-borrow @a
+  x = 3;         // expect: reloco-borrow @a
+  y = 4;
+}
+
+// case: bad use_any_element_after_moving_one
+// borrowck/borrowck-move-out-from-array.rs: an element at a runtime index may be the moved one (E0382).
+void bad_use_any_element_after_moving_one(int i) {
+  ma::arr3 a;
+  ma::two x = std::move(a.e[0]);
+  ma::use(x);
+  ma::use(a.e[i]); // expect: reloco-borrow
+}
+
+// case: good nested_closure_copies_the_capture
+// nll/closure-requirements/escape-upvar-nested.rs contrast: the inner closure holds its own copy of `p`, so pointing
+// that copy at `y` leaves the outer `p` alone.
+void good_nested_closure_copies_the_capture() {
+  int x = 44;
+  toy::ref<int> p(x);
+  {
+    int y = 22;
+    auto closure = [&p, &y] {
+      auto closure1 = [p, &y]() mutable { p = toy::ref<int>(y); };
+      closure1();
+    };
+    closure();
+  }
+  sink(p.get());
+}

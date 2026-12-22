@@ -22,6 +22,11 @@ using namespace clang;
 
 namespace reloco::tidy {
 
+bool PathStep::isCapture() const {
+  const auto *rd = field_ ? llvm::dyn_cast<CXXRecordDecl>(field_->getParent()) : nullptr;
+  return rd && rd->isLambda();
+}
+
 std::string Local::name() const {
   if (isThis)
     return "*this";
@@ -320,8 +325,13 @@ private:
     // through the whole of it); through a pointer, the place it points to, as `*p` is.
     if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
       const Expr *base = as->getBase()->IgnoreParens();
-      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(base); ic && ic->getCastKind() == CK_ArrayToPointerDecay)
-        return placeOf(ic->getSubExpr());
+      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(base); ic && ic->getCastKind() == CK_ArrayToPointerDecay) {
+        auto p = placeOf(ic->getSubExpr());
+        // A constant index names one element (moves track it apart from the others); any other the whole array.
+        if (auto index = constIndex(as); p && index)
+          p->path.push_back(PathStep::element(*index, as->getType()));
+        return p;
+      }
       return derefPlace(as->getBase());
     }
     // What an owner holds (`*box`): the owner's own place, so its fields are the owner's parts (Rust's `Box`).
@@ -435,15 +445,14 @@ private:
       if (auto p = placeOf(ic->getSubExpr())) {
         // What a raw pointer member points to is not part of the object holding it, and dereferencing it is unsafe
         // code's to justify (Rust's `*mut T` is not borrow-checked): an access through it is not tracked.
-        if (!p->path.empty() && p->path.back()->getType()->isPointerType() &&
-            !llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
+        if (!p->path.empty() && p->path.back().type()->isPointerType() && !p->path.front().isCapture())
           return std::nullopt;
         Place d;
         d.root = p->root;
         d.deref = true;
         if (p->deref)
           d.path = p->path; // through a pointer member of a referent: overlap() stops at that member
-        else if (!p->path.empty() && llvm::cast<CXXRecordDecl>(p->path.front()->getParent())->isLambda())
+        else if (!p->path.empty() && p->path.front().isCapture())
           d.path.push_back(p->path.front());
         return d;
       }
@@ -972,14 +981,14 @@ private:
       const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
       if (p->path.empty() || !md)
         return Op::MoveOut::none;
-      what = p->path.front();
+      what = p->path.front().field(); // `this` is not an array: its first step is a member
       if (md->getParent()->isLambda()) {
         // A capture's member has no name: say which variable it captures.
         llvm::DenseMap<const ValueDecl *, FieldDecl *> fields;
         FieldDecl *thisField = nullptr;
         md->getParent()->getCaptureFields(fields, thisField);
         for (const auto &[var, field] : fields)
-          if (field == p->path.front())
+          if (field == p->path.front().field())
             what = var;
         return Op::MoveOut::ofCapture; // the closure may be called again (Rust: FnMut)
       }
@@ -996,7 +1005,10 @@ private:
     if (indexed)
       return Op::MoveOut::element;
     // A member of a value whose destructor runs afterwards, and would see the member moved (E0509).
-    for (const FieldDecl *f : p->path) {
+    for (const PathStep &step : p->path) {
+      const FieldDecl *f = step.field();
+      if (!f)
+        continue; // an element of an array: the array has no destructor of its own
       const auto *rd = llvm::dyn_cast<CXXRecordDecl>(f->getParent());
       if (rd && rd->hasUserDeclaredDestructor() && !rd->isLambda()) {
         what = f;
@@ -1527,7 +1539,7 @@ private:
 
   // The fields a use of a local reaches (`x.a.f`): a use of only that part, for partial moves (Rust's `x.b` after
   // `drop(x.a)`). Empty: the whole local. Not through a reference: those parts are not the local's own.
-  void usedPath(const DeclRefExpr *dre, llvm::SmallVectorImpl<const FieldDecl *> &path) {
+  void usedPath(const DeclRefExpr *dre, llvm::SmallVectorImpl<PathStep> &path) {
     const Stmt *child = dre;
     bool arrow = false; // past an owner's `operator->`: the next member is reached with `->`
     for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
@@ -1541,6 +1553,8 @@ private:
         arrow = oc->getOperator() == OO_Arrow;
         continue;
       }
+      if (constElementStep(child, parent, path))
+        continue;
       const auto *me = llvm::dyn_cast<MemberExpr>(parent);
       const auto *fd = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
       if (!fd || me->isArrow() != arrow ||
@@ -1552,6 +1566,34 @@ private:
     }
   }
 
+  // An element at a constant index of the array `child` names (`child[2]`, through its decay): appends that step
+  // and moves `parent` to the subscript, so the walk goes on above it. The array is part of the place it is in.
+  bool constElementStep(const Stmt *child, const Stmt *&parent, llvm::SmallVectorImpl<PathStep> &path) {
+    const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(parent);
+    if (!decay || decay->getCastKind() != CK_ArrayToPointerDecay ||
+        decay->getSubExpr()->IgnoreParens() != llvm::cast<Expr>(child)->IgnoreParens())
+      return false;
+    const auto *as = llvm::dyn_cast_or_null<ArraySubscriptExpr>(pm_.getParentIgnoreParens(decay));
+    if (!as || as->getBase()->IgnoreParens() != decay)
+      return false;
+    auto index = constIndex(as);
+    if (!index)
+      return false;
+    path.push_back(PathStep::element(*index, as->getType()));
+    parent = as;
+    return true;
+  }
+
+  // The index of a subscript when it is a constant (`a[2]`).
+  std::optional<uint64_t> constIndex(const ArraySubscriptExpr *as) const {
+    const Expr *idx = as->getIdx();
+    if (idx->isValueDependent() || idx->isTypeDependent())
+      return std::nullopt;
+    if (auto v = idx->getIntegerConstantExpr(ctx_); v && !v->isNegative())
+      return v->getZExtValue();
+    return std::nullopt;
+  }
+
   // The place a use of `this` reaches (`this->a.b`): its fields, and past a reference member the fields of what it
   // refers to (Rust: `self.work.litlen` and `&mut self.work.lengths` are disjoint). Empty: the whole object.
   void thisPath(const CXXThisExpr *te, Place &place) {
@@ -1560,6 +1602,8 @@ private:
     for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
       if (llvm::isa<ParenExpr>(parent) ||
           (llvm::isa<ImplicitCastExpr>(parent) && llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))
+        continue;
+      if (!first && constElementStep(child, parent, place.path))
         continue;
       const auto *me = llvm::dyn_cast<MemberExpr>(parent);
       const auto *fd = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
@@ -1707,7 +1751,7 @@ private:
         copyOf(rhs, src);
     }
     const bool rawMember =
-        p && ((!p->path.empty() && Facts::rawPointerType(p->path.back()->getType())) ||
+        p && ((!p->path.empty() && Facts::rawPointerType(p->path.back().type())) ||
               (llvm::isa<ArraySubscriptExpr>(lhs->IgnoreParenImpCasts()) && Facts::rawPointerType(lhs->getType())));
     if (auto target = escapeTarget(lhs, p); target && !src.empty()) {
       Op op{Op::assignPartial};
@@ -2328,9 +2372,25 @@ private:
           found.push_back({c->getArg(0), c->getArg(1), false});
         return true;
       }
+      llvm::SmallVector<const CXXMemberCallExpr *, 2> calls; // member calls on a by-reference capture
+      bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
+        if (c->getImplicitObjectArgument() && byRefCapture(c->getImplicitObjectArgument()))
+          calls.push_back(c);
+        return true;
+      }
     } v;
     v.closure = closure;
     v.TraverseStmt(callOp->getBody());
+    // A call that keeps an argument in the capture (`lines.push(ref(y))`, Rust's `Vec::push`) stores it there as an
+    // assignment does (borrowck/issue-7573.rs).
+    for (const CXXMemberCallExpr *c : v.calls) {
+      const CXXMethodDecl *md = c->getMethodDecl();
+      if (!md)
+        continue;
+      for (unsigned k = 0; k < c->getNumArgs() && k < md->getNumParams(); ++k)
+        if (facts_.storesParam(md, k))
+          v.found.push_back({c->getImplicitObjectArgument(), c->getArg(k), false});
+    }
     for (const auto &[lhs, rhs, isValue] : v.found) {
       if (!facts_.carrier(lhs->getType()))
         continue;
@@ -2434,18 +2494,33 @@ private:
       const LambdaExpr *le;
       const CXXMethodDecl *callOp;
       llvm::SmallVector<std::tuple<const Expr *, const Expr *, bool>, 4> found; // lhs, rhs, assigned by value
-      bool TraverseLambdaExpr(LambdaExpr *inner) {
-        return inner == le ? RecursiveASTVisitor::TraverseLambdaExpr(inner) : true;
+      // The closures inside this one the walk is in: what their bodies assign through captures this closure also
+      // captures by reference is done to its captures too (Rust: a nested closure's requirements become the
+      // enclosing closure's, nll/closure-requirements/escape-upvar-nested.rs).
+      llvm::SmallVector<const LambdaExpr *, 2> inner;
+      bool TraverseLambdaExpr(LambdaExpr *l) {
+        if (l == le)
+          return RecursiveASTVisitor::TraverseLambdaExpr(l);
+        inner.push_back(l);
+        const bool ok = TraverseStmt(l->getBody());
+        inner.pop_back();
+        return ok;
+      }
+      static bool capturesByRef(const LambdaExpr *l, const VarDecl *vd) {
+        for (const LambdaCapture &c : l->captures())
+          if (c.capturesVariable() && c.getCapturedVar() == vd && c.getCaptureKind() == LCK_ByRef)
+            return true;
+        return false;
       }
       bool byRefCapture(const Expr *e) const {
         const auto *dre = llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts());
         const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
-        if (!vd)
+        if (!vd || !capturesByRef(le, vd))
           return false;
-        for (const LambdaCapture &c : le->captures())
-          if (c.capturesVariable() && c.getCapturedVar() == vd && c.getCaptureKind() == LCK_ByRef)
-            return true;
-        return false;
+        for (const LambdaExpr *l : inner)
+          if (!capturesByRef(l, vd))
+            return false;
+        return true;
       }
       bool outerOnly(const Expr *e) const {
         struct R : RecursiveASTVisitor<R> {
@@ -2453,7 +2528,7 @@ private:
           bool inner = false;
           bool VisitDeclRefExpr(DeclRefExpr *d) {
             if (const auto *vd = llvm::dyn_cast<VarDecl>(d->getDecl());
-                vd && vd->hasLocalStorage() && vd->getDeclContext() == callOp)
+                vd && vd->hasLocalStorage() && callOp->Encloses(vd->getDeclContext()))
               inner = true;
             return !inner;
           }
@@ -2572,8 +2647,11 @@ void dump(const Body &body, const SourceManager &sm) {
   auto &os = llvm::errs();
   auto place = [&](const Place &p) {
     os << (p.deref ? "*" : "") << body.locals[p.root].name();
-    for (const FieldDecl *f : p.path)
-      os << "." << f->getName();
+    for (const PathStep &s : p.path)
+      if (s.isElement())
+        os << "[" << s.index() << "]";
+      else
+        os << "." << s.field()->getName();
   };
   auto line = [&](SourceLocation l) { return l.isValid() ? sm.getPresumedLineNumber(sm.getExpansionLoc(l)) : 0; };
   for (size_t i = 0; i < body.loans.size(); ++i) {
