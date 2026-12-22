@@ -31,6 +31,8 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `unsafe_cell<T>`, `cells_of(span)`, `typed_arena<T>`, `pin_list<T, &T::hook>` (immovable, self-unlinking
   nodes), `static_ref<T>`/`static_ptr<T>`, `optional<T &>`/`expected<T &, E>`, `optional::as_ref()`/`as_mut()`.
 - Byte views: `is_from_bytes_v`/`RELOCO_FROM_BYTES`, `from_ref`, `bytes_of_mut`, `read_from_prefix<T>`.
+- `ptr.hpp` (Rust's `core::ptr`): `ptr::from_mut`/`from_ref` take a raw pointer in safe code; `read`, `write`,
+  `replace`, `swap`, `drop_in_place`, `copy`, `copy_nonoverlapping`, `write_bytes`, `as_mut`/`as_ref` are unsafe.
 - Lifetime and thread annotations in `lifetime.hpp` (`RELOCO_SHARED_OWNER`, `RELOCO_PHANTOM_BORROW`,
   `RELOCO_STAYS_ON_THREAD`, ...); `local_task<T>`, a task that stays on its thread.
 - io: `reactor::poller`, `reactor::event`/`wait_event`, `io::task_handle`, `io_completion::poster()`,

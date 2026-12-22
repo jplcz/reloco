@@ -286,7 +286,9 @@ private:
         out.insert({x.raw      ? body_.loans[l].rawTwin
                     : x.shared ? body_.loans[l].sharedTwin
                                : l,
-                    x.into ? x.into : x.keepSlots ? slot : nullptr});
+                    x.into        ? x.into
+                    : x.keepSlots ? slot
+                                  : nullptr});
       }
     }
     return out;
@@ -320,8 +322,7 @@ private:
         if (liveAfter && reported_.insert(op.loc.getRawEncoding()).second)
           check_.diag(op.loc, "cannot %0 what '%1' refers to: it is reached through shared (const) access, which "
                               "gives no mutable access past a reference (Rust: %2)")
-              << (op.lend ? "lend mutably" : "write") << op.throughShared->getName()
-              << (op.lend ? "E0596" : "E0594");
+              << (op.lend ? "lend mutably" : "write") << op.throughShared->getName() << (op.lend ? "E0596" : "E0594");
         break;
       }
       if (op.moveOut != Op::MoveOut::none) {

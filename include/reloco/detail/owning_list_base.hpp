@@ -369,8 +369,7 @@ private:
 
   // Inserts a new element right after pos. Fails with `invalid_argument` if pos is `end()`.
   template <typename... Args>
-  [[nodiscard]] result<T &> try_emplace_after(const_iterator pos,
-                                                                    Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_after(const_iterator pos, Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -391,8 +390,7 @@ private:
     }
   }
 
-  [[nodiscard]] result<T &> try_insert_after(const_iterator pos,
-                                                                   T value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_insert_after(const_iterator pos, T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace_after(pos, std::move(value));
   }
 
@@ -401,8 +399,7 @@ private:
    * otherwise `end()` is rejected with `invalid_argument`).
    */
   template <typename... Args, typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-  [[nodiscard]] result<T &> try_emplace(const_iterator pos,
-                                                              Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace(const_iterator pos, Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (pos == cend()) {
       if constexpr (Policy::has_push_back) {
         return try_emplace_back(std::forward<Args>(args)...);
@@ -429,8 +426,7 @@ private:
   }
 
   template <typename P = Policy, std::enable_if_t<P::doubly_linked, int> = 0>
-  [[nodiscard]] result<T &> try_insert(const_iterator pos,
-                                                             T value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_insert(const_iterator pos, T value) & noexcept RELOCO_LIFETIMEBOUND {
     return try_emplace(pos, std::move(value));
   }
 

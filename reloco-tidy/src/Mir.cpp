@@ -1289,13 +1289,6 @@ private:
     return false;
   }
 
-
-
-
-
-
-
-
   static bool coroutinePromise(const Expr *e) {
     const auto *dr = e ? llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
     const auto *vd = dr ? llvm::dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
@@ -1932,8 +1925,7 @@ private:
         if (md->getParent()->isLambda()) {
           // Through shared access (`const F &f; f()`, a `const` closure): only Rust's `Fn` may run.
           // The object as written: the call's own implicit conversion to const (`operator()` is const) is not it.
-          if (oc->getArg(0)->IgnoreParenImpCasts()->getType().isConstQualified() &&
-              facts_.closureWritesCaptures(md)) {
+          if (oc->getArg(0)->IgnoreParenImpCasts()->getType().isConstQualified() && facts_.closureWritesCaptures(md)) {
             Op op{Op::use};
             op.local = thisLocal_;
             op.place.root = thisLocal_;
@@ -1964,7 +1956,8 @@ private:
         if (const Expr *src = consumedObject(md, oc->getArg(0)))
           call(md, oc->arguments(), 1, at, src, AccessKind::move);
         else
-          call(md, oc->arguments(), 1, at, ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, oc) ? oc->getArg(0) : nullptr);
+          call(md, oc->arguments(), 1, at,
+               ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, oc) ? oc->getArg(0) : nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;

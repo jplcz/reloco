@@ -718,7 +718,8 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of source")
-  size_type splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last, Disposer disposer) & noexcept {
+  size_type splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last,
+                           Disposer disposer) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
     const KeyOf keyOf{};
@@ -759,7 +760,8 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of source")
-  size_type splice_discard(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last, Disposer disposer) & noexcept {
+  size_type splice_discard(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last,
+                           Disposer disposer) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice_discard: source is the same tree as the splice target");
     const KeyOf keyOf{};

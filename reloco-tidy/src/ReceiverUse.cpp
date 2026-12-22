@@ -11,7 +11,6 @@ namespace reloco::tidy {
 
 // A const overload of `md` with the same parameters (Rust's `Index` beside `IndexMut`, `Deref` beside `DerefMut`).
 
-
 const CXXMethodDecl *ReceiverUse::constOverload(const CXXMethodDecl *md) const {
   if (md->isConst() || !md->getDeclName())
     return nullptr;
@@ -19,8 +18,7 @@ const CXXMethodDecl *ReceiverUse::constOverload(const CXXMethodDecl *md) const {
     const auto *m = llvm::dyn_cast<CXXMethodDecl>(d->getUnderlyingDecl());
     if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(d))
       m = llvm::dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl());
-    if (!m || m == md || !m->isConst() || m->getNumParams() != md->getNumParams() ||
-        m->getRefQualifier() == RQ_RValue)
+    if (!m || m == md || !m->isConst() || m->getNumParams() != md->getNumParams() || m->getRefQualifier() == RQ_RValue)
       continue;
     bool same = true;
     for (unsigned i = 0; i < m->getNumParams() && same; ++i)
@@ -42,8 +40,8 @@ QualType ReceiverUse::finalValueType(const Expr *e) {
       t = ic->getType();
       continue;
     }
-    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent); ce && ce->getNumArgs() >= 1 &&
-                                                                 ce->getArg(0) == child) {
+    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent);
+        ce && ce->getNumArgs() >= 1 && ce->getArg(0) == child) {
       t = ce->getType();
       continue;
     }
@@ -124,8 +122,9 @@ bool ReceiverUse::usedMutably(const Expr *e) {
       return uo->isIncrementDecrementOp() || uo->getOpcode() == UO_AddrOf;
     if (const auto *ds = llvm::dyn_cast<DeclStmt>(parent)) {
       for (const Decl *d : ds->decls())
-        if (const auto *vd = llvm::dyn_cast<VarDecl>(d); vd && vd->getInit() && vd->getInit()->IgnoreParenImpCasts() ==
-                                                                          llvm::cast<Expr>(child)->IgnoreParenImpCasts())
+        if (const auto *vd = llvm::dyn_cast<VarDecl>(d);
+            vd && vd->getInit() &&
+            vd->getInit()->IgnoreParenImpCasts() == llvm::cast<Expr>(child)->IgnoreParenImpCasts())
           return vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified();
       return true;
     }

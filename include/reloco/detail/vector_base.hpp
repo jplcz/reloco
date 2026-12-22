@@ -1296,8 +1296,7 @@ public:
    * capacity management, shifting, and relocation are delegated to `try_insert_at_base`.
    */
   template <typename... Args>
-  [[nodiscard]] result<T &> try_insert_at(size_type index,
-                                                                Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_insert_at(size_type index, Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->size_)
       return reloco::unexpected(error::out_of_bounds);
 
@@ -1342,9 +1341,7 @@ public:
   [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     if (index >= this->size_)
       return reloco::unexpected(error::out_of_bounds);
-    RELOCO_UNSAFE("index is below the size, checked above") {
-      return static_cast<const T *>(this->data_)[index];
-    }
+    RELOCO_UNSAFE("index is below the size, checked above") { return static_cast<const T *>(this->data_)[index]; }
   }
 
   [[nodiscard]] T &operator[](size_type index) & noexcept RELOCO_LIFETIMEBOUND {
@@ -1492,8 +1489,7 @@ public:
 
 private:
   template <typename... Args>
-  [[nodiscard]] result<T &>
-  try_emplace_back_slow(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_back_slow(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // Named so it can bind to the lvalue-only function_ref parameter below.
     auto construct_fn = [&args...](void *dest) noexcept -> result<void> {
       RELOCO_UNSAFE("try_insert_at_base passes dest, a slot of this vector's storage that holds no element yet") {
@@ -1504,9 +1500,9 @@ private:
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
                   "is the slot construct_fn filled") {
       void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
-      auto res = this->try_insert_at_base(
-          detail::get_operations_for<T>(), this->get_allocator(), detail::metadata_for<T>, this->size_, construct_fn,
-          inline_storage, Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
+      auto res = this->try_insert_at_base(detail::get_operations_for<T>(), this->get_allocator(),
+                                          detail::metadata_for<T>, this->size_, construct_fn, inline_storage,
+                                          Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
       if (!res)
         return reloco::unexpected(res.error());
@@ -2027,8 +2023,8 @@ public:
                   "elements run contiguously from head_") {
       void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       auto res = this->try_make_contiguous_base(detail::get_operations_for<T>(), this->get_allocator(),
-                                                detail::metadata_for<T>, inline_storage,
-                                                Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
+                                                detail::metadata_for<T>, inline_storage, Base::inline_capacity(),
+                                                Base::max_capacity(detail::metadata_for<T>));
 
       if (!res)
         return reloco::unexpected(res.error());
@@ -2165,8 +2161,7 @@ public:
    * left exactly as it was found.
    */
   template <typename... Args>
-  [[nodiscard]] result<T &> try_emplace_at(size_type index,
-                                                                 Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_emplace_at(size_type index, Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > this->len_)
       return reloco::unexpected(error::out_of_bounds);
     if (index == this->len_)
@@ -2259,8 +2254,7 @@ public:
   }
 
 private:
-  template <typename... Args>
-  result<T &> try_emplace_front_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+  template <typename... Args> result<T &> try_emplace_front_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)
@@ -2283,8 +2277,7 @@ private:
     }
   }
 
-  template <typename... Args>
-  result<T &> try_emplace_back_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
+  template <typename... Args> result<T &> try_emplace_back_slow(Args &&...args) noexcept RELOCO_LIFETIMEBOUND {
     const std::size_t new_cap = this->cap_ == 0 ? 8 : (this->cap_ * 3 + 1) / 2;
     auto res = try_reserve(new_cap);
     if (!res)

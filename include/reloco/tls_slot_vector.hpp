@@ -337,8 +337,7 @@ public:
 
   /** @brief Fails with `error::not_found` if this context has no value
    * for `(T, Tag)` yet. */
-  template <typename T, typename Tag>
-  [[nodiscard]] result<T &> try_find() & noexcept RELOCO_LIFETIMEBOUND {
+  template <typename T, typename Tag> [[nodiscard]] result<T &> try_find() & noexcept RELOCO_LIFETIMEBOUND {
     std::size_t index = tls_slot_index<T, Tag>::get();
     unique_lock<Lock> locked(lock_);
     RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
@@ -627,8 +626,8 @@ public:
   /** @brief See `tls_slot_vector::get_or_create`; lazily creates this
    * context's vector itself (through @p alloc) first, if needed. */
   template <typename T, typename Tag2>
-  [[nodiscard]] static result<T &>
-  get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(), T initial = T{}) noexcept {
+  [[nodiscard]] static result<T &> get_or_create(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+                                                 T initial = T{}) noexcept {
     auto vec = ensure_vector(alloc);
     if (!vec)
       return reloco::unexpected(vec.error());
