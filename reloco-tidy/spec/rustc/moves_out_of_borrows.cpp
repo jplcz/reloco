@@ -45,6 +45,28 @@ void bad_move_out_of_reference(toy::box<int> &r) {
   sink(*x);
 }
 
+// case: bad move_out_of_returned_reference
+// borrowck/issue-20801.rs (`*mut_ref()`): a move out of what a returned `&'static mut T` refers to (E0507).
+namespace mob {
+inline toy::box<int> &mut_ref() {
+  RULES_UNSAFE("one thread calls it, and each caller ends its use before the next call") {
+    static toy::box<int> global = toy::box<int>::make(0);
+    return global;
+  }
+}
+} // namespace mob
+void bad_move_out_of_returned_reference() {
+  toy::box<int> a = std::move(mob::mut_ref()); // expect: reloco-borrow
+  sink(*a);
+}
+
+// case: bad move_out_of_reference_in_closure
+// borrowck/cannot-move-out-of-borrowed-ref-closure.rs: `|| *v` moves out of what the captured reference refers to.
+void bad_move_out_of_reference_in_closure(toy::box<int> &v) {
+  auto f = [&v] { return toy::box<int>(std::move(v)); }; // expect: reloco-borrow
+  sink(*f());
+}
+
 // case: good take_out_of_reference
 // nll/cannot-move-block-spans.rs, with mem::replace
 void good_take_out_of_reference(toy::box<int> &r) {
@@ -108,8 +130,9 @@ void bad_move_field_out_of_self() {
 }
 
 // case: bad move_out_of_closure_capture
-// moves/moves-based-on-type-move-out-of-closure-env-issue-1965.rs, borrowck/borrowck-move-by-capture.rs: a closure
-// may be called again (Rust's Fn and FnMut), so it cannot give its capture away.
+// moves/moves-based-on-type-move-out-of-closure-env-issue-1965.rs, borrowck/borrowck-move-by-capture.rs,
+// borrowck/issue-87456-point-to-closure.rs: a closure may be called again (Rust's Fn and FnMut), so it cannot give
+// its capture away.
 void bad_move_out_of_closure_capture() {
   auto i = toy::box<int>::make(3);
   auto f = [i = std::move(i)]() mutable { mob::consume(std::move(i)); }; // expect: reloco-borrow

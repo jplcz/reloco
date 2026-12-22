@@ -112,9 +112,17 @@ public:
   bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
                          RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
-    watch_.on_ready([this](io_events ev) noexcept { on_ready(ev); });
+    // The handlers reach this awaiter through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
+        "with it, so they never run on a dead awaiter") {
+      auto *const self = this;
+      watch_.on_ready([self](io_events ev) noexcept { self->on_ready(ev); });
+      if (cancel_) {
+        slot_.on_cancel([self]() noexcept { self->on_cancel(); });
+      }
+    }
     if (cancel_) {
-      slot_.on_cancel([this]() noexcept { on_cancel(); });
       RELOCO_UNSAFE(
           "cancel_ is not null (checked above) and is the signal wait_ready/sleep_until took by lifetimebound "
           "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
@@ -192,9 +200,17 @@ public:
   bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
                          RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
-    timer_.on_expiry([this]() noexcept { on_expiry(); });
+    // The handlers reach this awaiter through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
+        "with it, so they never run on a dead awaiter") {
+      auto *const self = this;
+      timer_.on_expiry([self]() noexcept { self->on_expiry(); });
+      if (cancel_) {
+        slot_.on_cancel([self]() noexcept { self->on_cancel(); });
+      }
+    }
     if (cancel_) {
-      slot_.on_cancel([this]() noexcept { on_cancel(); });
       RELOCO_UNSAFE(
           "cancel_ is not null (checked above) and is the signal wait_ready/sleep_until took by lifetimebound "
           "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
@@ -277,9 +293,17 @@ public:
   bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
                          RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
-    waiter_.on_set([this]() noexcept { on_set(); });
+    // The handlers reach this awaiter through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
+        "with it, so they never run on a dead awaiter") {
+      auto *const self = this;
+      waiter_.on_set([self]() noexcept { self->on_set(); });
+      if (cancel_) {
+        slot_.on_cancel([self]() noexcept { self->on_cancel(); });
+      }
+    }
     if (cancel_) {
-      slot_.on_cancel([this]() noexcept { on_cancel(); });
       RELOCO_UNSAFE("cancel_ is not null (checked above) and is the signal wait_event took by lifetimebound "
                     "reference, which outlives this awaiter; the slot disconnects when the awaiter settles or dies") {
         slot_.connect(*cancel_);
@@ -396,15 +420,23 @@ public:
   ~timeout_awaiter() = default;
 
   [[nodiscard]] bool await_ready() noexcept {
-    timer_.on_expiry([this]() noexcept {
-      expired_.store(true, std::memory_order_release);
-      (void)signal_.emit();
-    });
+    // The handlers reach this awaiter through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
+        "with it, so they never run on a dead awaiter") {
+      auto *const self = this;
+      timer_.on_expiry([self]() noexcept {
+        self->expired_.store(true, std::memory_order_release);
+        (void)self->signal_.emit();
+      });
+      if (outer_) {
+        outer_slot_.on_cancel([self]() noexcept { (void)self->signal_.emit(); });
+      }
+    }
     RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
       timer_.start_at(*reactor_, deadline_);
     }
     if (outer_) {
-      outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
       RELOCO_UNSAFE("outer_ is not null (checked above) and is the signal timeout took by lifetimebound reference, "
                     "which outlives this awaiter") {
         outer_slot_.connect(*outer_);
@@ -555,8 +587,13 @@ template <typename Reactor, typename T = void> class RELOCO_POINTER task_handle 
 public:
   explicit task_handle(const Reactor &r RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : reactor_(std::addressof(r)), start_(r), reap_(r), finished_(r) {
-    start_.on_run([this]() noexcept { driver_.resume(); });
-    reap_.on_run([this]() noexcept { reap(); });
+    // The handlers reach this handle through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("a task_handle does not move (it is neither copyable nor movable), and its start_ and reap_ "
+                  "callbacks die with it, so they never run on a dead handle") {
+      auto *const self = this;
+      start_.on_run([self]() noexcept { self->driver_.resume(); });
+      reap_.on_run([self]() noexcept { self->reap(); });
+    }
   }
   ~task_handle() { driver_ = reloco::local_task<void>{}; } // a running task is destroyed with it
   task_handle(const task_handle &) = delete;
@@ -600,9 +637,7 @@ public:
   [[nodiscard]] const typename Reactor::event &finished() const & noexcept RELOCO_LIFETIMEBOUND { return finished_; }
 
   /** @brief The outcome, once finished (moved out: a second call yields `invalid_state`). */
-  [[nodiscard]] result<T> take() noexcept {
-    return std::exchange(outcome_, reloco::unexpected(error::invalid_state));
-  }
+  [[nodiscard]] result<T> take() noexcept { return std::exchange(outcome_, reloco::unexpected(error::invalid_state)); }
 
   /** @brief `co_await`: waits until the task finishes, and yields its outcome (`take`). */
   [[nodiscard]] reloco::local_task<T> join() noexcept {

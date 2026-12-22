@@ -36,6 +36,7 @@
  * reactor allows from anywhere (`post`, `notify`, `stop`), which ends in `interrupt`, an atomic flag.
  */
 
+#include "../ptr.hpp"
 #include "reactor.hpp"
 
 #include <atomic>
@@ -213,7 +214,7 @@ result<void> manual_platform::attach(backend_type &, Watch &w, source_type sourc
   if (!source) {
     return reloco::unexpected(error::invalid_argument);
   }
-  watch_base *const self = std::addressof(static_cast<watch_base &>(w)); // before d borrows w
+  watch_base *const self = ptr::from_mut(static_cast<watch_base &>(w)); // holds no borrow of w
   watch_data &d = w.platform_data();
   d.watch = self;
   d.source = source;

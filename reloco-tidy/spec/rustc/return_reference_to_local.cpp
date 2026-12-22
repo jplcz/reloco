@@ -64,6 +64,38 @@ void bad_borrowed_universal_error_2() {
   sink(e515::universal_2(o));
 }
 
+// case: bad local_returned_from_method_shadowing_parameter
+// nll/issue-52534-1.rs (Test::bar, foo, foobar): `fn bar(&self, x: &u32) -> &u32 { let x = 22; &x }`, a local that
+// shadows the parameter the result was elided to.
+namespace e515 {
+struct test52534 {
+  const unsigned &bar(const unsigned &x [[clang::lifetimebound]]) const {
+    (void)x;
+    const unsigned y = 22;
+    return y; // expect: reloco-borrow
+  }
+};
+} // namespace e515
+void bad_local_returned_from_method_shadowing_parameter() {
+  const e515::test52534 t;
+  const unsigned x = 1;
+  sink(t.bar(x));
+}
+
+// case: bad reference_to_local_wrapped_and_returned
+// nll/issue-52534-1.rs (baz): `&&x`, a reference to a temporary holding a reference to the local.
+namespace e515 {
+inline toy::ref<unsigned> wrapped_local(const unsigned &x) {
+  (void)x;
+  const unsigned y = 22;
+  return toy::ref<unsigned>(y); // expect: reloco-borrow
+}
+} // namespace e515
+void bad_reference_to_local_wrapped_and_returned() {
+  const unsigned x = 1;
+  sink(e515::wrapped_local(x).get());
+}
+
 // case: bad borrowed_universal_error
 // nll/borrowed-universal-error.rs: `gimme(&(v,))` returns a reference into a temporary tuple.
 namespace e515 {
@@ -107,7 +139,7 @@ inline toy::span<int> tail_of_local() {
   vec.push(1);
   vec.push(2);
   const toy::span<int> tail(vec); // expect: reloco-borrow @a
-  return tail; // expect: reloco-borrow @a
+  return tail;                    // expect: reloco-borrow @a
 }
 } // namespace e515
 void bad_borrowck_vec_pattern_element_loan() { sink(static_cast<long>(e515::tail_of_local().size())); }
@@ -120,7 +152,7 @@ inline int &element_of_local() {
   vec.push(1);
   vec.push(2);
   const toy::span<int> tail(vec); // expect: reloco-borrow @a
-  return tail[1]; // expect: reloco-borrow @a
+  return tail[1];                 // expect: reloco-borrow @a
 }
 } // namespace e515
 void bad_borrowck_vec_pattern_tail_element_loan() { sink(e515::element_of_local()); }

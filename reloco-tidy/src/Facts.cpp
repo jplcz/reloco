@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Facts.h"
+#include "SendSync.h"
 #include "StaticString.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -223,12 +224,29 @@ bool Facts::dropUses(QualType t) {
   if (auto s = stdDropUses(def)) {
     result = *s;
   } else {
+    // Members of anonymous unions and structs (`union { T m_value; E m_error; }`) are the class's own.
+    llvm::SmallVector<const FieldDecl *, 8> fields;
+    for (const FieldDecl *f : def->fields()) {
+      if (const CXXRecordDecl *anon = f->getType()->getAsCXXRecordDecl(); anon && anon->isAnonymousStructOrUnion())
+        fields.append(anon->field_begin(), anon->field_end());
+      else
+        fields.push_back(f);
+    }
     const CXXDestructorDecl *dd = def->getDestructor();
     if (dd && dd->isUserProvided()) {
+      // Rust's drop check: an `impl Drop` may use every borrow its type holds, whatever its body does. Only what a
+      // container holds as its generic elements, or through a pointer to storage it owns, is exempt (Rust's
+      // `#[may_dangle] T` on Vec and Box): there the body says what destroying them uses.
+      for (const FieldDecl *f : fields) {
+        const QualType ft = f->getType();
+        if (!result && !ft->isPointerType() && !genericValueField(f) && (ft->isReferenceType() || carrier(ft)))
+          result = true;
+      }
       const FunctionDecl *body = nullptr;
-      result = !dd->hasBody(body) || bodyUsesBorrows(body->getBody(), 0);
+      if (!result)
+        result = !dd->hasBody(body) || bodyUsesBorrows(body->getBody(), 0);
     }
-    for (const FieldDecl *f : def->fields())
+    for (const FieldDecl *f : fields)
       if (!result)
         result = dropUses(f->getType());
     for (const CXXBaseSpecifier &b : def->bases())
@@ -896,21 +914,12 @@ bool Facts::writesObject(const CXXMethodDecl *md) {
     return *stated;
   if (llvm::isa<CXXDestructorDecl>(md))
     return true;
-  if (md->isConst())
-    return false; // `mutable` state aside, a const member cannot change the object
-  const CXXMethodDecl *key = md->getCanonicalDecl();
-  if (auto known = recall(writes_, key))
-    return *known;
-  const Stmt *body = bodyOf(md);
-  if (!body)
-    return true;
-  if (depth_ > maxDepth)
-    return cutoff(true);
-  const unsigned before = enter(writes_, key, false); // recursion through itself adds nothing
-  ++depth_;
-  const bool result = exprWritesObject(body, depth_);
-  --depth_;
-  return settle(writes_, key, result, before);
+  // Rust's receivers: a const member is `&self` (`mutable` state aside, it cannot change the object), any other is
+  // `&mut self`, whatever its body does: its signature lends the object mutably. An atomic or a lock synchronizes
+  // itself: its members are `&self` (Rust's `AtomicUsize::fetch_add`, `Mutex::lock`).
+  if (md->isConst() || SendSync::selfSynchronizing(getRecordType(md->getParent())))
+    return false;
+  return true;
 }
 
 bool Facts::exprWritesObject(const Stmt *s, int) {
@@ -1035,6 +1044,31 @@ bool Facts::writesParam(const FunctionDecl *fd, unsigned i) {
   return result;
 }
 
+bool Facts::ownerDeref(const CXXMethodDecl *md) {
+  if (!md || md->getNumParams() != 0 || md->getParent()->isLambda())
+    return false;
+  const CXXMethodDecl *star = md;
+  if (md->getOverloadedOperator() == OO_Arrow) {
+    star = nullptr;
+    for (const auto *d : md->getParent()->decls())
+      if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(d);
+          m && m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0 && m->isConst() == md->isConst())
+        star = m;
+  } else if (md->getOverloadedOperator() != OO_Star) {
+    return false;
+  }
+  if (!star || memberResult(star) != ResultFrom::object)
+    return false;
+  const CXXRecordDecl *rd = md->getParent();
+  // A pointer class (`value_ref`, `[[gsl::Pointer]]`) reaches what it points to, not a part of itself.
+  if (rd->hasAttr<PointerAttr>())
+    return false;
+  for (const FieldDecl *f : rd->fields())
+    if (f->getAccess() == AS_public)
+      return false;
+  return true;
+}
+
 bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -1059,8 +1093,17 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
       if (depth > 8)
         return false;
       e = e->IgnoreParenImpCasts();
-      for (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && !me->isArrow(); me = llvm::dyn_cast<MemberExpr>(e))
-        e = me->getBase()->IgnoreParenImpCasts();
+      for (const auto *me = llvm::dyn_cast<MemberExpr>(e); me; me = llvm::dyn_cast<MemberExpr>(e)) {
+        const Expr *base = me->getBase()->IgnoreParenImpCasts();
+        // `box->f`: `(*box).f`, a part of the owner.
+        if (me->isArrow()) {
+          const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(base);
+          if (!oc || oc->getOperator() != OO_Arrow ||
+              !facts->ownerDeref(llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee())))
+            break;
+        }
+        e = base;
+      }
       const Expr *obj = nullptr;
       const CXXMethodDecl *md = nullptr;
       if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
@@ -1070,6 +1113,8 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
         obj = oc->getArg(0);
         md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       }
+      if (obj && facts->ownerDeref(md) && !obj->getType()->isPointerType())
+        return at(obj, depth + 1); // `*box`, `box->`: what the owner holds (Rust's Box deref)
       if (!obj || !md || md->isConst() || !e->isLValue() || obj->getType()->isPointerType() ||
           !(static_cast<int>(facts->memberResult(md)) & static_cast<int>(ResultFrom::object)))
         return false;
@@ -3252,6 +3297,20 @@ bool Facts::memberResultInner(const CXXMethodDecl *md) {
   v.TraverseStmt(const_cast<Stmt *>(body));
   --depth_;
   return settle(memberInner_, key, v.level >= 2 && v.level != noLevel, before);
+}
+
+bool Facts::closureWritesCaptures(const CXXMethodDecl *op) {
+  const CXXRecordDecl *rd = op ? op->getParent() : nullptr;
+  const Stmt *body = op ? bodyOf(op) : nullptr;
+  if (!rd || !rd->isLambda() || !body)
+    return false;
+  for (const LambdaCapture &c : rd->captures()) {
+    if (c.capturesThis() && c.getCaptureKind() == LCK_This && exprWritesObject(body, 0))
+      return true;
+    if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && writesVia(body, c.getCapturedVar(), 0))
+      return true;
+  }
+  return false;
 }
 
 bool Facts::lambdaWritesCapture(const LambdaExpr *le, const ValueDecl *captured) {

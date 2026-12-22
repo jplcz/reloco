@@ -51,11 +51,11 @@ void bad_std_function_resets_itself() {
 // case: bad inplace_function_resets_itself run
 void bad_inplace_function_resets_itself() {
   reloco::inplace_function<long(), 64> cb;
-  cb = [&cb, s = std::string(40, 'x')]() noexcept { // expect: reloco-borrow
+  cb = [&cb, s = std::string(40, 'x')]() noexcept { // expect: reloco-borrow @self
     cb.reset();
     return static_cast<long>(s.at(0));
   };
-  sink(cb());
+  sink(cb()); // expect: reloco-borrow @self
 }
 
 // case: good callable_reset_after_call run

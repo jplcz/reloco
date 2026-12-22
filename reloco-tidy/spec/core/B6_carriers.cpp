@@ -144,9 +144,9 @@ void good_element_pointer_before_clear() {
   l.clear();
 }
 
-// case: good destructor_touching_no_borrow run
-// Its destructor touches only its flag: destroying it does not use the borrow, which ends at its last use (Rust:
-// a Result<&T, E> holds nothing its drop reads).
+// case: bad destructor_touching_no_borrow
+// A user-written destructor uses the borrows its class holds, whatever its body touches (Rust: a type with `impl
+// Drop` keeps its borrows alive until it is dropped, E0506; only std's `may_dangle` opts out).
 namespace b6_drop {
 struct found {
   const toy::str &at;
@@ -154,11 +154,11 @@ struct found {
   ~found() { ok = false; }
 };
 } // namespace b6_drop
-void good_destructor_touching_no_borrow() {
+void bad_destructor_touching_no_borrow() {
   toy::str s(40);
   const b6_drop::found f{s, true};
   sink(f.ok ? f.at[0] : 0);
-  s = toy::str(8);
+  s = toy::str(8); // expect: reloco-borrow
   sink(s[0]);
 }
 

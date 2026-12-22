@@ -167,19 +167,20 @@ void bad_drop_in_loop() {
   bool base = true;
   rc::wrapper_with_drop wrapper(base);
   for (int i = 0; i < 2; ++i) {
-    base = false; // expect: reloco-borrow
-    wrapper = rc::wrapper_with_drop(base);
+    base = false; // expect: reloco-borrow @a
+    // E0499 too: the old wrapper, dropped by the assignment, still holds base.
+    wrapper = rc::wrapper_with_drop(base); // expect: reloco-borrow @a
   }
 }
 
-// case: good unboxed_closure_read_while_borrowed_mutably
+// case: bad unboxed_closure_read_while_borrowed_mutably
 // borrowck/borrowck-unboxed-closures.rs (a): calling a closure while `g = &mut f` is alive. Rust rejects it (E0502)
-// for the declared `&mut`; `use_mut_of` writes nothing through `g`, so rule B1 derives a shared borrow.
-void good_unboxed_closure_read_while_borrowed_mutably() {
+// for the declared `&mut`, whatever `use_mut_of` does with it.
+void bad_unboxed_closure_read_while_borrowed_mutably() {
   int n = 0;
   auto f = [&n](int a, int b) { return n + a + b; };
   auto &g = f;
-  sink(f(1, 2));
+  sink(f(1, 2)); // expect: reloco-borrow
   rc::use_mut_of(g);
 }
 
@@ -359,8 +360,8 @@ void bad_mut_borrow_in_loop() {
   int arg = 0;
   rc::keeper k;
   for (int i = 0; i < 2; ++i) {
-    k.keep(arg);
-    arg += 1; // expect: reloco-borrow
+    k.keep(arg); // expect: reloco-borrow @a
+    arg += 1;    // expect: reloco-borrow @a
   }
 }
 

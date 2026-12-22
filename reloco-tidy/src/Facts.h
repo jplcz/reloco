@@ -86,6 +86,10 @@ public:
   enum class ResultFrom { nothing = 0, object = 1, objectsBorrows = 2, both = 3 };
   ResultFrom memberResult(const clang::CXXMethodDecl *md);
 
+  // `operator*`/`operator->` of an owner (a `Box`): what it hands out is a part of the object, as Rust's built-in
+  // `Box` deref. Not a pointer class (`value_ref`), nor a class with public fields (a plain aggregate).
+  bool ownerDeref(const clang::CXXMethodDecl *md);
+
   // A borrow carried by parameter `i` may reach the result (a reference, pointer or carrier); for a constructor,
   // the object being built. Without a body: whenever both can carry one.
   // itself: the argument itself (what a reference parameter refers to, what a pointer points to) reaches it, not
@@ -155,6 +159,11 @@ public:
 
   // What a lambda's body does to a by-reference capture when it is called.
   bool lambdaWritesCapture(const clang::LambdaExpr *le, const clang::ValueDecl *captured);
+  // A closure class's call operator `op` writes what it captured by reference, or the object through `this`: it is
+  // Rust's FnMut, which a shared (`Fn`) call may not run.
+  bool closureWritesCaptures(const clang::CXXMethodDecl *op);
+  // A closure capturing `this` writes the object through it.
+  bool lambdaWritesThis(const clang::LambdaExpr *le) { return exprWritesObject(le->getBody(), 0); }
   // The body writes the variable (or what it refers to): assigns, increments, calls a mutating member, passes it on
   // by non-const reference.
   bool bodyWrites(const clang::Stmt *body, const clang::ValueDecl *v) { return writesVia(body, v, 0); }

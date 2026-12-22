@@ -107,9 +107,17 @@ public:
   bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
                          RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
-    watch_.on_ready([this](io_events) noexcept { on_ready(); });
+    // The handlers reach this awaiter through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
+        "with it, so they never run on a dead awaiter") {
+      auto *const self = this;
+      watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
+      if (cancel_) {
+        slot_.on_cancel([self]() noexcept { self->on_cancel(); });
+      }
+    }
     if (cancel_) {
-      slot_.on_cancel([this]() noexcept { on_cancel(); });
       RELOCO_UNSAFE("cancel_ is not null (checked above) and outlives this awaiter; the slot disconnects when the "
                     "awaiter settles or dies") {
         slot_.connect(*cancel_);

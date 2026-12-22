@@ -1291,11 +1291,16 @@ private:
 template <typename Reactor> class io_timeout_signal {
 public:
   explicit io_timeout_signal(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), signal_(r) {
-    timer_.on_expiry([this]() noexcept {
-      expired_.store(true, std::memory_order_release);
-      (void)signal_.emit();
-    });
-    outer_slot_.on_cancel([this]() noexcept { (void)signal_.emit(); });
+    // The handlers reach this signal through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("an io_timeout_signal does not move (it is neither copyable nor movable), and its timer and slot "
+                  "die with it, so their handlers never run on a dead signal") {
+      auto *const self = this;
+      timer_.on_expiry([self]() noexcept {
+        self->expired_.store(true, std::memory_order_release);
+        (void)self->signal_.emit();
+      });
+      outer_slot_.on_cancel([self]() noexcept { (void)self->signal_.emit(); });
+    }
   }
   io_timeout_signal(const io_timeout_signal &) = delete;
   io_timeout_signal &operator=(const io_timeout_signal &) = delete;

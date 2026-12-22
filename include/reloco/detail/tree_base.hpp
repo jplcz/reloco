@@ -482,8 +482,7 @@ public:
    * parameter accepts both lvalues (one copy) and rvalues (moved in with
    * no extra copy) uniformly.
    */
-  [[nodiscard]] result<value_type &>
-  try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<value_type &> try_insert(value_type value) & noexcept RELOCO_LIFETIMEBOUND {
     const KeyOf key_of{};
     const key_type &key = key_of(value);
 
@@ -546,8 +545,7 @@ public:
   }
 
   template <typename Key>
-  [[nodiscard]] result<const value_type &>
-  try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const value_type &> try_find(const Key &key) const & noexcept RELOCO_LIFETIMEBOUND {
     header *node = find_node(key);
     if (!node)
       return reloco::unexpected(error::not_found);
@@ -891,14 +889,15 @@ private:
   }
 
   [[nodiscard]] value_type pop_node(header *node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    value_type value(std::move(value_of(node)));
-    unlink_node(node);
-    RELOCO_UNSAFE("node was just unlinked from this tree and its value moved out: nothing else reaches it, and it was "
-                  "allocated through alloc_") {
+    RELOCO_UNSAFE("takes the value out of node, a live node of this tree (Rust's ptr::read), then unlinks node: "
+                  "nothing else reaches it, so destroying the moved-from value and freeing it through alloc_ is "
+                  "the only use left") {
+      value_type value(std::move(value_of(node)));
+      unlink_node(node);
       bst_destroy_node(alloc_, metadata_for<T>, *get_type_operations_for<T>(), node);
+      --size_;
+      return value;
     }
-    --size_;
-    return value;
   }
 
   /**

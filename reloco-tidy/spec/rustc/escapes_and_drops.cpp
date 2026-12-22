@@ -50,7 +50,8 @@ inline void drop_box(toy::box<int> b) { sink(*b); }
 } // namespace ed
 
 // case: bad regions_escape_bound_fn
-// borrowck/regions-escape-bound-fn.rs, issue-45983.rs: `with_int(|y| x = Some(y))` keeps the closure's argument,
+// borrowck/regions-escape-bound-fn.rs, regions-escape-bound-fn-2.rs, regions-escape-unboxed-closure.rs,
+// issue-45983.rs: `with_int(|y| x = Some(y))` keeps the closure's argument,
 // which borrows a local of `with_int`, in `x`. reloco-tidy reports it where `with_int` hands the closure its local.
 namespace ed {
 // `fn with_int<F: FnOnce(&isize)>(f: F)`
@@ -205,7 +206,8 @@ void bad_same_var_after_borrow() {
 }
 
 // case: bad same_var_after_move_in_closure
-// borrowck/borrowck-multiple-captures.rs (same_var_after_move): `drop(x); drop(x);` in the closure body.
+// borrowck/borrowck-multiple-captures.rs (same_var_after_move), borrowck-describe-lvalue.rs: `drop(x); drop(x);`
+// in the closure body.
 void bad_same_var_after_move_in_closure() {
   toy::box<int> x = toy::box<int>::make(1);
   auto c = [x = std::move(x)]() mutable {

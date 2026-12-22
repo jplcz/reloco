@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <new>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -107,6 +108,9 @@ public:
   span() = default;
   RULES_UNSAFE("callers pass n live elements that outlive the span") span(T *p, std::size_t n) : p_(p), n_(n) {}
   explicit span(vec<T> &v) : p_(v.data()), n_(v.size()) {}
+  // A shared view (Rust's `&v[..]`) of a vector of the non-const element type.
+  template <typename U = T, std::enable_if_t<std::is_const_v<U>, int> = 0>
+  explicit span(const vec<std::remove_const_t<U>> &v) : p_(v.data()), n_(v.size()) {}
   T &operator[](std::size_t i) const {
     if (i >= n_)
       std::abort();

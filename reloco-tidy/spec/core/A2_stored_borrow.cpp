@@ -193,7 +193,7 @@ void good_reference_through_arrow_outlives_holder() {
 namespace a2 {
 // Copy assignment of a member copies the view: the object keeps what the other object's view borrows.
 struct viewer {
-  toy::span<int> view;
+  toy::span<const int> view; // Rust: `&'a [i32]`, a shared view
   void adopt(const viewer &other) { view = other.view; }
 };
 } // namespace a2
@@ -202,9 +202,9 @@ struct viewer {
 void good_copy_assigned_view_outlives_source_object() {
   toy::vec<int> v;
   v.push(7);
-  a2::viewer kept{toy::span<int>(v)};
+  a2::viewer kept{toy::span<const int>(v)};
   {
-    const a2::viewer short_lived{toy::span<int>(v)};
+    const a2::viewer short_lived{toy::span<const int>(v)};
     kept.adopt(short_lived);
   } // `short_lived` dies; `kept` borrows `v`, not `short_lived`
   sink(kept.view[0]);
@@ -214,11 +214,11 @@ void good_copy_assigned_view_outlives_source_object() {
 void bad_copy_assigned_view_outlives_target() {
   toy::vec<int> w;
   w.push(1);
-  a2::viewer kept{toy::span<int>(w)};
+  a2::viewer kept{toy::span<const int>(w)};
   {
     toy::vec<int> v;
     v.push(7);
-    const a2::viewer short_lived{toy::span<int>(v)}; // expect: reloco-borrow @dies
+    const a2::viewer short_lived{toy::span<const int>(v)}; // expect: reloco-borrow @dies
     kept.adopt(short_lived);
   }
   sink(kept.view[0]); // expect: reloco-borrow @dies

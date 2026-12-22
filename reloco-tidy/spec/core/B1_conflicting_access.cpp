@@ -232,10 +232,12 @@ void good_mutable_argument_with_unrelated_borrow() {
   sink(v[1]);
 }
 
-// case: good overlapping_arguments_callee_only_reads run
-void good_overlapping_arguments_callee_only_reads() {
+// case: bad overlapping_arguments_callee_only_reads
+// Rust judges by the signature: `fn size_plus(of: &mut Vec<i32>, x: &i32)` called as `size_plus(&mut v, &v[1])`
+// is E0502, though the body never writes through `of`.
+void bad_overlapping_arguments_callee_only_reads() {
   toy::vec<int> v = b1::numbers(2);
-  sink(b1::size_plus(v, v[1])); // `of` is a non-const reference, but `size_plus` never writes through it
+  sink(b1::size_plus(v, v[1])); // expect: reloco-borrow
 }
 
 // case: bad scalar_write_while_borrowed
@@ -317,11 +319,13 @@ struct holder {
 };
 } // namespace b1
 
-// case: good accessor_passing_member_by_reference_is_not_a_write run
-void good_accessor_passing_member_by_reference_is_not_a_write() {
+// case: bad accessor_passing_member_by_reference_is_not_a_write
+// Rust judges by the signature: `get(&mut self)` lends `h` mutably while `first` borrows `h.items` (E0499), though
+// the body writes nothing.
+void bad_accessor_passing_member_by_reference_is_not_a_write() {
   b1::holder h;
-  int &first = h.items[0];
-  const b1::handle k = h.get();
+  int &first = h.items[0];         // expect: reloco-borrow @a
+  const b1::handle k = h.get();    // expect: reloco-borrow @a
   RULES_UNSAFE("k.to points to h.items, which is alive") { sink(first + static_cast<long>(k.to->size())); }
 }
 
@@ -630,7 +634,11 @@ struct chain {
 void good_raw_pointer_argument_from_the_receiver() {
   b1::chain c;
   b1::link_node n;
-  RULES_UNSAFE("the chain's last node is live") { c.insert_after(c.last(), n); }
+  // `last` is `&mut self`: take the raw pointer first (Rust: two-phase borrows allow no `&mut` inside the call).
+  RULES_UNSAFE("the chain's last node is live") {
+    b1::link_node *const at = c.last();
+    c.insert_after(at, n);
+  }
   sink(c.head.value);
 }
 

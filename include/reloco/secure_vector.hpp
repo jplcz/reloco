@@ -249,21 +249,20 @@ public:
 
   /** @brief Resizes to @p count elements; new elements are default-constructed, removed ones wiped. */
   [[nodiscard]] result<void> try_resize(size_type count) & noexcept {
-    return resize_with(count, [this](size_type n) noexcept { return data_.try_resize(n); });
+    return resize_with(count, [](auto &data, size_type n) noexcept { return data.try_resize(n); });
   }
 
   /** @brief Resizes to @p count elements; new elements copy @p value, removed ones are wiped. */
   [[nodiscard]] result<void> try_resize(size_type count, const T &value) & noexcept {
     // @p value may alias an element of this buffer, which growth wipes.
     T local = value;
-    auto res = resize_with(count, [this, &local](size_type n) noexcept { return data_.try_resize(n, local); });
+    auto res = resize_with(count, [&local](auto &data, size_type n) noexcept { return data.try_resize(n, local); });
     secure_wipe(local);
     return res;
   }
 
   /** @brief Inserts @p value at @p index, shifting later elements up; wipes @p value after use. */
-  [[nodiscard]] result<T &> try_insert_at(size_type index,
-                                                                T value) & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_insert_at(size_type index, T value) & noexcept RELOCO_LIFETIMEBOUND {
     if (index > data_.size()) {
       secure_wipe(value);
       return reloco::unexpected(error::out_of_bounds);
@@ -306,25 +305,15 @@ public:
   // Element access: fallible tier (reloco::result instead of trapping)
   // -------------------------------------------------------------------------
 
-  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.try_at(index);
-  }
+  [[nodiscard]] result<T &> try_at(size_type index) & noexcept RELOCO_LIFETIMEBOUND { return data_.try_at(index); }
   [[nodiscard]] result<const T &> try_at(size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
     return data_.try_at(index);
   }
 
-  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.try_front();
-  }
-  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.try_front();
-  }
-  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.try_back();
-  }
-  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND {
-    return data_.try_back();
-  }
+  [[nodiscard]] result<T &> try_front() & noexcept RELOCO_LIFETIMEBOUND { return data_.try_front(); }
+  [[nodiscard]] result<const T &> try_front() const & noexcept RELOCO_LIFETIMEBOUND { return data_.try_front(); }
+  [[nodiscard]] result<T &> try_back() & noexcept RELOCO_LIFETIMEBOUND { return data_.try_back(); }
+  [[nodiscard]] result<const T &> try_back() const & noexcept RELOCO_LIFETIMEBOUND { return data_.try_back(); }
 
   [[nodiscard]] result<T *> try_data() & noexcept RELOCO_LIFETIMEBOUND { return data_.try_data(); }
   [[nodiscard]] result<const T *> try_data() const & noexcept RELOCO_LIFETIMEBOUND { return data_.try_data(); }
@@ -436,7 +425,7 @@ private:
       }
     }
     const size_type old_size = data_.size();
-    auto res = resize(count);
+    auto res = resize(data_, count); // the buffer is lent to the call, not captured (Rust: no `&mut self` twice)
     if (res && count < old_size) {
       wipe_range(count, old_size - count);
     }

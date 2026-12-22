@@ -80,34 +80,69 @@ bool prefix(const Place &a, const Place &b) {
   return true;
 }
 
-// Two places overlap when one contains the other. Behind a reference or pointer (`*data`, a parameter's referent)
-// two sibling fields of the referent are disjoint, as Rust's `&mut data.a` and `&mut data.b`; past a reference or
-// pointer member the path reaches another object, which another member may refer to as well, so it is not followed.
+// Whether a loan reaches past a shared reference member that an access of its first `m` path steps does not go
+// past (Rust: a borrow of `*self.cx` with `cx: &Map` is a copy of the reference; `&mut *self`, or overwriting
+// `self.cx`, leaves it valid, as the borrow's prefixes stop at the shared deref).
+static bool behindSharedReference(const Place &loan, size_t m) {
+  for (size_t j = m == 0 ? 0 : m - 1; j < loan.path.size(); ++j) {
+    const clang::QualType t = loan.path[j]->getType();
+    if (t->isLValueReferenceType() && t->getPointeeType().isConstQualified())
+      return true;
+  }
+  return false;
+}
+
+// Whether an access of place `b` conflicts with a loan of place `a`: when one contains the other. Behind a
+// reference or pointer (`*data`, a parameter's referent) two sibling fields of the referent are disjoint, as Rust's
+// `&mut data.a` and `&mut data.b`; past a reference or pointer member the path reaches another object, which
+// another member may refer to as well, so it is not followed.
 bool overlap(const Place &a, const Place &b) {
   if (a.root != b.root)
     return false;
   // What a reference, pointer, iterator or view refers to is not the variable itself. (An owner's element, `*box`,
   // is the owner's place: Mir lowers it to the owner.)
-  if (a.deref != b.deref)
+  if (a.deref != b.deref) {
+    // Through a reference member of the variable (`*y.r`, Rust's `**y` with `y: Box<&mut i32>`): reached only
+    // through the variable, so it overlaps a borrow of the variable or of the member.
+    const Place &d = a.deref ? a : b;
+    const Place &v = a.deref ? b : a;
+    for (size_t k = 0; k < d.path.size(); ++k)
+      if (d.path[k]->getType()->isReferenceType()) {
+        const size_t n = std::min(k + 1, v.path.size());
+        for (size_t i = 0; i < n; ++i)
+          if (d.path[i] != v.path[i])
+            return false;
+        return !(a.deref && behindSharedReference(a, v.path.size()));
+      }
     return false;
-  if (!a.deref)
-    return prefix(a, b) || prefix(b, a);
+  }
+  if (!a.deref) {
+    const size_t n = std::min(a.path.size(), b.path.size());
+    for (size_t i = 0; i < n; ++i)
+      if (a.path[i] != b.path[i])
+        // Two members of one union are the same storage (Rust: `&u.a` and `u.b` conflict).
+        return a.path[i]->getParent()->isUnion() && a.path[i]->getParent() == b.path[i]->getParent();
+    return b.path.size() > a.path.size() || !behindSharedReference(a, b.path.size()); // one contains the other
+  }
   const size_t n = std::min(a.path.size(), b.path.size());
   for (size_t i = 0; i < n; ++i) {
     if (a.path[i] == b.path[i]) {
       const clang::QualType t = a.path[i]->getType();
-      if (t->isReferenceType() || t->isPointerType())
-        return true; // beyond here: what the member refers to
+      if ((t->isReferenceType() || t->isPointerType()) && i + 1 < n)
+        return true; // beyond here, for both: what the member refers to
       continue;
     }
     // Two captures of a closure are two variables of the enclosing function: what they refer to is distinct.
     if (i == 0 && llvm::cast<clang::CXXRecordDecl>(a.path[0]->getParent())->isLambda() &&
         llvm::cast<clang::CXXRecordDecl>(b.path[0]->getParent())->isLambda())
       return false;
+    // Two members of one union are the same storage (Rust: `&u.a` and `u.b` conflict).
+    if (a.path[i]->getParent()->isUnion() && a.path[i]->getParent() == b.path[i]->getParent())
+      return true;
     // Sibling fields of one object.
     return false;
   }
-  return true; // one contains the other
+  return b.path.size() > a.path.size() || !behindSharedReference(a, b.path.size()); // one contains the other
 }
 
 class Analysis {
@@ -248,7 +283,10 @@ private:
       for (auto [l, slot] : got) {
         if (x.select && slot && slot != x.select && facts_.slotOf(x.selectIn, slot))
           continue; // held in another slot of the value: not what the result reads
-        out.insert({x.shared ? body_.loans[l].sharedTwin : l, x.into ? x.into : x.keepSlots ? slot : nullptr});
+        out.insert({x.raw      ? body_.loans[l].rawTwin
+                    : x.shared ? body_.loans[l].sharedTwin
+                               : l,
+                    x.into ? x.into : x.keepSlots ? slot : nullptr});
       }
     }
     return out;
@@ -272,6 +310,20 @@ private:
   void step(const Op &op, State &s, const llvm::BitVector *liveAfter) {
     switch (op.kind) {
     case Op::use:
+      if (op.sharedFnMutCall) {
+        if (liveAfter && reported_.insert(op.loc.getRawEncoding()).second)
+          check_.diag(op.loc, "calling a closure that writes its captures through shared (const) access: it needs "
+                              "mutable access (Rust: FnMut called as Fn, E0596); take or hold it non-const");
+        break;
+      }
+      if (op.throughShared) {
+        if (liveAfter && reported_.insert(op.loc.getRawEncoding()).second)
+          check_.diag(op.loc, "cannot %0 what '%1' refers to: it is reached through shared (const) access, which "
+                              "gives no mutable access past a reference (Rust: %2)")
+              << (op.lend ? "lend mutably" : "write") << op.throughShared->getName()
+              << (op.lend ? "E0596" : "E0594");
+        break;
+      }
       if (op.moveOut != Op::MoveOut::none) {
         if (liveAfter)
           reportMoveOut(op);
@@ -717,6 +769,9 @@ private:
       check_.diag(op.loc, "cannot move out of what '%0' shares with its other owners (Rust: E0507, out of an Rc): "
                           "%1, or hold a value that can be taken (a cell or optional)")
           << name << take;
+      break;
+    case Op::MoveOut::returned:
+      check_.diag(op.loc, "cannot move out of what %0 returns by reference (Rust: E0507): %1") << op.moved << take;
       break;
     case Op::MoveOut::none:
       break;

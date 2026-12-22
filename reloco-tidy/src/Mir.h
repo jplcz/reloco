@@ -83,6 +83,7 @@ struct Source {
   const clang::FieldDecl *into = nullptr;
   bool keepSlots = true;
   bool shared = false; // the loans are held through a shared borrow (Loan::shared)
+  bool raw = false;    // held by a raw pointer (Rust's `&raw mut x`): must not dangle, conflicts with nothing
 };
 using Sources = llvm::SmallVector<Source, 2>;
 
@@ -118,8 +119,23 @@ struct Op {
   // (a capture of a reference variable copies what that reference holds).
   std::optional<LocalId> viaHolder;
   // A move out of what the function does not own (Rust: E0507, E0509), reported outside unsafe code.
-  enum class MoveOut { none, behindRef, ofSelf, ofCapture, withDestructor, element, ofShared } moveOut = MoveOut::none;
+  enum class MoveOut {
+    none,
+    behindRef,
+    ofSelf,
+    ofCapture,
+    withDestructor,
+    element,
+    ofShared,
+    returned
+  } moveOut = MoveOut::none;
   const clang::NamedDecl *moved = nullptr; // the member or capture moved, for the message
+  // A write or mutable lend through this reference member, reached through shared (const) access (Rust: E0594,
+  // E0596 through `&&mut T`): reported, nothing else is checked for the op.
+  const clang::FieldDecl *throughShared = nullptr;
+  bool lend = false; // with throughShared: a mutable lend (E0596) rather than a write (E0594)
+  // A closure that writes its captures (Rust's FnMut) called through shared access, as an `Fn` (E0596).
+  bool sharedFnMutCall = false;
   // Stored into a raw pointer member (`root_.next = &root_`, `data_ = inline_buf_`): it carries no borrow of the
   // object it is stored in (Rust's `*mut T` holds no lifetime; dereferencing it is unsafe code's to justify), so a
   // sentinel linking to itself does not lock its own object.

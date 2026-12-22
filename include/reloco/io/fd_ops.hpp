@@ -489,9 +489,14 @@ private:
   enum : int { idle, attempting, done };
 
   void init() noexcept {
-    watch_.on_ready([this](io_events) noexcept { on_ready(); });
-    completion_.on_run([this]() noexcept { deliver(); });
-    slot_.on_cancel([this]() noexcept { request_cancel(); });
+    // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("this operation does not move once initialized, and its watch, completion and slot die with it, "
+                  "so their handlers never run on a dead operation") {
+      auto *const self = this;
+      watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
+      completion_.on_run([self]() noexcept { self->deliver(); });
+      slot_.on_cancel([self]() noexcept { self->request_cancel(); });
+    }
   }
 
   [[nodiscard]] result<void> arm_fresh(int fd) noexcept {

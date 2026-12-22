@@ -74,7 +74,7 @@ void bad_issue_81365_through_deref_method() {
 }
 
 // case: bad issue_81365_through_arrow
-// issue-81365-1.rs with the implicit deref written as `(*this)->`.
+// issue-81365-1.rs with the implicit deref written as `(*this)->`; issue-81365-8.rs (`&(*self).target_field`).
 void dr::Container::bad_borrow_through_arrow() {
   const bool &first = (*this)->target_field; // expect: reloco-borrow @a
   container_field = true;                    // expect: reloco-borrow @a
@@ -103,7 +103,8 @@ void bad_issue_81365_through_a_field() {
 }
 
 // case: bad issue_81365_through_two_derefs
-// issue-81365-3.rs: `Outer: Deref<Target = Container>`, `let first = &self.target_field;` through both.
+// issue-81365-3.rs, issue-81365-4.rs: `Outer: Deref<Target = Container>`, `let first = &self.target_field;`
+// through both.
 namespace dr {
 struct Outer2 {
   Container container;
@@ -126,6 +127,45 @@ void bad_issue_81365_through_a_parameter(dr::Container &c) {
   const bool &first = c->target_field; // expect: reloco-borrow @a
   c.container_field = true;            // expect: reloco-borrow @a
   sink(first);
+}
+
+// case: bad issue_81365_index_through_deref
+// issue-81365-6.rs: `Container: Deref<Target = [()]>`, `let first = &self[0]; self.container_field = true;`.
+namespace dr {
+struct VecContainer {
+  toy::vec<int> target;
+  bool container_field = false;
+  const toy::vec<int> &deref() const [[clang::lifetimebound]] { return target; }
+  void bad_borrow() {
+    const int &first = deref()[0]; // expect: reloco-borrow @a
+    container_field = true;        // expect: reloco-borrow @a
+    sink(first);
+  }
+};
+} // namespace dr
+void bad_issue_81365_index_through_deref() {
+  dr::VecContainer c;
+  c.target.push(1);
+  c.bad_borrow();
+}
+
+// case: bad issue_81365_through_deref_mut
+// issue-81365-11.rs: `let first = &mut self.target_field;` through `DerefMut`, written after the assignment.
+namespace dr {
+struct MutContainer {
+  DerefTarget target;
+  bool container_field = false;
+  DerefTarget &deref_mut() [[clang::lifetimebound]] { return target; }
+  void bad_borrow() {
+    bool &first = deref_mut().target_field; // expect: reloco-borrow @a
+    container_field = true;                 // expect: reloco-borrow @a
+    first = false;                          // expect: reloco-borrow @a
+  }
+};
+} // namespace dr
+void bad_issue_81365_through_deref_mut() {
+  dr::MutContainer c;
+  c.bad_borrow();
 }
 
 // case: good field_borrowed_directly

@@ -251,6 +251,17 @@ private:
         return std::nullopt;
       }
     }
+    // `static_cast<const T &>(x)`, `static_cast<Base &>(x)`: the same object seen as another type.
+    if (const auto *xc = llvm::dyn_cast<ExplicitCastExpr>(e); xc && xc->isGLValue()) {
+      switch (xc->getCastKind()) {
+      case CK_NoOp:
+      case CK_DerivedToBase:
+      case CK_UncheckedDerivedToBase:
+        return placeOf(xc->getSubExpr());
+      default:
+        return std::nullopt;
+      }
+    }
     if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e))
       return varPlace(dre->getDecl());
     if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
@@ -265,6 +276,12 @@ private:
           p.path.push_back(fd);
           return p;
         }
+        // `box->f` is `(*box).f`: a field of what the owner holds.
+        if (const Expr *owner = arrowOwner(me->getBase()))
+          if (auto p = placeOf(owner)) {
+            p->path.push_back(fd);
+            return p;
+          }
         auto p = derefPlace(me->getBase());
         if (p)
           p->path.push_back(fd);
@@ -288,6 +305,9 @@ private:
         return placeOf(ic->getSubExpr());
       return derefPlace(as->getBase());
     }
+    // What an owner holds (`*box`): the owner's own place, so its fields are the owner's parts (Rust's `Box`).
+    if (const Expr *owner = ownerDerefObject(e); owner && e->isLValue())
+      return placeOf(owner);
     // An element a borrowing object hands out (`*it`, `it->x` on an iterator class, `view[i]`): the place behind
     // that object, as `*p` is behind a pointer.
     if (const auto *call = llvm::dyn_cast<CallExpr>(e); call && e->isLValue()) {
@@ -319,6 +339,33 @@ private:
     return std::nullopt;
   }
 
+  // The owner whose `operator*` or `operator->` an expression applies (`*box`, `box->f`'s `box`), when what it hands
+  // out is part of the owner (Rust's `Box`: `(*b).x` and `(*b).y` are disjoint places, both parts of `b`). Only for
+  // an owner whose own fields nothing here can name (none public, outside its members): there the content cannot be
+  // confused with them. Inside its members, or for one with public fields, the result may be any part of the
+  // object (a user `Deref`), so it stays a borrow of all of it.
+  const Expr *ownerDerefObject(const Expr *e) {
+    const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+    if (!oc || oc->getNumArgs() != 1 || (oc->getOperator() != OO_Star && oc->getOperator() != OO_Arrow))
+      return nullptr;
+    const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    const Expr *obj = oc->getArg(0);
+    if (!facts_.ownerDeref(md) || obj->getType()->isPointerType())
+      return nullptr;
+    const CXXRecordDecl *rd = md->getParent();
+    for (const DeclContext *dc = fn_ ? fn_->getDeclContext() : nullptr; dc; dc = dc->getParent())
+      if (const auto *in = llvm::dyn_cast<CXXRecordDecl>(dc); in && in->getCanonicalDecl() == rd->getCanonicalDecl())
+        return nullptr;
+    return obj;
+  }
+
+  // The owner whose `operator->` a pointer-valued expression is (`box->`), not a pointer loaded from what an owner
+  // holds (`(*opt)->`, a raw pointer stored in an optional).
+  const Expr *arrowOwner(const Expr *e) {
+    const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e->IgnoreParens());
+    return oc && oc->getOperator() == OO_Arrow ? ownerDerefObject(oc) : nullptr;
+  }
+
   // `operator->` is `&**this`: what it points to is what the class's `operator*` hands out (an unsafe pointer
   // class's raw `operator->` result carries no lifetime of its own). A `[[gsl::Pointer]]` class's `->` reaches what
   // the pointer borrows (`value_ref`, Rust's `NonNull`).
@@ -339,6 +386,9 @@ private:
   // that capture points to (the enclosing function's variable, as for a capture by reference).
   std::optional<Place> derefPlace(const Expr *e) {
     e = e->IgnoreParens();
+    // `box->`: what the owner holds, a part of the owner (placeOf).
+    if (const Expr *owner = arrowOwner(e))
+      return placeOf(owner);
     // `*this`: the object itself.
     if (llvm::isa<CXXThisExpr>(e->IgnoreParenImpCasts())) {
       Place d;
@@ -558,6 +608,23 @@ private:
       for (const LambdaCapture &c : le->captures()) {
         const Expr *ie = init != le->capture_init_end() ? *init : nullptr;
         ++init;
+        // `[this]`: a reborrow of the whole object, mutably when the body writes it (Rust: a closure using `self`
+        // borrows `*self`, E0502 with a call lent `self.thing`). `[*this]` copies it.
+        if (c.capturesThis() && c.getCaptureKind() == LCK_This && fn_ && llvm::isa<CXXMethodDecl>(fn_) &&
+            !llvm::cast<CXXMethodDecl>(fn_)->isStatic()) {
+          Place p;
+          p.root = thisLocal_;
+          const LoanId id = newLoan(p, c.getLocation());
+          body_.loans[id].closure = le;
+          body_.loans[body_.loans[id].sharedTwin].closure = le;
+          Source src{Source::loan, id};
+          if (facts_.lambdaWritesThis(le))
+            body_.loans[id].exclusive = true;
+          else
+            src.shared = true;
+          out.push_back(src);
+          continue;
+        }
         if (!c.capturesVariable())
           continue;
         if (c.getCaptureKind() == LCK_ByRef) {
@@ -607,6 +674,15 @@ private:
     if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
       if ((isStdCall(c, "move") || isStdCall(c, "forward")) && c->getNumArgs() == 1) {
         copyOf(c->getArg(0), out);
+        return;
+      }
+      // `reloco::ptr::from_mut(x)` (Rust's `&raw mut x`): a raw pointer, which keeps x from dangling but holds no
+      // borrow that conflicts.
+      if (rawAddress(c->getDirectCallee()) && c->getNumArgs() == 1) {
+        const size_t first = out.size();
+        bind(c->getArg(0), out);
+        for (size_t i = first; i < out.size(); ++i)
+          out[i].raw = true;
         return;
       }
       // The declared return type: a call's expression type drops the reference.
@@ -740,7 +816,10 @@ private:
       auto pp = obj->getType()->isPointerType() && !llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts())
                     ? placeOf(obj->IgnoreParenImpCasts())
                     : std::nullopt;
-      if (pp && !pp->deref && pp->path.empty()) {
+      if (const Expr *owner = arrowOwner(obj); owner && placeOf(owner)) {
+        // `box->f()`: the object is what the owner holds, a part of the owner.
+        out.push_back({Source::loan, newLoan(*placeOf(owner), obj->getBeginLoc())});
+      } else if (pp && !pp->deref && pp->path.empty()) {
         pp->deref = true;
         out.push_back({Source::copy, pp->root});
         out.push_back({Source::loan, newLoan(*pp, obj->getBeginLoc())});
@@ -839,8 +918,24 @@ private:
     bool indexed = false;
     if (!p) {
       p = ownerOfElement(src);
-      if (!p)
+      // What a call hands out by reference (`std::move(get())`): it lives on in what the call borrowed it from
+      // (Rust: E0507, `*mut_ref()`).
+      if (!p) {
+        const auto *call = llvm::dyn_cast<CallExpr>(src->IgnoreParenImpCasts());
+        const FunctionDecl *fd = call ? call->getDirectCallee() : nullptr;
+        bool fromOwned = false; // `std::get<0>(t)` of a local the function owns: a part of it, moved out of it
+        for (unsigned i = 0; call && i < call->getNumArgs(); ++i)
+          if (auto ap = placeOf(call->getArg(i)); ap && !ap->deref && !body_.locals[ap->root].isThis)
+            fromOwned = true;
+        // A `const T &` is copied by std::move, not moved.
+        if (fd && fd->getReturnType()->isLValueReferenceType() &&
+            !fd->getReturnType()->getPointeeType().isConstQualified() && !fromOwned &&
+            !llvm::isa<CXXMemberCallExpr, CXXOperatorCallExpr>(call)) {
+          what = fd;
+          return Op::MoveOut::returned;
+        }
         return Op::MoveOut::none;
+      }
       // `*box`, `opt.value()`: moving out of an owner the function owns consumes it (Rust's `*b` of a Box,
       // `opt.unwrap()`); an element picked by index stays in the container (E0507 for `v[i]`).
       const Expr *e = src->IgnoreParenImpCasts();
@@ -901,7 +996,72 @@ private:
     return Op::MoveOut::none;
   }
 
+  // The reference member a write or mutable lend of `e` goes through after shared (const) access: `s.r` of a
+  // `const S &s`, `this->r` in a const member function, `h.inner.r` past a `const H &h` (Rust: `&&mut T` gives only
+  // shared access to the `T`). Null when the path is mutable all the way.
+  const FieldDecl *sharedReferenceMember(const Expr *e) {
+    llvm::SmallVector<const MemberExpr *, 4> chain;
+    for (;;) {
+      e = e->IgnoreParens();
+      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e);
+          ic && (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_DerivedToBase ||
+                 ic->getCastKind() == CK_UncheckedDerivedToBase || ic->getCastKind() == CK_LValueToRValue)) {
+        e = ic->getSubExpr();
+        continue;
+      }
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(e); me && llvm::isa<FieldDecl>(me->getMemberDecl())) {
+        chain.push_back(me);
+        e = me->getBase();
+        continue;
+      }
+      break;
+    }
+    if (chain.empty())
+      return nullptr;
+    bool shared = false;
+    if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+      const QualType t = dre->getDecl()->getType();
+      shared = t.getNonReferenceType().isConstQualified();
+    } else if (llvm::isa<CXXThisExpr>(e)) {
+      shared = e->getType()->getPointeeType().isConstQualified();
+    } else {
+      return nullptr; // a temporary, a call's result: not a path the function borrowed through
+    }
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+      const MemberExpr *me = *it;
+      const QualType bt = me->isArrow() ? me->getBase()->getType()->getPointeeType() : me->getBase()->getType();
+      if (bt.isConstQualified())
+        shared = true;
+      const auto *fd = llvm::cast<FieldDecl>(me->getMemberDecl());
+      const QualType ft = fd->getType();
+      if (ft->isLValueReferenceType()) {
+        if (shared)
+          return fd;
+        if (ft->getPointeeType().isConstQualified())
+          shared = true;
+      }
+    }
+    return nullptr;
+  }
+
+  // Reports a write or mutable lend through a reference member reached by shared access (E0594, E0596).
+  bool writeThroughShared(const Expr *e, bool lend, SourceLocation at) {
+    const FieldDecl *fd = sharedReferenceMember(e);
+    if (!fd)
+      return false;
+    Op op{Op::use};
+    op.local = thisLocal_;
+    op.place.root = thisLocal_;
+    op.throughShared = fd;
+    op.lend = lend;
+    op.loc = at;
+    emit(std::move(op));
+    return true;
+  }
+
   void access(const Expr *e, AccessKind kind, SourceLocation at) {
+    if (kind == AccessKind::write)
+      writeThroughShared(e, false, at);
     Op::MoveOut out = Op::MoveOut::none;
     if (kind == AccessKind::move) {
       const NamedDecl *what = nullptr;
@@ -1104,6 +1264,184 @@ private:
     end(id, at);
   }
 
+  // A function marked `[[clang::annotate("reloco_raw_address")]]` (reloco::ptr::from_mut, from_ref): it gives the
+  // address of its argument as a raw pointer.
+  static bool rawAddress(const FunctionDecl *fd) {
+    if (!fd)
+      return false;
+    if (const FunctionDecl *p = fd->getTemplateInstantiationPattern())
+      fd = p;
+    for (const auto *an : fd->specific_attrs<AnnotateAttr>())
+      if (an->getAnnotation() == "reloco_raw_address")
+        return true;
+    return false;
+  }
+
+  // A const overload of `md` with the same parameters (Rust's `Index` beside `IndexMut`, `Deref` beside `DerefMut`).
+  bool hasConstOverload(const CXXMethodDecl *md) const {
+    if (md->isConst() || !md->getDeclName())
+      return false;
+    for (const NamedDecl *d : md->getParent()->lookup(md->getDeclName())) {
+      const auto *m = llvm::dyn_cast<CXXMethodDecl>(d->getUnderlyingDecl());
+      if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(d))
+        m = llvm::dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl());
+      if (!m || m == md || !m->isConst() || m->getNumParams() != md->getNumParams() ||
+          m->getRefQualifier() == RQ_RValue)
+        continue;
+      bool same = true;
+      for (unsigned i = 0; i < m->getNumParams() && same; ++i)
+        same = ctx_.hasSameType(m->getParamDecl(i)->getType(), md->getParamDecl(i)->getType());
+      if (same)
+        return true;
+    }
+    return false;
+  }
+
+  // The range-for (`for (x : r)`) whose hidden `__begin`/`__end` variable `call` initializes, and whether it is the
+  // end sentinel.
+  const CXXForRangeStmt *rangeForOf(const Expr *call, bool &end) {
+    const Stmt *child = call;
+    const Stmt *parent = pm_.getParent(child);
+    while (parent && (llvm::isa<ImplicitCastExpr, ExprWithCleanups, MaterializeTemporaryExpr, CXXBindTemporaryExpr,
+                                CXXConstructExpr, ParenExpr>(parent))) {
+      child = parent;
+      parent = pm_.getParent(parent);
+    }
+    const auto *ds = llvm::dyn_cast_or_null<DeclStmt>(parent);
+    const auto *rf = ds ? llvm::dyn_cast_or_null<CXXForRangeStmt>(pm_.getParent(ds)) : nullptr;
+    if (!rf || (rf->getBeginStmt() != ds && rf->getEndStmt() != ds))
+      return nullptr;
+    end = rf->getEndStmt() == ds;
+    return rf;
+  }
+
+  // A by-value result used only as an operand of a comparison (`it != v.end()`): a sentinel, never dereferenced.
+  bool onlyCompared(const Expr *call) {
+    if (!call->isPRValue() || !call->getType()->isRecordType())
+      return false;
+    const Stmt *child = call;
+    for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
+      if (llvm::isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr, ExprWithCleanups>(
+              parent))
+        continue;
+      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent);
+          ce && ce->getConstructor()->isCopyOrMoveConstructor())
+        continue;
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent))
+        return oc->isComparisonOp();
+      if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
+        return bo->isComparisonOp();
+      return llvm::isa<CXXRewrittenBinaryOperator>(parent);
+    }
+    return false;
+  }
+
+  // Whether a glvalue result is used where Rust would take `&mut` of it (IndexMut, DerefMut): written, lent to a
+  // non-const reference, a non-const member's object. Read, copied or lent shared, the shared overload serves.
+  bool usedMutably(const Expr *e) {
+    const Stmt *child = e;
+    for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
+      if (llvm::isa<ParenExpr>(parent))
+        continue;
+      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(parent)) {
+        if (ic->getCastKind() == CK_LValueToRValue)
+          return false;
+        if (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_DerivedToBase ||
+            ic->getCastKind() == CK_UncheckedDerivedToBase)
+          continue;
+        return true;
+      }
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(parent)) {
+        if (me->getBase() != child || me->isArrow())
+          return true;
+        if (llvm::isa<FieldDecl>(me->getMemberDecl()))
+          continue; // a field of the element: how that is used
+        const auto *m = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl());
+        return !m || !m->isConst();
+      }
+      if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
+        return bo->isAssignmentOp() && bo->getLHS() == child;
+      if (const auto *uo = llvm::dyn_cast<UnaryOperator>(parent))
+        return uo->isIncrementDecrementOp() || uo->getOpcode() == UO_AddrOf;
+      if (const auto *ds = llvm::dyn_cast<DeclStmt>(parent)) {
+        for (const Decl *d : ds->decls())
+          if (const auto *vd = llvm::dyn_cast<VarDecl>(d); vd && vd->getInit() && vd->getInit()->IgnoreParenImpCasts() ==
+                                                                            llvm::cast<Expr>(child)->IgnoreParenImpCasts())
+            return vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified();
+        return true;
+      }
+      if (const auto *call = llvm::dyn_cast<CallExpr>(parent)) {
+        const FunctionDecl *fd = call->getDirectCallee();
+        unsigned skip = llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa_and_nonnull<CXXMethodDecl>(fd) ? 1 : 0;
+        if (skip && call->getArg(0) == child) {
+          const auto *m = llvm::cast<CXXMethodDecl>(fd);
+          return !m->isConst();
+        }
+        for (unsigned i = 0; fd && i < call->getNumArgs(); ++i)
+          if (call->getArg(i) == child) {
+            if (i < skip || i - skip >= fd->getNumParams())
+              return true;
+            const QualType pt = fd->getParamDecl(i - skip)->getType();
+            return pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified();
+          }
+        return true;
+      }
+      if (llvm::isa<ReturnStmt>(parent)) {
+        const QualType rt = fn_->getReturnType();
+        return rt->isLValueReferenceType() && !rt->getPointeeType().isConstQualified();
+      }
+      return true;
+    }
+    return true;
+  }
+
+  // Whether calling `md` on its object lends the object mutably (Rust's `&mut self`). Where the class has a shared
+  // overload too, Rust picks by use (`v[0]` read is Index, `v[0] = 1` is IndexMut; `for x in &v` and `&mut v`).
+  bool receiverWrites(const CXXMethodDecl *md, const Expr *callExpr) {
+    if (!md || !facts_.writesObject(md))
+      return false;
+    bool end = false;
+    const CXXForRangeStmt *rf = rangeForOf(callExpr, end);
+    if ((rf && end) || onlyCompared(callExpr))
+      return false; // an end sentinel is only compared with, never dereferenced (Rust's iterators have none)
+    if (!hasConstOverload(md))
+      return true;
+    if (rf) {
+      const QualType lt = rf->getLoopVariable()->getType();
+      return lt->isLValueReferenceType() && !lt->getPointeeType().isConstQualified();
+    }
+    const QualType rt = md->getReturnType();
+    if (!rt->isReferenceType())
+      return true; // a value (an iterator, a guard) carries the mutable borrow on
+    return usedMutably(callExpr);
+  }
+
+  // Parameter `p` is declared a forwarding reference (`T &&` of the function template's own parameter, or `auto &&`).
+  static bool forwardingParam(const FunctionDecl *fd, unsigned p) {
+    const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
+    if (!pattern)
+      return false;
+    // The pattern's parameter that instantiated parameter `p`: a pack (`Args &&...args`) stands for as many as
+    // the call has beyond the other parameters.
+    const unsigned extra = fd->getNumParams() + 1 - std::min(fd->getNumParams() + 1, pattern->getNumParams());
+    QualType t;
+    for (unsigned i = 0, at = 0; i < pattern->getNumParams() && t.isNull(); ++i) {
+      const ParmVarDecl *pp = pattern->getParamDecl(i);
+      const unsigned covers = pp->isParameterPack() ? extra : 1;
+      if (p < at + covers)
+        t = pp->getType();
+      at += covers;
+    }
+    if (t.isNull())
+      return false;
+    if (const auto *pe = t->getAs<PackExpansionType>())
+      t = pe->getPattern();
+    if (const auto *rr = t->getAs<RValueReferenceType>())
+      return !rr->getPointeeType().hasQualifiers() &&
+             (rr->getPointeeType()->getAs<TemplateTypeParmType>() || rr->getPointeeType()->getContainedAutoType());
+    return false;
+  }
+
   // Effects of passing arguments: moves into rvalue-reference parameters, writes through non-const references.
   // Effects of a call: moves into rvalue-reference parameters, writes through non-const references, and (`obj`)
   // a write to the object a member function is called on. While the call runs, every other argument's borrows
@@ -1140,7 +1478,10 @@ private:
           effects.push_back({src, AccessKind::move});
           continue;
         }
-      } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() && facts_.writesParam(fd, p)) {
+      } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() &&
+                 (!forwardingParam(fd, p) || facts_.writesParam(fd, p))) {
+        // Rust's `&mut T` parameter lends the argument mutably, whatever the body does with it; a forwarding
+        // reference deduced as `T &` is generic, and lends it as the body uses it.
         effects.push_back({a, AccessKind::write});
         continue;
       }
@@ -1268,6 +1609,8 @@ private:
     // Each written argument (or the object) is a mutable borrow for the whole call: two that reach the same object
     // conflict (Rust's E0499, `foo.method(&mut foo)`). Its loan is taken after its own write.
     for (const Effect &e : effects) {
+      if (e.kind == AccessKind::write)
+        writeThroughShared(e.target, true, at); // lent `&mut` to the call
       access(e.target, e.kind, at);
       if (e.kind != AccessKind::write || effects.size() < 2)
         continue;
@@ -1301,16 +1644,25 @@ private:
   // `drop(x.a)`). Empty: the whole local. Not through a reference: those parts are not the local's own.
   void usedPath(const DeclRefExpr *dre, llvm::SmallVectorImpl<const FieldDecl *> &path) {
     const Stmt *child = dre;
+    bool arrow = false; // past an owner's `operator->`: the next member is reached with `->`
     for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
       if (llvm::isa<ParenExpr>(parent) ||
           (llvm::isa<ImplicitCastExpr>(parent) && llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))
         continue;
+      // `(*box).f`, `box->f`: what the owner holds is its own part (placeOf).
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent);
+          oc && !arrow && ownerDerefObject(oc) &&
+          oc->getArg(0)->IgnoreParenImpCasts() == llvm::cast<Expr>(child)->IgnoreParenImpCasts()) {
+        arrow = oc->getOperator() == OO_Arrow;
+        continue;
+      }
       const auto *me = llvm::dyn_cast<MemberExpr>(parent);
       const auto *fd = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
-      if (!fd || me->isArrow() ||
+      if (!fd || me->isArrow() != arrow ||
           me->getBase()->IgnoreParenImpCasts() != llvm::cast<Expr>(child)->IgnoreParenImpCasts() ||
           fd->getType()->isReferenceType())
         return;
+      arrow = false;
       path.push_back(fd);
     }
   }
@@ -1558,18 +1910,7 @@ private:
       use.loc = at;
       emit(use);
     }
-    const auto *rd = t->getAsCXXRecordDecl();
-    const CXXDestructorDecl *dd = rd && rd->hasDefinition() ? rd->getDestructor() : nullptr;
-    if (!dd || !dd->isUserProvided() || rd->isLambda())
-      return;
-    bool reaches = false;
-    for (const FieldDecl *f : rd->fields()) {
-      const QualType ft = f->getType();
-      // A pointer member is usually what the class owns (a container's buffer, which Rust's may_dangle covers).
-      if (ft->isLValueReferenceType() && !ft->getPointeeType().isConstQualified())
-        reaches = true;
-    }
-    if (!reaches)
+    if (!destructorWritesReferent(t))
       return;
     Op op{Op::write};
     op.place.root = id;
@@ -1577,6 +1918,29 @@ private:
     op.access = AccessKind::write;
     op.loc = at;
     emit(std::move(op));
+  }
+
+  // Whether destroying a value of type `t` runs a user-written destructor of a class with a reference member to
+  // non-const: through an owner (`Box<Scribble>`), the destructor of what it holds runs too (Rust's drop check
+  // looks through `Box`).
+  bool destructorWritesReferent(QualType t, int depth = 0) {
+    const auto *rd = t->getAsCXXRecordDecl();
+    if (!rd || !rd->hasDefinition() || rd->isLambda() || depth > 4)
+      return false;
+    const CXXDestructorDecl *dd = rd->getDestructor();
+    if (dd && dd->isUserProvided())
+      for (const FieldDecl *f : rd->fields()) {
+        const QualType ft = f->getType();
+        // A pointer member is usually what the class owns (a container's buffer, which Rust's may_dangle covers).
+        if (ft->isLValueReferenceType() && !ft->getPointeeType().isConstQualified())
+          return true;
+      }
+    for (const auto *d : rd->decls())
+      if (const auto *m = llvm::dyn_cast<CXXMethodDecl>(d);
+          m && m->getOverloadedOperator() == OO_Star && m->getNumParams() == 0 &&
+          m->getReturnType()->isLValueReferenceType() && facts_.memberResult(m) == Facts::ResultFrom::object)
+        return destructorWritesReferent(m->getReturnType().getNonReferenceType(), depth + 1);
+    return false;
   }
 
   void end(LocalId id, SourceLocation at) {
@@ -1637,6 +2001,8 @@ private:
           continue;
         Sources src;
         if (const Expr *init = vd->getInit()) {
+          if (vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified())
+            writeThroughShared(init, true, vd->getLocation()); // `T &r = s.ref;`: a mutable lend
           if (vd->getType()->isReferenceType())
             bind(init, src);
           else if (facts_.carrier(vd->getType()))
@@ -1667,8 +2033,22 @@ private:
     if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(s)) {
       const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
       const SourceLocation at = oc->getOperatorLoc();
+      // `*box`, `box->`: a place, as Rust's built-in `Box` deref; what uses it accesses it.
+      if (ownerDerefObject(oc))
+        return;
       if (md && oc->getNumArgs() > 0) {
         if (md->getParent()->isLambda()) {
+          // Through shared access (`const F &f; f()`, a `const` closure): only Rust's `Fn` may run.
+          // The object as written: the call's own implicit conversion to const (`operator()` is const) is not it.
+          if (oc->getArg(0)->IgnoreParenImpCasts()->getType().isConstQualified() &&
+              facts_.closureWritesCaptures(md)) {
+            Op op{Op::use};
+            op.local = thisLocal_;
+            op.place.root = thisLocal_;
+            op.sharedFnMutCall = true;
+            op.loc = at;
+            emit(std::move(op));
+          }
           // Calling a closure is calling its body: its arguments are handed over as to any function, and what its
           // signature says it stores between them is stored (Rust: `closure(&mut p, &y)` with
           // `F: FnMut(&mut &'b i32, &'b i32)`).
@@ -1692,7 +2072,7 @@ private:
         if (const Expr *src = consumedObject(md, oc->getArg(0)))
           call(md, oc->arguments(), 1, at, src, AccessKind::move);
         else
-          call(md, oc->arguments(), 1, at, facts_.writesObject(md) ? oc->getArg(0) : nullptr);
+          call(md, oc->arguments(), 1, at, receiverWrites(md, oc) ? oc->getArg(0) : nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;
@@ -1714,7 +2094,7 @@ private:
         storesInto(md, {mc->getArgs(), mc->getNumArgs()});
         return;
       }
-      const bool writes = md && facts_.writesObject(md);
+      const bool writes = md && receiverWrites(md, mc);
       if (const Expr *src = consumedObject(md, mc->getImplicitObjectArgument()))
         call(md, mc->arguments(), 0, at, src, AccessKind::move);
       else

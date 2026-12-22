@@ -154,8 +154,8 @@ void bad_assigned_after_continue() {
 }
 
 // case: bad fields_assigned_one_by_one
-// borrowck/disallow-possibly-uninitialized.rs: Rust rejects assigning a field of an uninitialized struct, even
-// when every field ends up assigned.
+// borrowck/disallow-possibly-uninitialized.rs, assign_mutable_fields.rs, issue-54499-field-mutation-of-never-init.rs:
+// Rust rejects assigning a field of an uninitialized struct, even when every field ends up assigned.
 void bad_fields_assigned_one_by_one() {
   ui::point t;
   t.x = 1; // expect: reloco-uninit

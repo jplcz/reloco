@@ -117,21 +117,20 @@ void bad_method_gets_its_own_object_mutably() {
   f.method(f); // expect: reloco-borrow
 }
 
-// case: good result_of_mutating_accessor_kept_across_loop
+// case: bad result_of_mutating_accessor_kept_across_loop
 // borrowck/two-phase-across-loop.rs: Rust rejects it (E0499) because `get_string(&mut self)` lends `foo` mutably for
-// as long as its result lives. reloco-tidy derives what a member function does from its body: this one writes
-// nothing, so its results are shared borrows. A deliberate divergence, from deriving rather than trusting `const`.
+// as long as its result lives, whatever the body does: a non-const member is `&mut self`.
 namespace tp {
 struct holder {
   toy::str x{12};
   const toy::str &get_string() { return x; }
 };
 } // namespace tp
-void good_result_of_mutating_accessor_kept_across_loop() {
+void bad_result_of_mutating_accessor_kept_across_loop() {
   tp::holder f;
   toy::vec<const toy::str *> strings;
   for (;;) {
-    strings.push(&f.get_string());
+    strings.push(&f.get_string()); // expect: reloco-borrow
     if (strings.size() > 2)
       break;
   }

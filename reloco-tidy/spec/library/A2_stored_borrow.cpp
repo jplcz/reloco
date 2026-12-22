@@ -248,13 +248,13 @@ struct item {
   long v = 0;
 };
 struct box {
-  reloco::optional<item &> slot{};
-  void put(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { slot = x; }
+  reloco::optional<const item &> slot{}; // shared: two registrations may name one item
+  void put(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { slot = x; }
 };
 class registry {
 public:
-  void add(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { b_.lock()->put(x); }
-  void add_held(item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
+  void add(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { b_.lock()->put(x); }
+  void add_held(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
     auto g = b_.lock();
     g->put(x);
   }
@@ -276,7 +276,7 @@ void good_store_through_guard() {
 namespace a2_guard {
 class unmarked {
 public:
-  void add(item &x) & noexcept { b_.lock()->put(x); } // expect: reloco-annotation
+  void add(const item &x) & noexcept { b_.lock()->put(x); } // expect: reloco-annotation
 
 private:
   reloco::guarded_mutex<box> b_;

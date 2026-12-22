@@ -35,7 +35,7 @@ void bad_borrowck_uninit_after_item() {
 }
 
 // case: bad borrowck_uninit
-// borrowck/borrowck-uninit.rs: `let x: isize; foo(x);`
+// borrowck/borrowck-uninit.rs, suggest-assign-rvalue.rs: `let x: isize; foo(x);`
 void bad_borrowck_uninit() {
   long x;
   un::baz(x); // expect: reloco-uninit
@@ -139,4 +139,68 @@ void bad_borrowck_init_in_called_fn_expr() {
     return i; // expect: reloco-uninit
   };
   sink(j());
+}
+
+// case: bad read_on_iteration_before_assignment
+// borrowck/branch-condition-flow-issue-156494.rs: a loop alternates two branches; the second reads
+// `following_token`, which the first assigns only when the iterator still has an element.
+void bad_read_on_iteration_before_assignment() {
+  bool first_encounter = true;
+  long token = 0;
+  long following_token;
+  for (int i = 0; i < 4; ++i) {
+    if (first_encounter) {
+      if (un::cond()) {
+        following_token = i;
+        first_encounter = false;
+      }
+    } else {
+      token = following_token; // expect: reloco-uninit
+      first_encounter = true;
+    }
+  }
+  sink(token);
+}
+
+// case: good read_after_assignment_on_every_path
+// borrowck/branch-condition-flow-issue-156494.rs (guarded_match, every arm assigning)
+void good_read_after_assignment_on_every_path(int value, bool condition) {
+  long y;
+  switch (value) {
+  case 0:
+    y = 1;
+    break;
+  default:
+    y = condition ? 2 : 3;
+    break;
+  }
+  sink(y);
+}
+
+// case: bad switch_arm_without_assignment
+// borrowck/uninitalized-in-match-arm-issue-126133.rs: two arms return, one assigns, one does nothing.
+void bad_switch_arm_without_assignment(int e) {
+  long bar;
+  switch (e) {
+  case 0:
+    return;
+  case 1:
+    break;
+  default:
+    bar = 5;
+    break;
+  }
+  long baz = bar; // expect: reloco-uninit
+  sink(baz);
+}
+
+// case: bad cast_of_uninitialized_pointer
+// borrowck/borrowck-use-uninitialized-in-cast.rs, borrowck-use-uninitialized-in-cast-trait.rs:
+// `let x: &i32; let y = x as *const i32;`
+void bad_cast_of_uninitialized_pointer() {
+  const long *x;
+  RULES_UNSAFE("the pointer is only converted, never read through") {
+    const void *y = static_cast<const void *>(x); // expect: reloco-uninit
+    sink(y != nullptr);
+  }
 }
