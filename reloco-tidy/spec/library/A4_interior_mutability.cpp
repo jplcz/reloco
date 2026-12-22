@@ -336,3 +336,41 @@ void bad_mapped_view_outlives_its_borrow() {
   const a4_mapped::text_holder h;
   sink(static_cast<int>(a4_mapped::escaped_head(h).size()));
 }
+
+// case: bad view_of_a_temporary_guard_escapes
+// `h.head().deref()` returned: the temporary `Ref` is dropped at the end of the return while the `&str` still refers
+// to it (E0716/E0515), whether the view is the deref itself or a part of it.
+namespace a4_mapped {
+inline reloco::string_view temporary_head(const text_holder &h) noexcept {
+  return *h.head(); // expect: reloco-borrow
+}
+inline reloco::string_view temporary_part(const text_holder &h) noexcept {
+  return (*h.head()).substr(1, 1); // expect: reloco-borrow
+}
+} // namespace a4_mapped
+void bad_view_of_a_temporary_guard_escapes() {
+  const a4_mapped::text_holder h;
+  sink(static_cast<int>(a4_mapped::temporary_head(h).size() + a4_mapped::temporary_part(h).size()));
+}
+
+// case: bad view_through_a_guards_arrow_escapes
+// `head.deref().get(1..2)` through `->`: `Deref::deref(&head)` borrows the guard, as `*head` does (E0515).
+namespace a4_mapped {
+inline reloco::string_view arrow_part(const text_holder &h) noexcept {
+  const auto head = h.head();
+  return head->substr(1, 1); // expect: reloco-borrow
+}
+} // namespace a4_mapped
+void bad_view_through_a_guards_arrow_escapes() {
+  const a4_mapped::text_holder h;
+  sink(static_cast<int>(a4_mapped::arrow_part(h).size()));
+}
+
+// case: good view_through_a_guards_arrow_while_held run
+// A part of the guarded view, used while the guard holds the cell.
+void good_view_through_a_guards_arrow_while_held() {
+  const a4_mapped::text_holder h;
+  const auto head = h.head();
+  const reloco::string_view part = head->substr(1, 1);
+  sink(static_cast<int>(part.size()));
+}

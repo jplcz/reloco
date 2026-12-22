@@ -433,7 +433,7 @@ private:
         obj = call->getArg(0);
       if (md && obj && !md->getParent()->isLambda() && facts_.carrier(obj->getType().getNonReferenceType()) &&
           (facts_.memberResult(arrowAsStar(md)) == Facts::ResultFrom::objectsBorrows ||
-           (md->getOverloadedOperator() == OO_Arrow && md->getParent()->hasAttr<PointerAttr>())))
+           (md->getOverloadedOperator() == OO_Arrow && Facts::copiesBorrow(md->getParent()))))
         if (auto inner = placeOf(obj); inner && !inner->deref && inner->path.empty()) {
           Place d;
           d.root = inner->root;
@@ -751,6 +751,17 @@ private:
 
   // What the object a reference or pointer value refers to carries: for each loan, what its place's local carries.
   void pointeeCopy(const Expr *e, Sources &out) {
+    // `g->f()` of a guard whose `->` reaches a field of the guard itself (a mapped `Ref<str>`'s view): that value is
+    // the guard's own pointer and lives only while the guard does (Rust: `Deref::deref(&g)` yields `&'g str`),
+    // whatever it borrows; so the result borrows the guard. A guard pointing at a value stored elsewhere (a lock
+    // guard's `T *`) passes on that value's own borrows, as `MutexGuard<C<'a>>` derefs to `&'g C<'a>`.
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+        oc && oc->getOperator() == OO_Arrow)
+      if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+          md && Facts::guard(md->getParent()) && Facts::arrowIntoItself(md)) {
+        value(e, out);
+        return;
+      }
     if (auto root = pointerRoot(e)) {
       out.push_back({Source::deref, *root});
       return;
@@ -1823,10 +1834,29 @@ private:
       return;
     }
     if (auto td = el.getAs<CFGTemporaryDtor>()) {
-      if (auto it = tempLocal_.find(td->getBindTemporaryExpr()); it != tempLocal_.end())
-        end(it->second, td->getBindTemporaryExpr()->getEndLoc());
+      if (auto it = tempLocal_.find(td->getBindTemporaryExpr()); it != tempLocal_.end()) {
+        // A return's temporaries are destroyed after the result is bound (Rust: E0515/E0716, the guard a returned
+        // view borrows is dropped while the view still refers to it); the CFG runs their destructors first.
+        if (const ReturnStmt *rs = enclosingReturn(td->getBindTemporaryExpr()))
+          fullExprEnd_[rs].push_back(it->second);
+        else
+          end(it->second, td->getBindTemporaryExpr()->getEndLoc());
+      }
       return;
     }
+  }
+
+  // The return statement whose value expression @p e is part of, if any.
+  const ReturnStmt *enclosingReturn(const Expr *e) {
+    const Stmt *top = e;
+    while (const Stmt *parent = pm_.getParent(top)) {
+      if (const auto *rs = llvm::dyn_cast<ReturnStmt>(parent))
+        return rs;
+      if (!llvm::isa<Expr>(parent))
+        return nullptr;
+      top = parent;
+    }
+    return nullptr;
   }
 
   // A value's destructor runs: it uses what the value borrows (Rust's drop check), and a user-written one gets the

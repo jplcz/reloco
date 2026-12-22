@@ -13,10 +13,12 @@
 
 #include "rules.hpp"
 
+#include <reloco/array.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/scope.hpp>
+#include <reloco/span.hpp>
 #include <reloco/thread.hpp>
 #include <reloco/unique_lock.hpp>
 
@@ -55,6 +57,16 @@ void good_access_under_guard() {
       ++*cell.lock();
   });
   sink(r.has_value() ? *cell.lock() : -1);
+}
+
+// case: good view_copied_out_of_a_guarded_value run
+// `let tail: &'a [i64] = &guard[1..];` of a `MutexGuard<&'a [i64]>`: the guarded value lives in the mutex, so what
+// it borrows outlives the guard (a lock guard's `->` points at it; it is no part of the guard).
+void good_view_copied_out_of_a_guarded_value() {
+  const reloco::array<long, 3> data{1, 2, 3};
+  reloco::guarded_mutex<reloco::span<const long>> m{reloco::span<const long>(data)};
+  const reloco::span<const long> tail = m.lock()->subspan(1);
+  sink(static_cast<int>(tail[0]));
 }
 
 // case: bad member_without_its_lock run tsan

@@ -224,6 +224,16 @@ public:
   enum class StdKind { none, owner, erased, shared, view };
   static StdKind stdKind(const clang::CXXRecordDecl *rd);
 
+  // A view (a standard one or a `[[gsl::Pointer]]` class) whose copies are copies of its borrow (Rust's `&T`, which
+  // is Copy): a trivial destructor. A guard is not one: it ends its borrow as it is destroyed (Rust's `Ref`, which is
+  // Drop), so what it hands out borrows the guard itself.
+  static bool copiesBorrow(const clang::CXXRecordDecl *rd);
+  // A `[[gsl::Pointer]]` class with a destructor: a guard (Rust's `Ref`, `MutexGuard`), whose borrow ends with it.
+  static bool guard(const clang::CXXRecordDecl *rd);
+  // `operator->` that hands out the address of one of the object's own fields (`return &value_;`): what it reaches
+  // is a part of the object, not something stored elsewhere that the object points to (a lock guard's `value_`).
+  static bool arrowIntoItself(const clang::CXXMethodDecl *md);
+
 private:
   // Stated facts for the standard library (StdModel.cpp); nullopt: derive from the body.
   std::optional<bool> stdCarrier(const clang::CXXRecordDecl *rd);

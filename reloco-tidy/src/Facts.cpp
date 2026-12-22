@@ -1327,9 +1327,56 @@ bool handsOutReference(QualType t, int depth = 0) {
 // A view: a standard one (string_view, span, reference_wrapper) or a class marked [[gsl::Pointer]].
 bool viewType(Facts &facts, QualType t) {
   const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
-  return rd && (facts.stdKind(rd) == Facts::StdKind::view || rd->hasAttr<PointerAttr>());
+  (void)facts;
+  return rd && Facts::copiesBorrow(rd);
 }
 } // namespace
+
+bool Facts::copiesBorrow(const CXXRecordDecl *rd) {
+  if (!rd)
+    return false;
+  const CXXRecordDecl *def = rd->getDefinition() ? rd->getDefinition() : rd;
+  return (stdKind(def) == StdKind::view || def->hasAttr<PointerAttr>()) && def->hasTrivialDestructor();
+}
+
+bool Facts::arrowIntoItself(const CXXMethodDecl *md) {
+  if (!md || md->getOverloadedOperator() != OO_Arrow)
+    return false;
+  const FunctionDecl *def = nullptr;
+  if (!md->hasBody(def) || !def->getBody())
+    return false;
+  bool any = false;
+  bool all = true;
+  llvm::SmallVector<const Stmt *, 16> work{def->getBody()};
+  while (!work.empty()) {
+    const Stmt *s = work.pop_back_val();
+    if (!s)
+      continue;
+    if (const auto *rs = llvm::dyn_cast<ReturnStmt>(s)) {
+      const auto *uo = llvm::dyn_cast_or_null<UnaryOperator>(rs->getRetValue() ? rs->getRetValue()->IgnoreParenImpCasts()
+                                                                                 : nullptr);
+      const auto *me = uo && uo->getOpcode() == UO_AddrOf
+                           ? llvm::dyn_cast<MemberExpr>(uo->getSubExpr()->IgnoreParenImpCasts())
+                           : nullptr;
+      any = true;
+      all = all && me && llvm::isa<FieldDecl>(me->getMemberDecl()) &&
+            llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts());
+      continue;
+    }
+    if (llvm::isa<LambdaExpr>(s))
+      continue; // a closure's returns are its own
+    for (const Stmt *c : s->children())
+      work.push_back(c);
+  }
+  return any && all;
+}
+
+bool Facts::guard(const CXXRecordDecl *rd) {
+  if (!rd)
+    return false;
+  const CXXRecordDecl *def = rd->getDefinition() ? rd->getDefinition() : rd;
+  return def->hasAttr<PointerAttr>() && !def->hasTrivialDestructor();
+}
 
 // A class whose own destructor does something, as a lock guard's releases its lease: what it hands out through a
 // reference member borrows it (Rust's `MutexGuard::deref`). A defaulted or implicit one (drop glue) only destroys
@@ -1794,9 +1841,7 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   // A guard is no copy of its borrow: it ends the borrow as it is destroyed (Rust's `Ref`, which is Drop), so its
   // lifetimebound names the guard itself, as `Ref<str>` derefs to a `&str` borrowing the `Ref`.
   if (honorHints && thisBound(md)) {
-    const CXXRecordDecl *of = md->getParent()->getDefinition() ? md->getParent()->getDefinition() : md->getParent();
-    const bool copyOfBorrow = of->hasAttr<PointerAttr>() && of->hasTrivialDestructor();
-    v.raise(copyOfBorrow ? ResultFrom::objectsBorrows : ResultFrom::object);
+    v.raise(copiesBorrow(md->getParent()) ? ResultFrom::objectsBorrows : ResultFrom::object);
   }
   if (honorHints)
     if (auto named = namedMemberResult(md)) // RELOCO_LT_RETURN binds callers as a Rust signature does
