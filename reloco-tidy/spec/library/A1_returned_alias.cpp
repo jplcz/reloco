@@ -312,3 +312,18 @@ void good_result_filled_through_an_out_parameter() {
   const a1_init::ring r = a1_init::ring::mount(page);
   sink(r.read());
 }
+
+// case: good view_copied_out_of_a_temporary_optional run
+// `v.lent().unwrap()` copies the `&'a str` out of a temporary `Option<&'a str>`: it borrows what the view does, not
+// the option, which may go.
+namespace a1_optional {
+struct value {
+  reloco::string_view text;
+  [[nodiscard]] reloco::optional<reloco::string_view> lent() const noexcept RELOCO_LIFETIMEBOUND { return text; }
+};
+inline reloco::string_view lent_text(const value &v) noexcept { return *v.lent(); }
+} // namespace a1_optional
+void good_view_copied_out_of_a_temporary_optional() {
+  const a1_optional::value v{reloco::string_view("hello")};
+  sink(static_cast<int>(a1_optional::lent_text(v).size()));
+}

@@ -760,8 +760,10 @@ private:
     if (auto p = placeOf(e)) {
       if (p->deref)
         out.push_back({Source::deref, p->root}); // a copy of what a reference refers to
-      else if (body_.locals[p->root].temp && p->path.empty())
+      else if (body_.locals[p->root].temp && p->path.empty() && isTemporaryItself(e, body_.locals[p->root].temp))
         value(e, out); // a temporary carries what the expression that built it borrows
+      else if (body_.locals[p->root].temp && p->path.empty())
+        out.push_back({Source::copy, p->root}); // a part of a temporary (`*opt`): what the temporary carries
       else
         out.push_back({Source::copy, p->root});
       return;
@@ -771,6 +773,24 @@ private:
       return;
     }
     value(e, out);
+  }
+
+  // Whether @p e designates the temporary @p temp itself (through materialization and binding), not a part of it
+  // reached through an owner's `operator*` (`*opt`, whose place is the temporary as a whole).
+  static bool isTemporaryItself(const Expr *e, const Expr *temp) {
+    for (const Expr *at = e;;) {
+      at = at->IgnoreParens();
+      if (at == temp)
+        return true;
+      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(at))
+        at = ic->getSubExpr();
+      else if (const auto *mte = llvm::dyn_cast<MaterializeTemporaryExpr>(at))
+        at = mte->getSubExpr();
+      else if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(at))
+        at = bt->getSubExpr();
+      else
+        return false;
+    }
   }
 
   // What the object a reference or pointer value refers to carries: for each loan, what its place's local carries.
