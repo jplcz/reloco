@@ -43,9 +43,9 @@ public:
   spin_lock(const spin_lock &) = delete;
   spin_lock &operator=(const spin_lock &) = delete;
 
-  void lock() & noexcept RELOCO_ACQUIRE() { mtx_lock_spin(&handle_); }
-  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() & noexcept RELOCO_RELEASE() { mtx_unlock_spin(&handle_); }
-  [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) { return mtx_trylock_spin(&handle_) != 0; }
+  void lock() const & noexcept RELOCO_ACQUIRE() { mtx_lock_spin(&handle_); }
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") void unlock() const & noexcept RELOCO_RELEASE() { mtx_unlock_spin(&handle_); }
+  [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) { return mtx_trylock_spin(&handle_) != 0; }
 
   /** @brief Best-effort, racy snapshot -- see `reloco::spin_lock::
    * is_locked()`'s own doc comment (`reloco/spin_lock.hpp`) for the exact

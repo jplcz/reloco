@@ -114,7 +114,7 @@ public:
   spin_lock &operator=(const spin_lock &) = delete;
 
   /** @brief Spins until the lock is acquired. */
-  RELOCO_ENTER_ATOMIC void lock() & noexcept RELOCO_ACQUIRE() {
+  RELOCO_ENTER_ATOMIC void lock() const & noexcept RELOCO_ACQUIRE() {
     // Test-and-test-and-set: retry the cheap relaxed load while contended
     // instead of hammering the exchange itself, which would otherwise
     // force the cache line to bounce between cores on every iteration
@@ -127,12 +127,12 @@ public:
 
   /** @brief Attempts to acquire the lock without spinning; returns
    * whether it succeeded. */
-  [[nodiscard]] bool try_lock() & noexcept RELOCO_TRY_ACQUIRE(true) {
+  [[nodiscard]] bool try_lock() const & noexcept RELOCO_TRY_ACQUIRE(true) {
     return !locked_.exchange(true, std::memory_order_acquire);
   }
 
   /** @brief Releases a lock held by the calling thread. */
-  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_LEAVE_ATOMIC void unlock() & noexcept RELOCO_RELEASE() {
+  RELOCO_UNSAFE("the calling thread holds the lock: releasing a lock it does not hold is undefined behaviour, or lets another thread into the data the lock guards") RELOCO_LEAVE_ATOMIC void unlock() const & noexcept RELOCO_RELEASE() {
     locked_.store(false, std::memory_order_release);
   }
 
@@ -146,7 +146,7 @@ public:
   [[nodiscard]] bool is_locked() const noexcept { return locked_.load(std::memory_order_relaxed); }
 
 private:
-  std::atomic<bool> locked_{false};
+  mutable std::atomic<bool> locked_{false}; // changed through shared access (Rust: `AtomicBool`, `&self`)
 };
 
 } // namespace reloco
