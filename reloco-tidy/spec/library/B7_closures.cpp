@@ -108,3 +108,25 @@ void bad_closure_reading_buffer_written_after_creation() {
   buf[0] = 'x'; // expect: reloco-borrow
   sink(static_cast<long>(length()));
 }
+
+// case: good closure_calls_its_object_and_writes_another_capture run
+// In a lambda's body, `this` is the enclosing object reached through the captured `this`, not the closure: calling
+// a member on it while writing through another capture touches two different things (Rust: `|| { self.f(out) }`
+// with `self` and `out` borrowed separately).
+namespace b7_this {
+struct writer {
+  int scale = 2;
+  void put(std::vector<int> &out, int v) const { out.push_back(v * scale); }
+  void run(std::vector<int> &out) const {
+    auto each = [this, &out](int v) { put(out, v); };
+    each(1);
+    each(2);
+  }
+};
+} // namespace b7_this
+void good_closure_calls_its_object_and_writes_another_capture() {
+  std::vector<int> out;
+  const b7_this::writer w;
+  w.run(out);
+  sink(static_cast<long>(out.size()));
+}

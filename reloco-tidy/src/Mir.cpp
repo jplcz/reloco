@@ -182,11 +182,7 @@ private:
     const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
     if (!md || !md->getParent()->isLambda() || !d)
       return std::nullopt;
-    if (!captureFieldsBuilt_) {
-      captureFieldsBuilt_ = true;
-      FieldDecl *thisField = nullptr;
-      md->getParent()->getCaptureFields(captureFields_, thisField);
-    }
+    buildCaptureFields();
     auto it = captureFields_.find(d);
     if (it == captureFields_.end())
       return std::nullopt;
@@ -194,6 +190,29 @@ private:
     p.root = thisLocal_;
     p.path.push_back(it->second);
     p.deref = it->second->getType()->isReferenceType();
+    return p;
+  }
+
+  void buildCaptureFields() {
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fn_);
+    if (captureFieldsBuilt_ || !md || !md->getParent()->isLambda())
+      return;
+    captureFieldsBuilt_ = true;
+    FieldDecl *thisField = nullptr;
+    md->getParent()->getCaptureFields(captureFields_, thisField);
+    thisCaptureField_ = thisField;
+  }
+
+  // The object `this` names. In a lambda's body it is the enclosing object, reached through the closure's captured
+  // `this` (Rust: a closure capturing `self` holds a reference to it): its capture field, dereferenced.
+  Place thisBase() {
+    Place p;
+    p.root = thisLocal_;
+    buildCaptureFields();
+    if (thisCaptureField_) {
+      p.path.push_back(thisCaptureField_);
+      p.deref = true;
+    }
     return p;
   }
 
@@ -272,8 +291,7 @@ private:
       const Expr *base = me->getBase()->IgnoreParenImpCasts();
       if (me->isArrow()) {
         if (llvm::isa<CXXThisExpr>(base)) {
-          Place p;
-          p.root = thisLocal_;
+          Place p = thisBase();
           p.path.push_back(fd);
           return p;
         }
@@ -391,11 +409,8 @@ private:
     if (const Expr *owner = arrowOwner(e))
       return placeOf(owner);
     // `*this`: the object itself.
-    if (llvm::isa<CXXThisExpr>(e->IgnoreParenImpCasts())) {
-      Place d;
-      d.root = thisLocal_;
-      return d;
-    }
+    if (llvm::isa<CXXThisExpr>(e->IgnoreParenImpCasts()))
+      return thisBase();
     // A pointer a borrowing object hands out (`ref->f()` through `value_ref::operator->`, `it->x`): the place
     // behind that object, as for the reference it would hand out.
     if (const auto *call = llvm::dyn_cast<CallExpr>(e->IgnoreParenImpCasts());
@@ -510,9 +525,7 @@ private:
     }
     // A call on the object itself (`deref()` in a member, Rust's `self.deref()`): a loan of the whole object.
     if (llvm::isa<CXXThisExpr>(e)) {
-      Place p;
-      p.root = thisLocal_;
-      out.push_back({Source::loan, newLoan(p, e->getBeginLoc())});
+      out.push_back({Source::loan, newLoan(thisBase(), e->getBeginLoc())});
       return;
     }
     if (auto p = placeOf(e)) {
@@ -613,9 +626,7 @@ private:
         // borrows `*self`, E0502 with a call lent `self.thing`). `[*this]` copies it.
         if (c.capturesThis() && c.getCaptureKind() == LCK_This && fn_ && llvm::isa<CXXMethodDecl>(fn_) &&
             !llvm::cast<CXXMethodDecl>(fn_)->isStatic()) {
-          Place p;
-          p.root = thisLocal_;
-          const LoanId id = newLoan(p, c.getLocation());
+          const LoanId id = newLoan(thisBase(), c.getLocation());
           body_.loans[id].closure = le;
           body_.loans[body_.loans[id].sharedTwin].closure = le;
           Source src{Source::loan, id};
@@ -1856,7 +1867,7 @@ private:
       Op op{Op::use};
       op.local = thisLocal_;
       op.loc = te->getBeginLoc();
-      op.place.root = thisLocal_;
+      op.place = thisBase();
       thisPath(te, op.place);
       emit(std::move(op));
       return;
@@ -2555,6 +2566,7 @@ private:
   llvm::DenseMap<LocalId, const LambdaExpr *> closures_;
   llvm::DenseMap<const ValueDecl *, FieldDecl *> captureFields_;
   bool captureFieldsBuilt_ = false;
+  const FieldDecl *thisCaptureField_ = nullptr; // a lambda's captured `this`
   llvm::DenseMap<const Stmt *, llvm::SmallVector<LocalId, 2>> fullExprEnd_;
   llvm::DenseMap<const ValueDecl *, llvm::SmallVector<LocalId, 2>> extended_;
   llvm::DenseSet<const CXXBindTemporaryExpr *> withDtor_;
