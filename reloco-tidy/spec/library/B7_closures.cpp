@@ -130,3 +130,30 @@ void good_closure_calls_its_object_and_writes_another_capture() {
   w.run(out);
   sink(static_cast<long>(out.size()));
 }
+
+// case: good closure_reads_elements_of_its_object
+// A `[this]` closure that only reads elements of a member container (`items_[i].n`, `items_[i] == items_[j]`)
+// borrows the object shared (Rust: `|i| self.items[i].n`, an `Fn` closure), though clang picks the mutable
+// `operator[]` where the object is not const.
+namespace b7_read {
+struct item {
+  int n = 0;
+  bool operator==(const item &o) const { return n == o.n; }
+};
+struct holder {
+  reloco::array<item, 2> items_{};
+  int count_ = 0;
+  void run() {
+    const auto same = [this](std::size_t i, std::size_t j) noexcept {
+      return items_[i].n == items_[j].n && items_[i] == items_[j];
+    };
+    if (same(0, 1))
+      count_ = 1;
+  }
+};
+} // namespace b7_read
+void good_closure_reads_elements_of_its_object() {
+  b7_read::holder h;
+  h.run();
+  sink(static_cast<long>(h.count_));
+}

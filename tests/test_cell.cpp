@@ -5,7 +5,9 @@
 #include <gtest/gtest.h>
 #include <reloco/cell.hpp>
 
+#include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 TEST(CellTest, GetReturnsTheStoredValue) {
@@ -184,4 +186,94 @@ TEST(CellsOf, ViewsElementsAsCellsThatSetInPlace) {
   EXPECT_EQ(values[0], 1);
   EXPECT_EQ(values[1], 20);
   EXPECT_EQ(values[2], 30);
+}
+
+namespace {
+struct named_pair {
+  std::string name;
+  int count = 0;
+};
+} // namespace
+
+TEST(RefCellTest, MapNarrowsASharedBorrowToAField) {
+  const reloco::ref_cell<named_pair> rc(named_pair{"left", 2});
+  {
+    auto name = rc.borrow().map([](const named_pair &p) noexcept -> const std::string & { return p.name; });
+    EXPECT_EQ(*name, "left");
+    EXPECT_EQ(name->size(), 4u);
+    EXPECT_TRUE(rc.try_borrow().has_value()); // shared borrows still overlap
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value()); // the mapped borrow ended with it
+}
+
+TEST(RefCellTest, MapKeepsAViewOfTheValueByValue) {
+  const reloco::ref_cell<std::string> rc(std::string("hello"));
+  {
+    auto view = rc.borrow().map([](const std::string &s) noexcept { return std::string_view(s).substr(1, 3); });
+    EXPECT_EQ(*view, "ell");
+    EXPECT_EQ(view->size(), 3u);
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
+}
+
+TEST(RefCellTest, MapOfAnExclusiveBorrowWritesThePartAndStaysExclusive) {
+  const reloco::ref_cell<named_pair> rc(named_pair{"left", 2});
+  {
+    auto count = rc.borrow_mut().map([](named_pair &p) noexcept -> int & { return p.count; });
+    *count += 5;
+    EXPECT_FALSE(rc.try_borrow().has_value());
+    auto moved = std::move(count); // the borrow moves with it, and ends once
+    EXPECT_EQ(*moved, 7);
+  }
+  {
+    const auto after = rc.borrow();
+    EXPECT_EQ(after->count, 7);
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
+}
+
+TEST(RefCellTest, UnborrowedLendsAValueWithoutABorrow) {
+  const reloco::cell_ref<std::string_view> none = reloco::cell_ref<std::string_view>::unborrowed("static");
+  EXPECT_EQ(*none, "static");
+  const reloco::ref_cell<int> rc(1);
+  EXPECT_TRUE(rc.try_borrow_mut().has_value()); // it holds no cell
+}
+
+namespace {
+struct pinned_count {
+  explicit pinned_count(int start) noexcept : n(start) {}
+  pinned_count(pinned_count &&) = delete;
+  pinned_count &operator=(pinned_count &&) = delete;
+  int n;
+};
+} // namespace
+
+TEST(RefCellTest, InPlaceBuildsAValueThatCannotMove) {
+  const reloco::ref_cell<pinned_count> rc(std::in_place, 4);
+  {
+    const auto g = rc.borrow_mut();
+    g->n += 1;
+  }
+  const auto g = rc.borrow();
+  EXPECT_EQ(g->n, 5);
+}
+
+TEST(RefCellTest, MapOfAMoveOnlyValueDerefsToAReference) {
+  const reloco::ref_cell<int> rc(3);
+  auto lent = rc.borrow().map([](const int &v) noexcept { return std::unique_ptr<int>(new int(v)); });
+  const std::unique_ptr<int> &held = *lent;
+  EXPECT_EQ(*held, 3);
+}
+
+TEST(RefCellTest, MapOfAMappedBorrowKeepsTheBorrow) {
+  const reloco::ref_cell<std::string> rc(std::string("hello"));
+  {
+    auto whole = rc.borrow().map([](const std::string &s) noexcept { return std::string_view(s); });
+    auto tail = std::move(whole).map([](std::string_view v) noexcept { return v.substr(3); });
+    EXPECT_EQ(*tail, "lo");
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
 }

@@ -21,6 +21,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/optional_ref.hpp>
+#include <reloco/string_view.hpp>
 #include <reloco/typed_arena.hpp>
 #include <reloco/unique_lock.hpp>
 
@@ -302,4 +303,36 @@ private:
 void bad_mutable_use_while_cell_contents_are_lent() {
   a4_cell_lend::counter c;
   sink(c.bump());
+}
+
+// case: good mapped_borrow_read_while_held run
+// `Ref::map(r, |s| s.as_str())`: a view of the cell's text, read while the mapped borrow holds the cell.
+namespace a4_mapped {
+struct text_holder {
+  reloco::ref_cell<reloco::string_view> text_{reloco::string_view("hello")};
+  [[nodiscard]] reloco::cell_ref<reloco::string_view> head() const noexcept {
+    return text_.borrow().map([](const reloco::string_view &t) noexcept { return t.substr(0, 2); });
+  }
+};
+} // namespace a4_mapped
+void good_mapped_borrow_read_while_held() {
+  const a4_mapped::text_holder h;
+  sink(static_cast<int>((*h.head()).size()));
+  const auto head = h.head();
+  const reloco::string_view v = *head;
+  sink(static_cast<int>(v.size()));
+}
+
+// case: bad mapped_view_outlives_its_borrow
+// The `&str` a `Ref<str>` derefs to borrows the `Ref` (E0515): a guard is Drop, so its view is no copy of the cell's
+// borrow, unlike a method of `&'a str` returning `'a`.
+namespace a4_mapped {
+inline reloco::string_view escaped_head(const text_holder &h) noexcept {
+  const auto head = h.head();
+  return *head; // expect: reloco-borrow
+}
+} // namespace a4_mapped
+void bad_mapped_view_outlives_its_borrow() {
+  const a4_mapped::text_holder h;
+  sink(static_cast<int>(a4_mapped::escaped_head(h).size()));
 }

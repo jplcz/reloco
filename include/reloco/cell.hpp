@@ -126,6 +126,126 @@ template <typename T> [[nodiscard]] span<const cell<T>> cells_of(span<T> s RELOC
   }
 }
 
+template <typename T> class ref_cell;
+
+namespace detail {
+/**
+ * @brief A `ref_cell` borrow narrowed to a part of the value: `cell_ref<P>` and
+ * `cell_ref_mut<P>`. Its type names only the part, as Rust's `Ref<'_, U>` does.
+ */
+template <typename P, bool Exclusive> class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) cell_borrow {
+  using stored = std::conditional_t<std::is_lvalue_reference_v<P>, std::remove_reference_t<P> *, P>;
+  // A view is handed out as a copy (`&str` from `Ref<str>`); a value that cannot be copied, by reference.
+  using deref_type =
+      std::conditional_t<std::is_lvalue_reference_v<P> || std::is_copy_constructible_v<P>, P, const P &>;
+
+public:
+  cell_borrow(cell_borrow &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+      : state_(other.state_), live_(other.live_), value_(std::move(other.value_)) {
+    other.state_ = nullptr;
+    other.live_ = false;
+  }
+
+  /**
+   * @brief A value lent with no cell borrow: what a function returning a `cell_ref` gives when the value comes from
+   * no cell (an empty value, or one computed from data held outside any cell). @p value must not refer into a cell.
+   */
+  [[nodiscard]] static cell_borrow unborrowed(P value) noexcept {
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      return cell_borrow(nullptr, &value);
+    } else {
+      return cell_borrow(nullptr, std::move(value));
+    }
+  }
+  cell_borrow(const cell_borrow &) = delete;
+  cell_borrow &operator=(cell_borrow &&) = delete;
+  cell_borrow &operator=(const cell_borrow &) = delete;
+
+  ~cell_borrow() noexcept {
+    RELOCO_UNSAFE("state_ is null (moved from, or unborrowed) or the borrow count of the cell whose borrow this took "
+                  "over, which outlives it") {
+      if (state_ != nullptr) {
+        if constexpr (Exclusive) {
+          *state_ = 0;
+        } else {
+          --*state_;
+        }
+      }
+    }
+  }
+
+  /**
+   * @brief The part: the reference the projection returned, a copy of the view it made, or a reference to a value
+   * that cannot be copied. Each borrows this object, as the `&str` a `Ref<str>` derefs to does: it is good while
+   * this holds the cell's borrow.
+   */
+  [[nodiscard]] deref_type operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      RELOCO_UNSAFE("live_, checked above: the borrow is held (or none was needed), and value_ points into the "
+                    "value") {
+        return static_cast<P>(*value_);
+      }
+    } else {
+      return value_;
+    }
+  }
+
+  [[nodiscard]] auto operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      return value_;
+    } else {
+      return &value_;
+    }
+  }
+
+  /**
+   * @brief Narrows this borrow further (Rust's `Ref::map` of a mapped `Ref`): `f` receives the part and returns a
+   * reference into it or a view of it; the result keeps the same borrow. Consumes this one.
+   */
+  template <typename F, typename Q = std::invoke_result_t<F, deref_type>>
+  [[nodiscard]] cell_borrow<Q, Exclusive> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, deref_type>)
+      RELOCO_CALLABLE_WHEN("unconsumed") {
+    RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
+    Q projected = std::forward<F>(f)(**this);
+    std::ptrdiff_t *state = state_;
+    state_ = nullptr;
+    live_ = false;
+    if constexpr (std::is_lvalue_reference_v<Q>) {
+      return cell_borrow<Q, Exclusive>(state, &projected);
+    } else {
+      return cell_borrow<Q, Exclusive>(state, std::move(projected));
+    }
+  }
+
+private:
+  template <typename> friend class reloco::ref_cell;
+  template <typename, bool> friend class cell_borrow;
+  cell_borrow(std::ptrdiff_t *state RELOCO_LIFETIMEBOUND, stored value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+      : state_(state), live_(true), value_(std::move(value)) {}
+  std::ptrdiff_t *state_;
+  bool live_;
+  stored value_;
+};
+} // namespace detail
+
+/**
+ * @brief A shared `ref_cell` borrow of a part of its value, made by
+ * `ref_guard::map` (Rust's `std::cell::Ref<U>` as `Ref::map` makes it).
+ *
+ * @tparam P What the projection returned: a reference into the value
+ * (`const U &`), or a view of it such as a `string_view` or a `span` (C++'s
+ * `&str` and `&[T]`), kept by value. Keeps the shared borrow until destroyed.
+ */
+template <typename P> using cell_ref = detail::cell_borrow<P, false>;
+
+/**
+ * @brief The exclusive counterpart of `cell_ref`, made by `mut_guard::map`
+ * (Rust's `RefMut<U>` as `RefMut::map` makes it).
+ */
+template <typename P> using cell_ref_mut = detail::cell_borrow<P, true>;
+
 /**
  * @brief Interior-mutability wrapper that tracks its borrow state at
  * runtime, matching Rust's `std::cell::RefCell<T>`.
@@ -173,6 +293,32 @@ public:
       }
     }
 
+    /**
+     * @brief Narrows this borrow to a part of the value (Rust's `Ref::map`).
+     * `f` receives `const T &` and returns a reference into it, or a view of
+     * it such as a `string_view`; the result keeps the shared borrow until
+     * destroyed. Consumes this guard.
+     *
+     * Use it to return "a borrow of just this field" from a function, such
+     * as a view of text the cell holds.
+     */
+    template <typename F, typename P = std::invoke_result_t<F, const T &>>
+    [[nodiscard]] cell_ref<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>)
+        RELOCO_CALLABLE_WHEN("unconsumed") {
+      RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds a shared borrow of it; the borrow "
+                    "passes to the result (this guard is consumed), which keeps the projection only while it holds it") {
+        P projected = std::forward<F>(f)(static_cast<const T &>(cell_->value_));
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        if constexpr (std::is_lvalue_reference_v<P>) {
+          return cell_ref<P>(&cell->borrow_state_, &projected);
+        } else {
+          return cell_ref<P>(&cell->borrow_state_, std::move(projected));
+        }
+      }
+    }
+
   private:
     friend class ref_cell;
     explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
@@ -216,6 +362,29 @@ public:
       }
     }
 
+    /**
+     * @brief Narrows this borrow to a part of the value (Rust's
+     * `RefMut::map`). `f` receives `T &` and returns a reference into it, or
+     * a view of it such as a `span`; the result keeps the exclusive borrow
+     * until destroyed. Consumes this guard.
+     */
+    template <typename F, typename P = std::invoke_result_t<F, T &>>
+    [[nodiscard]] cell_ref_mut<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>)
+        RELOCO_CALLABLE_WHEN("unconsumed") {
+      RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds the exclusive borrow of it; the borrow "
+                    "passes to the result (this guard is consumed), which keeps the projection only while it holds it") {
+        P projected = std::forward<F>(f)(cell_->value_);
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        if constexpr (std::is_lvalue_reference_v<P>) {
+          return cell_ref_mut<P>(&cell->borrow_state_, &projected);
+        } else {
+          return cell_ref_mut<P>(&cell->borrow_state_, std::move(projected));
+        }
+      }
+    }
+
   private:
     friend class ref_cell;
     explicit mut_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
@@ -226,6 +395,11 @@ public:
   constexpr ref_cell() noexcept(std::is_nothrow_default_constructible_v<T>) : value_(), borrow_state_(0) {}
   constexpr explicit ref_cell(T value) noexcept(std::is_nothrow_move_constructible_v<T>)
       : value_(std::move(value)), borrow_state_(0) {}
+  /** @brief Builds the value in place, from @p args: for a value that cannot be moved, or has no default. */
+  template <typename... Args>
+  constexpr explicit ref_cell(std::in_place_t, Args &&...args) noexcept(
+      std::is_nothrow_constructible_v<T, Args &&...>)
+      : value_(std::forward<Args>(args)...), borrow_state_(0) {}
 
   /**
    * @brief Attempts to acquire a shared borrow. Fails with `error::busy`

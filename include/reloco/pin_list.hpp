@@ -34,6 +34,7 @@
  * ```
  */
 
+#include "cell.hpp"
 #include "detail/assert.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
@@ -49,7 +50,10 @@ namespace detail {
 class pin_list_base;
 } // namespace detail
 
-/** @brief The link a `pin_list` node holds: immovable, and unlinked when it goes. */
+/**
+ * @brief The link a `pin_list` node holds: immovable, and unlinked when it goes. Its links are cells (Rust: a pinned
+ * node's `Cell<*mut Node>` pointers), so a node is linked and unlinked through shared access.
+ */
 class RELOCO_PIN_LINK pin_list_hook {
 public:
   constexpr pin_list_hook() noexcept = default;
@@ -60,35 +64,36 @@ public:
   ~pin_list_hook() { unlink(); }
 
   /** @brief Whether the node is on a list. */
-  [[nodiscard]] bool linked() const noexcept { return list_ != nullptr; }
+  [[nodiscard]] bool linked() const noexcept { return list_.get() != nullptr; }
 
   /** @brief Takes the node off its list, if it is on one. */
-  void unlink() noexcept {
-    if (list_ == nullptr) {
+  void unlink() const noexcept {
+    if (list_.get() == nullptr) {
       return;
     }
     RELOCO_UNSAFE("a linked hook's neighbours are live: every hook unlinks itself as it goes, and every list unlinks "
                   "its hooks as it goes") {
-      prev_->next_ = next_;
-      next_->prev_ = prev_;
+      prev_.get()->next_.set(next_.get());
+      next_.get()->prev_.set(prev_.get());
     }
-    next_ = nullptr;
-    prev_ = nullptr;
-    list_ = nullptr;
+    next_.set(nullptr);
+    prev_.set(nullptr);
+    list_.set(nullptr);
   }
 
 private:
   friend class detail::pin_list_base;
 
-  pin_list_hook *next_ = nullptr;
-  pin_list_hook *prev_ = nullptr;
-  const detail::pin_list_base *list_ = nullptr; // the list it is on; null when on none
-  bool marker_ = false;                         // a walk's cursor, which is no node
+  cell<const pin_list_hook *> next_{nullptr};
+  cell<const pin_list_hook *> prev_{nullptr};
+  cell<const detail::pin_list_base *> list_{nullptr}; // the list it is on; null when on none
+  bool marker_ = false;                               // a walk's cursor, which is no node
 };
 
 namespace detail {
 
-// The links, apart from the node type: a circular list through a sentinel hook.
+// The links, apart from the node type: a circular list through a sentinel hook. Every operation is shared (Rust:
+// `&self` over cell links): nodes and the list are pinned, and the list is not Sync.
 class pin_list_base {
 public:
   pin_list_base(const pin_list_base &) = delete;
@@ -98,33 +103,32 @@ public:
 
 protected:
   pin_list_base() noexcept {
-    root_.next_ = &root_;
-    root_.prev_ = &root_;
-    root_.list_ = this;
+    root_.next_.set(&root_);
+    root_.prev_.set(&root_);
+    root_.list_.set(this);
   }
   ~pin_list_base() { clear(); }
 
-  [[nodiscard]] bool empty() const noexcept { return root_.next_ == &root_; }
+  [[nodiscard]] bool empty() const noexcept { return root_.next_.get() == &root_; }
 
   // Whether h is a node of this list (not its sentinel, nor a walk's marker).
   [[nodiscard]] bool holds(const pin_list_hook &h) const noexcept {
-    return h.list_ == this && &h != &root_ && !h.marker_;
+    return h.list_.get() == this && &h != &root_ && !h.marker_;
   }
 
-  // Links h just before at, which is the sentinel or a hook on this list; h leaves the list it was on first. It
-  // changes hooks, which the nodes own, and records this list's address: the list itself is only shared.
-  void link_before(pin_list_hook &at, pin_list_hook &h) const noexcept {
+  // Links h just before at, which is the sentinel or a hook on this list; h leaves the list it was on first.
+  void link_before(const pin_list_hook &at, const pin_list_hook &h) const noexcept {
     if (&at == &h) {
       return;
     }
     h.unlink();
     RELOCO_UNSAFE("at is the sentinel or a hook on this list, whose neighbours are live while it is linked") {
-      h.prev_ = at.prev_;
-      h.next_ = &at;
-      at.prev_->next_ = &h;
-      at.prev_ = &h;
+      h.prev_.set(at.prev_.get());
+      h.next_.set(&at);
+      at.prev_.get()->next_.set(&h);
+      at.prev_.set(&h);
     }
-    h.list_ = this;
+    h.list_.set(this);
   }
 
   // The first node at or after h (forward) or at or before it (backward), past walk markers; the sentinel when none.
@@ -132,7 +136,7 @@ protected:
     const pin_list_hook *at = &h;
     RELOCO_UNSAFE("every hook reached is on this list, whose links are live while they are linked") {
       while (at->marker_) {
-        at = forward ? at->next_ : at->prev_;
+        at = forward ? at->next_.get() : at->prev_.get();
       }
       return *at;
     }
@@ -140,53 +144,46 @@ protected:
 
   [[nodiscard]] const pin_list_hook &after(const pin_list_hook &h) const noexcept {
     RELOCO_UNSAFE("h is the sentinel or a hook on this list, whose links are live while it is linked") {
-      return skip(*h.next_, true);
+      return skip(*h.next_.get(), true);
     }
   }
   [[nodiscard]] const pin_list_hook &before(const pin_list_hook &h) const noexcept {
     RELOCO_UNSAFE("h is the sentinel or a hook on this list, whose links are live while it is linked") {
-      return skip(*h.prev_, false);
+      return skip(*h.prev_.get(), false);
     }
   }
 
   [[nodiscard]] const pin_list_hook &root() const noexcept RELOCO_LIFETIMEBOUND { return root_; }
-  [[nodiscard]] pin_list_hook &root() noexcept RELOCO_LIFETIMEBOUND { return root_; }
 
-  // A hook of this list, for changing: the list links its hooks mutably, whatever view of it reached them.
-  [[nodiscard]] static pin_list_hook &mut(const pin_list_hook &h RELOCO_LIFETIMEBOUND) noexcept {
-    RELOCO_UNSAFE("a list's hooks are its nodes' own, linked mutably: no shared view of them is kept") {
-      return const_cast<pin_list_hook &>(h);
-    }
-  }
   // h, unless it is the sentinel.
-  [[nodiscard]] optional<pin_list_hook &> node_hook(const pin_list_hook &h RELOCO_LIFETIMEBOUND) noexcept {
+  [[nodiscard]] optional<const pin_list_hook &> node_hook(const pin_list_hook &h RELOCO_LIFETIMEBOUND) const noexcept {
     if (&h == &root_) {
       return nullopt;
     }
-    return mut(h);
+    return h;
   }
   // The hook right after h, marker or sentinel included.
-  [[nodiscard]] static pin_list_hook &raw_next(const pin_list_hook &h) noexcept {
-    RELOCO_UNSAFE("h is linked into a list, whose links are live while it is linked") { return *h.next_; }
+  [[nodiscard]] static const pin_list_hook &raw_next(const pin_list_hook &h) noexcept {
+    RELOCO_UNSAFE("h is linked into a list, whose links are live while it is linked") { return *h.next_.get(); }
   }
 
   // Calls visit with each node's hook, first to last (or last to first), through a marker parked after (before)
   // the node while visit runs: visit may unlink or destroy any node.
-  template <typename Visit> void walk(bool forward, Visit &&visit) noexcept {
+  template <typename Visit> void walk(bool forward, Visit &&visit) const noexcept {
     pin_list_hook cursor;
     cursor.marker_ = true;
-    optional<pin_list_hook &> at = node_hook(forward ? after(root_) : before(root_));
+    optional<const pin_list_hook &> at = node_hook(forward ? after(root_) : before(root_));
     while (at) {
-      pin_list_hook &node = *at;
+      const pin_list_hook &node = *at;
       link_before(forward ? raw_next(node) : node, cursor); // the cursor follows (precedes) the node
       visit(node);
       at = node_hook(forward ? after(cursor) : before(cursor));
     }
   }
 
-  void clear() noexcept {
+  void clear() const noexcept {
     while (!empty()) {
-      RELOCO_UNSAFE("the list is not empty, so root_.next_ is a hook linked into it") { root_.next_->unlink(); }
+      RELOCO_UNSAFE("the list is not empty, so root_.next_ is a hook linked into it") { root_.next_.get()->unlink(); }
     }
   }
 
@@ -231,56 +228,60 @@ public:
     return node_at(before(hook_of(n)));
   }
 
+  // Linking is shared, on the list and on the node (Rust: `Pin<&Node>` over cell links): a node may be linked into
+  // a list held by the object that holds the node.
+
   /** @brief Links @p n first (taking it off the list it was on). */
-  void push_front(T &n) noexcept { link_before(mut(after(root())), hook_of(n)); }
+  void push_front(const T &n) const noexcept { link_before(after(root()), hook_of(n)); }
   /** @brief Links @p n last (taking it off the list it was on). */
-  void push_back(T &n) noexcept { link_before(mut(root()), hook_of(n)); }
+  void push_back(const T &n) const noexcept { link_before(root(), hook_of(n)); }
   /** @brief Links @p n just before @p pos, which must be on this list. */
-  void insert_before(T &pos, T &n) noexcept {
+  void insert_before(const T &pos, const T &n) const noexcept {
     RELOCO_ASSERT(contains(pos), "reloco::pin_list::insert_before: the position is not on this list");
     link_before(hook_of(pos), hook_of(n));
   }
   /** @brief Links @p n just after @p pos, which must be on this list. */
-  void insert_after(T &pos, T &n) noexcept {
+  void insert_after(const T &pos, const T &n) const noexcept {
     RELOCO_ASSERT(contains(pos), "reloco::pin_list::insert_after: the position is not on this list");
     if (&pos == &n) {
       return;
     }
     hook_of(n).unlink(); // first: pos's neighbour may be n
-    link_before(mut(after(hook_of(pos))), hook_of(n));
+    link_before(after(hook_of(pos)), hook_of(n));
   }
   /** @brief Takes @p n, which must be on this list, off it. */
-  void remove(T &n) noexcept {
+  void remove(const T &n) const noexcept {
     RELOCO_ASSERT(contains(n), "reloco::pin_list::remove: the node is not on this list");
     hook_of(n).unlink();
   }
   /** @brief Takes every node off. */
-  void clear() noexcept { pin_list_base::clear(); }
+  void clear() const noexcept { pin_list_base::clear(); }
 
   /** @brief Calls @p f with each node, first to last; @p f may unlink or destroy any node, or link new ones. */
-  template <typename F> void for_each(F &&f) noexcept {
-    walk(true, [&f](pin_list_hook &h) noexcept { f(owner_of(h)); });
+  template <typename F> void for_each(F &&f) const noexcept {
+    walk(true, [&f](const pin_list_hook &h) noexcept { f(owner_of(h)); });
   }
   /** @brief Calls @p f with each node, last to first; @p f may unlink or destroy any node, or link new ones. */
-  template <typename F> void for_each_reverse(F &&f) noexcept {
-    walk(false, [&f](pin_list_hook &h) noexcept { f(owner_of(h)); });
+  template <typename F> void for_each_reverse(F &&f) const noexcept {
+    walk(false, [&f](const pin_list_hook &h) noexcept { f(owner_of(h)); });
   }
 
 private:
-  [[nodiscard]] static pin_list_hook &hook_of(T &n) noexcept { return n.*Hook; }
   [[nodiscard]] static const pin_list_hook &hook_of(const T &n) noexcept { return n.*Hook; }
 
-  // The node a hook of this list belongs to: only its nodes are linked into it, each through Hook.
-  [[nodiscard]] static T &owner_of(pin_list_hook &h RELOCO_LIFETIMEBOUND) noexcept {
-    RELOCO_UNSAFE("h is a node hook of this list, which links only Hook members of live T objects") {
-      return static_cast<T &>(*owner_from_member<Hook>(&h));
+  // The node a hook of this list belongs to: only its nodes are linked into it, each through Hook. The list hands
+  // nodes out as its users linked them, mutably (the nodes' own accessors decide what is shared).
+  [[nodiscard]] static T &owner_of(const pin_list_hook &h RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("h is a node hook of this list, which links only Hook members of live T objects, each linked by "
+                  "its holder for the list to hand back") {
+      return static_cast<T &>(*owner_from_member<Hook>(const_cast<pin_list_hook *>(&h)));
     }
   }
   [[nodiscard]] optional<T &> node_at(const pin_list_hook &h RELOCO_LIFETIMEBOUND) const noexcept {
     if (&h == &root()) {
       return nullopt;
     }
-    return owner_of(mut(h));
+    return owner_of(h);
   }
 };
 

@@ -202,3 +202,35 @@ void good_raw_back_link_store_after_redeclaration() {
   c.attach(b);
   sink(b.position + c.moved);
 }
+
+// case: good owner_links_its_own_member_shared run
+// tokio's intrusive lists: a pinned node is linked through `Pin<&Node>` over cell links, so an object holding both
+// the list and the node links its own member with shared access only (no `&mut self` and `&mut self.node` at once).
+namespace e1_self {
+struct child {
+  reloco::pin_list_hook hook;
+  int n = 0;
+};
+struct owner {
+  reloco::pin_list<child, &child::hook> children;
+  child first;
+  child second;
+  owner() noexcept {
+    children.push_back(first);
+    children.push_back(second);
+  }
+  owner(const owner &) = delete;
+  owner &operator=(const owner &) = delete;
+  [[nodiscard]] int sum() const noexcept {
+    int total = 0;
+    children.for_each([&total](const child &c) noexcept { total += c.n; });
+    return total;
+  }
+};
+} // namespace e1_self
+void good_owner_links_its_own_member_shared() {
+  e1_self::owner o;
+  o.first.n = 2;
+  o.second.n = 3;
+  sink(static_cast<long>(o.sum()));
+}

@@ -30,6 +30,9 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 - `unsafe_cell<T>`, `cells_of(span)`, `typed_arena<T>`, `pin_list<T, &T::hook>` (immovable, self-unlinking
   nodes), `static_ref<T>`/`static_ptr<T>`, `optional<T &>`/`expected<T &, E>`, `optional::as_ref()`/`as_mut()`.
+- `ref_cell` guards' `map` into `cell_ref<P>`/`cell_ref_mut<P>` (Rust's `Ref::map`/`RefMut::map`): a borrow of
+  one field, or of a view such as a `string_view`. `cell_ref<P>::unborrowed(value)` lends a value from no cell;
+  `ref_cell(std::in_place, args...)` builds a value that cannot move.
 - Byte views: `is_from_bytes_v`/`RELOCO_FROM_BYTES`, `from_ref`, `bytes_of_mut`, `read_from_prefix<T>`.
 - `ptr.hpp` (Rust's `core::ptr`): `ptr::from_mut`/`from_ref` take a raw pointer in safe code; `read`, `write`,
   `replace`, `swap`, `drop_in_place`, `copy`, `copy_nonoverlapping`, `write_bytes`, `as_mut`/`as_ref` are unsafe.

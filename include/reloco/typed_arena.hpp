@@ -97,6 +97,19 @@ public:
   }
 
   /**
+   * @brief The object made @p i-th (from 0), shared; asserts (always on) that there is one. The arena may make more
+   * while it is held: each object is boxed, so that never moves it (Rust's arenas hand out `&T` from `&self`).
+   */
+  [[nodiscard]] const T &at(std::size_t i) const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("the arena is not Sync, and no reference to its list outlives this call: the object it returns is "
+                  "boxed, so growing the list never moves it") {
+      const vector<unique_polymorphic_ptr<T>> &items = items_.get();
+      RELOCO_ASSERT(i < items.size(), "typed_arena::at: no such object");
+      return *items[i];
+    }
+  }
+
+  /**
    * @brief The objects made @p i-th and @p j-th at once, both mutably (Rust's `get_disjoint_mut`); asserts (always
    * on) that both are there and that they are two. Needs the arena exclusively.
    */

@@ -924,9 +924,16 @@ bool Facts::writesObject(const CXXMethodDecl *md) {
   return true;
 }
 
-bool Facts::exprWritesObject(const Stmt *s, int) {
+bool Facts::exprWritesObject(const Stmt *s, ASTContext &ctx) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
+    ASTContext *ctx = nullptr;
+    const ParentMap *pm = nullptr;
+    // A call on the object writes it when the overload its use needs does (ReceiverUse): `shown_[a].id` read
+    // only needs the shared overload, though clang picks the mutable one where the object is not const.
+    bool receiverWrites(const CXXMethodDecl *md, const Expr *call) const {
+      return ReceiverUse(*ctx, *facts, *pm, QualType()).writes(md, call);
+    }
     bool found = false;
     // Local references to a part of the object (`T &v = field_;`, `T &v = field_.get_mut();`): writing through one
     // writes the object, as Rust's `let v = &mut self.field;`.
@@ -988,13 +995,13 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
       const Expr *obj = c->getImplicitObjectArgument();
       if (obj && atThis(obj))
-        found |= facts->writesObject(c->getMethodDecl());
+        found |= receiverWrites(c->getMethodDecl(), c);
       return !found ? args(c->getDirectCallee(), llvm::ArrayRef<const Expr *>(c->getArgs(), c->getNumArgs())) : false;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
       if (md && c->getNumArgs() > 0 && atThis(c->getArg(0)))
-        found |= md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || facts->writesObject(md);
+        found |= md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || receiverWrites(md, c);
       if (found)
         return false;
       if (md)
@@ -1021,7 +1028,10 @@ bool Facts::exprWritesObject(const Stmt *s, int) {
       return !found;
     }
   } v;
+  const ParentMap pm(const_cast<Stmt *>(s));
   v.facts = this;
+  v.ctx = &ctx;
+  v.pm = &pm;
   v.TraverseStmt(const_cast<Stmt *>(s));
   return v.found;
 }
@@ -1781,8 +1791,13 @@ Facts::ResultFrom Facts::memberResult(const CXXMethodDecl *md) {
   --depth_;
   // A view's lifetimebound names what the view borrows, as a method of `&'a [T]` returns `'a`: the view object itself
   // is a copy of that borrow. What the body derives about the object (a reference to a member) still stands.
-  if (honorHints && thisBound(md))
-    v.raise(md->getParent()->hasAttr<PointerAttr>() ? ResultFrom::objectsBorrows : ResultFrom::object);
+  // A guard is no copy of its borrow: it ends the borrow as it is destroyed (Rust's `Ref`, which is Drop), so its
+  // lifetimebound names the guard itself, as `Ref<str>` derefs to a `&str` borrowing the `Ref`.
+  if (honorHints && thisBound(md)) {
+    const CXXRecordDecl *of = md->getParent()->getDefinition() ? md->getParent()->getDefinition() : md->getParent();
+    const bool copyOfBorrow = of->hasAttr<PointerAttr>() && of->hasTrivialDestructor();
+    v.raise(copyOfBorrow ? ResultFrom::objectsBorrows : ResultFrom::object);
+  }
   if (honorHints)
     if (auto named = namedMemberResult(md)) // RELOCO_LT_RETURN binds callers as a Rust signature does
       v.raise(*named);
@@ -3316,7 +3331,7 @@ bool Facts::closureWritesCaptures(const CXXMethodDecl *op) {
   if (!rd || !rd->isLambda() || !body)
     return false;
   for (const LambdaCapture &c : rd->captures()) {
-    if (c.capturesThis() && c.getCaptureKind() == LCK_This && exprWritesObject(body, 0))
+    if (c.capturesThis() && c.getCaptureKind() == LCK_This && exprWritesObject(body, op->getASTContext()))
       return true;
     if (c.capturesVariable() && c.getCaptureKind() == LCK_ByRef && writesVia(body, c.getCapturedVar(), 0))
       return true;

@@ -163,7 +163,9 @@ public:
   // Rust's FnMut, which a shared (`Fn`) call may not run.
   bool closureWritesCaptures(const clang::CXXMethodDecl *op);
   // A closure capturing `this` writes the object through it.
-  bool lambdaWritesThis(const clang::LambdaExpr *le) { return exprWritesObject(le->getBody(), 0); }
+  bool lambdaWritesThis(const clang::LambdaExpr *le) {
+    return exprWritesObject(le->getBody(), le->getCallOperator()->getASTContext());
+  }
   // The body writes the variable (or what it refers to): assigns, increments, calls a mutating member, passes it on
   // by non-const reference.
   bool bodyWrites(const clang::Stmt *body, const clang::ValueDecl *v) { return writesVia(body, v, 0); }
@@ -239,7 +241,7 @@ private:
   bool ownedCarrier(clang::QualType t);
   std::optional<bool> stdDropUses(const clang::CXXRecordDecl *rd);
   bool bodyUsesBorrows(const clang::Stmt *s, int depth);
-  bool exprWritesObject(const clang::Stmt *s, int depth);
+  bool exprWritesObject(const clang::Stmt *s, clang::ASTContext &ctx);
   bool writesVia(const clang::Stmt *body, const clang::ValueDecl *root, int depth);
   bool flows(const clang::Expr *e, const Origin &o, int depth);
   // The shallowest level (see paramLevel) at which `e` relates to `o`; a place's level is its depth below the
