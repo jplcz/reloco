@@ -1370,6 +1370,18 @@ private:
             return vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified();
         return true;
       }
+      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent)) {
+        // Copied or built into a new object: a mutable use only through a non-const reference parameter.
+        const CXXConstructorDecl *ctor = ce->getConstructor();
+        for (unsigned i = 0; i < ce->getNumArgs(); ++i)
+          if (ce->getArg(i) == child) {
+            if (i >= ctor->getNumParams())
+              return true;
+            const QualType pt = ctor->getParamDecl(i)->getType();
+            return pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified();
+          }
+        return true;
+      }
       if (const auto *call = llvm::dyn_cast<CallExpr>(parent)) {
         const FunctionDecl *fd = call->getDirectCallee();
         unsigned skip = llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa_and_nonnull<CXXMethodDecl>(fd) ? 1 : 0;
