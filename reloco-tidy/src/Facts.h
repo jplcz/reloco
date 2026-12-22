@@ -118,6 +118,11 @@ public:
   // The call operator @p fd calls its parameter @p i with, when the parameter is used only so (`std::forward<F>(f)(x)`,
   // Rust's `F: FnOnce(&T) -> U` called and not kept): what the result takes from it is what that call returns.
   const clang::CXXMethodDecl *onlyCalled(const clang::FunctionDecl *fd, unsigned i);
+  // A closure `arg` that callee `fd` only calls as its parameter `i` (`Ref::map(g, |r| ...)`): whether the call's
+  // result carries what flows from `o`, which is what the closure's own result takes from its captures. None when it
+  // cannot tell (not a closure, or not one the callee only calls).
+  std::optional<bool> closureCallFlows(const clang::FunctionDecl *fd, unsigned i, const clang::Expr *arg,
+                                       const Origin &o, int depth);
   // What a closure's call operator returns, from its captures: where its result comes from, and whether only what
   // its borrows carry (memberResultInner). nullopt for any other function.
   std::optional<std::pair<ResultFrom, bool>> closureResult(const clang::CXXMethodDecl *md, const clang::Stmt *body);

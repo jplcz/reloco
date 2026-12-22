@@ -280,3 +280,35 @@ void bad_point_used_while_mutably_borrowed() {
   sink(q + 3);
   q.x += 1;
 }
+
+// case: good closure_reads_two_fields_while_a_third_is_written run
+// tests/ui/closures/2229_closure_analysis/run_pass/disjoint-capture-in-same-closure.rs: since edition 2021 a closure
+// captures the places it uses (`self.a`, `self.b`), not `self` whole, so `self.out` may be written meanwhile.
+namespace cc_disjoint {
+struct areas {
+  int a = 1;
+  int b = 1;
+  int out = 0;
+  void write_while_compared() {
+    const auto same = [this]() { return a == b; };
+    out = 2;
+    sink(same() ? out : 0);
+  }
+  // case: bad closure_reads_a_field_that_is_then_assigned
+  // tests/ui/closures/2229_closure_analysis/diagnostics/borrowck/borrowck-4.rs: the closure still reads `self.a`
+  // when `self.a` is assigned (E0506).
+  void assign_while_compared() {
+    const auto same = [this]() { return a == b; };
+    a = 2; // expect: reloco-borrow
+    sink(same() ? 1 : 0);
+  }
+};
+} // namespace cc_disjoint
+void good_closure_reads_two_fields_while_a_third_is_written() {
+  cc_disjoint::areas x;
+  x.write_while_compared();
+}
+void bad_closure_reads_a_field_that_is_then_assigned() {
+  cc_disjoint::areas x;
+  x.assign_while_compared();
+}

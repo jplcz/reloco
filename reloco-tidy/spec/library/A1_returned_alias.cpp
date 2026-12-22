@@ -18,6 +18,7 @@
 
 #include <reloco/arena_allocator.hpp>
 #include <reloco/array.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/lifetime.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/string_view.hpp>
@@ -326,4 +327,64 @@ inline reloco::string_view lent_text(const value &v) noexcept { return *v.lent()
 void good_view_copied_out_of_a_temporary_optional() {
   const a1_optional::value v{reloco::string_view("hello")};
   sink(static_cast<int>(a1_optional::lent_text(v).size()));
+}
+
+// case: good override_projection_compares_its_argument run
+// `fn data(&self, at: &Index) -> Result<Ref<'_, str>>` implemented with `Ref::filter_map(g, |rows| ...)`: the
+// closure reads `at` (compares where it points, takes its row number) but returns only a part of the rows, so the
+// result borrows only the object, as the trait's elided signature says.
+namespace a1_model {
+struct model_base;
+struct index {
+  std::size_t row = 0;
+  reloco::optional<const model_base &> owner{};
+  [[nodiscard]] reloco::optional<const model_base &> model() const noexcept { return owner; }
+};
+struct model_base {
+  virtual ~model_base() = default;
+  [[nodiscard]] virtual reloco::result<reloco::cell_ref<reloco::string_view>> data(const index &at) const noexcept
+      RELOCO_LIFETIMEBOUND = 0;
+};
+struct list_model final : model_base {
+  [[nodiscard]] reloco::result<reloco::cell_ref<reloco::string_view>> data(const index &at) const noexcept
+      RELOCO_LIFETIMEBOUND override {
+    return rows_.borrow().try_map([&](const auto &rows) noexcept -> reloco::result<reloco::string_view> {
+      if (at.model().as_ptr() != this || at.row >= rows.size()) {
+        return reloco::string_view();
+      }
+      return reloco::string_view(rows[at.row]);
+    });
+  }
+  reloco::ref_cell<reloco::vector<reloco::string_view>> rows_{};
+};
+
+// case: bad override_projection_returns_part_of_its_argument
+// The closure returns a view of `at` itself: the result refers to `at`, which the trait's signature does not say.
+struct named_index {
+  reloco::string_view name{};
+};
+struct named_base {
+  virtual ~named_base() = default;
+  [[nodiscard]] virtual reloco::result<reloco::cell_ref<reloco::string_view>> name(const named_index &at) const noexcept
+      RELOCO_LIFETIMEBOUND = 0;
+};
+struct named_model final : named_base {
+  [[nodiscard]] reloco::result<reloco::cell_ref<reloco::string_view>>
+  name(const named_index &at) const noexcept RELOCO_LIFETIMEBOUND override { // expect: reloco-annotation
+    return rows_.borrow().try_map([&](const auto &) noexcept -> reloco::result<reloco::string_view> { return at.name; });
+  }
+  reloco::ref_cell<reloco::vector<reloco::string_view>> rows_{};
+};
+} // namespace a1_model
+void good_override_projection_compares_its_argument() {
+  const a1_model::list_model m;
+  const a1_model::index at{0, m};
+  const auto r = m.data(at);
+  sink(r ? 1 : 0);
+}
+void bad_override_projection_returns_part_of_its_argument() {
+  const a1_model::named_model m;
+  const a1_model::named_index at{"x"};
+  const auto r = m.name(at);
+  sink(r ? 1 : 0);
 }

@@ -200,9 +200,10 @@ void good_closure_uses_only_its_argument() {
   });
 }
 
-// case: bad closure_captures_whole_object_of_lent_field
-// nll/issue-51268.rs: the closure captures `this`, all of the object, while `this->thing` is lent to the call
-// (E0502).
+// case: good closure_captures_only_the_field_it_reads run
+// nll/issue-51268.rs under edition 2021 (RFC 2229, tests/ui/closures/2229_closure_analysis): the closure captures
+// `self.number`, the place it reads, not `self` whole, so lending `self.thing` to the call is no conflict. (The
+// upstream test runs as edition 2015, where it is E0502.)
 namespace op_51268 {
 // nll/issue-51268.rs: `fn bar(&mut self, _: impl Fn())` called on `self.thing` with a closure reading `self.number`.
 struct bar {
@@ -216,14 +217,24 @@ struct foo {
   bar thing;
   int number = 0;
   void run() {
-    thing.call([this] { sink(number); }); // expect: reloco-borrow
+    thing.call([this] { sink(number); });
+  }
+  // case: bad closure_reads_the_lent_field
+  // The same under edition 2021 with the closure reading `self.thing.n`: it captures part of the place lent
+  // mutably to the call (E0502).
+  void run_reading_thing() {
+    thing.call([this] { sink(thing.n); }); // expect: reloco-borrow
   }
 };
 } // namespace op_51268
 
-void bad_closure_captures_whole_object_of_lent_field() {
+void good_closure_captures_only_the_field_it_reads() {
   op_51268::foo f;
   f.run();
+}
+void bad_closure_reads_the_lent_field() {
+  op_51268::foo f;
+  f.run_reading_thing();
 }
 
 // case: good closure_captures_other_field

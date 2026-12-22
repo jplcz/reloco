@@ -2312,10 +2312,19 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
           viewOfItself(obj, o, depth + 1))
         return true;
     }
-    for (unsigned i = 0; i < mc->getNumArgs(); ++i)
-      if ((paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)) && flows(mc->getArg(i), o, depth + 1)) ||
-          objectLent(*this, md, i, mc->getArg(i), o))
+    for (unsigned i = 0; i < mc->getNumArgs(); ++i) {
+      if (objectLent(*this, md, i, mc->getArg(i), o))
         return true;
+      if (!paramFlows(md, i, !o.throughCopies && !byValueClass(md, i)))
+        continue;
+      if (const std::optional<bool> called = closureCallFlows(md, i, mc->getArg(i), o, depth)) {
+        if (*called)
+          return true;
+        continue;
+      }
+      if (flows(mc->getArg(i), o, depth + 1))
+        return true;
+    }
     return false;
   }
   if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
@@ -2333,11 +2342,58 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
       return !args.empty() && flows(args[0], o, depth + 1);
     if (!o.opaqueFlows && (!fd || (!definitionOf(fd) && !hinted(fd))))
       return false;
-    for (unsigned i = 0; i < args.size(); ++i)
-      if (((!fd || paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i))) && flows(args[i], o, depth + 1)) ||
-          objectLent(*this, fd, i, args[i], o))
+    for (unsigned i = 0; i < args.size(); ++i) {
+      if (objectLent(*this, fd, i, args[i], o))
         return true;
+      if (fd && !paramFlows(fd, i, !o.throughCopies && !byValueClass(fd, i)))
+        continue;
+      if (const std::optional<bool> called = fd ? closureCallFlows(fd, i, args[i], o, depth) : std::nullopt) {
+        if (*called)
+          return true;
+        continue;
+      }
+      if (flows(args[i], o, depth + 1))
+        return true;
+    }
     return false;
+  }
+  return false;
+}
+
+std::optional<bool> Facts::closureCallFlows(const FunctionDecl *fd, unsigned i, const Expr *arg, const Origin &o,
+                                            int depth) {
+  const auto *le = llvm::dyn_cast<LambdaExpr>(arg->IgnoreImplicit());
+  if (!le)
+    return std::nullopt;
+  const CXXMethodDecl *md = onlyCalled(fd, i);
+  if (!md)
+    return std::nullopt;
+  const CXXMethodDecl *op = le->getCallOperator();
+  const auto *pattern = md->getTemplateInstantiationPattern() ? md->getTemplateInstantiationPattern() : md;
+  if (op->getCanonicalDecl() != md->getCanonicalDecl() && op->getCanonicalDecl() != pattern->getCanonicalDecl())
+    return std::nullopt;
+  auto init = le->capture_init_begin();
+  for (const LambdaCapture &c : le->captures()) {
+    const Expr *ie = init != le->capture_init_end() ? *init : nullptr;
+    ++init;
+    // `[this]`: what the result reaches through the enclosing object.
+    if (c.capturesThis() && c.getCaptureKind() == LCK_This) {
+      if ((o.anyThis || o.field) && captureLevel(md, nullptr) != noLevel)
+        return true;
+      continue;
+    }
+    if (c.capturesThis() || c.capturesVLAType())
+      return std::nullopt;
+    if (!c.capturesVariable() || !ie)
+      continue;
+    // A copy kept in the closure: what the result carries of it is not tracked per capture.
+    if (c.getCaptureKind() != LCK_ByRef) {
+      if (carrier(c.getCapturedVar()->getType().getNonReferenceType()) && flows(ie, o, depth + 1))
+        return true;
+      continue;
+    }
+    if (captureLevel(md, c.getCapturedVar()) != noLevel && flows(ie, o, depth + 1))
+      return true;
   }
   return false;
 }

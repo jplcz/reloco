@@ -208,6 +208,35 @@ private:
     thisCaptureField_ = thisField;
   }
 
+  // Whether every use of `this` in closure @p le's body (nested closures included) reads a field of it
+  // (`this->f`, `f`): then @p fields gets those fields, once each.
+  static bool thisFieldsOnly(const LambdaExpr *le, llvm::SmallVectorImpl<const FieldDecl *> &fields) {
+    struct V : RecursiveASTVisitor<V> {
+      llvm::SmallVectorImpl<const FieldDecl *> *fields;
+      unsigned uses = 0;
+      unsigned reads = 0;
+      bool shouldVisitLambdaBody() const { return true; }
+      bool VisitCXXThisExpr(CXXThisExpr *) {
+        ++uses;
+        return true;
+      }
+      bool VisitMemberExpr(MemberExpr *me) {
+        if (!llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts()))
+          return true;
+        const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
+        if (!fd)
+          return true; // a member function of the object: the whole of it (counted as a use, not a read)
+        ++reads;
+        if (std::find(fields->begin(), fields->end(), fd) == fields->end())
+          fields->push_back(fd);
+        return true;
+      }
+    } v;
+    v.fields = &fields;
+    v.TraverseStmt(le->getBody());
+    return v.uses > 0 && v.uses == v.reads;
+  }
+
   // The object `this` names. In a lambda's body it is the enclosing object, reached through the closure's captured
   // `this` (Rust: a closure capturing `self` holds a reference to it): its capture field, dereferenced.
   Place thisBase() {
@@ -648,6 +677,22 @@ private:
         // borrows `*self`, E0502 with a call lent `self.thing`). `[*this]` copies it.
         if (c.capturesThis() && c.getCaptureKind() == LCK_This && fn_ && llvm::isa<CXXMethodDecl>(fn_) &&
             !llvm::cast<CXXMethodDecl>(fn_)->isStatic()) {
+          // Rust 2021 (RFC 2229): a closure that only reads fields of the object captures those places, not the
+          // whole of it, so the object's other fields stay free (`let same = || self.a == self.b; self.out.write()`).
+          llvm::SmallVector<const FieldDecl *, 4> fields;
+          if (!facts_.lambdaWritesThis(le) && thisFieldsOnly(le, fields)) {
+            for (const FieldDecl *fd : fields) {
+              Place p = thisBase();
+              p.path.push_back(fd);
+              const LoanId id = newLoan(p, c.getLocation());
+              body_.loans[id].closure = le;
+              body_.loans[body_.loans[id].sharedTwin].closure = le;
+              Source src{Source::loan, id};
+              src.shared = true;
+              out.push_back(src);
+            }
+            continue;
+          }
           const LoanId id = newLoan(thisBase(), c.getLocation());
           body_.loans[id].closure = le;
           body_.loans[body_.loans[id].sharedTwin].closure = le;
