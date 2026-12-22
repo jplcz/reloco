@@ -73,6 +73,7 @@ add_library(reloco-tidy MODULE
     src/StaticString.cpp
     src/StdModel.cpp
     src/Mir.cpp
+    src/ReceiverUse.cpp
     src/BorrowCheck.cpp
     src/UninitCheck.cpp
     src/Unsafe.cpp

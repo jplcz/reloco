@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Facts.h"
+#include "ReceiverUse.h"
 #include "SendSync.h"
 #include "StaticString.h"
 
+#include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtCXX.h"
 
@@ -1073,6 +1075,7 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     const ValueDecl *root;
+    const ParentMap *pm = nullptr;
     bool found = false;
     // std::forward and std::move hand on the argument itself: what happens to their result happens to it.
     static const Expr *passedOn(const Expr *e) {
@@ -1135,15 +1138,21 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
       found |= u->isIncrementDecrementOp() && at(u->getSubExpr());
       return !found;
     }
+    // Rust's receiver for the call, chosen by how its result is used (`Index` or `IndexMut`).
+    bool receiverWrites(const CXXMethodDecl *md, const Expr *call) const {
+      if (!pm)
+        return facts->writesObject(md);
+      return ReceiverUse(root->getASTContext(), *facts, *pm, QualType()).writes(md, call);
+    }
     bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
       if (const Expr *obj = c->getImplicitObjectArgument(); obj && at(obj))
-        found |= facts->writesObject(c->getMethodDecl());
+        found |= receiverWrites(c->getMethodDecl(), c);
       return !found;
     }
     bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
       const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(c->getDirectCallee());
       if (md && c->getNumArgs() > 0 && at(c->getArg(0)))
-        found |= md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || facts->writesObject(md);
+        found |= md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator() || receiverWrites(md, c);
       return !found;
     }
     bool VisitCallExpr(CallExpr *c) {
@@ -1162,6 +1171,8 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
   } v;
   v.facts = this;
   v.root = root;
+  const ParentMap pm(const_cast<Stmt *>(body));
+  v.pm = &pm;
   v.TraverseStmt(const_cast<Stmt *>(body));
   return v.found;
 }

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Mir.h"
+#include "ReceiverUse.h"
 #include "Unsafe.h"
 
 #include "clang/AST/ParentMap.h"
@@ -1277,156 +1278,12 @@ private:
     return false;
   }
 
-  // A const overload of `md` with the same parameters (Rust's `Index` beside `IndexMut`, `Deref` beside `DerefMut`).
-  bool hasConstOverload(const CXXMethodDecl *md) const {
-    if (md->isConst() || !md->getDeclName())
-      return false;
-    for (const NamedDecl *d : md->getParent()->lookup(md->getDeclName())) {
-      const auto *m = llvm::dyn_cast<CXXMethodDecl>(d->getUnderlyingDecl());
-      if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(d))
-        m = llvm::dyn_cast<CXXMethodDecl>(ft->getTemplatedDecl());
-      if (!m || m == md || !m->isConst() || m->getNumParams() != md->getNumParams() ||
-          m->getRefQualifier() == RQ_RValue)
-        continue;
-      bool same = true;
-      for (unsigned i = 0; i < m->getNumParams() && same; ++i)
-        same = ctx_.hasSameType(m->getParamDecl(i)->getType(), md->getParamDecl(i)->getType());
-      if (same)
-        return true;
-    }
-    return false;
-  }
 
-  // The range-for (`for (x : r)`) whose hidden `__begin`/`__end` variable `call` initializes, and whether it is the
-  // end sentinel.
-  const CXXForRangeStmt *rangeForOf(const Expr *call, bool &end) {
-    const Stmt *child = call;
-    const Stmt *parent = pm_.getParent(child);
-    while (parent && (llvm::isa<ImplicitCastExpr, ExprWithCleanups, MaterializeTemporaryExpr, CXXBindTemporaryExpr,
-                                CXXConstructExpr, ParenExpr>(parent))) {
-      child = parent;
-      parent = pm_.getParent(parent);
-    }
-    const auto *ds = llvm::dyn_cast_or_null<DeclStmt>(parent);
-    const auto *rf = ds ? llvm::dyn_cast_or_null<CXXForRangeStmt>(pm_.getParent(ds)) : nullptr;
-    if (!rf || (rf->getBeginStmt() != ds && rf->getEndStmt() != ds))
-      return nullptr;
-    end = rf->getEndStmt() == ds;
-    return rf;
-  }
 
-  // A by-value result used only as an operand of a comparison (`it != v.end()`): a sentinel, never dereferenced.
-  bool onlyCompared(const Expr *call) {
-    if (!call->isPRValue() || !call->getType()->isRecordType())
-      return false;
-    const Stmt *child = call;
-    for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
-      if (llvm::isa<ImplicitCastExpr, MaterializeTemporaryExpr, CXXBindTemporaryExpr, ParenExpr, ExprWithCleanups>(
-              parent))
-        continue;
-      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent);
-          ce && ce->getConstructor()->isCopyOrMoveConstructor())
-        continue;
-      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(parent))
-        return oc->isComparisonOp();
-      if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
-        return bo->isComparisonOp();
-      return llvm::isa<CXXRewrittenBinaryOperator>(parent);
-    }
-    return false;
-  }
 
-  // Whether a glvalue result is used where Rust would take `&mut` of it (IndexMut, DerefMut): written, lent to a
-  // non-const reference, a non-const member's object. Read, copied or lent shared, the shared overload serves.
-  bool usedMutably(const Expr *e) {
-    const Stmt *child = e;
-    for (const Stmt *parent = pm_.getParent(child); parent; child = parent, parent = pm_.getParent(parent)) {
-      if (llvm::isa<ParenExpr>(parent))
-        continue;
-      if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(parent)) {
-        if (ic->getCastKind() == CK_LValueToRValue)
-          return false;
-        if (ic->getCastKind() == CK_NoOp || ic->getCastKind() == CK_DerivedToBase ||
-            ic->getCastKind() == CK_UncheckedDerivedToBase)
-          continue;
-        return true;
-      }
-      if (const auto *me = llvm::dyn_cast<MemberExpr>(parent)) {
-        if (me->getBase() != child || me->isArrow())
-          return true;
-        if (llvm::isa<FieldDecl>(me->getMemberDecl()))
-          continue; // a field of the element: how that is used
-        const auto *m = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl());
-        return !m || !m->isConst();
-      }
-      if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
-        return bo->isAssignmentOp() && bo->getLHS() == child;
-      if (const auto *uo = llvm::dyn_cast<UnaryOperator>(parent))
-        return uo->isIncrementDecrementOp() || uo->getOpcode() == UO_AddrOf;
-      if (const auto *ds = llvm::dyn_cast<DeclStmt>(parent)) {
-        for (const Decl *d : ds->decls())
-          if (const auto *vd = llvm::dyn_cast<VarDecl>(d); vd && vd->getInit() && vd->getInit()->IgnoreParenImpCasts() ==
-                                                                            llvm::cast<Expr>(child)->IgnoreParenImpCasts())
-            return vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified();
-        return true;
-      }
-      if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(parent)) {
-        // Copied or built into a new object: a mutable use only through a non-const reference parameter.
-        const CXXConstructorDecl *ctor = ce->getConstructor();
-        for (unsigned i = 0; i < ce->getNumArgs(); ++i)
-          if (ce->getArg(i) == child) {
-            if (i >= ctor->getNumParams())
-              return true;
-            const QualType pt = ctor->getParamDecl(i)->getType();
-            return pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified();
-          }
-        return true;
-      }
-      if (const auto *call = llvm::dyn_cast<CallExpr>(parent)) {
-        const FunctionDecl *fd = call->getDirectCallee();
-        unsigned skip = llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa_and_nonnull<CXXMethodDecl>(fd) ? 1 : 0;
-        if (skip && call->getArg(0) == child) {
-          const auto *m = llvm::cast<CXXMethodDecl>(fd);
-          return !m->isConst();
-        }
-        for (unsigned i = 0; fd && i < call->getNumArgs(); ++i)
-          if (call->getArg(i) == child) {
-            if (i < skip || i - skip >= fd->getNumParams())
-              return true;
-            const QualType pt = fd->getParamDecl(i - skip)->getType();
-            return pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified();
-          }
-        return true;
-      }
-      if (llvm::isa<ReturnStmt>(parent)) {
-        const QualType rt = fn_->getReturnType();
-        return rt->isLValueReferenceType() && !rt->getPointeeType().isConstQualified();
-      }
-      return true;
-    }
-    return true;
-  }
 
-  // Whether calling `md` on its object lends the object mutably (Rust's `&mut self`). Where the class has a shared
-  // overload too, Rust picks by use (`v[0]` read is Index, `v[0] = 1` is IndexMut; `for x in &v` and `&mut v`).
-  bool receiverWrites(const CXXMethodDecl *md, const Expr *callExpr) {
-    if (!md || !facts_.writesObject(md))
-      return false;
-    bool end = false;
-    const CXXForRangeStmt *rf = rangeForOf(callExpr, end);
-    if ((rf && end) || onlyCompared(callExpr))
-      return false; // an end sentinel is only compared with, never dereferenced (Rust's iterators have none)
-    if (!hasConstOverload(md))
-      return true;
-    if (rf) {
-      const QualType lt = rf->getLoopVariable()->getType();
-      return lt->isLValueReferenceType() && !lt->getPointeeType().isConstQualified();
-    }
-    const QualType rt = md->getReturnType();
-    if (!rt->isReferenceType())
-      return true; // a value (an iterator, a guard) carries the mutable borrow on
-    return usedMutably(callExpr);
-  }
+
+
 
   static bool coroutinePromise(const Expr *e) {
     const auto *dr = e ? llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
@@ -2096,7 +1953,7 @@ private:
         if (const Expr *src = consumedObject(md, oc->getArg(0)))
           call(md, oc->arguments(), 1, at, src, AccessKind::move);
         else
-          call(md, oc->arguments(), 1, at, receiverWrites(md, oc) ? oc->getArg(0) : nullptr);
+          call(md, oc->arguments(), 1, at, ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, oc) ? oc->getArg(0) : nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;
@@ -2118,7 +1975,7 @@ private:
         storesInto(md, {mc->getArgs(), mc->getNumArgs()});
         return;
       }
-      const bool writes = md && receiverWrites(md, mc);
+      const bool writes = md && ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, mc);
       if (const Expr *src = consumedObject(md, mc->getImplicitObjectArgument()))
         call(md, mc->arguments(), 0, at, src, AccessKind::move);
       else
