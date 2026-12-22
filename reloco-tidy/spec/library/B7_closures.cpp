@@ -12,7 +12,9 @@
 
 #include "rules.hpp"
 
+#include <reloco/array.hpp>
 #include <reloco/inplace_function.hpp>
+#include <reloco/span.hpp>
 
 #include <functional>
 #include <string>
@@ -80,4 +82,29 @@ void good_reading_closure_with_reference() {
   auto size = [&]() { return static_cast<long>(v.size()); };
   const int &r = v.at(0);
   sink(size() + r); // the call only reads `v`, and `r` is a shared borrow
+}
+
+// case: good closure_reading_through_a_value_accessor run
+// `buf.as_span()` taken as `span<const char>` is Rust's `buf.as_slice()`: the closure borrows buf shared, so buf is
+// still readable while the closure lives.
+void good_closure_reading_through_a_value_accessor() {
+  reloco::array<char, 8> buf{};
+  auto length = [&buf]() noexcept {
+    const reloco::span<const char> chars = buf.as_span();
+    return chars.size();
+  };
+  const std::size_t a = buf.size();
+  sink(static_cast<long>(a + length()));
+}
+
+// case: bad closure_reading_buffer_written_after_creation
+// The closure borrows buf from its creation: writing buf before calling it is Rust's E0506.
+void bad_closure_reading_buffer_written_after_creation() {
+  reloco::array<char, 8> buf{};
+  auto length = [&buf]() noexcept {
+    const reloco::span<const char> chars = buf.as_span();
+    return chars.size();
+  };
+  buf[0] = 'x'; // expect: reloco-borrow
+  sink(static_cast<long>(length()));
 }
