@@ -366,6 +366,44 @@ void bad_view_through_a_guards_arrow_escapes() {
   sink(static_cast<int>(a4_mapped::arrow_part(h).size()));
 }
 
+// case: good mapped_borrow_narrowed_again run
+// `Ref::map(Ref::map(r, |h| &h.part), |p| &p.text)`: map consumes the borrow and passes on the cell's, so the
+// narrower borrow may be returned, from a named borrow or a temporary one.
+namespace a4_mapped {
+struct entry {
+  reloco::string_view text;
+};
+struct entry_holder {
+  reloco::ref_cell<entry> entry_{entry{reloco::string_view("hello")}};
+  [[nodiscard]] reloco::cell_ref<entry> get() const noexcept RELOCO_LIFETIMEBOUND {
+    return entry_.borrow().map([](const entry &e) noexcept { return e; });
+  }
+  [[nodiscard]] reloco::cell_ref<reloco::string_view> text() const noexcept RELOCO_LIFETIMEBOUND {
+    auto whole = get();
+    return std::move(whole).map([](const entry &e) noexcept { return e.text; });
+  }
+  [[nodiscard]] reloco::cell_ref<reloco::string_view> text_of_temporary() const noexcept RELOCO_LIFETIMEBOUND {
+    return get().map([](const entry &e) noexcept { return e.text; });
+  }
+};
+} // namespace a4_mapped
+void good_mapped_borrow_narrowed_again() {
+  const a4_mapped::entry_holder h;
+  sink(static_cast<int>((*h.text()).size() + (*h.text_of_temporary()).size()));
+}
+
+// case: bad field_through_a_guards_arrow_escapes
+// `&g.text` through `Deref` lives in the guard: a copy of the field returned past the guard (E0515/E0716).
+namespace a4_mapped {
+inline reloco::string_view leaked_text(const entry_holder &h) noexcept {
+  return h.get()->text; // expect: reloco-borrow
+}
+} // namespace a4_mapped
+void bad_field_through_a_guards_arrow_escapes() {
+  const a4_mapped::entry_holder h;
+  sink(static_cast<int>(a4_mapped::leaked_text(h).size()));
+}
+
 // case: good view_through_a_guards_arrow_while_held run
 // A part of the guarded view, used while the guard holds the cell.
 void good_view_through_a_guards_arrow_while_held() {

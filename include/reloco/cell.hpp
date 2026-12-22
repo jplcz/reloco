@@ -200,15 +200,25 @@ public:
     }
   }
 
+private:
+  // What map hands its projection: the part with the cell's borrow, not a borrow of this object, which map consumes
+  // (Rust's `Ref::map` takes the `Ref` by value and keeps only its `'b`). A reference into the value, a copy of a view
+  // of it, or a value that cannot be copied, moved out.
+  using map_arg = std::conditional_t<std::is_lvalue_reference_v<P> || std::is_copy_constructible_v<P>, P, P &&>;
+
+public:
   /**
    * @brief Narrows this borrow further (Rust's `Ref::map` of a mapped `Ref`): `f` receives the part and returns a
-   * reference into it or a view of it; the result keeps the same borrow. Consumes this one.
+   * reference into it or a view of it; the result keeps the same borrow. Consumes this one. A part that cannot be
+   * copied is moved into `f`, which then cannot return a reference into it (it goes with this borrow).
    */
-  template <typename F, typename Q = std::invoke_result_t<F, deref_type>>
-  [[nodiscard]] cell_borrow<Q, Exclusive> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, deref_type>)
+  template <typename F, typename Q = std::invoke_result_t<F, map_arg>>
+  [[nodiscard]] cell_borrow<Q, Exclusive> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, map_arg>)
       RELOCO_CALLABLE_WHEN("unconsumed") {
+    static_assert(std::is_lvalue_reference_v<P> || std::is_copy_constructible_v<P> || !std::is_reference_v<Q>,
+                  "cell_borrow::map: a part moved out of this borrow cannot be referred to after it");
     RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
-    Q projected = std::forward<F>(f)(**this);
+    Q projected = std::forward<F>(f)(take_part());
     std::ptrdiff_t *state = state_;
     state_ = nullptr;
     live_ = false;
@@ -220,6 +230,19 @@ public:
   }
 
 private:
+  // The part, for map: see map_arg.
+  [[nodiscard]] map_arg take_part() noexcept {
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      RELOCO_UNSAFE("map asserted live_: value_ points into the value the cell's borrow, which map passes on, holds") {
+        return static_cast<P>(*value_);
+      }
+    } else if constexpr (std::is_copy_constructible_v<P>) {
+      return value_;
+    } else {
+      return std::move(value_);
+    }
+  }
+
   template <typename> friend class reloco::ref_cell;
   template <typename, bool> friend class cell_borrow;
   cell_borrow(std::ptrdiff_t *state RELOCO_LIFETIMEBOUND, stored value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)

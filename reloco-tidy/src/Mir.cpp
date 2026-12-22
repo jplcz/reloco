@@ -410,6 +410,16 @@ private:
     return star ? star : md;
   }
 
+  // `g->` of a guard whose `->` reaches a field of the guard itself (a mapped `Ref<str>`'s view, `cell_borrow`): the
+  // operator call, whose object is the guard. What it reaches is a part of the guard, alive only while the guard is.
+  static const CXXOperatorCallExpr *guardArrowIntoItself(const Expr *e) {
+    const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
+    if (!oc || oc->getOperator() != OO_Arrow || oc->getNumArgs() != 1)
+      return nullptr;
+    const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    return md && Facts::guard(md->getParent()) && Facts::arrowIntoItself(md) ? oc : nullptr;
+  }
+
   // The local a pointer-valued expression is read from: `p`, `s.ptr`.
   // The place a pointer points to: what its local points to, or, for a pointer a closure captured by copy, what
   // that capture points to (the enclosing function's variable, as for a capture by reference).
@@ -418,6 +428,9 @@ private:
     // `box->`: what the owner holds, a part of the owner (placeOf).
     if (const Expr *owner = arrowOwner(e))
       return placeOf(owner);
+    // `g->` of a guard reaching into itself: a part of the guard (Rust: `Deref::deref(&g)`).
+    if (const auto *oc = guardArrowIntoItself(e))
+      return placeOf(oc->getArg(0));
     // `*this`: the object itself.
     if (llvm::isa<CXXThisExpr>(e->IgnoreParenImpCasts()))
       return thisBase();
@@ -733,6 +746,17 @@ private:
 
   // The loans of the value an expression designates when it is copied or moved: a local's loans, or a temporary's.
   void copyOf(const Expr *e, Sources &out) {
+    // `g->f` (or `g->f.x`) of a guard reaching into itself: the field lives in the guard, so a copy of it carries a
+    // borrow of the guard, not what the field itself borrows (the guard's own borrow, which ends with it).
+    for (const Expr *at = e->IgnoreParenImpCasts(); const auto *me = llvm::dyn_cast<MemberExpr>(at);
+         at = me->getBase()->IgnoreParenImpCasts())
+      if (me->isArrow()) {
+        if (const auto *oc = guardArrowIntoItself(me->getBase())) {
+          bind(oc->getArg(0), out);
+          return;
+        }
+        break;
+      }
     if (auto p = placeOf(e)) {
       if (p->deref)
         out.push_back({Source::deref, p->root}); // a copy of what a reference refers to
@@ -755,13 +779,10 @@ private:
     // the guard's own pointer and lives only while the guard does (Rust: `Deref::deref(&g)` yields `&'g str`),
     // whatever it borrows; so the result borrows the guard. A guard pointing at a value stored elsewhere (a lock
     // guard's `T *`) passes on that value's own borrows, as `MutexGuard<C<'a>>` derefs to `&'g C<'a>`.
-    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e->IgnoreParenImpCasts());
-        oc && oc->getOperator() == OO_Arrow)
-      if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
-          md && Facts::guard(md->getParent()) && Facts::arrowIntoItself(md)) {
-        value(e, out);
-        return;
-      }
+    if (guardArrowIntoItself(e)) {
+      value(e, out);
+      return;
+    }
     if (auto root = pointerRoot(e)) {
       out.push_back({Source::deref, *root});
       return;
