@@ -584,7 +584,7 @@ public:
 
   [[nodiscard]] std::size_t inline_capacity() const noexcept { return cap_; }
 
-  [[nodiscard]] constexpr std::size_t max_capacity(const type_metadata &) noexcept { return cap_; }
+  [[nodiscard]] constexpr std::size_t max_capacity(const type_metadata &) const noexcept { return cap_; }
 };
 
 /**
@@ -622,7 +622,7 @@ public:
 
   // The bound span's capacity is fixed for the lifetime of *this: growth past it
   // always fails with `error::capacity_exceeded`, never spills onto the heap.
-  [[nodiscard]] constexpr std::size_t max_capacity(const type_metadata &) noexcept { return cap_; }
+  [[nodiscard]] constexpr std::size_t max_capacity(const type_metadata &) const noexcept { return cap_; }
 };
 
 /**
@@ -722,8 +722,9 @@ public:
    */
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
-                                    Base::get_inline_storage(), Base::inline_capacity(),
+                                    inline_storage, Base::inline_capacity(),
                                     Base::max_capacity(detail::metadata_for<T>));
     }
   }
@@ -733,8 +734,9 @@ public:
    */
   [[nodiscard]] result<void> shrink_to_fit() & noexcept {
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       return Base::shrink_to_fit_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
-                                      Base::get_inline_storage(), Base::inline_capacity());
+                                      inline_storage, Base::inline_capacity());
     }
   }
 
@@ -1054,8 +1056,9 @@ public:
     static_assert(std::is_default_constructible_v<T>,
                   "try_resize(count) requires T to be default-constructible; use try_resize(count, value) instead.");
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
-                                   nullptr, Base::get_inline_storage(), Base::inline_capacity(),
+                                   nullptr, inline_storage, Base::inline_capacity(),
                                    Base::max_capacity(detail::metadata_for<T>));
     }
   }
@@ -1125,8 +1128,9 @@ public:
     static_assert(std::is_nothrow_copy_constructible_v<T>,
                   "try_resize(count) requires T to be default-constructible; use try_resize(count, value) instead.");
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       return Base::try_resize_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, count,
-                                   &value, Base::get_inline_storage(), Base::inline_capacity(),
+                                   &value, inline_storage, Base::inline_capacity(),
                                    Base::max_capacity(detail::metadata_for<T>));
     }
   }
@@ -1314,8 +1318,9 @@ public:
     // Delegate capacity reservation, shifting, and final placement to the base engine
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
                   "is the slot construct_fn filled") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       auto res = this->try_insert_at_base(detail::get_operations_for<T>(), this->get_allocator(),
-                                          detail::metadata_for<T>, index, construct_fn, Base::get_inline_storage(),
+                                          detail::metadata_for<T>, index, construct_fn, inline_storage,
                                           Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
       if (!res)
@@ -1498,9 +1503,10 @@ private:
     };
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; the returned pointer "
                   "is the slot construct_fn filled") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       auto res = this->try_insert_at_base(
           detail::get_operations_for<T>(), this->get_allocator(), detail::metadata_for<T>, this->size_, construct_fn,
-          Base::get_inline_storage(), Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
+          inline_storage, Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
       if (!res)
         return reloco::unexpected(res.error());
@@ -1781,8 +1787,9 @@ protected:
 public:
   [[nodiscard]] result<void> try_reserve(size_type new_cap) & noexcept {
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       return Base::try_reserve_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>, new_cap,
-                                    Base::get_inline_storage(), Base::inline_capacity(),
+                                    inline_storage, Base::inline_capacity(),
                                     Base::max_capacity(detail::metadata_for<T>));
     }
   }
@@ -2018,8 +2025,9 @@ public:
 
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type; after it the live "
                   "elements run contiguously from head_") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
       auto res = this->try_make_contiguous_base(detail::get_operations_for<T>(), this->get_allocator(),
-                                                detail::metadata_for<T>, Base::get_inline_storage(),
+                                                detail::metadata_for<T>, inline_storage,
                                                 Base::inline_capacity(), Base::max_capacity(detail::metadata_for<T>));
 
       if (!res)

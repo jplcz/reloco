@@ -211,6 +211,14 @@ public:
     }
     held_ = true;
   }
+  /** @brief The held mutex, lent through the holder (for a condition's wait, which releases and retakes it; Rust:
+   * `Condvar::wait` takes the guard). */
+  [[nodiscard]] Mutex &held() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("mutex_ comes from the reference the holder borrows (RELOCO_LIFETIMEBOUND), so the mutex outlives "
+                  "the holder; lending it through the holder keeps the holder's borrow") {
+      return *mutex_;
+    }
+  }
 
 private:
   value_ptr<Mutex> mutex_;
@@ -1921,9 +1929,7 @@ private:
   bool cancel_timer_locked(timer &t) const noexcept {
     bool was = false;
     if (t.pending_) {
-      RELOCO_UNSAFE("t is pending, so it is linked into timers_, which iterator_to requires") {
-        timers_.erase(timers_.iterator_to(t));
-      }
+      RELOCO_UNSAFE("t is pending, so it is linked into timers_, which remove requires") { timers_.remove(t); }
       t.pending_ = false;
       core_.remove_work();
       was = true;
@@ -2226,8 +2232,8 @@ private:
       if (at < t.deadline_ || t.sequence_ >= sequence_limit) {
         return;
       }
-      RELOCO_UNSAFE("t is the earliest timer in timers_, so it is linked there, which iterator_to requires") {
-        timers_.erase(timers_.iterator_to(t));
+      RELOCO_UNSAFE("t is the earliest timer in timers_, so it is linked there, which remove requires") {
+        timers_.remove(t);
       }
       std::uint64_t late = 0;
       if (!t.period_.is_zero()) {
@@ -2331,7 +2337,7 @@ private:
       }
       if constexpr (multi) {
         ++idle_;
-        idle_cv_.wait(lock_, limit);
+        idle_cv_.wait(g.held(), limit); // through the guard, which holds lock_
         --idle_;
       }
     }

@@ -381,7 +381,8 @@ private:
     RELOCO_UNSAFE("pos names a node of this list (the contract of every position-taking member; not checked, see the "
                   "findings), and not cend() (checked above); node was made by make_node just above: its element is "
                   "constructed and it is linked nowhere") {
-      queue_.insert_after(*mutable_node(pos), **node);
+      node_type *const at = mutable_node(pos); // taken before the call lends queue_
+      queue_.insert_after(*at, **node);
     }
     ++size_;
     RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
@@ -416,7 +417,8 @@ private:
       RELOCO_UNSAFE(
           "pos names a node of this list (the contract of every position-taking member; not checked, see the "
           "findings); node was made by make_node just above: its element is constructed and it is linked nowhere") {
-        queue_.insert_before(*mutable_node(pos), **node);
+        node_type *const at = mutable_node(pos); // taken before the call lends queue_
+        queue_.insert_before(*at, **node);
       }
       ++size_;
       RELOCO_UNSAFE("node was made by make_node just above: its element is constructed and it is linked nowhere; it is "
@@ -549,13 +551,20 @@ public:
 
     /** @brief The element at the cursor; `out_of_bounds` at the ghost position (Rust: `current() -> Option<&mut T>`).
      */
-    [[nodiscard]] result<T &> current() const noexcept RELOCO_LIFETIMEBOUND {
+    [[nodiscard]] result<T &> current() & noexcept RELOCO_LIFETIMEBOUND {
       if (pos_ == list_.cend())
         return reloco::unexpected(error::out_of_bounds);
       RELOCO_UNSAFE("list_ is the list the cursor borrows mutably for its whole life, and pos_ is a node of that list "
                     "(not cend(), checked above)") {
         return list_.mutable_node(pos_)->value();
       }
+    }
+
+    /** @brief The element at the cursor, shared (Rust: `CursorMut::as_cursor().current()`). */
+    [[nodiscard]] result<const T &> current() const & noexcept RELOCO_LIFETIMEBOUND {
+      if (pos_ == list_.cend())
+        return reloco::unexpected(error::out_of_bounds);
+      return *pos_;
     }
 
     /** @brief Whether the cursor is at the ghost position past the last element. */
@@ -590,7 +599,13 @@ public:
           --pos_;
         } else {
           // A tail queue's iterator only steps forward; its hook still finds the previous node (TAILQ_PREV).
-          node_type *prev = pos_ == list_.cend() ? list_.queue_.back() : list_.queue_.prev(*list_.mutable_node(pos_));
+          node_type *prev = nullptr;
+          if (pos_ == list_.cend()) {
+            prev = list_.queue_.back();
+          } else {
+            node_type *const at = list_.mutable_node(pos_); // taken before the call lends queue_
+            prev = list_.queue_.prev(*at);
+          }
           pos_ = const_iterator(Policy::make_iterator(*prev));
         }
       }
@@ -664,7 +679,8 @@ public:
           pos_ = list_.cend();
           return front;
         }
-        node_type *removed = list_.queue_.remove_after(*list_.mutable_node(pos_));
+        node_type *const at = list_.mutable_node(pos_); // taken before the call lends queue_
+        node_type *removed = list_.queue_.remove_after(*at);
         if (removed == nullptr)
           return reloco::unexpected(error::out_of_bounds);
         return list_.take(removed);
@@ -701,7 +717,13 @@ public:
       RELOCO_UNSAFE("list_ is the list the cursor borrows mutably for its whole life, and pos_ is cend() or a node of "
                     "that list") {
         const bool ghost = pos_ == list_.cend();
-        node_type *removed = ghost ? list_.queue_.pop_front() : list_.queue_.remove_after(*list_.mutable_node(pos_));
+        node_type *removed = nullptr;
+        if (ghost) {
+          removed = list_.queue_.pop_front();
+        } else {
+          node_type *const at = list_.mutable_node(pos_); // taken before the call lends queue_
+          removed = list_.queue_.remove_after(*at);
+        }
         if (ghost)
           pos_ = list_.cend();
         if (removed == nullptr)
@@ -746,7 +768,8 @@ public:
         if (pos_ == list_.cend()) {
           if constexpr (!Policy::has_push_back)
             return reloco::unexpected(error::invalid_argument);
-          list_.splice_nodes_after(list_.tail_node(), other);
+          node_type *const last = list_.tail_node(); // taken before the call lends list_
+          list_.splice_nodes_after(last, other);
           pos_ = list_.cend();
         } else {
           list_.adopt_allocator(other);
@@ -781,7 +804,8 @@ public:
               list_.queue_.remove(*node);
             }
           } else {
-            node = list_.queue_.remove_after(*list_.mutable_node(pos_));
+            node_type *const at = list_.mutable_node(pos_); // taken before the call lends queue_
+            node = list_.queue_.remove_after(*at);
           }
           if (node == nullptr)
             break;
@@ -817,15 +841,20 @@ public:
 
   private:
     friend class owning_list_base;
-    cursor(owning_list_base &list RELOCO_LIFETIMEBOUND, const_iterator pos RELOCO_LIFETIMEBOUND) noexcept
-        : list_(list), pos_(pos) {}
+    // At the first element. The position is a link into the list the cursor holds mutably (Rust's CursorMut keeps
+    // a raw node pointer): taken from list_ itself, it borrows nothing else.
+    explicit cursor(owning_list_base &list RELOCO_LIFETIMEBOUND) noexcept : list_(list) {
+      RELOCO_UNSAFE("pos_ is a position in list_, which this cursor holds mutably for its whole life") {
+        pos_ = list_.cbegin();
+      }
+    }
 
     owning_list_base &list_;
     const_iterator pos_;
   };
 
   /** @brief A cursor at the first element (at the ghost position when the list is empty). */
-  [[nodiscard]] cursor cursor_front() & noexcept RELOCO_LIFETIMEBOUND { return cursor(*this, cbegin()); }
+  [[nodiscard]] cursor cursor_front() & noexcept RELOCO_LIFETIMEBOUND { return cursor(*this); }
   auto cursor_front() && = delete;
 
   // ---- relinking (no allocation, no element moves) ----
@@ -1108,7 +1137,8 @@ private:
     } else {
       RELOCO_UNSAFE("pos names a node of this list (the contract of every position-taking member; not checked, see the "
                     "findings); node is linked nowhere (callers pass a popped or fresh node)") {
-        queue_.insert_before(*mutable_node(pos), node);
+        node_type *const at = mutable_node(pos); // taken before the call lends queue_
+        queue_.insert_before(*at, node);
       }
     }
     ++size_;

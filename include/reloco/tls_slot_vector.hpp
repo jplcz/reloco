@@ -365,41 +365,42 @@ public:
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());
 
-    unique_lock<Lock> locked(lock_);
-    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
-                  "slot's type; grow() made index < capacity_, and slots_ is read under lock_") {
-      if (slots_[index] != nullptr) {
-
-        T &value = *static_cast<T *>(slots_[index]);
-        locked.unlock();
-        return value;
+    {
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                    "slot's type; grow() made index < capacity_, and slots_ is read under lock_") {
+        if (slots_[index] != nullptr)
+          return *static_cast<T *>(slots_[index]);
       }
-    }
-    locked.unlock(); // never call into alloc_ (may block/sleep) while holding lock_.
+    } // never call into alloc_ (may block/sleep) while holding lock_.
 
     auto created = allocate_value(std::move(initial));
     if (!created)
       return reloco::unexpected(created.error());
-    T *p = *created;
+    T *const p = *created;
 
-    locked.lock();
-    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
-                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
-      if (slots_[index] != nullptr) {
-        // Another caller reaching this same tls_slot_vector (only possible
-        // under a real Lock -- see the class docs) raced in and created
-        // one first; discard ours.
-
-        T &value = *static_cast<T *>(slots_[index]);
-        locked.unlock();
-        destroy_value(p);
-        return value;
+    T *existing = nullptr;
+    {
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                    "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
+        if (slots_[index] != nullptr)
+          existing = static_cast<T *>(slots_[index]);
+        else
+          slots_[index] = p;
       }
-      slots_[index] = p;
     }
-    locked.unlock();
-    RELOCO_UNSAFE("p is the value this call created or found under lock_, owned by this vector, which the result "
-                  "borrows (see the findings on unlocking)") {
+    if (existing != nullptr) {
+      // Another caller reaching this same tls_slot_vector (only possible under a real Lock -- see the class docs)
+      // raced in and created one first; discard ours.
+      destroy_value(p);
+      RELOCO_UNSAFE("existing is the value another caller stored in this slot, owned by this vector, which the "
+                    "result borrows (see the findings on unlocking)") {
+        return *existing;
+      }
+    }
+    RELOCO_UNSAFE("p is the value this call stored in its slot, owned by this vector, which the result borrows (see "
+                  "the findings on unlocking)") {
       return *p;
     }
   }
@@ -411,38 +412,37 @@ public:
     if (auto grown = ensure_capacity(index); !grown)
       return reloco::unexpected(grown.error());
 
-    unique_lock<Lock> locked(lock_);
-    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
-                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
-      if (slots_[index] != nullptr) {
-
-        *static_cast<T *>(slots_[index]) = std::move(value);
-
-        locked.unlock();
-        return {};
+    {
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                    "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
+        if (slots_[index] != nullptr) {
+          *static_cast<T *>(slots_[index]) = std::move(value);
+          return {};
+        }
       }
     }
-    locked.unlock();
 
     auto created = allocate_value(std::move(value));
     if (!created)
       return reloco::unexpected(created.error());
-    T *p = *created;
+    T *const p = *created;
 
-    locked.lock();
-    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
-                  "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
-      if (slots_[index] != nullptr) {
-
-        *static_cast<T *>(slots_[index]) = std::move(*p);
-
-        locked.unlock();
-        destroy_value(p);
-        return {};
+    bool raced = false;
+    {
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                    "slot's type; grow() made index < capacity_, and slots_ is written under lock_") {
+        if (slots_[index] != nullptr) {
+          *static_cast<T *>(slots_[index]) = std::move(*p);
+          raced = true;
+        } else {
+          slots_[index] = p;
+        }
       }
-      slots_[index] = p;
     }
-    locked.unlock();
+    if (raced)
+      destroy_value(p);
     return {};
   }
 
@@ -450,19 +450,21 @@ public:
    * Fails with `error::not_found` if absent. */
   template <typename T, typename Tag> [[nodiscard]] result<void> erase() & noexcept {
     std::size_t index = tls_slot_index<T, Tag>::get();
-    unique_lock<Lock> locked(lock_);
-    RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
-                  "slot's type; index < capacity_ is checked before slots_ is read, under lock_") {
-      if (index >= capacity_ || slots_[index] == nullptr) {
-        locked.unlock();
-        return reloco::unexpected(error::not_found);
+    void *p = nullptr;
+    {
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("slots_ holds capacity_ pointers, each null or a T this vector allocated through alloc_ for the "
+                    "slot's type; index < capacity_ is checked before slots_ is read, under lock_") {
+        if (index >= capacity_ || slots_[index] == nullptr)
+          return reloco::unexpected(error::not_found);
+        p = slots_[index];
+        slots_[index] = nullptr;
       }
-      void *p = slots_[index];
-      slots_[index] = nullptr;
-      locked.unlock();
-      destroy_value(static_cast<T *>(p));
-      return {};
     }
+    RELOCO_UNSAFE("p is the T this vector allocated for the slot just cleared under lock_: no one else reaches it") {
+      destroy_value(static_cast<T *>(p));
+    }
+    return {};
   }
 
   allocator_ref allocator() const && = delete;

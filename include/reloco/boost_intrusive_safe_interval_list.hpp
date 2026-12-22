@@ -170,9 +170,10 @@ public:
    * (see `insert_sorted()`) only to exit early, not for correctness.
    */
   [[nodiscard]] result<T *> find_containing(address_type address) noexcept {
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
-    const auto &start_of_fn = start_of_;
-    const auto &end_of_fn = end_of_;
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
+    const auto start_of_fn = start_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       if (start_of_fn(item) > address)
         break; // Ascending order: no later item can cover `address` either.
@@ -188,9 +189,10 @@ public:
    * the "is this placement free" check. Fails with `error::not_found`.
    */
   [[nodiscard]] result<T *> find_overlap(address_type start, address_type end) noexcept {
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
-    const auto &start_of_fn = start_of_;
-    const auto &end_of_fn = end_of_;
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
+    const auto start_of_fn = start_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       if (start_of_fn(item) >= end)
         break; // Ascending order: no later item can overlap `[start, end)` either.
@@ -289,7 +291,7 @@ public:
     address_type node_start = start_of_(target);
     RELOCO_UNSAFE("the walk stays within [begin(), end()) of this list; target uses a safe hook, whose destructor "
                   "traps while linked (see findings: plain hooks)") {
-      for (auto it = this->begin(), last = this->end(); it != last; ++it) {
+      for (auto it = this->begin(); it != this->end(); ++it) {
 
         if (start_of_(*it) > node_start) {
           this->insert(it, target);
@@ -325,9 +327,10 @@ public:
                          Resizer resizer) noexcept {
     if (!(new_start < new_end))
       return reloco::unexpected(error::invalid_argument);
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
-    const auto &start_of_fn = start_of_;
-    const auto &end_of_fn = end_of_;
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
+    const auto start_of_fn = start_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       if (&item == &target)
         continue;
@@ -337,7 +340,7 @@ public:
         return reloco::unexpected(error::already_exists);
     }
     resizer(target, new_start, new_end);
-    this->erase(this->iterator_to(target));
+    this->erase(this->s_iterator_to(target)); // borrows target, not the container
     insert_sorted(target);
     return &target;
   }
@@ -401,7 +404,7 @@ public:
     while (a != nullptr) {
       T *b = nullptr;
       RELOCO_UNSAFE("a is a live element of this list: the one after it, if any, as a raw pointer") {
-        auto n = this->iterator_to(*a);
+        auto n = this->s_iterator_to(*a); // borrows *a, not the container
         ++n;
         if (n != this->end())
           b = std::addressof(*n);
@@ -412,7 +415,7 @@ public:
                     "is checked again against the element now after it") {
         if (validator(*a, *b)) {
           merger(*a, *b);
-          this->erase(this->iterator_to(*b));
+          this->erase(this->s_iterator_to(*b));
           disposer(b);
         } else {
           a = b;
@@ -434,9 +437,10 @@ public:
   template <typename Visitor>
   void for_each_gap(address_type space_start, address_type space_end, Visitor visit) noexcept {
     address_type cursor = space_start;
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
-    const auto &start_of_fn = start_of_;
-    const auto &end_of_fn = end_of_;
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
+    const auto start_of_fn = start_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       address_type item_start = start_of_fn(item);
       if (item_start > cursor) {

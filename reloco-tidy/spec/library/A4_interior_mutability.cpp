@@ -257,3 +257,49 @@ void bad_builder_result_outlives_arena_clear() {
   arena.clear(); // expect: reloco-borrow
   sink(x.value);
 }
+
+// case: good shared_use_while_cell_contents_are_lent run
+// A mutable borrow of a `mutable` member's contents, taken through `&self`, does not conflict with shared use of the
+// object around it (Rust: `&mut` into an `UnsafeCell`, while `&self` methods run), as a lock guard's mutex is lent
+// while the object's const members run.
+namespace a4_cell_lend {
+class scratchpad {
+public:
+  int step() const {
+    int &s = scratch_;
+    s = base(); // a `&self` call while s lends the cell's contents
+    return s;
+  }
+  void reset() { scratch_ = 0; }
+  int base() const { return base_; }
+
+private:
+  RELOCO_UNSAFE("only step() writes it, and nothing borrows it past the call") mutable int scratch_ = 0;
+  int base_ = 3;
+};
+} // namespace a4_cell_lend
+void good_shared_use_while_cell_contents_are_lent() {
+  const a4_cell_lend::scratchpad p;
+  sink(p.step());
+}
+
+// case: bad mutable_use_while_cell_contents_are_lent
+// `&mut self` reaches the cell's contents too: it conflicts.
+namespace a4_cell_lend {
+class counter {
+public:
+  int bump() {
+    int &s = scratch_;
+    reset(); // expect: reloco-borrow
+    return s;
+  }
+  void reset() { scratch_ = 0; }
+
+private:
+  RELOCO_UNSAFE("only bump() and reset() write it") mutable int scratch_ = 0;
+};
+} // namespace a4_cell_lend
+void bad_mutable_use_while_cell_contents_are_lent() {
+  a4_cell_lend::counter c;
+  sink(c.bump());
+}

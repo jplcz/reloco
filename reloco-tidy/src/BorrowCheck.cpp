@@ -476,6 +476,10 @@ private:
         const Loan &loan = body_.loans[id];
         if (!exclusive_.test(id) || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place))
           continue;
+        // The mutable borrow is inside a `mutable` member of what is used (Rust: the contents of an `UnsafeCell`):
+        // shared use of the enclosing object does not reach them.
+        if (intoCell(op.place, loan.place))
+          continue;
         if (!reported_.insert(op.loc.getRawEncoding()).second)
           return;
         check_.diag(op.loc, "use of '%0' while it is borrowed mutably by '%1'")

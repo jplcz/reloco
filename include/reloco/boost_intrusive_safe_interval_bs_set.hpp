@@ -151,9 +151,10 @@ public:
 
   /** @copydoc safe_interval_list::find_overlap */
   [[nodiscard]] result<T *> find_overlap(address_type start, address_type end) noexcept {
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
     const auto &comp = this->key_comp();
-    const auto &end_of_fn = end_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       if (comp.start_of(item) >= end)
         break; // Ascending order: no later item can overlap `[start, end)` either.
@@ -239,9 +240,10 @@ public:
   result<T *> try_resize(T &target, address_type new_start, address_type new_end, Resizer resizer) noexcept {
     if (!(new_start < new_end))
       return reloco::unexpected(error::invalid_argument);
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
     const auto &comp = this->key_comp();
-    const auto &end_of_fn = end_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       if (&item == &target)
         continue;
@@ -251,7 +253,7 @@ public:
         return reloco::unexpected(error::already_exists);
     }
     resizer(target, new_start, new_end);
-    this->erase(this->iterator_to(target));
+    this->erase(this->s_iterator_to(target)); // borrows target, not the container
     RELOCO_UNSAFE("target was erased just above and is reinserted at its new key; its safe hook traps if it dies while "
                   "linked (see findings: plain hooks)") {
       if (auto [it, inserted] = this->insert_unique(target); inserted)
@@ -287,9 +289,10 @@ public:
   template <typename Visitor>
   void for_each_gap(address_type space_start, address_type space_end, Visitor visit) noexcept {
     address_type cursor = space_start;
-    // Read the functors through local references so the loop does not touch `this` while it is borrowed.
+    // Copies of the functors (small, stateless callables by contract): the loop lends the container mutably,
+    // so nothing may borrow a member of `this` across it (Rust: E0502).
     const auto &comp = this->key_comp();
-    const auto &end_of_fn = end_of_;
+    const auto end_of_fn = end_of_;
     for (T &item : *this) {
       address_type item_start = comp.start_of(item);
       if (item_start > cursor) {
@@ -319,7 +322,7 @@ public:
     while (a != nullptr) {
       T *b = nullptr;
       RELOCO_UNSAFE("a is a live element of this set: the one after it, if any, as a raw pointer") {
-        auto n = this->iterator_to(*a);
+        auto n = this->s_iterator_to(*a); // borrows *a, not the container
         ++n;
         if (n != this->end())
           b = std::addressof(*n);
@@ -330,7 +333,7 @@ public:
                     "is checked again against the element now after it") {
         if (validator(*a, *b)) {
           merger(*a, *b);
-          this->erase(this->iterator_to(*b));
+          this->erase(this->s_iterator_to(*b));
           disposer(b);
         } else {
           a = b;

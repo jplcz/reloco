@@ -51,6 +51,7 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
+#include "ptr.hpp"
 #include "waker.hpp"
 
 #include <atomic>
@@ -113,7 +114,9 @@ public:
         }
         progressed = true;
         ++resumes;
-        s.coro->resume(waker(&wake_slot, &s));
+        // A raw link to s, taken before s.coro is lent for the call (Rust: `&raw mut s` is an access when made).
+        const waker w(&wake_slot, ptr::from_mut(s));
+        s.coro->resume(w);
         if (s.coro->done()) {
           s.coro.reset();
           --active_;

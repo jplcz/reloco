@@ -216,11 +216,11 @@ public:
     // `KeyOf::operator()` merely forwards a reference into `value`.
     const KeyOf key_of{};
     const key_type &key = key_of(value);
-    auto it = find_pos(key);
-    if (it != data_.end() && !comp_(key, key_of(*it))) {
+    // An index, found through shared access, then the insert (Rust: `binary_search`, then `insert`).
+    const size_type index = lower_index(key);
+    if (holds_key_at(index, key)) {
       return reloco::unexpected(error::already_exists);
     }
-    const auto index = static_cast<size_type>(std::distance(data_.begin(), it));
     return data_.try_insert_at(index, std::move(value));
   }
 
@@ -242,12 +242,10 @@ public:
   }
 
   template <typename Key> [[nodiscard]] result<void> try_remove(const Key &key) & noexcept {
-    auto it = find_pos(key);
-    const KeyOf keyOf;
-    if (it == data_.end() || comp_(key, keyOf(*it))) {
+    const size_type index = lower_index(key);
+    if (!holds_key_at(index, key)) {
       return reloco::unexpected(error::not_found);
     }
-    const auto index = static_cast<size_type>(std::distance(data_.begin(), it));
     auto res = data_.try_erase_at(index);
     if (!res) {
       return reloco::unexpected(res.error());
@@ -338,6 +336,17 @@ private:
     return std::lower_bound(
         data_.begin(), data_.end(), key,
         [this](const value_type &elem, const Key &target) noexcept { return comp_(KeyOf{}(elem), target); });
+  }
+
+  // The index find_pos(key) names: where key is, or would be inserted.
+  template <typename Key> [[nodiscard]] size_type lower_index(const Key &key) const noexcept {
+    return static_cast<size_type>(std::distance(data_.begin(), find_pos(key)));
+  }
+
+  // Whether the element at index (from lower_index) has a key equivalent to key.
+  template <typename Key> [[nodiscard]] bool holds_key_at(size_type index, const Key &key) const noexcept {
+    const auto it = data_.begin() + static_cast<std::ptrdiff_t>(index);
+    return it != data_.end() && !comp_(key, KeyOf{}(*it));
   }
 
   template <typename Key> [[nodiscard]] auto find_pos(const Key &key) noexcept RELOCO_LIFETIMEBOUND {

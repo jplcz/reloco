@@ -184,6 +184,23 @@ void push_node(unique_ptr<channel_node<T>> &head RELOCO_LIFETIME_CAPTURE_BY(tail
   }
 }
 
+/** @brief Unlinks the head node and returns its value, decrementing `queue_len`. Caller must hold the channel's
+ * `guard` and know the queue is not empty; takes the queue fields, as `push_node` does. */
+template <typename T>
+RELOCO_UNSAFE("callers pass a non-empty queue: head owns the chain, and tail is its last node")
+T pop_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_t &queue_len) noexcept {
+  unique_ptr<channel_node<T>> node;
+  RELOCO_UNSAFE("this function's contract: head is not empty; tail points at the node just unlinked only when it was "
+                "the last one, so it is cleared then") {
+    node = std::move(head);
+    head = std::move(node->next);
+    if (!head)
+      tail = nullptr;
+  }
+  --queue_len;
+  return std::move(node->value);
+}
+
 } // namespace detail
 
 /**
@@ -315,7 +332,9 @@ public:
         return reloco::unexpected(wait_result.error());
       if (!shared_->head)
         return reloco::unexpected(error::container_empty);
-      popped.emplace(pop_front());
+      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
+        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
+      }
     }
     shared_->not_full.notify_one(); // No-op unless a sync_sender<T> is waiting for the room/handoff we just made.
     return result<T>(std::move(*popped));
@@ -343,7 +362,9 @@ public:
         return reloco::unexpected(error::timed_out);
       if (!shared_->head)
         return reloco::unexpected(error::container_empty);
-      popped.emplace(pop_front());
+      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
+        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
+      }
     }
     shared_->not_full.notify_one();
     return result<T>(std::move(*popped));
@@ -361,7 +382,9 @@ public:
       unique_lock<mutex> lock(shared_->guard);
       if (!shared_->head)
         return reloco::unexpected(shared_->sender_count == 0 ? error::container_empty : error::try_again);
-      popped.emplace(pop_front());
+      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
+        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
+      }
     }
     shared_->not_full.notify_one();
     return result<T>(std::move(*popped));
@@ -460,21 +483,6 @@ private:
   friend result<std::pair<sync_sender<T>, receiver<T>>> sync_channel<T>(std::size_t, allocator_ref) noexcept;
 
   explicit receiver(shared_ptr<detail::channel_shared<T>> shared) noexcept : shared_(std::move(shared)) {}
-
-  // Caller must already hold shared_->guard.
-  T pop_front() noexcept {
-    unique_ptr<detail::channel_node<T>> node;
-    RELOCO_UNSAFE("the caller holds shared_->guard, so no other owner of shared_ reaches the queue while the head is "
-                  "taken out of it; tail points at the node just unlinked only when it was the last one, so it is "
-                  "cleared then") {
-      node = std::move(shared_->head);
-      shared_->head = std::move(node->next);
-      if (!shared_->head)
-        shared_->tail = nullptr;
-    }
-    --shared_->queue_len;
-    return std::move(node->value);
-  }
 
   shared_ptr<detail::channel_shared<T>> shared_;
 };

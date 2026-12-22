@@ -699,8 +699,11 @@ public:
 
   /** @brief `splice(source, source.begin(), source.end())` -- moves every node of @p source into *this*. */
   size_type splice(Derived &source) & noexcept {
-    RELOCO_UNSAFE("begin() and end() of source are positions of source, as splice requires") {
-      return splice(source, source.begin(), source.end());
+    // Both ends from source's root (Rust: one `&mut source` for the range, not one per end).
+    T *const root = static_cast<intrusive_bst_base &>(source).root_;
+    RELOCO_UNSAFE("the begin and end positions of source, built as its begin() and end() build them, as splice "
+                  "requires") {
+      return splice(source, iterator(leftmost(root), root), iterator(nullptr, root));
     }
   }
   size_type splice(Derived &source) && = delete;

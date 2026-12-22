@@ -218,11 +218,25 @@ private:
   fd_operation<Reactor, detail::sig::wait_op> op_;
 };
 
+#if RELOCO_HAS_COROUTINES
+template <typename Reactor, typename Op> class fd_awaiter; // async_fd.hpp
+#endif
+
 namespace detail {
 /** @brief What `wait_signal` needs from a set. */
 template <typename Reactor> struct sig_access {
   static posix_wakeup &wake(signal_set<Reactor> &s RELOCO_LIFETIMEBOUND) noexcept { return s.wake_; }
-  static std::size_t slot(const signal_set<Reactor> &s) noexcept { return s.slot_; }
+#if RELOCO_HAS_COROUTINES
+  /** @brief The awaiter of the set's next signal, built from its fields at once (Rust: a split borrow of disjoint
+   * fields). */
+  static fd_awaiter<Reactor, sig::wait_op> wait(signal_set<Reactor> &s RELOCO_LIFETIMEBOUND,
+                                                const typename Reactor::cancel_signal *cancel) noexcept {
+    posix_wakeup &wake = s.wake_;
+    RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to the set") {
+      return {*s.reactor_, wake.fd(), sig::wait_op(wake, s.slot_), cancel};
+    }
+  }
+#endif
 };
 } // namespace detail
 
@@ -252,16 +266,13 @@ namespace reloco::io {
  * time per set; add a signal first. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::sig::wait_op> wait_signal(signal_set<Reactor> &set RELOCO_LIFETIMEBOUND) noexcept {
-  using access = detail::sig_access<Reactor>;
-  return {set.reactor(), access::wake(set).fd(), detail::sig::wait_op(access::wake(set), access::slot(set)), nullptr};
+  return detail::sig_access<Reactor>::wait(set, nullptr);
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::sig::wait_op>
 wait_signal(signal_set<Reactor> &set RELOCO_LIFETIMEBOUND,
             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  using access = detail::sig_access<Reactor>;
-  return {set.reactor(), access::wake(set).fd(), detail::sig::wait_op(access::wake(set), access::slot(set)),
-          std::addressof(cancel)};
+  return detail::sig_access<Reactor>::wait(set, std::addressof(cancel));
 }
 
 } // namespace reloco::io

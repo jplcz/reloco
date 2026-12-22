@@ -111,8 +111,9 @@ protected:
     return h.list_ == this && &h != &root_ && !h.marker_;
   }
 
-  // Links h just before at, which is the sentinel or a hook on this list; h leaves the list it was on first.
-  void link_before(pin_list_hook &at, pin_list_hook &h) noexcept {
+  // Links h just before at, which is the sentinel or a hook on this list; h leaves the list it was on first. It
+  // changes hooks, which the nodes own, and records this list's address: the list itself is only shared.
+  void link_before(pin_list_hook &at, pin_list_hook &h) const noexcept {
     if (&at == &h) {
       return;
     }
@@ -233,7 +234,7 @@ public:
   /** @brief Links @p n first (taking it off the list it was on). */
   void push_front(T &n) noexcept { link_before(mut(after(root())), hook_of(n)); }
   /** @brief Links @p n last (taking it off the list it was on). */
-  void push_back(T &n) noexcept { link_before(root(), hook_of(n)); }
+  void push_back(T &n) noexcept { link_before(mut(root()), hook_of(n)); }
   /** @brief Links @p n just before @p pos, which must be on this list. */
   void insert_before(T &pos, T &n) noexcept {
     RELOCO_ASSERT(contains(pos), "reloco::pin_list::insert_before: the position is not on this list");

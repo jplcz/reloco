@@ -29,13 +29,14 @@
  * A bounded multi-producer queue already exists as `sync_channel`.
  */
 
+#include "condvar.hpp"
 #include "default_allocator.hpp"
 #include "detail/assert.hpp"
 #include "duration.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
-#include "mutex.hpp"
+#include "guarded_mutex.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
 #include "shared_ptr.hpp"
@@ -54,15 +55,36 @@ oneshot_channel(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) 
 
 namespace detail {
 
-/** @brief State shared by the two ends, guarded by `guard`. */
-// Shared state owned through an atomically refcounted shared_ptr.
-template <typename T> struct oneshot_shared {
-  mutex guard;
-  condition_variable ready;
-  optional<T> value RELOCO_GUARDED_BY(guard);
-  bool sender_alive RELOCO_GUARDED_BY(guard) = true;
-  bool receiver_alive RELOCO_GUARDED_BY(guard) = true;
+/** @brief The slot and what each end knows of the other: only reached through the lock. */
+template <typename T> struct oneshot_state {
+  optional<T> value;
+  bool sender_alive = true;
+  bool receiver_alive = true;
 };
+
+/**
+ * @brief State shared by the two ends, owned through an atomically refcounted shared_ptr (Rust:
+ * `Arc<(Mutex<State>, Condvar)>`).
+ */
+template <typename T> struct oneshot_shared {
+  guarded_mutex<oneshot_state<T>> state;
+  condvar ready;
+};
+
+/** @brief Takes the value out of the slot; `container_empty` if there is none (never sent, or taken already). */
+template <typename T> result<T> oneshot_take(oneshot_state<T> &s) noexcept {
+  if (!s.value.has_value()) {
+    return reloco::unexpected(error::container_empty);
+  }
+  result<T> out(std::move(*s.value));
+  s.value.reset();
+  return out;
+}
+
+/** @brief Whether a receiver must keep waiting: nothing sent yet, and the sender may still send. */
+template <typename T> bool oneshot_pending(const oneshot_state<T> &s) noexcept {
+  return !s.value.has_value() && s.sender_alive;
+}
 
 } // namespace detail
 
@@ -89,13 +111,13 @@ public:
    */
   [[nodiscard]] result<void> send(T value) && noexcept {
     auto shared = std::move(shared_);
-    unique_lock<mutex> lock(shared->guard);
-    shared->sender_alive = false;
-    if (!shared->receiver_alive) {
+    auto g = shared->state.lock();
+    g->sender_alive = false;
+    if (!g->receiver_alive) {
       return reloco::unexpected(error::invalid_state);
     }
-    shared->value.emplace(std::move(value));
-    shared->ready.notify_one(); // Notified while the mutex is held, as kernel-style code requires.
+    g->value.emplace(std::move(value));
+    shared->ready.notify_one(g); // Notified while the mutex is held, as kernel-style code requires.
     return result<void>();
   }
 
@@ -108,9 +130,9 @@ private:
     if (!shared_) {
       return;
     }
-    unique_lock<mutex> lock(shared_->guard);
-    shared_->sender_alive = false;
-    shared_->ready.notify_one();
+    auto g = shared_->state.lock();
+    g->sender_alive = false;
+    shared_->ready.notify_one(g);
   }
 
   shared_ptr<detail::oneshot_shared<T>> shared_;
@@ -138,12 +160,8 @@ public:
    * taken by an earlier call.
    */
   [[nodiscard]] result<T> recv() noexcept {
-    unique_lock<mutex> lock(shared_->guard);
-    auto waited = shared_->ready.wait(lock, [this] { return shared_->value.has_value() || !shared_->sender_alive; });
-    if (!waited) {
-      return reloco::unexpected(waited.error());
-    }
-    return take();
+    auto g = shared_->ready.wait_while(shared_->state.lock(), detail::oneshot_pending<T>);
+    return detail::oneshot_take(*g);
   }
 
   /**
@@ -151,16 +169,11 @@ public:
    * within @p timeout.
    */
   [[nodiscard]] result<T> recv_timeout(duration timeout) noexcept {
-    unique_lock<mutex> lock(shared_->guard);
-    auto waited =
-        shared_->ready.wait_for(lock, timeout, [this] { return shared_->value.has_value() || !shared_->sender_alive; });
-    if (!waited) {
-      return reloco::unexpected(waited.error());
-    }
-    if (!*waited) {
+    auto waited = shared_->ready.wait_timeout_while(shared_->state.lock(), timeout, detail::oneshot_pending<T>);
+    if (waited.timed_out) {
       return reloco::unexpected(error::timed_out);
     }
-    return take();
+    return detail::oneshot_take(*waited.guard);
   }
 
   /**
@@ -168,11 +181,11 @@ public:
    * sent yet, `error::container_empty` if no value will ever arrive.
    */
   [[nodiscard]] result<T> try_recv() noexcept {
-    unique_lock<mutex> lock(shared_->guard);
-    if (!shared_->value.has_value() && shared_->sender_alive) {
+    auto g = shared_->state.lock();
+    if (detail::oneshot_pending(*g)) {
       return reloco::unexpected(error::try_again);
     }
-    return take();
+    return detail::oneshot_take(*g);
   }
 
 private:
@@ -180,22 +193,11 @@ private:
 
   explicit oneshot_receiver(shared_ptr<detail::oneshot_shared<T>> shared) noexcept : shared_(std::move(shared)) {}
 
-  // Caller holds shared_->guard.
-  result<T> take() noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS {
-    if (!shared_->value.has_value()) {
-      return reloco::unexpected(error::container_empty);
-    }
-    result<T> out(std::move(*shared_->value));
-    shared_->value.reset();
-    return out;
-  }
-
   void close() noexcept {
     if (!shared_) {
       return;
     }
-    unique_lock<mutex> lock(shared_->guard);
-    shared_->receiver_alive = false;
+    shared_->state.lock()->receiver_alive = false;
   }
 
   shared_ptr<detail::oneshot_shared<T>> shared_;

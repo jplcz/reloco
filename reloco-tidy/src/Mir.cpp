@@ -1416,6 +1416,12 @@ private:
     return usedMutably(callExpr);
   }
 
+  static bool coroutinePromise(const Expr *e) {
+    const auto *dr = e ? llvm::dyn_cast<DeclRefExpr>(e->IgnoreParenImpCasts()) : nullptr;
+    const auto *vd = dr ? llvm::dyn_cast<VarDecl>(dr->getDecl()) : nullptr;
+    return vd && vd->isImplicit() && vd->getIdentifier() && vd->getName() == "__promise";
+  }
+
   // Parameter `p` is declared a forwarding reference (`T &&` of the function template's own parameter, or `auto &&`).
   static bool forwardingParam(const FunctionDecl *fd, unsigned p) {
     const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
@@ -1453,6 +1459,12 @@ private:
       return;
     if (fd->isInStdNamespace() && fd->getIdentifier() && (fd->getName() == "move" || fd->getName() == "forward"))
       return;
+    // The coroutine's own promise, reached only by the calls the compiler makes (`co_return e` is
+    // `__promise.return_value(e)`, `co_await` its await_transform): no code names it, so nothing it lends conflicts.
+    if (coroutinePromise(obj))
+      obj = nullptr;
+    if (coroutinePromise(readObj))
+      readObj = nullptr;
     struct Effect {
       const Expr *target;
       AccessKind kind;
