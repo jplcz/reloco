@@ -14,3 +14,7 @@ inline std::string_view first_text(std::span<const op> ops) { return ops.empty()
 inline std::string_view named_text(std::span<const op> ops) { return ops.empty() ? std::string_view{} : ops[0].text; }
 inline const op &first_op(std::span<const op> ops) { return ops[0]; }
 } // namespace d4
+
+namespace d4v {
+inline std::string_view view::text() const { return {memory_.data(), memory_.size() - 1U}; }
+} // namespace d4v

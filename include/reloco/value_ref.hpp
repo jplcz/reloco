@@ -37,6 +37,13 @@ public:
    */
   template <typename U, std::enable_if_t<!std::is_lvalue_reference_v<U>, int> = 0> constexpr value_ref(U &&) = delete;
 
+  /**
+   * @brief The same borrow as read-only, or seen as a base class (Rust's `&mut T` coercing to `&T`): no dereference,
+   * so it is safe.
+   */
+  template <typename U, typename = std::enable_if_t<std::is_convertible_v<U *, T *> && !std::is_same_v<U, T>>>
+  constexpr value_ref(value_ref<U> other RELOCO_LIFETIMEBOUND) noexcept : m_ptr(other.pointer()) {}
+
   [[nodiscard]] constexpr T *get() const noexcept { return m_ptr.get(); }
 
   // value_ref only asserts; nothing proves the referent outlives it: reading through it is unsafe, as dereferencing

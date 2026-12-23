@@ -513,10 +513,18 @@ std::optional<Facts::ResultFrom> Facts::namedMemberResult(const CXXMethodDecl *m
 }
 
 bool Facts::namedParamFlows(const FunctionDecl *fd, unsigned i) {
+  return namedParamOuter(fd, i) || namedParamInner(fd, i);
+}
+
+bool Facts::namedParamOuter(const FunctionDecl *fd, unsigned i) {
   for (llvm::StringRef n : returnLifetimes(fd))
     if (paramLifetime(fd, i, n))
       return true;
-  return namedParamInner(fd, i);
+  return false;
+}
+
+int Facts::innerLevel(const FunctionDecl *fd, unsigned i) {
+  return i < fd->getNumParams() && fd->getParamDecl(i)->getType()->isReferenceType() ? 1 : 2;
 }
 
 bool Facts::namedParamInner(const FunctionDecl *fd, unsigned i) {
@@ -3108,7 +3116,9 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
     return false;
   if (auto stated = stdParamFlows(fd, i, itself))
     return *stated;
-  if (honorHints && (paramBound(fd, i) || namedParamFlows(fd, i)))
+  // An inner name claims only what the argument's referents carry, not the argument itself: whether that reaches the
+  // result too, the body tells.
+  if (honorHints && (paramBound(fd, i) || (itself ? namedParamOuter(fd, i) : namedParamFlows(fd, i))))
     return true;
   const FunctionDecl *def = definitionOf(fd);
   // A coroutine's frame keeps every parameter, as an async fn's future captures them: a reference parameter
@@ -3120,7 +3130,9 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   // reloco-annotation reports an override whose result refers to more.
   if (!def) {
     const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
-    return hinted(fd) || (md && md->isPureVirtual()) ? paramBound(fd, i) || namedParamFlows(fd, i) : true;
+    return hinted(fd) || (md && md->isPureVirtual())
+               ? paramBound(fd, i) || (itself ? namedParamOuter(fd, i) : namedParamFlows(fd, i))
+               : true;
   }
   if (depth_ > maxDepth)
     return cutoff(true);
@@ -3367,7 +3379,7 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
     return shallow;
   const FunctionDecl *def = definitionOf(fd);
   if (!def)
-    return namedParamInner(fd, i) ? 2 : shallow;
+    return namedParamInner(fd, i) ? innerLevel(fd, i) : shallow;
   if (llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     return shallow;
   if (depth_ > maxDepth)

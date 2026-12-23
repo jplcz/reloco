@@ -207,6 +207,13 @@ public:
   // RELOCO_LT_INNER(a) on parameter `i`, with `a` among the result's names: the result carries only what the
   // argument's referents carry (level 2), the name's only claim.
   static bool namedParamInner(const clang::FunctionDecl *fd, unsigned i);
+  // A RELOCO_LT name on parameter `i` that the result names: the result borrows the argument itself.
+  static bool namedParamOuter(const clang::FunctionDecl *fd, unsigned i);
+  // The level RELOCO_LT_INNER names: what the parameter's referents carry, one level below them. A reference
+  // parameter's referent is the argument itself (level 0), so its borrows are level 1 (Rust's
+  // `v: &'v View<'m>` -> `&'m str`); a view taken by value refers to its elements (level 1), whose own borrows are
+  // level 2 (`ops: &'t [Op<'s>]` -> `E<'s>`).
+  static int innerLevel(const clang::FunctionDecl *fd, unsigned i);
   // RELOCO_FREES(i...) ([[clang::annotate("reloco_frees", i...)]]): whether it names parameter i; nullopt
   // when the declaration states nothing.
   static std::optional<bool> declaredFrees(const clang::FunctionDecl *fd, unsigned i);

@@ -661,7 +661,8 @@ void AnnotationCheck::namedLifetimes(const FunctionDecl *fd, bool apart, bool hi
                 << n << r->getParamDecl(i) << fd;
         }
     // The name claims only the referents' borrows; a body that hands out the argument's own contradicts it.
-    if (innerName && pattern->getDefinition() && facts_.paramFlows(fd, i) && !facts_.paramFlowsInner(fd, i))
+    if (innerName && pattern->getDefinition() && facts_.paramFlows(fd, i) &&
+        facts_.paramLevel(fd, i) < Facts::innerLevel(fd, i))
       diag(fd->getParamDecl(i)->getLocation(), "%0 is tagged RELOCO_LT_INNER, but the result of %1 refers to %0 "
                                                "itself or to what it refers to: name it with RELOCO_LT or mark it "
                                                "lifetimebound")

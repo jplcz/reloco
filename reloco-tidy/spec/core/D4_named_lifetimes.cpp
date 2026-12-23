@@ -175,6 +175,20 @@ namespace d4 {
 D4_LT_RETURN(spelling) const op &first_op(std::span<const op> ops D4_LT_INNER(spelling)); // expect: reloco-annotation
 } // namespace d4
 
+// A view type whose reads borrow the memory it views, not the view: Rust's `struct View<'m> { mem: &'m [u8] }`
+// with `fn text(&self) -> &'m str`. A function taking the view by reference and passing such a read on borrows
+// `'m` too: `fn name<'v, 'm>(v: &'v View<'m>) -> &'m str`.
+namespace d4v {
+class [[gsl::Pointer]] view {
+public:
+  explicit view(std::span<const char> memory [[clang::lifetimebound]]) : memory_(memory) {}
+  D4_LT_RETURN(memory) std::string_view text() const;
+
+private:
+  std::span<const char> memory_ D4_LT(memory);
+};
+} // namespace d4v
+
 #include "D4_named_lifetimes.inc"
 
 // A member copied out of a local carries only the borrows its own slot holds, as a field of a Rust struct carries
@@ -254,4 +268,31 @@ void bad_member_copied_out_keeps_the_borrow_its_constructor_stored() {
   }
   xs[0] = 3; // expect: reloco-borrow
   sink(out[0]);
+}
+
+// case: good inner_name_through_a_view_read
+namespace d4v {
+D4_LT_RETURN(memory) inline std::string_view name(const view &v D4_LT_INNER(memory)) { return v.text(); }
+} // namespace d4v
+
+// case: good view_read_outlives_the_view run
+void good_view_read_outlives_the_view() {
+  const std::array<char, 3> bytes{'a', 'b', 0};
+  std::string_view text;
+  {
+    const d4v::view v(bytes);
+    text = d4v::name(v);
+  }
+  sink(static_cast<int>(text.size()));
+}
+
+// case: bad view_read_outlives_the_memory run
+void bad_view_read_outlives_the_memory() {
+  std::string_view text;
+  {
+    const std::array<char, 3> bytes{'a', 'b', 0};
+    const d4v::view v(bytes); // expect: reloco-borrow
+    text = d4v::name(v);
+  }
+  sink(static_cast<int>(text.front()));
 }
