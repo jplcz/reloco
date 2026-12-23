@@ -592,6 +592,21 @@ private:
     return false;
   }
 
+  // `l` reborrowed parts of what `place.root` refers to (Rust's `&(*r).a`), and none of them overlaps `place`: an
+  // access of `place` through the reference leaves them alone, as Rust's `(*r).b = 1` does `&(*r).a`.
+  bool reborrowsApart(unsigned l, const Place &place, const State &s) const {
+    bool any = false;
+    for (auto [id, slot] : s.holds[l]) {
+      const Loan &loan = body_.loans[id];
+      if (loan.place.root != place.root || !loan.place.deref)
+        continue;
+      if (overlap(loan.place, place))
+        return false;
+      any = true;
+    }
+    return any;
+  }
+
   // A write through `op.place.root`: everything it borrows is written.
   void conflictsThrough(const Op &op, const State &s, const llvm::BitVector &live) {
     const unsigned r = op.place.root;
@@ -602,6 +617,8 @@ private:
       for (unsigned l : live.set_bits()) {
         if (l == r || s.from[r].test(l) || s.moved.test(l) || rangeEnd(l, r, s) || op.viaHolder == l)
           continue; // the writer itself, a borrow it was derived from, its loop's end, a moved value, the closure
+        if (s.from[l].test(r) && reborrowsApart(l, op.place, s))
+          continue; // a part of what r refers to, reborrowed through r, apart from the place written
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))

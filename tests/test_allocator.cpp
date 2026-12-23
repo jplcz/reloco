@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/allocator.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/default_allocator.hpp>
 #include <reloco/heap_allocator.hpp>
 
@@ -19,7 +20,7 @@ namespace {
 struct arena_allocator_context {
   std::byte *buffer;
   std::size_t capacity;
-  std::size_t offset = 0;
+  reloco::cell<std::size_t> offset{0}; // bumped through shared access, as bumpalo's `Cell`
 };
 
 struct arena_allocator_tag {};
@@ -34,33 +35,33 @@ struct RELOCO_UNSAFE("a negative impl: it states what the derivation finds, for 
 template <> struct reloco::allocator_traits<arena_allocator_tag> {
   using context_type = arena_allocator_context;
 
-  static reloco::result<reloco::mem_block> allocate(reloco::value_ref<context_type> ctx, std::size_t bytes,
+  static reloco::result<reloco::mem_block> allocate(reloco::value_ref<const context_type> ctx, std::size_t bytes,
                                                     std::size_t alignment) noexcept {
 
     RELOCO_UNSAFE("offset never exceeds capacity, and std::align keeps the block within the space left") {
-      void *current = ctx->buffer + ctx->offset;
-      std::size_t space = ctx->capacity - ctx->offset;
+      void *current = ctx->buffer + ctx->offset.get();
+      std::size_t space = ctx->capacity - ctx->offset.get();
       void *aligned = std::align(alignment, bytes, current, space);
       if (!aligned)
         return reloco::unexpected(reloco::error::allocation_failed);
-      ctx->offset = static_cast<std::size_t>(static_cast<std::byte *>(aligned) - ctx->buffer) + bytes;
+      ctx->offset.set(static_cast<std::size_t>(static_cast<std::byte *>(aligned) - ctx->buffer) + bytes);
 
       return reloco::mem_block{aligned, bytes};
     }
   }
 
-  static void deallocate(reloco::value_ref<context_type>, void *, std::size_t) noexcept {}
+  static void deallocate(reloco::value_ref<const context_type>, void *, std::size_t) noexcept {}
 
-  static reloco::result<std::size_t> expand_in_place(reloco::value_ref<context_type> ctx, void *ptr,
+  static reloco::result<std::size_t> expand_in_place(reloco::value_ref<const context_type> ctx, void *ptr,
                                                      std::size_t old_size, std::size_t new_size) noexcept {
 
     RELOCO_UNSAFE("ptr + old_size is compared against the end of the last allocation, inside buffer") {
-      bool is_last_allocation = static_cast<std::byte *>(ptr) + old_size == ctx->buffer + ctx->offset;
+      bool is_last_allocation = static_cast<std::byte *>(ptr) + old_size == ctx->buffer + ctx->offset.get();
 
       if (is_last_allocation) {
         std::size_t added = new_size - old_size;
-        if (ctx->offset + added <= ctx->capacity) {
-          ctx->offset += added;
+        if (ctx->offset.get() + added <= ctx->capacity) {
+          ctx->offset.set(ctx->offset.get() + added);
           return new_size;
         }
       }

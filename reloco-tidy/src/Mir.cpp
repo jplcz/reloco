@@ -2089,9 +2089,14 @@ private:
         if (const Expr *init = vd->getInit()) {
           if (vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified())
             writeThroughShared(init, true, vd->getLocation()); // `T &r = s.ref;`: a mutable lend
-          if (vd->getType()->isReferenceType())
+          if (vd->getType()->isReferenceType()) {
             bind(init, src);
-          else if (facts_.carrier(vd->getType()))
+            // `const T &r = (*p).f;`: a shared reborrow (Rust's `&(*p).f`), which holds what it reaches through `p`
+            // shared, as a `const T&` argument the result borrows does: writing through what else holds those
+            // loans does not write through `r`.
+            if (vd->getType()->getPointeeType().isConstQualified())
+              markShared(src, 0);
+          } else if (facts_.carrier(vd->getType()))
             value(init, src);
           if (const auto *le = llvm::dyn_cast<LambdaExpr>(strip(init)))
             closures_[*id] = le;

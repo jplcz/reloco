@@ -98,7 +98,7 @@ TEST_F(StackAllocatorTest, ExpandInPlaceLastAllocation) {
     EXPECT_EQ(*exp_res, 32);
 
     // Offset should now reflect the 32 bytes taken
-    EXPECT_EQ(alloc.context()->offset, 32);
+    EXPECT_EQ(alloc.context()->offset.get(), 32);
   }
 }
 
@@ -147,7 +147,7 @@ TEST_F(StackAllocatorTest, DeallocateIsNoOpButSafe) {
     ref.deallocate(res->ptr, 16);
 
     // Offset should still be 16 (hasn't moved)
-    EXPECT_EQ(alloc.context()->offset, 16);
+    EXPECT_EQ(alloc.context()->offset.get(), 16);
   }
 }
 

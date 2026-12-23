@@ -5,6 +5,7 @@
 #pragma once
 
 #include "allocator.hpp"
+#include "cell.hpp"
 #include "detail/compat.hpp"
 #include "detail/sanitizer.hpp"
 #include "error.hpp"
@@ -33,7 +34,7 @@ struct RELOCO_EXPORT stack_allocator_tag {};
 struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
   std::byte *buffer;
   std::size_t capacity;
-  std::size_t offset = 0;
+  cell<std::size_t> offset{0}; ///< Bumped through shared access, as bumpalo's `Cell` (so the context is not Sync)
 
   RELOCO_UNSAFE("callers pass size bytes of writable memory at ptr that nothing else uses while the context lives")
   RELOCO_SANITIZER_CONSTEXPR stack_allocator_context(void *ptr RELOCO_LIFETIME_CAPTURE_BY_THIS,
@@ -47,8 +48,8 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
    * All previously allocated blocks are invalidated.
    */
   RELOCO_SANITIZER_CONSTEXPR void reset() noexcept {
-    detail::poison_memory_region(buffer, offset);
-    offset = 0;
+    detail::poison_memory_region(buffer, offset.get());
+    offset.set(0);
   }
 };
 
@@ -58,16 +59,16 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
 template <> struct allocator_traits<stack_allocator_tag> {
   using context_type = stack_allocator_context;
 
-  [[nodiscard]] static RELOCO_API result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+  [[nodiscard]] static RELOCO_API result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                              std::size_t alignment) noexcept;
 
-  static void deallocate(value_ref<context_type>, void *, std::size_t) noexcept {
+  static void deallocate(value_ref<const context_type>, void *, std::size_t) noexcept {
     // Stack allocator doesn't free individual blocks. Reclaimed via reset() on the context.
   }
 
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass a live block this allocator returned, with its current size") static RELOCO_API
-      result<std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+      result<std::size_t> expand_in_place(value_ref<const context_type> ctx, void *ptr, std::size_t old_size,
                                           std::size_t new_size) noexcept;
 
   // NOTE: `reallocate` and `advise` are intentionally omitted.

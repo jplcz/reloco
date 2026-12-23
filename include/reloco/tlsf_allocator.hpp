@@ -240,7 +240,7 @@ private:
 template <> struct allocator_traits<tlsf_allocator_tag> {
   using context_type = tlsf_allocator_context;
 
-  [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+  [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
@@ -249,7 +249,7 @@ template <> struct allocator_traits<tlsf_allocator_tag> {
   }
 
   RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
-  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate(value_ref<const context_type> ctx, void *ptr, std::size_t bytes) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
                   "contract); the caller passes a block from it (this function's contract)") {
       ctx->deallocate(ptr, bytes);
@@ -257,7 +257,7 @@ template <> struct allocator_traits<tlsf_allocator_tag> {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
-      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+      std::size_t> expand_in_place(value_ref<const context_type> ctx, void *ptr, std::size_t old_size,
                                    std::size_t new_size) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
                   "contract); the caller passes a live block from it (this function's contract)") {
@@ -267,9 +267,8 @@ template <> struct allocator_traits<tlsf_allocator_tag> {
 
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this allocator returned, with its size, and use only "
-      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx,
-                                                                   void *ptr, std::size_t old_size,
-                                                                   std::size_t new_size,
+      "the result afterwards") static result<mem_block> reallocate(value_ref<const context_type> ctx, void *ptr,
+                                                                   std::size_t old_size, std::size_t new_size,
                                                                    std::size_t alignment) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from, which outlives the handle (allocator_ref's "
                   "contract); the caller passes null or a live block from it (this function's contract)") {

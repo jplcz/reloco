@@ -7,6 +7,7 @@
 #include <malloc.h>
 #endif
 #include <reloco/allocator.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/secure_vector.hpp>
 #include <reloco/secure_wipe.hpp>
@@ -23,9 +24,9 @@ namespace {
 // An allocator that checks what a block contains at the moment it is freed:
 // a secure container must have wiped it first.
 struct spy_context {
-  std::size_t allocations = 0;
-  std::size_t frees = 0;
-  std::size_t frees_not_zero = 0;
+  reloco::cell<std::size_t> allocations{0}; // counted through shared access (allocator operations take `&self`)
+  reloco::cell<std::size_t> frees{0};
+  reloco::cell<std::size_t> frees_not_zero{0};
 };
 
 struct spy_allocator_tag {};
@@ -50,7 +51,7 @@ void spy_aligned_free(void *ptr) noexcept {
 template <> struct reloco::allocator_traits<spy_allocator_tag> {
   using context_type = spy_context;
 
-  static reloco::result<reloco::mem_block> allocate(reloco::value_ref<context_type> ctx, std::size_t bytes,
+  static reloco::result<reloco::mem_block> allocate(reloco::value_ref<const context_type> ctx, std::size_t bytes,
                                                     std::size_t alignment) noexcept {
     RELOCO_UNSAFE("test code: pointer fields are set to live objects the test made; unsafe APIs are called under their "
                   "documented contracts, on objects the test owns") {
@@ -65,12 +66,12 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
       void *ptr = spy_aligned_alloc(alignment, rounded);
       if (ptr == nullptr)
         return reloco::unexpected(reloco::error::allocation_failed);
-      ++ctx->allocations;
+      ctx->allocations.set(ctx->allocations.get() + 1);
       return reloco::mem_block{ptr, bytes};
     }
   }
 
-  static void deallocate(reloco::value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate(reloco::value_ref<const context_type> ctx, void *ptr, std::size_t bytes) noexcept {
     RELOCO_UNSAFE("test code: casts recover the type the test stored; unsafe APIs are called under their documented "
                   "contracts, on objects the test owns") {
 
@@ -83,9 +84,9 @@ template <> struct reloco::allocator_traits<spy_allocator_tag> {
         }
       }
 
-      ++ctx->frees;
+      ctx->frees.set(ctx->frees.get() + 1);
       if (!zero)
-        ++ctx->frees_not_zero;
+        ctx->frees_not_zero.set(ctx->frees_not_zero.get() + 1);
       spy_aligned_free(ptr);
     }
   }
@@ -177,8 +178,8 @@ TEST_F(spy_fixture, PlainVectorFreesSecretsUnwiped) {
     for (int i = 0; i < 8; ++i)
       ASSERT_TRUE(v->try_push_back(0x5A));
   }
-  EXPECT_EQ(ctx.frees, 1u);
-  EXPECT_EQ(ctx.frees_not_zero, 1u);
+  EXPECT_EQ(ctx.frees.get(), 1u);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 1u);
 }
 
 TEST_F(spy_fixture, DestructorWipesTheWholeCapacity) {
@@ -189,8 +190,8 @@ TEST_F(spy_fixture, DestructorWipesTheWholeCapacity) {
       ASSERT_TRUE(v->try_push_back(0x5A));
     EXPECT_GE(v->capacity(), 32u);
   }
-  EXPECT_EQ(ctx.frees, 1u);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees.get(), 1u);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 TEST_F(spy_fixture, GrowthWipesTheOldBlockAndKeepsTheContents) {
@@ -200,18 +201,18 @@ TEST_F(spy_fixture, GrowthWipesTheOldBlockAndKeepsTheContents) {
   ASSERT_EQ(v.size(), 100u);
   for (std::size_t i = 0; i < v.size(); ++i)
     EXPECT_EQ(v[i], static_cast<std::uint8_t>(i + 1));
-  EXPECT_GT(ctx.frees, 1u); // several growth steps, each freed its old block
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_GT(ctx.frees.get(), 1u); // several growth steps, each freed its old block
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 TEST_F(spy_fixture, ReserveWipesTheOldBlock) {
   secure_vector<std::uint8_t> v(alloc);
   ASSERT_TRUE(v.try_push_back(1));
-  const auto before = ctx.frees;
+  const auto before = ctx.frees.get();
   ASSERT_TRUE(v.try_reserve(1024));
   EXPECT_GE(v.capacity(), 1024u);
-  EXPECT_EQ(ctx.frees, before + 1);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees.get(), before + 1);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
   EXPECT_EQ(v[0], 1);
   ASSERT_TRUE(v.try_reserve(8)); // never shrinks
   EXPECT_GE(v.capacity(), 1024u);
@@ -224,7 +225,7 @@ TEST_F(spy_fixture, ShrinkToFitWipesTheOldBlock) {
   ASSERT_TRUE(v.try_shrink_to_fit());
   EXPECT_LT(v.capacity(), 256u);
   EXPECT_EQ(v[0], 9);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 TEST_F(spy_fixture, PopBackWipesTheVacatedSlot) {
@@ -309,7 +310,7 @@ TEST_F(spy_fixture, InsertAtShiftsUpAndGrowsSafely) {
   for (std::size_t i = 0; i < 4; ++i)
     EXPECT_EQ(v[i], static_cast<std::uint8_t>(i + 1));
   EXPECT_EQ(v.try_insert_at(9, 0).error(), error::out_of_bounds);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 TEST_F(spy_fixture, ResizeShrinkWipesAndGrowthKeepsTheContents) {
@@ -328,7 +329,7 @@ TEST_F(spy_fixture, ResizeShrinkWipesAndGrowthKeepsTheContents) {
     ASSERT_TRUE(v.try_resize(500, 0x55)); // grows by relocation
     EXPECT_EQ(v[2], 0x44);
     EXPECT_EQ(v[499], 0x55);
-    EXPECT_EQ(ctx.frees_not_zero, 0u);
+    EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
   }
 }
 
@@ -350,10 +351,10 @@ TEST_F(spy_fixture, MoveAssignmentWipesTheReplacedBuffer) {
   for (int i = 0; i < 8; ++i)
     ASSERT_TRUE(a.try_push_back(0x12));
   ASSERT_TRUE(b.try_push_back(0x34));
-  const auto before = ctx.frees;
+  const auto before = ctx.frees.get();
   a = std::move(b);
-  EXPECT_EQ(ctx.frees, before + 1);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees.get(), before + 1);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
   EXPECT_EQ(a.size(), 1u);
   EXPECT_EQ(a[0], 0x34);
 }
@@ -364,9 +365,9 @@ TEST_F(spy_fixture, MoveConstructionTransfersOwnershipWithoutFreeing) {
 
   secure_vector<std::uint8_t> a(alloc);
   ASSERT_TRUE(a.try_push_back(0x12));
-  const auto before = ctx.frees;
+  const auto before = ctx.frees.get();
   secure_vector<std::uint8_t> b(std::move(a));
-  EXPECT_EQ(ctx.frees, before);
+  EXPECT_EQ(ctx.frees.get(), before);
   EXPECT_EQ(b.size(), 1u);
 }
 
@@ -382,8 +383,8 @@ TEST_F(spy_fixture, CloneIsIndependentAndAlsoWiped) {
     a[0] = 9;
     EXPECT_EQ((*c)[0], 1);
   }
-  EXPECT_EQ(ctx.frees, ctx.allocations);
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees.get(), ctx.allocations.get());
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 TEST_F(spy_fixture, UnwrapUnwipedGivesUpTheGuarantee) {
@@ -394,7 +395,7 @@ TEST_F(spy_fixture, UnwrapUnwipedGivesUpTheGuarantee) {
     EXPECT_EQ(plain.size(), 1u);
     EXPECT_EQ(plain[0], 0x5A);
   }
-  EXPECT_EQ(ctx.frees_not_zero, 1u); // the escape hatch frees unwiped, as documented
+  EXPECT_EQ(ctx.frees_not_zero.get(), 1u); // the escape hatch frees unwiped, as documented
 }
 
 TEST_F(spy_fixture, TrivialStructElementsAreWiped) {
@@ -405,7 +406,7 @@ TEST_F(spy_fixture, TrivialStructElementsAreWiped) {
     const reloco::span<const std::uint32_t> words(v[1].words);
     EXPECT_EQ(words[3], 8u);
   }
-  EXPECT_EQ(ctx.frees_not_zero, 0u);
+  EXPECT_EQ(ctx.frees_not_zero.get(), 0u);
 }
 
 // ---- secure_vector: the access tiers ----------------------------------------

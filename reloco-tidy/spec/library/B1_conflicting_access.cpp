@@ -247,3 +247,29 @@ void good_interner_view_then_intern() {
   sink(text[0]);
   (void)names.try_intern("cpu.idle");
 }
+
+// case: good disjoint_fields_of_a_reference_taken_out_of_an_optional
+// Option<&mut T>::take().unwrap() hands back the reference itself: its fields are places of their own, as through
+// any `&mut T`.
+namespace b1lib {
+struct parts {
+  int a = 0;
+  int b = 0;
+};
+} // namespace b1lib
+void good_disjoint_fields_of_a_reference_taken_out_of_an_optional(b1lib::parts &p) {
+  reloco::optional<b1lib::parts &> slot = p;
+  b1lib::parts &whole = slot.take().value();
+  const int &a = whole.a;
+  whole.b = 1;
+  sink(a);
+}
+
+// case: bad same_field_of_a_reference_taken_out_of_an_optional
+void bad_same_field_of_a_reference_taken_out_of_an_optional(b1lib::parts &p) {
+  reloco::optional<b1lib::parts &> slot = p;
+  b1lib::parts &whole = slot.take().value();
+  const int &a = whole.a; // expect: reloco-borrow @a
+  whole.a = 1;            // expect: reloco-borrow @a
+  sink(a);                // expect: reloco-borrow @a
+}

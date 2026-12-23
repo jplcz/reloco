@@ -132,7 +132,7 @@ struct deferred_allocator_tag {};
 template <> struct allocator_traits<deferred_allocator_tag> {
   using context_type = deferred_allocator_context;
 
-  [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+  [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
@@ -146,7 +146,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
   }
 
   RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
-  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate(value_ref<const context_type> ctx, void *ptr, std::size_t bytes) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
         "once_lock, never replaced while ctx lives; the caller passes a block from it (this function's contract)") {
@@ -163,7 +163,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
-      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+      std::size_t> expand_in_place(value_ref<const context_type> ctx, void *ptr, std::size_t old_size,
                                    std::size_t new_size) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
@@ -179,7 +179,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
 
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this allocator returned, with its size, and use only "
-      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr,
+      "the result afterwards") static result<mem_block> reallocate(value_ref<const context_type> ctx, void *ptr,
                                                                    std::size_t old_size, std::size_t new_size,
                                                                    std::size_t alignment) noexcept {
     RELOCO_UNSAFE(
@@ -195,7 +195,7 @@ template <> struct allocator_traits<deferred_allocator_tag> {
   }
 
   RELOCO_UNSAFE("callers pass a live block this allocator returned, with its size")
-  static void advise(value_ref<context_type> ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
+  static void advise(value_ref<const context_type> ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from; try_bound() is empty or the allocator_ref set once in ctx's "
         "once_lock, never replaced while ctx lives; the caller passes a live block from it (this function's "
@@ -238,11 +238,11 @@ public:
    * (or, before that, failing every operation with `error::
    * not_initialized`/`error::unsupported_operation`, never UB).
    */
-  [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr allocator_ref ref() const & noexcept RELOCO_LIFETIMEBOUND {
     return allocator_ref(deferred_allocator_tag{}, context_);
   }
 
-  allocator_ref ref() && = delete;
+  allocator_ref ref() const && = delete;
 
 private:
   deferred_allocator_context context_;

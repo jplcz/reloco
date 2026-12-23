@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <reloco/arena_allocator.hpp>
+#include <reloco/cell.hpp>
 #include <reloco/vector.hpp>
 
 #include <cstddef>
@@ -13,8 +14,8 @@ namespace {
 
 // Counts upstream traffic so tests can see blocks come and go.
 struct counting_context {
-  int live = 0;
-  int total = 0;
+  reloco::cell<int> live{0}; // bumped through shared access (allocator operations take `&self`)
+  reloco::cell<int> total{0};
 };
 
 struct counting_tag {};
@@ -24,19 +25,20 @@ struct counting_tag {};
 namespace reloco {
 template <> struct allocator_traits<counting_tag> {
   using context_type = counting_context;
-  static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes, std::size_t alignment) noexcept {
+  static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
+                                    std::size_t alignment) noexcept {
     RELOCO_UNSAFE("the counting backend hands out default-allocator blocks; deallocate returns each one exactly once") {
       auto block = default_allocator().allocate(bytes, alignment);
       if (block) {
-        ++ctx->live;
-        ++ctx->total;
+        ctx->live.set(ctx->live.get() + 1);
+        ctx->total.set(ctx->total.get() + 1);
       }
       return block;
     }
   }
-  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate(value_ref<const context_type> ctx, void *ptr, std::size_t bytes) noexcept {
     RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-      --ctx->live;
+      ctx->live.set(ctx->live.get() - 1);
       RELOCO_UNSAFE("the arena returns only blocks this backend allocated, each once") {
         default_allocator().deallocate(ptr, bytes);
       }
@@ -61,7 +63,7 @@ protected:
 
   int live_blocks() {
     RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
-      return upstream.context()->live;
+      return upstream.context()->live.get();
     }
   }
 };
@@ -126,12 +128,12 @@ TEST_F(ArenaAllocatorTest, ResetKeepsOneBlock) {
     ASSERT_GT(live_blocks(), 1);
     arena.context()->reset();
     EXPECT_EQ(1, live_blocks());
-    const int before = upstream.context()->total;
+    const int before = upstream.context()->total.get();
     RELOCO_UNSAFE("the arena owns the blocks and releases them when reset or destroyed") {
       for (int i = 0; i < 5; ++i)
         ASSERT_TRUE(ref.allocate(100, 8).has_value());
     }
-    EXPECT_EQ(before, upstream.context()->total); // served from the kept block
+    EXPECT_EQ(before, upstream.context()->total.get()); // served from the kept block
   }
 }
 

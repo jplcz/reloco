@@ -226,3 +226,46 @@ void bad_reassigned_mutable_borrow_then_write() {
   RULES_UNSAFE("x points to v, alive here") { **x = 5; } // expect: reloco-borrow @a
   cf::read(r);                                           // expect: reloco-borrow @a
 }
+
+// case: good field_reborrowed_through_a_reference_then_sibling_written
+// NLL: `let a = &(*r).a; (*r).b = 1; use(a)`: the loan is of (*r).a, which writing (*r).b does not touch.
+void good_field_reborrowed_through_a_reference_then_sibling_written(cf::bar &p) {
+  cf::bar &whole = p;
+  const int &a = whole.int1;
+  whole.int2 = 1;
+  sink(a);
+}
+
+// case: bad whole_reborrowed_through_a_reference_then_field_written
+void bad_whole_reborrowed_through_a_reference_then_field_written(cf::bar &p) {
+  cf::bar &whole = p;
+  const cf::bar &again = whole; // expect: reloco-borrow @a
+  whole.int2 = 1;               // expect: reloco-borrow @a
+  sink(again.int1);             // expect: reloco-borrow @a
+}
+
+// case: good object_keeping_a_shared_field_reborrow_written_while_a_sibling_is_borrowed
+// `let c = &(*state).a; let mut k = Keeper { c }; let b = &(*state).b; k.bump(); use(b)`: the keeper holds
+// (*state).a shared, so writing through the keeper writes neither (*state).a nor (*state).b.
+namespace cf {
+struct keeper {
+  explicit keeper(const int &c [[clang::lifetimebound]]) : c_(&c) {}
+  int bump() { return ++n_; }
+
+private:
+  const int *c_;
+  int n_ = 0;
+};
+inline keeper &keep(keeper &room [[clang::lifetimebound]], const int &c [[clang::lifetimebound]]) {
+  room = keeper(c);
+  return room;
+}
+} // namespace cf
+void good_object_keeping_a_shared_field_reborrow_written_while_a_sibling_is_borrowed(cf::bar &p, cf::keeper &room) {
+  cf::bar &state = p;
+  const int &context = state.int1;
+  cf::keeper &k = cf::keep(room, context);
+  const int &b = state.int2;
+  sink(k.bump());
+  sink(b);
+}

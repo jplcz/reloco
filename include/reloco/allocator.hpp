@@ -78,7 +78,12 @@ enum class usage_hint {
  *
  * For a stateless backend (answers purely from global/static state, e.g. the
  * process heap), declare `using context_type = void;` and drop the
- * `value_ref<context_type>` parameter from every operation.
+ * `value_ref<const context_type>` parameter from every operation.
+ *
+ * A stateful backend's operations take the context shared, as
+ * `value_ref<const context_type>` (Rust's `Allocator` methods take `&self`):
+ * any number of `allocator_ref` handles reach one context at once, so what an
+ * operation changes in it sits behind interior mutability (a lock, a cell).
  *
  * Contract:
  * - Functions returning `result<mem_block>` (`allocate`, `reallocate`) are
@@ -97,8 +102,8 @@ template <typename Tag> struct allocator_traits;
  * @return result<mem_block> containing the pointer and the *actual* allocated size (>= bytes).
  */
 // static constexpr result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
-// Stateful overload: static constexpr result<mem_block> allocate(context_type &ctx, std::size_t bytes, std::size_t
-// alignment) noexcept;
+// Stateful overload: static constexpr result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
+// std::size_t alignment) noexcept;
 
 /**
  * @brief Deallocates a previously allocated block.
@@ -205,12 +210,13 @@ struct has_stateless_allocator_advise<
 class RELOCO_EXPORT RELOCO_POINTER allocator_ref {
 public:
   struct vtable {
-    result<mem_block> (*allocate)(void *ctx, std::size_t bytes, std::size_t alignment) noexcept;
-    result<std::size_t> (*expand_in_place)(void *ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept;
-    result<mem_block> (*reallocate)(void *ctx, void *ptr, std::size_t old_size, std::size_t new_size,
+    result<mem_block> (*allocate)(const void *ctx, std::size_t bytes, std::size_t alignment) noexcept;
+    result<std::size_t> (*expand_in_place)(const void *ctx, void *ptr, std::size_t old_size,
+                                           std::size_t new_size) noexcept;
+    result<mem_block> (*reallocate)(const void *ctx, void *ptr, std::size_t old_size, std::size_t new_size,
                                     std::size_t alignment) noexcept;
-    void (*deallocate)(void *ctx, void *ptr, std::size_t bytes) noexcept;
-    void (*advise)(void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept;
+    void (*deallocate)(const void *ctx, void *ptr, std::size_t bytes) noexcept;
+    void (*advise)(const void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept;
   };
 
   constexpr allocator_ref() noexcept = default;
@@ -234,10 +240,10 @@ public:
    */
   template <typename Tag, typename Context, typename Traits = allocator_traits<Tag>,
             std::enable_if_t<!std::is_void_v<typename Traits::context_type> &&
-                                 std::is_convertible_v<Context *, typename Traits::context_type *>,
+                                 std::is_convertible_v<const Context *, const typename Traits::context_type *>,
                              int> = 0>
   constexpr allocator_ref(
-      Tag, Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_REQUIRE_SYNC) noexcept
+      Tag, const Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS RELOCO_REQUIRE_SYNC) noexcept
       : ctx_(&ctx), vtbl_(&s_vtbl<Tag>) {}
 
   template <typename Tag, typename Context, std::enable_if_t<!std::is_lvalue_reference_v<Context>, int> = 0>
@@ -249,11 +255,11 @@ public:
    */
   template <typename Tag, typename Context, typename Traits = allocator_traits<Tag>,
             std::enable_if_t<!std::is_void_v<typename Traits::context_type> &&
-                                 std::is_convertible_v<Context *, typename Traits::context_type *>,
+                                 std::is_convertible_v<const Context *, const typename Traits::context_type *>,
                              int> = 0>
   [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on the context's thread: "
                               "the context is not synchronized") static constexpr allocator_ref
-      unsynchronized(Tag, Context &ctx RELOCO_LIFETIMEBOUND) noexcept {
+      unsynchronized(Tag, const Context &ctx RELOCO_LIFETIMEBOUND) noexcept {
     return allocator_ref(unsynchronized_t{}, Tag{}, ctx);
   }
   template <typename Tag, typename Context, std::enable_if_t<!std::is_lvalue_reference_v<Context>, int> = 0>
@@ -365,27 +371,27 @@ public:
 private:
   template <typename Tag>
   RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
-  static result<mem_block> allocate_entry(void *ctx, std::size_t bytes, std::size_t alignment) noexcept {
+  static result<mem_block> allocate_entry(const void *ctx, std::size_t bytes, std::size_t alignment) noexcept {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       (void)ctx;
       return allocator_traits<Tag>::allocate(bytes, alignment);
     } else {
-      auto &typed = *static_cast<context_type *>(ctx);
-      return allocator_traits<Tag>::allocate(value_ref<context_type>(typed), bytes, alignment);
+      auto &typed = *static_cast<const context_type *>(ctx);
+      return allocator_traits<Tag>::allocate(value_ref<const context_type>(typed), bytes, alignment);
     }
   }
 
   template <typename Tag>
   RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
-  static void deallocate_entry(void *ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate_entry(const void *ctx, void *ptr, std::size_t bytes) noexcept {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       (void)ctx;
       allocator_traits<Tag>::deallocate(ptr, bytes);
     } else {
-      auto &typed = *static_cast<context_type *>(ctx);
-      allocator_traits<Tag>::deallocate(value_ref<context_type>(typed), ptr, bytes);
+      auto &typed = *static_cast<const context_type *>(ctx);
+      allocator_traits<Tag>::deallocate(value_ref<const context_type>(typed), ptr, bytes);
     }
   }
 
@@ -393,22 +399,22 @@ private:
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       if constexpr (detail::has_stateless_allocator_expand_in_place<Tag>::value) {
-        return +[](void *, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
+        return +[](const void *, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
           return allocator_traits<Tag>::expand_in_place(ptr, old_size, new_size);
         };
       } else {
-        return static_cast<result<std::size_t> (*)(void *, void *, std::size_t, std::size_t) noexcept>(nullptr);
+        return static_cast<result<std::size_t> (*)(const void *, void *, std::size_t, std::size_t) noexcept>(nullptr);
       }
     } else if constexpr (detail::has_allocator_expand_in_place<Tag>::value) {
-      return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
+      return +[](const void *ctx, void *ptr, std::size_t old_size, std::size_t new_size) noexcept {
         RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
                       "allocator_ref<Tag> was bound to; the caller passes a block from it") {
-          auto &typed = *static_cast<context_type *>(ctx);
-          return allocator_traits<Tag>::expand_in_place(value_ref<context_type>(typed), ptr, old_size, new_size);
+          auto &typed = *static_cast<const context_type *>(ctx);
+          return allocator_traits<Tag>::expand_in_place(value_ref<const context_type>(typed), ptr, old_size, new_size);
         }
       };
     } else {
-      return static_cast<result<std::size_t> (*)(void *, void *, std::size_t, std::size_t) noexcept>(nullptr);
+      return static_cast<result<std::size_t> (*)(const void *, void *, std::size_t, std::size_t) noexcept>(nullptr);
     }
   }
 
@@ -416,26 +422,29 @@ private:
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       if constexpr (detail::has_stateless_allocator_reallocate<Tag>::value) {
-        return +[](void *, void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept {
+        return +[](const void *, void *ptr, std::size_t old_size, std::size_t new_size,
+                   std::size_t alignment) noexcept {
           RELOCO_UNSAFE("a vtable entry reached only through allocator_ref::reallocate, whose own contract (a block of "
                         "this allocator with its size) the caller met") {
             return allocator_traits<Tag>::reallocate(ptr, old_size, new_size, alignment);
           }
         };
       } else {
-        return static_cast<result<mem_block> (*)(void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
+        return static_cast<result<mem_block> (*)(const void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
             nullptr);
       }
     } else if constexpr (detail::has_allocator_reallocate<Tag>::value) {
-      return +[](void *ctx, void *ptr, std::size_t old_size, std::size_t new_size, std::size_t alignment) noexcept {
+      return +[](const void *ctx, void *ptr, std::size_t old_size, std::size_t new_size,
+                 std::size_t alignment) noexcept {
         RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
                       "allocator_ref<Tag> was bound to; the caller passes a block from it") {
-          auto &typed = *static_cast<context_type *>(ctx);
-          return allocator_traits<Tag>::reallocate(value_ref<context_type>(typed), ptr, old_size, new_size, alignment);
+          auto &typed = *static_cast<const context_type *>(ctx);
+          return allocator_traits<Tag>::reallocate(value_ref<const context_type>(typed), ptr, old_size, new_size,
+                                                   alignment);
         }
       };
     } else {
-      return static_cast<result<mem_block> (*)(void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
+      return static_cast<result<mem_block> (*)(const void *, void *, std::size_t, std::size_t, std::size_t) noexcept>(
           nullptr);
     }
   }
@@ -444,36 +453,36 @@ private:
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       if constexpr (detail::has_stateless_allocator_advise<Tag>::value) {
-        return +[](void *, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
+        return +[](const void *, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
           allocator_traits<Tag>::advise(ptr, bytes, hint);
         };
       } else {
-        return static_cast<void (*)(void *, void *, std::size_t, usage_hint) noexcept>(nullptr);
+        return static_cast<void (*)(const void *, void *, std::size_t, usage_hint) noexcept>(nullptr);
       }
     } else if constexpr (detail::has_allocator_advise<Tag>::value) {
-      return +[](void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
+      return +[](const void *ctx, void *ptr, std::size_t bytes, usage_hint hint) noexcept {
         RELOCO_UNSAFE("the entry is stored only in s_vtbl<Tag>, so ctx is the context_type object an "
                       "allocator_ref<Tag> was bound to; the caller passes a block from it") {
-          auto &typed = *static_cast<context_type *>(ctx);
-          allocator_traits<Tag>::advise(value_ref<context_type>(typed), ptr, bytes, hint);
+          auto &typed = *static_cast<const context_type *>(ctx);
+          allocator_traits<Tag>::advise(value_ref<const context_type>(typed), ptr, bytes, hint);
         }
       };
     } else {
-      return static_cast<void (*)(void *, void *, std::size_t, usage_hint) noexcept>(nullptr);
+      return static_cast<void (*)(const void *, void *, std::size_t, usage_hint) noexcept>(nullptr);
     }
   }
 
   struct unsynchronized_t {};
   template <typename Tag, typename Context>
   constexpr allocator_ref(unsynchronized_t, Tag,
-                          Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+                          const Context &ctx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
       : ctx_(&ctx), vtbl_(&s_vtbl<Tag>) {}
 
   template <typename Tag>
   static constexpr vtable s_vtbl{&allocate_entry<Tag>, expand_in_place_entry<Tag>(), reallocate_entry<Tag>(),
                                  &deallocate_entry<Tag>, advise_entry<Tag>()};
 
-  value_ptr<void> ctx_{};
+  value_ptr<const void> ctx_{}; ///< Shared: every operation takes the context as `&self` does in Rust
   const vtable *vtbl_{nullptr};
 };
 
@@ -506,14 +515,14 @@ public:
 
   /** @brief A handle to the context, which is Sync. */
   template <typename C = context_type, std::enable_if_t<is_sync_v<C>, int> = 0>
-  [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr allocator_ref ref() const & noexcept RELOCO_LIFETIMEBOUND {
     return allocator_ref(Tag{}, context_);
   }
   /** @brief A handle to the context, which is not Sync (see `allocator_ref::unsynchronized`). */
   template <typename C = context_type, std::enable_if_t<!is_sync_v<C>, int> = 0>
   [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on this allocator's "
                               "thread: the context is not synchronized") constexpr allocator_ref
-      ref() & noexcept RELOCO_LIFETIMEBOUND {
+      ref() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("this function is itself unsafe, with the same contract") {
       return allocator_ref::unsynchronized(Tag{}, context_);
     }
@@ -521,7 +530,7 @@ public:
 
   value_ref<context_type> context() && = delete;
   value_ref<const context_type> context() const && = delete;
-  allocator_ref ref() && = delete;
+  allocator_ref ref() const && = delete;
 
 private:
   context_type context_;

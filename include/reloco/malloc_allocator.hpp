@@ -636,7 +636,7 @@ template <typename Lock> struct malloc_allocator_tag {};
 template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
   using context_type = malloc_allocator_context<Lock>;
 
-  [[nodiscard]] static result<mem_block> allocate(value_ref<context_type> ctx, std::size_t bytes,
+  [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from, which outlives the handle (allocator_ref's contract)") {
@@ -645,7 +645,7 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
   }
 
   RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
-  static void deallocate(value_ref<context_type> ctx, void *ptr, std::size_t) noexcept {
+  static void deallocate(value_ref<const context_type> ctx, void *ptr, std::size_t) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from; the caller passes a block from it "
                   "(allocator_ref::deallocate's contract)") {
       ctx->free(ptr);
@@ -653,7 +653,7 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") static result<
-      std::size_t> expand_in_place(value_ref<context_type> ctx, void *ptr, std::size_t old_size,
+      std::size_t> expand_in_place(value_ref<const context_type> ctx, void *ptr, std::size_t old_size,
                                    std::size_t new_size) noexcept {
     RELOCO_UNSAFE(
         "ctx is the context this handle was built from; the caller passes a block from it (allocator_ref's contract)") {
@@ -663,7 +663,7 @@ template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
 
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass null or a live block this allocator returned, with its size, and use only "
-      "the result afterwards") static result<mem_block> reallocate(value_ref<context_type> ctx, void *ptr,
+      "the result afterwards") static result<mem_block> reallocate(value_ref<const context_type> ctx, void *ptr,
                                                                    std::size_t old_size, std::size_t new_size,
                                                                    std::size_t alignment) noexcept {
     RELOCO_UNSAFE("ctx is the context this handle was built from; the caller passes a block from it, or null "
@@ -709,7 +709,7 @@ public:
 
   /** @brief A handle to the context, which is Sync: `Lock` is a real lock. */
   template <typename L = Lock, std::enable_if_t<is_sync_v<L>, int> = 0>
-  [[nodiscard]] constexpr allocator_ref ref() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] constexpr allocator_ref ref() const & noexcept RELOCO_LIFETIMEBOUND {
     return allocator_ref(malloc_allocator_tag<Lock>{}, context_);
   }
   /** @brief A handle to the context, which is not Sync: `Lock` excludes nothing (see
@@ -717,13 +717,13 @@ public:
   template <typename L = Lock, std::enable_if_t<!is_sync_v<L>, int> = 0>
   [[nodiscard]] RELOCO_UNSAFE("callers keep the handle, and every container built from it, on this allocator's "
                               "thread: the lock excludes nothing") constexpr allocator_ref
-      ref() & noexcept RELOCO_LIFETIMEBOUND {
+      ref() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("this function is itself unsafe, with the same contract") {
       return allocator_ref::unsynchronized(malloc_allocator_tag<Lock>{}, context_);
     }
   }
 
-  allocator_ref ref() && = delete;
+  allocator_ref ref() const && = delete;
 
   /** @brief Allocates `bytes` with the platform's natural alignment. */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> malloc(
