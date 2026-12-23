@@ -66,8 +66,10 @@ jobs:
           cache-to: type=gha,mode=max,scope=tidy
 
       - name: Spec suite against the image's plugin
+        # The runtime half confirms cases under TSan and MSan, which turn ASLR off with personality(): Docker's
+        # default seccomp profile refuses that, so the container runs unconfined.
         run: |
-          docker run --rm -v "$PWD:/src" -w /src reloco-tidy:candidate sh -euc '
+          docker run --rm --security-opt seccomp=unconfined -v "$PWD:/src" -w /src reloco-tidy:candidate sh -euc '
             for set in core library rustc; do
               if [ "$set" = core ]; then rules=""; else rules=$(ls reloco-tidy/spec/$set/*.cpp); fi
               python3 reloco-tidy/spec/run_spec.py --clang-tidy "clang-tidy-$CLANG_VERSION" \
