@@ -42,6 +42,7 @@
 
 #include "container_ref.hpp"
 #include "default_allocator.hpp"
+#include "detail/map_extras.hpp"
 #include "detail/rbtree_base.hpp"
 #include "relocatable.hpp"
 
@@ -50,7 +51,8 @@
 namespace reloco {
 
 template <typename Key, typename Mapped, typename Compare = std::less<Key>>
-class RELOCO_OWNER map : public detail::rbtree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of> {
+class RELOCO_OWNER map : public detail::rbtree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of>,
+                         public detail::map_extras<map<Key, Mapped, Compare>, Key, Mapped> {
   using base = detail::rbtree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of>;
 
 public:

@@ -106,7 +106,8 @@ struct RELOCO_EXPORT sp_control_block {
   virtual void destroy_object() noexcept = 0;
   virtual void destroy_self() noexcept = 0;
   /// The allocator the block came from: a copy made on write (`try_make_mut`) is allocated from it too.
-  [[nodiscard]] virtual allocator_ref allocator() const noexcept = 0;
+  /// It borrows the allocator context, which outlives the block, not the block (Rust: `AllocatorRef<'alloc>`).
+  RELOCO_LT_RETURN(alloc) [[nodiscard]] virtual allocator_ref allocator() const noexcept = 0;
 
   /// Claims the object for its only owner: the strong count goes from 1 to 0, so no weak_ptr can upgrade.
   [[nodiscard]] bool claim_unique() noexcept {
@@ -160,7 +161,7 @@ struct RELOCO_EXPORT sp_control_block {
 // Control blocks reference their object/allocator by design.
 template <typename T> struct sp_control_block_separate final : sp_control_block {
   T *ptr_;
-  allocator_ref alloc_;
+  allocator_ref alloc_ RELOCO_LT(alloc);
 
   RELOCO_UNSAFE("adopts ptr: callers pass a T constructed in a block from alloc that nothing else owns")
   sp_control_block_separate(T *ptr, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : ptr_(ptr), alloc_(alloc) {}
@@ -172,7 +173,7 @@ template <typename T> struct sp_control_block_separate final : sp_control_block 
     }
   }
 
-  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
+  RELOCO_LT_RETURN(alloc) [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -191,7 +192,7 @@ template <typename T> struct sp_control_block_combined final : sp_control_block 
   // Raw aligned storage for in-place construction of T.
   RELOCO_UNSAFE("raw storage for the shared value, alive while the strong count is not zero")
   alignas(T) std::byte storage_[sizeof(T)];
-  allocator_ref alloc_;
+  allocator_ref alloc_ RELOCO_LT(alloc);
 
   explicit sp_control_block_combined(allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept : alloc_(alloc) {}
 
@@ -210,7 +211,7 @@ template <typename T> struct sp_control_block_combined final : sp_control_block 
     }
   }
 
-  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
+  RELOCO_LT_RETURN(alloc) [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -243,7 +244,7 @@ private:
 template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_deleter final : sp_control_block {
   T *ptr_;
   sp_deleter_storage<D> deleter_;
-  allocator_ref alloc_;
+  allocator_ref alloc_ RELOCO_LT(alloc);
 
   sp_control_block_deleter(T *ptr, D &&deleter, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(ptr), deleter_(std::move(deleter)), alloc_(alloc) {}
@@ -258,7 +259,7 @@ template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_de
     }
   }
 
-  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
+  RELOCO_LT_RETURN(alloc) [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {

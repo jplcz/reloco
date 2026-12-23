@@ -151,6 +151,34 @@ public:
   /** @brief Rust `Result::is_err()` alias for `!has_value()`. */
   constexpr bool is_err() const noexcept { return !m_has_value; }
 
+  /** @brief Rust `Result::ok`: the value, or nothing; consumes the result. Include `optional.hpp`. */
+  template <typename U = T> [[nodiscard]] optional<U> ok() && noexcept {
+    if (m_has_value)
+      return optional<U>(std::move(*this).value());
+    return optional<U>(nullopt);
+  }
+  /** @brief Rust `Result::ok` on a copy. */
+  template <typename U = T> [[nodiscard]] optional<U> ok() const & noexcept {
+    if (m_has_value)
+      return optional<U>(value());
+    return optional<U>(nullopt);
+  }
+  template <typename U = T> optional<U> ok() const && = delete;
+
+  /** @brief Rust `Result::err`: the error, or nothing; consumes the result. Include `optional.hpp`. */
+  template <typename G = E> [[nodiscard]] optional<G> err() && noexcept {
+    if (!m_has_value)
+      return optional<G>(std::move(*this).error());
+    return optional<G>(nullopt);
+  }
+  /** @brief Rust `Result::err` on a copy. */
+  template <typename G = E> [[nodiscard]] optional<G> err() const & noexcept {
+    if (!m_has_value)
+      return optional<G>(error());
+    return optional<G>(nullopt);
+  }
+  template <typename G = E> optional<G> err() const && = delete;
+
   constexpr T &value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(m_has_value, "Result does not contain a value");
     RELOCO_UNSAFE("m_has_value is asserted above: m_value is live") { return m_value; }
@@ -606,6 +634,18 @@ public:
     return optional<T &>();
   }
 
+  /** @brief The error, or nothing (Rust's `Result::err`). Include `optional.hpp`. */
+  template <typename G = E> [[nodiscard]] optional<G> err() const noexcept {
+    if (!has_value())
+      return optional<G>(error());
+    return optional<G>(nullopt);
+  }
+
+  /** @brief A copy of the referenced value, or the error (Rust's `Result::copied`); the same as `cloned`. */
+  template <typename U = std::remove_const_t<T>> [[nodiscard]] expected<U, E> copied() const noexcept {
+    return cloned<U>();
+  }
+
   template <typename F> auto transform(F &&f) const noexcept {
     using NewValue = decltype(f(value()));
     if (has_value())
@@ -758,6 +798,13 @@ public:
 
   /** @brief Rust `Result::is_err()` alias for `!has_value()`. */
   constexpr bool is_err() const noexcept { return !m_has_value; }
+
+  /** @brief Rust `Result::err`: the error, or nothing. Include `optional.hpp`. */
+  template <typename G = E> [[nodiscard]] optional<G> err() const noexcept {
+    if (!m_has_value)
+      return optional<G>(error());
+    return optional<G>(nullopt);
+  }
 
   void value() const noexcept { RELOCO_ASSERT(m_has_value, "Result contains an error"); }
 

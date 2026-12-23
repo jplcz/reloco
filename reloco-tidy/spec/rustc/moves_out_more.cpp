@@ -4,8 +4,8 @@
 
 // More of rustc's tests of moving out of what the function does not own, E0507 (rust-lang/rust, tests/ui/borrowck
 // and tests/ui/nll; MIT or Apache-2.0). Each case names the upstream test it comes from. `&mut T` is `T &`, `Fn`
-// closures are lambdas capturing by reference or called more than once, `Rc<T>` is `reloco::rc<T>` or
-// `std::shared_ptr<T>`, `Box<T>` is `toy::box<T>`.
+// closures are lambdas capturing by reference or called more than once, `Rc<T>` is `std::shared_ptr<T>`, `Box<T>`
+// is `toy::box<T>`.
 //
 // Not ported:
 // - moves out of `&T` (`let &x = &s;`, borrowck-move-in-irrefut-pat.rs, const-cannot-move-shared-ref.rs,
@@ -14,6 +14,9 @@
 // - statics and consts (issue-17718-static-move.rs, borrowck-move-out-of-static-item.rs,
 //   move-in-static-initializer-issue-38520.rs): a mutable global is unsafe code to touch at all (rule U).
 // - enum patterns binding by value (borrowck-move-error-many-places.rs): the same move as move_out_of_reference.
+// - moving a field out of a `reloco::rc` (nll/issue-52086.rs with `x: Rc<Bar>`): `rc` derefs to `const T &`, as
+//   `Rc` gives `&T`, so `std::move((*x).field)` copies, and does not compile for a move-only field. The
+//   `std::shared_ptr` case below remains.
 //
 // Rust:      E0507.
 // Prevents:  an owner left holding a value another owner took, which it destroys or uses again.
@@ -26,7 +29,6 @@
 
 #include <memory>
 #include <optional>
-#include <reloco/rc.hpp>
 #include <utility>
 
 using rules::sink;
@@ -94,18 +96,6 @@ void bad_issue_52663_captured_field() {
 void bad_move_capture_out_of_closure_called_again() {
   toy::vec<int> y;
   mo::call([y = std::move(y)]() mutable { mo::consume(std::move(y)); }); // expect: reloco-borrow
-}
-
-// case: bad issue_52086_rc
-// nll/issue-52086.rs: `drop(x.field)` with `x: Rc<Bar>`.
-void bad_issue_52086_rc(reloco::rc<mo::Bar> x) {
-  mo::consume(std::move((*x).field)); // expect: reloco-borrow
-}
-
-// case: bad issue_52086_rc_arrow
-// nll/issue-52086.rs, through `->`.
-void bad_issue_52086_rc_arrow(reloco::rc<mo::Bar> x) {
-  mo::consume(std::move(x->field)); // expect: reloco-borrow
 }
 
 // case: bad issue_52086_arc

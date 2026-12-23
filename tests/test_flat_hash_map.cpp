@@ -315,3 +315,36 @@ TEST(FlatHashMapTest, PinnedMappedTypeCompiles) {
   reloco::flat_hash_map<int, pinned_mapped> map;
   EXPECT_EQ(map.size(), 0u);
 }
+
+TEST(FlatHashMapRustTest, KeysValuesGetKeyValueOrDefault) {
+  auto m = reloco::flat_hash_map<int, int>::try_create().value();
+  ASSERT_TRUE(m.try_insert(1, 10));
+  ASSERT_TRUE(m.try_insert(2, 20));
+  int key_sum = 0;
+  for (const int k : m.keys())
+    key_sum += k;
+  int value_sum = 0;
+  for (const int v : m.values())
+    value_sum += v;
+  EXPECT_EQ(key_sum, 3);
+  EXPECT_EQ(value_sum, 30);
+  EXPECT_TRUE(m.contains_key(2));
+  const auto kv = m.try_get_key_value(2);
+  ASSERT_TRUE(kv);
+  EXPECT_EQ(kv->first, 2);
+  EXPECT_EQ(kv->second, 20);
+  ASSERT_TRUE(m.try_entry_or_default(3));
+  EXPECT_EQ(m.try_at(3).value(), 0);
+}
+
+TEST(FlatHashMapRustTest, GetDisjointMut) {
+  auto m = reloco::flat_hash_map<int, int>::try_create().value();
+  ASSERT_TRUE(m.try_insert(1, 10));
+  ASSERT_TRUE(m.try_insert(2, 20));
+  auto refs = m.get_disjoint_mut(reloco::array<int, 3>{1, 2, 5});
+  ASSERT_TRUE(refs[0] && refs[1]);
+  EXPECT_FALSE(refs[2]);
+  std::swap(*refs[0], *refs[1]);
+  EXPECT_EQ(m.try_at(1).value(), 20);
+  EXPECT_EQ(m.try_at(2).value(), 10);
+}

@@ -166,13 +166,13 @@ result<void> unowned_vector_base::try_resize_base(const vector_operations *opera
   return {};
 }
 
-RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_operations *operations,
-                                                                allocator_ref alloc, const type_metadata &type,
-                                                                void *inline_storage, std::size_t max_inline) noexcept {
+RELOCO_API result<void> unowned_vector_base::shrink_to_base(const vector_operations *operations, allocator_ref alloc,
+                                                            const type_metadata &type, void *inline_storage,
+                                                            std::size_t max_inline, std::size_t min_cap) noexcept {
   // Moves the elements into a smaller buffer (or inline storage) and frees the old one, which only this container
-  // refers to.
-
-  if (cap_ <= size_)
+  // refers to. The new capacity is the larger of the size and min_cap (Rust's Vec::shrink_to).
+  const std::size_t target = size_ > min_cap ? size_ : min_cap;
+  if (cap_ <= target)
     return {};
 
   const std::size_t elem_size = type.element_size;
@@ -188,7 +188,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
     }
 
     // We might need to migrate to inline storage
-    if (size_ <= max_inline) {
+    if (target <= max_inline) {
       if (size_ > 0 && !can_relocate(operations, type))
         return reloco::unexpected(error::unsupported_operation);
       if (size_ > 0) {
@@ -206,7 +206,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
     RELOCO_DEBUG_ASSERT(inline_storage == nullptr, "No inline storage, but non-empty inline capacity");
   }
 
-  if (size_ == 0) {
+  if (target == 0) {
     if (data_) {
       alloc.deallocate(data_, cap_ * elem_size);
       data_ = nullptr;
@@ -215,7 +215,7 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_fit_base(const vector_ope
     return {};
   }
 
-  const std::size_t target_bytes = size_ * elem_size;
+  const std::size_t target_bytes = target * elem_size;
 
   if (type.is_trivially_relocatable() && alloc.can_reallocate()) {
     auto res = alloc.reallocate(data_, cap_ * elem_size, target_bytes, type.element_alignment);

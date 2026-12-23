@@ -772,6 +772,12 @@ public:
     RELOCO_UNSAFE("has_value_ is true here: it was already, or construct has just made it so") { return value_; }
   }
 
+  /** @brief Rust `Option::get_or_insert_default`: the value, inserting `T()` first if empty. */
+  T &get_or_insert_default() & noexcept RELOCO_LIFETIMEBOUND {
+    static_assert(std::is_nothrow_default_constructible_v<T>, "get_or_insert_default needs a default-constructible T");
+    return get_or_insert_with([]() noexcept { return T(); });
+  }
+
   /**
    * @brief Rust `Option::insert` equivalent: unconditionally (re)constructs
    * the contained value from @p value, discarding any previous one, and
@@ -997,6 +1003,15 @@ template <typename T> [[nodiscard]] auto flatten(optional<optional<T>> &&opt) no
   if (opt.has_value())
     return optional<T>(std::move(opt).value());
   return optional<T>(nullopt);
+}
+
+/** @brief Rust `Option::unzip`: an optional pair as a pair of optionals, both engaged or both empty. */
+template <typename A, typename B>
+[[nodiscard]] std::pair<optional<A>, optional<B>> unzip(optional<std::pair<A, B>> &&opt) noexcept {
+  if (!opt.has_value())
+    return {optional<A>(nullopt), optional<B>(nullopt)};
+  std::pair<A, B> both = std::move(opt).value();
+  return {optional<A>(std::move(both.first)), optional<B>(std::move(both.second))};
 }
 
 /**

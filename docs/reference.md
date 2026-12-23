@@ -256,6 +256,9 @@ Rust `Result<T, E>`-parity methods:
   for an `expected` holding a pointer-like value: an
   `expected<Pointee &, E>` that keeps the error as is. A
   null pointer inside a success value fails `RELOCO_ASSERT`. Lvalue-only.
+- `ok()` / `err()` — Rust's `Result::ok`/`err`: the value or the error as an
+  `optional` (a copy from an lvalue, moved from an rvalue). `result<T &>` also
+  has `copied()`, the same as `cloned()`.
 
 ## `error`
 
@@ -476,6 +479,14 @@ holds for each neighbouring pair (Rust `slice::chunk_by`): grouping equal
 values, or splitting into ascending runs, without copying. The returned range
 borrows the span and the predicate, so keep the span alive while iterating.
 
+More Rust slice methods: `split_inclusive`/`rsplit_inclusive`, `rsplitn`,
+`rchunks_exact` (with `rchunks_exact_remainder`), `select_nth_unstable_by_key`,
+`try_get_disjoint_mut(array<size_t, N>)` (`N` mutable references at once;
+`error::out_of_bounds` or `error::invalid_argument` for a repeated index),
+`try_concat()`/`try_join(separator)` for a span of slices (one allocation), and
+for byte spans `trim_ascii*` and `escape_ascii()`. The free function
+`as_flattened` views a span of `array<T, N>` as one span of `T`.
+
 ```cpp
 int values[] = {5, 3, 1, 4, 2};
 reloco::span<int> view(values);
@@ -506,6 +517,11 @@ constructor, and interop with both `std::basic_string_view` and
 wrapped `std::basic_string_view`); comparisons and prefix/suffix checks are
 implemented directly against `TraitsT`, and only substring/character-class
 search delegates to `std::search`/`std::find_first_of`.
+
+Rust `str` methods include `rmatches`/`rmatch_indices`, `rsplit_terminator`,
+`split_ascii_whitespace`, `trim_ascii*` (Rust's whitespace set, without
+vertical tab), `char_indices`, `encode_utf16`, `escape_default`/
+`escape_unicode`, and `floor_char_boundary`/`ceil_char_boundary`.
 
 ## `basic_string<CharT, TraitsT>` (`string`, `wstring`)
 
@@ -540,8 +556,11 @@ with anything built on `has_try_create_v`/`construction_helpers`:
 
 Mutation: `try_reserve`, `shrink_to_fit`, `try_assign`, `try_append`,
 `try_push_back`, `pop_back`/`try_pop_back`, `try_insert`,
-`erase`/`try_erase`, `try_resize`, `clear`. Every fallible one returns
-`reloco::result<void>`.
+`erase`/`try_erase`, `try_resize`, `clear`, `try_shrink_to`. Every fallible
+one returns `reloco::result<void>`. The UTF-8 operations of Rust's `String`
+take character boundaries: `try_insert_str`, `try_insert_char`,
+`try_push_char`, `pop_char` (an `optional<char32_t>`), `try_remove_char`;
+`try_from_utf8(bytes)` validates before copying.
 
 Element access follows the same checked/`try_*`/`unsafe_*` tri-tier
 convention as `string_view`/`span`/`array`: `operator[]`/`at()`/`front()`/
@@ -698,6 +717,13 @@ checked tier); `try_at()`/`try_front()`/`try_back()` return
 `RELOCO_UNSAFE` escape hatches. `data()`/`front()`/
 `back()` assert the vector is non-empty; `try_data()`/`try_front()`/
 `try_back()` fail with `error::container_empty` instead.
+
+Rust `Vec` counterparts: `pop()` and `pop_if(pred)` return the last element as
+an `optional<T>`; `try_extract_if<Container>(range, pred)` moves the matching
+elements of a range into a new container (eager: room is reserved first, so a
+failure changes nothing); `try_resize_with(n, f)`, `try_shrink_to(min_cap)`,
+and `try_append(std::move(other))`, which moves every element of another
+vector of `T` and leaves it empty.
 
 `reloco::is_trivially_relocatable<vector<T>>` is always `true` regardless of
 `T` (see [Trivial relocation](relocatable.md)): the vector's own handle is
@@ -1263,6 +1289,13 @@ its elements as a `vector<T>` in ascending order. Iteration
 matching Rust's `BinaryHeap::iter()`, and is `const`-only since mutating an
 element in place could silently break the invariant.
 
+`try_peek_mut()` returns a guard over the top element that may be changed
+freely; the element sinks to its place when the guard ends, and
+`std::move(guard).pop()` removes it instead (Rust's `PeekMut`). Also
+`from_vec`, `into_vec`, `as_slice`, `retain`, `try_append(std::move(other))`,
+`try_drain()` (eager: returns the elements as a vector) and
+`try_shrink_to_fit()`.
+
 ## `digraph`
 
 `include/reloco/digraph.hpp`
@@ -1503,6 +1536,15 @@ also exposes Rust `BTreeSet`-flavored `try_first`/`try_last`/
 `try_pop_first`/`try_pop_last`, `retain`, `append`, and `is_subset`/
 `is_superset`/`is_disjoint` — see [Tree containers](tree-containers.md#rust-btreesetbtreemap-flavored-api-surface)
 for the full table.
+
+## Map views shared by every map
+
+`map`, `flat_map`, `btree_map` and `flat_hash_map` all have Rust's
+`keys()` and `values()` (views that iterate the map in place),
+`contains_key`, `try_get_key_value(key)` (the stored key and the value) and
+`try_entry_or_default(key)`. `flat_hash_map::get_disjoint_mut(array<K, N>)`
+returns `N` mutable references at once (`nullopt` for an absent key). It traps
+when two keys name the same entry, as Rust panics.
 
 ## `tree_map<Key, Mapped, Compare = std::less<Key>>`
 
@@ -2255,6 +2297,14 @@ auto sum = reloco::iter(v).map([](int x) { return x; }).sum(); // 6
 auto biggest = reloco::iter(v).map([](int x) { return x; }).max(); // optional<int>(3)
 ```
 
+Also from Rust: the adaptors `scan(state, f)`, `inspect(f)`, `by_ref()` (pulls
+from the iterator in place, so it can go on afterwards), `cloned()` and
+`copied()`; the consumers `position`, `partition<Container>`, `reduce`,
+`max_by`/`min_by` (with a `less` predicate), `is_sorted`/`is_sorted_by`/
+`is_sorted_by_key`, `cmp` (a `reloco::ordering`), `eq`/`ne`/`lt`/`le`/`gt`/`ge`
+and `try_rfold`; and on `peekable`, `next_if`, `next_if_eq` and `peek_mut`.
+`rposition` is not provided: Rust needs `ExactSizeIterator` for it.
+
 ## `sso_flat_set<T, InlineCapacity, Compare = std::less<T>>`
 
 `include/reloco/sso_flat_set.hpp`
@@ -2455,6 +2505,8 @@ Further Rust `Option<T>`-parity additions round out the API:
   writable one), empty when the optional is empty or the pointer is null.
   It borrows from the `optional`, so it works on lvalues only. Containers
   are not dereferenced to views; use `as_span` (`as_ref.hpp`) for that.
+- `get_or_insert_default()`, and the free function `unzip(optional<pair>)`;
+  `optional<T &>::copied()`.
 
 ## `variant<Ts...>` / `overloaded<Fs...>`
 
@@ -3463,6 +3515,13 @@ assert(nz.has_value());
 int quotient = 100 / nz.value(); // implicit conversion to T
 assert(!reloco::non_zero<int>::try_create(0).has_value());
 ```
+
+Rust's `NonZero` arithmetic, without compiler builtins: `checked_add`/
+`saturating_add` (unsigned), `checked_mul`/`saturating_mul`, `checked_pow`/
+`saturating_pow`, `leading_zeros`, `trailing_zeros`, `count_ones`,
+`is_power_of_two`, `ilog2`, `ilog10`, and for signed types `is_positive`,
+`is_negative`, `checked_abs`, `checked_neg`, `unsigned_abs`; `min_value()`/
+`max_value()`. The checked forms return `optional<non_zero>`.
 
 ## `int_ops.hpp`
 
@@ -5033,7 +5092,8 @@ span) or to zero instead. `abs_diff(other)` is the distance between two
 durations whichever is larger, and `operator+` saturates, like the others.
 Everything is integer-only; the `saturating_*` forms and `operator+` work in
 `constexpr` code, the `checked_*` forms only from C++20 (because `result`
-has a non-trivial destructor).
+has a non-trivial destructor). `from_mins`/`from_hours` trap on overflow, as
+Rust's panic.
 
 ## `instant`
 

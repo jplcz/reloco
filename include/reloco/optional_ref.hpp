@@ -84,6 +84,9 @@ public:
     return optional<U>(value());
   }
 
+  /** @brief A copy of the referenced value, or nothing (Rust's `Option::copied`); the same as `cloned`. */
+  template <typename U = std::remove_const_t<T>> [[nodiscard]] optional<U> copied() const { return cloned<U>(); }
+
   /** @brief Takes the reference out, leaving this empty (Rust's `Option::take`). */
   constexpr optional take() noexcept {
     const optional taken = *this;

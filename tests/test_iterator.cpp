@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "reloco/iterator.hpp"
+#include "reloco/ordering.hpp"
 #include "reloco/span.hpp"
 #include "reloco/vector.hpp"
 #include <gtest/gtest.h>
@@ -726,4 +727,72 @@ TEST(IteratorTest, FindMapTryCollectAndExtend) {
   auto built = reloco::from_iter<reloco::vector<int>>(reloco::iter(v));
   ASSERT_TRUE(built.has_value());
   EXPECT_EQ(built.value().size(), 4u);
+}
+
+TEST(IteratorRustTest, PositionPartitionReduceMinMaxBy) {
+  std::vector<int> v{3, 1, 4, 1, 5};
+  EXPECT_EQ(reloco::iter(v).position([](const int &x) { return x == 4; }), optional<std::size_t>(2));
+  EXPECT_FALSE(reloco::iter(v).position([](const int &x) { return x == 9; }).has_value());
+  auto parts = reloco::iter(v).cloned().partition<reloco::vector<int>>([](const int &x) { return x % 2 == 1; });
+  ASSERT_TRUE(parts);
+  EXPECT_EQ(parts->first.size(), 4u);
+  EXPECT_EQ(parts->second.size(), 1u);
+  EXPECT_EQ(*reloco::iter(v).reduce([](int a, int b) { return a + b; }), 14);
+  std::vector<int> none;
+  EXPECT_FALSE(reloco::iter(none).reduce([](int a, int b) { return a + b; }).has_value());
+  const auto less = [](const int &a, const int &b) { return a < b; };
+  EXPECT_EQ(reloco::iter(v).max_by(less)->get(), 5);
+  auto first_min = reloco::iter(v).min_by(less);
+  EXPECT_EQ(&first_min->get(), &v[1]); // ties keep the first
+}
+
+TEST(IteratorRustTest, ScanInspectByRefTryRfold) {
+  std::vector<int> v{1, 2, 3, 4};
+  auto sums = reloco::iter(v)
+                  .scan(0,
+                        [](int &acc, const int &x) -> optional<int> {
+                          acc += x;
+                          return acc > 6 ? optional<int>() : optional<int>(acc);
+                        })
+                  .collect<reloco::vector<int>>();
+  ASSERT_TRUE(sums);
+  ASSERT_EQ(sums->size(), 3u); // 1, 3, 6, then stops
+  EXPECT_EQ((*sums)[2], 6);
+  int seen = 0;
+  EXPECT_EQ(reloco::iter(v).inspect([&seen](const int &) { ++seen; }).count(), 4u);
+  EXPECT_EQ(seen, 4);
+  auto it = reloco::iter(v);
+  EXPECT_EQ(it.by_ref().take(2).count(), 2u);
+  EXPECT_EQ(it.next()->get(), 3); // the original resumes after what by_ref took
+  auto folded = reloco::iter(v).try_rfold(0, [](int acc, int x) -> result<int> { return acc * 10 + x; });
+  ASSERT_TRUE(folded);
+  EXPECT_EQ(*folded, 4321);
+}
+
+TEST(IteratorRustTest, SortedAndComparisons) {
+  std::vector<int> up{1, 2, 2, 3};
+  std::vector<int> down{3, 1};
+  EXPECT_TRUE(reloco::iter(up).is_sorted());
+  EXPECT_FALSE(reloco::iter(down).is_sorted());
+  EXPECT_TRUE(reloco::iter(down).is_sorted_by_key([](const int &x) { return -x; }));
+  std::vector<int> same{1, 2, 2, 3};
+  std::vector<int> shorter{1, 2};
+  EXPECT_TRUE(reloco::iter(up).eq(reloco::iter(same)));
+  EXPECT_TRUE(reloco::iter(up).ne(reloco::iter(shorter)));
+  EXPECT_EQ(reloco::iter(shorter).cmp(reloco::iter(up)), ordering::less);
+  EXPECT_TRUE(reloco::iter(down).gt(reloco::iter(up)));
+  EXPECT_TRUE(reloco::iter(up).le(reloco::iter(same)));
+}
+
+TEST(IteratorRustTest, PeekableNextIfAndPeekMut) {
+  std::vector<int> v{1, 2, 3};
+  auto it = reloco::iter(v).copied().peekable();
+  EXPECT_FALSE(it.next_if([](const int &x) { return x > 1; }).has_value());
+  EXPECT_EQ(*it.next_if_eq(1), 1);
+  auto top = it.peek_mut();
+  ASSERT_TRUE(top);
+  *top = 20;
+  EXPECT_EQ(*it.next(), 20);
+  EXPECT_EQ(*it.next(), 3);
+  EXPECT_FALSE(it.peek_mut().has_value());
 }

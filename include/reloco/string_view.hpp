@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "array.hpp"
 #include "byte_like.hpp"
 #include "detail/assert.hpp"
 #include "error.hpp"
@@ -155,7 +156,7 @@ public:
 
     iterator(SV text, Pat pat, string_split_options opt) noexcept
         : m_rest(text), m_pat(std::move(pat)), m_opt(opt), m_left(opt.limit),
-          m_done(opt.skip_trailing_empty && text.empty()) {
+          m_done(opt.skip_trailing_empty && text.empty()), m_first(true) {
       advance();
     }
 
@@ -205,6 +206,10 @@ public:
             if (m_left != SV::npos)
               --m_left;
           }
+          // rsplit_terminator: the empty piece after a final terminator comes first here.
+          const bool first = std::exchange(m_first, false);
+          if (m_opt.skip_trailing_empty && first && piece.empty())
+            continue;
         }
         if (m_opt.skip_empty && piece.empty())
           continue;
@@ -222,6 +227,7 @@ public:
     string_split_options m_opt;
     std::size_t m_left;
     bool m_done;
+    bool m_first;
     bool m_valid = false;
   };
 
@@ -237,7 +243,7 @@ private:
 };
 
 /// Lazy range of the non-overlapping matches of a pattern (`matches`), or of `(index, match)` pairs (`match_indices`).
-template <typename SV, typename Pat, bool Indices> class string_matches {
+template <typename SV, typename Pat, bool Indices, bool Reverse = false> class string_matches {
 public:
   using value_type = std::conditional_t<Indices, std::pair<std::size_t, SV>, SV>;
 
@@ -247,7 +253,10 @@ public:
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::input_iterator_tag;
 
-    iterator(SV text, Pat pat) noexcept : m_text(text), m_pat(std::move(pat)) { advance(); }
+    iterator(SV text, Pat pat) noexcept
+        : m_text(text), m_pat(std::move(pat)), m_next(Reverse ? text.size() : std::size_t{0}) {
+      advance();
+    }
 
     [[nodiscard]] value_type operator*() const noexcept {
       const SV found = m_text.substr(m_match.pos, m_match.len);
@@ -267,10 +276,18 @@ public:
 
   private:
     void advance() noexcept {
-      m_match = find_pattern(m_text, m_next, m_pat);
-      m_valid = m_match.pos != SV::npos;
-      if (m_valid)
-        m_next = m_match.pos + m_match.len;
+      if constexpr (Reverse) {
+        // m_next is the end of the text not yet searched: the next match lies before it.
+        m_match = rfind_pattern(m_text.substr(0, m_next), m_pat);
+        m_valid = m_match.pos != SV::npos;
+        if (m_valid)
+          m_next = m_match.pos;
+      } else {
+        m_match = find_pattern(m_text, m_next, m_pat);
+        m_valid = m_match.pos != SV::npos;
+        if (m_valid)
+          m_next = m_match.pos + m_match.len;
+      }
     }
 
     SV m_text;
@@ -337,19 +354,24 @@ template <typename SV> [[nodiscard]] constexpr utf8_decoded decode_utf8(const SV
 }
 
 /// Lazy range over the code points of UTF-8 text (`utf8_chars`); malformed bytes yield U+FFFD.
-template <typename SV> class utf8_range {
+template <typename SV, bool Indices = false> class utf8_range {
 public:
-  using value_type = char32_t;
+  using value_type = std::conditional_t<Indices, std::pair<std::size_t, char32_t>, char32_t>;
 
   class iterator {
   public:
-    using value_type = char32_t;
+    using value_type = utf8_range::value_type;
     using difference_type = std::ptrdiff_t;
     using iterator_category = std::input_iterator_tag;
 
     iterator(SV text, std::size_t pos) noexcept : m_text(text), m_pos(pos) {}
 
-    [[nodiscard]] char32_t operator*() const noexcept { return decode_utf8(m_text, m_pos).code_point; }
+    [[nodiscard]] value_type operator*() const noexcept {
+      if constexpr (Indices)
+        return value_type(m_pos, decode_utf8(m_text, m_pos).code_point);
+      else
+        return decode_utf8(m_text, m_pos).code_point;
+    }
 
     iterator &operator++() noexcept {
       m_pos += decode_utf8(m_text, m_pos).length;
@@ -371,6 +393,175 @@ public:
   explicit utf8_range(SV text) noexcept : m_text(text) {}
 
   [[nodiscard]] iterator begin() const noexcept { return iterator(m_text, 0); }
+  [[nodiscard]] string_range_end end() const noexcept { return {}; }
+
+private:
+  SV m_text;
+};
+
+/// Lazy range of the UTF-16 code units of UTF-8 text (`encode_utf16`); malformed bytes yield U+FFFD.
+template <typename SV> class utf8_to_utf16_range {
+public:
+  using value_type = char16_t;
+
+  class iterator {
+  public:
+    using value_type = char16_t;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::input_iterator_tag;
+
+    explicit iterator(SV text) noexcept : m_text(text) {}
+
+    [[nodiscard]] char16_t operator*() const noexcept {
+      const char32_t cp = decode_utf8(m_text, m_pos).code_point;
+      if (cp < 0x10000)
+        return static_cast<char16_t>(cp);
+      const char32_t v = cp - 0x10000;
+      return static_cast<char16_t>(m_low ? 0xDC00 + (v & 0x3FF) : 0xD800 + (v >> 10));
+    }
+
+    iterator &operator++() noexcept {
+      const utf8_decoded d = decode_utf8(m_text, m_pos);
+      if (d.code_point >= 0x10000 && !m_low) {
+        m_low = true;
+      } else {
+        m_low = false;
+        m_pos += d.length;
+      }
+      return *this;
+    }
+
+    [[nodiscard]] friend bool operator==(const iterator &it, string_range_end) noexcept {
+      return it.m_pos >= it.m_text.size();
+    }
+    [[nodiscard]] friend bool operator!=(const iterator &it, string_range_end) noexcept {
+      return it.m_pos < it.m_text.size();
+    }
+
+  private:
+    SV m_text;
+    std::size_t m_pos = 0;
+    bool m_low = false; // at the second (low) surrogate of the current code point
+  };
+
+  explicit utf8_to_utf16_range(SV text) noexcept : m_text(text) {}
+
+  [[nodiscard]] iterator begin() const noexcept { return iterator(m_text); }
+  [[nodiscard]] string_range_end end() const noexcept { return {}; }
+
+private:
+  SV m_text;
+};
+
+/// Lowercase hex digit for @p v (0 to 15).
+[[nodiscard]] constexpr char hex_digit_lower(unsigned v) noexcept {
+  return static_cast<char>(v < 10 ? '0' + v : 'a' + (v - 10));
+}
+
+/// One escaped unit: up to 10 characters (`\\u{10ffff}`).
+struct escape_buffer {
+  array<char, 10> text{};
+  unsigned char len = 0;
+
+  constexpr void put(char c) noexcept { text[len++] = c; }
+};
+
+/// Rust's `char::escape_unicode`: `\\u{` + lowercase hex digits without leading zeros + `}`.
+[[nodiscard]] constexpr escape_buffer escape_code_point_unicode(char32_t cp) noexcept {
+  escape_buffer out;
+  out.put('\\');
+  out.put('u');
+  out.put('{');
+  int shift = 20;
+  while (shift > 0 && ((cp >> shift) & 0xFu) == 0)
+    shift -= 4;
+  for (; shift >= 0; shift -= 4)
+    out.put(hex_digit_lower((cp >> shift) & 0xFu));
+  out.put('}');
+  return out;
+}
+
+/// Rust's `char::escape_default`: `\\t`, `\\r`, `\\n`, `\\\\`, `\\'`, `\\"`; printable ASCII as is; else unicode.
+[[nodiscard]] constexpr escape_buffer escape_code_point_default(char32_t cp) noexcept {
+  escape_buffer out;
+  switch (cp) {
+  case U'\t':
+    out.put('\\');
+    out.put('t');
+    return out;
+  case U'\r':
+    out.put('\\');
+    out.put('r');
+    return out;
+  case U'\n':
+    out.put('\\');
+    out.put('n');
+    return out;
+  case U'\\':
+  case U'\'':
+  case U'"':
+    out.put('\\');
+    out.put(static_cast<char>(cp));
+    return out;
+  default:
+    if (cp >= 0x20 && cp <= 0x7E) {
+      out.put(static_cast<char>(cp));
+      return out;
+    }
+    return escape_code_point_unicode(cp);
+  }
+}
+
+/// Lazy range of the characters of escaped UTF-8 text (`escape_default`, `escape_unicode`).
+template <typename SV, bool Unicode> class escape_range {
+public:
+  using value_type = char;
+
+  class iterator {
+  public:
+    using value_type = char;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::input_iterator_tag;
+
+    explicit iterator(SV text) noexcept : m_text(text) { load(); }
+
+    [[nodiscard]] char operator*() const noexcept { return m_unit.text[m_at]; }
+
+    iterator &operator++() noexcept {
+      if (++m_at == m_unit.len) {
+        m_pos += m_step;
+        load();
+      }
+      return *this;
+    }
+
+    [[nodiscard]] friend bool operator==(const iterator &it, string_range_end) noexcept {
+      return it.m_pos >= it.m_text.size();
+    }
+    [[nodiscard]] friend bool operator!=(const iterator &it, string_range_end) noexcept {
+      return it.m_pos < it.m_text.size();
+    }
+
+  private:
+    void load() noexcept {
+      m_at = 0;
+      if (m_pos >= m_text.size())
+        return;
+      const utf8_decoded d = decode_utf8(m_text, m_pos);
+      m_step = d.length;
+      m_unit = Unicode ? escape_code_point_unicode(d.code_point) : escape_code_point_default(d.code_point);
+    }
+
+    SV m_text;
+    std::size_t m_pos = 0;
+    std::size_t m_step = 0;
+    escape_buffer m_unit{};
+    unsigned char m_at = 0;
+  };
+
+  explicit escape_range(SV text) noexcept : m_text(text) {}
+
+  [[nodiscard]] iterator begin() const noexcept { return iterator(m_text); }
   [[nodiscard]] string_range_end end() const noexcept { return {}; }
 
 private:
@@ -720,6 +911,28 @@ public:
   }
 
   /**
+   * @brief Rust's `u8::is_ascii_whitespace`: space, tab, newline, form feed or carriage return. Unlike
+   * `is_ascii_space` it excludes vertical tab, as Rust does.
+   */
+  [[nodiscard]] static constexpr bool is_ascii_whitespace(CharT ch) noexcept {
+    return TraitsT::eq(ch, CharT(' ')) || TraitsT::eq(ch, CharT('\t')) || TraitsT::eq(ch, CharT('\n')) ||
+           TraitsT::eq(ch, CharT('\r')) || TraitsT::eq(ch, CharT('\f'));
+  }
+
+  /// Rust's `trim_ascii_start`: without leading `is_ascii_whitespace` characters.
+  [[nodiscard]] constexpr basic_string_view trim_ascii_start() const noexcept {
+    return trim_start(&basic_string_view::is_ascii_whitespace);
+  }
+  /// Rust's `trim_ascii_end`: without trailing `is_ascii_whitespace` characters.
+  [[nodiscard]] constexpr basic_string_view trim_ascii_end() const noexcept {
+    return trim_end(&basic_string_view::is_ascii_whitespace);
+  }
+  /// Rust's `trim_ascii`: without leading or trailing `is_ascii_whitespace` characters.
+  [[nodiscard]] constexpr basic_string_view trim_ascii() const noexcept {
+    return trim(&basic_string_view::is_ascii_whitespace);
+  }
+
+  /**
    * @brief Returns `true` if @p ch is one of the default ASCII whitespace
    * characters trimmed by `trim`/`trim_start`/`trim_end` (space, tab,
    * newline, carriage return, form feed, vertical tab).
@@ -781,6 +994,12 @@ public:
   template <typename Pat>
   using match_indices_t =
       detail::string_matches<basic_string_view, detail::string_pattern_t<basic_string_view, Pat>, true>;
+  template <typename Pat>
+  using rmatches_t =
+      detail::string_matches<basic_string_view, detail::string_pattern_t<basic_string_view, Pat>, false, true>;
+  template <typename Pat>
+  using rmatch_indices_t =
+      detail::string_matches<basic_string_view, detail::string_pattern_t<basic_string_view, Pat>, true, true>;
 
   [[nodiscard]] constexpr size_type rfind(CharT ch, size_type pos = npos) const noexcept {
     if (size_ == 0)
@@ -894,6 +1113,16 @@ public:
     return match_indices_t<Pat>(*this, detail::make_pattern<basic_string_view>(std::forward<Pat>(pat)));
   }
 
+  /// `matches` from the end: the non-overlapping matches of @p pat, last to first (Rust's `rmatches`).
+  template <typename Pat> [[nodiscard]] rmatches_t<Pat> rmatches(Pat &&pat) const noexcept {
+    return rmatches_t<Pat>(*this, detail::make_pattern<basic_string_view>(std::forward<Pat>(pat)));
+  }
+
+  /// Like `rmatches`, yielding `std::pair<index, match>` (Rust's `rmatch_indices`).
+  template <typename Pat> [[nodiscard]] rmatch_indices_t<Pat> rmatch_indices(Pat &&pat) const noexcept {
+    return rmatch_indices_t<Pat>(*this, detail::make_pattern<basic_string_view>(std::forward<Pat>(pat)));
+  }
+
   /// Pieces between the matches of @p pat (an empty string pattern never matches, giving the whole view).
   template <typename Pat> [[nodiscard]] split_t<Pat> split(Pat &&pat) const noexcept {
     return make_split(std::forward<Pat>(pat), detail::string_split_options{});
@@ -928,6 +1157,14 @@ public:
     return make_split(std::forward<Pat>(pat), opt);
   }
 
+  /// `split_terminator` from the end: pieces last to first, without the empty one after a final terminator.
+  template <typename Pat> [[nodiscard]] split_t<Pat> rsplit_terminator(Pat &&pat) const noexcept {
+    detail::string_split_options opt;
+    opt.skip_trailing_empty = true;
+    opt.reverse = true;
+    return make_split(std::forward<Pat>(pat), opt);
+  }
+
   /// `split_terminator` that keeps the matched separator at the end of each piece.
   template <typename Pat> [[nodiscard]] split_t<Pat> split_inclusive(Pat &&pat) const noexcept {
     detail::string_split_options opt;
@@ -942,6 +1179,9 @@ public:
     opt.skip_empty = true;
     return make_split(&basic_string_view::is_ascii_space, opt);
   }
+
+  /// Rust's `split_ascii_whitespace`; the same as `split_whitespace`, which splits at ASCII whitespace.
+  [[nodiscard]] split_t<bool (*)(CharT) noexcept> split_ascii_whitespace() const noexcept { return split_whitespace(); }
 
   /// Lines separated by `\n` or `\r\n` (terminators removed, no trailing empty line).
   [[nodiscard]] split_t<CharT> lines() const noexcept {
@@ -1130,6 +1370,48 @@ public:
   [[nodiscard]] detail::utf8_range<basic_string_view> utf8_chars() const noexcept {
     static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
     return detail::utf8_range<basic_string_view>(*this);
+  }
+
+  /// Rust's `char_indices`: `std::pair<byte index, code point>` for each code point of the UTF-8 text.
+  [[nodiscard]] detail::utf8_range<basic_string_view, true> char_indices() const noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    return detail::utf8_range<basic_string_view, true>(*this);
+  }
+
+  /// Rust's `encode_utf16`: the UTF-16 code units of the UTF-8 text.
+  [[nodiscard]] detail::utf8_to_utf16_range<basic_string_view> encode_utf16() const noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    return detail::utf8_to_utf16_range<basic_string_view>(*this);
+  }
+
+  /// Rust's `str::escape_default`: the characters of the text with `char::escape_default` applied to each.
+  [[nodiscard]] detail::escape_range<basic_string_view, false> escape_default() const noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    return detail::escape_range<basic_string_view, false>(*this);
+  }
+
+  /// Rust's `str::escape_unicode`: every code point as `\u{hex}`.
+  [[nodiscard]] detail::escape_range<basic_string_view, true> escape_unicode() const noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    return detail::escape_range<basic_string_view, true>(*this);
+  }
+
+  /// Rust's `floor_char_boundary`: the greatest character boundary at or before @p pos (the size if past it).
+  [[nodiscard]] constexpr size_type floor_char_boundary(size_type pos) const noexcept {
+    if (pos >= size_)
+      return size_;
+    while (!is_char_boundary(pos))
+      --pos;
+    return pos;
+  }
+
+  /// Rust's `ceil_char_boundary`: the least character boundary at or after @p pos (the size if past it).
+  [[nodiscard]] constexpr size_type ceil_char_boundary(size_type pos) const noexcept {
+    if (pos >= size_)
+      return size_;
+    while (!is_char_boundary(pos))
+      ++pos;
+    return pos;
   }
 
   // ---- Allocating operations (default allocator, or an explicit `allocator_ref` as the first argument) --------------

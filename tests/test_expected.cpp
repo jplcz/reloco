@@ -6,6 +6,7 @@
 #include <reloco/error.hpp>
 #include <reloco/array.hpp>
 #include <reloco/expected.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/span.hpp>
 
 #include <memory>
@@ -465,4 +466,21 @@ TEST(ExpectedRefTest, ComparesTheReferencedValues) {
 TEST(ExpectedRefDeathTest, ValueOnAnErrorAsserts) {
   const reloco::result<int &> r = reloco::unexpected(reloco::error::not_found);
   EXPECT_DEATH((void)r.value(), "");
+}
+
+TEST(ExpectedRustTest, OkAndErr) {
+  reloco::result<int> good(5);
+  reloco::result<int> bad{reloco::unexpected(reloco::error::invalid_argument)};
+  EXPECT_EQ(*good.ok(), 5);
+  EXPECT_FALSE(good.err().has_value());
+  EXPECT_EQ(*bad.err(), reloco::error::invalid_argument);
+  EXPECT_FALSE(std::move(bad).ok().has_value());
+  EXPECT_EQ(*std::move(good).ok(), 5);
+  reloco::result<void> failed{reloco::unexpected(reloco::error::not_found)};
+  EXPECT_EQ(*failed.err(), reloco::error::not_found);
+  int x = 3;
+  reloco::result<int &> ref(x);
+  const reloco::result<int> copy = ref.copied();
+  EXPECT_EQ(copy.value(), 3);
+  EXPECT_FALSE(ref.err().has_value());
 }

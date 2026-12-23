@@ -7,6 +7,7 @@
 #include <reloco/default_allocator.hpp>
 #include <reloco/heap_allocator.hpp>
 #include <reloco/inline_string.hpp>
+#include <reloco/span.hpp>
 #include <reloco/sso_string.hpp>
 #include <reloco/string.hpp>
 #include <reloco/unique_ptr.hpp>
@@ -370,4 +371,34 @@ TEST(StringTest, SelfInsertOfOverlappingSubstringIsSafe) {
   ASSERT_TRUE(s);
   ASSERT_TRUE(s->try_insert(0, s->view().substr(6)));
   EXPECT_EQ(s->view(), "worldhello world");
+}
+
+TEST(StringRustTest, CharOperations) {
+  auto s = reloco::string::try_create("ab").value();
+  ASSERT_TRUE(s.try_insert_char(1, U'\u00E9'));
+  EXPECT_EQ(s.view(), "a\xC3\xA9"
+                      "b");
+  EXPECT_EQ(s.try_insert_char(2, U'x').error(), reloco::error::invalid_argument); // inside 'é'
+  ASSERT_TRUE(s.try_push_char(U'\U0001F600'));
+  const auto popped = s.pop_char();
+  ASSERT_TRUE(popped);
+  EXPECT_EQ(*popped, U'\U0001F600');
+  EXPECT_EQ(s.try_remove_char(1).value(), U'\u00E9');
+  EXPECT_EQ(s.view(), "ab");
+  ASSERT_TRUE(s.try_insert_str(1, "--"));
+  EXPECT_EQ(s.view(), "a--b");
+  ASSERT_TRUE(s.try_reserve(64));
+  ASSERT_TRUE(s.try_shrink_to(16));
+  EXPECT_GE(s.capacity(), 16u);
+  EXPECT_LT(s.capacity(), 64u);
+}
+
+TEST(StringRustTest, FromUtf8) {
+  const unsigned char good[] = {'h', 0xC3, 0xA9};
+  const unsigned char bad[] = {'h', 0xC3};
+  auto ok = reloco::string::try_from_utf8(reloco::span<const unsigned char>(good));
+  ASSERT_TRUE(ok);
+  EXPECT_EQ(ok->size(), 3u);
+  EXPECT_EQ(reloco::string::try_from_utf8(reloco::span<const unsigned char>(bad)).error(),
+            reloco::error::invalid_argument);
 }

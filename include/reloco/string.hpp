@@ -62,6 +62,7 @@
 #include "rvalue_safety.hpp"
 #include "string_view.hpp"
 #include "type_id.hpp"
+#include "utf.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -141,6 +142,20 @@ public:
         return reloco::unexpected(res.error());
     }
     return str;
+  }
+
+  /**
+   * @brief Rust `String::from_utf8`: a string of @p bytes, which must be well-formed UTF-8
+   * (`error::invalid_argument` otherwise), allocated from @p alloc.
+   */
+  template <typename B, std::enable_if_t<is_byte_like_v<B>, int> = 0>
+  [[nodiscard]] static result<basic_string>
+  try_from_utf8(span<B> bytes, allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    const view_type text = view_type::from_bytes(bytes);
+    if (!text.is_valid_utf8())
+      return reloco::unexpected(error::invalid_argument);
+    return try_allocate(alloc, text);
   }
 
   /**
@@ -226,14 +241,21 @@ public:
   /**
    * @brief Releases unused capacity back to the allocator, if supported.
    */
-  [[nodiscard]] result<void> shrink_to_fit() & noexcept {
-    if (cap_ <= size_)
+  [[nodiscard]] result<void> shrink_to_fit() & noexcept { return try_shrink_to(0); }
+
+  /**
+   * @brief Rust `String::shrink_to`: releases capacity above the larger of `size()` and @p min_capacity; never
+   * grows. On failure the string is unchanged.
+   */
+  [[nodiscard]] result<void> try_shrink_to(size_type min_capacity) & noexcept {
+    const size_type target = std::max(size_, min_capacity);
+    if (cap_ <= target)
       return {};
 
     result<mem_block> res = reloco::unexpected(error::allocation_failed);
     RELOCO_UNSAFE("data_ is this string's block from alloc_, of (cap_ + 1) characters; the new size keeps the "
                   "size_ characters and the terminator") {
-      res = detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), (size_ + 1) * sizeof(CharT),
+      res = detail::reallocate_bytes(alloc_, data_, (cap_ + 1) * sizeof(CharT), (target + 1) * sizeof(CharT),
                                      alignof(CharT));
     }
     if (!res)
@@ -243,7 +265,7 @@ public:
         "res holds the block reallocate_bytes returned for this string's characters, which now replaces data_") {
       data_ = static_cast<CharT *>(res->ptr);
     }
-    cap_ = size_;
+    cap_ = target;
     return {};
   }
 
@@ -429,6 +451,56 @@ public:
     size_ += len;
     RELOCO_UNSAFE("the buffer was grown to hold size_ characters plus the terminator above") { data_[size_] = CharT(); }
     return {};
+  }
+
+  // ---- UTF-8 (one-byte characters): Rust's String char operations ----
+
+  /** @brief Rust `String::insert_str`: inserts @p sv at @p pos, which must be a character boundary. */
+  [[nodiscard]] result<void> try_insert_str(size_type pos, view_type sv) & noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    if (pos > size_)
+      return reloco::unexpected(error::out_of_bounds);
+    if (!view().is_char_boundary(pos))
+      return reloco::unexpected(error::invalid_argument);
+    return try_insert(pos, sv);
+  }
+
+  /** @brief Rust `String::insert`: inserts the UTF-8 encoding of @p ch at character boundary @p pos. */
+  [[nodiscard]] result<void> try_insert_char(size_type pos, char32_t ch) & noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    const utf8_encoded encoded = encode_utf8(ch);
+    if (encoded.length == 0)
+      return reloco::unexpected(error::invalid_argument);
+    return try_insert_str(pos, view_type(encoded.view()));
+  }
+
+  /** @brief Rust `String::push`: appends the UTF-8 encoding of @p ch. */
+  [[nodiscard]] result<void> try_push_char(char32_t ch) & noexcept { return try_insert_char(size_, ch); }
+
+  /** @brief Rust `String::pop`: removes and returns the last code point, or `nullopt` if the string is empty. */
+  [[nodiscard]] optional<char32_t> pop_char() & noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    if (empty())
+      return nullopt;
+    const size_type start = view().floor_char_boundary(size_ - 1);
+    const char32_t ch = decode_utf8(view(), start).code_point;
+    erase(start);
+    return ch;
+  }
+
+  /**
+   * @brief Rust `String::remove`: removes and returns the code point starting at @p pos, which must be a character
+   * boundary inside the string.
+   */
+  [[nodiscard]] result<char32_t> try_remove_char(size_type pos) & noexcept {
+    static_assert(sizeof(CharT) == 1, "UTF-8 operations require a one-byte character type");
+    if (pos >= size_)
+      return reloco::unexpected(error::out_of_bounds);
+    if (!view().is_char_boundary(pos))
+      return reloco::unexpected(error::invalid_argument);
+    const utf_decoded d = decode_utf8(view(), pos);
+    erase(pos, d.length);
+    return d.code_point;
   }
 
   void erase(size_type pos = 0, size_type count = npos) & noexcept {

@@ -101,6 +101,21 @@ static bool sameStorage(const PathStep &a, const PathStep &b) {
   return a.unionOf() && a.unionOf() == b.unionOf();
 }
 
+// Whether @p step is a closure's capture of `this` or a by-reference capture: the one object it refers to is the
+// enclosing function's, whose fields are disjoint places, as in that function (Rust 2021 closures capture
+// `self.a` and `self.b` apart). Another pointer or reference member may alias anything, so it is not followed.
+static bool throughOneCapture(const PathStep &step) {
+  if (!step.isCapture())
+    return false;
+  const clang::FieldDecl *fd = step.field();
+  if (fd->getType()->isReferenceType())
+    return true;
+  llvm::DenseMap<const clang::ValueDecl *, clang::FieldDecl *> fields;
+  clang::FieldDecl *thisField = nullptr;
+  llvm::cast<clang::CXXRecordDecl>(fd->getParent())->getCaptureFields(fields, thisField);
+  return thisField == fd;
+}
+
 // Whether an access of place `b` conflicts with a loan of place `a`: when one contains the other. Behind a
 // reference or pointer (`*data`, a parameter's referent) two sibling fields of the referent are disjoint, as Rust's
 // `&mut data.a` and `&mut data.b`; past a reference or pointer member the path reaches another object, which
@@ -136,7 +151,7 @@ bool overlap(const Place &a, const Place &b) {
   for (size_t i = 0; i < n; ++i) {
     if (a.path[i] == b.path[i]) {
       const clang::QualType t = a.path[i].type();
-      if ((t->isReferenceType() || t->isPointerType()) && i + 1 < n)
+      if ((t->isReferenceType() || t->isPointerType()) && i + 1 < n && !throughOneCapture(a.path[i]))
         return true; // beyond here, for both: what the member refers to
       continue;
     }

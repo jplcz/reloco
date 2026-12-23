@@ -819,3 +819,49 @@ TEST(SsoVectorTest, UninitializedCreationStaysInlineWhenSmall) {
     EXPECT_EQ(big->size(), 100u);
   }
 }
+
+TEST(VectorRustTest, PopAndPopIf) {
+  auto v = reloco::vector<int>::try_create(4).value();
+  ASSERT_TRUE(v.try_append(reloco::span<const int>({1, 2, 3})));
+  EXPECT_FALSE(v.pop_if([](int &x) noexcept { return x == 2; }).has_value());
+  const auto three = v.pop_if([](int &x) noexcept { return x == 3; });
+  ASSERT_TRUE(three);
+  EXPECT_EQ(*three, 3);
+  EXPECT_EQ(*v.pop(), 2);
+  EXPECT_EQ(*v.pop(), 1);
+  EXPECT_FALSE(v.pop().has_value());
+}
+
+TEST(VectorRustTest, ExtractIfKeepsTheOrderOfTheRest) {
+  auto v = reloco::vector<int>::try_create(8).value();
+  ASSERT_TRUE(v.try_append(reloco::span<const int>({1, 2, 3, 4, 5, 6})));
+  auto evens = v.try_extract_if<reloco::vector<int>>(reloco::range(1, 5), [](int &x) noexcept { return x % 2 == 0; });
+  ASSERT_TRUE(evens);
+  ASSERT_EQ(evens->size(), 2u);
+  EXPECT_EQ((*evens)[0], 2);
+  EXPECT_EQ((*evens)[1], 4);
+  ASSERT_EQ(v.size(), 4u);
+  EXPECT_EQ(v[0], 1);
+  EXPECT_EQ(v[1], 3);
+  EXPECT_EQ(v[2], 5);
+  EXPECT_EQ(v[3], 6); // outside the range
+}
+
+TEST(VectorRustTest, ResizeWithShrinkToAndAppend) {
+  auto v = reloco::vector<int>::try_create().value();
+  int next = 0;
+  ASSERT_TRUE(v.try_resize_with(3, [&next]() noexcept { return next++; }));
+  EXPECT_EQ(v[2], 2);
+  ASSERT_TRUE(v.try_reserve(32));
+  ASSERT_TRUE(v.try_shrink_to(8));
+  EXPECT_GE(v.capacity(), 8u);
+  EXPECT_LT(v.capacity(), 32u);
+  auto w = reloco::vector<int>::try_create().value();
+  ASSERT_TRUE(w.try_append(reloco::span<const int>({7, 8})));
+  ASSERT_TRUE(v.try_append(std::move(w)));
+  EXPECT_EQ(v.size(), 5u);
+  EXPECT_EQ(v[4], 8);
+  EXPECT_TRUE(w.empty());
+  ASSERT_TRUE(v.try_resize_with(1, []() noexcept { return 0; }));
+  EXPECT_EQ(v.size(), 1u);
+}

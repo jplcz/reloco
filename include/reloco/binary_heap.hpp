@@ -22,10 +22,12 @@
 
 #include "error.hpp"
 #include "lifetime.hpp"
+#include "span.hpp"
 #include "vector.hpp"
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <utility>
 
 namespace reloco {
@@ -121,6 +123,100 @@ public:
   void clear() noexcept { data_.clear(); }
 
   /**
+   * @brief Exclusive access to the greatest element (Rust's `BinaryHeap::peek_mut`). When the guard ends, the
+   * element moves down to its place, so it may be changed freely; `std::move(guard).pop()` removes it instead.
+   */
+  class RELOCO_POINTER peek_guard {
+  public:
+    peek_guard(peek_guard &&other) noexcept : heap_(other.heap_), armed_(std::exchange(other.armed_, false)) {}
+    peek_guard(const peek_guard &) = delete;
+    peek_guard &operator=(const peek_guard &) = delete;
+    peek_guard &operator=(peek_guard &&) = delete;
+    ~peek_guard() noexcept {
+      if (armed_)
+        heap_.sift_down_top();
+    }
+
+    // Deref and DerefMut, as Rust's PeekMut: shared access reads, exclusive access writes.
+    [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSERT(armed_, "peek_guard used after being moved from");
+      return heap_.data_[0];
+    }
+    [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND {
+      RELOCO_ASSERT(armed_, "peek_guard used after being moved from");
+      return heap_.data_[0];
+    }
+    const T &operator*() const && = delete;
+    [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(**this); }
+    [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(**this); }
+
+    /** @brief Removes the element this guard lends (Rust's `PeekMut::pop`). */
+    [[nodiscard]] T pop() && noexcept {
+      RELOCO_ASSERT(armed_, "peek_guard used after being moved from");
+      armed_ = false;
+      return heap_.take_top();
+    }
+
+  private:
+    friend class binary_heap;
+    explicit peek_guard(binary_heap &heap RELOCO_LIFETIMEBOUND) noexcept : heap_(heap) {}
+
+    binary_heap &heap_;
+    bool armed_ = true;
+  };
+
+  /** @brief `peek_guard` over the greatest element, or `error::container_empty`. */
+  [[nodiscard]] result<peek_guard> try_peek_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (data_.empty())
+      return reloco::unexpected(error::container_empty);
+    return peek_guard(*this);
+  }
+  result<peek_guard> try_peek_mut() && = delete;
+
+  /** @brief Rust `BinaryHeap::from(Vec<T>)`: takes the vector's elements and orders them as a heap, in O(n). */
+  [[nodiscard]] static binary_heap from_vec(vector<T> &&v) noexcept { return binary_heap(std::move(v)); }
+
+  /** @brief Rust `BinaryHeap::into_vec`: the elements, in heap order (not sorted). */
+  [[nodiscard]] vector<T> into_vec() && noexcept { return std::move(data_); }
+
+  /** @brief Rust `BinaryHeap::as_slice`: the elements, in heap order (not sorted). */
+  [[nodiscard]] span<const T> as_slice() const & noexcept RELOCO_LIFETIMEBOUND {
+    return span<const T>(data_.data(), data_.size());
+  }
+  span<const T> as_slice() const && = delete;
+
+  /** @brief Rust `BinaryHeap::retain`: keeps the elements `pred(const T &)` accepts, then reorders them, in O(n). */
+  template <typename Pred> void retain(Pred &&pred) & noexcept {
+    data_.retain(std::forward<Pred>(pred));
+    std::make_heap(data_.begin(), data_.end(), comp_);
+  }
+
+  /**
+   * @brief Rust `BinaryHeap::append`: moves every element of @p other into this heap, leaving it empty
+   * (`h.try_append(std::move(other))`). On failure neither changes.
+   */
+  [[nodiscard]] result<void> try_append(binary_heap &&other) & noexcept {
+    if (auto moved = data_.try_append(std::move(other.data_)); !moved)
+      return moved;
+    std::make_heap(data_.begin(), data_.end(), comp_);
+    return {};
+  }
+
+  /**
+   * @brief Rust `BinaryHeap::drain` (eager): every element, in heap order, leaving this heap empty with its
+   * allocator. Fails only if an empty vector for that allocator cannot be made.
+   */
+  [[nodiscard]] result<vector<T>> try_drain() & noexcept {
+    auto fresh = vector<T>::try_allocate(data_.get_allocator(), 0);
+    if (!fresh)
+      return reloco::unexpected(fresh.error());
+    return std::exchange(data_, std::move(*fresh));
+  }
+
+  /** @brief Releases capacity above `size()` (Rust's `BinaryHeap::shrink_to_fit`). */
+  [[nodiscard]] result<void> try_shrink_to_fit() & noexcept { return data_.shrink_to_fit(); }
+
+  /**
    * @brief Rust `BinaryHeap::into_sorted_vec` equivalent: consumes the heap
    * and returns its elements as a `vector<T>` in ascending order (by
    * `Compare`).
@@ -136,6 +232,33 @@ public:
   [[nodiscard]] const_iterator cend() const & noexcept RELOCO_LIFETIMEBOUND { return data_.cend(); }
 
 private:
+  // Moves the root down to its place after it changed (the rest is a heap).
+  void sift_down_top() & noexcept {
+    const size_type n = data_.size();
+    size_type i = 0;
+    for (;;) {
+      const size_type left = 2 * i + 1;
+      if (left >= n)
+        return;
+      size_type child = left;
+      if (left + 1 < n && comp_(data_[left], data_[left + 1]))
+        child = left + 1;
+      if (!comp_(data_[i], data_[child]))
+        return;
+      data_.swap_at(i, child);
+      i = child;
+    }
+  }
+
+  // Removes the root, which may have changed, and restores the heap.
+  [[nodiscard]] T take_top() & noexcept {
+    data_.swap_at(0, data_.size() - 1);
+    T value(std::move(data_[data_.size() - 1]));
+    (void)data_.try_pop_back();
+    sift_down_top();
+    return value;
+  }
+
   explicit binary_heap(vector<T> &&v) noexcept : data_(std::move(v)) {
     std::make_heap(data_.begin(), data_.end(), comp_);
   }

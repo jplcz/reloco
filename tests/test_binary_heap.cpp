@@ -133,3 +133,43 @@ TEST(BinaryHeapTest, IsTriviallyRelocatable) {
   static_assert(reloco::is_trivially_relocatable<binary_heap<int>>::value,
                 "binary_heap<int> should be trivially relocatable");
 }
+
+TEST(BinaryHeapRustTest, PeekMutSiftsDownAndPops) {
+  auto h = reloco::binary_heap<int>::try_create().value();
+  for (const int x : {5, 1, 8, 3})
+    ASSERT_TRUE(h.try_push(x));
+  {
+    auto top = h.try_peek_mut();
+    ASSERT_TRUE(top);
+    EXPECT_EQ(**top, 8);
+    **top = 0;
+  }
+  EXPECT_EQ(h.peek(), 5);
+  {
+    auto top = h.try_peek_mut();
+    ASSERT_TRUE(top);
+    EXPECT_EQ(std::move(*top).pop(), 5);
+  }
+  EXPECT_EQ(h.size(), 3u);
+  EXPECT_EQ(h.peek(), 3);
+}
+
+TEST(BinaryHeapRustTest, FromIntoRetainAppendDrain) {
+  auto v = reloco::vector<int>::try_create().value();
+  ASSERT_TRUE(v.try_append(reloco::span<const int>({4, 9, 2, 7})));
+  auto h = reloco::binary_heap<int>::from_vec(std::move(v));
+  EXPECT_EQ(h.peek(), 9);
+  EXPECT_EQ(h.as_slice().size(), 4u);
+  h.retain([](const int &x) noexcept { return x != 9; });
+  EXPECT_EQ(h.peek(), 7);
+  auto other = reloco::binary_heap<int>::try_create().value();
+  ASSERT_TRUE(other.try_push(11));
+  ASSERT_TRUE(h.try_append(std::move(other)));
+  EXPECT_EQ(h.peek(), 11);
+  auto drained = h.try_drain();
+  ASSERT_TRUE(drained);
+  EXPECT_EQ(drained->size(), 4u);
+  EXPECT_TRUE(h.empty());
+  ASSERT_TRUE(h.try_push(1));
+  EXPECT_EQ(std::move(h).into_vec().size(), 1u);
+}

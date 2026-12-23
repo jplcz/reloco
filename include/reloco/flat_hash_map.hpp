@@ -38,9 +38,12 @@
  * at the engine level).
  */
 
+#include "array.hpp"
 #include "container_ref.hpp"
 #include "default_allocator.hpp"
 #include "detail/flat_hash_base.hpp"
+#include "detail/map_extras.hpp"
+#include "optional.hpp"
 #include "relocatable.hpp"
 
 #include <functional>
@@ -51,7 +54,8 @@ namespace reloco {
 
 template <typename Key, typename Mapped, typename Hash = std::hash<Key>, typename KeyEqual = std::equal_to<Key>>
 class RELOCO_OWNER flat_hash_map
-    : public detail::flat_hash_base<std::pair<Key, Mapped>, Hash, KeyEqual, detail::pair_key_of> {
+    : public detail::flat_hash_base<std::pair<Key, Mapped>, Hash, KeyEqual, detail::pair_key_of>,
+      public detail::map_extras<flat_hash_map<Key, Mapped, Hash, KeyEqual>, Key, Mapped> {
   using base = detail::flat_hash_base<std::pair<Key, Mapped>, Hash, KeyEqual, detail::pair_key_of>;
 
 public:
@@ -189,6 +193,35 @@ public:
    */
   template <typename K> [[nodiscard]] result<value_type> try_remove_entry(const K &key) & noexcept {
     return base::try_take(key);
+  }
+
+  /**
+   * @brief Rust `HashMap::get_disjoint_mut`: mutable references to the values of @p N keys at once, `nullopt` for a
+   * key that is absent. Traps if two of the keys name the same entry (Rust panics), as the references would alias.
+   */
+  template <typename K, std::size_t N>
+  [[nodiscard]] array<optional<mapped_type &>, N>
+  get_disjoint_mut(const array<K, N> &keys) & noexcept RELOCO_LIFETIMEBOUND {
+    // As Rust's implementation: find every entry through shared access, check that they are distinct, and only
+    // then make the mutable references.
+    array<optional<mapped_type &>, N> out{};
+    RELOCO_UNSAFE("each pointer is to the mapped half of a distinct live entry (asserted, never disabled), so no two "
+                  "references alias; the map is borrowed mutably for as long as they live, and its entries are "
+                  "non-const objects whose mapped half the hashing ignores") {
+      array<const mapped_type *, N> found{};
+      for (std::size_t i = 0; i < N; ++i) {
+        auto entry = base::try_find(keys[i]);
+        if (!entry)
+          continue;
+        found[i] = std::addressof(entry->second);
+        for (std::size_t j = 0; j < i; ++j)
+          RELOCO_ASSERT(found[j] != found[i], "get_disjoint_mut: two keys name the same entry");
+      }
+      for (std::size_t i = 0; i < N; ++i)
+        if (found[i] != nullptr)
+          out[i] = optional<mapped_type &>(const_cast<mapped_type &>(*found[i]));
+    }
+    return out;
   }
 
   /**

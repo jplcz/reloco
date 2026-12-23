@@ -312,3 +312,49 @@ void bad_closure_reads_a_field_that_is_then_assigned() {
   cc_disjoint::areas x;
   x.assign_while_compared();
 }
+
+// case: good closure_indexes_one_field_by_another_it_bumps
+// tests/ui/closures/2229_closure_analysis/run_pass/disjoint-capture-in-same-closure.rs: inside a closure that
+// captures `self`, `self.unit[{ self.len += 1; .. }]` borrows `self.unit` while writing `self.len`, two disjoint
+// places, as in a method.
+namespace cc_disjoint_body {
+struct buffer {
+  toy::vec<char> unit;
+  std::size_t len = 0;
+  void put_all() {
+    auto put = [this](char c) { unit[len++] = c; };
+    put('a');
+  }
+};
+// case: bad closure_writes_a_field_it_holds_a_borrow_of
+// tests/ui/closures/2229_closure_analysis/diagnostics/borrowck/borrowck-4.rs: the closure's body keeps
+// `&self.len` while assigning `self.len` (E0506).
+struct counter {
+  int len = 0;
+  void bump() {
+    auto step = [this]() {
+      const int &held = len;
+      len = 2; // expect: reloco-borrow
+      sink(held);
+    };
+    step();
+  }
+};
+} // namespace cc_disjoint_body
+void good_closure_indexes_one_field_by_another_it_bumps() {
+  cc_disjoint_body::buffer b;
+  b.put_all();
+}
+void bad_closure_writes_a_field_it_holds_a_borrow_of() {
+  cc_disjoint_body::counter c;
+  c.bump();
+}
+
+// case: good closure_by_reference_indexes_one_field_by_another
+// tests/ui/closures/2229_closure_analysis/run_pass/disjoint-capture-in-same-closure.rs: a closure capturing `b` by
+// reference reaches `b.unit` and `b.len` apart.
+void good_closure_by_reference_indexes_one_field_by_another() {
+  cc_disjoint_body::buffer b;
+  auto put = [&b](char c) { b.unit[b.len++] = c; };
+  put('a');
+}

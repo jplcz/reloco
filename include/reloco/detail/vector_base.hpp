@@ -470,9 +470,9 @@ protected:
                                                         std::size_t max_inline, std::size_t max_cap) noexcept;
 
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
-  [[nodiscard]] RELOCO_API result<void> shrink_to_fit_base(const vector_operations *operations, allocator_ref alloc,
-                                                           const type_metadata &type, void *inline_storage,
-                                                           std::size_t max_inline) noexcept;
+  [[nodiscard]] RELOCO_API result<void> shrink_to_base(const vector_operations *operations, allocator_ref alloc,
+                                                       const type_metadata &type, void *inline_storage,
+                                                       std::size_t max_inline, std::size_t min_cap) noexcept;
 
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   RELOCO_API result<void> try_pop_back_base(const vector_operations *operations, const type_metadata &type) noexcept;
@@ -694,6 +694,8 @@ public:
   RELOCO_GENERATE_ITER()
 
 protected:
+  template <typename, typename> friend class typed_vector_base;
+
   // Forward constructors to the underlying Base policy
   template <typename... Args>
   constexpr explicit typed_vector_base(Args &&...args) noexcept : Base(std::forward<Args>(args)...) {}
@@ -735,8 +737,20 @@ public:
   [[nodiscard]] result<void> shrink_to_fit() & noexcept {
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
       void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
-      return Base::shrink_to_fit_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
-                                      inline_storage, Base::inline_capacity());
+      return Base::shrink_to_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
+                                  inline_storage, Base::inline_capacity(), 0);
+    }
+  }
+
+  /**
+   * @brief Releases capacity above the larger of `size()` and @p min_capacity (Rust's `Vec::shrink_to`); never
+   * grows. Fails as `shrink_to_fit` does, leaving the vector unchanged.
+   */
+  [[nodiscard]] result<void> try_shrink_to(size_type min_capacity) & noexcept {
+    RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
+      void *const inline_storage = Base::get_inline_storage(); // taken before the call lends *this
+      return Base::shrink_to_base(detail::get_operations_for<T>(), Base::get_allocator(), metadata_for<T>,
+                                  inline_storage, Base::inline_capacity(), min_capacity);
     }
   }
 
@@ -1272,6 +1286,127 @@ public:
     RELOCO_UNSAFE("the operations and metadata passed are those of T, this vector's element type") {
       this->retain_base(detail::get_operations_for<T>(), detail::metadata_for<T>, erased_pred);
     }
+  }
+
+  /** @brief Rust `slice::swap`: exchanges the elements at @p a and @p b; both must be in bounds. */
+  void swap_at(size_type a, size_type b) & noexcept {
+    RELOCO_ASSERT(a < this->size_ && b < this->size_, "vector swap_at index out of bounds");
+    if (a == b)
+      return;
+    RELOCO_UNSAFE("a and b are distinct indices inside the vector (asserted above), so the two elements do not "
+                  "overlap") {
+      T *const elems = static_cast<T *>(this->data_);
+      using std::swap;
+      swap(elems[a], elems[b]);
+    }
+  }
+
+  /**
+   * @brief Rust `Vec::append`: moves every element of @p other (any vector flavor of `T`) to the end of this one,
+   * leaving @p other empty: `v.try_append(std::move(w))`, as the deques' overload. Room is reserved first, so on
+   * failure neither changes.
+   */
+  template <typename OtherBase>
+  [[nodiscard]] result<void> try_append(typed_vector_base<T, OtherBase> &&other) & noexcept {
+    const size_type n = other.size();
+    if (n == 0 || static_cast<const void *>(&other) == static_cast<const void *>(this)) {
+      return {};
+    }
+    RELOCO_UNSAFE("the operations are those of T; room for n more elements is reserved first, and other's first n "
+                  "slots hold live elements, which move_range relocates (moves, then destroys the sources)") {
+      const vector_operations *ops = detail::get_operations_for<T>();
+      if (!can_relocate(ops, detail::metadata_for<T>)) {
+        return reloco::unexpected(error::unsupported_operation);
+      }
+      if (auto reserved = try_reserve(this->size() + n); !reserved) {
+        return reserved;
+      }
+      ops->move_range(detail::metadata_for<T>, static_cast<T *>(this->data_) + this->size_, other.data_, n);
+    }
+    this->size_ += n;
+    other.size_ = 0;
+    return {};
+  }
+
+  /**
+   * @brief Rust `Vec::extract_if` (eager): moves the elements of @p r for which `pred(T &)` is true into a new
+   * @p Container (anything with `try_reserve` and `try_push_back`), removing them here; the rest keep their order.
+   * `pred` runs once per element of the range, in order. Room for the whole range is reserved first, so on any
+   * failure (bad range, allocation) the vector is unchanged.
+   */
+  template <typename Container, typename R, typename Pred, std::enable_if_t<is_range_bounds_v<R>, int> = 0>
+  [[nodiscard]] result<Container> try_extract_if(const R &r, Pred &&pred) & noexcept {
+    static_assert(std::is_nothrow_move_constructible_v<T>,
+                  "extract_if requires a nothrow move-constructible element type");
+    auto resolved = resolve_range(r, this->size());
+    if (!resolved) {
+      return reloco::unexpected(resolved.error());
+    }
+    const size_type first = resolved->start;
+    const size_type last = resolved->end;
+    Container out;
+    if (auto reserved = out.try_reserve(last - first); !reserved) {
+      return reloco::unexpected(reserved.error());
+    }
+    size_type index = 0;
+    retain_mut([&](T &item) noexcept {
+      const size_type at = index++;
+      if (at < first || at >= last || !pred(item)) {
+        return true;
+      }
+      const auto pushed = out.try_push_back(std::move(item));
+      RELOCO_ASSERT(pushed.has_value(), "extract_if: room for the range was reserved");
+      return false;
+    });
+    return out;
+  }
+
+  /**
+   * @brief Rust `Vec::pop_if`: removes and returns the last element if `pred(T &)` accepts it; `nullopt` for an
+   * empty vector or a rejected element.
+   */
+  template <typename Pred> [[nodiscard]] optional<T> pop_if(Pred &&pred) & noexcept {
+    static_assert(std::is_nothrow_move_constructible_v<T>, "pop_if requires a nothrow move-constructible element type");
+    if (this->empty()) {
+      return nullopt;
+    }
+    RELOCO_UNSAFE("size() is not zero, checked above: the last slot holds a live element") {
+      T &last = static_cast<T *>(this->data_)[this->size_ - 1];
+      if (!std::forward<Pred>(pred)(last)) {
+        return nullopt;
+      }
+      optional<T> out(std::move(last));
+      truncate(this->size_ - 1);
+      return out;
+    }
+  }
+
+  /** @brief Rust `Vec::pop`: removes and returns the last element, or `nullopt` if the vector is empty. */
+  [[nodiscard]] optional<T> pop() & noexcept {
+    return pop_if([](const T &) noexcept { return true; });
+  }
+
+  /**
+   * @brief Rust `Vec::resize_with`: grows to @p count with values `f()` returns, or truncates to it. Room is
+   * reserved first; if building a value fails, the values added so far are removed again.
+   */
+  template <typename F> [[nodiscard]] result<void> try_resize_with(size_type count, F &&f) & noexcept {
+    const size_type old_size = this->size();
+    if (count <= old_size) {
+      truncate(count);
+      return {};
+    }
+    if (auto reserved = try_reserve(count); !reserved) {
+      return reserved;
+    }
+    while (this->size() < count) {
+      if (auto made = try_emplace_back(f()); !made) {
+        const error failure = made.error();
+        truncate(old_size);
+        return reloco::unexpected(failure);
+      }
+    }
+    return {};
   }
 
   /**

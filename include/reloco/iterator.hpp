@@ -85,6 +85,7 @@
 #include "expected.hpp"
 #include "lifetime.hpp"
 #include "optional.hpp"
+#include "ordering.hpp"
 
 #include <cstddef>
 #include <functional>
@@ -169,6 +170,9 @@ template <typename Upstream, typename F> class skip_while_iterator;
 template <typename Upstream, typename F> class map_while_iterator;
 template <typename Upstream, typename F> class filter_map_iterator;
 template <typename Upstream> class cycle_iterator;
+template <typename Upstream, typename State, typename F> class scan_iterator;
+template <typename Upstream, typename F> class inspect_iterator;
+template <typename Upstream> class by_ref_iterator;
 
 /**
  * @brief CRTP base providing Rust's `Iterator` adapter/terminal methods on
@@ -372,6 +376,18 @@ public:
     return nullopt;
   }
 
+  /** @brief Rust `DoubleEndedIterator::try_rfold()`: `try_fold()` from the back. */
+  template <typename Acc, typename F> [[nodiscard]] result<Acc> try_rfold(Acc acc, F f) noexcept {
+    while (auto item = next_back()) {
+      result<Acc> step = f(std::move(acc), detail::forward_item(*item));
+      if (!step) {
+        return reloco::unexpected(step.error());
+      }
+      acc = std::move(step.value());
+    }
+    return result<Acc>(std::move(acc));
+  }
+
   /** @brief Rust `Iterator::take_while()`: yields items until `pred` first returns false, then stops for good. */
   template <typename F> [[nodiscard]] take_while_iterator<Derived, F> take_while(F pred) noexcept;
 
@@ -393,6 +409,35 @@ public:
    * (the original is kept to restart from). An empty source stays empty. Pair with `take(n)`.
    */
   [[nodiscard]] cycle_iterator<Derived> cycle() noexcept;
+
+  /**
+   * @brief Rust `Iterator::scan()`: `f(state &, item)` returns an `optional<U>`; yields the contained values until
+   * `f` first returns an empty optional, then stops for good. The state lives in the adaptor.
+   */
+  template <typename State, typename F>
+  [[nodiscard]] scan_iterator<Derived, State, F> scan(State initial, F f) noexcept;
+
+  /** @brief Rust `Iterator::inspect()`: calls `f(const item &)` on each item as it passes, then yields it. */
+  template <typename F> [[nodiscard]] inspect_iterator<Derived, F> inspect(F f) noexcept;
+
+  /**
+   * @brief Rust `Iterator::by_ref()`: an adaptor that pulls from this iterator in place instead of taking it, so
+   * this one can be used again after the adaptor (`it.by_ref().take(2)`) is done.
+   */
+  [[nodiscard]] by_ref_iterator<Derived> by_ref() & noexcept RELOCO_LIFETIMEBOUND;
+  by_ref_iterator<Derived> by_ref() && = delete;
+
+  /** @brief Rust `Iterator::cloned()`: copies of the (unwrapped) items, for an iterator of references. */
+  [[nodiscard]] auto cloned() noexcept {
+    return map([](const value_type &item) { return std::remove_const_t<value_type>(item); });
+  }
+
+  /** @brief Rust `Iterator::copied()`: `cloned()` for trivially copyable items. */
+  [[nodiscard]] auto copied() noexcept {
+    static_assert(std::is_trivially_copyable_v<std::remove_const_t<value_type>>,
+                  "copied() is for trivially copyable items (Rust's Copy); use cloned()");
+    return cloned();
+  }
 
   /**
    * @brief Rust `Iterator::try_fold()`: like `fold()`, but `f(acc, item)` returns a `result<Acc>` and the
@@ -682,6 +727,144 @@ public:
     while (auto item = next())
       total = std::move(total) * detail::unwrap_item(*item);
     return total;
+  }
+
+  /** @brief Rust `Iterator::position()`: the index of the first item @p pred accepts, consuming up to it. */
+  template <typename F> [[nodiscard]] optional<std::size_t> position(F pred) noexcept {
+    std::size_t index = 0;
+    while (auto item = next()) {
+      if (pred(detail::unwrap_item(*item))) {
+        return index;
+      }
+      ++index;
+    }
+    return nullopt;
+  }
+
+  /**
+   * @brief Rust `Iterator::partition()`: the items @p pred accepts and those it rejects, in two new @p Container
+   * (with `try_push_back`), keeping their order; the first allocation or capacity error is returned.
+   */
+  template <typename Container, typename F>
+  [[nodiscard]] result<std::pair<Container, Container>> partition(F pred) noexcept {
+    Container accepted;
+    Container rejected;
+    while (auto item = next()) {
+      const bool keep = pred(detail::unwrap_item(*item));
+      auto pushed = (keep ? accepted : rejected).try_push_back(detail::forward_item(*item));
+      if (!pushed) {
+        return reloco::unexpected(pushed.error());
+      }
+    }
+    return result<std::pair<Container, Container>>(
+        std::pair<Container, Container>(std::move(accepted), std::move(rejected)));
+  }
+
+  /**
+   * @brief Rust `Iterator::reduce()`: folds with the first item as the start, `f(acc, item)`; `nullopt` if
+   * there is none. Items that are references are copied into the accumulator.
+   */
+  template <typename F> [[nodiscard]] auto reduce(F f) noexcept {
+    using Acc = std::decay_t<decltype(detail::forward_item(std::declval<item_type &>()))>;
+    optional<Acc> acc;
+    auto first = next();
+    if (!first) {
+      return acc;
+    }
+    Acc value(detail::forward_item(*first));
+    while (auto item = next()) {
+      value = f(std::move(value), detail::forward_item(*item));
+    }
+    acc = std::move(value);
+    return acc;
+  }
+
+  /** @brief Rust `Iterator::max_by()`: the greatest item by `less(a, b)`; ties keep the last (as Rust). */
+  template <typename Less> [[nodiscard]] optional<item_type> max_by(Less less) noexcept {
+    optional<item_type> best = next();
+    if (!best)
+      return nullopt;
+    while (auto item = next())
+      if (!less(detail::unwrap_item(*item), detail::unwrap_item(*best)))
+        best = std::move(item);
+    return best;
+  }
+
+  /** @brief Rust `Iterator::min_by()`: the least item by `less(a, b)`; ties keep the first (as Rust). */
+  template <typename Less> [[nodiscard]] optional<item_type> min_by(Less less) noexcept {
+    optional<item_type> best = next();
+    if (!best)
+      return nullopt;
+    while (auto item = next())
+      if (less(detail::unwrap_item(*item), detail::unwrap_item(*best)))
+        best = std::move(item);
+    return best;
+  }
+
+  /** @brief Rust `Iterator::is_sorted_by()`: whether `in_order(previous, next)` holds for each neighbouring pair. */
+  template <typename F> [[nodiscard]] bool is_sorted_by(F in_order) noexcept {
+    optional<item_type> prev = next();
+    if (!prev)
+      return true;
+    while (auto item = next()) {
+      if (!in_order(detail::unwrap_item(*prev), detail::unwrap_item(*item)))
+        return false;
+      prev = std::move(item);
+    }
+    return true;
+  }
+
+  /** @brief Rust `Iterator::is_sorted()`: no item is less than the one before it. */
+  [[nodiscard]] bool is_sorted() noexcept {
+    return is_sorted_by([](const value_type &a, const value_type &b) { return !(b < a); });
+  }
+
+  /** @brief Rust `Iterator::is_sorted_by_key()`: `is_sorted()` on `key(item)`. */
+  template <typename K> [[nodiscard]] bool is_sorted_by_key(K key) noexcept {
+    return is_sorted_by([&key](const value_type &a, const value_type &b) { return !(key(b) < key(a)); });
+  }
+
+  /** @brief Rust `Iterator::cmp()`: lexicographic order of the items of this iterator and @p other. */
+  template <typename Other> [[nodiscard]] ordering cmp(Other other) noexcept {
+    for (;;) {
+      auto a = next();
+      auto b = other.next();
+      if (!a)
+        return b ? ordering::less : ordering::equal;
+      if (!b)
+        return ordering::greater;
+      if (detail::unwrap_item(*a) < detail::unwrap_item(*b))
+        return ordering::less;
+      if (detail::unwrap_item(*b) < detail::unwrap_item(*a))
+        return ordering::greater;
+    }
+  }
+
+  /** @brief Rust `Iterator::eq()`: the same items, in the same order, and as many. Uses `operator==`. */
+  template <typename Other> [[nodiscard]] bool eq(Other other) noexcept {
+    for (;;) {
+      auto a = next();
+      auto b = other.next();
+      if (!a || !b)
+        return !a && !b;
+      if (!(detail::unwrap_item(*a) == detail::unwrap_item(*b)))
+        return false;
+    }
+  }
+
+  /** @brief Rust `Iterator::ne()`, `lt()`, `le()`, `gt()`, `ge()`: from `eq()` and `cmp()`. */
+  template <typename Other> [[nodiscard]] bool ne(Other other) noexcept { return !eq(std::move(other)); }
+  template <typename Other> [[nodiscard]] bool lt(Other other) noexcept {
+    return cmp(std::move(other)) == ordering::less;
+  }
+  template <typename Other> [[nodiscard]] bool le(Other other) noexcept {
+    return cmp(std::move(other)) != ordering::greater;
+  }
+  template <typename Other> [[nodiscard]] bool gt(Other other) noexcept {
+    return cmp(std::move(other)) == ordering::greater;
+  }
+  template <typename Other> [[nodiscard]] bool ge(Other other) noexcept {
+    return cmp(std::move(other)) != ordering::less;
   }
 
 private:
@@ -1038,6 +1221,30 @@ public:
     if (!cache_.has_value())
       cache_ = upstream_.next();
     return cache_;
+  }
+
+  /** @brief Rust `Peekable::peek_mut()`: the next item, mutably, without consuming it; `nullopt` once exhausted. */
+  [[nodiscard]] optional<typename peekable_iterator::value_type &> peek_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    using value = typename peekable_iterator::value_type;
+    if (!cache_.has_value())
+      cache_ = upstream_.next();
+    if (!cache_.has_value())
+      return optional<value &>();
+    return optional<value &>(detail::unwrap_item(*cache_));
+  }
+
+  /** @brief Rust `Peekable::next_if()`: consumes and returns the next item if @p pred accepts it; else leaves it. */
+  template <typename F> [[nodiscard]] optional<item_type> next_if(F pred) & noexcept {
+    if (!cache_.has_value())
+      cache_ = upstream_.next();
+    if (cache_.has_value() && pred(detail::unwrap_item(*cache_)))
+      return cache_.take();
+    return nullopt;
+  }
+
+  /** @brief Rust `Peekable::next_if_eq()`: `next_if` for an item equal to @p expected. */
+  template <typename U> [[nodiscard]] optional<item_type> next_if_eq(const U &expected) & noexcept {
+    return next_if([&expected](const auto &item) { return item == expected; });
   }
 
   [[nodiscard]] optional<item_type> next_impl() noexcept {
@@ -1771,6 +1978,112 @@ filter_map_iterator<Derived, F> iterator_adaptor<Derived, Item>::filter_map(F f)
 
 template <typename Derived, typename Item> cycle_iterator<Derived> iterator_adaptor<Derived, Item>::cycle() noexcept {
   return cycle_iterator<Derived>(std::move(derived()));
+}
+
+namespace detail {
+template <typename Upstream, typename State, typename F>
+using scan_option_t = std::decay_t<decltype(std::declval<F &>()(
+    std::declval<State &>(), forward_item(std::declval<typename Upstream::item_type &>())))>;
+} // namespace detail
+
+/** @brief Rust `Iterator::scan()`. See `iterator_adaptor::scan()`. */
+template <typename Upstream, typename State, typename F>
+class scan_iterator : public iterator_adaptor<scan_iterator<Upstream, State, F>,
+                                              typename detail::scan_option_t<Upstream, State, F>::value_type> {
+public:
+  using item_type = typename detail::scan_option_t<Upstream, State, F>::value_type;
+
+  scan_iterator(Upstream upstream, State state, F f) noexcept
+      : upstream_(std::move(upstream)), state_(std::move(state)), f_(std::move(f)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    if (done_) {
+      return nullopt;
+    }
+    auto item = upstream_.next();
+    if (!item) {
+      done_ = true;
+      return nullopt;
+    }
+    auto produced = f_(state_, detail::forward_item(*item));
+    if (!produced) {
+      done_ = true;
+    }
+    return produced;
+  }
+
+private:
+  Upstream upstream_;
+  State state_;
+  F f_;
+  bool done_{false};
+};
+
+/** @brief Rust `Iterator::inspect()`. See `iterator_adaptor::inspect()`. */
+template <typename Upstream, typename F>
+class inspect_iterator : public iterator_adaptor<inspect_iterator<Upstream, F>, typename Upstream::item_type> {
+public:
+  using item_type = typename Upstream::item_type;
+
+  inspect_iterator(Upstream upstream, F f) noexcept : upstream_(std::move(upstream)), f_(std::move(f)) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept {
+    auto item = upstream_.next();
+    if (item) {
+      f_(std::as_const(detail::unwrap_item(*item)));
+    }
+    return item;
+  }
+
+  template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    auto item = upstream_.next_back();
+    if (item) {
+      f_(std::as_const(detail::unwrap_item(*item)));
+    }
+    return item;
+  }
+
+private:
+  Upstream upstream_;
+  F f_;
+};
+
+/** @brief Rust `Iterator::by_ref()`. See `iterator_adaptor::by_ref()`. */
+template <typename Upstream>
+class RELOCO_POINTER by_ref_iterator
+    : public iterator_adaptor<by_ref_iterator<Upstream>, typename Upstream::item_type> {
+public:
+  using item_type = typename Upstream::item_type;
+
+  explicit by_ref_iterator(Upstream &upstream RELOCO_LIFETIMEBOUND) noexcept : upstream_(upstream) {}
+
+  [[nodiscard]] optional<item_type> next_impl() noexcept { return upstream_.next(); }
+
+  template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
+  [[nodiscard]] optional<item_type> next_back_impl() noexcept {
+    return upstream_.next_back();
+  }
+
+private:
+  Upstream &upstream_;
+};
+
+template <typename Derived, typename Item>
+template <typename State, typename F>
+scan_iterator<Derived, State, F> iterator_adaptor<Derived, Item>::scan(State initial, F f) noexcept {
+  return scan_iterator<Derived, State, F>(std::move(derived()), std::move(initial), std::move(f));
+}
+
+template <typename Derived, typename Item>
+template <typename F>
+inspect_iterator<Derived, F> iterator_adaptor<Derived, Item>::inspect(F f) noexcept {
+  return inspect_iterator<Derived, F>(std::move(derived()), std::move(f));
+}
+
+template <typename Derived, typename Item>
+by_ref_iterator<Derived> iterator_adaptor<Derived, Item>::by_ref() & noexcept {
+  return by_ref_iterator<Derived>(derived());
 }
 
 template <typename T> class iota_iterator : public iterator_adaptor<iota_iterator<T>, T> {

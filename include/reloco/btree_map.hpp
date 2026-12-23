@@ -35,6 +35,7 @@
 #include "container_ref.hpp"
 #include "default_allocator.hpp"
 #include "detail/btree_base.hpp"
+#include "detail/map_extras.hpp"
 #include "relocatable.hpp"
 
 #include <utility>
@@ -43,7 +44,8 @@ namespace reloco {
 
 template <typename Key, typename Mapped, typename Compare = std::less<Key>,
           std::size_t B = detail::btree_default_degree<std::pair<Key, Mapped>>()>
-class RELOCO_OWNER btree_map : public detail::btree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of, B> {
+class RELOCO_OWNER btree_map : public detail::btree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of, B>,
+                               public detail::map_extras<btree_map<Key, Mapped, Compare, B>, Key, Mapped> {
   using base = detail::btree_base<std::pair<Key, Mapped>, Compare, detail::pair_key_of, B>;
 
 public:

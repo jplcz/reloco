@@ -495,3 +495,85 @@ TEST(FromBytesTest, ReadFromPrefix) {
   EXPECT_EQ(*value, 0x0303U);
   EXPECT_FALSE(reloco::read_from_prefix<std::uint64_t>(bytes));
 }
+
+TEST(SpanRustTest, SplitInclusiveAndRsplitn) {
+  reloco::array<int, 6> data{1, 0, 2, 3, 0, 4};
+  const reloco::span<int> s = data.as_span();
+  const auto is_zero = [](const int &x) noexcept { return x == 0; };
+  std::vector<std::size_t> sizes;
+  for (const reloco::span<int> piece : s.split_inclusive(is_zero))
+    sizes.push_back(piece.size());
+  EXPECT_EQ(sizes, (std::vector<std::size_t>{2, 3, 1}));
+  sizes.clear();
+  for (const reloco::span<int> piece : s.rsplit_inclusive(is_zero))
+    sizes.push_back(piece.size());
+  EXPECT_EQ(sizes, (std::vector<std::size_t>{1, 3, 2}));
+  sizes.clear();
+  for (const reloco::span<int> piece : s.rsplitn(2, is_zero))
+    sizes.push_back(piece.size());
+  EXPECT_EQ(sizes, (std::vector<std::size_t>{1, 4}));
+  reloco::array<int, 2> ends{5, 0};
+  sizes.clear();
+  for (const reloco::span<int> piece : ends.as_span().split_inclusive(is_zero))
+    sizes.push_back(piece.size());
+  EXPECT_EQ(sizes, (std::vector<std::size_t>{2})); // a final match ends the last piece
+  int count = 0;
+  for (const reloco::span<int> piece : reloco::span<int>().split_inclusive(is_zero)) {
+    (void)piece;
+    ++count;
+  }
+  EXPECT_EQ(count, 0);
+}
+
+TEST(SpanRustTest, RchunksExactTrimEscape) {
+  reloco::array<int, 5> data{1, 2, 3, 4, 5};
+  std::vector<int> firsts;
+  for (const reloco::span<int> chunk : data.as_span().rchunks_exact(2))
+    firsts.push_back(chunk.front());
+  EXPECT_EQ(firsts, (std::vector<int>{4, 2}));
+  EXPECT_EQ(data.as_span().rchunks_exact_remainder(2).size(), 1u);
+
+  reloco::array<unsigned char, 6> text{' ', 'a', '\n', 'b', '\v', '\t'};
+  const auto trimmed = reloco::span<const unsigned char>(text.as_span()).trim_ascii();
+  EXPECT_EQ(trimmed.size(), 4u); // '\v' is not ASCII whitespace in Rust
+  reloco::array<unsigned char, 4> raw{'a', '\n', 0x9d, '"'};
+  std::string escaped;
+  for (const char c : reloco::span<const unsigned char>(raw.as_span()).escape_ascii())
+    escaped += c;
+  EXPECT_EQ(escaped, "a\\n\\x9d\\\"");
+}
+
+TEST(SpanRustTest, DisjointMutSelectByKeyFlattenJoin) {
+  reloco::array<int, 4> data{4, 3, 2, 1};
+  const reloco::span<int> s = data.as_span();
+  auto refs = s.try_get_disjoint_mut(reloco::array<std::size_t, 2>{0, 3});
+  ASSERT_TRUE(refs);
+  std::swap(*(*refs)[0], *(*refs)[1]);
+  EXPECT_EQ(data[0], 1);
+  EXPECT_EQ(data[3], 4);
+  EXPECT_EQ(s.try_get_disjoint_mut(reloco::array<std::size_t, 2>{1, 1}).error(), reloco::error::invalid_argument);
+  EXPECT_EQ(s.try_get_disjoint_mut(reloco::array<std::size_t, 1>{4}).error(), reloco::error::out_of_bounds);
+
+  auto [low, nth, high] = s.select_nth_unstable_by_key(1, [](const int &x) noexcept { return -x; });
+  EXPECT_EQ(nth, 3);
+  EXPECT_EQ(low.size(), 1u);
+  EXPECT_EQ(high.size(), 2u);
+
+  reloco::array<reloco::array<int, 2>, 2> grid{reloco::array<int, 2>{1, 2}, reloco::array<int, 2>{3, 4}};
+  const reloco::span<int> flat = reloco::as_flattened(grid.as_span());
+  ASSERT_EQ(flat.size(), 4u);
+  EXPECT_EQ(flat[2], 3);
+
+  reloco::array<int, 2> a{1, 2};
+  reloco::array<int, 1> b{3};
+  reloco::array<reloco::span<const int>, 2> parts{reloco::span<const int>(a.as_span()),
+                                                  reloco::span<const int>(b.as_span())};
+  const reloco::span<const reloco::span<const int>> slices = parts.as_span();
+  auto joined = slices.try_join(reloco::array<int, 1>{0});
+  ASSERT_TRUE(joined);
+  ASSERT_EQ(joined->size(), 4u);
+  EXPECT_EQ((*joined)[2], 0);
+  auto concatenated = slices.try_concat();
+  ASSERT_TRUE(concatenated);
+  EXPECT_EQ(concatenated->size(), 3u);
+}

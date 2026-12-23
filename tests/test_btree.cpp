@@ -432,3 +432,21 @@ TEST_F(BtreeTest, StringKeysWithHeterogeneousLookup) {
 }
 
 } // namespace
+
+TEST(BtreeMapRustTest, KeysValuesInOrder) {
+  auto m = reloco::btree_map<int, int>::try_create().value();
+  ASSERT_TRUE(m.try_insert(3, 30));
+  ASSERT_TRUE(m.try_insert(1, 10));
+  ASSERT_TRUE(m.try_insert(2, 20));
+  int expect = 1;
+  for (const int k : m.keys())
+    EXPECT_EQ(k, expect++);
+  expect = 10;
+  for (const int v : m.values()) {
+    EXPECT_EQ(v, expect);
+    expect += 10;
+  }
+  EXPECT_TRUE(m.contains_key(3));
+  EXPECT_FALSE(m.try_get_key_value(4));
+  EXPECT_EQ(m.try_entry_or_default(4).value(), 0);
+}

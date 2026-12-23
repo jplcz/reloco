@@ -127,3 +127,8 @@ TEST(DurationTest, ConvertsToTimevalTruncatingSubMicros) {
 }
 
 #endif
+
+TEST(DurationRustTest, FromMinsAndHours) {
+  EXPECT_EQ(reloco::duration::from_mins(3).as_secs(), 180u);
+  EXPECT_EQ(reloco::duration::from_hours(2).as_secs(), 7200u);
+}

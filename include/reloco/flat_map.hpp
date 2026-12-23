@@ -31,6 +31,7 @@
  */
 
 #include "detail/flat_container_base.hpp"
+#include "detail/map_extras.hpp"
 #include "relocatable_std.hpp"
 #include "vector.hpp"
 
@@ -40,7 +41,8 @@ namespace reloco {
 
 template <typename Key, typename Mapped, typename Compare = std::less<Key>>
 class RELOCO_OWNER flat_map
-    : public detail::flat_container_base<vector<std::pair<Key, Mapped>>, Compare, detail::pair_key_of> {
+    : public detail::flat_container_base<vector<std::pair<Key, Mapped>>, Compare, detail::pair_key_of>,
+      public detail::map_extras<flat_map<Key, Mapped, Compare>, Key, Mapped> {
   using base = detail::flat_container_base<vector<std::pair<Key, Mapped>>, Compare, detail::pair_key_of>;
 
 public:

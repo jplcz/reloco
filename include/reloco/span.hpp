@@ -8,6 +8,7 @@
  * @brief Hardened C++17-compatible non-owning contiguous view. */
 
 #include "allocator.hpp"
+#include "array.hpp"
 #include "byte_like.hpp"
 #include "contiguous_iterator.hpp"
 #include "default_allocator.hpp"
@@ -384,7 +385,8 @@ private:
  * (some possibly empty); an empty span gives one empty piece. @p Reverse walks from the back. @p Pred is stored by
  * value and must be callable on a const object.
  */
-template <typename T, typename Pred, bool Reverse> class RELOCO_POINTER span_split {
+/// `Inclusive` keeps each matching element at the end of the piece it ends (`split_inclusive`).
+template <typename T, typename Pred, bool Reverse, bool Inclusive = false> class RELOCO_POINTER span_split {
 public:
   class RELOCO_POINTER iterator {
   public:
@@ -444,7 +446,24 @@ public:
       if (m_pieces_left == 1) {
         return piece{m_lo, m_hi, m_hi, m_hi, true};
       }
-      if constexpr (Reverse) {
+      if constexpr (Inclusive && Reverse) {
+        // A match ends a piece, so one at the last element of the rest ends the current piece, not a new one.
+        for (std::size_t i = m_hi - 1; i > m_lo; --i) {
+          RELOCO_UNSAFE("m_lo < i < m_hi, and m_hi is at most the owner's size, so m_ptr[i - 1] is an element") {
+            if (m_owner->m_pred(m_owner->m_ptr[i - 1])) {
+              return piece{i, m_hi, m_lo, i, false};
+            }
+          }
+        }
+      } else if constexpr (Inclusive) {
+        for (std::size_t i = m_lo; i + 1 < m_hi; ++i) {
+          RELOCO_UNSAFE("m_lo <= i < m_hi, and m_hi is at most the owner's size, so m_ptr[i] is an element") {
+            if (m_owner->m_pred(m_owner->m_ptr[i])) {
+              return piece{m_lo, i + 1, i + 1, m_hi, false};
+            }
+          }
+        }
+      } else if constexpr (Reverse) {
         for (std::size_t i = m_hi; i > m_lo; --i) {
           RELOCO_UNSAFE("m_lo < i <= m_hi, and m_hi is at most the owner's size, so m_ptr[i - 1] is an element") {
             if (m_owner->m_pred(m_owner->m_ptr[i - 1])) {
@@ -478,7 +497,8 @@ public:
       : m_ptr(ptr), m_size(size), m_pred(std::move(pred)), m_max_pieces(max_pieces) {}
 
   [[nodiscard]] constexpr iterator begin() const & noexcept RELOCO_LIFETIMEBOUND {
-    return iterator(this, 0, m_size, m_max_pieces, m_max_pieces == 0);
+    // An empty span has no pieces when split inclusively (Rust's `split_inclusive`).
+    return iterator(this, 0, m_size, m_max_pieces, m_max_pieces == 0 || (Inclusive && m_size == 0));
   }
   [[nodiscard]] constexpr iterator end() const & noexcept RELOCO_LIFETIMEBOUND { return iterator(this, 0, 0, 0, true); }
 
@@ -487,6 +507,99 @@ private:
   std::size_t m_size;
   Pred m_pred;
   std::size_t m_max_pieces;
+};
+
+/**
+ * @brief Rust `<[u8]>::escape_ascii`: the characters of a byte span with each byte escaped as `u8::escape_ascii`
+ * does (`\\t`, `\\r`, `\\n`, `\\\\`, `\\'`, `\\"`, printable ASCII as is, any other byte as `\\x` and two
+ * lowercase hex digits).
+ */
+template <typename T> class RELOCO_POINTER span_escape_ascii {
+public:
+  class iterator {
+  public:
+    using value_type = char;
+    using difference_type = std::ptrdiff_t;
+    using iterator_category = std::input_iterator_tag;
+
+    iterator(const T *ptr RELOCO_LIFETIMEBOUND, std::size_t left) noexcept : m_ptr(ptr), m_left(left) { load(); }
+
+    [[nodiscard]] char operator*() const noexcept { return m_unit[m_at]; }
+
+    iterator &operator++() noexcept {
+      if (++m_at == m_len) {
+        RELOCO_UNSAFE("m_left > 0 while a unit is loaded, so the next byte is m_ptr + 1, at most one past the end") {
+          ++m_ptr;
+        }
+        --m_left;
+        load();
+      }
+      return *this;
+    }
+
+    [[nodiscard]] friend bool operator==(const iterator &a, const iterator &b) noexcept {
+      return a.m_left == b.m_left && a.m_at == b.m_at;
+    }
+    [[nodiscard]] friend bool operator!=(const iterator &a, const iterator &b) noexcept { return !(a == b); }
+
+  private:
+    void load() noexcept {
+      m_at = 0;
+      m_len = 0;
+      if (m_left == 0)
+        return;
+      unsigned char b = 0;
+      RELOCO_UNSAFE("m_left > 0 (checked above), so m_ptr is an element of the span") {
+        b = static_cast<unsigned char>(*m_ptr);
+      }
+      auto put = [this](char c) noexcept { m_unit[m_len++] = c; };
+      switch (b) {
+      case '\t':
+        put('\\');
+        put('t');
+        break;
+      case '\r':
+        put('\\');
+        put('r');
+        break;
+      case '\n':
+        put('\\');
+        put('n');
+        break;
+      case '\\':
+      case '\'':
+      case '"':
+        put('\\');
+        put(static_cast<char>(b));
+        break;
+      default:
+        if (b >= 0x20 && b <= 0x7E) {
+          put(static_cast<char>(b));
+        } else {
+          put('\\');
+          put('x');
+          const auto hex = [](unsigned v) noexcept { return static_cast<char>(v < 10 ? '0' + v : 'a' + (v - 10)); };
+          put(hex(b >> 4u));
+          put(hex(b & 0xFu));
+        }
+      }
+    }
+
+    const T *m_ptr;
+    std::size_t m_left;
+    array<char, 4> m_unit{};
+    unsigned char m_at = 0;
+    unsigned char m_len = 0;
+  };
+
+  span_escape_ascii(const T *ptr RELOCO_LIFETIMEBOUND, std::size_t size) noexcept : m_ptr(ptr), m_size(size) {}
+
+  [[nodiscard]] iterator begin() const noexcept { return iterator(m_ptr, m_size); }
+  [[nodiscard]] iterator end() const noexcept { return iterator(m_ptr, 0); }
+
+private:
+  const T *m_ptr;
+  std::size_t m_size;
 };
 
 template <typename T> class RELOCO_POINTER span {
@@ -909,6 +1022,7 @@ public:
   /**
    * @brief Returns the data pointer when the span is non-empty.
    */
+
   [[nodiscard]] result<T *> try_data() const & noexcept {
     if (empty())
       return reloco::unexpected(error::container_empty);
@@ -1292,6 +1406,40 @@ public:
     return span_rchunks<T>(m_ptr, m_size, chunk_size);
   }
 
+  /** @brief Rust `rchunks_exact`: like `rchunks`, but drops the short chunk at the front. */
+  [[nodiscard]] constexpr span_rchunks<T> rchunks_exact(std::size_t chunk_size) const & noexcept {
+    RELOCO_ASSERT(chunk_size > 0, "rchunks_exact size must be non-zero");
+    const std::size_t rem = m_size % chunk_size;
+    return span_rchunks<T>(pointer_at(rem), m_size - rem, chunk_size);
+  }
+
+  /** @brief The leading elements (fewer than @p chunk_size) that `rchunks_exact(chunk_size)` leaves out. */
+  [[nodiscard]] constexpr span<T> rchunks_exact_remainder(std::size_t chunk_size) const & noexcept {
+    RELOCO_ASSERT(chunk_size > 0, "rchunks_exact size must be non-zero");
+    return span<T>(m_ptr, m_size % chunk_size);
+  }
+
+  /** @brief Rust `split_inclusive`: like `split`, but each matching element ends the piece before it. */
+  template <typename Pred>
+  [[nodiscard]] constexpr span_split<T, std::decay_t<Pred>, false, true> split_inclusive(Pred &&pred) const & noexcept {
+    return span_split<T, std::decay_t<Pred>, false, true>(m_ptr, m_size, std::forward<Pred>(pred),
+                                                          static_cast<std::size_t>(-1));
+  }
+
+  /** @brief Rust `rsplit_inclusive`: `split_inclusive`, yielding the pieces from the back. */
+  template <typename Pred>
+  [[nodiscard]] constexpr span_split<T, std::decay_t<Pred>, true, true> rsplit_inclusive(Pred &&pred) const & noexcept {
+    return span_split<T, std::decay_t<Pred>, true, true>(m_ptr, m_size, std::forward<Pred>(pred),
+                                                         static_cast<std::size_t>(-1));
+  }
+
+  /** @brief Rust `rsplitn`: like `rsplit`, but yields at most @p max_pieces pieces; the last holds the rest. */
+  template <typename Pred>
+  [[nodiscard]] constexpr span_split<T, std::decay_t<Pred>, true> rsplitn(std::size_t max_pieces,
+                                                                          Pred &&pred) const & noexcept {
+    return span_split<T, std::decay_t<Pred>, true>(m_ptr, m_size, std::forward<Pred>(pred), max_pieces);
+  }
+
   /** @brief Rust `split`: sub-views separated by elements matching @p pred (see `span_split`). */
   template <typename Pred>
   [[nodiscard]] constexpr span_split<T, std::decay_t<Pred>, false>
@@ -1537,6 +1685,13 @@ public:
     return select_nth_unstable_by(nth, [](const T &a, const T &b) { return a < b; });
   }
 
+  /** @brief Rust `select_nth_unstable_by_key`: `select_nth_unstable` ordering by `key(element)`. */
+  template <typename KeyFn>
+  [[nodiscard]] std::tuple<span<T>, T &, span<T>> select_nth_unstable_by_key(std::size_t nth,
+                                                                             KeyFn key) const & noexcept {
+    return select_nth_unstable_by(nth, [&key](const T &a, const T &b) { return key(a) < key(b); });
+  }
+
   template <typename Less>
   [[nodiscard]] std::tuple<span<T>, T &, span<T>> select_nth_unstable_by(std::size_t nth, Less less) const & noexcept {
     static_assert(!std::is_const_v<T>, "select_nth_unstable requires a non-const span");
@@ -1752,6 +1907,72 @@ public:
   // ===== ASCII helpers (byte-like element types) =====
 
   /** @brief `true` if every byte is below 0x80. */
+  /** @brief Rust `<[u8]>::trim_ascii_start`: without leading ASCII whitespace (`u8::is_ascii_whitespace`). */
+  [[nodiscard]] constexpr span<T> trim_ascii_start() const & noexcept {
+    static_assert(is_byte_like_v<T>, "trim_ascii requires a byte-like span");
+    std::size_t i = 0;
+    while (i < m_size && is_ascii_whitespace_byte(i))
+      ++i;
+    return span<T>(pointer_at(i), m_size - i);
+  }
+
+  /** @brief Rust `<[u8]>::trim_ascii_end`: without trailing ASCII whitespace. */
+  [[nodiscard]] constexpr span<T> trim_ascii_end() const & noexcept {
+    static_assert(is_byte_like_v<T>, "trim_ascii requires a byte-like span");
+    std::size_t n = m_size;
+    while (n > 0 && is_ascii_whitespace_byte(n - 1))
+      --n;
+    return span<T>(m_ptr, n);
+  }
+
+  /** @brief Rust `<[u8]>::trim_ascii`: without leading or trailing ASCII whitespace. */
+  [[nodiscard]] constexpr span<T> trim_ascii() const & noexcept { return trim_ascii_start().trim_ascii_end(); }
+
+  /** @brief Rust `<[u8]>::escape_ascii`: the bytes as escaped characters (see `span_escape_ascii`). */
+  [[nodiscard]] span_escape_ascii<T> escape_ascii() const & noexcept {
+    static_assert(is_byte_like_v<T>, "escape_ascii requires a byte-like span");
+    return span_escape_ascii<T>(m_ptr, m_size);
+  }
+
+  /**
+   * @brief Rust `get_disjoint_mut`: mutable references to the elements at @p indices, all at once. Fails with
+   * `error::out_of_bounds` if an index is past the end and `error::invalid_argument` if two are equal (the
+   * references would alias). Every entry of the result is engaged.
+   */
+  template <std::size_t N>
+  [[nodiscard]] result<array<optional<T &>, N>>
+  try_get_disjoint_mut(const array<std::size_t, N> &indices) const & noexcept {
+    for (std::size_t i = 0; i < N; ++i) {
+      if (indices[i] >= m_size)
+        return reloco::unexpected(error::out_of_bounds);
+      for (std::size_t j = 0; j < i; ++j)
+        if (indices[j] == indices[i])
+          return reloco::unexpected(error::invalid_argument);
+    }
+    array<optional<T &>, N> out{};
+    RELOCO_UNSAFE("every index is in bounds and distinct (checked above), so each reference is to its own element") {
+      for (std::size_t i = 0; i < N; ++i)
+        out[i] = optional<T &>(m_ptr[indices[i]]);
+    }
+    return out;
+  }
+
+  /**
+   * @brief Rust `concat`: for a span of slices (anything with `data()` and `size()`), one vector of all their
+   * elements in order, allocated once from @p alloc.
+   */
+  template <typename Vec = void>
+  [[nodiscard]] auto try_concat(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) const noexcept {
+    return try_join_impl<Vec>(alloc, span<const slice_value_t<T>>());
+  }
+
+  /** @brief Rust `join`: like `try_concat`, with the elements of @p separator between the slices. */
+  template <typename Vec = void, typename Sep>
+  [[nodiscard]] auto try_join(const Sep &separator,
+                              allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) const noexcept {
+    return try_join_impl<Vec>(alloc, span<const slice_value_t<T>>(separator));
+  }
+
   [[nodiscard]] bool is_ascii() const noexcept {
     static_assert(is_byte_like_v<T>, "is_ascii requires a byte-like span");
     for (std::size_t i = 0; i < m_size; ++i) {
@@ -1802,6 +2023,47 @@ public:
   }
 
 private:
+  // Rust's u8::is_ascii_whitespace: space, tab, newline, form feed, carriage return (not vertical tab).
+  [[nodiscard]] constexpr bool is_ascii_whitespace_byte(std::size_t i) const noexcept {
+    RELOCO_UNSAFE("callers pass i < m_size, so m_ptr[i] is an element") {
+      const auto c = static_cast<unsigned char>(m_ptr[i]);
+      return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r';
+    }
+  }
+
+  template <typename Slice>
+  using slice_value_t = std::remove_const_t<std::remove_pointer_t<decltype(std::declval<const Slice &>().data())>>;
+
+  template <typename VecArg, typename Self = T, typename U = slice_value_t<Self>,
+            typename Vec = std::conditional_t<std::is_void_v<VecArg>, vector<U>, VecArg>>
+  [[nodiscard]] result<Vec> try_join_impl(allocator_ref alloc RELOCO_LIFETIMEBOUND, span<const U> sep) const noexcept {
+    constexpr std::size_t max = static_cast<std::size_t>(-1);
+    std::size_t total = 0;
+    for (const T &piece : *this) {
+      if (piece.size() > max - total)
+        return reloco::unexpected(error::out_of_range);
+      total += piece.size();
+    }
+    if (m_size > 1) {
+      if (sep.size() != 0 && m_size - 1 > (max - total) / sep.size())
+        return reloco::unexpected(error::out_of_range);
+      total += sep.size() * (m_size - 1);
+    }
+    auto out = Vec::try_allocate(alloc, total);
+    if (!out)
+      return reloco::unexpected(out.error());
+    bool first = true;
+    for (const T &piece : *this) {
+      if (!std::exchange(first, false) && !sep.empty()) {
+        if (auto added = out->try_append(sep); !added)
+          return reloco::unexpected(added.error());
+      }
+      if (auto added = out->try_append(span<const U>(piece)); !added)
+        return reloco::unexpected(added.error());
+    }
+    return out;
+  }
+
   [[nodiscard]] static constexpr unsigned char ascii_lower(unsigned char c) noexcept {
     return (c >= 'A' && c <= 'Z') ? static_cast<unsigned char>((c | 0x20u) & 0xFFu) : c;
   }
@@ -1813,6 +2075,29 @@ private:
   T *m_ptr;
   std::size_t m_size;
 };
+
+/**
+ * @brief Rust `as_flattened`: a span of arrays as one span of all their elements, in order. The arrays hold no
+ * padding (asserted), so their elements are contiguous.
+ */
+template <typename T, std::size_t N>
+[[nodiscard]] span<T> as_flattened(span<array<T, N>> arrays RELOCO_LIFETIMEBOUND) noexcept {
+  static_assert(sizeof(array<T, N>) == N * sizeof(T), "as_flattened needs arrays without padding");
+  RELOCO_UNSAFE("array<T, N> is exactly N contiguous T (asserted above), so the arrays' elements form one sequence "
+                "of size() * N elements") {
+    return span<T>(arrays.empty() ? nullptr : arrays.front().data(), arrays.size() * N);
+  }
+}
+
+/// `as_flattened` for a span of read-only arrays.
+template <typename T, std::size_t N>
+[[nodiscard]] span<const T> as_flattened(span<const array<T, N>> arrays RELOCO_LIFETIMEBOUND) noexcept {
+  static_assert(sizeof(array<T, N>) == N * sizeof(T), "as_flattened needs arrays without padding");
+  RELOCO_UNSAFE("array<T, N> is exactly N contiguous T (asserted above), so the arrays' elements form one sequence "
+                "of size() * N elements") {
+    return span<const T>(arrays.empty() ? nullptr : arrays.front().data(), arrays.size() * N);
+  }
+}
 
 /** @brief A one-element span over @p object, as Rust's `slice::from_ref` and `slice::from_mut`. */
 template <typename T> [[nodiscard]] constexpr span<T> from_ref(T &object RELOCO_LIFETIMEBOUND) noexcept {

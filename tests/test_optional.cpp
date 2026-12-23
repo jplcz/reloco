@@ -556,3 +556,17 @@ TEST(OptionalAsRefTest, BorrowsTheHeldValue) {
   const optional<std::string> empty;
   EXPECT_FALSE(empty.as_ref().has_value());
 }
+
+TEST(OptionalRustTest, GetOrInsertDefaultAndUnzip) {
+  reloco::optional<int> empty;
+  EXPECT_EQ(empty.get_or_insert_default(), 0);
+  EXPECT_TRUE(empty.has_value());
+  auto [a, b] = reloco::unzip(reloco::optional<std::pair<int, std::string>>(std::pair<int, std::string>(1, "x")));
+  ASSERT_TRUE(a && b);
+  EXPECT_EQ(*a, 1);
+  EXPECT_EQ(*b, "x");
+  auto [c, d] = reloco::unzip(reloco::optional<std::pair<int, int>>());
+  EXPECT_FALSE(c || d);
+  int value = 7;
+  EXPECT_EQ(*reloco::optional<int &>(value).copied(), 7);
+}

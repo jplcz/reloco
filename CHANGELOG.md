@@ -63,6 +63,21 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `try_allocate_cyclic_shared` (Rust's `Arc`); `unique_ptr` `try_get`, `try_get_mut`, `into_inner`;
   `rc::into_inner`; `rw_lock` `get_mut`, `into_inner`; `once::wait`; `join_handle::is_finished`;
   `available_parallelism()` (from the thread backend); `receiver::iter()`.
+- `vector` `pop`, `pop_if`, `try_extract_if`, `try_resize_with`, `try_shrink_to`, `try_append(vector&&)`;
+  `binary_heap` `try_peek_mut`, `from_vec`, `into_vec`, `as_slice`, `retain`, `try_append`, `try_drain`,
+  `try_shrink_to_fit`; maps `keys`, `values`, `contains_key`, `try_get_key_value`, `try_entry_or_default`;
+  `flat_hash_map::get_disjoint_mut`.
+- `span` `split_inclusive`, `rsplit_inclusive`, `rsplitn`, `rchunks_exact`, `select_nth_unstable_by_key`,
+  `try_get_disjoint_mut`, `try_concat`, `try_join`, `trim_ascii*`, `escape_ascii`; `as_flattened`.
+- `string_view` `rmatches`, `rmatch_indices`, `rsplit_terminator`, `split_ascii_whitespace`, `trim_ascii*`,
+  `char_indices`, `encode_utf16`, `escape_default`, `escape_unicode`, `floor_char_boundary`,
+  `ceil_char_boundary`; `string` `try_insert_str`, `try_insert_char`, `try_push_char`, `pop_char`,
+  `try_remove_char`, `try_shrink_to`, `try_from_utf8`.
+- Iterators: `scan`, `inspect`, `by_ref`, `cloned`, `copied`, `position`, `partition`, `reduce`, `max_by`,
+  `min_by`, `is_sorted*`, `cmp`, `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `try_rfold`; `peekable` `next_if`, `next_if_eq`,
+  `peek_mut`.
+- `result` `ok`, `err`, `copied`; `optional` `get_or_insert_default`, `unzip`, `optional<T &>::copied`;
+  `non_zero` checked/saturating arithmetic and bit queries; `duration::from_mins`, `from_hours`.
 - `cursor_front()` on owning lists; `flat_map`/`flat_set` `lower_bound`, `upper_bound`, `try_pop_first`,
   `try_pop_last`, `retain`; `spsc_ring_buffer::split()`; `sink::to<&T::write>(object)`.
 

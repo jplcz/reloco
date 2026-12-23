@@ -48,6 +48,7 @@
  * @endcode
  */
 
+#include "detail/assert.hpp"
 #include "detail/compat.hpp"
 #include "error.hpp"
 
@@ -89,6 +90,18 @@ public:
   }
 
   [[nodiscard]] static constexpr duration from_secs(std::uint64_t secs) noexcept { return duration(secs, 0); }
+
+  /** @brief Rust `Duration::from_mins`: @p mins minutes. Overflowing the seconds traps (Rust panics). */
+  [[nodiscard]] static constexpr duration from_mins(std::uint64_t mins) noexcept {
+    RELOCO_ASSERT(mins <= (std::numeric_limits<std::uint64_t>::max)() / 60U, "duration::from_mins overflows");
+    return duration(mins * 60U, 0);
+  }
+
+  /** @brief Rust `Duration::from_hours`: @p hours hours. Overflowing the seconds traps (Rust panics). */
+  [[nodiscard]] static constexpr duration from_hours(std::uint64_t hours) noexcept {
+    RELOCO_ASSERT(hours <= (std::numeric_limits<std::uint64_t>::max)() / 3600U, "duration::from_hours overflows");
+    return duration(hours * 3600U, 0);
+  }
 
   [[nodiscard]] static constexpr duration from_millis(std::uint64_t millis) noexcept {
     return duration(millis / 1'000ULL, static_cast<std::uint32_t>((millis % 1'000ULL) * 1'000'000ULL));
