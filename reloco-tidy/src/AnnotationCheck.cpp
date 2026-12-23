@@ -170,6 +170,17 @@ void AnnotationCheck::releaseIndexes(const FunctionDecl *fd) {
 }
 
 void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
+  if (Facts::markedUnbound(fd)) {
+    // Detaching a result from every borrow is Rust's lifetime transmute: only an unsafe function may do it, and its
+    // signature then states no lifetimes.
+    if (!inUnsafeTier(fd) && unboundRefused_.insert(fd->getCanonicalDecl()).second)
+      diag(fd->getLocation(), "RELOCO_UNBOUND_RESULT on %0, which is not unsafe: only an unsafe function (Rust's "
+                              "lifetime transmute) may give a result that borrows nothing; mark it "
+                              "RELOCO_UNSAFE(\"what callers ensure\")")
+          << fd;
+    if (inUnsafeTier(fd))
+      return;
+  }
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
   if (md && md->getParent()->isLambda()) {
     // A closure's signature is not inferred from its body where it would need `'static` (Rust: `|x: &i32|

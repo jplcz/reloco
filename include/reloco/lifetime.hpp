@@ -448,6 +448,19 @@
 #define RELOCO_UNSAFE(reason)
 #endif
 
+/**
+ * @def RELOCO_UNBOUND_RESULT
+ * @brief Marks an unsafe function whose result borrows nothing (Rust's lifetime transmute, or `slice::from_raw_parts`
+ * with an unbounded lifetime): reloco-tidy ties it to none of the arguments. Only on a RELOCO_UNSAFE function, whose
+ * callers then vouch for what the result refers to; reloco-annotation refuses it elsewhere. `reloco::unsafe_unbound`
+ * (mem.hpp) is the one reloco declares. Compiles to nothing for GCC/MSVC.
+ */
+#if defined(__clang__)
+#define RELOCO_UNBOUND_RESULT [[clang::annotate("reloco_unbound")]]
+#else
+#define RELOCO_UNBOUND_RESULT
+#endif
+
 // ============================================================================
 // GCC False-Positive Bounds-Checking Pragma Control Blocks
 // ============================================================================

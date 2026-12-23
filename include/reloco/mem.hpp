@@ -15,6 +15,8 @@
  * pattern `checked_value<T>::take()` exists to make safe.
  */
 
+#include "lifetime.hpp"
+
 #include <type_traits>
 #include <utility>
 
@@ -42,6 +44,21 @@ template <typename T>
                                                  std::is_nothrow_default_constructible_v<T>) {
   static_assert(std::is_default_constructible_v<T>, "reloco::take requires a default-constructible T");
   return replace(slot, T());
+}
+
+/**
+ * @brief Rust's lifetime transmute (`transmute::<&'a T, &'b T>`, or `slice::from_raw_parts` with an unbounded
+ * lifetime): the same view, tied to no borrow.
+ *
+ * For a C contract that keeps memory valid longer than any borrow can say, such as dladdr's names (valid until the
+ * object is closed, not only while the loader lock is held). Unsafe: callers ensure that what @p view refers to
+ * outlives every use of the result.
+ */
+template <typename View>
+[[nodiscard]] RELOCO_UNSAFE("callers ensure what view refers to outlives every use of the result")
+RELOCO_UNBOUND_RESULT constexpr View unsafe_unbound(View view) noexcept {
+  static_assert(std::is_trivially_copyable_v<View>, "reloco::unsafe_unbound takes a view, not an owner");
+  return view;
 }
 
 } // namespace reloco

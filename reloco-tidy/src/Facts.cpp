@@ -2151,7 +2151,9 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
         break;
       v = ic->getSubExpr()->IgnoreParens();
     }
-    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(v); ic && ic->getCastKind() == CK_LValueToRValue) {
+    // std::bit_cast's read of its argument's value is a read as well.
+    if (const auto *ic = llvm::dyn_cast<CastExpr>(v);
+        ic && (ic->getCastKind() == CK_LValueToRValue || ic->getCastKind() == CK_LValueToRValueBitCast)) {
       // Reading a value stored in the origin (a member, an element) copies what the origin carries; only an
       // owned pointer read this way still points into the origin itself.
       const Expr *read = strip(ic->getSubExpr());
@@ -2233,9 +2235,14 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (const auto *da = llvm::dyn_cast<CXXDefaultArgExpr>(e))
     return flows(da->getExpr(), o, depth + 1);
   if (const auto *il = llvm::dyn_cast<InitListExpr>(e)) {
-    for (const Expr *i : il->inits())
+    for (const Expr *i : il->inits()) {
+      // A value that cannot carry a borrow (an integer read out of a view) brings none along; a reference member
+      // binds a glvalue, which still does.
+      if (i->isPRValue() && !carrier(i->getType()))
+        continue;
       if (flows(i, o, depth + 1))
         return true;
+    }
     return false;
   }
   if (const auto *ne = llvm::dyn_cast<CXXNewExpr>(e))
@@ -3107,8 +3114,28 @@ bool Facts::storesThisInto(const FunctionDecl *fd, unsigned j, bool itself) {
   return settle(stores_, key, result, before);
 }
 
+bool Facts::markedUnbound(const FunctionDecl *fd) {
+  auto marked = [](const FunctionDecl *f) {
+    for (const FunctionDecl *r : f->redecls())
+      for (const auto *a : r->specific_attrs<AnnotateAttr>())
+        if (a->getAnnotation() == "reloco_unbound")
+          return true;
+    return false;
+  };
+  if (!fd)
+    return false;
+  if (marked(fd))
+    return true;
+  const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
+  return pattern && marked(pattern);
+}
+
+bool Facts::unboundResult(const FunctionDecl *fd) { return markedUnbound(fd) && inUnsafeTier(fd); }
+
 bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   if (!fd || i >= fd->getNumParams() || !carrier(fd->getParamDecl(i)->getType()))
+    return false;
+  if (unboundResult(fd)) // Rust's lifetime transmute: the caller vouches for what the result refers to
     return false;
   if (llvm::isa<CXXConstructorDecl>(fd))
     return storesParam(fd, i, itself);
@@ -3204,8 +3231,13 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
     }
     return levelOf(ic->getSubExpr(), o, depth + 1);
   }
-  if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
+  if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {
+    // std::bit_cast reads the value and copies its bits (Rust's transmute_copy): the result carries what the value
+    // does, never the place it was read from (`bit_cast<T *>(address)` borrows nothing).
+    if (ce->getCastKind() == CK_LValueToRValueBitCast)
+      return addLevel(levelOf(ce->getSubExpr(), o, depth + 1), 1);
     return levelOf(ce->getSubExpr(), o, depth + 1);
+  }
   // What a pointer value read from a member refers to: the member's own place when its class may own it (an owned
   // pointer's target is the object's memory), else what the value refers to.
   auto behind = [&](const Expr *ptr) {

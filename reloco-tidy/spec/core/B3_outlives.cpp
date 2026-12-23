@@ -14,6 +14,9 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <algorithm>
+#include <bit>
+
 using rules::sink;
 
 // case: bad pointer_to_inner_scope run
@@ -179,4 +182,24 @@ void bad_item_of_a_view_outlives_the_storage() {
   RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") {
     sink(*first);
   } // expect: reloco-borrow @dies
+}
+
+// case: good pointer_from_an_address
+// An address cast to a pointer (Rust's `addr as *const u8`) borrows nothing, not even the temporary the address was.
+void good_pointer_from_an_address(unsigned long from, unsigned long to, unsigned long start) {
+  RULES_UNSAFE("both addresses name live buffers of 16 bytes") {
+    const auto *const source = std::bit_cast<const std::byte *>(from + start);
+    auto *const target = std::bit_cast<std::byte *>(to + start);
+    std::copy(source, source + 16, target);
+  }
+}
+
+// case: bad pointer_cast_keeps_its_borrow
+// The bits of a pointer still point where they did: a bit_cast copy borrows what the pointer borrowed.
+const std::byte *bad_pointer_cast_keeps_its_borrow() {
+  const long local = 4;
+  const long *const address = &local; // expect: reloco-borrow @dies
+  RULES_UNSAFE("a byte pointer may alias any object") {
+    return std::bit_cast<const std::byte *>(address); // expect: reloco-borrow @dies
+  }
 }

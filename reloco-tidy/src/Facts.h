@@ -209,6 +209,11 @@ public:
   static bool namedParamInner(const clang::FunctionDecl *fd, unsigned i);
   // A RELOCO_LT name on parameter `i` that the result names: the result borrows the argument itself.
   static bool namedParamOuter(const clang::FunctionDecl *fd, unsigned i);
+  // RELOCO_UNBOUND_RESULT on a declaration of `fd`, or of the template it was instantiated from.
+  static bool markedUnbound(const clang::FunctionDecl *fd);
+  // An unsafe function marked RELOCO_UNBOUND_RESULT (Rust's lifetime transmute): its result borrows nothing. The mark
+  // on a safe function is refused (reloco-annotation) and means nothing.
+  static bool unboundResult(const clang::FunctionDecl *fd);
   // The level RELOCO_LT_INNER names: what the parameter's referents carry, one level below them. A reference
   // parameter's referent is the argument itself (level 0), so its borrows are level 1 (Rust's
   // `v: &'v View<'m>` -> `&'m str`); a view taken by value refers to its elements (level 1), whose own borrows are

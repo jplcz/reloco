@@ -517,3 +517,60 @@ std::string_view d1_through_statement_expression(std::string_view text) { // exp
   });
   return head;
 }
+
+// case: bad unbound_result_on_a_safe_function
+// Only an unsafe function may detach its result from every borrow: on a safe one the mark is refused.
+template <typename View>
+RULES_UNBOUND_RESULT View d1_unbound(View view) noexcept { // expect: reloco-annotation
+  return view;
+}
+inline const char *bad_unbound_result_on_a_safe_function(const char *name [[clang::lifetimebound]]) {
+  return d1_unbound(name);
+}
+
+// case: good unbound_view_stored_through_a_parameter
+// What an unsafe RELOCO_UNBOUND_RESULT function returns borrows nothing, so storing it keeps no parameter.
+namespace d1u {
+template <typename View>
+RULES_UNSAFE("callers ensure what view refers to outlives every use of the result")
+RULES_UNBOUND_RESULT View unbound(View view) noexcept {
+  return view;
+}
+struct report {
+  const char *name = nullptr;
+};
+} // namespace d1u
+inline void good_unbound_view_stored_through_a_parameter(const char *const &name, d1u::report &out) {
+  RULES_UNSAFE("the caller's name outlives the report (its contract)") { out = d1u::report{d1u::unbound(name)}; }
+}
+
+// case: good plain_fields_of_a_view_stored_through_a_parameter
+// An integer read out of a view carries no borrow: building a carrier from such fields alone keeps no parameter.
+namespace d1u {
+struct [[gsl::Pointer]] found {
+  unsigned id = 0;
+  const char *name = nullptr;
+};
+class table {
+public:
+  [[nodiscard]] found lookup() const [[clang::lifetimebound]] { return found{1, name_}; }
+
+private:
+  char name_[4] = {'a', 0, 0, 0};
+};
+} // namespace d1u
+inline void good_plain_fields_of_a_view_stored_through_a_parameter(const d1u::table *t, d1u::found &out) {
+  RULES_UNSAFE("t points at a live table (the caller's contract)") {
+    const d1u::found f = t->lookup();
+    out = d1u::found{.id = f.id};
+  }
+}
+
+// case: bad view_field_stored_through_a_parameter
+// The view itself, stored the same way, keeps what the pointer points to.
+inline void bad_view_field_stored_through_a_parameter(const d1u::table *t, d1u::found &out) { // expect: reloco-annotation
+  RULES_UNSAFE("t points at a live table (the caller's contract)") {
+    const d1u::found f = t->lookup();
+    out = d1u::found{.id = f.id, .name = f.name};
+  }
+}

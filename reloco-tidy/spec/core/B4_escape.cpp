@@ -16,6 +16,9 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <string>
+#include <string_view>
+
 using rules::sink;
 
 // case: bad return_ref_to_local run
@@ -163,4 +166,34 @@ void note() {
 void bad_stored_in_global() {
   b4_global::note();
   RULES_UNSAFE("assumes the pointer is still valid: the borrow check shows it is not") { sink((*b4_global::last)[0]); }
+}
+
+// case: good unbound_view_escapes
+// Rust's lifetime transmute: an unsafe function marked RELOCO_UNBOUND_RESULT returns a view that borrows nothing, and
+// the unsafe block that calls it vouches for what the view refers to (a C contract longer than any borrow; here only
+// the analysis is shown, the view is never read).
+namespace b4 {
+template <typename View>
+RULES_UNSAFE("callers ensure what view refers to outlives every use of the result")
+RULES_UNBOUND_RESULT View unbound(View view) noexcept {
+  return view;
+}
+class named_guard {
+public:
+  [[nodiscard]] std::string_view view() const [[clang::lifetimebound]] { return name_; }
+
+private:
+  std::string name_ = "kept";
+};
+} // namespace b4
+std::string_view good_unbound_view_escapes() {
+  const b4::named_guard guard;
+  RULES_UNSAFE("for the analysis only: callers never read the view") { return b4::unbound(guard.view()); }
+}
+
+// case: bad view_escapes_without_unbound
+// The same view without the transmute borrows the guard, which dies on return.
+std::string_view bad_view_escapes_without_unbound() {
+  const b4::named_guard guard;
+  return guard.view(); // expect: reloco-borrow
 }

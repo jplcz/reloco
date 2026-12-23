@@ -82,6 +82,7 @@ private:
   Facts facts_;
   llvm::DenseSet<const clang::Decl *> namedChecked_; // functions and classes whose named lifetimes were checked
   llvm::DenseSet<const clang::Attr *> badIndex_;     // RELOCO_FREES indexes past the parameters, reported once
+  llvm::DenseSet<const clang::Decl *> unboundRefused_; // RELOCO_UNBOUND_RESULT on safe functions, reported once
   std::shared_ptr<UnsafeRegions> regions_ = std::make_shared<UnsafeRegions>();
   llvm::MapVector<const clang::FunctionDecl *, FunctionHints> functions_;
   llvm::MapVector<const clang::CXXRecordDecl *, ClassHints> classes_;
