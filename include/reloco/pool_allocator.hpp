@@ -164,6 +164,7 @@ public:
    */
   ~pool_allocator_context() noexcept { release_all_slabs(); }
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] result<mem_block> try_allocate_block(std::size_t bytes, std::size_t alignment) const noexcept {
     // This pool never services a request outside its one fixed size
     // class -- neither bigger nor more aligned than what it was
@@ -281,6 +282,7 @@ template <typename Lock> struct pool_allocator_tag {};
 template <typename Lock> struct allocator_traits<pool_allocator_tag<Lock>> {
   using context_type = pool_allocator_context<Lock>;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

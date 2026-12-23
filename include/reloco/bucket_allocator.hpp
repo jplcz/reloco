@@ -157,6 +157,7 @@ public:
   bucket_allocator_context(bucket_allocator_context &&) = delete;
   bucket_allocator_context &operator=(bucket_allocator_context &&) = delete;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] result<mem_block> try_allocate_block(std::size_t bytes, std::size_t alignment) const noexcept {
     const std::size_t idx = find_bucket(bytes);
     if (idx == bucket_count) {
@@ -307,6 +308,7 @@ template <typename Lock, std::size_t... BucketSizes>
 struct allocator_traits<bucket_allocator_tag<Lock, BucketSizes...>> {
   using context_type = bucket_allocator_context<Lock, BucketSizes...>;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

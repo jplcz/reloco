@@ -111,6 +111,7 @@ public:
   ~arena_allocator_context() { release(); }
 
   /** @brief Bump-allocates @p bytes at @p alignment, taking a new block when the current one is full. */
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes,
                                                       std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
 
@@ -182,6 +183,7 @@ private:
 template <> struct allocator_traits<arena_allocator_tag> {
   using context_type = arena_allocator_context;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

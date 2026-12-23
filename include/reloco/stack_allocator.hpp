@@ -59,9 +59,11 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
 template <> struct allocator_traits<stack_allocator_tag> {
   using context_type = stack_allocator_context;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static RELOCO_API result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                              std::size_t alignment) noexcept;
 
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
   static void deallocate(value_ref<const context_type>, void *, std::size_t) noexcept {
     // Stack allocator doesn't free individual blocks. Reclaimed via reset() on the context.
   }

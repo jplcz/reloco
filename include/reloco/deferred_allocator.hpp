@@ -132,6 +132,7 @@ struct deferred_allocator_tag {};
 template <> struct allocator_traits<deferred_allocator_tag> {
   using context_type = deferred_allocator_context;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

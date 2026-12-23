@@ -114,6 +114,7 @@ public:
    */
   [[nodiscard]] RELOCO_API result<void> add_pool(span<std::byte> memory RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] RELOCO_API result<mem_block> allocate(std::size_t bytes,
                                                       std::size_t alignment) const noexcept RELOCO_LIFETIMEBOUND;
   RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards")
@@ -240,6 +241,7 @@ private:
 template <> struct allocator_traits<tlsf_allocator_tag> {
   using context_type = tlsf_allocator_context;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

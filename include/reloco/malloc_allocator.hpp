@@ -636,6 +636,7 @@ template <typename Lock> struct malloc_allocator_tag {};
 template <typename Lock> struct allocator_traits<malloc_allocator_tag<Lock>> {
   using context_type = malloc_allocator_context<Lock>;
 
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static result<mem_block> allocate(value_ref<const context_type> ctx, std::size_t bytes,
                                                   std::size_t alignment) noexcept {
     RELOCO_UNSAFE(

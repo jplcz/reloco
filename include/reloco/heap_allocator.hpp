@@ -63,6 +63,7 @@ template <> struct allocator_traits<heap_allocator_tag> {
    * @param alignment Requested alignment; must be a power of two.
    * @return The allocated block, or `error::allocation_failed`.
    */
+  RELOCO_UNSAFE("callers free the block exactly once, through this allocator")
   [[nodiscard]] static RELOCO_API result<mem_block> allocate(std::size_t bytes, std::size_t alignment) noexcept;
 
   /**
