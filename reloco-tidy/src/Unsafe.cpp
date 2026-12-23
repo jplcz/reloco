@@ -118,11 +118,13 @@ bool unsafeToCall(const clang::FunctionDecl *fd) {
     return false;
   // A closure's call operator, or a member of a class local to a function, takes only its own mark.
   bool local = false;
-  for (const clang::DeclContext *dc = fd->getLexicalDeclContext(); dc && !dc->isFileContext(); dc = dc->getLexicalParent())
+  for (const clang::DeclContext *dc = fd->getLexicalDeclContext(); dc && !dc->isFileContext();
+       dc = dc->getLexicalParent())
     local = local || dc->isFunctionOrMethod();
   if (!local)
     return inUnsafeTier(fd);
-  for (const clang::FunctionDecl *f : {fd, static_cast<const clang::FunctionDecl *>(fd->getTemplateInstantiationPattern())})
+  for (const clang::FunctionDecl *f :
+       {fd, static_cast<const clang::FunctionDecl *>(fd->getTemplateInstantiationPattern())})
     if (f)
       for (const clang::FunctionDecl *r : f->redecls())
         if (unsafeMark(r))
