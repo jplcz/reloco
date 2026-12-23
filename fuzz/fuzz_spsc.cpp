@@ -130,10 +130,11 @@ void producer_op(std::uint8_t choice) {
     wrote = fresh(k);
     const reloco::span<value> c1 = tx.chunk1();
     const reloco::span<value> c2 = tx.chunk2();
-    for (std::size_t i = 0; i < k; ++i) {
-      (i < c1.size() ? c1[i] : c2[i - c1.size()]) = wrote[i];
-    }
-    tx.commit(k);
+    const reloco::span<const value> src(wrote);
+    const std::size_t n1 = std::min(k, c1.size());
+    c1.first(n1).copy_from(src.first(n1));
+    c2.first(k - n1).copy_from(src.subspan(n1, k - n1));
+    std::move(tx).commit(k);
     ok = true;
     break;
   }
@@ -215,7 +216,7 @@ void consumer_op(std::uint8_t choice) {
     w.held_values.assign(w.published.begin(), w.published.begin() + static_cast<std::ptrdiff_t>(avail));
     check_held();
     const std::size_t k = std::min<std::size_t>((choice >> 3U) % 6U, avail);
-    tx.consume(k); // the release point: the producer may run inside, and must not touch what is held
+    std::move(tx).consume(k); // the release point: the producer may run inside, and must not touch what is held
     w.held1 = {};
     w.held2 = {};
     const std::vector<value> got = w.held_values;
