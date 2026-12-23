@@ -15,6 +15,7 @@
 #include "rules.hpp"
 
 #include <reloco/flat_map.hpp>
+#include <reloco/json.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/rc.hpp>
 #include <reloco/slot_map.hpp>
@@ -355,4 +356,25 @@ void good_handle_coerced_to_read_only_twice(b1lib::parts &p) {
   const b1lib::viewer v(r);
   b1lib::look(r);
   sink(v.a());
+}
+
+// case: good optional_reference_walk_writes_through_itself
+// Option<&mut Json> walking down a document: a value built from what `node` reaches is stored through `node`, and
+// `node` moves on to a child (`node = next`), as Rust's NLL accepts.
+void good_optional_reference_walk_writes_through_itself(reloco::json &root) {
+  reloco::optional<reloco::json &> node = root;
+  for (int depth = 0; depth < 3; ++depth) {
+    if (node->is_null()) {
+      *node = reloco::json::object(node->get_allocator());
+    }
+    reloco::result<reloco::json &> next = node->try_at("child");
+    if (!next) {
+      next = node->try_set("child", reloco::json(nullptr));
+    }
+    if (!next) {
+      return;
+    }
+    node = next.value();
+  }
+  sink(node->is_null());
 }

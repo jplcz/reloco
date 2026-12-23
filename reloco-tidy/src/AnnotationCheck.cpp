@@ -123,6 +123,19 @@ bool rawAddressFn(const FunctionDecl *fd) {
   return false;
 }
 
+// An unsafe function whose result is a raw handle (a pointer, `mem_block`), or one inside a result or optional
+// (`result<mem_block>`): Rust's `unsafe fn alloc(..) -> *mut u8`, whose result carries no lifetime.
+bool rawUnsafeResult(const FunctionDecl *fd) {
+  if (!inUnsafeTier(fd))
+    return false;
+  QualType t = fd->getReturnType();
+  if (const auto *ts = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(t->getAsCXXRecordDecl());
+      ts && ts->getTemplateArgs().size() >= 1 && ts->getTemplateArgs()[0].getKind() == TemplateArgument::Type &&
+      ts->getIdentifier() && (ts->getName() == "expected" || ts->getName() == "optional") && !ts->isInStdNamespace())
+    t = ts->getTemplateArgs()[0].getAsType();
+  return rawHandle(t);
+}
+
 void note(bool needed, bool justified, bool written, bool &n, bool &j, bool &w, bool &seen) {
   n |= needed;
   j |= justified;
@@ -272,7 +285,8 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     }
     Hint &b = h.bound[i];
     // A raw address (`reloco::ptr::from_mut`, Rust's `ptr::from_mut(&mut x) -> *mut T`): the pointer has no lifetime.
-    if (rawAddressFn(fd))
+    // So has a raw block an unsafe function hands out (`allocate`, Rust's `GlobalAlloc::alloc -> *mut u8`).
+    if (rawAddressFn(fd) || rawUnsafeResult(fd))
       continue;
     const bool inner = flows && !itself && !ctor && facts_.paramFlowsInner(fd, i);
     b.inner |= inner;
@@ -345,7 +359,7 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     const bool object = (from & static_cast<int>(Facts::ResultFrom::object)) != 0;
     // An unsafe raw getter (`unsafe_data()`) carries no lifetime, as Vec::as_ptr's; lifetimebound there is allowed,
     // not required: clang then still catches a pointer taken from a temporary.
-    const bool rawUnsafe = inUnsafeTier(md) && md->getReturnType()->isPointerType();
+    const bool rawUnsafe = rawUnsafeResult(md);
     note(object && !returnsSelf(md), from != 0 || rawUnsafe, Facts::thisBound(fd), h.boundThis.needed,
          h.boundThis.justified, h.boundThis.written, h.boundThis.seen);
   }

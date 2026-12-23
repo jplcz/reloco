@@ -15,6 +15,7 @@
 
 #include <reloco/arena_allocator.hpp>
 #include <reloco/malloc_allocator.hpp>
+#include <reloco/value_ref.hpp>
 #include <reloco/vector.hpp>
 
 #include <mutex>
@@ -61,4 +62,27 @@ void good_swap_across_allocators() {
   for (int i = 0; i < 64; ++i)
     (void)a.try_push_back(i);
   sink(a[0]);
+}
+
+// case: good raw_block_from_an_unsafe_allocate_needs_no_lifetimebound
+// Rust's `unsafe fn alloc(&self, ..) -> *mut u8`: a raw block carries no lifetime, so an allocator trait handing on
+// its context's blocks says nothing about the context.
+namespace e4 {
+struct block_source {
+  RELOCO_UNSAFE("callers free the block exactly once, through this source")
+  [[nodiscard]] reloco::result<reloco::mem_block> take(std::size_t bytes) const noexcept RELOCO_LIFETIMEBOUND {
+    return reloco::mem_block{.ptr = nullptr, .size = bytes};
+  }
+};
+RELOCO_UNSAFE("callers free the block exactly once, through this source")
+[[nodiscard]] inline reloco::result<reloco::mem_block> take_from(reloco::value_ref<const block_source> source,
+                                                                 std::size_t bytes) noexcept {
+  RELOCO_UNSAFE("the block is the caller's to free") { return source->take(bytes); }
+}
+} // namespace e4
+void good_raw_block_from_an_unsafe_allocate_needs_no_lifetimebound() {
+  const e4::block_source source;
+  RELOCO_UNSAFE("the block is null, nothing to free") {
+    sink(e4::take_from(reloco::value_ref(source), 16).has_value());
+  }
 }

@@ -195,3 +195,29 @@ void good_closure_capturing_this_lends_the_object() {
   const b7::ref_t r = o.view();
   sink(r.get());
 }
+
+// case: good closure_called_where_made_returns_an_unrelated_view run
+// Rust infers a closure's result from its body: a view of other memory borrows nothing of the captures, so the
+// captured vector may grow while the view lives.
+void good_closure_called_where_made_returns_an_unrelated_view() {
+  toy::vec<int> v;
+  v.push(7);
+  toy::vec<int> other;
+  other.push(8);
+  const toy::span<const int> view = [&v, &other] {
+    sink(v[0]);
+    return toy::span<const int>(other);
+  }();
+  v.push(9);
+  sink(view[0]);
+}
+
+// case: bad closure_called_where_made_returns_a_view_of_its_capture
+// The same closure returning a view of the capture: growing the vector invalidates it.
+void bad_closure_called_where_made_returns_a_view_of_its_capture() {
+  toy::vec<int> v;
+  v.push(7);
+  const toy::span<const int> view = [&v] { return toy::span<const int>(v); }(); // expect: reloco-borrow @a
+  v.push(9);                                                                    // expect: reloco-borrow @a
+  sink(view[0]);
+}

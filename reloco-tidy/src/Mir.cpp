@@ -735,6 +735,7 @@ private:
         return;
       if (ctor->isCopyOrMoveConstructor() && ce->getNumArgs() >= 1) {
         copyOf(ce->getArg(0), out);
+        reborrowHandle(ce->getArg(0), out);
         return;
       }
       const size_t first = out.size();
@@ -816,13 +817,6 @@ private:
       else {
         out.push_back({Source::copy, p->root});
         selectFieldSlot(*p, out.back());
-        // A copy of a `&mut`-like handle (`value_ref<T>`) is a reborrow of what it refers to (Rust: `&mut T` is not
-        // Copy; `let s: &mut T = r;` reborrows `*r`), so using the source while the copy is in use conflicts.
-        if (p->path.empty() && mutableHandle(e->getType())) {
-          Place referent = *p;
-          referent.deref = true;
-          out.push_back({Source::loan, newLoan(referent, e->getBeginLoc())});
-        }
       }
       return;
     }
@@ -835,6 +829,22 @@ private:
 
   // A constructor of a read-only pointer class taking a `&mut`-like handle (`value_ref<const T>(value_ref<T>)`):
   // Rust's coercion of `&mut T` to `&T`, which reborrows shared and lends nothing mutably.
+  // A copy of a `&mut`-like handle local (`value_ref<T>`) is a reborrow of what it refers to (Rust: `&mut T` is not
+  // Copy; `let s: &mut T = r;` reborrows `*r`), so using the source while the copy is in use conflicts.
+  void reborrowHandle(const Expr *e, Sources &out) {
+    auto p = placeOf(e);
+    if (!p || p->deref || !p->path.empty() || body_.locals[p->root].temp || !mutableHandle(e->getType()))
+      return;
+    p->deref = true;
+    out.push_back({Source::loan, newLoan(*p, e->getBeginLoc())});
+  }
+
+  // A call that takes a `&mut`-like handle argument as a lend (Rust: passing `&mut *r`): not one that stores it as
+  // the value it builds or is assigned (`node = next`, Rust's move of the reborrow into `node`).
+  static bool lendsHandles(const FunctionDecl *fd) {
+    return !llvm::isa<CXXConstructorDecl>(fd) && fd->getOverloadedOperator() != OO_Equal;
+  }
+
   static bool readOnlyCoercion(const FunctionDecl *fd) {
     const auto *ctor = llvm::dyn_cast_or_null<CXXConstructorDecl>(fd);
     if (!ctor || ctor->getNumParams() != 1 || !mutableHandle(ctor->getParamDecl(0)->getType()))
@@ -961,9 +971,13 @@ private:
       return;
     const auto *closure = md->getParent();
     if (closure->isLambda()) {
-      // What a closure's result refers to comes from its captures.
-      if (auto p = placeOf(obj); p && facts_.carrier(md->getReturnType()) && !closureResult(*p, md, obj, out))
-        out.push_back({Source::copyStrong, p->root});
+      // What a closure's result refers to comes from its captures: a closure local's, or a lambda's called where it
+      // is made (`auto r = [&v] { return f(v); }();`), as Rust infers a closure's result from its body.
+      if (auto p = placeOf(obj); p && facts_.carrier(md->getReturnType())) {
+        const LambdaExpr *le = closureOf(obj);
+        if (!le || !closureResultOf(le, md, obj->getBeginLoc(), out))
+          out.push_back({Source::copyStrong, p->root});
+      }
       // A coroutine lambda's frame reads its captures through the closure object, which must outlive the frame
       // (Rust: an async closure's future borrows the closure), and keeps its reference parameters.
       if (const FunctionDecl *def = md->getDefinition();
@@ -1606,7 +1620,7 @@ private:
     bool handles = false;
     for (auto [p, a] : others)
       handles = handles || (!fd->getParamDecl(p)->getType()->isReferenceType() &&
-                            mutableHandle(fd->getParamDecl(p)->getType()) && !readOnlyCoercion(fd));
+                            mutableHandle(fd->getParamDecl(p)->getType()) && lendsHandles(fd));
     auto hold = [&](bool closures) {
       if (effects.empty() && closureWrites.empty() && !handles)
         return;
@@ -1649,7 +1663,7 @@ private:
           continue;
         // A `&mut`-like handle parameter (`value_ref<T>`) lends what the argument refers to mutably, whatever the
         // body does with it, as a `&mut T` parameter does: the handle's referent is written by the call.
-        const bool handle = !pt->isReferenceType() && mutableHandle(pt) && !readOnlyCoercion(fd);
+        const bool handle = !pt->isReferenceType() && mutableHandle(pt) && lendsHandles(fd);
         if (auto q = placeOf(a->IgnoreImplicit()); handle && q && !q->deref && q->path.empty() &&
                                                    mutableHandle(a->IgnoreImplicit()->getType())) {
           Op write{Op::write};
@@ -2451,15 +2465,6 @@ private:
   // `ts` borrows, not a borrow of `ts`): a borrow of a by-reference capture the result refers to, what the capture
   // carries when the result carries only that. False when the closure is not a local lambda seen here, or it holds
   // `this` or a by-copy capture that borrows: then the result carries everything the closure does.
-  bool closureResult(const Place &p, const CXXMethodDecl *md, const Expr *obj, Sources &out) {
-    if (p.deref || !p.path.empty())
-      return false;
-    auto it = closures_.find(p.root);
-    if (it == closures_.end())
-      return false;
-    return closureResultOf(it->second, md, obj->getBeginLoc(), out);
-  }
-
   // What calling @p le through @p md returns borrows: of each capture, what the body's result reaches (Rust infers
   // a closure's result from its body). False when that cannot be told (a by-copy capture that carries borrows).
   bool closureResultOf(const LambdaExpr *le, const CXXMethodDecl *md, SourceLocation at, Sources &out) {

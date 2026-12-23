@@ -60,7 +60,7 @@ bool rawHandle(clang::QualType t);
 
 // A pointer class that is a safe mutable reference (Rust's `&mut T`, as `value_ref<T>`): its `operator->` is safe and
 // reaches a non-const object. A raw pointer class (`value_ptr`, whose deref is unsafe) is Copy, as `*mut T` is; an
-// iterator (std's or a library's, as it moves) is a position.
+// iterator (std's or a library's, as it moves) is a position; a guard (with a destructor) is moved.
 bool mutableHandle(clang::QualType t);
 
 } // namespace reloco::tidy

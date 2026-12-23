@@ -19,6 +19,7 @@
 #include "rules.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -318,4 +319,31 @@ void bad_find_result_is_the_input_iterator() {
     at = std::find(text.begin(), text.end(), 'x'); // expect: reloco-borrow
   }
   sink(at == std::string::const_iterator{});
+}
+
+// case: good directory_iterator_keeps_no_borrow_of_its_path
+// Rust's `fs::read_dir(path)` returns a ReadDir that owns its stream: the path (here a temporary converted from a
+// string) is not borrowed, and an entry's path copied out is owned.
+void good_directory_iterator_keeps_no_borrow_of_its_path() {
+  const std::string dir = ".";
+  int n = 0;
+  for (const auto &entry : std::filesystem::directory_iterator(dir)) {
+    static_cast<void>(entry);
+    ++n;
+  }
+  std::filesystem::path first;
+  RULES_UNSAFE("the directory is not empty: the iterator is not the end one") {
+    first = std::filesystem::directory_iterator(dir)->path();
+  }
+  sink(n + static_cast<int>(first.empty()));
+}
+
+// case: bad directory_entry_outlives_its_iterator
+// The entry lives in the iterator's stream: a reference to it dangles once a temporary iterator is gone.
+void bad_directory_entry_outlives_its_iterator() {
+  const std::filesystem::path dir = ".";
+  RULES_UNSAFE("the directory is not empty: the iterator is not the end one") {
+    const std::filesystem::path &p = std::filesystem::directory_iterator(dir)->path(); // expect: reloco-borrow
+    sink(static_cast<int>(p.empty()));
+  }
 }

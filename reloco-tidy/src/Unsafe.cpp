@@ -126,7 +126,8 @@ bool mutableHandle(clang::QualType t) {
   // A std iterator is a position (a begin/end pair names one range), not a `&mut`: clang infers its pointer class,
   // where a library declares its own.
   const auto *pointer = rd && rd->hasDefinition() ? rd->getDefinition()->getAttr<clang::PointerAttr>() : nullptr;
-  if (!pointer || pointer->isImplicit())
+  // A guard (a destructor ends its lease, Rust's `RefMut`) is moved, not reborrowed: views through it borrow it.
+  if (!pointer || pointer->isImplicit() || !rd->getDefinition()->hasTrivialDestructor())
     return false;
   bool mutableArrow = false;
   for (const clang::CXXMethodDecl *md : rd->getDefinition()->methods()) {

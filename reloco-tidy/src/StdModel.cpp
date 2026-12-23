@@ -57,6 +57,10 @@ Facts::StdKind kindOfName(llvm::StringRef name) {
       // single values
       .Cases({"optional", "expected", "variant", "tuple", "pair", "unique_ptr", "indirect", "polymorphic"}, K::owner)
       .Cases({"single_view", "owning_view", "future", "promise", "basic_regex"}, K::owner)
+      // std::filesystem: a path and an entry own their text; a directory iterator co-owns its directory stream
+      // (Rust's ReadDir), so what `*` and `->` give borrows the iterator, never the path it was opened from
+      .Cases({"path", "directory_entry"}, K::owner)
+      .Cases({"directory_iterator", "recursive_directory_iterator"}, K::shared)
       // type erased
       .Cases({"function", "move_only_function", "copyable_function", "any", "packaged_task"}, K::erased)
       // co-owners
@@ -213,9 +217,9 @@ std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
   return false;
 }
 
-// A standard library iterator (any std class with an `iterator_category`): pointer-like, its `*`, `->` and `[]`
-// hand out what it points into, the container it borrows, not the iterator itself; also when their bodies are not
-// instantiated in the translation unit.
+// A standard library iterator (any std class with an `iterator_category`, other than the classes listed above):
+// pointer-like, its `*`, `->` and `[]` hand out what it points into, the container it borrows, not the iterator
+// itself; also when their bodies are not instantiated in the translation unit.
 static bool stdIteratorAccess(const CXXMethodDecl *md) {
   const CXXRecordDecl *rd = md->getParent();
   if (!rd || !md->isOverloadedOperator() || !rd->isInStdNamespace())
@@ -228,7 +232,7 @@ static bool stdIteratorAccess(const CXXMethodDecl *md) {
 }
 
 std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md) {
-  if (stdIteratorAccess(md))
+  if (stdKind(md->getParent()) == StdKind::none && stdIteratorAccess(md))
     return carrier(md->getReturnType().getCanonicalType()) ? ResultFrom::objectsBorrows : ResultFrom::nothing;
   const StdKind kind = stdKind(md->getParent());
   if (kind == StdKind::none)

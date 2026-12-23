@@ -85,11 +85,13 @@ public:
     string_view stored;
     mem_block copy{nullptr, 0};
     if (!text.empty()) {
-      auto block = text_.allocate(text.size(), 1);
-      if (!block)
-        return reloco::unexpected(block.error());
-      copy = *block;
-      RELOCO_UNSAFE("the arena just gave copy text.size() bytes") { stored = unsafe_store(copy, text); }
+      RELOCO_UNSAFE("the arena owns the copy: it lives as long as the interner, and is freed only below, on failure") {
+        auto block = text_.allocate(text.size(), 1);
+        if (!block)
+          return reloco::unexpected(block.error());
+        copy = *block;
+        stored = unsafe_store(copy, text); // the arena just gave copy text.size() bytes
+      }
     }
     // On any failure below, give the copy back: it is the arena's newest allocation, so the space is reused.
     if (auto pushed = strings_.try_push_back(stored); !pushed) {
