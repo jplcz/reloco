@@ -141,9 +141,16 @@ public:
    *   `pool_allocator_context` (see its constructor) -- one shared slab
    *   byte size across every bucket, not configurable per-bucket.
    */
+  /** @brief As above, with every bucket's lock built from @p lock_args (see `pool_allocator_context`). */
+  template <typename... LockArgs>
+  constexpr bucket_allocator_context(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                                     std::size_t slab_bytes, std::in_place_t, const LockArgs &...lock_args) noexcept
+      : upstream_(upstream),
+        pools_(std::make_index_sequence<bucket_count>{}, alignment, upstream, slab_bytes, lock_args...) {}
+
   constexpr bucket_allocator_context(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
                                      std::size_t slab_bytes) noexcept
-      : upstream_(upstream), pools_(std::make_index_sequence<bucket_count>{}, alignment, upstream, slab_bytes) {}
+      : bucket_allocator_context(alignment, upstream, slab_bytes, std::in_place) {}
 
   bucket_allocator_context(const bucket_allocator_context &) = delete;
   bucket_allocator_context &operator=(const bucket_allocator_context &) = delete;
@@ -255,10 +262,12 @@ private:
   // constructor, so this wraps it in a tiny aggregate-like helper that
   // does.
   struct pools_holder {
-    template <std::size_t... Is>
+    template <std::size_t... Is, typename... LockArgs>
     constexpr pools_holder(std::index_sequence<Is...>, std::size_t alignment,
-                           allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
-        : pools{pool_allocator_context<Lock>(bucket_sizes[Is], alignment, upstream, slab_bytes)...} {}
+                           allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes,
+                           const LockArgs &...lock_args) noexcept
+        : pools{pool_allocator_context<Lock>(bucket_sizes[Is], alignment, upstream, slab_bytes, std::in_place,
+                                             lock_args...)...} {}
 
     [[nodiscard]] constexpr const pool_allocator_context<Lock> &
     operator[](std::size_t idx) const noexcept RELOCO_LIFETIMEBOUND {
@@ -366,6 +375,12 @@ public:
   constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
                              std::size_t slab_bytes) noexcept
       : context_(alignment, upstream, slab_bytes) {}
+
+  /** @brief As above, with every bucket's lock built from @p lock_args (see `pool_allocator_context`). */
+  template <typename... LockArgs>
+  constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
+                             std::size_t slab_bytes, std::in_place_t, const LockArgs &...lock_args) noexcept
+      : context_(alignment, upstream, slab_bytes, std::in_place, lock_args...) {}
 
   bucket_allocator(const bucket_allocator &) = delete;
   bucket_allocator &operator=(const bucket_allocator &) = delete;

@@ -63,6 +63,7 @@
 #include "unique_lock.hpp"
 
 #include <cstddef>
+#include <utility>
 
 namespace reloco {
 
@@ -126,7 +127,18 @@ public:
    */
   constexpr pool_allocator_context(std::size_t block_size, std::size_t block_alignment,
                                    allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes) noexcept
-      : block_size_(block_size), block_alignment_(block_alignment), upstream_(upstream), slab_bytes_(slab_bytes) {
+      : pool_allocator_context(block_size, block_alignment, upstream, slab_bytes, std::in_place) {}
+
+  /**
+   * @brief As above, with the lock built from @p lock_args (a lock that needs its platform's context, say), as
+   * Rust's `Mutex::new` takes what it guards.
+   */
+  template <typename... LockArgs>
+  constexpr pool_allocator_context(std::size_t block_size, std::size_t block_alignment,
+                                   allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes,
+                                   std::in_place_t, const LockArgs &...lock_args) noexcept
+      : block_size_(block_size), block_alignment_(block_alignment), upstream_(upstream), slab_bytes_(slab_bytes),
+        lock_(lock_args...) {
     RELOCO_ASSERT(block_size_ >= sizeof(void *),
                   "pool_allocator: block_size must be >= sizeof(void*) to hold an intrusive free-list link");
     RELOCO_ASSERT(detail::pool_allocator_is_power_of_two(block_alignment_),
