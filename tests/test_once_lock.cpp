@@ -183,3 +183,23 @@ TEST(OnceLockTest, OnceLockIsSendAndSyncWhenTIsSendAndSync) {
   EXPECT_TRUE(reloco::is_send_v<reloco::once_lock<int>>);
   EXPECT_TRUE(reloco::is_sync_v<reloco::once_lock<int>>);
 }
+
+TEST(OnceLockTest, WaitBlocksUntilAnotherThreadSetsIt) {
+  const reloco::once_lock<int> lock;
+  auto waited = reloco::scope([&lock](reloco::thread_scope &s) noexcept {
+    auto waiter = s.spawn([&lock]() noexcept { return lock.wait(); });
+    ASSERT_TRUE(waiter);
+    ASSERT_TRUE(lock.try_set(9).has_value());
+    EXPECT_EQ(std::move(*waiter).join(), 9);
+  });
+  ASSERT_TRUE(waited.has_value());
+  EXPECT_EQ(lock.wait(), 9);
+}
+
+TEST(OnceLockTest, IntoInnerTakesTheValue) {
+  reloco::once_lock<int> lock;
+  ASSERT_TRUE(lock.try_set(4).has_value());
+  const auto taken = std::move(lock).into_inner();
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(*taken, 4);
+}

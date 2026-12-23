@@ -46,6 +46,7 @@
 #include "detail/compat.hpp"
 #include "detail/pointer_like.hpp"
 #include "detail/sanitizer.hpp"
+#include "detail/special_member_gates.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -237,53 +238,15 @@ protected:
   bool has_value_;
 };
 
-// Empty bases that conditionally delete a special member of the deriving class.
-template <bool Enabled> struct optional_copy_ctor_gate {};
-template <> struct optional_copy_ctor_gate<false> {
-  optional_copy_ctor_gate() = default;
-  ~optional_copy_ctor_gate() = default;
-  optional_copy_ctor_gate(const optional_copy_ctor_gate &) = delete;
-  optional_copy_ctor_gate(optional_copy_ctor_gate &&) = default;
-  optional_copy_ctor_gate &operator=(const optional_copy_ctor_gate &) = default;
-  optional_copy_ctor_gate &operator=(optional_copy_ctor_gate &&) = default;
-};
-template <bool Enabled> struct optional_move_ctor_gate {};
-template <> struct optional_move_ctor_gate<false> {
-  optional_move_ctor_gate() = default;
-  ~optional_move_ctor_gate() = default;
-  optional_move_ctor_gate(const optional_move_ctor_gate &) = default;
-  optional_move_ctor_gate(optional_move_ctor_gate &&) = delete;
-  optional_move_ctor_gate &operator=(const optional_move_ctor_gate &) = default;
-  optional_move_ctor_gate &operator=(optional_move_ctor_gate &&) = default;
-};
-template <bool Enabled> struct optional_copy_assign_gate {};
-template <> struct optional_copy_assign_gate<false> {
-  optional_copy_assign_gate() = default;
-  ~optional_copy_assign_gate() = default;
-  optional_copy_assign_gate(const optional_copy_assign_gate &) = default;
-  optional_copy_assign_gate(optional_copy_assign_gate &&) = default;
-  optional_copy_assign_gate &operator=(const optional_copy_assign_gate &) = delete;
-  optional_copy_assign_gate &operator=(optional_copy_assign_gate &&) = default;
-};
-template <bool Enabled> struct optional_move_assign_gate {};
-template <> struct optional_move_assign_gate<false> {
-  optional_move_assign_gate() = default;
-  ~optional_move_assign_gate() = default;
-  optional_move_assign_gate(const optional_move_assign_gate &) = default;
-  optional_move_assign_gate(optional_move_assign_gate &&) = default;
-  optional_move_assign_gate &operator=(const optional_move_assign_gate &) = default;
-  optional_move_assign_gate &operator=(optional_move_assign_gate &&) = delete;
-};
-
 } // namespace detail
 
 template <typename T>
 class RELOCO_OWNER optional<T, detail::optional_owning_t<T>>
     : private detail::optional_storage<T>,
-      private detail::optional_copy_ctor_gate<std::is_copy_constructible_v<T>>,
-      private detail::optional_move_ctor_gate<std::is_move_constructible_v<T>>,
-      private detail::optional_copy_assign_gate<std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>>,
-      private detail::optional_move_assign_gate<std::is_move_constructible_v<T> && std::is_move_assignable_v<T>> {
+      private detail::copy_ctor_gate<std::is_copy_constructible_v<T>>,
+      private detail::move_ctor_gate<std::is_move_constructible_v<T>>,
+      private detail::copy_assign_gate<std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>>,
+      private detail::move_assign_gate<std::is_move_constructible_v<T> && std::is_move_assignable_v<T>> {
   using storage = detail::optional_storage<T>;
 
 public:

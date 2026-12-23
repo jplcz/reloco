@@ -75,7 +75,8 @@ template <typename F, typename R = std::invoke_result_t<F &, thread_scope &>>
 namespace detail {
 
 struct scope_data {
-  futex_word running_count = 0;
+  // Counted by every spawned thread through its shared handle: an atomic word, changed through shared access.
+  mutable futex_word running_count{0};
 };
 
 } // namespace detail
@@ -95,6 +96,9 @@ public:
   [[nodiscard]] bool joinable() const noexcept { return inner_.joinable(); }
 
   [[nodiscard]] thread_id get_id() const noexcept { return inner_.get_id(); }
+
+  /** @brief Whether the thread's function has returned (Rust's `ScopedJoinHandle::is_finished`). Never blocks. */
+  [[nodiscard]] bool is_finished() const noexcept { return inner_.is_finished(); }
 
   /**
    * @brief Blocks until the thread finishes, then moves its result out.
@@ -121,6 +125,9 @@ public:
   [[nodiscard]] bool joinable() const noexcept { return inner_.joinable(); }
 
   [[nodiscard]] thread_id get_id() const noexcept { return inner_.get_id(); }
+
+  /** @brief Whether the thread's function has returned (Rust's `ScopedJoinHandle::is_finished`). Never blocks. */
+  [[nodiscard]] bool is_finished() const noexcept { return inner_.is_finished(); }
 
   /** @brief Blocks until the thread finishes. Consumes `*this`. */
   void join() && noexcept { std::move(inner_).join(); }

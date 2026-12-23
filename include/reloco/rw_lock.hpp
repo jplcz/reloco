@@ -253,6 +253,17 @@ public:
     return value_.get_mut();
   }
 
+  /**
+   * @brief The value, through exclusive access to the lock (Rust's `RwLock::get_mut`): no guard can be alive, as
+   * one would borrow the lock.
+   */
+  [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_.get_mut(); }
+
+  /** @brief Takes the value out of the lock, which no one else can reach (Rust's `RwLock::into_inner`). */
+  [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) {
+    return std::move(value_).into_inner();
+  }
+
 private:
   // Changed through shared access only under the lock, which the guards hold (Rust's RwLock<T> holds an
   // UnsafeCell<T>).

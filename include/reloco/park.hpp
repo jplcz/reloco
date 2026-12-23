@@ -93,7 +93,7 @@ public:
 
   /** @brief Blocks until a token is available, then consumes it. Returns
    * immediately (still consuming the token) if one was already available. */
-  void park() noexcept {
+  void park() const noexcept {
     if (available_.exchange(0, std::memory_order_acquire) == 1)
       return;
     for (;;) {
@@ -106,7 +106,7 @@ public:
   /** @brief Bounded `park()`. Returns `true` if a token was consumed
    * (available immediately, or `unpark()` won the race before `timeout`
    * elapsed), `false` if the timeout elapsed first (no token consumed). */
-  [[nodiscard]] bool park_timeout(duration timeout) noexcept {
+  [[nodiscard]] bool park_timeout(duration timeout) const noexcept {
     if (available_.exchange(0, std::memory_order_acquire) == 1)
       return true;
     // Captured once, up front: futex_wait_timeout's own timeout is
@@ -129,7 +129,7 @@ public:
   /** @brief Makes a token available, waking a currently-blocked (or the
    * very next) `park()`/`park_timeout()` call. Idempotent: does not
    * accumulate beyond one outstanding token. */
-  void unpark() noexcept {
+  void unpark() const noexcept {
     available_.store(1, std::memory_order_release);
     // At most one thread -- this parker's own owning thread -- ever
     // waits on available_, so waking one is exactly as effective as
@@ -138,7 +138,8 @@ public:
   }
 
 private:
-  futex_word available_{0};
+  // Shared by every thread_handle to this thread (Rust's `Thread` is used through `&self`): an atomic word.
+  mutable futex_word available_{0};
 };
 
 /** @brief Returns the calling thread's own parker, lazily creating it (and

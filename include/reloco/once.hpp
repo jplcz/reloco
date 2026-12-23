@@ -102,7 +102,7 @@ public:
    * Use `try_call_once` if `f` can fail and a later retry should be
    * possible.
    */
-  template <typename F> void call_once(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
+  template <typename F> void call_once(F &&f) const noexcept(std::is_nothrow_invocable_v<F &>) {
     auto init_result = try_call_once([&f]() noexcept(std::is_nothrow_invocable_v<F &>) -> result<void> {
       std::forward<F>(f)();
       return {};
@@ -117,7 +117,8 @@ public:
    * and a later call from any thread may retry) -- see the file-level
    * documentation above for how this compares to Rust's `Once`.
    */
-  template <typename F> [[nodiscard]] result<void> try_call_once(F &&f) noexcept(std::is_nothrow_invocable_v<F &>) {
+  template <typename F>
+  [[nodiscard]] result<void> try_call_once(F &&f) const noexcept(std::is_nothrow_invocable_v<F &>) {
     if (state_.load(std::memory_order_acquire) == completed)
       return {};
 
@@ -152,6 +153,18 @@ public:
   [[nodiscard]] bool is_completed() const noexcept { return state_.load(std::memory_order_acquire) == completed; }
 
   /**
+   * @brief Blocks until some call's closure has completed (Rust's `Once::wait`); returns at once if one has.
+   * Blocks for ever if none ever does.
+   */
+  void wait() const noexcept {
+    std::uint32_t s = state_.load(std::memory_order_acquire);
+    while (s != completed) {
+      futex_wait(state_, s);
+      s = state_.load(std::memory_order_acquire);
+    }
+  }
+
+  /**
    * @brief Unconditionally resets this `once` to not-yet-run, so the next
    * `call_once`/`try_call_once` call runs its closure again.
    *
@@ -176,7 +189,7 @@ public:
    * without re-declaring it, or in a freestanding/kernel context
    * re-initializing a subsystem from scratch.
    */
-  RELOCO_UNSAFE("callers ensure no other thread uses the once meanwhile") void unsafe_reset() noexcept {
+  RELOCO_UNSAFE("callers ensure no other thread uses the once meanwhile") void unsafe_reset() & noexcept {
     state_.store(not_started, std::memory_order_release);
   }
 
@@ -185,7 +198,8 @@ private:
   static constexpr std::uint32_t running = 1;
   static constexpr std::uint32_t completed = 2;
 
-  futex_word state_{not_started};
+  // Shared by every caller, as Rust's `Once` is used through `&self`: an atomic word.
+  mutable futex_word state_{not_started};
 };
 
 } // namespace reloco

@@ -281,7 +281,9 @@ public:
     std::swap(block_, other.block_);
   }
 
-  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief The shared object, read-only (Rust's `Rc` derefs to `&T`): change it through a cell, a lock or an
+   * atomic inside it, or through `try_get_mut` while this is its only owner. */
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "rc: dereference of null rc");
     RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ points into the object block_ keeps alive while "
                   "this rc exists") {
@@ -289,7 +291,7 @@ public:
     }
   }
 
-  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "rc: access of null rc");
     return ptr_;
   }
@@ -299,7 +301,7 @@ public:
   /**
    * @brief Returns the raw pointer without transferring ownership.
    */
-  [[nodiscard]] constexpr T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+  [[nodiscard]] constexpr const T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
   /**
    * @brief Returns the raw pointer without the always-on null check that
@@ -318,12 +320,12 @@ public:
    * @brief Checked pointer access: fails with `error::empty_pointer` instead
    * of asserting.
    */
-  [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
       return reloco::unexpected(error::empty_pointer);
-    return ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this owner keeps alive") { return *ptr_; }
   }
-  result<T *> try_get() const && = delete;
+  result<const T &> try_get() const && = delete;
 
   /** @brief Number of `rc`s (including this one) sharing ownership, or `0`
    * for an empty pointer. */
@@ -360,14 +362,14 @@ public:
    *
    * Fails with `error::empty_pointer` for an empty pointer and `error::invalid_state` when the object is shared.
    */
-  [[nodiscard]] result<T *> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
     if (ptr_ == nullptr)
       return reloco::unexpected(error::empty_pointer);
     if (!is_unique())
       return reloco::unexpected(error::invalid_state);
-    return ptr_;
+    RELOCO_UNSAFE("ptr_ is not null and no other rc or weak_rc can reach the object, checked above") { return *ptr_; }
   }
-  result<T *> try_get_mut() && = delete;
+  result<T &> try_get_mut() && = delete;
 
   /**
    * @brief Rust `Rc::make_mut`: clone-on-write. Returns mutable access to an object nobody else can observe,
@@ -383,24 +385,24 @@ public:
    * this `rc` is unchanged. `T` must be copy-constructible and non-polymorphic (copying through a base `rc` would
    * slice the derived object).
    */
-  [[nodiscard]] result<T *> try_make_mut() & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<T &> try_make_mut() & noexcept RELOCO_LIFETIMEBOUND {
     static_assert(std::is_copy_constructible_v<T>, "rc::try_make_mut requires a copy-constructible T");
     static_assert(!std::is_polymorphic_v<T>, "rc::try_make_mut would slice a polymorphic T");
     if (ptr_ == nullptr)
       return reloco::unexpected(error::empty_pointer);
-    if (is_unique())
-      return ptr_;
     RELOCO_UNSAFE("ptr_ is not null, checked above, so block_ is the live control block of its object") {
+      if (is_unique())
+        return *ptr_;
       const allocator_ref alloc = block_->allocator();
       result<rc<T>> fresh = block_->shared_count_ == 1 ? try_allocate_combined_rc<T>(alloc, std::move(*ptr_))
                                                        : try_allocate_combined_rc<T>(alloc, std::as_const(*ptr_));
       if (!fresh)
         return reloco::unexpected(fresh.error());
       *this = std::move(fresh.value());
-      return ptr_;
+      return *ptr_;
     }
   }
-  result<T *> try_make_mut() && = delete;
+  result<T &> try_make_mut() && = delete;
 
   /**
    * @brief Rust `Rc::try_unwrap`: moves the object out if this is the only `rc` (any `weak_rc`s expire).
@@ -418,6 +420,17 @@ public:
       reset();
       return value;
     }
+  }
+
+  /**
+   * @brief Rust `Rc::into_inner`: moves the object out if this is the only `rc`, else just drops this one. Always
+   * consumes this `rc`; fails with `error::empty_pointer`, or `error::invalid_state` when other `rc`s remain.
+   */
+  [[nodiscard]] result<T> into_inner() && noexcept {
+    result<T> taken = try_unwrap();
+    if (!taken)
+      reset();
+    return taken;
   }
 
   /**
@@ -866,12 +879,14 @@ template <typename T, typename... Args> [[nodiscard]] result<rc<T>> try_create_c
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)")
 rc<T> static_pointer_cast(const rc<U> &other) noexcept {
-  return rc<T>(other, static_cast<T *>(other.get()));
+  RELOCO_UNSAFE("the pointer other holds, whose constness is the shared-deref rule, not the object's") {
+    return rc<T>(other, static_cast<T *>(const_cast<U *>(other.get())));
+  }
 }
 
 template <typename T, typename U> rc<T> dynamic_pointer_cast(const rc<U> &other) noexcept {
   // Explicit dynamic_pointer_cast, the caller asked for it.
-  if (auto *ptr = dynamic_cast<T *>(other.get()))
+  if (auto *ptr = dynamic_cast<const T *>(other.get()))
     RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns") { return rc<T>(other, ptr); }
   return rc<T>();
 }
@@ -879,7 +894,7 @@ template <typename T, typename U> rc<T> dynamic_pointer_cast(const rc<U> &other)
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
 rc<T> const_pointer_cast(const rc<U> &other) noexcept {
-  return rc<T>(other, const_cast<T *>(other.get()));
+  return rc<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
 }
 
 template <typename T, typename U>
@@ -932,7 +947,7 @@ template <typename T> struct is_sync<weak_rc<T>> : std::false_type {};
 namespace std {
 
 template <typename T> struct hash<reloco::rc<T>> {
-  std::size_t operator()(const reloco::rc<T> &p) const noexcept { return hash<T *>{}(p.get()); }
+  std::size_t operator()(const reloco::rc<T> &p) const noexcept { return hash<const T *>{}(p.get()); }
 };
 
 } // namespace std

@@ -47,3 +47,10 @@ TEST(UnsafeCellTest, MoveTakesTheValue) {
   c = std::move(b);
   EXPECT_EQ(c.get_mut(), "moved");
 }
+
+TEST(UnsafeCellTest, FromMutViewsAValueInPlace) {
+  int value = 1;
+  reloco::unsafe_cell<int> &view = reloco::unsafe_cell<int>::from_mut(value);
+  view.get_mut() = 2;
+  EXPECT_EQ(value, 2);
+}

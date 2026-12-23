@@ -37,6 +37,7 @@
  */
 
 #include "detail/assert.hpp"
+#include "detail/special_member_gates.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
@@ -44,6 +45,7 @@
 #include "span.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -102,6 +104,51 @@ public:
                                                     std::is_nothrow_move_constructible_v<T> &&
                                                     std::is_nothrow_move_assignable_v<T>) {
     return replace(T());
+  }
+
+  /** @brief Swaps the values of two cells (Rust's `Cell::swap`); swapping a cell with itself does nothing. */
+  constexpr void swap(const cell &other) const & noexcept(std::is_nothrow_swappable_v<T>) {
+    if (this != &other) {
+      using std::swap;
+      swap(value_, other.value_);
+    }
+  }
+
+  /**
+   * @brief Sets the value to `f(get())` (Rust's `Cell::update`, for a `T: Copy`): `f` gets a copy, never a
+   * reference into the cell, so it may use the cell itself.
+   */
+  template <typename F>
+  constexpr void update(F &&f) const & noexcept(std::is_nothrow_invocable_v<F, T> &&
+                                                std::is_nothrow_move_assignable_v<T>) {
+    set(std::forward<F>(f)(get()));
+  }
+
+  /** @brief The value, through exclusive access to the cell: nothing else can reach it (Rust's `Cell::get_mut`). */
+  [[nodiscard]] constexpr T &get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
+
+  /** @brief Takes the value out of the cell, which no one else can reach (Rust's `Cell::into_inner`). */
+  [[nodiscard]] constexpr T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) {
+    return std::move(value_);
+  }
+
+  /**
+   * @brief The value's address (Rust's `Cell::as_ptr`). Taking it is safe; reading or writing through it is not,
+   * as a `set` through any holder of the cell may overlap.
+   */
+  [[nodiscard]] T *as_ptr() const noexcept { return std::addressof(value_); }
+
+  /**
+   * @brief Views a value as a cell (Rust's `Cell::from_mut`): every holder of the view may get and set it through a
+   * shared reference. @p value is lent for as long as the view lives.
+   */
+  [[nodiscard]] static const cell &from_mut(T &value RELOCO_LIFETIMEBOUND) noexcept {
+    static_assert(sizeof(cell) == sizeof(T) && alignof(cell) == alignof(T) && std::is_standard_layout_v<cell>,
+                  "cell<T> must be laid out as exactly one T");
+    RELOCO_UNSAFE("cell<T> is a standard-layout wrapper of exactly one T (checked above), so the value is viewed in "
+                  "place; the exclusive borrow becomes the cell's shared one, as Cell::from_mut") {
+      return *reinterpret_cast<const cell *>(std::addressof(value));
+    }
   }
 
 private:
@@ -166,7 +213,7 @@ public:
                   "over, which outlives it") {
       if (state_ != nullptr) {
         if constexpr (Exclusive) {
-          *state_ = 0;
+          ++*state_; // exclusive borrows count down from -1: map_split may hold it in two parts
         } else {
           --*state_;
         }
@@ -189,6 +236,22 @@ public:
     } else {
       return value_;
     }
+  }
+
+  /**
+   * @brief Another borrow of the same part (Rust's `Ref::clone`): the cell counts one more shared borrow. Only for a
+   * shared borrow of a part that can be copied (a reference, or a view).
+   */
+  template <bool E = Exclusive, std::enable_if_t<!E && std::is_copy_constructible_v<stored>, int> = 0>
+  [[nodiscard]] cell_borrow clone() const noexcept {
+    RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
+    RELOCO_UNSAFE("live_, checked above: state_ is null (unborrowed) or the count of the cell this borrow holds, which "
+                  "outlives it") {
+      if (state_ != nullptr) {
+        ++*state_;
+      }
+    }
+    return cell_borrow(state_, value_);
   }
 
   [[nodiscard]] auto operator->() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -252,6 +315,59 @@ private:
 };
 } // namespace detail
 
+namespace detail {
+/**
+ * @brief The value and borrow count of a `ref_cell`, with the copy and move Rust gives `RefCell`. A copy is
+ * `RefCell::clone` (a shared borrow of the source, trapping if it is borrowed mutably, and a fresh unborrowed cell);
+ * an assignment is `clone_from` (this cell exclusively). A move needs the source unborrowed, as Rust's static rule
+ * does: no guard may still point into it. The gates on `ref_cell` delete whichever of these `T` lacks.
+ */
+template <typename T> class ref_cell_storage {
+protected:
+  template <typename... Args>
+  constexpr explicit ref_cell_storage(std::in_place_t, Args &&...args) noexcept(
+      std::is_nothrow_constructible_v<T, Args &&...>)
+      : value_(std::forward<Args>(args)...), borrow_state_(0) {}
+  ref_cell_storage(const ref_cell_storage &other) noexcept(std::is_nothrow_copy_constructible_v<T>)
+      : value_(other.lent()), borrow_state_(0) {}
+  ref_cell_storage(ref_cell_storage &&other) noexcept(std::is_nothrow_move_constructible_v<T>)
+      : value_(other.released()), borrow_state_(0) {}
+  ref_cell_storage &operator=(const ref_cell_storage &other) noexcept(std::is_nothrow_copy_assignable_v<T>) {
+    if (this != &other) {
+      RELOCO_ASSERT(borrow_state_ == 0, "ref_cell: assigned to while borrowed");
+      value_ = other.lent();
+    }
+    return *this;
+  }
+  ref_cell_storage &operator=(ref_cell_storage &&other) noexcept(std::is_nothrow_move_assignable_v<T>) {
+    if (this != &other) {
+      RELOCO_ASSERT(borrow_state_ == 0, "ref_cell: assigned to while borrowed");
+      value_ = other.released();
+    }
+    return *this;
+  }
+  ~ref_cell_storage() = default;
+
+  // Interior mutability is the purpose of `ref_cell` (Rust's RefCell, which wraps UnsafeCells).
+  RELOCO_UNSAFE("ref_cell is not Sync; a reference to the value is lent only by a guard the borrow count admitted")
+  mutable T value_;
+  RELOCO_UNSAFE("ref_cell is not Sync, so one thread at a time counts borrows")
+  mutable std::ptrdiff_t borrow_state_;
+
+private:
+  // The source of a copy: read as a shared borrow would, which a mutable borrow excludes.
+  [[nodiscard]] const T &lent() const noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(borrow_state_ >= 0, "ref_cell: copied while mutably borrowed");
+    return value_;
+  }
+  // The source of a move: no guard may point into it.
+  [[nodiscard]] T &&released() noexcept {
+    RELOCO_ASSERT(borrow_state_ == 0, "ref_cell: moved while borrowed");
+    return std::move(value_);
+  }
+};
+} // namespace detail
+
 /**
  * @brief A shared `ref_cell` borrow of a part of its value, made by
  * `ref_guard::map` (Rust's `std::cell::Ref<U>` as `Ref::map` makes it).
@@ -277,7 +393,18 @@ template <typename P> using cell_ref_mut = detail::cell_borrow<P, true>;
  * types release their borrow automatically on destruction (they are
  * move-only, matching every other reloco RAII guard).
  */
-template <typename T> class RELOCO_OWNER ref_cell : private detail::requires_explicit_send_sync {
+template <typename T>
+class RELOCO_OWNER ref_cell
+    : private detail::requires_explicit_send_sync,
+      private detail::ref_cell_storage<T>,
+      private detail::copy_ctor_gate<std::is_copy_constructible_v<T>>,
+      private detail::move_ctor_gate<std::is_move_constructible_v<T>>,
+      private detail::copy_assign_gate<std::is_copy_constructible_v<T> && std::is_copy_assignable_v<T>>,
+      private detail::move_assign_gate<std::is_move_constructible_v<T> && std::is_move_assignable_v<T>> {
+  using storage = detail::ref_cell_storage<T>;
+  using storage::borrow_state_;
+  using storage::value_;
+
 public:
   /**
    * @brief A live shared borrow of the wrapped value. Move-only; releases
@@ -368,6 +495,37 @@ public:
       }
     }
 
+    /** @brief Another shared borrow of the cell (Rust's `Ref::clone`): the cell counts one more. */
+    [[nodiscard]] ref_guard clone() const noexcept {
+      RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
+        ++cell_->borrow_state_;
+      }
+      return ref_guard(cell_);
+    }
+
+    /**
+     * @brief Splits this borrow into two parts of the value (Rust's `Ref::map_split`): `f` receives `const T &` and
+     * returns a `std::pair` of references into it or views of it; each part keeps a shared borrow until destroyed.
+     * Consumes this guard.
+     */
+    template <typename F, typename R = std::invoke_result_t<F, const T &>>
+    [[nodiscard]] std::pair<cell_ref<typename R::first_type>, cell_ref<typename R::second_type>>
+    map_split(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>) {
+      RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds a shared borrow of it; the borrow "
+                    "passes to the first part and the cell counts one more for the second") {
+        R parts = std::forward<F>(f)(static_cast<const T &>(cell_->value_));
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        ++cell->borrow_state_;
+        return {part<typename R::first_type, false>(&cell->borrow_state_,
+                                                    std::forward<typename R::first_type>(parts.first)),
+                part<typename R::second_type, false>(&cell->borrow_state_,
+                                                     std::forward<typename R::second_type>(parts.second))};
+      }
+    }
+
   private:
     friend class ref_cell;
     explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
@@ -390,7 +548,7 @@ public:
     ~mut_guard() noexcept {
       RELOCO_UNSAFE("cell_ is null (moved from) or the cell this guard borrows, which outlives it") {
         if (cell_ != nullptr)
-          cell_->borrow_state_ = 0;
+          ++cell_->borrow_state_;
       }
     }
 
@@ -446,7 +604,7 @@ public:
         const ref_cell *cell = cell_;
         cell_ = nullptr;
         if (!projected) {
-          cell->borrow_state_ = 0;
+          ++cell->borrow_state_;
           return unexpected<typename R::error_type>(std::move(projected).error());
         }
         if constexpr (std::is_lvalue_reference_v<P>) {
@@ -457,20 +615,42 @@ public:
       }
     }
 
+    /**
+     * @brief Splits this borrow into two disjoint parts of the value (Rust's `RefMut::map_split`): `f` receives `T &`
+     * and returns a `std::pair` of references into it or views of it, which must not overlap; each part keeps the
+     * exclusive borrow until both are destroyed. Consumes this guard.
+     */
+    template <typename F, typename R = std::invoke_result_t<F, T &>>
+    [[nodiscard]] std::pair<cell_ref_mut<typename R::first_type>, cell_ref_mut<typename R::second_type>>
+    map_split(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) {
+      RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
+      RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds the exclusive borrow of it; the borrow "
+                    "passes to both parts, which count it twice (-2), and f gives them disjoint parts") {
+        R parts = std::forward<F>(f)(cell_->value_);
+        const ref_cell *cell = cell_;
+        cell_ = nullptr;
+        --cell->borrow_state_;
+        return {part<typename R::first_type, true>(&cell->borrow_state_,
+                                                   std::forward<typename R::first_type>(parts.first)),
+                part<typename R::second_type, true>(&cell->borrow_state_,
+                                                    std::forward<typename R::second_type>(parts.second))};
+      }
+    }
+
   private:
     friend class ref_cell;
     explicit mut_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const ref_cell *cell_;
   };
 
-  constexpr ref_cell() noexcept(std::is_nothrow_default_constructible_v<T>) : value_(), borrow_state_(0) {}
+  constexpr ref_cell() noexcept(std::is_nothrow_default_constructible_v<T>) : storage(std::in_place) {}
   constexpr explicit ref_cell(T value) noexcept(std::is_nothrow_move_constructible_v<T>)
-      : value_(std::move(value)), borrow_state_(0) {}
+      : storage(std::in_place, std::move(value)) {}
   /** @brief Builds the value in place, from @p args: for a value that cannot be moved, or has no default. */
   template <typename... Args>
   constexpr explicit ref_cell(std::in_place_t, Args &&...args) noexcept(
       std::is_nothrow_constructible_v<T, Args &&...>)
-      : value_(std::forward<Args>(args)...), borrow_state_(0) {}
+      : storage(std::in_place, std::forward<Args>(args)...) {}
 
   /**
    * @brief Attempts to acquire a shared borrow. Fails with `error::busy`
@@ -526,12 +706,82 @@ public:
    */
   [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
 
+  /** @brief Replaces the value, returning the previous one (Rust's `RefCell::replace`); traps if it is borrowed. */
+  [[nodiscard]] T replace(T value) const & noexcept(std::is_nothrow_move_constructible_v<T> &&
+                                                    std::is_nothrow_move_assignable_v<T>) {
+    const mut_guard guard = borrow_mut();
+    return std::exchange(*guard, std::move(value));
+  }
+
+  /**
+   * @brief Replaces the value with `f(value)`, returning the previous one (Rust's `RefCell::replace_with`): `f` gets
+   * the value exclusively borrowed. Traps if it is borrowed.
+   */
+  template <typename F>
+  [[nodiscard]] T replace_with(F &&f) const & noexcept(std::is_nothrow_invocable_v<F, T &> &&
+                                                       std::is_nothrow_move_constructible_v<T> &&
+                                                       std::is_nothrow_move_assignable_v<T>) {
+    const mut_guard guard = borrow_mut();
+    T next = std::forward<F>(f)(*guard);
+    return std::exchange(*guard, std::move(next));
+  }
+
+  /**
+   * @brief Swaps the values of two cells (Rust's `RefCell::swap`); traps if either is borrowed. Swapping a cell with
+   * itself does nothing.
+   */
+  void swap(const ref_cell &other) const & noexcept(std::is_nothrow_swappable_v<T>) {
+    if (this == &other) {
+      return;
+    }
+    const mut_guard mine = borrow_mut();
+    const mut_guard theirs = other.borrow_mut();
+    using std::swap;
+    swap(*mine, *theirs);
+  }
+
+  /** @brief Takes the value, leaving a default one (Rust's `RefCell::take`, `T: Default`); traps if borrowed. */
+  [[nodiscard]] T take() const & noexcept(std::is_nothrow_default_constructible_v<T> &&
+                                          std::is_nothrow_move_constructible_v<T> &&
+                                          std::is_nothrow_move_assignable_v<T>) {
+    return replace(T());
+  }
+
+  /** @brief Takes the value out of the cell, which must be unborrowed (Rust's `RefCell::into_inner`). */
+  [[nodiscard]] T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) {
+    RELOCO_ASSERT(borrow_state_ == 0, "ref_cell: into_inner while borrowed");
+    return std::move(value_);
+  }
+
+  /**
+   * @brief The value, with no borrow counted, unless it is mutably borrowed now (Rust's unsafe
+   * `RefCell::try_borrow_unguarded`). Unsafe: nothing stops a later `borrow_mut` while the reference is used.
+   */
+  RELOCO_UNSAFE("callers take no mutable borrow of the cell while the reference is used")
+  [[nodiscard]] result<const T &> try_borrow_unguarded() const & noexcept RELOCO_LIFETIMEBOUND {
+    if (borrow_state_ < 0)
+      return reloco::unexpected(error::busy);
+    return value_;
+  }
+
+  /**
+   * @brief The value's address, with no borrow counted (Rust's `RefCell::as_ptr()`). Taking it is safe; reading
+   * or writing through it is not, as the borrow count does not see it: only for a protocol of the caller's own,
+   * such as readers another lock or gate admits while no exclusive borrow writes what they read.
+   */
+  [[nodiscard]] T *as_ptr() const noexcept { return std::addressof(value_); }
+
 private:
-  // Interior mutability is the purpose of `ref_cell` (Rust's RefCell, which wraps UnsafeCells).
-  RELOCO_UNSAFE("ref_cell is not Sync; a reference to the value is lent only by a guard the borrow count admitted")
-  mutable T value_;
-  RELOCO_UNSAFE("ref_cell is not Sync, so one thread at a time counts borrows")
-  mutable std::ptrdiff_t borrow_state_;
+  // One part of a split borrow (map_split): a reference into the value or a view of it, with the cell's count.
+  template <typename P, bool Exclusive, typename V>
+  [[nodiscard]] static detail::cell_borrow<P, Exclusive> part(std::ptrdiff_t *state RELOCO_LIFETIMEBOUND,
+                                                              V &&value RELOCO_LIFETIMEBOUND) noexcept {
+    if constexpr (std::is_lvalue_reference_v<P>) {
+      return detail::cell_borrow<P, Exclusive>(state, std::addressof(value));
+    } else {
+      return detail::cell_borrow<P, Exclusive>(state, std::forward<V>(value));
+    }
+  }
 };
 
 /**

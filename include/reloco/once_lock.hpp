@@ -252,6 +252,26 @@ public:
     }
   }
 
+  /** @brief Takes the value out of the lock, which no one else can reach (Rust's `OnceLock::into_inner`). */
+  [[nodiscard]] result<T> into_inner() && noexcept { return take(); }
+
+  /**
+   * @brief The value, blocking until some thread initializes the lock (Rust's `OnceLock::wait`). Blocks for ever
+   * if none does.
+   */
+  [[nodiscard]] const T &wait() const & noexcept RELOCO_LIFETIMEBOUND {
+    std::uint32_t s = state_.load(std::memory_order_acquire);
+    while (s != ready) {
+      futex_wait(state_, s);
+      s = state_.load(std::memory_order_acquire);
+    }
+    RELOCO_UNSAFE("state_ says storage_ holds a live T, published by the release store that set ready") {
+      return *ptr();
+    }
+  }
+
+  [[nodiscard]] const T &wait() const && = delete;
+
 private:
   // Blocks while `state_` is `initializing`, returning the settled value
   // (`empty` or `ready`) once it changes.

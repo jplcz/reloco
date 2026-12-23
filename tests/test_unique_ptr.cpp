@@ -181,3 +181,16 @@ TEST(UniquePtrTest, TryConstructMovesUniquePtrInsteadOfUsingFactory) {
   ASSERT_TRUE(moved.has_value());
   EXPECT_EQ((*moved)->value, 9);
 }
+
+TEST(UniquePtrBoxTest, ConstAccessIsSharedAndIntoInnerMovesOut) {
+  static_assert(std::is_same_v<decltype(*std::declval<const reloco::unique_ptr<int> &>()), const int &>);
+  static_assert(std::is_same_v<decltype(*std::declval<reloco::unique_ptr<int> &>()), int &>);
+  auto p = reloco::unique_ptr<int>::try_create(4).value();
+  p.try_get_mut().value() = 5;
+  EXPECT_EQ(p.try_get().value(), 5);
+  const auto taken = std::move(p).into_inner();
+  ASSERT_TRUE(taken);
+  EXPECT_EQ(*taken, 5);
+  reloco::unique_ptr<int> empty;
+  EXPECT_EQ(std::move(empty).into_inner().error(), reloco::error::empty_pointer);
+}

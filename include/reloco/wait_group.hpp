@@ -79,7 +79,8 @@ struct wait_group_state {
   wait_group_state(const wait_group_state &) = delete;
   wait_group_state &operator=(const wait_group_state &) = delete;
 
-  futex_word count{1};
+  // Counted by every clone through its shared handle: an atomic word, changed through shared access.
+  mutable futex_word count{1};
 };
 
 } // namespace detail

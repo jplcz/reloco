@@ -440,3 +440,16 @@ TEST(SyncChannelTest, SyncSenderIsSendAndSyncWhenTIsSend) {
   EXPECT_TRUE(reloco::is_send_v<reloco::sync_sender<int>>);
   EXPECT_TRUE(reloco::is_sync_v<reloco::sync_sender<int>>);
 }
+
+TEST(ChannelTest, IterEndsWhenEverySenderIsDropped) {
+  auto ends = reloco::channel<int>();
+  ASSERT_TRUE(ends);
+  auto &[tx, rx] = *ends;
+  ASSERT_TRUE(tx.try_send(1));
+  ASSERT_TRUE(tx.try_send(2));
+  { const auto gone = std::move(tx); }
+  int sum = 0;
+  for (const int v : rx.iter())
+    sum += v;
+  EXPECT_EQ(sum, 3);
+}

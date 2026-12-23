@@ -73,6 +73,12 @@ namespace reloco {
 template <typename T> class shared_ptr;
 template <typename T> class weak_ptr;
 template <typename T> class enable_shared_from_this;
+template <typename Tp, typename... Args>
+[[nodiscard]] result<shared_ptr<Tp>> try_allocate_combined_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                  Args &&...args) noexcept;
+template <typename Tp, typename F>
+[[nodiscard]] result<shared_ptr<Tp>> try_allocate_cyclic_shared(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                F &&make) noexcept;
 
 namespace detail {
 
@@ -99,6 +105,23 @@ struct RELOCO_EXPORT sp_control_block {
 
   virtual void destroy_object() noexcept = 0;
   virtual void destroy_self() noexcept = 0;
+  /// The allocator the block came from: a copy made on write (`try_make_mut`) is allocated from it too.
+  [[nodiscard]] virtual allocator_ref allocator() const noexcept = 0;
+
+  /// Claims the object for its only owner: the strong count goes from 1 to 0, so no weak_ptr can upgrade.
+  [[nodiscard]] bool claim_unique() noexcept {
+    std::size_t one = 1;
+    return shared_count_.compare_exchange_strong(one, 0, std::memory_order_acquire, std::memory_order_relaxed);
+  }
+  /// No weak_ptr but the object's own observes it.
+  [[nodiscard]] bool unobserved() const noexcept {
+    return weak_count_.load(std::memory_order_acquire) == 1 + hidden_weak_;
+  }
+  /// Ends a claimed object (moved from by now) and the block's own weak count.
+  void finish_claimed() noexcept {
+    destroy_object();
+    release_weak();
+  }
 
   void release_shared() noexcept {
     if (shared_count_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
@@ -149,6 +172,8 @@ template <typename T> struct sp_control_block_separate final : sp_control_block 
     }
   }
 
+  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
+
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
       allocator_ref alloc = alloc_;
@@ -184,6 +209,8 @@ template <typename T> struct sp_control_block_combined final : sp_control_block 
       object()->~T();
     }
   }
+
+  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -230,6 +257,8 @@ template <typename T, typename D, bool AllocatedByUs> struct sp_control_block_de
       }
     }
   }
+
+  [[nodiscard]] allocator_ref allocator() const noexcept override { return alloc_; }
 
   void destroy_self() noexcept override {
     RELOCO_UNSAFE("Ends what this owner holds, once: nothing refers to it afterwards.") {
@@ -332,7 +361,9 @@ public:
     std::swap(block_, other.block_);
   }
 
-  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief The shared object, read-only (Rust's `Arc` derefs to `&T`): change it through a cell, a lock or an
+   * atomic inside it, or through `try_get_mut` while this is its only owner. */
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "shared_ptr: dereference of null shared_ptr");
     RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ points into the object block_ keeps alive while "
                   "this shared_ptr exists") {
@@ -340,7 +371,7 @@ public:
     }
   }
 
-  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "shared_ptr: access of null shared_ptr");
     return ptr_;
   }
@@ -350,7 +381,7 @@ public:
   /**
    * @brief Returns the raw pointer without transferring ownership.
    */
-  [[nodiscard]] constexpr T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+  [[nodiscard]] constexpr const T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
   /**
    * @brief Returns the raw pointer without the always-on null check that
@@ -369,12 +400,12 @@ public:
    * @brief Checked pointer access: fails with `error::empty_pointer` instead
    * of asserting.
    */
-  [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
       return reloco::unexpected(error::empty_pointer);
-    return ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this owner keeps alive") { return *ptr_; }
   }
-  result<T *> try_get() const && = delete;
+  result<const T &> try_get() const && = delete;
 
   /** @brief Number of `shared_ptr`s (including this one) sharing ownership,
    * or `0` for an empty pointer. */
@@ -397,6 +428,116 @@ public:
 
   /** @brief `true` if this is the only owner and nobody observes it weakly. */
   [[nodiscard]] bool is_unique() const noexcept { return use_count() == 1 && weak_count() == 0; }
+
+  /**
+   * @brief Rust `Arc::get_mut`: mutable access, only while no other `shared_ptr` or `weak_ptr` could reach the
+   * object. Nothing can make a new one meanwhile: that needs one of them, and this caller holds the only one.
+   *
+   * Fails with `error::empty_pointer` for an empty pointer and `error::invalid_state` when the object is shared.
+   */
+  [[nodiscard]] result<T &> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (ptr_ == nullptr)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above, so block_ is the live control block of its object; the acquire "
+                  "loads see every write the other owners made before they let go") {
+      if (block_->shared_count_.load(std::memory_order_acquire) != 1 || !block_->unobserved())
+        return reloco::unexpected(error::invalid_state);
+      return *ptr_;
+    }
+  }
+  result<T &> try_get_mut() && = delete;
+
+  /**
+   * @brief Rust `Arc::make_mut`: clone-on-write. Mutable access to an object nobody else can reach: if other
+   * `shared_ptr`s exist it is copied into a fresh block (they keep the original); if only `weak_ptr`s observe it,
+   * it moves to a fresh block and they expire.
+   *
+   * Fails with `error::empty_pointer`, or with the allocator's or constructor's error; this pointer is unchanged on
+   * failure. `T` must be copy-constructible and not polymorphic (a copy through a base would slice it).
+   */
+  [[nodiscard]] result<T &> try_make_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    static_assert(std::is_copy_constructible_v<T>, "shared_ptr::try_make_mut requires a copy-constructible T");
+    static_assert(!std::is_polymorphic_v<T>, "shared_ptr::try_make_mut would slice a polymorphic T");
+    if (ptr_ == nullptr)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above, so block_ is the live control block of its object; while the "
+                  "claim holds the strong count at 0, no weak_ptr upgrades and no other owner exists") {
+      const allocator_ref alloc = block_->allocator();
+      if (!block_->claim_unique()) {
+        result<shared_ptr> fresh = try_allocate_combined_shared<T>(alloc, std::as_const(*ptr_));
+        if (!fresh)
+          return reloco::unexpected(fresh.error());
+        *this = std::move(fresh.value());
+        return *ptr_;
+      }
+      if (block_->unobserved()) {
+        block_->shared_count_.store(1, std::memory_order_release);
+        return *ptr_;
+      }
+      result<shared_ptr> fresh = try_allocate_combined_shared<T>(alloc, std::move(*ptr_));
+      if (!fresh) {
+        block_->shared_count_.store(1, std::memory_order_release);
+        return reloco::unexpected(fresh.error());
+      }
+      detail::sp_control_block *old = std::exchange(block_, std::exchange(fresh->block_, nullptr));
+      ptr_ = std::exchange(fresh->ptr_, nullptr);
+      old->finish_claimed();
+      return *ptr_;
+    }
+  }
+  result<T &> try_make_mut() && = delete;
+
+  /**
+   * @brief Rust `Arc::try_unwrap`: moves the object out if this is the only `shared_ptr` (any `weak_ptr`s expire).
+   *
+   * Fails with `error::empty_pointer`, or `error::invalid_state` if other `shared_ptr`s exist; this pointer is
+   * unchanged on failure and empty on success.
+   */
+  [[nodiscard]] result<T> try_unwrap() & noexcept {
+    if (ptr_ == nullptr)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above, so block_ is the live control block of its object; the claim "
+                  "makes this caller its last owner") {
+      if (!block_->claim_unique())
+        return reloco::unexpected(error::invalid_state);
+      return take_claimed();
+    }
+  }
+
+  /**
+   * @brief Rust `Arc::into_inner`: drops this `shared_ptr`, moving the object out if it was the last one. Of
+   * threads racing to drop the last owners, exactly one gets the object. Fails with `error::empty_pointer`, or
+   * `error::invalid_state` when other `shared_ptr`s remain.
+   */
+  [[nodiscard]] result<T> into_inner() && noexcept {
+    if (ptr_ == nullptr)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above: block_ is the live control block this pointer counts in, and "
+                  "the decrement that reaches 0 makes it the last owner") {
+      if (block_->shared_count_.fetch_sub(1, std::memory_order_acq_rel) != 1) {
+        ptr_ = nullptr;
+        block_ = nullptr;
+        return reloco::unexpected(error::invalid_state);
+      }
+      return take_claimed();
+    }
+  }
+
+  /**
+   * @brief Rust `Arc::unwrap_or_clone`: moves the object out if this is the only `shared_ptr`, otherwise copies
+   * it. Always consumes this pointer; fails only with `error::empty_pointer`.
+   */
+  [[nodiscard]] result<T> unwrap_or_clone() && noexcept {
+    static_assert(std::is_copy_constructible_v<T>, "shared_ptr::unwrap_or_clone requires a copy-constructible T");
+    result<T> taken = try_unwrap();
+    if (taken || taken.error() == error::empty_pointer)
+      return taken;
+    RELOCO_UNSAFE("ptr_ is not null (try_unwrap found other owners), and this pointer keeps the object alive") {
+      T value(std::as_const(*ptr_));
+      reset();
+      return value;
+    }
+  }
 
   /** @brief `true` if both point at the same allocation (Rust `Rc::ptr_eq`). */
   [[nodiscard]] bool ptr_eq(const shared_ptr &other) const noexcept { return block_ == other.block_; }
@@ -447,6 +588,16 @@ public:
   template <typename U> bool owner_before(const weak_ptr<U> &other) const noexcept { return block_ < other.block_; }
 
 private:
+  // Moves the object out of a block this pointer has claimed (strong count 0), then ends it.
+  RELOCO_UNSAFE("callers claimed the block: ptr_ is its object, which no other owner can reach")
+  [[nodiscard]] result<T> take_claimed() noexcept {
+    T value(std::move(*ptr_));
+    detail::sp_control_block *old = std::exchange(block_, nullptr);
+    ptr_ = nullptr;
+    old->finish_claimed();
+    return value;
+  }
+
   RELOCO_UNSAFE("adopts one shared count of block: callers took it, and ptr is the object block manages")
   constexpr shared_ptr(detail::sp_control_block *block RELOCO_LIFETIMEBOUND, T *ptr) noexcept
       : ptr_(ptr), block_(block) {}
@@ -465,6 +616,8 @@ private:
   friend result<shared_ptr<Tp>> try_allocate_combined_shared(allocator_ref alloc, Args &&...args) noexcept;
 
   template <typename Tp, typename Dp> friend result<shared_ptr<Tp>> try_adopt_shared(allocator_ref, Tp *, Dp) noexcept;
+  template <typename Tp, typename F>
+  friend result<shared_ptr<Tp>> try_allocate_cyclic_shared(allocator_ref alloc, F &&make) noexcept;
 
   template <typename Tp, typename Dp, typename... Args>
   friend result<shared_ptr<Tp>> try_allocate_shared_with_deleter(allocator_ref, Dp, Args &&...) noexcept;
@@ -650,6 +803,8 @@ private:
   friend result<shared_ptr<Tp>> try_allocate_combined_shared(allocator_ref alloc, Args &&...args) noexcept;
 
   template <typename Tp, typename Dp> friend result<shared_ptr<Tp>> try_adopt_shared(allocator_ref, Tp *, Dp) noexcept;
+  template <typename Tp, typename F>
+  friend result<shared_ptr<Tp>> try_allocate_cyclic_shared(allocator_ref alloc, F &&make) noexcept;
 
   template <typename Tp, typename Dp, typename... Args>
   friend result<shared_ptr<Tp>> try_allocate_shared_with_deleter(allocator_ref, Dp, Args &&...) noexcept;
@@ -697,6 +852,8 @@ private:
   friend result<shared_ptr<Tp>> try_allocate_combined_shared(allocator_ref alloc, Args &&...args) noexcept;
 
   template <typename Tp, typename Dp> friend result<shared_ptr<Tp>> try_adopt_shared(allocator_ref, Tp *, Dp) noexcept;
+  template <typename Tp, typename F>
+  friend result<shared_ptr<Tp>> try_allocate_cyclic_shared(allocator_ref alloc, F &&make) noexcept;
 
   template <typename Tp, typename Dp, typename... Args>
   friend result<shared_ptr<Tp>> try_allocate_shared_with_deleter(allocator_ref, Dp, Args &&...) noexcept;
@@ -894,30 +1051,81 @@ template <typename T, typename... Args>
   return try_allocate_combined_shared<T>(default_allocator(), std::forward<Args>(args)...);
 }
 
+/**
+ * @brief Rust `Arc::new_cyclic`: builds an object that holds a `weak_ptr` to itself, in one allocation.
+ *
+ * @p make is called as `make(const weak_ptr<T> &self)` and must return the `T` to store (it is constructed in
+ * place; no move). While `make` runs the object does not exist yet, so `self.lock()` fails with
+ * `error::pointer_expired`; copy `self` into the object to keep the back-pointer.
+ */
+template <typename T, typename F>
+[[nodiscard]] result<shared_ptr<T>> try_allocate_cyclic_shared(allocator_ref alloc, F &&make) noexcept {
+  RELOCO_UNSAFE(
+      "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
+    using control_block_t = detail::sp_control_block_combined<T>;
+    static_assert(std::is_same_v<std::invoke_result_t<F &, const weak_ptr<T> &>, T>,
+                  "try_allocate_cyclic_shared: the callable must return T by value");
+
+    auto block = alloc.allocate(sizeof(control_block_t), alignof(control_block_t));
+    if (!block)
+      return reloco::unexpected(block.error());
+
+    auto *cb = new (block->ptr) control_block_t(alloc);
+    T *raw_ptr = cb->object();
+    // No owner exists until the object is built: upgrading the weak handle must fail meanwhile.
+    cb->shared_count_.store(0, std::memory_order_relaxed);
+    {
+      weak_ptr<T> self;
+      self.ptr_ = raw_ptr;
+      self.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      new (static_cast<void *>(raw_ptr)) T(make(std::as_const(self)));
+    }
+
+    if constexpr (std::is_base_of_v<detail::enable_shared_from_this_base, T>) {
+      raw_ptr->weak_this_.ptr_ = raw_ptr;
+      raw_ptr->weak_this_.block_ = cb;
+      cb->weak_count_.fetch_add(1, std::memory_order_relaxed);
+      cb->hidden_weak_ = 1;
+    }
+    // Publishes the object to every weak_ptr make copied: an upgrade that sees 1 sees it built.
+    cb->shared_count_.store(1, std::memory_order_release);
+    return shared_ptr<T>(cb, raw_ptr);
+  }
+}
+
+/** @brief `try_allocate_cyclic_shared` using the process-wide default allocator. */
+template <typename T, typename F> [[nodiscard]] result<shared_ptr<T>> try_create_cyclic_shared(F &&make) noexcept {
+  return try_allocate_cyclic_shared<T>(default_allocator(), std::forward<F>(make));
+}
+
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)")
 shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOUND) noexcept {
-  return shared_ptr<T>(other, static_cast<T *>(other.get()));
+  return shared_ptr<T>(other, static_cast<T *>(const_cast<U *>(other.get())));
 }
 
 template <typename T, typename U>
 shared_ptr<T> dynamic_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOUND) noexcept {
-  if (auto *ptr = dynamic_cast<T *>(other.get()))
-    RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns") { return shared_ptr<T>(other, ptr); }
+  if (auto *ptr = dynamic_cast<const T *>(other.get()))
+    RELOCO_UNSAFE("ptr is the T dynamic_cast found inside the object other owns; its constness is the shared-deref "
+                  "rule, not the object's") {
+      return shared_ptr<T>(other, const_cast<T *>(ptr));
+    }
   return shared_ptr<T>();
 }
 
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
 shared_ptr<T> const_pointer_cast(const shared_ptr<U> &other) noexcept {
-  return shared_ptr<T>(other, const_cast<T *>(other.get()));
+  return shared_ptr<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
 }
 
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T")
 shared_ptr<T> reinterpret_pointer_cast(const shared_ptr<U> &other) noexcept {
   // Aliasing/in-place storage cast required by the control-block design.
-  return shared_ptr<T>(other, reinterpret_cast<T *>(other.get()));
+  return shared_ptr<T>(other, reinterpret_cast<T *>(const_cast<U *>(other.get())));
 }
 
 /**
@@ -977,7 +1185,7 @@ template <typename T> [[nodiscard]] bool ptr_eq(const shared_ptr<T> &a, const sh
 namespace std {
 
 template <typename T> struct hash<reloco::shared_ptr<T>> {
-  std::size_t operator()(const reloco::shared_ptr<T> &p) const noexcept { return hash<T *>{}(p.get()); }
+  std::size_t operator()(const reloco::shared_ptr<T> &p) const noexcept { return hash<const T *>{}(p.get()); }
 };
 
 } // namespace std

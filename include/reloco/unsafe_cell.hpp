@@ -24,6 +24,7 @@
 #include "lifetime.hpp"
 #include "relocatable.hpp"
 #include "send_sync.hpp"
+#include <memory>
 #include <type_traits>
 #include <utility>
 
@@ -62,6 +63,20 @@ public:
 
   /** @brief The value, through exclusive access to the cell: nothing else can reach it (Rust's `get_mut`). */
   [[nodiscard]] constexpr T &get_mut() & noexcept RELOCO_LIFETIMEBOUND { return value_; }
+
+  /**
+   * @brief Views a value as an `unsafe_cell` (Rust's `UnsafeCell::from_mut`): shared access to the view may then
+   * change it, under the rules of `get()`. @p value is lent exclusively for as long as the view lives.
+   */
+  [[nodiscard]] static unsafe_cell &from_mut(T &value RELOCO_LIFETIMEBOUND) noexcept {
+    static_assert(sizeof(unsafe_cell) == sizeof(T) && alignof(unsafe_cell) == alignof(T) &&
+                      std::is_standard_layout_v<unsafe_cell>,
+                  "unsafe_cell<T> must be laid out as exactly one T");
+    RELOCO_UNSAFE("unsafe_cell<T> is a standard-layout wrapper of exactly one T (checked above), so the value is "
+                  "viewed in place, under the exclusive borrow of it") {
+      return *reinterpret_cast<unsafe_cell *>(std::addressof(value));
+    }
+  }
 
   /** @brief Takes the value out of the cell, which no one else can reach (Rust's `into_inner`). */
   [[nodiscard]] constexpr T into_inner() && noexcept(std::is_nothrow_move_constructible_v<T>) {

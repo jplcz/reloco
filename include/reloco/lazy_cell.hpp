@@ -57,6 +57,23 @@ public:
 
   [[nodiscard]] result<const T &> try_get_if_initialized() const && = delete;
 
+  /**
+   * @brief The value, mutable, initializing it on first use (Rust's `LazyCell::force_mut`): taking the cell exclusively
+   * excludes every other user.
+   */
+  [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    static_cast<void>(get());
+    return cell_.try_get_mut().value();
+  }
+
+  /**
+   * @brief The value, mutable, if it was already initialized, else `error::not_initialized`; never runs the
+   * initializer (Rust's `LazyCell::get_mut`).
+   */
+  [[nodiscard]] result<T &> try_get_mut_if_initialized() & noexcept RELOCO_LIFETIMEBOUND {
+    return cell_.try_get_mut();
+  }
+
 private:
   RELOCO_UNSAFE(
       "lazy_cell is not Sync; f_ runs once, inside cell_'s get_or_init, before any reference to the value exists")

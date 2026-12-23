@@ -121,4 +121,10 @@ inline void yield() noexcept { kern_yield(PRI_UNCHANGED); }
 
 } // namespace this_thread
 
+// Rust's std::thread::available_parallelism: how many threads can usefully run at once. Return
+// error::unsupported_operation if the platform cannot say.
+[[nodiscard]] inline result<non_zero<std::size_t>> available_parallelism() noexcept {
+  return non_zero<std::size_t>::try_create(static_cast<std::size_t>(mp_ncpus));
+}
+
 } // namespace reloco

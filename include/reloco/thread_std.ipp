@@ -80,3 +80,10 @@ RELOCO_API result<thread> thread::try_spawn_named(function<void()> &&entry, allo
   return t;
 #endif
 }
+
+RELOCO_API result<non_zero<std::size_t>> available_parallelism() noexcept {
+  const unsigned n = std::thread::hardware_concurrency();
+  if (n == 0)
+    return reloco::unexpected(error::unsupported_operation);
+  return non_zero<std::size_t>::try_create(n);
+}

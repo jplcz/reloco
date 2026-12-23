@@ -193,3 +193,9 @@ TEST(RwLockTest, ReadersObserveWriterResultsAcrossThreads) {
   ASSERT_TRUE(readers_scope.has_value());
   EXPECT_EQ(observed.load(std::memory_order_relaxed), 42 * 8);
 }
+
+TEST(RwLockTest, GetMutAndIntoInner) {
+  reloco::rw_lock<std::string> lock(std::string("a"));
+  lock.get_mut() += "b";
+  EXPECT_EQ(std::move(lock).into_inner(), "ab");
+}

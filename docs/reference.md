@@ -2726,7 +2726,10 @@ if (ptr)
 ```
 
 `operator*`/`operator->`/`get()` are checked (`RELOCO_ASSERT` on null);
-`unsafe_get()` skips that check and is marked `RELOCO_UNSAFE`.
+`unsafe_get()` skips that check and is marked `RELOCO_UNSAFE`. As Rust's
+`Box`, a `const unique_ptr` gives `const T &`, a non-const one `T &`;
+`try_get()`/`try_get_mut()` return `result<const T &>`/`result<T &>`, and
+`std::move(p).into_inner()` moves the object out (`Box::into_inner`).
 No copy constructor: use `T`'s own `try_clone`/`try_clone_at` explicitly for
 a deep copy. `reloco::is_trivially_relocatable<unique_ptr<T>>` is always
 `true`, regardless of `T` (see [Trivial relocation](relocatable.md)).
@@ -2799,7 +2802,9 @@ It stays alive across aliasing constructors and `*_pointer_cast`s, and `weak_ptr
 `const_pointer_cast`/`reinterpret_pointer_cast` mirror the `std::shared_ptr`
 casts. `operator*`/`operator->`/`get()` are checked; `unsafe_get()` skips
 the null check and is marked `RELOCO_UNSAFE`; `try_get()`
-returns `result<T *>`. `reloco::is_trivially_relocatable<shared_ptr<T>>`
+returns `result<const T &>`. Every owner reaches the object shared, as
+Rust's `Arc` derefs to `&T`: `operator*` gives `const T &`, and state that
+changes lives in an atomic, a lock or a cell inside `T`. `reloco::is_trivially_relocatable<shared_ptr<T>>`
 and `<weak_ptr<T>>` are always `true`, regardless of `T` (see
 [Trivial relocation](relocatable.md)).
 
@@ -2856,8 +2861,14 @@ otherwise). `try_allocate_cyclic_rc`/`try_create_cyclic_rc` (Rust's
 `Rc::new_cyclic`) pass the constructor a `weak_rc` to the object being built,
 so it can store a back pointer to itself; locking that weak during
 construction fails with `error::pointer_expired`.
-`shared_ptr`/`weak_ptr` gain the same counting subset (`strong_count`,
-`weak_count`, `is_unique`, `ptr_eq`, `downgrade`, `weak_ptr::upgrade`).
+`std::move(a).into_inner()` drops this owner and moves the value out if it was
+the last. `rc` derefs to `const T &` only, as Rust's `Rc`.
+`shared_ptr`/`weak_ptr` have the same counting subset (`strong_count`,
+`weak_count`, `is_unique`, `ptr_eq`, `downgrade`, `weak_ptr::upgrade`) and the
+same unique-access operations, made atomic as Rust's `Arc`: `try_get_mut`,
+`try_make_mut`, `try_unwrap`, `into_inner` (of threads dropping the last owners,
+exactly one gets the value), `unwrap_or_clone`, and
+`try_allocate_cyclic_shared`/`try_create_cyclic_shared`.
 
 ## `byte_reader` / `byte_writer` / `endian.hpp`
 
@@ -3338,7 +3349,11 @@ assert(old == 2 && c.get() == 3);
 Copy` bound), since it is the only accessor that hands back a copy rather
 than moving; `take()` requires `T` to be default constructible (Rust's `T:
 Default` bound on `Cell::take`) and replaces the value with `T()`,
-returning the previous one.
+returning the previous one. As in Rust, `swap(other)` exchanges two cells'
+values, `update(f)` sets the value to `f(get())`, `get_mut()` and
+`into_inner()` reach the value through exclusive access or by value,
+`as_ptr()` gives its address, and `cell<T>::from_mut(value)` views a plain
+value as a cell (`cells_of(span)` does the same for a slice).
 
 `ref_cell<T>` instead borrows a reference to `T` in place, tracking the
 borrow state at runtime: at most one exclusive borrow (`mut_guard`), or any
@@ -3351,7 +3366,19 @@ types are move-only RAII types that release their borrow on destruction,
 and reloco-tidy reports use-after-move of a guard, as for any owned value.
 `get_mut()` bypasses borrow tracking entirely for callers that already hold
 an exclusive `ref_cell&` (Rust's `RefCell::get_mut()`, which borrows `&mut
-self` at compile time instead).
+self` at compile time instead). `as_ptr()` (Rust's `RefCell::as_ptr()`) gives
+the value's address with no borrow counted: taking it is safe, reading through
+it is unsafe, for a protocol of the caller's own (readers a gate admits while
+no exclusive borrow writes what they read).
+
+The rest of Rust's `RefCell` surface is there too, each trapping on a
+conflicting borrow as Rust panics: `replace(value)`, `replace_with(f)`,
+`swap(other)`, `take()` and `into_inner()`; `try_borrow_unguarded()` is the
+unsafe uncounted shared borrow. A guard's `clone()` (`Ref::clone`) counts one
+more shared borrow, and `map_split(f)` (`Ref::map_split`/`RefMut::map_split`)
+splits a borrow into two parts. Copying a `ref_cell` is Rust's `clone`: it
+borrows the source and gives a fresh, unborrowed cell (assignment is
+`clone_from`); moving one requires that nothing borrows it.
 
 ```cpp
 reloco::ref_cell<std::string> rc(std::string("hello"));

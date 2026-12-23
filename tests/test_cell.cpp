@@ -303,3 +303,91 @@ TEST(RefCellTest, MapOfAMappedBorrowKeepsTheBorrow) {
   }
   EXPECT_TRUE(rc.try_borrow_mut().has_value());
 }
+
+TEST(CellTest, SwapUpdateGetMutIntoInner) {
+  const reloco::cell<int> a(1);
+  const reloco::cell<int> b(2);
+  a.swap(b);
+  EXPECT_EQ(a.get(), 2);
+  EXPECT_EQ(b.get(), 1);
+  a.swap(a);
+  EXPECT_EQ(a.get(), 2);
+  a.update([](int v) noexcept { return v * 10; });
+  EXPECT_EQ(a.get(), 20);
+  reloco::cell<int> owned(5);
+  owned.get_mut() = 6;
+  EXPECT_EQ(std::move(owned).into_inner(), 6);
+}
+
+TEST(CellTest, FromMutViewsAValueAsACell) {
+  int value = 3;
+  {
+    const reloco::cell<int> &view = reloco::cell<int>::from_mut(value);
+    view.set(4);
+    EXPECT_EQ(view.get(), 4);
+  }
+  EXPECT_EQ(value, 4);
+}
+
+TEST(RefCellTest, CopyIsAFreshUnborrowedCell) {
+  const reloco::ref_cell<std::string> rc(std::string("hello"));
+  const auto held = rc.borrow();
+  const reloco::ref_cell<std::string> copy(rc); // Rust's RefCell::clone: a shared borrow of the source
+  EXPECT_TRUE(copy.try_borrow_mut().has_value());
+  const auto seen = copy.borrow();
+  EXPECT_EQ(*seen, "hello");
+  static_assert(!std::is_copy_constructible_v<reloco::ref_cell<std::unique_ptr<int>>>);
+  static_assert(std::is_move_constructible_v<reloco::ref_cell<std::unique_ptr<int>>>);
+}
+
+TEST(RefCellTest, ReplaceSwapTakeIntoInner) {
+  const reloco::ref_cell<std::string> a(std::string("a"));
+  const reloco::ref_cell<std::string> b(std::string("b"));
+  EXPECT_EQ(a.replace("c"), "a");
+  EXPECT_EQ(a.replace_with([](std::string &s) noexcept { return s + "d"; }), "c");
+  EXPECT_EQ(a.replace("e"), "cd");
+  a.swap(b);
+  EXPECT_EQ(a.replace(""), "b");
+  EXPECT_EQ(b.take(), "e");
+  EXPECT_EQ(b.take(), "");
+  reloco::ref_cell<std::string> owned(std::string("x"));
+  EXPECT_EQ(std::move(owned).into_inner(), "x");
+}
+
+TEST(RefCellTest, CloneAndMapSplitCountTheBorrow) {
+  const reloco::ref_cell<std::pair<int, int>> rc(std::pair<int, int>(1, 2));
+  {
+    auto first = rc.borrow();
+    auto second = first.clone();
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+    EXPECT_EQ(second->second, 2);
+  }
+  {
+    auto parts = rc.borrow().map_split(
+        [](const std::pair<int, int> &p) noexcept { return std::pair<const int &, const int &>(p.first, p.second); });
+    auto again = parts.first.clone();
+    EXPECT_EQ(*parts.first + *parts.second + *again, 4);
+    EXPECT_FALSE(rc.try_borrow_mut().has_value());
+  }
+  {
+    auto parts = rc.borrow_mut().map_split(
+        [](std::pair<int, int> &p) noexcept { return std::pair<int &, int &>(p.first, p.second); });
+    *parts.first = 10;
+    *parts.second = 20;
+    EXPECT_FALSE(rc.try_borrow().has_value());
+  }
+  EXPECT_TRUE(rc.try_borrow_mut().has_value());
+  const auto sum = rc.borrow();
+  EXPECT_EQ(sum->first + sum->second, 30);
+}
+
+TEST(RefCellTest, TryBorrowUnguardedFailsOnlyWhileMutablyBorrowed) {
+  const reloco::ref_cell<int> rc(7);
+  RELOCO_UNSAFE("no mutable borrow is taken while the reference is used") {
+    auto seen = rc.try_borrow_unguarded();
+    ASSERT_TRUE(seen.has_value());
+    EXPECT_EQ(*seen, 7);
+    const auto held = rc.borrow_mut();
+    EXPECT_FALSE(rc.try_borrow_unguarded().has_value());
+  }
+}

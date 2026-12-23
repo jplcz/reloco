@@ -125,3 +125,16 @@ TEST(OnceTest, OnceIsSendAndSync) {
   EXPECT_TRUE(reloco::is_send_v<reloco::once>);
   EXPECT_TRUE(reloco::is_sync_v<reloco::once>);
 }
+
+TEST(OnceTest, WaitReturnsOnceAnotherThreadCompletes) {
+  const reloco::once flag;
+  auto waited = reloco::scope([&flag](reloco::thread_scope &s) noexcept {
+    auto waiter = s.spawn([&flag]() noexcept { flag.wait(); });
+    ASSERT_TRUE(waiter);
+    flag.call_once([]() noexcept {});
+    std::move(*waiter).join();
+  });
+  ASSERT_TRUE(waited);
+  EXPECT_TRUE(flag.is_completed());
+  flag.wait();
+}

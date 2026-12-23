@@ -578,3 +578,87 @@ TEST(SharedPtrExtrasTest, SharedFromThisObserverIsNotCounted) {
   EXPECT_EQ(r.weak_count(), 0u);
   EXPECT_TRUE(r.is_unique());
 }
+
+TEST(SharedPtrArcTest, DerefIsSharedOnly) {
+  static_assert(std::is_same_v<decltype(*std::declval<const reloco::shared_ptr<int> &>()), const int &>);
+  static_assert(std::is_same_v<decltype(std::declval<const reloco::shared_ptr<int> &>().try_get()),
+                               reloco::result<const int &>>);
+}
+
+TEST(SharedPtrArcTest, GetMutOnlyWhileUnique) {
+  auto a = reloco::try_create_combined_shared<int>(1).value();
+  ASSERT_TRUE(a.try_get_mut());
+  a.try_get_mut().value() = 2;
+  EXPECT_EQ(*a, 2);
+  auto w = reloco::downgrade(a);
+  EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
+  w.reset();
+  auto b = a;
+  EXPECT_EQ(a.try_get_mut().error(), reloco::error::invalid_state);
+  reloco::shared_ptr<int> empty;
+  EXPECT_EQ(empty.try_get_mut().error(), reloco::error::empty_pointer);
+}
+
+TEST(SharedPtrArcTest, MakeMutCopiesWhenSharedAndDetachesWeak) {
+  auto a = reloco::try_create_combined_shared<int>(10).value();
+  auto b = a;
+  {
+    auto m = a.try_make_mut();
+    ASSERT_TRUE(m);
+    m.value() = 20;
+  }
+  EXPECT_EQ(*a, 20);
+  EXPECT_EQ(*b, 10);
+  EXPECT_TRUE(a.is_unique());
+  auto w = reloco::downgrade(a);
+  {
+    auto m = a.try_make_mut();
+    ASSERT_TRUE(m);
+    m.value() = 30;
+  }
+  EXPECT_TRUE(w.expired());
+  EXPECT_EQ(*a, 30);
+}
+
+TEST(SharedPtrArcTest, UnwrapIntoInnerAndUnwrapOrClone) {
+  auto a = reloco::try_create_combined_shared<int>(5).value();
+  auto b = a;
+  EXPECT_EQ(a.try_unwrap().error(), reloco::error::invalid_state);
+  const auto first = std::move(a).into_inner();
+  EXPECT_EQ(first.error(), reloco::error::invalid_state);
+  const auto last = std::move(b).into_inner();
+  ASSERT_TRUE(last);
+  EXPECT_EQ(*last, 5);
+
+  auto c = reloco::try_create_combined_shared<int>(7).value();
+  auto d = c;
+  const auto cloned = std::move(c).unwrap_or_clone();
+  ASSERT_TRUE(cloned);
+  EXPECT_EQ(*cloned, 7);
+  EXPECT_TRUE(d.is_unique());
+  const auto moved = d.try_unwrap();
+  ASSERT_TRUE(moved);
+  EXPECT_EQ(*moved, 7);
+  EXPECT_FALSE(d);
+}
+
+namespace {
+struct self_linked {
+  reloco::weak_ptr<self_linked> self;
+  int value;
+};
+} // namespace
+
+TEST(SharedPtrArcTest, CyclicHoldsAWeakToItself) {
+  bool upgraded_while_building = true;
+  auto made = reloco::try_create_cyclic_shared<self_linked>(
+      [&upgraded_while_building](const reloco::weak_ptr<self_linked> &self) noexcept {
+        upgraded_while_building = self.lock().has_value();
+        return self_linked{self, 3};
+      });
+  ASSERT_TRUE(made);
+  EXPECT_FALSE(upgraded_while_building);
+  auto again = (*made)->self.lock();
+  ASSERT_TRUE(again);
+  EXPECT_EQ((*again)->value, 3);
+}

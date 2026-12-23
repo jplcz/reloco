@@ -137,7 +137,7 @@ struct rc_family {
 
 template <typename F> std::uint32_t id_of(const typename F::strong_type &p) {
   auto g = p.try_get();
-  return g ? (*g)->id : 0;
+  return g ? g->id : 0;
 }
 
 template <typename F>
@@ -251,7 +251,7 @@ template <typename F> void run(input &in) {
         const bool unique = id != 0 && m.objects.at(id).strong == 1 && m.objects.at(id).weak == 0;
         RELOCO_FUZZ_CHECK(r.has_value() == unique);
         if (r) {
-          RELOCO_FUZZ_CHECK((*r)->id == id);
+          RELOCO_FUZZ_CHECK(r->id == id);
         } else {
           RELOCO_FUZZ_CHECK(r.error() == (id == 0 ? error::empty_pointer : error::invalid_state));
         }
@@ -274,10 +274,10 @@ template <typename F> void run(input &in) {
           break;
         }
         if (c.strong == 1 && c.weak == 0) {
-          RELOCO_FUZZ_CHECK((*r)->id == id && obj::next_id == before); // unique: the object itself
+          RELOCO_FUZZ_CHECK(r->id == id && obj::next_id == before); // unique: the object itself
         } else {
           // Shared: a copy; only weak observers: moved out, so they expire. Either way a new object.
-          const std::uint32_t fresh = (*r)->id;
+          const std::uint32_t fresh = r->id;
           RELOCO_FUZZ_CHECK(fresh > before && id_of<F>(s[a]) == fresh);
           if (c.strong == 1) {
             // The original dies; its observers stay attached to the dead object.

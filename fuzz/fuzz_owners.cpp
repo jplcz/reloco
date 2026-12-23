@@ -259,7 +259,7 @@ void run_intrusive(input &in) {
       auto raw = s[a].try_get();
       RELOCO_FUZZ_CHECK(raw.has_value() == (m[a] != 0));
       if (raw) {
-        auto r = (*raw)->intrusive_from_this();
+        auto r = raw->intrusive_from_this();
         RELOCO_FUZZ_CHECK_OK(r);
         ++refs.at(m[a]);
         drop(m[b]);
@@ -274,7 +274,7 @@ void run_intrusive(input &in) {
       auto g = s[i].try_get();
       RELOCO_FUZZ_CHECK(g.has_value() == (m[i] != 0));
       if (g) {
-        RELOCO_FUZZ_CHECK((*g)->t.value == m[i] && s[i].use_count() == refs.at(m[i]));
+        RELOCO_FUZZ_CHECK(g->t.value == m[i] && s[i].use_count() == refs.at(m[i]));
       }
     }
     RELOCO_FUZZ_CHECK(tracked::live == static_cast<long>(refs.size()));

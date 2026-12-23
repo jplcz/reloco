@@ -30,6 +30,11 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `shadow_tx::commit`, `checkpoint_guard::commit`, `scope_guard::cancel`.
 - Iterator callbacks that consume items (`map`, `for_each`, `fold`, `try_fold`, `filter_map`, ...) receive owned
   items as rvalues, so they can take them by value.
+- Smart pointers deref as Rust's: `rc`, `shared_ptr` and `intrusive_ptr` give `const T &` (mutate through
+  `try_get_mut`/`try_make_mut` while unique, or through cells, locks or atomics in `T`); `unique_ptr` gives
+  `const T &` through a `const` pointer. `try_get()` returns `result<const T &>`, `try_get_mut()` `result<T &>`,
+  `get()` a `const T *`. `intrusive_from_this()` is `const`. `once::call_once` and the channel ends' operations
+  are `const`.
 
 ### Added
 
@@ -38,6 +43,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `ref_cell` guards' `map` into `cell_ref<P>`/`cell_ref_mut<P>` (Rust's `Ref::map`/`RefMut::map`): a borrow of
   one field, or of a view such as a `string_view`. `cell_ref<P>::unborrowed(value)` lends a value from no cell;
   `ref_cell(std::in_place, args...)` builds a value that cannot move.
+- Rust's cell APIs: `cell` `swap`, `update`, `get_mut`, `into_inner`, `as_ptr`, `from_mut`; `ref_cell` `replace`,
+  `replace_with`, `swap`, `take`, `into_inner`, `as_ptr`, `try_borrow_unguarded` (unsafe); guards' `clone` and
+  `map_split`; `once_cell`/`once_lock` `into_inner`, `once_lock::wait`; `lazy_cell`/`lazy_lock` `get_mut`
+  (`force_mut`) and `try_get_mut_if_initialized`; `lazy_lock::try_get_if_initialized`; `unsafe_cell::from_mut`.
 - Byte views: `is_from_bytes_v`/`RELOCO_FROM_BYTES`, `from_ref`, `bytes_of_mut`, `read_from_prefix<T>`.
 - `ptr.hpp` (Rust's `core::ptr`): `ptr::from_mut`/`from_ref` take a raw pointer in safe code; `read`, `write`,
   `replace`, `swap`, `drop_in_place`, `copy`, `copy_nonoverlapping`, `write_bytes`, `as_mut`/`as_ref` are unsafe.
@@ -50,6 +59,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   capacity.
 - `command_line` (Rust's `std::env::args`): `main`'s `argv` as string views, with `has`, `value_of`,
   `integer_of<T>` (checked) and `positional`.
+- `shared_ptr` `try_get_mut`, `try_make_mut`, `try_unwrap`, `into_inner`, `unwrap_or_clone`,
+  `try_allocate_cyclic_shared` (Rust's `Arc`); `unique_ptr` `try_get`, `try_get_mut`, `into_inner`;
+  `rc::into_inner`; `rw_lock` `get_mut`, `into_inner`; `once::wait`; `join_handle::is_finished`;
+  `available_parallelism()` (from the thread backend); `receiver::iter()`.
 - `cursor_front()` on owning lists; `flat_map`/`flat_set` `lower_bound`, `upper_bound`, `try_pop_first`,
   `try_pop_last`, `retain`; `spsc_ring_buffer::split()`; `sink::to<&T::write>(object)`.
 
@@ -76,6 +89,8 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,
   storage-less `ring_buffer`, moved `flatten`/`flat_map`, `co_await` on a `result`.
 - `expected` turned a `false` `result<bool>` into `true` on gcc 11/12.
+- Copying a borrowed `ref_cell` copied its borrow count, leaving the copy borrowed for ever; a copy is now a fresh
+  cell (Rust's `RefCell::clone`), and moving one that is borrowed traps.
 - Growth on allocators without `reallocate`; `vec_deque::clear()`; narrow `wrapping_mul`; string padding,
   replacement and growth; `token_bucket` overflow; `ring_buffer::align_write_head`; `shuffle`;
   `lru_cache::try_put` errors; `json_serialize` of empty byte sequences.

@@ -124,3 +124,21 @@ TEST(OnceCellDeathTest, ReentrantInitializationTraps) {
       "");
 }
 #endif
+
+TEST(OnceCellTest, IntoInnerTakesTheValue) {
+  reloco::once_cell<std::string> cell;
+  EXPECT_FALSE(std::move(cell).into_inner().has_value());
+  reloco::once_cell<std::string> set;
+  ASSERT_TRUE(set.try_set("v").has_value());
+  const auto taken = std::move(set).into_inner();
+  ASSERT_TRUE(taken.has_value());
+  EXPECT_EQ(*taken, "v");
+}
+
+TEST(LazyCellTest, GetMutForcesAndLendsTheValue) {
+  reloco::lazy_cell lazy([]() noexcept { return std::string("x"); });
+  EXPECT_FALSE(lazy.try_get_mut_if_initialized().has_value());
+  lazy.get_mut() += "y";
+  ASSERT_TRUE(lazy.try_get_mut_if_initialized().has_value());
+  EXPECT_EQ(*lazy, "xy");
+}

@@ -34,8 +34,8 @@
  *   An application/kernel targeting a platform with neither pthread nor a
  *   hosted `<thread>` -- an RTOS with its own task API, a freestanding
  *   target, ... -- supplies its own `reloco::thread`/`reloco::thread_id`/
- *   `reloco::this_thread::get_id()`/`reloco::this_thread::yield()`
- *   matching the same public API. As with `RELOCO_MUTEX_BACKEND_CUSTOM`
+ *   `reloco::this_thread::get_id()`/`reloco::this_thread::yield()`/
+ *   `reloco::available_parallelism()` matching the same public API. As with `RELOCO_MUTEX_BACKEND_CUSTOM`
  *   (see `mutex.hpp` for the full rationale), this header `#include`s a
  *   fixed path, `detail/porting/thread.hpp`, right at the point the
  *   built-in backend would otherwise have defined these -- so correctness
@@ -61,6 +61,7 @@
  * thread_id get_id() noexcept;
  * void yield() noexcept;
  * }
+ * result<non_zero<std::size_t>> available_parallelism() noexcept;
  * } // namespace reloco
  * @endcode
  *
@@ -107,15 +108,17 @@
 #include "optional.hpp"
 #include "send_sync.hpp"
 #include "shared_ptr.hpp"
+#include "non_zero.hpp"
 #include "unique_ptr.hpp"
+#include "unsafe_cell.hpp"
 
+#include <atomic>
+#include <cstddef>
 #include <new>
 #include <type_traits>
 #include <utility>
 
 #if !defined(RELOCO_THREAD_BACKEND_CUSTOM)
-
-namespace reloco {
 
 #if !defined(RELOCO_THREAD_BACKEND_STD) && !defined(RELOCO_THREAD_BACKEND_PTHREAD)
 #if RELOCO_HAS_INCLUDE(<pthread.h>)
@@ -125,10 +128,23 @@ namespace reloco {
 #endif
 #endif
 
+// The backend's system headers, at file scope: included inside namespace reloco they would declare their names
+// there.
 #if defined(RELOCO_THREAD_BACKEND_PTHREAD)
-
 #include <pthread.h>
 #include <sched.h>
+#include <unistd.h>
+#else
+#include <system_error>
+#include <thread>
+#if RELOCO_HAS_INCLUDE(<pthread.h>) && (defined(__linux__) || defined(__FreeBSD__))
+#include <pthread.h>
+#endif
+#endif
+
+namespace reloco {
+
+#if defined(RELOCO_THREAD_BACKEND_PTHREAD)
 
 /**
  * @brief Opaque, `EqualityComparable` thread identity, matching
@@ -257,6 +273,12 @@ inline void yield() noexcept { sched_yield(); }
 
 } // namespace this_thread
 
+/**
+ * @brief How many threads can usefully run at once (Rust's `std::thread::available_parallelism`), as the thread
+ * backend reports it. Fails with `error::unsupported_operation` when it does not know.
+ */
+[[nodiscard]] RELOCO_API result<non_zero<std::size_t>> available_parallelism() noexcept;
+
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "thread_pthread.ipp"
 #endif
@@ -265,12 +287,6 @@ inline void yield() noexcept { sched_yield(); }
 
 // std-interop-begin: opt-in backend wrapping <thread> directly, selected
 // only when pthreads is unavailable.
-#include <system_error>
-#include <thread>
-
-#if RELOCO_HAS_INCLUDE(<pthread.h>) && (defined(__linux__) || defined(__FreeBSD__))
-#include <pthread.h>
-#endif
 
 /**
  * @brief Opaque, `EqualityComparable` thread identity wrapping
@@ -384,6 +400,12 @@ inline void yield() noexcept { std::this_thread::yield(); }
 
 } // namespace this_thread
 
+/**
+ * @brief How many threads can usefully run at once (Rust's `std::thread::available_parallelism`), as the thread
+ * backend reports it. Fails with `error::unsupported_operation` when it does not know.
+ */
+[[nodiscard]] RELOCO_API result<non_zero<std::size_t>> available_parallelism() noexcept;
+
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS
 #include "thread_std.ipp"
 #endif
@@ -411,7 +433,21 @@ template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
                                            allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept;
 
 namespace detail {
-template <typename R> struct thread_result_slot;
+/**
+ * @brief Where a spawned thread leaves its result for `join()` (Rust's `Packet<T>`): the thread writes the value once,
+ * then sets `finished`; the handle reads it after joining.
+ */
+template <typename R> struct thread_result_slot {
+  unsafe_cell<optional<R>> value;
+  // Set by the thread through its shared handle: an atomic, changed through shared access.
+  mutable std::atomic<bool> finished{false};
+};
+
+template <> struct thread_result_slot<void> {
+  // Set by the thread through its shared handle: an atomic, changed through shared access.
+  mutable std::atomic<bool> finished{false};
+};
+
 template <typename F, typename R>
 [[nodiscard]] RELOCO_UNSAFE("callers pass an f that is Send, and keep what it borrows alive until the thread finishes")
     result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc RELOCO_LIFETIMEBOUND,
@@ -458,8 +494,20 @@ public:
   [[nodiscard]] R join() && noexcept {
     RELOCO_ASSERT(thread_.joinable(), "join_handle: already joined/detached");
     thread_.join();
-    RELOCO_ASSERT(slot_->value.has_value(), "join_handle: internal error, thread produced no result");
-    return std::move(slot_->value).value();
+    RELOCO_UNSAFE("the thread is joined: it wrote the value and will not touch it again") {
+      optional<R> &value = slot_->value.get();
+      RELOCO_ASSERT(value.has_value(), "join_handle: internal error, thread produced no result");
+      return std::move(value).value();
+    }
+  }
+
+  /**
+   * @brief Whether the thread's function has returned (Rust's `JoinHandle::is_finished`): `join()` would then not
+   * block for long. Never blocks.
+   */
+  [[nodiscard]] bool is_finished() const noexcept {
+    RELOCO_ASSERT(slot_ != nullptr, "join_handle: no thread");
+    return slot_->finished.load(std::memory_order_acquire);
   }
 
   /** @brief Detaches the underlying thread, matching Rust's drop-without-
@@ -506,6 +554,12 @@ public:
     thread_.join();
   }
 
+  /** @brief Whether the thread's function has returned (Rust's `JoinHandle::is_finished`). Never blocks. */
+  [[nodiscard]] bool is_finished() const noexcept {
+    RELOCO_ASSERT(slot_ != nullptr, "join_handle: no thread");
+    return slot_->finished.load(std::memory_order_acquire);
+  }
+
   /** @brief Detaches the underlying thread. Consumes `*this`. */
   void detach() && noexcept {
     RELOCO_ASSERT(thread_.joinable(), "join_handle: already joined/detached");
@@ -518,14 +572,11 @@ private:
                                                          const inline_string<15> *) noexcept;
 
   thread thread_;
+  // Shared with the thread, which says through it that it has finished.
+  shared_ptr<detail::thread_result_slot<void>> slot_;
 };
 
 namespace detail {
-
-/** @brief Where a spawned thread leaves its result for `join()`. */
-template <typename R> struct thread_result_slot {
-  optional<R> value;
-};
 
 // Spawns `f` with no check of what it borrows (Rust's spawn_unchecked): `spawn` checks that it borrows nothing,
 // `thread_scope::spawn` that its scope outlives it. A non-empty `name` or `stack_size` goes to try_spawn_named.
@@ -541,37 +592,29 @@ result<join_handle<R>> spawn_unchecked(F &&f, allocator_ref alloc RELOCO_LIFETIM
       return thread::try_spawn(std::move(entry), alloc);
     }
   };
-  if constexpr (std::is_void_v<R>) {
-    auto entry = function<void()>::try_allocate(alloc, std::forward<F>(f));
-    if (!entry)
-      return reloco::unexpected(entry.error());
-    auto spawned = start(std::move(*entry));
-    if (!spawned)
-      return reloco::unexpected(spawned.error());
-    join_handle<void> handle;
-    handle.thread_ = std::move(*spawned);
-    return handle;
-  } else {
-    auto slot = try_allocate_shared<thread_result_slot<R>>(alloc);
-    if (!slot)
-      return reloco::unexpected(slot.error());
-    auto entry =
-        function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
-          RELOCO_UNSAFE("out is not null: try_allocate_shared made it; only this thread writes it, and join() reads it "
-                        "after joining") {
-            out->value.emplace(captured_f());
+  auto slot = try_allocate_combined_shared<thread_result_slot<R>>(alloc);
+  if (!slot)
+    return reloco::unexpected(slot.error());
+  auto entry =
+      function<void()>::try_allocate(alloc, [out = *slot, captured_f = std::forward<F>(f)]() mutable noexcept {
+        if constexpr (std::is_void_v<R>) {
+          captured_f();
+        } else {
+          RELOCO_UNSAFE("only this thread writes the value, before it sets finished; join() reads it after joining") {
+            out->value.get().emplace(captured_f());
           }
-        });
-    if (!entry)
-      return reloco::unexpected(entry.error());
-    auto spawned = start(std::move(*entry));
-    if (!spawned)
-      return reloco::unexpected(spawned.error());
-    join_handle<R> handle;
-    handle.thread_ = std::move(*spawned);
-    handle.slot_ = std::move(*slot);
-    return handle;
-  }
+        }
+        out->finished.store(true, std::memory_order_release);
+      });
+  if (!entry)
+    return reloco::unexpected(entry.error());
+  auto spawned = start(std::move(*entry));
+  if (!spawned)
+    return reloco::unexpected(spawned.error());
+  join_handle<R> handle;
+  handle.thread_ = std::move(*spawned);
+  handle.slot_ = std::move(*slot);
+  return handle;
 }
 
 } // namespace detail

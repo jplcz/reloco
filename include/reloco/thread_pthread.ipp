@@ -127,3 +127,21 @@ RELOCO_API void thread::detach() & noexcept {
   pthread_detach(handle_);
   joinable_ = false;
 }
+
+// The CPUs this process may run on (Linux affinity mask), else the CPUs online.
+RELOCO_API result<non_zero<std::size_t>> available_parallelism() noexcept {
+#if defined(__linux__) && defined(CPU_COUNT)
+  RELOCO_UNSAFE("set is a local mask CPU_ZERO clears and sched_getaffinity fills, given its own size") {
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    if (sched_getaffinity(0, sizeof(set), &set) == 0)
+      if (const int n = CPU_COUNT(&set); n > 0)
+        return non_zero<std::size_t>::try_create(static_cast<std::size_t>(n));
+  }
+#endif
+#if defined(_SC_NPROCESSORS_ONLN)
+  if (const long n = sysconf(_SC_NPROCESSORS_ONLN); n > 0)
+    return non_zero<std::size_t>::try_create(static_cast<std::size_t>(n));
+#endif
+  return reloco::unexpected(error::unsupported_operation);
+}

@@ -126,7 +126,10 @@ protected:
   static const reactor &deref(const reloco::shared_ptr<reactor> &p RELOCO_LIFETIMEBOUND) noexcept { return *p; }
 
   // Opened before it is shared: open() needs the reactor alone.
-  static bool open(reloco::shared_ptr<reactor> &p) noexcept { return (*p).open().has_value(); }
+  static bool open(reloco::shared_ptr<reactor> &p) noexcept {
+    auto alone = p.try_get_mut();
+    return alone && alone.value().open().has_value();
+  }
 
   reloco::shared_ptr<reactor> shared_ = make_reactor();
   bool opened_ = open(shared_);

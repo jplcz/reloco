@@ -124,16 +124,61 @@ public:
 
   ~unique_ptr() noexcept { reset(); }
 
-  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief The owned object; shared access to the pointer gives shared access to it (Rust's `&Box<T>`). */
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: dereference of null unique_ptr");
     RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ is the object this unique_ptr owns") {
       return *ptr_;
     }
   }
 
-  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief The owned object, mutable through exclusive access to the pointer (Rust's `&mut Box<T>`). */
+  [[nodiscard]] T &operator*() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: dereference of null unique_ptr");
+    RELOCO_UNSAFE("ptr_ is not null, checked above; a non-null ptr_ is the object this unique_ptr owns") {
+      return *ptr_;
+    }
+  }
+
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: access of null unique_ptr");
     return ptr_;
+  }
+
+  [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_ASSERT(ptr_ != nullptr, "unique_ptr: access of null unique_ptr");
+    return ptr_;
+  }
+
+  /** @brief Checked access: fails with `error::empty_pointer` instead of asserting. */
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+    if (!ptr_)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this unique_ptr owns") { return *ptr_; }
+  }
+  result<const T &> try_get() const && = delete;
+
+  /** @brief Checked mutable access, through exclusive access to the pointer. */
+  [[nodiscard]] result<T &> try_get_mut() & noexcept RELOCO_LIFETIMEBOUND {
+    if (!ptr_)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this unique_ptr owns") { return *ptr_; }
+  }
+  result<T &> try_get_mut() && = delete;
+
+  /**
+   * @brief Moves the object out and frees its block (Rust's `Box::into_inner`, `*boxed`). Fails with
+   * `error::empty_pointer` for an empty pointer. `T` must not be polymorphic: moving through a base would slice it.
+   */
+  [[nodiscard]] result<T> into_inner() && noexcept {
+    static_assert(!std::is_polymorphic_v<T>, "unique_ptr::into_inner would slice a polymorphic T");
+    if (!ptr_)
+      return reloco::unexpected(error::empty_pointer);
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this unique_ptr owns, ended by reset() after the move") {
+      T value(std::move(*ptr_));
+      reset();
+      return value;
+    }
   }
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
@@ -141,7 +186,10 @@ public:
   /**
    * @brief Returns the raw pointer without transferring ownership.
    */
-  [[nodiscard]] constexpr T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+  [[nodiscard]] constexpr const T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+
+  /** @brief The raw pointer, for writing through (Rust's `Box::as_mut_ptr`): exclusive access to the owner. */
+  [[nodiscard]] constexpr T *get() & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
   /**
    * @brief Returns the raw pointer without the always-on null check that

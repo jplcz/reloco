@@ -68,3 +68,12 @@ TEST(LazyLockTest, IsSendAndSyncWhenTAndFAreSendAndSync) {
   EXPECT_TRUE(reloco::is_send_v<lazy_type>);
   EXPECT_TRUE(reloco::is_sync_v<lazy_type>);
 }
+
+TEST(LazyLockTest, GetMutForcesAndLendsTheValue) {
+  reloco::lazy_lock lazy([]() noexcept { return 1; });
+  EXPECT_FALSE(lazy.try_get_if_initialized().has_value());
+  EXPECT_FALSE(lazy.try_get_mut_if_initialized().has_value());
+  lazy.get_mut() += 1;
+  ASSERT_TRUE(lazy.try_get_if_initialized().has_value());
+  EXPECT_EQ(*lazy, 2);
+}

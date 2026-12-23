@@ -130,6 +130,9 @@ public:
     }
   }
 
+  /** @brief Takes the value out of the cell, which no one else can reach (Rust's `OnceCell::into_inner`). */
+  [[nodiscard]] result<T> into_inner() && noexcept { return take(); }
+
 private:
   [[nodiscard]] RELOCO_ASSUME_ALIGNED(effective_alignment_v<T>,
                                       "storage_ is declared alignas(effective_alignment_v<T>)") T *ptr() & noexcept

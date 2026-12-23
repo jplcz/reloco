@@ -264,7 +264,9 @@ public:
 
   void swap(intrusive_ptr &other) noexcept { std::swap(ptr_, other.ptr_); }
 
-  [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
+  /** @brief The shared object, read-only (Rust's `Arc` derefs to `&T`): change it through a cell, a lock or an
+   * atomic inside it, or through `try_get_mut` while this is its only owner. */
+  [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "intrusive_ptr: dereference of null intrusive_ptr");
     RELOCO_UNSAFE(
         "ptr_ is not null, checked above; a non-null ptr_ is an object this pointer's reference keeps alive") {
@@ -272,7 +274,7 @@ public:
     }
   }
 
-  [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(ptr_ != nullptr, "intrusive_ptr: access of null intrusive_ptr");
     return ptr_;
   }
@@ -280,7 +282,7 @@ public:
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
 
   /** @brief Returns the raw pointer without transferring ownership. */
-  [[nodiscard]] constexpr T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
+  [[nodiscard]] constexpr const T *get() const & noexcept RELOCO_LIFETIMEBOUND { return ptr_; }
 
   /**
    * @brief Returns the raw pointer with only a `RELOCO_DEBUG_ASSERT` null
@@ -292,12 +294,12 @@ public:
   }
 
   /** @brief Checked pointer access: fails with `error::empty_pointer`. */
-  [[nodiscard]] result<T *> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
+  [[nodiscard]] result<const T &> try_get() const & noexcept RELOCO_LIFETIMEBOUND {
     if (!ptr_)
       return reloco::unexpected(error::empty_pointer);
-    return ptr_;
+    RELOCO_UNSAFE("ptr_ is not null, checked above: the object this owner keeps alive") { return *ptr_; }
   }
-  result<T *> try_get() const && = delete;
+  result<const T &> try_get() const && = delete;
 
   /**
    * @brief Number of references to the object (including this one), or `0`
@@ -423,23 +425,14 @@ public:
    * `error::pointer_expired` if no `intrusive_ptr` owns it right now (e.g.
    * called from the constructor, or on a stack object).
    */
-  [[nodiscard]] result<intrusive_ptr<Derived>> intrusive_from_this() noexcept {
+  [[nodiscard]] result<intrusive_ptr<Derived>> intrusive_from_this() const noexcept {
     if (!count_.try_add())
       return reloco::unexpected(error::pointer_expired);
     static_assert(std::is_base_of_v<intrusive_ref_counted, Derived>, "intrusive_ref_counted: Derived must inherit it");
     RELOCO_UNSAFE("count_ just took a reference for this object, which the new pointer adopts; this is the Derived "
-                  "that inherits this CRTP base") {
-      return intrusive_ptr<Derived>::unsafe_adopt(static_cast<Derived *>(this));
-    }
-  }
-
-  /** @brief `const` overload of `intrusive_from_this()`. */
-  [[nodiscard]] result<intrusive_ptr<const Derived>> intrusive_from_this() const noexcept {
-    if (!count_.try_add())
-      return reloco::unexpected(error::pointer_expired);
-    RELOCO_UNSAFE("count_ just took a reference for this object, which the new pointer adopts; this is the Derived "
-                  "that inherits this CRTP base") {
-      return intrusive_ptr<const Derived>::unsafe_adopt(static_cast<const Derived *>(this));
+                  "that inherits this CRTP base. An intrusive_ptr gives only shared access, so one made from shared "
+                  "access adds none (Rust's Arc::clone through &self)") {
+      return intrusive_ptr<Derived>::unsafe_adopt(const_cast<Derived *>(static_cast<const Derived *>(this)));
     }
   }
 
@@ -529,13 +522,14 @@ template <typename T, typename... Args>
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or points at an object that is a T (a downcast is not checked)")
 intrusive_ptr<T> static_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  return intrusive_ptr<T>::unsafe_retain(static_cast<T *>(other.get()));
+  return intrusive_ptr<T>::unsafe_retain(static_cast<T *>(const_cast<U *>(other.get())));
 }
 
 template <typename T, typename U> intrusive_ptr<T> dynamic_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  if (auto *ptr = dynamic_cast<T *>(other.get()))
-    RELOCO_UNSAFE("ptr is the T dynamic_cast found in the object other keeps alive: retaining it adds an owner") {
-      return intrusive_ptr<T>::unsafe_retain(ptr);
+  if (auto *ptr = dynamic_cast<const T *>(other.get()))
+    RELOCO_UNSAFE("ptr is the T dynamic_cast found in the object other keeps alive: retaining it adds an owner; its "
+                  "constness is the shared-deref rule, not the object's") {
+      return intrusive_ptr<T>::unsafe_retain(const_cast<T *>(ptr));
     }
   return intrusive_ptr<T>();
 }
@@ -576,7 +570,7 @@ struct RELOCO_UNSAFE(
 namespace std {
 
 template <typename T> struct hash<reloco::intrusive_ptr<T>> {
-  std::size_t operator()(const reloco::intrusive_ptr<T> &p) const noexcept { return hash<T *>{}(p.get()); }
+  std::size_t operator()(const reloco::intrusive_ptr<T> &p) const noexcept { return hash<const T *>{}(p.get()); }
 };
 
 } // namespace std

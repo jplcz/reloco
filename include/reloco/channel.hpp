@@ -95,6 +95,8 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "lifetime.hpp"
+#include "condvar.hpp"
+#include "guarded_mutex.hpp"
 #include "mutex.hpp"
 #include "optional.hpp"
 #include "send_sync.hpp"
@@ -149,56 +151,71 @@ template <typename T> struct channel_node {
  * `not_full`, so the extra bookkeeping costs a few bytes and a couple of
  * always-cheap increments/decrements per operation, nothing more. */
 // Shared channel state is reached through raw links by design.
-template <typename T> struct channel_shared {
-  mutex guard;
-  condition_variable not_empty;
-  condition_variable not_full;
-  unique_ptr<channel_node<T>> head RELOCO_GUARDED_BY(guard);
-  channel_node<T> *tail RELOCO_GUARDED_BY(guard) = nullptr;
-  std::size_t sender_count RELOCO_GUARDED_BY(guard) = 1;
-  bool receiver_alive RELOCO_GUARDED_BY(guard) = true;
-  bool bounded RELOCO_GUARDED_BY(guard) = false;
-  std::size_t capacity RELOCO_GUARDED_BY(guard) = 0; // Meaningful only when bounded; 0 means a rendezvous channel.
-  std::size_t queue_len RELOCO_GUARDED_BY(guard) = 0;
-  std::size_t
-      waiting_receivers RELOCO_GUARDED_BY(guard) = 0; // Meaningful only for a bounded, 0-capacity (rendezvous) channel.
-  allocator_ref alloc RELOCO_GUARDED_BY(guard);
+/**
+ * @brief What a channel's mutex guards (Rust's `Mutex<Inner>`): the queue of nodes and the counts both ends wait
+ * on. `tail` is null exactly when `head` is empty, else the last node of the chain `head` owns.
+ */
+template <typename T> struct channel_queue {
+  unique_ptr<channel_node<T>> head;
+  RELOCO_UNSAFE("the last node of the chain head owns, or null when it is empty: push and pop keep it so")
+  channel_node<T> *tail = nullptr;
+  std::size_t sender_count = 1;
+  bool receiver_alive = true;
+  std::size_t capacity = 0; // Meaningful only for a sync_channel; 0 means a rendezvous channel.
+  std::size_t queue_len = 0;
+  std::size_t waiting_receivers = 0; // Meaningful only for a rendezvous channel.
 
-  explicit channel_shared(allocator_ref a RELOCO_LIFETIMEBOUND) noexcept : alloc(a) {}
-};
+  explicit channel_queue(std::size_t cap) noexcept : capacity(cap) {}
 
-/** @brief Appends `node` to the queue and increments `queue_len`. Caller
- * must already hold the channel's `guard`. Shared between `sender<T>::try_send`
- * and `sync_sender<T>::send`/`try_send`. Takes the queue fields rather than
- * the whole `channel_shared`, whose mutex the caller's lock is holding. */
-template <typename T>
-RELOCO_UNSAFE("callers pass tail: null exactly when head is empty, else the last node of the chain head owns")
-void push_node(unique_ptr<channel_node<T>> &head RELOCO_LIFETIME_CAPTURE_BY(tail), channel_node<T> *&tail,
-               std::size_t &queue_len, unique_ptr<channel_node<T>> node) noexcept {
-  RELOCO_UNSAFE("this function's contract: tail is null exactly when head is empty, else the last node of head's "
-                "chain, so slot is the chain's end") {
-    unique_ptr<channel_node<T>> &slot = tail ? tail->next : head;
-    slot = std::move(node);
-    tail = slot.get();
+  /** @brief Appends `node` to the queue. */
+  void push(unique_ptr<channel_node<T>> node) & noexcept {
+    RELOCO_UNSAFE("tail is null exactly when head is empty, else the last node of head's chain (this struct's "
+                  "invariant), so slot is the chain's end") {
+      unique_ptr<channel_node<T>> &slot = tail ? tail->next : head;
+      slot = std::move(node);
+      tail = slot.get();
+    }
     ++queue_len;
   }
-}
 
-/** @brief Unlinks the head node and returns its value, decrementing `queue_len`. Caller must hold the channel's
- * `guard` and know the queue is not empty; takes the queue fields, as `push_node` does. */
-template <typename T>
-RELOCO_UNSAFE("callers pass a non-empty queue: head owns the chain, and tail is its last node")
-T pop_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_t &queue_len) noexcept {
-  unique_ptr<channel_node<T>> node;
-  RELOCO_UNSAFE("this function's contract: head is not empty; tail points at the node just unlinked only when it was "
-                "the last one, so it is cleared then") {
-    node = std::move(head);
-    head = std::move(node->next);
+  /** @brief Unlinks the head node and returns its value; the queue must not be empty. */
+  [[nodiscard]] T pop() & noexcept {
+    RELOCO_ASSERT(head, "channel_queue::pop: empty queue");
+    unique_ptr<channel_node<T>> node = std::exchange(head, unique_ptr<channel_node<T>>());
+    head = std::exchange(node->next, unique_ptr<channel_node<T>>());
     if (!head)
       tail = nullptr;
+    --queue_len;
+    return std::move(node->value);
   }
-  --queue_len;
-  return std::move(node->value);
+};
+
+/** @brief The state both ends of a channel share (Rust's `Arc<Packet<T>>`): its queue under a mutex, and the
+ * condition variables the ends wait on. */
+template <typename T> struct channel_shared {
+  guarded_mutex<channel_queue<T>> queue;
+  condvar not_empty;
+  condvar not_full;
+  allocator_ref alloc;
+
+  channel_shared(allocator_ref a RELOCO_LIFETIMEBOUND, std::size_t capacity) noexcept
+      : queue(std::in_place, capacity), alloc(a) {}
+};
+
+/** @brief One more sender: a copy of a `sender` or `sync_sender`. */
+template <typename T> void add_sender(const channel_shared<T> &shared) noexcept { ++shared.queue.lock()->sender_count; }
+
+/** @brief One sender fewer; the last one wakes a blocked `recv()` so it sees the disconnect. */
+template <typename T> void drop_sender(const channel_shared<T> &shared) noexcept {
+  auto q = shared.queue.lock();
+  if (--q->sender_count == 0)
+    shared.not_empty.notify_all(q);
+}
+
+/** @brief Allocates the node for `value` outside the lock. */
+template <typename T>
+[[nodiscard]] result<unique_ptr<channel_node<T>>> make_node(const channel_shared<T> &shared, T &&value) noexcept {
+  return unique_ptr<channel_node<T>>::try_allocate(shared.alloc, std::move(value));
 }
 
 } // namespace detail
@@ -213,20 +230,16 @@ T pop_node(unique_ptr<channel_node<T>> &head, channel_node<T> *&tail, std::size_
 template <typename T> class RELOCO_OWNER sender : private detail::requires_explicit_send_sync {
 public:
   sender(const sender &other) noexcept : shared_(other.shared_) {
-    if (shared_) {
-      unique_lock<mutex> lock(shared_->guard);
-      ++shared_->sender_count;
-    }
+    if (shared_)
+      detail::add_sender(*shared_);
   }
 
   sender &operator=(const sender &other) noexcept {
     if (this != &other) {
       drop_ref();
       shared_ = other.shared_;
-      if (shared_) {
-        unique_lock<mutex> lock(shared_->guard);
-        ++shared_->sender_count;
-      }
+      if (shared_)
+        detail::add_sender(*shared_);
     }
     return *this;
   }
@@ -244,26 +257,19 @@ public:
   ~sender() noexcept { drop_ref(); }
 
   /**
-   * @brief Enqueues `value` for the receiver. Never blocks the sender:
-   * fails with the allocator's own error if the node allocation fails, or
-   * `error::invalid_state` if the receiver has already been dropped.
+   * @brief Enqueues `value` for the receiver (Rust's `Sender::send`, through `&self`). Never blocks the sender:
+   * fails with the allocator's own error if the node allocation fails, or `error::invalid_state` if the receiver
+   * has already been dropped.
    */
-  [[nodiscard]] result<void> try_send(T value) noexcept {
-    auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
-    if (!node_result)
-      return reloco::unexpected(node_result.error());
-    unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
-
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      if (!shared_->receiver_alive)
-        return reloco::unexpected(error::invalid_state);
-      RELOCO_UNSAFE("the caller holds shared_->guard, and tail is null exactly when head is empty, else the last node "
-                    "of the chain head owns") {
-        detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
-      }
-    }
-    shared_->not_empty.notify_one();
+  [[nodiscard]] result<void> try_send(T value) const noexcept {
+    auto node = detail::make_node(*shared_, std::move(value));
+    if (!node)
+      return reloco::unexpected(node.error());
+    auto q = shared_->queue.lock();
+    if (!q->receiver_alive)
+      return reloco::unexpected(error::invalid_state);
+    q->push(std::move(*node));
+    shared_->not_empty.notify_one(q);
     return {};
   }
 
@@ -273,15 +279,8 @@ private:
   explicit sender(shared_ptr<detail::channel_shared<T>> shared) noexcept : shared_(std::move(shared)) {}
 
   void drop_ref() noexcept {
-    if (!shared_)
-      return;
-    bool last = false;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      last = (--shared_->sender_count == 0);
-    }
-    if (last)
-      shared_->not_empty.notify_all(); // Wake a blocked recv() so it observes the disconnect.
+    if (shared_)
+      detail::drop_sender(*shared_);
   }
 
   shared_ptr<detail::channel_shared<T>> shared_;
@@ -305,14 +304,11 @@ public:
   ~receiver() noexcept {
     if (!shared_)
       return;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      shared_->receiver_alive = false;
-    }
-    // Wakes any sync_sender<T>::send() blocked waiting for queue room or
-    // (capacity == 0) a rendezvous handoff; a no-op for a plain
-    // channel<T>, where nothing ever waits on not_full.
-    shared_->not_full.notify_all();
+    auto q = shared_->queue.lock();
+    q->receiver_alive = false;
+    // Wakes any sync_sender<T>::send() blocked waiting for queue room or (capacity == 0) a rendezvous handoff; a
+    // no-op for a plain channel<T>, where nothing ever waits on not_full.
+    shared_->not_full.notify_all(q);
   }
 
   /**
@@ -320,24 +316,16 @@ public:
    * `sync_sender<T>` clone has been dropped, in which case it fails with
    * `error::container_empty`.
    */
-  [[nodiscard]] result<T> recv() noexcept {
-    optional<T> popped;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      ++shared_->waiting_receivers;
-      auto wait_result = shared_->not_empty.wait(
-          lock, [this] { return static_cast<bool>(shared_->head) || shared_->sender_count == 0; });
-      --shared_->waiting_receivers;
-      if (!wait_result)
-        return reloco::unexpected(wait_result.error());
-      if (!shared_->head)
-        return reloco::unexpected(error::container_empty);
-      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
-        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
-      }
-    }
-    shared_->not_full.notify_one(); // No-op unless a sync_sender<T> is waiting for the room/handoff we just made.
-    return result<T>(std::move(*popped));
+  [[nodiscard]] result<T> recv() const noexcept {
+    auto q = shared_->queue.lock();
+    ++q->waiting_receivers;
+    // A rendezvous sender waits for a receiver to be waiting (try_send) or for its value to be taken (send).
+    shared_->not_full.notify_all(q);
+    q = shared_->not_empty.wait_while(std::move(q), [](const detail::channel_queue<T> &v) noexcept {
+      return !v.head && v.sender_count != 0;
+    });
+    --q->waiting_receivers;
+    return take(std::move(q));
   }
 
   /**
@@ -348,26 +336,18 @@ public:
    * (`RecvTimeoutError::Disconnected`/`RecvTimeoutError::Timeout`
    * respectively).
    */
-  [[nodiscard]] result<T> recv_timeout(duration timeout) noexcept {
-    optional<T> popped;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      ++shared_->waiting_receivers;
-      auto wait_result = shared_->not_empty.wait_for(
-          lock, timeout, [this] { return static_cast<bool>(shared_->head) || shared_->sender_count == 0; });
-      --shared_->waiting_receivers;
-      if (!wait_result)
-        return reloco::unexpected(wait_result.error());
-      if (!*wait_result)
-        return reloco::unexpected(error::timed_out);
-      if (!shared_->head)
-        return reloco::unexpected(error::container_empty);
-      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
-        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
-      }
-    }
-    shared_->not_full.notify_one();
-    return result<T>(std::move(*popped));
+  [[nodiscard]] result<T> recv_timeout(duration timeout) const noexcept {
+    auto q = shared_->queue.lock();
+    ++q->waiting_receivers;
+    shared_->not_full.notify_all(q);
+    auto waited = shared_->not_empty.wait_timeout_while(std::move(q), timeout,
+                                                        [](const detail::channel_queue<T> &v) noexcept {
+                                                          return !v.head && v.sender_count != 0;
+                                                        });
+    --waited.guard->waiting_receivers;
+    if (waited.timed_out && !waited.guard->head)
+      return reloco::unexpected(waited.guard->sender_count == 0 ? error::container_empty : error::timed_out);
+    return take(std::move(waited.guard));
   }
 
   /**
@@ -376,18 +356,11 @@ public:
    * `error::container_empty` if it is empty and every sender has already
    * been dropped.
    */
-  [[nodiscard]] result<T> try_recv() noexcept {
-    optional<T> popped;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      if (!shared_->head)
-        return reloco::unexpected(shared_->sender_count == 0 ? error::container_empty : error::try_again);
-      RELOCO_UNSAFE("the lock on shared_->guard is held, and the queue is not empty (checked above)") {
-        popped.emplace(detail::pop_node(shared_->head, shared_->tail, shared_->queue_len));
-      }
-    }
-    shared_->not_full.notify_one();
-    return result<T>(std::move(*popped));
+  [[nodiscard]] result<T> try_recv() const noexcept {
+    auto q = shared_->queue.lock();
+    if (!q->head)
+      return reloco::unexpected(q->sender_count == 0 ? error::container_empty : error::try_again);
+    return take(std::move(q));
   }
 
   /**
@@ -435,7 +408,7 @@ public:
   private:
     friend class receiver;
 
-    iterator(receiver *r RELOCO_LIFETIMEBOUND, bool blocking) noexcept : receiver_(r), blocking_(blocking) {
+    iterator(const receiver &r RELOCO_LIFETIMEBOUND, bool blocking) noexcept : receiver_(&r), blocking_(blocking) {
       advance();
     }
 
@@ -450,7 +423,8 @@ public:
       }
     }
 
-    receiver *receiver_ = nullptr;
+    RELOCO_UNSAFE("the receiver whose begin() or iter view made this iterator (lifetimebound), alive while it is used")
+    const receiver *receiver_ = nullptr;
     bool blocking_ = true;
     optional<T> current_;
   };
@@ -458,31 +432,47 @@ public:
   /** @brief Blocking iteration: `for (auto &&value : rx) { ... }` calls
    * `recv()` under the hood, stopping once every `sender<T>` clone has
    * been dropped -- matching Rust's `for value in rx`. */
-  [[nodiscard]] iterator begin() & noexcept RELOCO_LIFETIMEBOUND { return iterator(this, /*blocking=*/true); }
-  iterator begin() && = delete;
-  [[nodiscard]] iterator end() noexcept { return iterator(); }
+  [[nodiscard]] iterator begin() const & noexcept RELOCO_LIFETIMEBOUND { return iterator(*this, /*blocking=*/true); }
+  iterator begin() const && = delete;
+  [[nodiscard]] iterator end() const noexcept { return iterator(); }
 
   /** @brief Non-blocking iteration view: `for (auto &&value :
    * rx.try_iter()) { ... }` drains whatever is already queued via
    * `try_recv()`, stopping (without blocking) once the queue is
    * momentarily empty -- matching Rust's `Receiver::try_iter()`. */
-  class RELOCO_POINTER try_iter_view {
+  class RELOCO_POINTER iter_view {
   public:
-    explicit try_iter_view(receiver &rx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : rx_(&rx) {}
-    [[nodiscard]] iterator begin() const noexcept { return iterator(rx_.get(), /*blocking=*/false); }
+    iter_view(const receiver &rx RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, bool blocking) noexcept
+        : rx_(rx), blocking_(blocking) {}
+    [[nodiscard]] iterator begin() const noexcept { return iterator(rx_, blocking_); }
     [[nodiscard]] iterator end() const noexcept { return iterator(); }
 
   private:
-    value_ptr<receiver> rx_;
+    const receiver &rx_;
+    bool blocking_;
   };
-  [[nodiscard]] try_iter_view try_iter() & noexcept RELOCO_LIFETIMEBOUND { return try_iter_view(*this); }
-  try_iter_view try_iter() && = delete;
+  using try_iter_view = iter_view;
+  [[nodiscard]] iter_view try_iter() const & noexcept RELOCO_LIFETIMEBOUND { return iter_view(*this, false); }
+  iter_view try_iter() const && = delete;
+
+  /** @brief Blocking iteration view (Rust's `Receiver::iter`): `recv()` until every sender is dropped. */
+  [[nodiscard]] iter_view iter() const & noexcept RELOCO_LIFETIMEBOUND { return iter_view(*this, true); }
+  iter_view iter() const && = delete;
 
 private:
   friend result<std::pair<sender<T>, receiver<T>>> channel<T>(allocator_ref) noexcept;
   friend result<std::pair<sync_sender<T>, receiver<T>>> sync_channel<T>(std::size_t, allocator_ref) noexcept;
 
   explicit receiver(shared_ptr<detail::channel_shared<T>> shared) noexcept : shared_(std::move(shared)) {}
+
+  // Pops the head of a queue a wait found non-empty or disconnected, then wakes a sync_sender waiting for room.
+  template <typename Guard> [[nodiscard]] result<T> take(Guard q) const noexcept {
+    if (!q->head)
+      return reloco::unexpected(error::container_empty);
+    T value = q->pop();
+    shared_->not_full.notify_all(q);
+    return result<T>(std::move(value));
+  }
 
   shared_ptr<detail::channel_shared<T>> shared_;
 };
@@ -498,20 +488,16 @@ private:
 template <typename T> class RELOCO_OWNER sync_sender : private detail::requires_explicit_send_sync {
 public:
   sync_sender(const sync_sender &other) noexcept : shared_(other.shared_) {
-    if (shared_) {
-      unique_lock<mutex> lock(shared_->guard);
-      ++shared_->sender_count;
-    }
+    if (shared_)
+      detail::add_sender(*shared_);
   }
 
   sync_sender &operator=(const sync_sender &other) noexcept {
     if (this != &other) {
       drop_ref();
       shared_ = other.shared_;
-      if (shared_) {
-        unique_lock<mutex> lock(shared_->guard);
-        ++shared_->sender_count;
-      }
+      if (shared_)
+        detail::add_sender(*shared_);
     }
     return *this;
   }
@@ -537,39 +523,27 @@ public:
    * the value has actually been consumed by the receiver -- see the
    * file-level documentation above.
    */
-  [[nodiscard]] result<void> send(T value) noexcept {
-    auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
-    if (!node_result)
-      return reloco::unexpected(node_result.error());
-    unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
-
-    unique_lock<mutex> lock(shared_->guard);
-    // A rendezvous (capacity == 0) channel still allows exactly one value
-    // to be enqueued transiently while the handoff is in progress -- see
-    // the rendezvous wait below, which is what actually enforces "not
-    // delivered until consumed" for that case.
-    std::size_t slot_capacity = shared_->capacity == 0 ? 1 : shared_->capacity;
-    auto wait_result = shared_->not_full.wait(
-        lock, [this, slot_capacity] { return shared_->queue_len < slot_capacity || !shared_->receiver_alive; });
-    if (!wait_result)
-      return reloco::unexpected(wait_result.error());
-    if (!shared_->receiver_alive)
+  [[nodiscard]] result<void> send(T value) const noexcept {
+    auto node = detail::make_node(*shared_, std::move(value));
+    if (!node)
+      return reloco::unexpected(node.error());
+    auto q = shared_->queue.lock();
+    // A rendezvous (capacity == 0) channel still allows exactly one value to be enqueued transiently while the
+    // handoff is in progress -- the rendezvous wait below is what enforces "not delivered until consumed".
+    const std::size_t slot_capacity = q->capacity == 0 ? 1 : q->capacity;
+    q = shared_->not_full.wait_while(std::move(q), [slot_capacity](const detail::channel_queue<T> &v) noexcept {
+      return v.queue_len >= slot_capacity && v.receiver_alive;
+    });
+    if (!q->receiver_alive)
       return reloco::unexpected(error::invalid_state);
-
-    RELOCO_UNSAFE("the caller holds shared_->guard, and tail is null exactly when head is empty, else the last node of "
-                  "the chain head owns") {
-      detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
-    }
-    shared_->not_empty.notify_one();
-
-    if (shared_->capacity != 0)
+    q->push(std::move(*node));
+    shared_->not_empty.notify_one(q);
+    if (q->capacity != 0)
       return {};
-
-    auto rendezvous_wait =
-        shared_->not_full.wait(lock, [this] { return shared_->queue_len == 0 || !shared_->receiver_alive; });
-    if (!rendezvous_wait)
-      return reloco::unexpected(rendezvous_wait.error());
-    if (shared_->queue_len != 0)
+    q = shared_->not_full.wait_while(std::move(q), [](const detail::channel_queue<T> &v) noexcept {
+      return v.queue_len != 0 && v.receiver_alive;
+    });
+    if (q->queue_len != 0)
       return reloco::unexpected(error::invalid_state); // Receiver dropped before consuming the value.
     return {};
   }
@@ -584,28 +558,19 @@ public:
    * `error::capacity_exceeded`, exactly like any other momentarily-full
    * bounded channel.
    */
-  [[nodiscard]] result<void> try_send(T value) noexcept {
-    auto node_result = unique_ptr<detail::channel_node<T>>::try_allocate(shared_->alloc, std::move(value));
-    if (!node_result)
-      return reloco::unexpected(node_result.error());
-    unique_ptr<detail::channel_node<T>> node = std::move(*node_result);
-
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      if (!shared_->receiver_alive)
-        return reloco::unexpected(error::invalid_state);
-
-      bool has_room = shared_->capacity == 0 ? (shared_->queue_len == 0 && shared_->waiting_receivers > 0)
-                                             : shared_->queue_len < shared_->capacity;
-      if (!has_room)
-        return reloco::unexpected(error::capacity_exceeded);
-
-      RELOCO_UNSAFE("the caller holds shared_->guard, and tail is null exactly when head is empty, else the last node "
-                    "of the chain head owns") {
-        detail::push_node(shared_->head, shared_->tail, shared_->queue_len, std::move(node));
-      }
-    }
-    shared_->not_empty.notify_one();
+  [[nodiscard]] result<void> try_send(T value) const noexcept {
+    auto node = detail::make_node(*shared_, std::move(value));
+    if (!node)
+      return reloco::unexpected(node.error());
+    auto q = shared_->queue.lock();
+    if (!q->receiver_alive)
+      return reloco::unexpected(error::invalid_state);
+    const bool has_room = q->capacity == 0 ? (q->queue_len == 0 && q->waiting_receivers > 0)
+                                           : q->queue_len < q->capacity;
+    if (!has_room)
+      return reloco::unexpected(error::capacity_exceeded);
+    q->push(std::move(*node));
+    shared_->not_empty.notify_one(q);
     return {};
   }
 
@@ -615,15 +580,8 @@ private:
   explicit sync_sender(shared_ptr<detail::channel_shared<T>> shared) noexcept : shared_(std::move(shared)) {}
 
   void drop_ref() noexcept {
-    if (!shared_)
-      return;
-    bool last = false;
-    {
-      unique_lock<mutex> lock(shared_->guard);
-      last = (--shared_->sender_count == 0);
-    }
-    if (last)
-      shared_->not_empty.notify_all(); // Wake a blocked recv() so it observes the disconnect.
+    if (shared_)
+      detail::drop_sender(*shared_);
   }
 
   shared_ptr<detail::channel_shared<T>> shared_;
@@ -639,7 +597,7 @@ template <typename T> [[nodiscard]] result<std::pair<sender<T>, receiver<T>>> ch
                 "reloco::channel: T must be nothrow move constructible (queue nodes are moved through the channel "
                 "without any error-recovery path)");
 
-  auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc);
+  auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc, std::size_t{0});
   if (!shared)
     return reloco::unexpected(shared.error());
 
@@ -663,11 +621,9 @@ template <typename T>
                 "reloco::sync_channel: T must be nothrow move constructible (queue nodes are moved through the "
                 "channel without any error-recovery path)");
 
-  auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc);
+  auto shared = try_allocate_combined_shared<detail::channel_shared<T>>(alloc, alloc, capacity);
   if (!shared)
     return reloco::unexpected(shared.error());
-  (*shared)->bounded = true;
-  (*shared)->capacity = capacity;
 
   sync_sender<T> tx(*shared);
   receiver<T> rx(std::move(*shared));

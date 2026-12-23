@@ -30,13 +30,17 @@ template <> struct reloco::is_send<not_send> : std::false_type {};
 
 TEST(ThreadTest, SpawnJoinRoundTripVoid) {
   // spawn borrows nothing (F: 'static): what the thread changes is shared ownership, as Rust's Arc.
-  auto ran = reloco::try_allocate_shared<std::atomic<bool>>(reloco::default_allocator(), false);
+  // An atomic is changed through shared access (Rust's AtomicBool::store takes &self).
+  struct flag_state {
+    mutable std::atomic<bool> set{false};
+  };
+  auto ran = reloco::try_allocate_shared<flag_state>(reloco::default_allocator());
   ASSERT_TRUE(ran.has_value());
-  auto handle = reloco::spawn([flag = *ran]() noexcept { flag->store(true, std::memory_order_relaxed); });
+  auto handle = reloco::spawn([flag = *ran]() noexcept { flag->set.store(true, std::memory_order_relaxed); });
   ASSERT_TRUE(handle.has_value());
   EXPECT_TRUE(handle->joinable());
   std::move(*handle).join();
-  EXPECT_TRUE((*ran)->load(std::memory_order_relaxed));
+  EXPECT_TRUE((*ran)->set.load(std::memory_order_relaxed));
 }
 
 TEST(ThreadTest, SpawnJoinRoundTripValue) {
@@ -129,3 +133,17 @@ TEST(ThreadBuilderTest, NameIsAppliedToTheSpawnedThreadOnLinux) {
   EXPECT_STREQ(observed.data(), "reloco-wrk");
 }
 #endif
+
+TEST(ThreadTest, IsFinishedAfterTheFunctionReturns) {
+  auto handle = reloco::spawn([]() noexcept -> int { return 1; });
+  ASSERT_TRUE(handle);
+  while (!handle->is_finished())
+    reloco::this_thread::yield();
+  EXPECT_EQ(std::move(*handle).join(), 1);
+}
+
+TEST(ThreadTest, AvailableParallelismIsKnownHere) {
+  const auto n = reloco::available_parallelism();
+  ASSERT_TRUE(n);
+  EXPECT_GE(n->get(), 1u);
+}

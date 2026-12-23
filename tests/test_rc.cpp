@@ -275,7 +275,7 @@ TEST(RcExtrasTest, TryGetMutOnlyWhenUnique) {
   RELOCO_UNSAFE("test code: pointers point at live objects the test made") {
     auto a = reloco::try_create_combined_rc<widget>(1).value();
     ASSERT_TRUE(a.try_get_mut());
-    a.try_get_mut().value()->value = 9;
+    a.try_get_mut().value().value = 9;
     EXPECT_EQ(a->value, 9);
 
     auto w = reloco::downgrade(a);
@@ -294,7 +294,7 @@ TEST(RcExtrasTest, MakeMutClonesWhenSharedAndKeepsOthersIntact) {
     auto b = a;
     auto p = a.try_make_mut();
     ASSERT_TRUE(p);
-    p.value()->value = 20;
+    p.value().value = 20;
     EXPECT_EQ(a->value, 20);
     EXPECT_EQ(b->value, 10);
     EXPECT_FALSE(reloco::ptr_eq(a, b));
@@ -308,7 +308,11 @@ TEST(RcExtrasTest, MakeMutUniqueIsInPlaceAndWeakOnlyDetaches) {
 
   auto a = reloco::try_create_combined_rc<copyable_counter>(1).value();
   const auto before = reinterpret_cast<std::uintptr_t>(a.get());
-  EXPECT_EQ(reinterpret_cast<std::uintptr_t>(a.try_make_mut().value()), before);
+  {
+    auto in_place = a.try_make_mut();
+    ASSERT_TRUE(in_place);
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(&in_place.value()), before);
+  }
 
   auto w = reloco::downgrade(a);
   ASSERT_TRUE(a.try_make_mut());
@@ -384,4 +388,14 @@ TEST(RcExtrasTest, CyclicAllocationFailure) {
       reloco::allocator_ref(exhausted_allocator_tag{}),
       [](const reloco::weak_rc<tree_node> &) { return tree_node(reloco::weak_rc<tree_node>(), 0); });
   EXPECT_FALSE(r);
+}
+
+TEST(RcExtrasTest, IntoInnerTakesTheLastOne) {
+  auto a = reloco::try_create_combined_rc<int>(8).value();
+  auto b = a;
+  EXPECT_EQ(std::move(a).into_inner().error(), reloco::error::invalid_state);
+  EXPECT_FALSE(a);
+  const auto last = std::move(b).into_inner();
+  ASSERT_TRUE(last);
+  EXPECT_EQ(*last, 8);
 }
