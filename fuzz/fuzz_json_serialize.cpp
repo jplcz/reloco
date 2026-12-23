@@ -14,8 +14,9 @@
 //   leaves a value that can still be written out.
 // - A successful read survives CBOR: written and read back, it encodes to the same bytes.
 // - Its JSON text is a fixed point: read back and written again, the same text. Except where documented as lossy:
-//   NaN and infinities are written as `null`, and without RELOCO_ENABLE_FLOAT a float held in a `json` member
-//   cannot be written as text (unsupported_operation).
+//   NaN and infinities are written as `null`; and without RELOCO_ENABLE_FLOAT a float held in a `json` member is
+//   written as text only within 2^-70 <= |x| <= 2^64, and such text does not read back into a `json` value
+//   (unsupported_operation both ways).
 // - JSON text read through `json::parse` + `get_to` gives what read_json gives.
 // - Everything the reads allocated is freed when the values are destroyed.
 
@@ -128,8 +129,9 @@ template <typename T> reloco::result<reloco::string> json_of(const T &v) {
   return out;
 }
 
-/** @brief Whether writing JSON text may fail: without RELOCO_ENABLE_FLOAT, a `json` member read from CBOR can hold
- * a float that the integer-only formatter does not cover (documented). */
+/** @brief Whether writing JSON text, or reading it back, may fail with @p e: without RELOCO_ENABLE_FLOAT, a `json`
+ * member read from CBOR can hold a float that the integer-only formatter does not cover, and the float text it does
+ * write is a number that only RELOCO_ENABLE_FLOAT parses into a `json` value (both documented). */
 bool json_text_may_fail(reloco::error e) {
 #if defined(RELOCO_ENABLE_FLOAT)
   static_cast<void>(e);
@@ -186,10 +188,13 @@ template <typename T> void run(bool cbor, long budget, reloco::span<const std::b
     RELOCO_FUZZ_CHECK(json_text_may_fail(first.error()));
   } else if (json_text_is_exact(v)) {
     T again;
-    RELOCO_FUZZ_CHECK_OK(reloco::read_json(first->view(), again, tracked_heap.ref()));
-    const auto second = json_of(again);
-    RELOCO_FUZZ_CHECK_OK(second);
-    RELOCO_FUZZ_CHECK(second->view() == first->view());
+    if (const auto back = reloco::read_json(first->view(), again, tracked_heap.ref()); !back) {
+      RELOCO_FUZZ_CHECK(json_text_may_fail(back.error()));
+    } else {
+      const auto second = json_of(again);
+      RELOCO_FUZZ_CHECK_OK(second);
+      RELOCO_FUZZ_CHECK(second->view() == first->view());
+    }
   }
 
   // The value path agrees with the streaming path.

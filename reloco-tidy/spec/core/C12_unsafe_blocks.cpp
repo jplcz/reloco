@@ -246,3 +246,24 @@ template <class T> T c12_read(T *p) {
   return *std::launder(p); // expect: reloco-unsafe
 }
 void bad_dependent_pointer_dereference(int *p) { sink(c12_read(p)); }
+
+// case: good closure_made_in_unsafe_fn_is_safe_to_call run
+// A closure written inside an unsafe function is not one: calling it, here from a generic helper, needs no unsafe
+// code (Rust closures are never `unsafe fn`). Its body is the unsafe function's, so it may use the raw pointer.
+template <class F> int c12_call(const F &f) { return f(); }
+RULES_UNSAFE("callers pass a pointer to a live int") inline int c12_read_through(const int *p) {
+  RULES_UNSAFE("this function's contract") {
+    return c12_call([p] { return *p; });
+  }
+}
+void good_closure_made_in_unsafe_fn_is_safe_to_call() {
+  const int x = 4;
+  RULES_UNSAFE("x is alive for the call") { sink(c12_read_through(&x)); }
+}
+
+// case: bad unsafe_fn_still_needs_unsafe_code_to_call
+// The function itself is unsafe: calling it from safe code is reported, also from a closure.
+void bad_unsafe_fn_still_needs_unsafe_code_to_call() {
+  const int x = 5;
+  sink(c12_call([&x] { return c12_read_through(&x); })); // expect: reloco-unsafe
+}

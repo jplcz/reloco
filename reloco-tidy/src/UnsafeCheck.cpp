@@ -1283,7 +1283,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       what = "a raw allocation function";
     else if (rawMemoryFunction(fd))
       what = "a raw memory function";
-    else if (inUnsafeTier(fd))
+    else if (unsafeToCall(fd))
       what = "a call into the unsafe tier";
     else if (llvm::StringRef pe = promiseOrEscape(fd); !pe.empty()) {
       what = pe;
@@ -1317,7 +1317,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     what = "a call through an unsafe function pointer";
   }
   if (const auto *ce = result.Nodes.getNodeAs<CXXConstructExpr>("ctor")) {
-    if (inUnsafeTier(ce->getConstructor())) {
+    if (unsafeToCall(ce->getConstructor())) {
       what = "a call into the unsafe tier";
     } else {
       what = stdUnchecked(ce->getConstructor(), llvm::ArrayRef(ce->getArgs(), ce->getNumArgs()), *result.Context, sm);

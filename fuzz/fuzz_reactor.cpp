@@ -190,7 +190,12 @@ void notified(world &w, std::size_t src, io_events ev) {
     watch_model &m = w.wm[i];
     if (w.watches[i].has_value() && m.attached && m.source == src && !filtered(ev, m.interest).empty()) {
       m.may |= ev;
-      m.must |= filtered(ev, m.interest);
+      // During a pass, readiness for an unarmed watch may join its node already queued in that pass, which the pass
+      // then drops on reaching it (a oneshot that fired waits for rearm); queued afresh, it waits for the next pass.
+      // Which one happens is the queue's order, so it may be delivered but is not certain to be.
+      if (m.armed || !w.in_poll) {
+        m.must |= filtered(ev, m.interest);
+      }
     }
   }
 }

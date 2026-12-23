@@ -54,6 +54,11 @@ llvm::StringRef unsafeReason(const clang::AnnotateAttr *a);
 // The declaration is an unsafe function (RELOCO_UNSAFE), or is inside one.
 bool inUnsafeTier(const clang::Decl *d);
 
+// Calling @p fd needs unsafe code: it is itself an unsafe function (RELOCO_UNSAFE on a declaration of it or of its
+// pattern). Being written inside one does not count: a closure or a local class's member there is safe to call, as
+// a Rust closure or nested fn item inside an `unsafe fn` is.
+bool unsafeToCall(const clang::FunctionDecl *fd);
+
 // A raw pointer, or a plain struct of them (a C handle such as `{void *ptr; size_t size;}`): in an unsafe
 // function's signature it carries no lifetime, as `*mut T` in Rust.
 bool rawHandle(clang::QualType t);
