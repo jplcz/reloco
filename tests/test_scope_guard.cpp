@@ -17,7 +17,7 @@ TEST(ScopeGuardTest, RunsOnScopeExitUnlessCanceled) {
 
   {
     reloco::scope_guard guard([&] { ++calls; });
-    guard.cancel();
+    std::move(guard).cancel();
   }
   EXPECT_EQ(calls, 1);
 }
@@ -48,7 +48,7 @@ TEST(ScopeGuardTest, MoveAssignmentTransfersResponsibility) {
   {
     reloco::scope_guard source(action([&] { ++source_calls; }));
     reloco::scope_guard destination(action([&] { ++destination_calls; }));
-    destination.cancel();
+    std::move(destination).cancel();
     destination = std::move(source);
   }
 

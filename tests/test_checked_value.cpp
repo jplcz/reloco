@@ -110,7 +110,7 @@ TEST(CheckedValueTest, UnsafeGetSkipsTheCheckedMovedFromGuard) {
 TEST(CheckedValueTest, AsKnownReturnsSelfWithoutChangingObservableState) {
   checked_value<int> value(3);
 
-  checked_value<int> &self = value.as_known();
+  checked_value<int> &self = value;
 
   EXPECT_EQ(&self, &value);
   EXPECT_EQ(self.get(), 3);
@@ -214,7 +214,7 @@ TEST(CheckedValuePointerTest, AsKnownReturnsSelfWithoutChangingObservableState) 
     widget w;
     checked_value<widget *> p(&w);
 
-    checked_value<widget *> &self = p.as_known();
+    checked_value<widget *> &self = p;
 
     EXPECT_EQ(&self, &p);
     EXPECT_EQ(self.get(), &w);

@@ -22,22 +22,11 @@ namespace reloco {
  *
  * `checked_value<T>` is never copied implicitly: a moved-from instance is
  * poisoned and any further access aborts via @c RELOCO_ASSERT, on every
- * compiler. When compiled with Clang, the wrapper additionally opts into
- * `-Wconsumed`: `std::move(v)` marks `v` `"consumed"`, so reading a
- * moved-from value is *also* a compile-time diagnostic wherever Clang can
- * see it, matching (approximately) Rust's compile-time use-after-move error.
- *
- * This is a best-effort, opt-in approximation, not a real borrow checker:
- * - The static diagnostic is Clang-only and warns rather than hard-errors
- *   unless the build enables `-Werror` (see
- *   `JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS`/`JPLCZ_RELOCO_ENABLE_WERROR`).
- * - Clang does not reliably flag "move from an already-moved-from value" at
- *   the second `std::move(...)` call site, so double-move is caught only by
- *   the runtime assert below, on every compiler.
- * - There is no aliasing/exclusivity analysis: this only prevents *using a
- *   value after it has been moved from*, not general reference aliasing.
+ * compiler. reloco-tidy also reports any use of a moved-from value statically
+ * (Rust: E0382), as it does for every type that is not Copy; the runtime
+ * poison catches what code outside the checked tree does.
  */
-template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(unconsumed) checked_value {
+template <typename T> class RELOCO_OWNER checked_value {
   static_assert(std::is_nothrow_move_constructible_v<T>, "T must be nothrow move constructible");
   // CTAD deduces checked_value<std::nullptr_t> from a bare `nullptr` literal
   // (`checked_value v(nullptr);`), silently bypassing the null-checking
@@ -49,17 +38,16 @@ template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(unconsumed) checked_v
 
 public:
   /** @brief Wraps @p value in a fresh, unconsumed `checked_value`. */
-  constexpr explicit checked_value(T value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : value_(std::move(value)) {}
+  constexpr explicit checked_value(T value) noexcept : value_(std::move(value)) {}
 
   // Move-only: copies are never implicit. Use clone() to opt into an
   // explicit, Rust-`Clone`-style copy when T supports it.
   checked_value(const checked_value &) = delete;
   checked_value &operator=(const checked_value &) = delete;
 
-  constexpr checked_value(checked_value &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-      : value_(take_from(other)) {}
+  constexpr checked_value(checked_value &&other) noexcept : value_(take_from(other)) {}
 
-  constexpr checked_value &operator=(checked_value &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
+  constexpr checked_value &operator=(checked_value &&other) noexcept {
     if (this != &other) {
       value_ = take_from(other);
       moved_from_ = false;
@@ -72,19 +60,19 @@ public:
   /**
    * @brief Returns whether this value has already been moved from.
    *
-   * Always callable, regardless of typestate, so callers can query state
+   * Always callable, even on a moved-from value, so callers can query state
    * without themselves triggering a diagnostic or an assert.
    */
   [[nodiscard]] constexpr bool is_moved_from() const noexcept { return moved_from_; }
 
   /** @brief Mutable borrow of the held value. Traps if moved from. */
-  [[nodiscard]] constexpr T &get() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr T &get() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
 
   /** @brief Read-only borrow of the held value. Traps if moved from. */
-  [[nodiscard]] constexpr const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
@@ -99,8 +87,8 @@ public:
    *
    * Explicitly-unsafe tier: only a `RELOCO_DEBUG_ASSERT`, so it is compiled
    * out under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use only
-   * once the caller has already established `unconsumed` state (for example
-   * via `-Wconsumed`, or by construction just above) and repeated `get()`
+   * once the caller has already established that the value was not moved
+   * from (for example by construction just above) and repeated `get()`
    * overhead is unacceptable on a hot path.
    *
    * Marked `RELOCO_UNSAFE`: reloco-tidy requires every call site to sit in a
@@ -129,23 +117,19 @@ public:
    * Rust-equivalent of moving out of an owned binding: after `take()`, this
    * object is in the `consumed` state and any further access traps.
    */
-  [[nodiscard]] constexpr T take() && noexcept RELOCO_CALLABLE_WHEN("unconsumed") RELOCO_SET_TYPESTATE(consumed) {
+  [[nodiscard]] constexpr T take() && noexcept {
     RELOCO_ASSERT(!moved_from_, "checked_value: take() after move");
     moved_from_ = true;
     return std::move(value_);
   }
 
-  constexpr T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") { return &get(); }
+  constexpr T *operator->() & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
 
-  constexpr const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
-    return &get();
-  }
+  constexpr const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return &get(); }
 
-  constexpr T &operator*() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") { return get(); }
+  constexpr T &operator*() & noexcept RELOCO_LIFETIMEBOUND { return get(); }
 
-  constexpr const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
-    return get();
-  }
+  constexpr const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND { return get(); }
 
   T &operator*() && = delete;
   const T &operator*() const && = delete;
@@ -155,34 +139,10 @@ public:
    * copy-constructible. Traps if this value has already been moved from.
    */
   template <typename U = T, std::enable_if_t<std::is_copy_constructible_v<U>, int> = 0>
-  [[nodiscard]] constexpr checked_value clone() const & noexcept(std::is_nothrow_copy_constructible_v<T>)
-      RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr checked_value clone() const & noexcept(std::is_nothrow_copy_constructible_v<T>) {
     RELOCO_ASSERT(!moved_from_, "checked_value: clone() after move");
     return checked_value(value_);
   }
-
-  /**
-   * @brief Recovers from Clang's "unknown" typestate at a reference/pointer
-   * boundary (for example, a `checked_value &` callback parameter) that the
-   * static analysis cannot otherwise resolve to `unconsumed`.
-   *
-   * Asserts the real runtime invariant before returning to `unconsumed`, so
-   * it is safe to use even where the static state is genuinely unknown.
-   * Prefer plain access when the state is statically known; reach for this
-   * only at such boundaries, never to silence a real reuse-after-move
-   * warning.
-   */
-  checked_value &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(!moved_from_, "checked_value: as_known() after move");
-    return *this;
-  }
-
-  const checked_value &as_known() const & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(!moved_from_, "checked_value: as_known() after move");
-    return *this;
-  }
-
-  const checked_value &as_known() const && = delete;
 
 private:
   static constexpr T take_from(checked_value &other) noexcept {
@@ -225,19 +185,18 @@ struct RELOCO_UNSAFE("it holds its elements inline and no pointer to itself: it 
  * rather than reading stale/dangling memory.
  */
 // Specialisation for raw pointers; the pointee is not owned.
-template <typename T> class RELOCO_CONSUMABLE(unconsumed) checked_value<T *> {
+template <typename T> class checked_value<T *> {
 public:
   /** @brief Wraps @p value (possibly null) in a fresh, unconsumed wrapper. */
   RELOCO_UNSAFE("callers pass null or a live T that outlives every use of this wrapper: operator* dereferences it")
-  constexpr explicit checked_value(T *value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : value_(value) {}
+  constexpr explicit checked_value(T *value) noexcept : value_(value) {}
 
   checked_value(const checked_value &) = delete;
   checked_value &operator=(const checked_value &) = delete;
 
-  constexpr checked_value(checked_value &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-      : value_(take_from(other)) {}
+  constexpr checked_value(checked_value &&other) noexcept : value_(take_from(other)) {}
 
-  constexpr checked_value &operator=(checked_value &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
+  constexpr checked_value &operator=(checked_value &&other) noexcept {
     if (this != &other) {
       value_ = take_from(other);
       moved_from_ = false;
@@ -258,7 +217,7 @@ public:
    * manually, or prefer `operator*`/`operator->`, which check for you.
    */
   // returns the held raw pointer by value; the pointee is not owned by this object.
-  [[nodiscard]] constexpr T *get() const & noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr T *get() const & noexcept {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     return value_;
   }
@@ -266,19 +225,19 @@ public:
   [[nodiscard]] constexpr T *get() const && = delete;
 
   /** @brief Whether the held pointer is null. Traps if moved from. */
-  [[nodiscard]] constexpr bool is_null() const noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr bool is_null() const noexcept {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     return value_ == nullptr;
   }
 
-  constexpr explicit operator bool() const noexcept RELOCO_CALLABLE_WHEN("unconsumed") { return !is_null(); }
+  constexpr explicit operator bool() const noexcept { return !is_null(); }
 
   /**
    * @brief Moves the held pointer out, nulls the source, and poisons this
-   * wrapper's typestate.
+   * wrapper (a later access asserts).
    */
   // returns the held raw pointer by value; the pointee is not owned by this object.
-  [[nodiscard]] constexpr T *take() && noexcept RELOCO_CALLABLE_WHEN("unconsumed") RELOCO_SET_TYPESTATE(consumed) {
+  [[nodiscard]] constexpr T *take() && noexcept {
     RELOCO_ASSERT(!moved_from_, "checked_value: take() after move");
     moved_from_ = true;
     T *taken = value_;
@@ -287,7 +246,7 @@ public:
   }
 
   /** @brief Dereferences the pointee. Traps if moved from or null. */
-  constexpr T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
     RELOCO_UNSAFE("value_ is not null (asserted above, never disabled) and is the live T the constructor's caller "
@@ -297,7 +256,7 @@ public:
   }
 
   /** @brief Member access on the pointee. Traps if moved from or null. */
-  constexpr T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  constexpr T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(!moved_from_, "checked_value: access after move");
     RELOCO_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
     return value_;
@@ -347,30 +306,13 @@ public:
       "callers ensure it was not moved from and is not null") constexpr T &unsafe_deref() const && = delete;
 
   /** @brief Explicit, Rust-`Clone`-style copy of the pointer value itself. */
-  [[nodiscard]] constexpr checked_value clone() const noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] constexpr checked_value clone() const noexcept {
     RELOCO_ASSERT(!moved_from_, "checked_value: clone() after move");
     RELOCO_UNSAFE("the copy wraps the same pointer, which this wrapper's constructor caller vouched for (null or a T "
                   "outliving every use)") {
       return checked_value(value_);
     }
   }
-
-  /**
-   * @brief Recovers from Clang's "unknown" typestate at a reference/pointer
-   * boundary; see the primary template's @ref checked_value::as_known for
-   * the full explanation.
-   */
-  checked_value &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(!moved_from_, "checked_value: as_known() after move");
-    return *this;
-  }
-
-  const checked_value &as_known() const & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(!moved_from_, "checked_value: as_known() after move");
-    return *this;
-  }
-
-  const checked_value &as_known() const && = delete;
 
 private:
   static constexpr T *take_from(checked_value &other) noexcept {

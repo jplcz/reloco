@@ -25,6 +25,11 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `any` holds only values that borrow nothing. Writable byte views (`as_writable_bytes`, `cast_to`) need
   `is_from_bytes_v`. `flatten()`/`flat_map()` over ranges held by value yield values.
 - `optional`/`expected` are forward-declared only through their headers (a hidden template parameter).
+- Consuming methods are `&&`-qualified, called as `std::move(x).commit(n)` (Rust: `self`): ring transactions'
+  `commit`/`consume`, `isolated_node_tx::relink_to`/`release_to`, `tx_guard::commit`/`rollback`,
+  `shadow_tx::commit`, `checkpoint_guard::commit`, `scope_guard::cancel`.
+- Iterator callbacks that consume items (`map`, `for_each`, `fold`, `try_fold`, `filter_map`, ...) receive owned
+  items as rvalues, so they can take them by value.
 
 ### Added
 
@@ -61,6 +66,9 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - reloco-tidy v1 (`tools/tidy`) and its annotations (`RELOCO_LOCK_IMPL`, `RELOCO_ACQUIRES`, `RELOCO_COPYABLE`,
   `RELOCO_SAFE_MATH`, ...).
 - `static_executor::current_waker()`, `poll_task`'s `waker_slot`.
+- The typestate macros (`RELOCO_CONSUMABLE`, `RELOCO_CALLABLE_WHEN`, `RELOCO_SET_TYPESTATE`,
+  `RELOCO_RETURN_TYPESTATE`, `RELOCO_TEST_TYPESTATE`), the `as_known()` helpers and `-Wconsumed`: reloco-tidy
+  reports use after move for every type that is not Copy.
 
 ### Fixed
 

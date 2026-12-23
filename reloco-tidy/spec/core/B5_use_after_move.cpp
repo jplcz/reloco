@@ -105,3 +105,91 @@ void bad_type_with_destructor_used_after_move() {
   b5_copy::counted b = std::move(a);
   sink(static_cast<long>(a.value + b.value)); // expect: reloco-borrow
 }
+
+// A type whose copy is deleted is not Copy, even if it is trivially copyable in C++ (Rust: Copy is opted into, and
+// a type that cannot be copied never is). A transaction that only moves is consumed by its `&&` methods.
+namespace b5_tx {
+class tx {
+public:
+  tx() noexcept = default;
+  tx(const tx &) = delete;
+  tx &operator=(const tx &) = delete;
+  tx(tx &&) noexcept = default;
+  tx &operator=(tx &&) noexcept = default;
+  void write(long n) noexcept { size_ += n; }
+  [[nodiscard]] long size() const noexcept { return size_; }
+  [[nodiscard]] long commit() && noexcept { return size_; }
+
+private:
+  long size_ = 0;
+};
+inline void take(tx t) { sink(std::move(t).commit()); }
+} // namespace b5_tx
+
+// case: bad move_only_trivial_type_used_after_move
+void bad_move_only_trivial_type_used_after_move() {
+  b5_tx::tx a;
+  b5_tx::take(std::move(a));
+  a.write(1); // expect: reloco-borrow
+}
+
+// case: bad transaction_used_after_commit
+void bad_transaction_used_after_commit() {
+  b5_tx::tx t;
+  t.write(3);
+  sink(std::move(t).commit());
+  t.write(1); // expect: reloco-borrow
+}
+
+// case: bad transaction_committed_twice
+void bad_transaction_committed_twice() {
+  b5_tx::tx t;
+  sink(std::move(t).commit());
+  sink(std::move(t).commit()); // expect: reloco-borrow
+}
+
+// case: bad transaction_committed_on_one_branch
+void bad_transaction_committed_on_one_branch(bool flush) {
+  b5_tx::tx t;
+  if (flush)
+    sink(std::move(t).commit());
+  sink(t.size()); // expect: reloco-borrow
+}
+
+// case: bad transaction_committed_in_a_loop
+void bad_transaction_committed_in_a_loop() {
+  b5_tx::tx t;
+  for (int i = 0; i < 3; ++i) {
+    t.write(i); // expect: reloco-borrow
+    sink(std::move(t).commit());
+  }
+}
+
+// case: good transaction_begun_again_after_commit
+void good_transaction_begun_again_after_commit() {
+  long committed = 0;
+  b5_tx::tx t;
+  for (int i = 0; i < 3; ++i) {
+    t.write(i);
+    committed += std::move(t).commit();
+    t = b5_tx::tx();
+  }
+  sink(committed);
+}
+
+// case: good transaction_committed_once
+void good_transaction_committed_once() {
+  b5_tx::tx t;
+  t.write(2);
+  sink(t.size());
+  sink(std::move(t).commit());
+}
+
+// case: bad transaction_member_committed_through_a_reference
+// Rust: E0507, a field behind `&mut self` cannot be moved out (Option::take moves it out and leaves None).
+namespace b5_tx {
+struct holder {
+  tx pending;
+  void flush() noexcept { sink(std::move(pending).commit()); } // expect: reloco-borrow
+};
+} // namespace b5_tx

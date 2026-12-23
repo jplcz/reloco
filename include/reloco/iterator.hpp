@@ -100,26 +100,6 @@ template <typename T> struct is_reference_wrapper : std::false_type {};
 template <typename T> struct is_reference_wrapper<std::reference_wrapper<T>> : std::true_type {};
 template <typename T> inline constexpr bool is_reference_wrapper_v = is_reference_wrapper<T>::value;
 
-template <typename T, bool IsWrapper = is_reference_wrapper_v<T>> struct peek_underlying {
-  using type = T;
-};
-
-template <typename T> struct peek_underlying<T, true> {
-  using type = typename T::type;
-};
-
-template <typename Item>
-using unwrapped_raw_t = std::remove_cv_t<
-    std::remove_reference_t<typename detail::peek_underlying<std::remove_cv_t<std::remove_reference_t<Item>>>::type>>;
-
-template <typename T, typename = void> struct has_as_known_impl : std::false_type {};
-
-// std::declval<T&>() ensures we test the exact reference type (const or mutable)
-template <typename T>
-struct has_as_known_impl<T, std::void_t<decltype(std::declval<T &>().as_known())>> : std::true_type {};
-
-template <typename T> inline constexpr bool has_as_known_v = detail::has_as_known_impl<T>::value;
-
 template <typename T, bool IsWrapper = is_reference_wrapper_v<std::remove_reference_t<T>>> struct unwrap_return {
   using type = T &;
 };
@@ -132,26 +112,11 @@ template <typename T> struct unwrap_return<T, true> {
 template <typename Item> using unwrap_return_t = typename unwrap_return<Item>::type;
 
 template <typename Item>
-[[nodiscard]] constexpr std::enable_if_t<!has_as_known_v<unwrapped_raw_t<Item>>,
-                                         unwrap_return_t<Item> // <--- Replaces decltype(auto)
-                                         >
-unwrap_item(Item &item RELOCO_LIFETIMEBOUND) noexcept {
+[[nodiscard]] constexpr unwrap_return_t<Item> unwrap_item(Item &item RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (is_reference_wrapper_v<std::remove_reference_t<Item>>) {
     return item.get();
   } else {
     return (item);
-  }
-}
-
-template <typename Item>
-[[nodiscard]] constexpr std::enable_if_t<has_as_known_v<unwrapped_raw_t<Item>>,
-                                         unwrap_return_t<Item> // <--- Replaces decltype(auto)
-                                         >
-unwrap_item(Item &item RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-  if constexpr (is_reference_wrapper_v<std::remove_reference_t<Item>>) {
-    return item.get().as_known();
-  } else {
-    return item.as_known();
   }
 }
 
@@ -175,7 +140,7 @@ template <typename Item> constexpr decltype(auto) forward_item(Item &item RELOCO
 // Return type of a callable that yields `optional<U>` for an upstream item (used by `filter_map`/`map_while`).
 template <typename Upstream, typename F>
 using mapped_option_t =
-    std::decay_t<decltype(std::declval<F &>()(unwrap_item(std::declval<typename Upstream::item_type &>())))>;
+    std::decay_t<decltype(std::declval<F &>()(forward_item(std::declval<typename Upstream::item_type &>())))>;
 
 } // namespace detail
 
@@ -392,7 +357,7 @@ public:
   /** @brief Rust `DoubleEndedIterator::rfold()`: like `fold()` but from the back. */
   template <typename Acc, typename F> [[nodiscard]] Acc rfold(Acc acc, F f) noexcept {
     while (auto item = next_back()) {
-      acc = f(std::move(acc), detail::unwrap_item(*item));
+      acc = f(std::move(acc), detail::forward_item(*item));
     }
     return acc;
   }
@@ -435,7 +400,7 @@ public:
    */
   template <typename Acc, typename F> [[nodiscard]] result<Acc> try_fold(Acc acc, F f) noexcept {
     while (auto item = next()) {
-      result<Acc> step = f(std::move(acc), detail::unwrap_item(*item));
+      result<Acc> step = f(std::move(acc), detail::forward_item(*item));
       if (!step) {
         return reloco::unexpected(step.error());
       }
@@ -452,10 +417,10 @@ public:
    * Use it instead of a hand-written loop with an early `return` when the stop is not an error.
    */
   template <typename F> [[nodiscard]] auto try_for_each(F f) noexcept {
-    using R = std::decay_t<decltype(f(detail::unwrap_item(std::declval<typename Derived::item_type &>())))>;
+    using R = std::decay_t<decltype(f(detail::forward_item(std::declval<typename Derived::item_type &>())))>;
     if constexpr (detail::is_control_flow<R>::value) {
       while (auto item = next()) {
-        R step = f(detail::unwrap_item(*item));
+        R step = f(detail::forward_item(*item));
         if (step.is_break()) {
           return step;
         }
@@ -463,7 +428,7 @@ public:
       return R::continue_with();
     } else {
       while (auto item = next()) {
-        R step = f(detail::unwrap_item(*item));
+        R step = f(detail::forward_item(*item));
         if (!step) {
           return step;
         }
@@ -511,13 +476,13 @@ public:
    * item, in order, draining `*this`. */
   template <typename F> void for_each(F f) noexcept {
     while (auto item = next())
-      f(detail::unwrap_item(*item));
+      f(detail::forward_item(*item));
   }
 
   /** @brief Rust `Iterator::fold()`: left-fold, draining `*this`. */
   template <typename Acc, typename F> [[nodiscard]] Acc fold(Acc acc, F f) noexcept {
     while (auto item = next())
-      acc = f(std::move(acc), detail::unwrap_item(*item));
+      acc = f(std::move(acc), detail::forward_item(*item));
     return acc;
   }
 
@@ -578,9 +543,9 @@ public:
    * returns the first non-empty result, or empty if none; drains every item up to and including the match.
    */
   template <typename F>
-  [[nodiscard]] auto find_map(F f) noexcept -> decltype(f(detail::unwrap_item(std::declval<item_type &>()))) {
+  [[nodiscard]] auto find_map(F f) noexcept -> decltype(f(detail::forward_item(std::declval<item_type &>()))) {
     while (auto item = next()) {
-      auto found = f(detail::unwrap_item(*item));
+      auto found = f(detail::forward_item(*item));
       if (found.has_value()) {
         return found;
       }
@@ -879,11 +844,11 @@ private:
 /** @brief Rust `Iterator::map()`. See `iterator_adaptor::map()`. */
 template <typename Upstream, typename F>
 class map_iterator
-    : public iterator_adaptor<map_iterator<Upstream, F>, std::decay_t<decltype(std::declval<F &>()(detail::unwrap_item(
+    : public iterator_adaptor<map_iterator<Upstream, F>, std::decay_t<decltype(std::declval<F &>()(detail::forward_item(
                                                              std::declval<typename Upstream::item_type &>())))>> {
 public:
   using item_type =
-      std::decay_t<decltype(std::declval<F &>()(detail::unwrap_item(std::declval<typename Upstream::item_type &>())))>;
+      std::decay_t<decltype(std::declval<F &>()(detail::forward_item(std::declval<typename Upstream::item_type &>())))>;
 
   map_iterator(Upstream upstream, F f) noexcept : upstream_(std::move(upstream)), f_(std::move(f)) {}
 
@@ -891,7 +856,7 @@ public:
     auto item = upstream_.next();
     if (!item)
       return nullopt;
-    return item_type(f_(detail::unwrap_item(*item)));
+    return item_type(f_(detail::forward_item(*item)));
   }
 
   template <typename U = Upstream, typename = std::enable_if_t<is_double_ended_v<U>>>
@@ -900,7 +865,7 @@ public:
     if (!item) {
       return nullopt;
     }
-    return item_type(f_(detail::unwrap_item(*item)));
+    return item_type(f_(detail::forward_item(*item)));
   }
 
 private:
@@ -1621,7 +1586,7 @@ public:
       done_ = true;
       return nullopt;
     }
-    auto mapped = f_(detail::unwrap_item(*item));
+    auto mapped = f_(detail::forward_item(*item));
     if (!mapped) {
       done_ = true;
     }
@@ -1649,7 +1614,7 @@ public:
       if (!item) {
         return nullopt;
       }
-      auto mapped = f_(detail::unwrap_item(*item));
+      auto mapped = f_(detail::forward_item(*item));
       if (mapped) {
         return mapped;
       }

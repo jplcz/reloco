@@ -10,13 +10,13 @@ namespace reloco {
 
 /**
  * @class guarded_seqlock
- * @brief Fuses `guarded_mutex` ownership with `seqlock` lock-free typestates.
+ * @brief Fuses `guarded_mutex` ownership with `seqlock` lock-free reads.
  *
  * @details
  * - Writers acquire the hardware `MutexT`, blocking other writers, and automatically
  *   bump a sequence counter to warn readers.
  * - Readers bypass the `MutexT` entirely, spinning lock-free on the sequence counter
- *   using typestate transactions.
+ *   using read transactions that are verified before their snapshot is trusted.
  */
 template <typename T, typename MutexT = mutex> class RELOCO_CAPABILITY("mutex") guarded_seqlock {
   static_assert(std::is_trivially_copyable_v<T>, "Seqlock payload must be trivially copyable");
@@ -96,11 +96,11 @@ public:
   // READER API (Lock-Free Typestate Transactions)
   // ==========================================================================
   /** @brief Lock-free reader transaction for a guarded seqlock snapshot. */
-  class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) read_tx {
+  class RELOCO_POINTER read_tx {
   public:
     // TSA is explicitly disabled here because readers mathematically bypass the mutex.
-    explicit read_tx(const guarded_seqlock &lock RELOCO_LIFETIMEBOUND) noexcept
-        RELOCO_RETURN_TYPESTATE(unconsumed) RELOCO_NO_THREAD_SAFETY_ANALYSIS : cell_(&lock) {
+    explicit read_tx(const guarded_seqlock &lock RELOCO_LIFETIMEBOUND) noexcept RELOCO_NO_THREAD_SAFETY_ANALYSIS
+        : cell_(&lock) {
       RELOCO_UNSAFE("cell_ was just set from lock, a live reference this transaction borrows") {
         start_seq_ = cell_->seq_.load(std::memory_order_acquire);
       }
@@ -116,7 +116,7 @@ public:
       }
     }
 
-    [[nodiscard]] bool verify() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) {
+    [[nodiscard]] bool verify() const noexcept {
       if (start_seq_ % 2 != 0)
         return false; // Writer was active when we started
 
@@ -128,7 +128,7 @@ public:
       }
     }
 
-    [[nodiscard]] T extract() const noexcept RELOCO_CALLABLE_WHEN(unconsumed) { return snapshot_; }
+    [[nodiscard]] T extract() const noexcept { return snapshot_; }
 
   private:
     const guarded_seqlock *cell_;

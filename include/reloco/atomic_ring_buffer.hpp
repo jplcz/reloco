@@ -125,7 +125,7 @@ public:
     }
 
     U *obj = new (chunk1.data()) U{std::forward<Args>(args)...};
-    tx.commit(req_elems);
+    std::move(tx).commit(req_elems);
     return obj;
   }
 
@@ -240,38 +240,29 @@ public:
 
   // ---- RAII Zero-Copy Write Transaction (Typestate Protected) ----
 
-  class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) write_tx {
+  class RELOCO_POINTER write_tx {
     spsc_ring_buffer *buf_;
     std::pair<span<T>, span<T>> spans_;
 
     friend class spsc_ring_buffer;
     RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
-    write_tx(spsc_ring_buffer *buf, size_type min_space) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-        : buf_(buf), spans_(buf->write_slices(min_space)) {}
+    write_tx(spsc_ring_buffer *buf, size_type min_space) noexcept : buf_(buf), spans_(buf->write_slices(min_space)) {}
 
   public:
     write_tx(const write_tx &) = delete;
     write_tx &operator=(const write_tx &) = delete;
 
-    write_tx(write_tx &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : buf_(other.buf_), spans_(other.spans_) {
-      other.buf_ = nullptr;
-    }
+    write_tx(write_tx &&other) noexcept : buf_(other.buf_), spans_(other.spans_) { other.buf_ = nullptr; }
 
-    [[nodiscard]] constexpr explicit operator bool() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) {
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
       return buf_ != nullptr && (spans_.first.size() > 0);
     }
 
-    [[nodiscard]] span<T> chunk1() const noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.first;
-    }
-    [[nodiscard]] span<T> chunk2() const noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.second;
-    }
-    [[nodiscard]] std::size_t available() const noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.first.size() + spans_.second.size();
-    }
+    [[nodiscard]] span<T> chunk1() const noexcept RELOCO_LIFETIMEBOUND { return spans_.first; }
+    [[nodiscard]] span<T> chunk2() const noexcept RELOCO_LIFETIMEBOUND { return spans_.second; }
+    [[nodiscard]] std::size_t available() const noexcept { return spans_.first.size() + spans_.second.size(); }
 
-    void commit(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
+    void commit(size_type count) && noexcept {
       if (buf_) {
         RELOCO_UNSAFE(
             "buf_ is not null (checked above) and is the ring this transaction was begun on, which it borrows") {
@@ -302,7 +293,7 @@ public:
     if (!tx)
       return;
     size_type written = func(tx.chunk1(), tx.chunk2());
-    tx.commit(written);
+    std::move(tx).commit(written);
   }
 
   // =========================================================================
@@ -500,40 +491,32 @@ public:
 
   // ---- RAII Zero-Copy Read Transaction (Typestate Protected) ----
 
-  class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) read_tx {
+  class RELOCO_POINTER read_tx {
     spsc_ring_buffer *buf_;
     std::pair<span<const T>, span<const T>> spans_;
 
     friend class spsc_ring_buffer;
     RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
-    explicit read_tx(spsc_ring_buffer *buf, size_type min_elements) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+    explicit read_tx(spsc_ring_buffer *buf, size_type min_elements) noexcept
         : buf_(buf), spans_(buf->read_slices(min_elements)) {}
 
   public:
     read_tx(const read_tx &) = delete;
     read_tx &operator=(const read_tx &) = delete;
 
-    read_tx(read_tx &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : buf_(other.buf_), spans_(other.spans_) {
-      other.buf_ = nullptr;
-    }
+    read_tx(read_tx &&other) noexcept : buf_(other.buf_), spans_(other.spans_) { other.buf_ = nullptr; }
 
     ~read_tx() = default;
 
-    [[nodiscard]] constexpr explicit operator bool() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) {
+    [[nodiscard]] constexpr explicit operator bool() const noexcept {
       return buf_ != nullptr && (!spans_.first.empty());
     }
 
-    [[nodiscard]] span<const T> chunk1() const noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.first;
-    }
-    [[nodiscard]] span<const T> chunk2() const noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.second;
-    }
-    [[nodiscard]] std::size_t available() const noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
-      return spans_.first.size() + spans_.second.size();
-    }
+    [[nodiscard]] span<const T> chunk1() const noexcept RELOCO_LIFETIMEBOUND { return spans_.first; }
+    [[nodiscard]] span<const T> chunk2() const noexcept RELOCO_LIFETIMEBOUND { return spans_.second; }
+    [[nodiscard]] std::size_t available() const noexcept { return spans_.first.size() + spans_.second.size(); }
 
-    void consume(size_type count) noexcept RELOCO_SET_TYPESTATE(consumed) {
+    void consume(size_type count) && noexcept {
       if (buf_) {
         RELOCO_UNSAFE(
             "buf_ is not null (checked above) and is the ring this transaction was begun on, which it borrows") {
@@ -563,7 +546,7 @@ public:
     if (!tx)
       return;
     size_type consumed = func(tx.chunk1(), tx.chunk2());
-    tx.consume(consumed);
+    std::move(tx).consume(consumed);
   }
 
   /**
@@ -580,7 +563,7 @@ public:
     size_type dropped = 0;
     for (const auto &elem : tx.chunk1()) {
       if (!pred(elem)) {
-        tx.consume(dropped);
+        std::move(tx).consume(dropped);
         return dropped;
       }
       ++dropped;
@@ -590,7 +573,7 @@ public:
         break;
       ++dropped;
     }
-    tx.consume(dropped);
+    std::move(tx).consume(dropped);
     return dropped;
   }
 };

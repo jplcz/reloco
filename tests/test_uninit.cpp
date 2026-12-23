@@ -75,7 +75,6 @@ TEST(UninitTest, PrimitiveWriteAndRead) {
 TEST(UninitTest, ObjectLifetimeIsStrictlyManaged) {
   RELOCO_UNSAFE("test code: the test runs on one thread, and its file-level state is touched only by it") {
     LifetimeTracker::reset();
-
     {
       reloco::uninit<LifetimeTracker> tracker; // NOLINT(*-pro-type-member-init)
 
@@ -148,11 +147,11 @@ void test_typestate_enforcement() {
 
   reloco::uninit<int> u;
 
-  // READ BEFORE WRITE (Caught by RELOCO_CALLABLE_WHEN(unconsumed))
+  // READ BEFORE WRITE (Caught by)
   // error: invalid invocation of method 'get' on object 'u' while it is in the 'consumed' state
   [[maybe_unused]] int x = u.get();
 
-  // DOUBLE INITIALIZATION (Caught by RELOCO_CALLABLE_WHEN(consumed))
+  // DOUBLE INITIALIZATION (Caught by)
   [[maybe_unused]] auto &u1 = u.write(1);
   // error: invalid invocation of method 'write' on object 'u' while it is in the 'unconsumed' state
   [[maybe_unused]] auto &u2 = u.write(2);

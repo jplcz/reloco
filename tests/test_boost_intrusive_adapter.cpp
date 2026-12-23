@@ -49,9 +49,8 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfRelinksWithPushBackInserter) {
   active.push_back(b);
   active.push_back(c);
 
-  reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
-    tx.relink_to(blocked, reloco::boost_intrusive::push_back_inserter());
+  reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto tx) {
+    std::move(tx).relink_to(blocked, reloco::boost_intrusive::push_back_inserter());
   });
 
   ASSERT_EQ(active.size(), 1u);
@@ -70,9 +69,8 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfRelinksWithInsertInserterIntoAnotherSet
     active.insert(b);
     active.insert(c);
 
-    reloco::extract_if(active, [](item &) { return true; }).for_each([&](auto &&tx_obj) {
-      auto &tx = tx_obj.as_known();
-      tx.relink_to(collected, reloco::boost_intrusive::insert_inserter());
+    reloco::extract_if(active, [](item &) { return true; }).for_each([&](auto tx) {
+      std::move(tx).relink_to(collected, reloco::boost_intrusive::insert_inserter());
     });
 
     EXPECT_TRUE(active.empty());
@@ -93,9 +91,8 @@ TEST(BoostIntrusiveAdapterTest, ExtractIfReleasesWithDefaultDeleteDisposer) {
     active.push_back(*a);
     active.push_back(*b);
 
-    reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto &&tx_obj) {
-      auto &tx = tx_obj.as_known();
-      tx.release_to(reloco::boost_intrusive::default_delete_disposer<item>());
+    reloco::extract_if(active, [](item &it) { return it.blocked; }).for_each([&](auto tx) {
+      std::move(tx).release_to(reloco::boost_intrusive::default_delete_disposer<item>());
     });
 
     ASSERT_EQ(active.size(), 1u);

@@ -273,17 +273,15 @@ void-returning setter) `RELOCO_LIFETIMEBOUND`:
 
 ## Move-only/use-after-move wrappers
 
-If the type has a hazardous "used after move" or "used after take/reset"
-state (`checked_value`, `optional`, `inplace_function`), add the
-consumed-state annotations from `lifetime.hpp` so Clang's `-Wconsumed`
-tracks it: `RELOCO_CONSUMABLE(unconsumed)` on the class,
-`RELOCO_RETURN_TYPESTATE(unconsumed)`/`RELOCO_RETURN_TYPESTATE(consumed)` on
-constructors/`reset()`, `RELOCO_CALLABLE_WHEN("unconsumed")` on every
-accessor that traps on a moved-from/empty object, and
-`RELOCO_SET_TYPESTATE(consumed)` on `take()`/`reset()`. See
-`checked_value.hpp`'s `as_known()` for the `RELOCO_RETURN_TYPESTATE`-only
-`&`-qualified escape hatch used at reference/pointer boundaries where Clang
-would otherwise infer `"unknown"`.
+If the type has a hazardous "used after move" state (`checked_value`,
+`optional`, `inplace_function`), make it move-only and let reloco-tidy track
+it: any use after `std::move` is reported (Rust: E0382) for every type that
+is not Copy, and a type whose copy is deleted is never Copy. Methods that
+end the object's useful life (`commit`, `end`, `finish`) are `&&`-qualified,
+so callers write `std::move(tx).commit()` and any later use is reported too.
+Methods that only empty the object for reuse (`reset()`, `take()` on a
+wrapper that stays usable) stay `&`-qualified. Keep the runtime assert on
+access after move: it covers code reloco-tidy does not check.
 
 ## Checklist
 
@@ -302,8 +300,8 @@ would otherwise infer `"unknown"`.
       `RELOCO_LIFETIME_CAPTURE_BY_THIS`/`RELOCO_LIFETIME_CAPTURE_BY(...)`.
 - [ ] `unsafe_*` accessors use `RELOCO_DEBUG_ASSERT`, never `RELOCO_ASSERT`,
       and are marked `RELOCO_UNSAFE("what callers must ensure")`.
-- [ ] Move-only/use-after-move wrappers carry the `-Wconsumed` typestate
-      annotations.
+- [ ] Move-only/use-after-move wrappers delete their copy, and their
+      consuming methods are `&&`-qualified.
 - [ ] Validate with reloco-tidy (0 diagnostics) and a `clang++-24`
       build/test run — annotation
       correctness only shows up as Clang diagnostics, never as a GCC error.

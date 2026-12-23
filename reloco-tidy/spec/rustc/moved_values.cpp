@@ -95,13 +95,14 @@ void bad_ref_suggestion_partial() {
 
 // case: bad issue_54499_field_mutation_of_moved_out
 // borrowck/issue-54499-field-mutation-of-moved-out.rs: `drop(v); v.x = S(1);` assigns to part of a moved
-// value; so does `v.y = 2`, and the read after.
+// value (E0382). rustc reports one E0382 per move: `v.y = 2` and the read after say nothing more (its stderr has
+// only E0594 there, for the binding not declared `mut`, which a non-const C++ local has no counterpart of).
 void bad_issue_54499_field_mutation_of_moved_out() {
   mv::Spair v;
   mv::drop_pair(std::move(v));
   v.x = mv::S{}; // expect: reloco-borrow
-  v.y = 2;       // expect: reloco-borrow
-  sink(v.y);     // expect: reloco-borrow
+  v.y = 2;
+  sink(v.y);
 }
 
 // case: good reassigned_after_move

@@ -32,7 +32,7 @@ project document wins, and this file should be fixed.
 6. [Containers and the standard library](#6-containers-and-the-standard-library)
 7. [Errors and construction](#7-errors-and-construction)
 8. [Language-level rules](#8-language-level-rules-reloco-tidy)
-9. [Ownership, moves and typestate](#9-ownership-moves-and-typestate)
+9. [Ownership and moves](#9-ownership-and-moves)
 10. [Concurrency and execution context](#10-concurrency-and-execution-context)
 11. [Memory, secrets and hardware](#11-memory-secrets-and-hardware)
 12. [Customisation points and type-erased handles](#12-customisation-points-and-type-erased-handles)
@@ -51,7 +51,7 @@ project document wins, and this file should be fixed.
    `reloco::result<T>`; programming errors trap through `RELOCO_ASSERT`.
 3. **Types carry the proof.** Prefer a type that cannot be misused (`value_ref`, `span`,
    `checked_value`) over a comment saying "must not be null".
-4. **Annotations help; they never replace enforcement.** A lifetime or typestate macro expands to
+4. **Annotations help; they never replace enforcement.** A lifetime macro expands to
    nothing on some compilers. Portable enforcement (deleted overloads, ref-qualifiers, runtime
    asserts) must exist underneath it.
 5. **Never trade hardening for speed globally.** Use one `unsafe_*` call at a measured hot spot, not
@@ -63,12 +63,12 @@ project document wins, and this file should be fixed.
 |---|---|---|
 | 2.1 | **`reloco-tidy` must always be compiled with Clang, never GCC.** Use `-DCMAKE_CXX_COMPILER=clang++-N`, where `N` is the major version of the `clang-tidy-N` that will load it. `reloco-tidy/CMakeLists.txt` refuses to configure with another compiler. | The plugin is loaded *into* `clang-tidy`, which is built from LLVM/Clang. It must share that binary's C++ ABI, RTTI and exception settings and link against the same LLVM symbols; a GCC build is at best unloadable and at worst crashes inside clang-tidy. |
 | 2.2 | The plugin's LLVM major version must equal the `clang-tidy` executable's. Verified: 20, 21, 22, 24 (19 loses `annotate_type` checks). | A mismatch gives "unable to load plugin" or undefined symbols. |
-| 2.3 | Build and test with **Clang** (the repo uses `clang++-24`) in addition to GCC. | Annotation correctness (`-Wdangling*`, `-Wconsumed`, `-Wthread-safety`) only appears as Clang diagnostics, never as a GCC error. |
-| 2.4 | Keep strict warnings on (`JPLCZ_*_ENABLE_STRICT_WARNINGS`). Strict Clang builds enable `-Wdangling`, `-Wdangling-gsl`, `-Wdangling-assignment-gsl`, `-Wdangling-field`, `-Wreturn-stack-address`, `-Wconsumed`, and `-Wlifetime-safety` where available, as errors. Enable `-Wthread-safety` once you use `RELOCO_GUARDED_BY`. *(enforced)* | These catch dangling borrows and lock misuse that the type system cannot. |
+| 2.3 | Build and test with **Clang** (the repo uses `clang++-24`) in addition to GCC. | Annotation correctness (`-Wdangling*`, `-Wthread-safety`) only appears as Clang diagnostics, never as a GCC error. |
+| 2.4 | Keep strict warnings on (`JPLCZ_*_ENABLE_STRICT_WARNINGS`). Strict Clang builds enable `-Wdangling`, `-Wdangling-gsl`, `-Wdangling-assignment-gsl`, `-Wdangling-field`, `-Wreturn-stack-address`, and `-Wlifetime-safety` where available, as errors. Enable `-Wthread-safety` once you use `RELOCO_GUARDED_BY`. *(enforced)* | These catch dangling borrows and lock misuse that the type system cannot. |
 | 2.5 | Run reloco-tidy over the library and tests (see [docs/reloco-tidy.md](docs/reloco-tidy.md)). It must report **0** diagnostics. *(enforced)* | Its `reloco-unsafe` rule keeps every unsafe operation outside a `RELOCO_UNSAFE("reason")` block out of the tree; it replaces Clang's `-Wunsafe-buffer-usage`. |
 | 2.6 | Run `scripts/check-no-std-types.py --include-dir include` on library headers. *(enforced)* | Keeps allocating/throwing `std::` facilities out of freestanding code. |
 | 2.7 | Run the sanitizer build (`scripts/run-sanitizers.sh`) and the native CI script before merging. | Hardening detects contract violations; sanitizers find what it cannot see. |
-| 2.8 | **Never fail the CMake configure because a compiler lacks a safety option.** Probe every safety/bounds/hardening flag (`-fbounds-safety`, `-Wunsafe-buffer-usage`, `-Wdangling*`, `-Wconsumed`, `-Wlifetime-safety`, `-fhardened`, `-ftrivial-auto-var-init`, ...) with `check_cxx_compiler_flag` and add it only when the probe succeeds. If the user *explicitly* requested the option and the compiler can't do it, emit `message(WARNING ...)` at most and continue without it. Never `message(FATAL_ERROR ...)` for an unsupported optional safety flag. | Older Clang, AppleClang, GCC and MSVC support different subsets (reloco's `CMakeLists.txt` already probes each flag this way). A missing diagnostic must not break an otherwise valid build. A hard error is reserved for something that cannot work at all, such as building the `reloco-tidy` plugin with a non-Clang compiler (rule 2.1). |
+| 2.8 | **Never fail the CMake configure because a compiler lacks a safety option.** Probe every safety/bounds/hardening flag (`-fbounds-safety`, `-Wunsafe-buffer-usage`, `-Wdangling*`, `-Wlifetime-safety`, `-fhardened`, `-ftrivial-auto-var-init`, ...) with `check_cxx_compiler_flag` and add it only when the probe succeeds. If the user *explicitly* requested the option and the compiler can't do it, emit `message(WARNING ...)` at most and continue without it. Never `message(FATAL_ERROR ...)` for an unsupported optional safety flag. | Older Clang, AppleClang, GCC and MSVC support different subsets (reloco's `CMakeLists.txt` already probes each flag this way). A missing diagnostic must not break an otherwise valid build. A hard error is reserved for something that cannot work at all, such as building the `reloco-tidy` plugin with a non-Clang compiler (rule 2.1). |
 | 2.9 | Do not define `RELOCO_DISABLE_ASSERT` (or `RELOCO_DISABLE_ASSERT_STDIO` without a replacement handler) unless every checked precondition is proven. With asserts disabled a violated precondition is undefined behaviour. | It is a size/speed trade-off, not a recovery mode. |
 | 2.10 | Install a custom assert handler (`reloco::set_assert_handler`) before a failure can occur when the target has no stderr (device log, crash record). | A trap with no record is undebuggable in the field. |
 | 2.11 | Format C++ with `clang-format-24`. | Repository convention. |
@@ -258,29 +258,20 @@ Summary:
 Arithmetic undefined behaviour (signed overflow, bad shifts, division by zero) traps at run time through
 the compiler flags reloco builds with; it is not a `reloco-tidy` rule.
 
-## 9. Ownership, moves and typestate
+## 9. Ownership and moves
 
-* **9.1** Use `reloco::checked_value<T>` whenever "a moved-from value must not be used again" is an
-  invariant. Moved-from access traps at runtime on every compiler and warns statically on Clang
-  (`-Wconsumed`). `checked_value<T *>` also null-checks `*`/`->`; spell the pointee type
-  (`checked_value<widget *> p(nullptr)`), because a bare `nullptr` is rejected.
-* **9.2** For your own types with a one-way terminal transition (writer with `end()`, transaction with
-  `commit()`, single-use token), add consumed-state annotations:
-  1. `RELOCO_CONSUMABLE(unconsumed)` on the class;
-  2. `RELOCO_RETURN_TYPESTATE(unconsumed)` on **every** constructor that yields a usable object,
-     including move constructors (the most common mistake);
-  3. `RELOCO_CALLABLE_WHEN("unconsumed")` (quoted strings, unlike the other macros) on every method
-     that must not run after the transition;
-  4. `RELOCO_SET_TYPESTATE(consumed)` on the terminal method; list every legal state
-     (`"unconsumed", "consumed"`) when it is idempotent or called from a destructor;
-  5. keep a **runtime** guard (`committed_`) behind every state change: the attributes are
-     diagnostics, not enforcement (GCC ignores them);
-  6. add an `as_known()` escape hatch only for callback/reference boundaries where Clang sees
-     `unknown`; it asserts the real invariant and is never a way to silence a genuine reuse bug;
-  7. verify with `clang++ -Wconsumed -fsyntax-only` (one test that must warn, one that stays silent).
-* **9.3** Do not use consumed-state for resettable/reusable objects, for transitions that depend on
-  data the compiler cannot see, or for types only reached through type-erased dispatch; use a runtime
-  check there. Annotate the element type, not a container of elements.
+* **9.1** Use `reloco::checked_value<T>` whenever "a moved-from value must not be used again" must
+  also hold at runtime. Moved-from access traps on every compiler; reloco-tidy reports it statically,
+  as it does for every type that is not Copy. `checked_value<T *>` also null-checks `*`/`->`; spell
+  the pointee type (`checked_value<widget *> p(nullptr)`), because a bare `nullptr` is rejected.
+* **9.2** A method that ends an object's useful life (a writer's `end()`, a transaction's `commit()`,
+  a single-use token) is `&&`-qualified (Rust: `fn end(self)`); callers write `std::move(w).end()`,
+  and reloco-tidy reports any later use of `w`. Delete the copy of such types: a deleted copy makes
+  a type move-only for reloco-tidy even when C++ calls it trivially copyable. Keep a runtime guard
+  (`committed_`) where a repeated call would be unsound.
+* **9.3** Methods that only empty an object for reuse (`reset()`, refilling a slot) stay
+  `&`-qualified. When a destructor does the consuming method's work, share a private helper rather
+  than consuming `*this`.
 * **9.4** Intrusive/shared ownership: `unsafe_adopt`/`unsafe_retain`/`unsafe_release` are unsafe tier
   and must be paired; a leaked `release` is a leaked object.
 
@@ -378,8 +369,8 @@ use one unsafe block per test body.
   regenerate `docs/reloco-tidy-rules.md` with `reloco-tidy/spec/gen_rules.py` after changing them.
 * **microfmt.** Re-exports reloco's `value_ref`, `value_ptr`, `checked_value`, hardened containers and
   the `RELOCO_*` macros under `microfmt::`; use the `RELOCO_*` macros directly, not a private alias.
-  Writers (`json::object_writer`, `cbor::map_writer`, ...) use consumed-state annotations and
-  `as_known()` at callback boundaries. Keep a sink adapter and its backing buffer alive while using the
+  Writers (`json::object_writer`, `cbor::map_writer`, ...) end with a consuming `end() &&` and
+  close themselves in their destructors. Keep a sink adapter and its backing buffer alive while using the
   type-erased `sink`. Inspector views never own scratch spans or contexts; those must outlive the view
   and everything derived from it. Escalate with `MICROFMT_UNSAFE_BUFFER_MAX_WARNINGS=0`.
 * **structo.** Follows reloco's standards rather than defining parallel ones (`docs/coding-guide.md`).

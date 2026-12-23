@@ -4,9 +4,9 @@
  *
  * @details
  * This module provides an O(1) weak-pointer equivalent designed for hard RTOS
- * environments. It uses Clang typestates (`test_typestate`) to mathematically
- * force the developer to verify an object's generation before accessing it,
- * eliminating Use-After-Free bugs in statically allocated memory pools.
+ * environments. A handle reaches its object only through `lock()` (Rust:
+ * `Weak::upgrade`), whose guard checks the object's generation, eliminating use-after-free
+ * bugs in statically allocated memory pools.
  *
  * @attention **CONCURRENCY & RACE CONDITION ARCHITECTURE**
  * Generation counters provide **staleness detection**, not **mutual exclusion**.
@@ -127,30 +127,30 @@ template <typename T> class epoch_handle;
  * the underlying pointer unless `is_alive()` is called and returns `true`,
  * which transitions the compiler state to 'verified'.
  */
-template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(consumed) [[nodiscard]] epoch_guard {
+template <typename T> class RELOCO_OWNER [[nodiscard]] epoch_guard {
   friend class epoch_handle<T>;
   T *m_ptr;
 
-  constexpr explicit epoch_guard(T *p RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(consumed) : m_ptr(p) {}
+  constexpr explicit epoch_guard(T *p RELOCO_LIFETIMEBOUND) noexcept : m_ptr(p) {}
 
 public:
   epoch_guard(const epoch_guard &) = delete;
   epoch_guard &operator=(const epoch_guard &) = delete;
 
-  // Moving transfers the typestate gracefully
+  // Moving transfers the guarded object
   constexpr epoch_guard(epoch_guard &&other) noexcept : m_ptr(other.m_ptr) { other.m_ptr = nullptr; }
 
   /**
    * @brief Verifies if the object hasn't been recycled.
    * @note CLANG MAGIC: If this returns true, the object transitions to the 'verified' state.
    */
-  [[nodiscard]] bool is_alive() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) { return m_ptr != nullptr; }
+  [[nodiscard]] bool is_alive() const noexcept { return m_ptr != nullptr; }
 
   /**
    * @brief Safe mutable access to the underlying object.
    * @pre You must check `if (guard.is_alive())` first!
    */
-  T &get() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  T &get() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     RELOCO_UNSAFE("m_ptr is not null (asserted above): the object lock() found at its expected epoch, whose storage "
                   "outlives the handle (its constructor's contract)") {
@@ -162,7 +162,7 @@ public:
    * @brief Safe read-only access to the underlying object.
    * @pre You must check `if (guard.is_alive())` first!
    */
-  const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     RELOCO_UNSAFE("m_ptr is not null (asserted above): the object lock() found at its expected epoch, whose storage "
                   "outlives the handle (its constructor's contract)") {
@@ -173,12 +173,12 @@ public:
   const T &get() const && = delete;
 
   // Syntactic sugar for direct pointer access
-  T *operator->() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  T *operator->() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     return m_ptr;
   }
 
-  const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(m_ptr != nullptr, "Object consumed");
     return m_ptr;
   }

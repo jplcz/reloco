@@ -183,8 +183,8 @@ where, not a tutorial.
 | `scope.hpp` | `scope`, `thread_scope`, `scoped_join_handle<R>` | Matches Rust's `std::thread::scope`: spawns threads guaranteed to finish before `scope()` returns, so they may safely borrow references to the caller's stack frame |
 | `scope_guard.hpp` | `scope_guard<Callable>`, `RELOCO_DEFER(fn)` | Zero-allocation RAII scope-exit guard matching Rust's `scopeguard`/Go's `defer`; runs a captured callable exactly once on destruction unless `cancel()`ed |
 | `commit.hpp` | `tx_guard<T, RollbackFn>`, `shadow_tx<T>`, `checkpoint_guard<T>` | Zero-allocation transactional RAII guards: rollback-on-drop (`tx_guard`), deferred shadow-copy write-back (`shadow_tx`), and live-value checkpoint/restore (`checkpoint_guard`) |
-| `epoch.hpp` | `epoch_trackable`, `epoch_handle<T>`, `epoch_guard<T>`, `epoch_t` | O(1), 8-byte generation-counter "weak pointer" for statically-allocated/RTOS memory pools, detecting stale handles after a slot is recycled; the resolved `epoch_guard<T>` is typestate-checked (`-Wconsumed`) so `get()`/`operator->` require `is_alive()` to have been checked first |
-| `uninit.hpp` | `uninit<T>` | Typestate-tracked (`-Wconsumed`) wrapper over raw uninitialized storage, preventing reads-before-write and double-initialization at compile time; `assume_init()` is the escape hatch for externally-filled memory (e.g. DMA) |
+| `epoch.hpp` | `epoch_trackable`, `epoch_handle<T>`, `epoch_guard<T>`, `epoch_t` | O(1), 8-byte generation-counter "weak pointer" for statically-allocated/RTOS memory pools, detecting stale handles after a slot is recycled; the resolved `epoch_guard<T>`'s `get()`/`operator->` `RELOCO_ASSERT` unless `is_alive()` |
+| `uninit.hpp` | `uninit<T>` | Storage for a `T` that may not be initialized (Rust: `MaybeUninit<T>`); every accessor is `RELOCO_UNSAFE`, and `assume_init()` covers externally-filled memory (e.g. DMA) |
 | `seqlock.hpp` | `guarded_seqlock<T, MutexT = mutex>` | Fuses `guarded_mutex`-style hardware exclusion for writers with a lock-free, sequence-counter-verified snapshot read path for readers, matching the Linux kernel's `seqlock(9)` |
 | `intrusive_iteration.hpp` | `isolated_node_tx<Container, T>`, `extract_if_iterator<Container, Pred>` | Typestate-enforced RAII handle for safely detaching a node from one intrusive container (e.g. `boost::intrusive::list`) and relinking/disposing it elsewhere, plus the `iterator_adaptor`-based `extract_if()` pipeline that produces one |
 | `boost_intrusive_adapter.hpp` | `reloco::extract_if(Container&, Pred)`, `boost_intrusive::push_back_inserter()`, `push_front_inserter()`, `insert_inserter()`, `default_delete_disposer<T>()` | Reloco-style overlay for `boost::intrusive` containers: promotes `extract_if_iterator` to a reusable factory function and adds stock `Inserter`/`Disposer` factories for `isolated_node_tx::relink_to()`/`release_to()`; no hard Boost dependency itself (duck-typed), also works on reloco's own `intrusive_c_*`/`intrusive_hash_table`/`intrusive_rbtree`/`intrusive_splay_tree` containers |
@@ -1052,7 +1052,7 @@ Search: `find(value, offset)`, `find_sequence(seq, offset)`,
 Zero-copy allocation: `allocate_contiguous`/`allocate_slices` (writable
 spans) plus `commit(count)`, `try_allocate_object<U>()`,
 `align_write_head(alignment)`. `begin_write(limit)` returns a `write_tx`
-RAII transaction (typestate-checked via `-Wconsumed`, zero-overhead
+RAII transaction (`std::move(tx).commit(n)` consumes it; zero-overhead
 rollback if never committed).
 
 `reloco::is_trivially_relocatable<ring_buffer<T>>` is always `true`
@@ -1148,13 +1148,13 @@ auto tx = q.begin_read();     // consumer thread
 Producer API: `write_slices(min_space)`, `commit(count)`,
 `try_write(span<const T>)`, `try_push(value)`, `try_write_object<U>`,
 `try_emplace<U>` (an unsafe placement-new, marked `RELOCO_UNSAFE`),
-`begin_write(min_space)` (returns a typestate-checked `write_tx`).
+`begin_write(min_space)` (returns a `write_tx` that `std::move(tx).commit(n)` consumes).
 
 Consumer API: `read_slices(min_elements)`, `consume(count)`,
 `try_read_object<U>`, `try_peek_object<U>`, `try_consume_frame<Header>`
 (mirrors `ring_buffer<T>::try_consume_frame`), `read_with(func)`,
 `consume_while(predicate)`, `begin_read(min_elements)` (returns a
-typestate-checked `read_tx`).
+`read_tx` that `std::move(tx).consume(n)` consumes).
 
 `heap_spsc_ring_buffer<T>` default-constructs inert; call
 `try_initialize(capacity)` once before use.
@@ -2037,6 +2037,13 @@ upstream item types). `iterator_adaptor` also exposes `value_type`: the
 `.map()`/`.filter()`/`.min_by_key()`/etc. actually see, and the type used
 by value-producing terminal ops like `.min()`/`.sum()`.
 
+Callables that consume items (`map`, `for_each`, `fold`, `rfold`, `try_fold`,
+`try_for_each`, `filter_map`, `find_map`, `map_while`) receive an owned item
+as an rvalue (Rust: `Self::Item` by value), so a closure may take it by
+value and consume it, and a borrowed item as `T &`. Predicates (`filter`,
+`any`, `all`, `position`, `take_while`, `skip_while`, ...) see the item as an
+lvalue (Rust: `&Self::Item`).
+
 **Adapters** (each moves `*this` into the new adaptor, matching Rust's
 `self`-by-value adapter methods -- the original binding is left
 moved-from and should not be reused):
@@ -2578,9 +2585,8 @@ assert(f(1) == 2);
 
 `operator()` is the checked tier (`RELOCO_ASSERT`s if empty);
 `unsafe_invoke()` is the unsafe tier, marked `RELOCO_UNSAFE`, that
-skips the empty check. The class carries `-Wconsumed` typestate annotations
-(`RELOCO_CONSUMABLE`/`RELOCO_CALLABLE_WHEN`/`RELOCO_SET_TYPESTATE`) so Clang
-flags invoking a default-constructed or moved-from instance. Relocation
+skips the empty check. reloco-tidy reports invoking a moved-from instance
+(a use after move). Relocation
 (move/swap) uses `is_trivially_relocatable<Functor>` to skip the
 move-constructor/destructor pair for the stored callable when possible.
 
@@ -3300,8 +3306,8 @@ non-null and convertible to/from `value_ptr`. See
 Move-only wrapper giving Rust-like use-after-move checking to any nothrow
 move-constructible `T` (plus a `T *` partial specialization with an
 additional null check on dereference). A moved-from instance is poisoned:
-further access asserts and traps, on every compiler; under Clang, `
--Wconsumed` additionally flags use-after-move at compile time. See
+further access asserts and traps, on every compiler; reloco-tidy also
+reports the use after move statically. See
 [Lifetime safety](lifetime-safety.md). `reloco::is_trivially_relocatable<
 checked_value<T>>` mirrors `T`'s own relocatability; `checked_value<T *>` is
 always relocatable (see [Trivial relocation](relocatable.md)).
@@ -3342,8 +3348,7 @@ once. `try_borrow()`/`try_borrow_mut()` are the fallible tier, returning
 `borrow()`/`borrow_mut()` are the checked tier that `RELOCO_ASSERT` instead,
 matching Rust's own panicking `RefCell::borrow()`/`borrow_mut()`. Both guard
 types are move-only RAII types that release their borrow on destruction,
-and are `RELOCO_CONSUMABLE`-tagged so Clang's `-Wconsumed` flags
-use-after-move of a guard at compile time, same as `checked_value<T>`.
+and reloco-tidy reports use-after-move of a guard, as for any owned value.
 `get_mut()` bypasses borrow tracking entirely for callers that already hold
 an exclusive `ref_cell&` (Rust's `RefCell::get_mut()`, which borrows `&mut
 self` at compile time instead).
@@ -5829,7 +5834,7 @@ exactly once or automatically undoing it if the scope is left first
   fill_buffer(tx.get());
   if (hardware_fail())
     return; // buffer is freed automatically here
-  Buffer *final_buf = tx.commit(); // rollback disarmed, buffer handed back
+  Buffer *final_buf = std::move(tx).commit(); // rollback disarmed, buffer handed back
   ```
 
 - **`shadow_tx<T>`** (`T` must be trivially copyable) snapshots a *live*
@@ -5843,7 +5848,7 @@ exactly once or automatically undoing it if the scope is left first
   tx.get().baud_rate = 115200;
   if (!validate(tx.get()))
     return; // global_config is left untouched
-  tx.commit(); // global_config is now updated
+  std::move(tx).commit(); // global_config is now updated
   ```
 
 - **`checkpoint_guard<T>`** (`T` must be trivially copyable) is the
@@ -5858,7 +5863,7 @@ exactly once or automatically undoing it if the scope is left first
   UART1_CONFIG_REG |= ENABLE_DMA;
   if (dma_timeout())
     return; // UART1_CONFIG_REG is automatically restored
-  tx.commit(); // change becomes permanent
+  std::move(tx).commit(); // change becomes permanent
   ```
 
 ## `epoch_trackable` / `epoch_handle<T>` / `epoch_guard<T>`
@@ -5894,12 +5899,10 @@ if (guard.is_alive())           // false: generation no longer matches
   guard.get().id;               // never reached
 ```
 
-`epoch_handle<T>::lock()` returns an `epoch_guard<T>`: a `-Wconsumed`
-typestate-tracked, `[[nodiscard]]` type starting in an unverified state.
-`is_alive()` is the `RELOCO_TEST_TYPESTATE`-annotated check that, once it
-returns `true`, transitions the guard to a state from which `get()`/
-`operator->()` become callable -- Clang statically rejects dereferencing
-the guard before that check. `epoch_handle<T>::is_empty()` checks only
+`epoch_handle<T>::lock()` returns an `epoch_guard<T>` (Rust:
+`Weak::upgrade`), a `[[nodiscard]]` guard that is empty when the object was
+recycled. Check `is_alive()` before `get()`/`operator->()`, which
+`RELOCO_ASSERT` on an empty guard. `epoch_handle<T>::is_empty()` checks only
 whether the handle itself was ever bound to an object, independent of
 whether that object has since been recycled.
 
@@ -5907,35 +5910,31 @@ whether that object has since been recycled.
 
 `include/reloco/uninit.hpp`
 
-A `-Wconsumed` typestate-tracked wrapper over `alignas(T) sizeof(T)` raw
-storage, mathematically preventing (on Clang) both reading before
-initialization and double-initialization without an intervening
-`destroy()`. Every accessor is additionally marked `RELOCO_UNSAFE`, since
-manual placement-new/explicit-destructor lifetime management is exactly the
-kind of code that reloco-tidy's `reloco-unsafe` rule makes visible, with a
-reason, at the call site.
+Storage of `alignas(T) sizeof(T)` bytes that may or may not hold a `T`
+(Rust: `MaybeUninit<T>`). The slot does not track its state: every
+accessor is marked `RELOCO_UNSAFE`, since manual placement-new/explicit-destructor
+lifetime management is exactly the kind of code that reloco-tidy's
+`reloco-unsafe` rule makes visible, with a reason, at the call site.
 
 ```cpp
-reloco::uninit<TelemetryPacket> pkt; // starts in the 'consumed' (empty) state
-pkt.write(0x01, 100);                // constructs in place -> 'unconsumed'
-transmit(pkt.get());                 // safe to read
-pkt.destroy();                       // back to 'consumed'
+reloco::uninit<TelemetryPacket> pkt; // empty
+RELOCO_UNSAFE("pkt is written once, read, then destroyed") {
+  pkt.write(0x01, 100);              // constructs in place
+  transmit(pkt.get());
+  pkt.destroy();                     // empty again
+}
 ```
 
-`write(args...)` constructs `T` in place from `args...` and returns a
-reference to it (callable only from `consumed`; transitions to
-`unconsumed`). `assume_init()` is the escape hatch for memory filled by
-something other than a C++ constructor (e.g. DMA/a memory-mapped
-peripheral): it performs no construction, just tells the typestate
-tracker the memory is now initialized, and returns a `T *` via
-`std::launder`. `get()`/`get_mut()` provide checked (callable only from
-`unconsumed`) read/write access; `extract()` move-constructs the value
-out, destroys the original, and returns to the `consumed` state in one
-step, matching `std::optional<T>::value()` combined with `reset()`.
-`destroy()` explicitly runs `~T()` and returns to `consumed`. `uninit<T>`
-is move-disabled (copy is deleted; no move constructor is provided), since
-a bitwise-copied typestate would desynchronize from the actual storage --
-prefer `write`/`extract` to transfer a value between slots.
+`write(args...)` constructs `T` in place from `args...` (the slot must be
+empty) and returns a reference to it. `assume_init()` is for memory filled
+by something other than a C++ constructor (e.g. DMA/a memory-mapped
+peripheral): it performs no construction and returns a `T *` via
+`std::launder`. `get()`/`get_mut()` give read/write access to a filled
+slot; `extract()` move-constructs the value out and destroys the original
+in one step (Rust: `assume_init_read` plus the drop). `destroy()` runs
+`~T()` (Rust: `assume_init_drop`). `uninit<T>` cannot be copied or moved,
+since a byte copy would not know whether it holds a value -- use
+`write`/`extract` to transfer a value between slots.
 
 ## `guarded_seqlock<T, MutexT = mutex>`
 
@@ -5963,12 +5962,11 @@ across the thread boundary between writer and readers).
   ```
 
 - **Readers** never touch the mutex at all. `read()` spins internally: it
-  constructs a `read_tx` (a `-Wconsumed` typestate-tracked, `snapshot_`-
-  carrying value), which `memcpy`s the payload only if the sequence was
-  even at the start; `verify()` (`RELOCO_TEST_TYPESTATE`) re-checks that
-  the sequence is still even and unchanged after the copy, and `extract()`
-  (callable only once `verify()` has returned `true`) returns the
-  snapshot. `read()` loops calling `hint::spin_loop()` between attempts
+  constructs a `read_tx` (a `snapshot_`-carrying value), which `memcpy`s
+  the payload only if the sequence was even at the start; `verify()`
+  re-checks that the sequence is still even and unchanged after the copy,
+  and `extract()` returns the snapshot, which is only trustworthy once
+  `verify()` has returned `true`. `read()` loops calling `hint::spin_loop()` between attempts
   until a torn-free snapshot is obtained -- there is no reader-side
   blocking or syscall at all.
 
@@ -5986,15 +5984,15 @@ the mutex, since that bypass is exactly what makes readers lock-free.
 
 `include/reloco/intrusive_iteration.hpp`
 
-A typestate-enforced RAII handle for safely detaching a node from one
+A consuming RAII handle for safely detaching a node from one
 intrusive container (for example a `boost::intrusive::list`, where a node
 is embedded directly in its owning object rather than heap-allocated
 separately) and explicitly relinking it into another container or
 disposing of it -- without ever leaving the node in a state reachable from
 two containers, or leaking it if the caller forgets to route it anywhere.
 
-`isolated_node_tx` is `RELOCO_CONSUMABLE(unconsumed)`-tagged: its
-destructor `RELOCO_ASSERT`s if the transaction was dropped without being
+`isolated_node_tx`'s consuming methods are `&&`-qualified
+(`std::move(tx).release_to(...)`), and its destructor `RELOCO_ASSERT`s if the transaction was dropped without being
 consumed, so an un-routed extracted node is a hard, immediate failure
 rather than a silent leak or dangling intrusive-hook state. Exactly one of
 two consuming methods must be called:
@@ -6007,8 +6005,7 @@ two consuming methods must be called:
   the sink for returning it to an RTOS memory pool/slab allocator instead
   of another container.
 
-Before either is called, `get()`/`get_mut()` grant checked (`unconsumed`-
-only) read/write access to the isolated node -- safe because it is, by
+Before either is called, `get()`/`get_mut()` grant checked read/write access to the isolated node -- safe because it is, by
 construction, no longer linked into any container's traversal structure.
 
 `extract_if_iterator<Container, Pred>` is an `iterator_adaptor` (see
@@ -6016,7 +6013,9 @@ construction, no longer linked into any container's traversal structure.
 Container::value_type>`: it walks `Container` once, and for every element
 where `Pred` returns `true`, erases it from the container and yields an
 `isolated_node_tx` wrapping it, ready to be routed via `relink_to`/
-`release_to` in a `.for_each(...)` (or any other terminal operation).
+`release_to` in a `.for_each([&](auto tx) { std::move(tx).release_to(...); })`
+(or any other terminal operation; the closure takes each transaction by value,
+as Rust's `for_each` does).
 `Container` only needs `begin()`/`end()` plus an `erase(iterator)` that
 returns an iterator to the following element (matching `std::list::erase`/
 `boost::intrusive::list::erase`) -- the traversal cursor advances directly
@@ -6027,11 +6026,11 @@ exactly this surface, so it is usable with `extract_if()` the same way
 
 ```cpp
 reloco::extract_if(active_queue, [](Task &t) { return t.is_blocked || t.tick(); })
-    .for_each([&](auto &&tx) {
+    .for_each([&](auto tx) {
       if (tx.get_mut().is_blocked)
-        tx.relink_to(blocked_queue, [](TaskList &dest, Task &t) { dest.push_back(t); });
+        std::move(tx).relink_to(blocked_queue, [](TaskList &dest, Task &t) { dest.push_back(t); });
       else
-        tx.release_to([](Task *t) { /* return to memory pool */ });
+        std::move(tx).release_to([](Task *t) { /* return to memory pool */ });
     });
 ```
 

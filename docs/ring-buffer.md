@@ -241,21 +241,17 @@ transaction that pre-computes `chunk1()`/`chunk2()` (the writable spans)
 and requires an explicit `commit(count)` call before it can be safely
 discarded -- if you never call `commit`, the destructor is a no-op and
 nothing was ever appended (zero-overhead rollback on any early return,
-e.g. a partial network write). `write_tx` is annotated with the
-`-Wconsumed` typestate macros (`RELOCO_CONSUMABLE(unconsumed)`,
-`RELOCO_RETURN_TYPESTATE`, `RELOCO_CALLABLE_WHEN(unconsumed)`,
-`RELOCO_SET_TYPESTATE(consumed)`) described in
-[Lifetime safety](lifetime-safety.md), so a `write_tx` that is dropped
-without a decision either way is a compiler warning under Clang's
-consumed-analysis, not just a runtime no-op -- and `chunk1()`/`chunk2()`/
-`total_allocated()` are all rejected by the analyzer once `commit()` has
-already run. It is non-copyable but movable (steals the pending
+e.g. a partial network write). `commit` is `&&`-qualified
+(`std::move(tx).commit(count)`, Rust: `commit(self)`), so reloco-tidy reports
+any use of the transaction after it -- `chunk1()`/`chunk2()`/
+`total_allocated()` included, as described in
+[Lifetime safety](lifetime-safety.md#consuming-methods). It is non-copyable but movable (steals the pending
 transaction and invalidates the source).
 
 ```cpp
 auto tx = rb.begin_write();
 std::size_t written = fill_from_socket(tx.chunk1(), tx.chunk2());
-tx.commit(written); // or just let tx go out of scope to roll back
+std::move(tx).commit(written); // or just let tx go out of scope to roll back
 ```
 
 ### Iterators
@@ -377,8 +373,8 @@ steal). It can also wrap raw external memory directly via the
 - [Lock-free SPSC ring buffers](atomic-ring-buffer.md) for the
   cross-thread, allocation-free counterpart (`spsc_ring_buffer<T>` and
   friends).
-- [Lifetime safety](lifetime-safety.md) for the `-Wconsumed` typestate
-  annotations used by `write_tx`.
+- [Lifetime safety](lifetime-safety.md) for consuming (`&&`) methods such as
+  `write_tx::commit`.
 - [Container contract](container-contract.md) for the tri-tier accessor
   and rvalue-protection conventions every container (including this one)
   follows.

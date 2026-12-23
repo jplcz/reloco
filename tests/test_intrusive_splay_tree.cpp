@@ -348,10 +348,9 @@ TEST(IntrusiveSplayTreeTest, ExtractIfIteratorIntegration) {
   std::vector<int> extracted;
   reloco::extract_if_iterator<tree_type, bool (*)(const node &)>(tree, [](const node &n) {
     return n.key != 2;
-  }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
+  }).for_each([&](auto tx) {
     extracted.push_back(tx.get().key);
-    tx.release_to([](node *) {});
+    std::move(tx).release_to([](node *) {});
   });
 
   std::sort(extracted.begin(), extracted.end());

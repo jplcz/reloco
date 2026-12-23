@@ -39,7 +39,7 @@ template <typename Signature, size_t Capacity = 32> class inplace_function; // P
 
 template <typename R, typename... Args, size_t Capacity>
 // Vptr_ points at a static vtable.
-class RELOCO_CONSUMABLE(unconsumed) inplace_function<R(Args...), Capacity> {
+class inplace_function<R(Args...), Capacity> {
 private:
   struct vtable {
     R (*invoke)(void *, Args &&...);
@@ -96,15 +96,15 @@ private:
 public:
   using result_type = R;
 
-  constexpr inplace_function() noexcept RELOCO_RETURN_TYPESTATE(consumed) = default;
+  constexpr inplace_function() noexcept = default;
   // Mirrors std::function: implicit from any callable.
-  constexpr inplace_function(std::nullptr_t) noexcept RELOCO_RETURN_TYPESTATE(consumed) {}
+  constexpr inplace_function(std::nullptr_t) noexcept {}
 
   template <typename F, typename Decayed = std::decay_t<F>,
             typename =
                 std::enable_if_t<!std::is_same_v<Decayed, inplace_function> && std::is_invocable_r_v<R, F &&, Args...>>>
   // Mirrors std::function: implicit from any callable.
-  inplace_function(F &&f) noexcept(std::is_nothrow_constructible_v<Decayed, F &&>) RELOCO_RETURN_TYPESTATE(unconsumed) {
+  inplace_function(F &&f) noexcept(std::is_nothrow_constructible_v<Decayed, F &&>) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
 
       static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds inplace_function Capacity. "
@@ -120,7 +120,7 @@ public:
   inplace_function(const inplace_function &) = delete;
   inplace_function &operator=(const inplace_function &) = delete;
 
-  inplace_function(inplace_function &&other) noexcept RELOCO_RETURN_TYPESTATE(unknown) {
+  inplace_function(inplace_function &&other) noexcept {
     if (other.vptr_) {
       RELOCO_UNSAFE("other.vptr_ is not null, checked above: the table of the callable in other's storage, relocated "
                     "into this empty storage") {
@@ -139,12 +139,12 @@ public:
     }
   }
 
-  inplace_function &operator=(std::nullptr_t) & noexcept RELOCO_SET_TYPESTATE(consumed) {
+  inplace_function &operator=(std::nullptr_t) & noexcept {
     reset();
     return *this;
   }
 
-  inplace_function &operator=(inplace_function &&other) noexcept RELOCO_SET_TYPESTATE(unknown) {
+  inplace_function &operator=(inplace_function &&other) noexcept {
     if (this != &other) {
       reset();
       if (other.vptr_) {
@@ -159,8 +159,7 @@ public:
   template <typename F, typename Decayed = std::decay_t<F>,
             typename =
                 std::enable_if_t<!std::is_same_v<Decayed, inplace_function> && std::is_invocable_r_v<R, F &&, Args...>>>
-  inplace_function &operator=(F &&f) & noexcept(std::is_nothrow_constructible_v<Decayed, F &&>)
-      RELOCO_SET_TYPESTATE(unconsumed) {
+  inplace_function &operator=(F &&f) & noexcept(std::is_nothrow_constructible_v<Decayed, F &&>) {
     RELOCO_UNSAFE("Constructs the value in place, in storage this object owns that holds no live value yet.") {
 
       static_assert(sizeof(Decayed) <= Capacity, "Functor size exceeds Capacity.");
@@ -173,16 +172,14 @@ public:
     }
   }
 
-  [[nodiscard]] constexpr bool has_value() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) { return vptr_ != nullptr; }
+  [[nodiscard]] constexpr bool has_value() const noexcept { return vptr_ != nullptr; }
 
-  [[nodiscard]] constexpr explicit operator bool() const noexcept RELOCO_TEST_TYPESTATE(unconsumed) {
-    return vptr_ != nullptr;
-  }
+  [[nodiscard]] constexpr explicit operator bool() const noexcept { return vptr_ != nullptr; }
 
   /**
    * @brief Checked tier: Safely traps if the function is empty.
    */
-  R operator()(Args... args) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  R operator()(Args... args) noexcept {
     RELOCO_ASSERT(vptr_ != nullptr, "inplace_function: invoked while empty");
     RELOCO_UNSAFE("vptr_ is not null, asserted above: the table of the callable in storage_") {
       return vptr_->invoke(storage_, std::forward<Args>(args)...);
@@ -194,12 +191,12 @@ public:
    */
   RELOCO_UNSAFE("callers ensure it is not empty")
   RELOCO_UNSAFE("callers ensure it is not empty")
-  R unsafe_invoke(Args... args) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
+  R unsafe_invoke(Args... args) noexcept {
     RELOCO_DEBUG_ASSERT(vptr_ != nullptr, "inplace_function: unsafe_invoke while empty");
     return vptr_->invoke(storage_, std::forward<Args>(args)...);
   }
 
-  RELOCO_REINITIALIZES void reset() noexcept RELOCO_SET_TYPESTATE(consumed) {
+  RELOCO_REINITIALIZES void reset() noexcept {
     if (vptr_) {
       RELOCO_UNSAFE("vptr_ is not null, checked above: the table of the callable in storage_, destroyed once") {
         vptr_->destroy(storage_);
@@ -207,18 +204,6 @@ public:
       vptr_ = nullptr;
     }
   }
-
-  [[nodiscard]] inplace_function &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(vptr_ != nullptr, "inplace_function: as_known() called on empty object");
-    return *this;
-  }
-
-  [[nodiscard]] const inplace_function &as_known() const & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(vptr_ != nullptr, "inplace_function: as_known() called on empty object");
-    return *this;
-  }
-
-  [[nodiscard]] const inplace_function &as_known() const && = delete;
 
   void swap(inplace_function &other) noexcept {
     if (this == &other)

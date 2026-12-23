@@ -144,7 +144,6 @@ and public C-style callback ABI fields remain raw pointers.
 | `RELOCO_DIAGNOSE_IF(...)` | Adds a Clang call-site diagnostic for an invalid argument condition |
 | `RELOCO_MUSTTAIL` | Requires a Clang tail call when placed on a return statement |
 | `RELOCO_COLD`, `RELOCO_HOT` | Marks whole functions as unlikely or likely execution paths |
-| `RELOCO_CONSUMABLE(...)` and typestate macros | Describes monotonic object states to Clang's consumed analysis |
 
 The macros expand to compiler attributes when supported and otherwise expand
 to nothing. They must therefore improve diagnostics without changing program
@@ -160,222 +159,60 @@ resettable or idempotent objects. `RELOCO_MALLOC_PAIR` is for heap-like GCC
 allocators that pair an allocation function with its matching deallocator; it
 does not apply to non-owning views such as `span` or `string_view`.
 
-### Consumed-state (`-Wconsumed`) annotations
+### Consuming methods
 
-`RELOCO_CONSUMABLE`, `RELOCO_CALLABLE_WHEN`, `RELOCO_SET_TYPESTATE`, and
-`RELOCO_RETURN_TYPESTATE` describe monotonic "unconsumed → consumed" object
-states to Clang's `-Wconsumed` analysis. They suit RAII writers or builders
-with a close/finalize operation after which further writes are invalid, such
-as a transaction with a terminal `commit()`:
+A method that ends an object's useful life (a transaction's `commit`, a
+writer's `end` or `finish`, handing a node to another container) takes the
+object by value in Rust (`fn commit(self)`). In reloco it is `&&`-qualified,
+and the caller hands the object over with `std::move`:
 
 ```cpp
-class RELOCO_CONSUMABLE(unconsumed) transaction_writer {
+class transaction {
 public:
-  explicit transaction_writer(connection &conn) noexcept
-      RELOCO_RETURN_TYPESTATE(unconsumed);
-
-  transaction_writer &write(reloco::string_view row) noexcept
-      RELOCO_CALLABLE_WHEN("unconsumed");
-
-  void commit() noexcept RELOCO_CALLABLE_WHEN("unconsumed", "consumed")
-      RELOCO_SET_TYPESTATE(consumed);
+  transaction(const transaction &) = delete;
+  transaction(transaction &&) noexcept = default;
+  void write(reloco::string_view row) & noexcept;
+  void commit() && noexcept; // consumes the transaction
 };
+
+transaction tx = conn.begin();
+tx.write("row");
+std::move(tx).commit();
+tx.write("late"); // reloco-tidy: 'tx' is used after it was moved from
 ```
 
-Every constructor that yields a fresh, usable object — including move
-constructors — needs an explicit `RELOCO_RETURN_TYPESTATE(unconsumed)`;
-without it, Clang treats the object as already consumed and warns on the
-first legitimate call. Idempotent close/finalize methods should list every
-state from which they may legally be called (for example
-`RELOCO_CALLABLE_WHEN("unconsumed", "consumed")`) so that a repeat call from
-a destructor is not itself flagged. Unlike `RELOCO_CONSUMABLE`,
-`RELOCO_SET_TYPESTATE`, and `RELOCO_RETURN_TYPESTATE`, which take bare
-state identifiers, `RELOCO_CALLABLE_WHEN` requires its state names as
-quoted string literals.
+The compiler already rejects `tx.commit()` on an lvalue. reloco-tidy treats
+`std::move(tx).commit()` as a move of `tx` (Rust: E0382), so any later use
+is reported, on every compiler, including uses on one branch only or on a
+later loop iteration. A member cannot be consumed through `*this` (Rust:
+E0507). When the destructor does the same work as the consuming method (a
+writer that closes itself if `end()` was never called), give both a private
+`&`-qualified helper rather than consuming `*this` from the destructor (Rust:
+`Drop::drop` takes `&mut self`).
 
-Clang's consumed analysis cannot see through a reference or pointer parameter:
-an object arriving as `transaction_writer &` (for example a callback
-parameter) starts in the `unknown` state rather than `unconsumed`, so calling
-a write method directly on it warns even though the object is genuinely
-fresh. Types like this can expose an `as_known()` helper for exactly this
-boundary — it is callable from `unconsumed` or `unknown`, asserts the real
-runtime invariant, and returns to `unconsumed` so the rest of the chain is
-tracked normally:
+A type whose copy is deleted is never Copy, even when C++ calls it trivially
+copyable, so a move-only handle with no destructor is tracked like any other
+owned value.
 
-```cpp
-with_transaction([](transaction_writer &event) {
-  event.as_known().write("boot").write("sequence=7");
-});
-```
+Make a method consuming only when the object has nothing left to do after
+it. Methods that reset an object to an empty but usable state (an
+`inplace_function`'s `reset()`, refilling an `uninit` slot) stay
+`&`-qualified, as Rust's `&mut self` methods do.
 
-Reach for `as_known()` only at boundaries where the parameter or member truly
-is unconsumed by construction (as callback parameters freshly constructed by
-the caller are); it is a targeted escape hatch for Clang's analysis limits,
-not a way to silence a genuine reuse-after-`end()` warning.
-
-### Adding consumed-state tracking to your own type
-
-Consumed-state analysis is a good fit whenever a type has a genuine one-way
-"finished" transition after which further calls are a bug — a scoped writer,
-a builder with a terminal `build()`/`commit()`, a single-use token, a
-transaction that must be committed or rolled back exactly once, and so on. It
-is a poor fit for types that can be reset, reused, or whose state changes
-depend on runtime data the analysis cannot see (see "When not to use it"
-below).
-
-1. **Pick your states.** Most types only need Clang's two built-in names,
-   `unconsumed` and `consumed`. Only introduce a third custom state name if
-   you truly have more than one live/finished mode to distinguish; Clang
-   accepts arbitrary identifiers here, but `as_known()`-style escape hatches
-   (step 5) only make sense against `unknown`, which is always available.
-
-2. **Mark the class `RELOCO_CONSUMABLE(unconsumed)`** so every instance
-   starts tracked as fresh by default:
-
-   ```cpp
-   #include <reloco/lifetime.hpp>
-
-   class RELOCO_CONSUMABLE(unconsumed) transaction {
-     // ...
-   };
-   ```
-
-3. **Annotate every constructor that must yield a fresh object** —
-   including copy/move constructors if the type is copyable/movable — with
-   `RELOCO_RETURN_TYPESTATE(unconsumed)`. Skipping this is the most common
-   mistake: without it, Clang treats freshly-constructed objects as already
-   consumed and warns on the very first legitimate call.
-
-   ```cpp
-   explicit transaction(connection &c) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-       : conn_(c) {}
-
-   transaction(transaction &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-       : conn_(other.conn_), committed_(other.committed_) {
-     other.committed_ = true; // the moved-from object is spent too
-   }
-   ```
-
-4. **Mark every method that must not be called after the terminal
-   transition** with `RELOCO_CALLABLE_WHEN("unconsumed")` (note the quoted
-   string — this macro alone requires it, unlike the others above):
-
-   ```cpp
-   void write(reloco::string_view row) noexcept RELOCO_CALLABLE_WHEN("unconsumed") {
-     conn_->send(row);
-   }
-   ```
-
-5. **Mark the terminal method(s)** with `RELOCO_SET_TYPESTATE(consumed)`.
-   If the same method may legitimately run more than once (an idempotent
-   `close()`/`end()` called from both user code and a destructor), list every
-   state it may be called from instead of only `"unconsumed"`:
-
-   ```cpp
-   void commit() noexcept RELOCO_CALLABLE_WHEN("unconsumed", "consumed")
-       RELOCO_SET_TYPESTATE(consumed) {
-     if (!committed_) {
-       conn_->flush();
-       committed_ = true;
-     }
-   }
-
-   ~transaction() noexcept { commit(); } // safe: commit() allows "consumed" too
-   ```
-
-   Keep a runtime guard (`committed_`/`closed_` or similar) behind every
-   state-changing method regardless of the annotations — the attributes are a
-   compile-time diagnostic aid for supporting compilers, not a substitute for
-   the actual runtime check that keeps behavior correct everywhere else,
-   including GCC and older Clang.
-
-6. **Add an `as_known()` escape hatch only if your type is commonly received
-   through a reference or pointer parameter** whose state Clang cannot infer
-   (a callback argument, a member accessed through `this`, a function
-   parameter). Make it callable from both `"unconsumed"` and `"unknown"`,
-   assert the real runtime invariant with `RELOCO_ASSERT` from
-   `<reloco/detail/assert.hpp>`, and return to `"unconsumed"`:
-
-   ```cpp
-   transaction &as_known() noexcept & RELOCO_RETURN_TYPESTATE(unconsumed) {
-     RELOCO_ASSERT(!committed_, "transaction already committed");
-     return *this;
-   }
-   ```
-
-   Skip this step if the type is always used as a local variable; it is only
-   needed to unblock Clang at boundaries where the state genuinely cannot be
-   tracked.
-
-7. **Verify with `clang++ -Wconsumed -fsyntax-only`**: write one test that
-   calls a tracked method after the terminal transition and confirm it
-   warns, and one that exercises normal usage (including any `as_known()`
-   boundary) and confirms it stays silent. GCC silently ignores every one of
-   these macros, so this step is the only way to validate the annotations
-   actually do anything.
-
-### Applying consumed-state to a generic container or wrapper
-
-Template containers and RAII wrappers can use the same macros; the attributes
-apply per-instantiation, so no extra plumbing is needed for the template
-parameter itself. The one caveat is annotating out-of-class member-function
-definitions: Clang applies the attributes from the first declaration it sees
-(usually the in-class declaration), so it is enough to annotate that
-declaration once — repeating the same attributes on an out-of-line definition
-is optional but harmless as long as the text matches exactly.
-
-```cpp
-template <typename T>
-class RELOCO_CONSUMABLE(unconsumed) scoped_handle {
-public:
-  explicit scoped_handle(T resource) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-      : resource_(std::move(resource)) {}
-
-  scoped_handle(scoped_handle &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-      : resource_(std::move(other.resource_)), released_(other.released_) {
-    other.released_ = true;
-  }
-
-  [[nodiscard]] T &get() noexcept RELOCO_CALLABLE_WHEN("unconsumed") { return resource_; }
-
-  void release() noexcept RELOCO_CALLABLE_WHEN("unconsumed", "consumed")
-      RELOCO_SET_TYPESTATE(consumed) {
-    if (!released_) {
-      resource_.close();
-      released_ = true;
-    }
-  }
-
-  ~scoped_handle() noexcept { release(); }
-
-private:
-  T resource_;
-  bool released_{false};
-};
-```
-
-For a heterogeneous container that owns many consumable elements (for
-example a pool of `transaction` objects), annotate the element type itself
-rather than the container: Clang's consumed analysis tracks individual
-local variables and data members, not elements reached through a container's
-`operator[]` or iterators, so annotating the container class adds no
-additional coverage.
-
-### `checked_value<T>`: a ready-made consumed-state type
+### `checked_value<T>`: a runtime-checked move-only value
 
 `<reloco/checked_value.hpp>` is a concrete, ready-to-use implementation of
-the pattern described above: a move-only wrapper that gives a value of type
-`T` best-effort, Rust-like use-after-move checking, on every compiler at
-runtime and additionally at compile time under Clang's `-Wconsumed`. Reach
+a move-only wrapper that gives a value of type `T` Rust-like use-after-move
+checking at runtime, on every compiler, on top of reloco-tidy's static check. Reach
 for it instead of hand-rolling the pattern from scratch whenever "moved-from
 values must not be used again" is the invariant you need.
 
-Every instance is in one of two typestates:
+Every instance is in one of two states:
 
 - **`unconsumed`** — the value is present and every accessor is callable.
 - **`consumed`** — the value has been moved out (via the move
   constructor/assignment or `take()`); further access traps at runtime via
-  `RELOCO_ASSERT`, and Clang additionally reports it statically.
+  `RELOCO_ASSERT`, and reloco-tidy reports it statically.
 
 ```mermaid
 stateDiagram-v2
@@ -390,8 +227,8 @@ stateDiagram-v2
     note right of consumed
         get, deref, take, and clone
         trap on this state via
-        RELOCO_ASSERT, and Clang
-        warns under -Wconsumed
+        RELOCO_ASSERT, and reloco-tidy
+        reports the use
     end note
 ```
 
@@ -402,7 +239,7 @@ from Rust binding revives it as a new owned value:
 ```cpp
 reloco::checked_value<int> a(1);
 reloco::checked_value<int> b(std::move(a)); // a: unconsumed -> consumed
-a.get();                                      // traps + -Wconsumed warning
+a.get();                                      // traps; reloco-tidy reports it
 
 a = reloco::checked_value<int>(99);         // a: consumed -> unconsumed
 a.get();                                      // fine again: 99
@@ -410,9 +247,9 @@ a.get();                                      // fine again: 99
 
 `checked_value<T *>` (the partial specialization for raw pointers) adds a
 second, orthogonal axis: nullability. It keeps the same two-state
-`unconsumed`/`consumed` typestate as the primary template, but its
+`unconsumed`/`consumed` states as the primary template, but its
 dereferencing operators (`operator*`, `operator->`) additionally check the
-pointer value itself, independent of the typestate:
+pointer value itself, independent of that state:
 
 ```mermaid
 stateDiagram-v2
@@ -470,8 +307,7 @@ explicitly-unsafe tier: `unsafe_get()` (both templates) and `unsafe_deref()`
 `RELOCO_ASSERT` in favor of `RELOCO_DEBUG_ASSERT`, which compiles out
 under `NDEBUG` (unless `RELOCO_DEBUG` is also defined). Use them only once
 `unconsumed` state (and, for pointers, non-null) is already established —
-for example, right after construction, or once `-Wconsumed` has statically
-proven it — and the checked accessor's overhead is unacceptable on a hot
+for example, right after construction — and the checked accessor's overhead is unacceptable on a hot
 path. Like `value_ptr::unsafe_deref`, both are marked `RELOCO_UNSAFE`, so
 every call site must be inside a `RELOCO_UNSAFE("why it is sound")` block:
 
@@ -484,7 +320,7 @@ RELOCO_UNSAFE("p was just built from a live widget: unconsumed and not null") {
 ```
 
 See `include/reloco/checked_value.hpp` and `tests/test_checked_value.cpp`
-for the full API (`take()`, `clone()`, `as_known()`) and worked examples.
+for the full API (`take()`, `clone()`) and worked examples.
 
 ### `RELOCO_UNSAFE` covers the whole library, not just these types
 
@@ -501,19 +337,9 @@ uniformly enforced: a call to *any* `unsafe_*` method outside a
 not just a documented convention. Running reloco-tidy over the library and
 tests with zero diagnostics is the acceptance gate.
 
-### When not to use it
-
-- The object can be freely reset or reused (state is not monotonic).
-- The terminal transition depends on data the compiler cannot see (for
-  example, a network response deciding whether the object is still usable) —
-  model that with a runtime check and a normal return value instead.
-- The type is only ever accessed through type-erased function pointers or
-  virtual dispatch that Clang's local, syntactic analysis cannot follow; keep
-  the runtime guard as the sole enforcement there.
-
 Strict Clang builds explicitly enable the supported `-Wdangling`,
 `-Wdangling-gsl`, `-Wdangling-assignment-gsl`, `-Wdangling-field`,
-`-Wreturn-stack-address`, and `-Wconsumed` diagnostics. CMake probes each flag
+and `-Wreturn-stack-address` diagnostics. CMake probes each flag
 before adding it, so older Clang and AppleClang releases remain supported.
 These diagnostics are treated as errors when
 `JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS` is enabled.

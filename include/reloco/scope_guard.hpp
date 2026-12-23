@@ -39,7 +39,7 @@ public:
     }
   }
 
-  constexpr void cancel() noexcept { m_active = false; }
+  constexpr void cancel() && noexcept { m_active = false; } // Rust: ScopeGuard::into_inner
 
 private:
   Callable m_fn;

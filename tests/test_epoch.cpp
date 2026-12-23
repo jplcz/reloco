@@ -123,7 +123,7 @@ void test_epoch_typestate_enforcement() {
     reloco::epoch_handle<RtosTask> handle(task);
     auto guard = handle.lock();
 
-    // 1. FORGOTTEN CHECK (Caught by RELOCO_CALLABLE_WHEN(verified))
+    // 1. FORGOTTEN CHECK (Caught by)
     // ❌ ERROR: invalid invocation of method 'get' on object 'guard'
     // while it is in the 'unverified' state.
     int id = guard.get().id;

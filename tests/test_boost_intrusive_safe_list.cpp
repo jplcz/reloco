@@ -75,9 +75,8 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayRelinksBetweenTwoSafeLists) {
   active.push_back(t2);
   active.push_back(t3);
 
-  active.extract_if([](task &t) { return t.is_blocked; }).for_each([&](auto &&tx_obj) {
-    auto &tx = tx_obj.as_known();
-    tx.relink_to(blocked, reloco::boost_intrusive::push_back_inserter());
+  active.extract_if([](task &t) { return t.is_blocked; }).for_each([&](auto tx) {
+    std::move(tx).relink_to(blocked, reloco::boost_intrusive::push_back_inserter());
   });
 
   ASSERT_EQ(active.size(), 1u);
@@ -100,9 +99,8 @@ TEST(BoostIntrusiveSafeListTest, ExtractIfOverlayDisposesFinishedTasks) {
     queue.push_back(*finished);
     queue.push_back(*pending);
 
-    queue.extract_if([](task &t) { return t.tick(); }).for_each([&](auto &&tx_obj) {
-      auto &tx = tx_obj.as_known();
-      tx.release_to(reloco::boost_intrusive::default_delete_disposer<task>());
+    queue.extract_if([](task &t) { return t.tick(); }).for_each([&](auto tx) {
+      std::move(tx).release_to(reloco::boost_intrusive::default_delete_disposer<task>());
     });
 
     ASSERT_EQ(queue.size(), 1u);

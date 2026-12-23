@@ -85,8 +85,7 @@ int main() {
     if (t.is_blocked)
       return true;                 // Extract immediately
     return t.tick();               // Or extract if it finishes this tick
-  }).for_each([&](auto &&tx_obj) { // 'tx' is isolated_node_tx<TaskList, Task>
-    auto &tx = tx_obj.as_known();
+  }).for_each([&](auto tx) { // 'tx' is isolated_node_tx<TaskList, Task>
 
     // 1. Safe Mutation Phase (Node is isolated from all graphs)
     Task &t = tx.get_mut();
@@ -94,13 +93,13 @@ int main() {
     // 2. Routing Phase
     if (t.is_blocked) {
       std::cout << "[ROUTER] Task " << t.id << " is blocked. Moving to Blocked Queue.\n";
-      tx.relink_to(blocked_queue, list_inserter);
+      std::move(tx).relink_to(blocked_queue, list_inserter);
     } else {
       std::cout << "[ROUTER] Task " << t.id << " finished execution.\n";
-      tx.release_to(memory_pool_disposer);
+      std::move(tx).release_to(memory_pool_disposer);
     }
 
-    // If you tried to call tx.relink_to(active_queue, ...) here,
+    // If you tried to call std::move(tx).relink_to(active_queue, ...) here,
     // the assert(&container != m_container) would instantly abort the program!
   });
 

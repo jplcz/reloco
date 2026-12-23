@@ -671,7 +671,7 @@ TEST(RingBufferTest, RaiiWriteTransaction) {
       auto chunk1 = tx.chunk1();
       ASSERT_GE(chunk1.size(), 10);
       RELOCO_UNSAFE("chunk1 spans at least 10 bytes (asserted above)") { std::memcpy(chunk1.data(), "SUCCESS!!!", 10); }
-      tx.commit(10);
+      std::move(tx).commit(10);
     }
 
     EXPECT_EQ(stream.size(), 15);

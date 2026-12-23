@@ -657,7 +657,7 @@ public:
   /**
    * @brief Rust `Option::take` equivalent: moves the value out into a
    * freshly-returned `optional<T>`, leaving `*this` empty. Always
-   * callable, regardless of typestate (an empty `optional` simply
+   * callable, whatever the state (an empty `optional` simply
    * returns another empty one), matching `reset()`.
    */
   [[nodiscard]] optional take() & noexcept(std::is_nothrow_move_constructible_v<T>) {

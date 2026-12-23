@@ -31,7 +31,8 @@ auto tx = q.begin_read();
 if (tx) {
   for (int v : tx.chunk1())
     consume(v);
-  tx.consume(tx.available());
+  const auto n = tx.available();
+  std::move(tx).consume(n); // ends the transaction
 }
 ```
 
@@ -102,11 +103,8 @@ all.
 [`ring_buffer<T>`'s `write_tx`](ring-buffer.md#the-write_tx-raii-transaction):
 `chunk1()`/`chunk2()` expose the pre-computed writable spans,
 `total_allocated()` reports their combined size, and `commit(count)`
-finalizes the write and invalidates the transaction. It carries the same
-`-Wconsumed` typestate annotations
-(`RELOCO_CONSUMABLE(unconsumed)`/`RELOCO_RETURN_TYPESTATE`/
-`RELOCO_CALLABLE_WHEN(unconsumed)`/`RELOCO_SET_TYPESTATE(consumed)`, see
-[Lifetime safety](lifetime-safety.md)), and an uncommitted `write_tx`
+finalizes the write and consumes the transaction (`std::move(tx).commit(n)`,
+see [Lifetime safety](lifetime-safety.md#consuming-methods)), and an uncommitted `write_tx`
 going out of scope is a pure no-op -- nothing was ever published to
 `write_idx_`, so there is nothing to roll back.
 
@@ -155,5 +153,5 @@ share one implementation.
   `is_sync<T>`, the traits describing which types are sound to hand to or
   share across threads -- relevant background for why this family deletes
   all copy/move operations instead of trying to support them.
-- [Lifetime safety](lifetime-safety.md) for the `-Wconsumed` typestate
-  annotations used by `write_tx`/`read_tx`.
+- [Lifetime safety](lifetime-safety.md) for consuming (`&&`) methods such as
+  `write_tx::commit`/`read_tx::consume`.

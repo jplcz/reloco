@@ -117,8 +117,8 @@ borrowed references and pointers: they reject binding to prvalue temporaries
 at compile time (so a borrow can never quietly outlive its source), and
 `reloco::checked_value<T>` brings Rust-like move semantics to C++ — a moved-
 from `checked_value<T>` becomes an explicitly empty state instead of a value
-in an unspecified condition, with `-Wconsumed`-backed compile-time enforcement
-where the compiler supports it. See
+in an unspecified condition, and reloco-tidy reports any use after move
+statically. See
 [Lifetime safety](docs/lifetime-safety.md) for the full model and diagrams.
 
 ```cpp

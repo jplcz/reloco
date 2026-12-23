@@ -11,31 +11,30 @@ namespace reloco {
 
 /*
  * @class uninit
- * @brief Safe wrapper for uninitialized memory with compile-time state tracking.
+ * @brief Storage for a T that may not be initialized (Rust: `MaybeUninit<T>`).
  *
  * @details
- * Uses Clang typestates to mathematically prevent reading from uninitialized
- * memory, as well as preventing accidental double-initialization.
+ * The slot does not track whether it holds a value. Every accessor is in the
+ * unsafe tier (`RELOCO_UNSAFE`): its caller states, in the unsafe block's
+ * reason, why the slot is (or is not) initialized at that point.
  *
  * @code
  * reloco::uninit<TelemetryPacket> pkt;
- * // pkt.get(); // COMPILER ERROR: Called while in 'consumed' (empty) state!
- *
- * pkt.write(0x01, 100); // Transitions to 'unconsumed' (filled) state
- * // pkt.write(0x02, 200); // COMPILER ERROR: Cannot overwrite without destroying!
- *
- * transmit(pkt.get()); // ✅ SUCCESS: Safe to read.
+ * RELOCO_UNSAFE("pkt is empty: written once, read, then destroyed") {
+ *   pkt.write(0x01, 100);
+ *   transmit(pkt.get());
+ *   pkt.destroy();
+ * }
  * @endcode
  */
-template <typename T> class RELOCO_OWNER RELOCO_CONSUMABLE(consumed) uninit {
+template <typename T> class RELOCO_OWNER uninit {
 public:
   /**
    * @brief Allocates the memory but leaves it completely uninitialized.
    * @note Starts in the 'consumed' (empty/invalid) state.
    */
   // ReSharper disable once CppPossiblyUninitializedMember
-  constexpr uninit() noexcept // NOLINT(*-pro-type-member-init)
-      RELOCO_RETURN_TYPESTATE(consumed) {}
+  constexpr uninit() noexcept {} // NOLINT(*-pro-type-member-init)
 
   uninit(const uninit &) = delete;
   uninit &operator=(const uninit &) = delete;
@@ -47,8 +46,7 @@ public:
    */
   template <typename... Args>
   RELOCO_UNSAFE("callers ensure the slot is not initialized")
-  [[nodiscard]] T &write(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(consumed)
-      RELOCO_SET_TYPESTATE(unconsumed) {
+  [[nodiscard]] T &write(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     return *(new (&m_storage) T(std::forward<Args>(args)...));
   }
 
@@ -58,8 +56,7 @@ public:
    * @post The memory is now considered initialized ('unconsumed').
    */
   RELOCO_UNSAFE("callers ensure the memory holds an initialized T")
-  [[nodiscard]] T *assume_init() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(consumed)
-      RELOCO_SET_TYPESTATE(unconsumed) {
+  [[nodiscard]] T *assume_init() & noexcept RELOCO_LIFETIMEBOUND {
     return std::launder(reinterpret_cast<T *>(&m_storage));
   }
 
@@ -69,16 +66,14 @@ public:
    * @post The memory is uninitialized ('consumed').
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
-  void destroy() noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
-    std::launder(reinterpret_cast<T *>(&m_storage))->~T();
-  }
+  void destroy() & noexcept { std::launder(reinterpret_cast<T *>(&m_storage))->~T(); }
 
   /**
    * @brief Safe read-only access to the initialized memory.
    * @pre The memory MUST be initialized ('unconsumed').
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
-  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  [[nodiscard]] const T &get() const & noexcept RELOCO_LIFETIMEBOUND {
     return *std::launder(reinterpret_cast<const T *>(&m_storage));
   }
 
@@ -89,7 +84,7 @@ public:
    * @pre The memory MUST be initialized ('unconsumed').
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
-  [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN(unconsumed) {
+  [[nodiscard]] T &get_mut() & noexcept RELOCO_LIFETIMEBOUND {
     return *std::launder(reinterpret_cast<T *>(&m_storage));
   }
 
@@ -99,7 +94,7 @@ public:
    * @post The memory is returned to the uninitialized ('consumed') state.
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
-  [[nodiscard]] T extract() noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
+  [[nodiscard]] T extract() & noexcept {
     T val = std::move(get_mut());
     destroy(); // Optional depending on if T is trivially destructible, but good practice.
     return val;

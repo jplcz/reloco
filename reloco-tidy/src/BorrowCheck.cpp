@@ -340,7 +340,7 @@ private:
       // away, in a `&&` member function): the object is not read there.
       if (liveAfter && !op.atExit &&
           (s.moved.test(op.local) || (!op.place.deref && partMoved(s, op.local, op.place.path))))
-        reportMovedUse(op);
+        reportMovedUse(op, op.local, s);
       if (liveAfter)
         usedWhileExclusive(op, s, *liveAfter);
       break;
@@ -422,20 +422,20 @@ private:
         break;
       if (!op.place.deref && op.place.path.empty() && op.access == AccessKind::move) {
         if (liveAfter && partMoved(s, op.place.root, op.place.path))
-          reportMovedUse(op, op.place.root); // the whole of a partly moved value
+          reportMovedUse(op, op.place.root, s); // the whole of a partly moved value
         s.moved.set(op.place.root);
       }
       if (!op.place.deref && !op.place.path.empty()) {
         auto it = s.movedParts.find(op.place.root);
         if (op.access == AccessKind::move) {
           if (liveAfter && (s.moved.test(op.place.root) || partMoved(s, op.place.root, op.place.path)))
-            reportMovedUse(op, op.place.root);
+            reportMovedUse(op, op.place.root, s);
           s.movedParts[op.place.root].insert(FieldPath(op.place.path.begin(), op.place.path.end()));
         } else if (op.access == AccessKind::write && it != s.movedParts.end()) {
           // Assigning the moved part itself reinitialises it; assigning inside it is a use (Rust: E0382).
           if (it->second.erase(FieldPath(op.place.path.begin(), op.place.path.end())) == 0 && liveAfter &&
               partMoved(s, op.place.root, op.place.path))
-            reportMovedUse(op, op.place.root);
+            reportMovedUse(op, op.place.root, s);
           if (it->second.empty())
             s.movedParts.erase(it);
         }
@@ -789,8 +789,11 @@ private:
     }
   }
 
-  void reportMovedUse(const Op &op) { reportMovedUse(op, op.local); }
-  void reportMovedUse(const Op &op, LocalId l) {
+  // Reported once per move (rustc keeps one error per set of moves): the value counts as present again from here
+  // on this path, so the uses after it that only the same move explains say nothing more. A later move reports anew.
+  void reportMovedUse(const Op &op, LocalId l, State &s) {
+    s.moved.reset(l);
+    s.movedParts.erase(l);
     if (!reported_.insert(op.loc.getRawEncoding()).second)
       return;
     check_.diag(op.loc, "'%0' is used after it was moved from") << body_.locals[l].name();

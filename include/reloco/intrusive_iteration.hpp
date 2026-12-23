@@ -8,11 +8,11 @@ namespace reloco {
  * @tparam Container Intrusive container type.
  * @tparam T Node type.
  */
-template <typename Container, typename T> class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) isolated_node_tx {
+template <typename Container, typename T> class RELOCO_POINTER isolated_node_tx {
 public:
   // Takes ownership of the statically allocated node
   explicit constexpr isolated_node_tx(T &node RELOCO_LIFETIMEBOUND, Container &container RELOCO_LIFETIMEBOUND) noexcept
-      RELOCO_RETURN_TYPESTATE(unconsumed)
+
       : m_node(&node), m_container(&container) {}
 
   // Move-only semantics. Banned copy to prevent topological cloning.
@@ -38,28 +38,25 @@ public:
     RELOCO_ASSERT(m_node == nullptr, "isolated_node_tx dropped without being consumed!");
   }
 
-  template <typename Inserter>
-  void relink_to(Container &container, Inserter inserter) noexcept RELOCO_CALLABLE_WHEN(unconsumed)
-      RELOCO_SET_TYPESTATE(consumed) {
+  template <typename Inserter> void relink_to(Container &container, Inserter inserter) && noexcept {
     RELOCO_ASSERT(m_node != nullptr, "relink_to: Called on consumed transaction");
     RELOCO_ASSERT(&container != m_container, "relink_to: Trying to mutate original container");
     RELOCO_UNSAFE("m_node is not null (asserted above): an unlinked node this transaction took from its container, "
                   "linked into a different one (asserted) exactly once") {
       inserter(container, *m_node);
     }
-    m_node = nullptr; // Node is safely handed off. Consume the typestate.
+    m_node = nullptr; // the node is handed off: the transaction is spent
   }
 
   // Explicit consumptive sink: Returns to an RTOS memory pool/slab allocator
-  template <typename Disposer>
-  void release_to(Disposer disposer) noexcept RELOCO_CALLABLE_WHEN(unconsumed) RELOCO_SET_TYPESTATE(consumed) {
+  template <typename Disposer> void release_to(Disposer disposer) && noexcept {
     RELOCO_ASSERT(m_node != nullptr, "release_to: Called on consumed transaction");
     disposer(m_node);
-    m_node = nullptr; // Node is safely handed off. Consume the typestate.
+    m_node = nullptr; // the node is handed off: the transaction is spent
   }
 
   // Safe read-only access to the payload
-  const T &get() const & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
+  const T &get() const & noexcept {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
     RELOCO_UNSAFE("m_node is not null (asserted above): the unlinked node this transaction holds, alive (intrusive "
                   "nodes are owned outside the container)") {
@@ -69,27 +66,12 @@ public:
 
   const T &get() const && = delete;
 
-  T &get_mut() & noexcept RELOCO_CALLABLE_WHEN(unconsumed) {
+  T &get_mut() & noexcept {
     RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
     RELOCO_UNSAFE("m_node is not null (asserted above): the unlinked node this transaction holds, alive (intrusive "
                   "nodes are owned outside the container)") {
       return *m_node;
     }
-  }
-
-  isolated_node_tx &as_known() & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    return *this;
-  }
-
-  isolated_node_tx &&as_known() && noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    return std::move(*this);
-  }
-
-  const isolated_node_tx &as_known() const & noexcept RELOCO_RETURN_TYPESTATE(unconsumed) {
-    RELOCO_ASSERT(m_node != nullptr, "Called on consumed transaction");
-    return *this;
   }
 
 private:
@@ -129,7 +111,7 @@ public:
 
           m_curr = m_container->erase(m_curr);
 
-          // Yield the safe RAII typestate wrapper downstream
+          // Yield the RAII transaction downstream
           return isolated_node_tx<Container, typename Container::value_type>{item, *m_container};
         }
 

@@ -135,8 +135,6 @@ if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS OR
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WDANGLING_FIELD)
         check_cxx_compiler_flag("-Wreturn-stack-address"
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WRETURN_STACK_ADDRESS)
-        check_cxx_compiler_flag("-Wconsumed"
-            JPLCZ_RELOCO_COMPILER_SUPPORTS_WCONSUMED)
         check_cxx_compiler_flag("-Wlifetime-safety"
             JPLCZ_RELOCO_COMPILER_SUPPORTS_WLIFETIME_SAFETY)
     endif()
@@ -341,7 +339,6 @@ if(JPLCZ_RELOCO_ENABLE_STRICT_WARNINGS)
             $<$<BOOL:${JPLCZ_RELOCO_COMPILER_SUPPORTS_WDANGLING_ASSIGNMENT_GSL}>:-Wdangling-assignment-gsl>
             $<$<BOOL:${JPLCZ_RELOCO_COMPILER_SUPPORTS_WDANGLING_FIELD}>:-Wdangling-field>
             $<$<BOOL:${JPLCZ_RELOCO_COMPILER_SUPPORTS_WRETURN_STACK_ADDRESS}>:-Wreturn-stack-address>
-            $<$<BOOL:${JPLCZ_RELOCO_COMPILER_SUPPORTS_WCONSUMED}>:-Wconsumed>
             $<$<BOOL:${JPLCZ_RELOCO_COMPILER_SUPPORTS_WLIFETIME_SAFETY}>:-Wlifetime-safety>
             $<$<BOOL:${JPLCZ_RELOCO_ENABLE_WERROR}>:-Werror>
         >
@@ -654,9 +651,6 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     jplcz_reloco_enable_warnings(jplcz_reloco_json_float_tests)
     gtest_discover_tests(jplcz_reloco_json_float_tests)
 
-    # checked_value/value_ref exercise Clang's -Wconsumed typestate tracking;
-    # keep them as their own targets so a probed -Wconsumed flag only ever
-    # applies to the translation units it is actually verifying.
     add_executable(jplcz_reloco_value_ref_tests tests/test_value_ref.cpp)
     target_link_libraries(jplcz_reloco_value_ref_tests PRIVATE
         jplcz_reloco GTest::gtest_main)

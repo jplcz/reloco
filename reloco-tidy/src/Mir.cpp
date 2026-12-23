@@ -1255,7 +1255,20 @@ private:
     t = t.getNonReferenceType().getUnqualifiedType();
     if (t.isNull() || t->isDependentType() || t->isIncompleteType())
       return false;
-    return t.isTriviallyCopyableType(ctx_) && t.isDestructedType() == clang::QualType::DK_none;
+    if (!t.isTriviallyCopyableType(ctx_) || t.isDestructedType() != clang::QualType::DK_none)
+      return false;
+    // Rust: Copy is opted into, and a type that cannot be copied never is. C++ calls a move-only type with a trivial
+    // move trivially copyable: its deleted copy makes it moved, not copied.
+    const auto *rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
+    if (!rd || !rd->hasDefinition())
+      return true;
+    rd = rd->getDefinition();
+    if (rd->needsImplicitCopyConstructor())
+      return !rd->defaultedCopyConstructorIsDeleted();
+    for (const CXXConstructorDecl *c : rd->ctors())
+      if (c->isCopyConstructor() && !c->isDeleted())
+        return true;
+    return false;
   }
 
   // The local an xvalue `std::move(x)` / `static_cast<T &&>(x)` moves from.

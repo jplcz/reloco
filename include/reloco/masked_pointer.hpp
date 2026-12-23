@@ -75,8 +75,8 @@
  *
  * `masked_pointer<T>` is `Copy` (like a raw `*mut T`/`*const T` pointer in
  * Rust would be), so its "Rust-like" surface mirrors `Option<*mut T>`
- * rather than `checked_value.hpp`'s move-only `Option<T>` typestate
- * tracking: `take()` (matching `Option::take`: returns the current raw
+ * rather than `checked_value.hpp`'s move-only `Option<T>`
+ * semantics: `take()` (matching `Option::take`: returns the current raw
  * pointer and resets `*this` to null) and `replace(T *)` (matching
  * `Option::replace`/`std::mem::replace`: stores a new raw pointer and
  * returns the pointer it replaced), plus `is_null()` as a non-`explicit`

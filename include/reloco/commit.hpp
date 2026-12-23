@@ -37,7 +37,7 @@ namespace reloco {
  * fill_buffer(tx.get());
  * if (hardware_fail()) return; // Automatically frees the buffer!
  *
- * Buffer* final_buf = tx.commit(); // Success, rollback disarmed.
+ * Buffer* final_buf = std::move(tx).commit(); // Success, rollback disarmed.
  * @endcode
  *
  * @tparam T The type of the payload being guarded.
@@ -101,7 +101,7 @@ public:
    * @pre The transaction must still be active (not already committed or rolled back).
    * @return The guarded payload by value.
    */
-  constexpr T commit() noexcept {
+  constexpr T commit() && noexcept {
     RELOCO_ASSERT(m_active, "Cannot commit an already consumed transaction");
     m_active = false;
     return std::move(m_payload);
@@ -111,7 +111,7 @@ public:
    * @brief Explicitly aborts the transaction before the scope naturally ends.
    * @pre The transaction must still be active.
    */
-  constexpr void rollback() noexcept {
+  constexpr void rollback() && noexcept {
     RELOCO_ASSERT(m_active, "Cannot rollback an already consumed transaction");
     m_active = false;
     m_rollback(std::move(m_payload));
@@ -140,7 +140,7 @@ template <typename T, typename RollbackFn> tx_guard(T, RollbackFn) -> tx_guard<T
  * reloco::shadow_tx tx(global_config);
  * tx.get().baud_rate = 115200;
  * if (!validate(tx.get())) return; // global_config is left untouched!
- * tx.commit(); // global_config is safely updated.
+ * std::move(tx).commit(); // global_config is safely updated.
  * @endcode
  *
  * @tparam T The trivially copyable type being shadowed.
@@ -168,7 +168,7 @@ public:
   /**
    * @brief Overwrites the live data with the shadow copy and disarms the transaction.
    */
-  constexpr void commit() noexcept {
+  constexpr void commit() && noexcept {
     RELOCO_UNSAFE("m_target is the live object the constructor took by reference, which this transaction borrows") {
       *m_target = m_shadow;
     }
@@ -196,7 +196,7 @@ template <typename T> shadow_tx(T &) -> shadow_tx<T>;
  * reloco::checkpoint_guard tx(UART1_CONFIG_REG);
  * UART1_CONFIG_REG |= ENABLE_DMA;
  * if (dma_timeout()) return; // UART1_CONFIG_REG is automatically restored!
- * tx.commit(); // Change becomes permanent.
+ * std::move(tx).commit(); // Change becomes permanent.
  * @endcode
  *
  * @tparam T The trivially copyable type being checkpointed.
@@ -236,7 +236,7 @@ public:
   /**
    * @brief Commits the changes made to the live target, disarming the rollback.
    */
-  constexpr void commit() noexcept { m_active = false; } // Disarm rollback
+  constexpr void commit() && noexcept { m_active = false; } // Disarm rollback
 
 private:
   T *m_target;

@@ -133,14 +133,14 @@ namespace detail {
  * @brief A `ref_cell` borrow narrowed to a part of the value: `cell_ref<P>` and
  * `cell_ref_mut<P>`. Its type names only the part, as Rust's `Ref<'_, U>` does.
  */
-template <typename P, bool Exclusive> class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) cell_borrow {
+template <typename P, bool Exclusive> class RELOCO_POINTER cell_borrow {
   using stored = std::conditional_t<std::is_lvalue_reference_v<P>, std::remove_reference_t<P> *, P>;
   // A view is handed out as a copy (`&str` from `Ref<str>`); a value that cannot be copied, by reference.
   using deref_type =
       std::conditional_t<std::is_lvalue_reference_v<P> || std::is_copy_constructible_v<P>, P, const P &>;
 
 public:
-  cell_borrow(cell_borrow &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+  cell_borrow(cell_borrow &&other) noexcept
       : state_(other.state_), live_(other.live_), value_(std::move(other.value_)) {
     other.state_ = nullptr;
     other.live_ = false;
@@ -179,7 +179,7 @@ public:
    * that cannot be copied. Each borrows this object, as the `&str` a `Ref<str>` derefs to does: it is good while
    * this holds the cell's borrow.
    */
-  [[nodiscard]] deref_type operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] deref_type operator*() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
     if constexpr (std::is_lvalue_reference_v<P>) {
       RELOCO_UNSAFE("live_, checked above: the borrow is held (or none was needed), and value_ points into the "
@@ -191,7 +191,7 @@ public:
     }
   }
 
-  [[nodiscard]] auto operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] auto operator->() const & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
     if constexpr (std::is_lvalue_reference_v<P>) {
       return value_;
@@ -213,8 +213,7 @@ public:
    * copied is moved into `f`, which then cannot return a reference into it (it goes with this borrow).
    */
   template <typename F, typename Q = std::invoke_result_t<F, map_arg>>
-  [[nodiscard]] cell_borrow<Q, Exclusive> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, map_arg>)
-      RELOCO_CALLABLE_WHEN("unconsumed") {
+  [[nodiscard]] cell_borrow<Q, Exclusive> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, map_arg>) {
     static_assert(std::is_lvalue_reference_v<P> || std::is_copy_constructible_v<P> || !std::is_reference_v<Q>,
                   "cell_borrow::map: a part moved out of this borrow cannot be referred to after it");
     RELOCO_ASSERT(live_, "ref_cell borrow used after being moved from");
@@ -245,7 +244,7 @@ private:
 
   template <typename> friend class reloco::ref_cell;
   template <typename, bool> friend class cell_borrow;
-  cell_borrow(std::ptrdiff_t *state RELOCO_LIFETIMEBOUND, stored value) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
+  cell_borrow(std::ptrdiff_t *state RELOCO_LIFETIMEBOUND, stored value) noexcept
       : state_(state), live_(true), value_(std::move(value)) {}
   std::ptrdiff_t *state_;
   bool live_;
@@ -284,13 +283,11 @@ public:
    * @brief A live shared borrow of the wrapped value. Move-only; releases
    * the borrow on destruction.
    */
-  class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) ref_guard {
+  class RELOCO_POINTER ref_guard {
   public:
     RELOCO_BLOCK_RVALUE_ACCESS(T);
 
-    ref_guard(ref_guard &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(other.cell_) {
-      other.cell_ = nullptr;
-    }
+    ref_guard(ref_guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     ref_guard(const ref_guard &) = delete;
     ref_guard &operator=(ref_guard &&) = delete;
     ref_guard &operator=(const ref_guard &) = delete;
@@ -302,14 +299,14 @@ public:
       }
     }
 
-    [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] const T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
         return cell_->value_;
       }
     }
 
-    [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
         return &cell_->value_;
@@ -326,8 +323,7 @@ public:
      * as a view of text the cell holds.
      */
     template <typename F, typename P = std::invoke_result_t<F, const T &>>
-    [[nodiscard]] cell_ref<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>)
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] cell_ref<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>) {
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds a shared borrow of it; the borrow "
                     "passes to the result (this guard is consumed), which keeps the projection only while it holds it") {
@@ -352,7 +348,7 @@ public:
      */
     template <typename F, typename R = std::invoke_result_t<F, const T &>>
     [[nodiscard]] expected<cell_ref<typename R::value_type>, typename R::error_type>
-    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>) RELOCO_CALLABLE_WHEN("unconsumed") {
+    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, const T &>) {
       using P = typename R::value_type;
       RELOCO_ASSERT(cell_ != nullptr, "ref_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds a shared borrow of it; on success the "
@@ -374,8 +370,7 @@ public:
 
   private:
     friend class ref_cell;
-    explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-        : cell_(cell) {}
+    explicit ref_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const ref_cell *cell_;
   };
 
@@ -383,13 +378,11 @@ public:
    * @brief A live exclusive borrow of the wrapped value. Move-only;
    * releases the borrow on destruction.
    */
-  class RELOCO_POINTER RELOCO_CONSUMABLE(unconsumed) mut_guard {
+  class RELOCO_POINTER mut_guard {
   public:
     RELOCO_BLOCK_RVALUE_ACCESS(T);
 
-    mut_guard(mut_guard &&other) noexcept RELOCO_RETURN_TYPESTATE(unconsumed) : cell_(other.cell_) {
-      other.cell_ = nullptr;
-    }
+    mut_guard(mut_guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     mut_guard(const mut_guard &) = delete;
     mut_guard &operator=(mut_guard &&) = delete;
     mut_guard &operator=(const mut_guard &) = delete;
@@ -401,14 +394,14 @@ public:
       }
     }
 
-    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] T &operator*() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
         return cell_->value_;
       }
     }
 
-    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND {
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null, checked above: the cell this guard borrows, which outlives it") {
         return &cell_->value_;
@@ -422,8 +415,7 @@ public:
      * until destroyed. Consumes this guard.
      */
     template <typename F, typename P = std::invoke_result_t<F, T &>>
-    [[nodiscard]] cell_ref_mut<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>)
-        RELOCO_CALLABLE_WHEN("unconsumed") {
+    [[nodiscard]] cell_ref_mut<P> map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) {
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds the exclusive borrow of it; the borrow "
                     "passes to the result (this guard is consumed), which keeps the projection only while it holds it") {
@@ -445,7 +437,7 @@ public:
      */
     template <typename F, typename R = std::invoke_result_t<F, T &>>
     [[nodiscard]] expected<cell_ref_mut<typename R::value_type>, typename R::error_type>
-    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) RELOCO_CALLABLE_WHEN("unconsumed") {
+    try_map(F &&f) && noexcept(std::is_nothrow_invocable_v<F, T &>) {
       using P = typename R::value_type;
       RELOCO_ASSERT(cell_ != nullptr, "mut_guard used after being moved from");
       RELOCO_UNSAFE("cell_ is not null (asserted above) and this guard holds the exclusive borrow of it; on success "
@@ -467,8 +459,7 @@ public:
 
   private:
     friend class ref_cell;
-    explicit mut_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept RELOCO_RETURN_TYPESTATE(unconsumed)
-        : cell_(cell) {}
+    explicit mut_guard(const ref_cell *cell RELOCO_LIFETIMEBOUND) noexcept : cell_(cell) {}
     const ref_cell *cell_;
   };
 
