@@ -378,8 +378,8 @@ public:
 
   /** @brief As above, with every bucket's lock built from @p lock_args (see `pool_allocator_context`). */
   template <typename... LockArgs>
-  constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND,
-                             std::size_t slab_bytes, std::in_place_t, const LockArgs &...lock_args) noexcept
+  constexpr bucket_allocator(std::size_t alignment, allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes,
+                             std::in_place_t, const LockArgs &...lock_args) noexcept
       : context_(alignment, upstream, slab_bytes, std::in_place, lock_args...) {}
 
   bucket_allocator(const bucket_allocator &) = delete;

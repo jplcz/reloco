@@ -55,8 +55,8 @@ template <typename T>
  * outlives every use of the result.
  */
 template <typename View>
-[[nodiscard]] RELOCO_UNSAFE("callers ensure what view refers to outlives every use of the result")
-RELOCO_UNBOUND_RESULT constexpr View unsafe_unbound(View view) noexcept {
+[[nodiscard]] RELOCO_UNSAFE("callers ensure what view refers to outlives every use of the result") RELOCO_UNBOUND_RESULT
+    constexpr View unsafe_unbound(View view) noexcept {
   static_assert(std::is_trivially_copyable_v<View>, "reloco::unsafe_unbound takes a view, not an owner");
   return view;
 }

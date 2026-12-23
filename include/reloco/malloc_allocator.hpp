@@ -527,8 +527,11 @@ private:
 
       auto *payload_start = block_start + detail::malloc_header_size;
       auto *payload_end = block_start + blk->size() - detail::malloc_footer_size;
-      auto *user_ptr = reinterpret_cast<std::byte *>(detail::malloc_allocator_align_up(
-          reinterpret_cast<std::uintptr_t>(payload_start + sizeof(std::size_t)), alignment));
+      // Offset from the block itself (Rust's strict provenance, `ptr.add(ptr.align_offset(n))`): the user pointer
+      // stays derived from blk, rather than rebuilt from an integer.
+      auto *const unaligned = payload_start + sizeof(std::size_t);
+      const std::uintptr_t address = reinterpret_cast<std::uintptr_t>(unaligned);
+      auto *user_ptr = unaligned + (detail::malloc_allocator_align_up(address, alignment) - address);
 
       RELOCO_DEBUG_ASSERT(user_ptr + bytes <= payload_end,
                           "malloc_allocator: carved block is too small for the requested size/alignment");

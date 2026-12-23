@@ -135,8 +135,8 @@ public:
    */
   template <typename... LockArgs>
   constexpr pool_allocator_context(std::size_t block_size, std::size_t block_alignment,
-                                   allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes,
-                                   std::in_place_t, const LockArgs &...lock_args) noexcept
+                                   allocator_ref upstream RELOCO_LIFETIMEBOUND, std::size_t slab_bytes, std::in_place_t,
+                                   const LockArgs &...lock_args) noexcept
       : block_size_(block_size), block_alignment_(block_alignment), upstream_(upstream), slab_bytes_(slab_bytes),
         lock_(lock_args...) {
     RELOCO_ASSERT(block_size_ >= sizeof(void *),
