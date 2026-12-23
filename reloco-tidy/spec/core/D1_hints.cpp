@@ -27,6 +27,7 @@
 #include "rules.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <cstdlib>
 #include <functional>
 #include <iterator>
@@ -572,5 +573,14 @@ inline void bad_view_field_stored_through_a_parameter(const d1u::table *t, // ex
   RULES_UNSAFE("t points at a live table (the caller's contract)") {
     const d1u::found f = t->lookup();
     out = d1u::found{.id = f.id, .name = f.name};
+  }
+}
+
+// case: good pointer_from_a_computed_address
+// An integer local carries no borrow, whatever it was computed from: a pointer made from it borrows no parameter.
+inline void *good_pointer_from_a_computed_address(unsigned long (*lookup)(const char *), const char *name) {
+  const unsigned long address = lookup(name);
+  RULES_UNSAFE("for the analysis: the address names memory that outlives the call") {
+    return std::bit_cast<void *>(address);
   }
 }

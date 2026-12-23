@@ -2188,6 +2188,9 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
     if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
       return false;
+    // A local holding a value that cannot carry a borrow (an integer address) refers to nothing it was made from.
+    if (!vd->getType()->isReferenceType() && !carrier(vd->getType()))
+      return false;
     llvm::SmallVector<const Expr *, 4> values;
     localValues(vd, values);
     localStores(vd, values);
@@ -3253,6 +3256,8 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
       return 0;
     const auto *vd = llvm::dyn_cast<VarDecl>(dre->getDecl());
     if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
+      return noLevel;
+    if (!vd->getType()->isReferenceType() && !carrier(vd->getType())) // see flows
       return noLevel;
     llvm::SmallVector<const Expr *, 4> values;
     localValues(vd, values);
