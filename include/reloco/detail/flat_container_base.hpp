@@ -343,8 +343,7 @@ private:
 
   // Whether the element at index (from lower_index) has a key equivalent to key.
   template <typename Key> [[nodiscard]] bool holds_key_at(size_type index, const Key &key) const noexcept {
-    const auto it = data_.begin() + static_cast<std::ptrdiff_t>(index);
-    return it != data_.end() && !comp_(key, KeyOf{}(*it));
+    return index < data_.size() && !comp_(key, KeyOf{}(data_[index]));
   }
 
   template <typename Key> [[nodiscard]] auto find_pos(const Key &key) noexcept RELOCO_LIFETIMEBOUND {
