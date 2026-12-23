@@ -1,0 +1,100 @@
+# SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+#
+# SPDX-License-Identifier: BSD-2-Clause
+#
+# Builds the reloco-tidy image (ci/tidy.Dockerfile), runs the whole spec suite (spec/core, spec/library,
+# spec/rustc) against the plugin it ships, and only then pushes it to GHCR as ghcr.io/<owner>/reloco/tidy:latest.
+# Downstream projects run their strict tidy jobs in that image, so a plugin change reaches them
+# when it lands here, and a plugin that fails its specs never does.
+#
+# Pull requests build and check the image without pushing it. Runs weekly too (Clang comes from apt.llvm.org's
+# nightlies: this pins one for a week), and on demand.
+name: Tidy image
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "reloco-tidy/**"
+      - "include/**" # spec/library checks reloco's own headers
+      - "ci/tidy.Dockerfile"
+      - ".github/workflows/tidy-image.yml"
+  pull_request:
+    paths:
+      - "reloco-tidy/**"
+      - "include/**"
+      - "ci/tidy.Dockerfile"
+      - ".github/workflows/tidy-image.yml"
+  schedule:
+    - cron: "37 2 * * 1" # Mondays, before the downstream image rebuilds
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: tidy-image-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}/tidy
+
+jobs:
+  image:
+    name: reloco-tidy image
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Inputs that invalidate cached layers
+        id: inputs
+        run: echo "week=$(date -u +%G-W%V)" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: reloco-tidy
+          file: ci/tidy.Dockerfile
+          load: true
+          tags: reloco-tidy:candidate
+          build-args: PACKAGES_EPOCH=${{ steps.inputs.outputs.week }}
+          cache-from: type=gha,scope=tidy
+          cache-to: type=gha,mode=max,scope=tidy
+
+      - name: Spec suite against the image's plugin
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src reloco-tidy:candidate sh -euc '
+            for set in core library rustc; do
+              if [ "$set" = core ]; then rules=""; else rules=$(ls reloco-tidy/spec/$set/*.cpp); fi
+              python3 reloco-tidy/spec/run_spec.py --clang-tidy "clang-tidy-$CLANG_VERSION" \
+                --plugin "$RELOCO_TIDY_PLUGIN" --clang "clang++-$CLANG_VERSION" --include include \
+                --report "spec-$set-report.md" $rules
+            done'
+
+      - name: Keep the spec reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tidy-spec-reports
+          path: spec-*-report.md
+          if-no-files-found: ignore
+
+      - name: Push
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker tag reloco-tidy:candidate "$IMAGE:latest"
+          docker push "$IMAGE:latest"
+
+      - name: Delete the images latest no longer names
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/master'
+        uses: actions/delete-package-versions@v5
+        with:
+          package-name: reloco/tidy
+          package-type: container
+          delete-only-untagged-versions: "true"
+          min-versions-to-keep: 0

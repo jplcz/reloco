@@ -7,7 +7,7 @@
 #
 # Build:  cmake -S reloco-tidy -B build-reloco-tidy -G Ninja -DCMAKE_CXX_COMPILER=clang++-N && ninja -C build-reloco-tidy
 # Use:    clang-tidy-N --load=build-reloco-tidy/libreloco-tidy.so --checks='-*,reloco-*' file.cpp
-# Spec:   ctest --test-dir build-reloco-tidy   (the golden rule set in spec/core)
+# Spec:   ctest --test-dir build-reloco-tidy   (the golden rule sets in spec/core, spec/library and spec/rustc)
 
 cmake_minimum_required(VERSION 3.20)
 project(reloco_tidy LANGUAGES C CXX)
@@ -106,4 +106,14 @@ if(_reloco_tidy_bin AND _reloco_tidy_clang AND Python3_FOUND)
                    --clang-tidy "${_reloco_tidy_bin}" --plugin "$<TARGET_FILE:reloco-tidy>"
                    --clang "${_reloco_tidy_clang}" --report "${CMAKE_CURRENT_BINARY_DIR}/spec-report.md")
   set_tests_properties(reloco_tidy_spec PROPERTIES TIMEOUT 1800)
+  # The library rules (reloco's own headers) and the ported rustc UI tests.
+  foreach(_set IN ITEMS library rustc)
+    file(GLOB _reloco_tidy_rules CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/spec/${_set}/*.cpp")
+    add_test(NAME reloco_tidy_spec_${_set}
+             COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/spec/run_spec.py"
+                     --clang-tidy "${_reloco_tidy_bin}" --plugin "$<TARGET_FILE:reloco-tidy>"
+                     --clang "${_reloco_tidy_clang}" --include "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+                     --report "${CMAKE_CURRENT_BINARY_DIR}/spec-${_set}-report.md" ${_reloco_tidy_rules})
+    set_tests_properties(reloco_tidy_spec_${_set} PROPERTIES TIMEOUT 1800)
+  endforeach()
 endif()
