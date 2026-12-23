@@ -491,12 +491,20 @@ private:
     // Only a variable's own use names a place (an argument held for a call is used where the call ends).
     if (op.place.root != op.local)
       return;
+    // A `&mut`-like handle used whole (copied, passed on) uses what it refers to: Rust's `r` while `*r` is
+    // reborrowed (E0499).
+    const auto *handle = body_.locals[op.local].decl;
+    const bool wholeHandle =
+        !op.place.deref && op.place.path.empty() && handle && mutableHandle(handle->getType());
     for (unsigned l : live.set_bits()) {
       if (l == op.local || s.moved.test(l) || s.from[op.local].test(l) || op.viaHolder == l)
         continue;
       for (auto [id, slot] : s.holds[l]) {
         const Loan &loan = body_.loans[id];
-        if (!exclusive_.test(id) || (op.via && loan.closure == op.via) || !overlap(loan.place, op.place))
+        const bool throughHandle =
+            wholeHandle && loan.place.root == op.local && loan.place.deref && loan.place.path.empty();
+        if (!exclusive_.test(id) || (op.via && loan.closure == op.via) ||
+            (!throughHandle && !overlap(loan.place, op.place)))
           continue;
         // The mutable borrow is inside a `mutable` member of what is used (Rust: the contents of an `UnsafeCell`):
         // shared use of the enclosing object does not reach them.

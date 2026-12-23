@@ -121,4 +121,26 @@ bool rawHandle(clang::QualType t) {
          !rd->hasAttr<clang::OwnerAttr>();
 }
 
+bool mutableHandle(clang::QualType t) {
+  const clang::CXXRecordDecl *rd = t.getNonReferenceType()->getAsCXXRecordDecl();
+  // A std iterator is a position (a begin/end pair names one range), not a `&mut`: clang infers its pointer class,
+  // where a library declares its own.
+  const auto *pointer = rd && rd->hasDefinition() ? rd->getDefinition()->getAttr<clang::PointerAttr>() : nullptr;
+  if (!pointer || pointer->isImplicit())
+    return false;
+  bool mutableArrow = false;
+  for (const clang::CXXMethodDecl *md : rd->getDefinition()->methods()) {
+    // An iterator or cursor moves along a range (Rust: an index, or a raw cursor), so copies of it are positions.
+    const clang::OverloadedOperatorKind op = md->getOverloadedOperator();
+    if (op == clang::OO_PlusPlus || op == clang::OO_MinusMinus || op == clang::OO_PlusEqual ||
+        op == clang::OO_MinusEqual)
+      return false;
+    if (op != clang::OO_Arrow || inUnsafeTier(md))
+      continue;
+    const clang::QualType r = md->getReturnType();
+    mutableArrow = mutableArrow || (r->isPointerType() && !r->getPointeeType().isConstQualified());
+  }
+  return mutableArrow;
+}
+
 } // namespace reloco::tidy

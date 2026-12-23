@@ -24,6 +24,8 @@
 #include <reloco/string_interner.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/unique_ptr.hpp>
+#include <reloco/value_ptr.hpp>
+#include <reloco/value_ref.hpp>
 #include <reloco/variant.hpp>
 #include <reloco/vector.hpp>
 
@@ -272,4 +274,85 @@ void bad_same_field_of_a_reference_taken_out_of_an_optional(b1lib::parts &p) {
   const int &a = whole.a; // expect: reloco-borrow @a
   whole.a = 1;            // expect: reloco-borrow @a
   sink(a);                // expect: reloco-borrow @a
+}
+
+// value_ref<T> is reloco's `&mut T` (value_ref<const T> its `&T`): a copy is a reborrow of what it refers to, so the
+// source is not used while the copy is (Rust: `let s: &mut T = r;` then `r` before `s`'s last use, E0499).
+namespace b1lib {
+inline void lend(reloco::value_ref<parts> p) { p->a += 1; }
+inline void look(reloco::value_ref<const parts> p) { sink(p->a); }
+inline void hand(reloco::value_ptr<parts> p) { sink(p.get() != nullptr); }
+} // namespace b1lib
+
+// case: bad handle_copy_then_source_used
+void bad_handle_copy_then_source_used(b1lib::parts &p) {
+  reloco::value_ref<b1lib::parts> r(p);
+  reloco::value_ref<b1lib::parts> s = r;
+  b1lib::lend(r); // expect: reloco-borrow
+  b1lib::lend(s);
+}
+
+// case: bad handle_copy_then_source_written
+void bad_handle_copy_then_source_written(b1lib::parts &p) {
+  reloco::value_ref<b1lib::parts> r(p);
+  reloco::value_ref<b1lib::parts> s = r;
+  r->b = 2; // expect: reloco-borrow
+  s->a = 1;
+}
+
+// case: bad handle_lent_while_read_only_copy_lives
+void bad_handle_lent_while_read_only_copy_lives(reloco::value_ref<b1lib::parts> r) {
+  reloco::value_ref<const b1lib::parts> s(r);
+  b1lib::lend(r); // expect: reloco-borrow
+  b1lib::look(s);
+}
+
+// case: good handle_copy_used_before_source
+void good_handle_copy_used_before_source(b1lib::parts &p) {
+  reloco::value_ref<b1lib::parts> r(p);
+  reloco::value_ref<b1lib::parts> s = r;
+  b1lib::lend(s);
+  b1lib::lend(r);
+}
+
+// case: good handle_lent_one_call_after_another
+void good_handle_lent_one_call_after_another(reloco::value_ref<b1lib::parts> r) {
+  b1lib::lend(r);
+  b1lib::lend(r);
+  r->a = 3;
+  b1lib::lend(r);
+}
+
+// case: good read_only_handles_copied_freely
+void good_read_only_handles_copied_freely(reloco::value_ref<const b1lib::parts> r) {
+  reloco::value_ref<const b1lib::parts> s = r;
+  b1lib::look(r);
+  b1lib::look(s);
+  b1lib::look(r);
+  sink(r->a + (*s).b);
+}
+
+// case: good raw_pointer_handles_copied_freely
+// value_ptr is `*mut T`: Copy, and holding one asserts nothing.
+void good_raw_pointer_handles_copied_freely(reloco::value_ptr<b1lib::parts> p) {
+  reloco::value_ptr<b1lib::parts> q = p;
+  b1lib::hand(p);
+  b1lib::hand(q);
+  b1lib::hand(p);
+}
+
+// case: good handle_coerced_to_read_only_twice
+// `&mut T` coerced to `&T` is a shared reborrow: a holder of one and a second coercion read side by side.
+namespace b1lib {
+struct viewer {
+  explicit viewer(reloco::value_ref<const parts> p RELOCO_LIFETIMEBOUND) noexcept : p_(p) {}
+  [[nodiscard]] int a() const noexcept { return p_->a; }
+  reloco::value_ref<const parts> p_;
+};
+} // namespace b1lib
+void good_handle_coerced_to_read_only_twice(b1lib::parts &p) {
+  reloco::value_ref<b1lib::parts> r(p);
+  const b1lib::viewer v(r);
+  b1lib::look(r);
+  sink(v.a());
 }

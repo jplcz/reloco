@@ -737,7 +737,11 @@ private:
         copyOf(ce->getArg(0), out);
         return;
       }
+      const size_t first = out.size();
       args(ctor, ce->arguments(), 0, out);
+      // `value_ref<const T>(r)` of a `value_ref<T>`: Rust's `&*r` coercion, a shared reborrow.
+      if (readOnlyCoercion(ctor))
+        markShared(out, first);
       return;
     }
     if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
@@ -812,6 +816,13 @@ private:
       else {
         out.push_back({Source::copy, p->root});
         selectFieldSlot(*p, out.back());
+        // A copy of a `&mut`-like handle (`value_ref<T>`) is a reborrow of what it refers to (Rust: `&mut T` is not
+        // Copy; `let s: &mut T = r;` reborrows `*r`), so using the source while the copy is in use conflicts.
+        if (p->path.empty() && mutableHandle(e->getType())) {
+          Place referent = *p;
+          referent.deref = true;
+          out.push_back({Source::loan, newLoan(referent, e->getBeginLoc())});
+        }
       }
       return;
     }
@@ -820,6 +831,18 @@ private:
       return;
     }
     value(e, out);
+  }
+
+  // A constructor of a read-only pointer class taking a `&mut`-like handle (`value_ref<const T>(value_ref<T>)`):
+  // Rust's coercion of `&mut T` to `&T`, which reborrows shared and lends nothing mutably.
+  static bool readOnlyCoercion(const FunctionDecl *fd) {
+    const auto *ctor = llvm::dyn_cast_or_null<CXXConstructorDecl>(fd);
+    if (!ctor || ctor->getNumParams() != 1 || !mutableHandle(ctor->getParamDecl(0)->getType()))
+      return false;
+    const CXXRecordDecl *rd = ctor->getParent();
+    const auto *pointer = rd->hasDefinition() ? rd->getDefinition()->getAttr<PointerAttr>() : nullptr;
+    return pointer && !pointer->isImplicit() &&
+           !mutableHandle(rd->getASTContext().getCanonicalTagType(rd));
   }
 
   // A copy of one member of a local (`b.report_`) carries only the borrows that member's slot holds, as a field of
@@ -1579,8 +1602,13 @@ private:
     // Held in two rounds around the closures' writes: the other arguments first, so a closure that writes what one
     // borrows conflicts with it; the closures themselves after, so a closure's writes do not conflict with its own
     // captures.
+    // A `&mut`-like handle argument (`value_ref<T>`) is a mutable reborrow held for the call.
+    bool handles = false;
+    for (auto [p, a] : others)
+      handles = handles || (!fd->getParamDecl(p)->getType()->isReferenceType() &&
+                            mutableHandle(fd->getParamDecl(p)->getType()) && !readOnlyCoercion(fd));
     auto hold = [&](bool closures) {
-      if (effects.empty() && closureWrites.empty())
+      if (effects.empty() && closureWrites.empty() && !handles)
         return;
       // The object of a member function that only reads it is borrowed shared for the call (Rust's `&self`): a
       // closure argument that writes it conflicts (`p.visit(|| p.x = 1)`).
@@ -1619,6 +1647,18 @@ private:
           value(a, src);
         if (src.empty())
           continue;
+        // A `&mut`-like handle parameter (`value_ref<T>`) lends what the argument refers to mutably, whatever the
+        // body does with it, as a `&mut T` parameter does: the handle's referent is written by the call.
+        const bool handle = !pt->isReferenceType() && mutableHandle(pt) && !readOnlyCoercion(fd);
+        if (auto q = placeOf(a->IgnoreImplicit()); handle && q && !q->deref && q->path.empty() &&
+                                                   mutableHandle(a->IgnoreImplicit()->getType())) {
+          Op write{Op::write};
+          write.place = *q;
+          write.place.deref = true;
+          write.access = AccessKind::write;
+          write.loc = a->getBeginLoc();
+          emit(std::move(write));
+        }
         Local l;
         l.label = "argument " + std::to_string(p + 1) + " of " + fd->getNameAsString();
         l.rawPointer = pt->isPointerType();
@@ -1628,6 +1668,14 @@ private:
         op.sources = std::move(src);
         op.loc = a->getBeginLoc();
         emit(std::move(op));
+        if (handle) {
+          Op write{Op::write};
+          write.place.root = id;
+          write.place.deref = true;
+          write.access = AccessKind::write;
+          write.loc = a->getBeginLoc();
+          emit(std::move(write));
+        }
         held.push_back(id);
       }
     };

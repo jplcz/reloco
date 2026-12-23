@@ -46,12 +46,14 @@ public:
 
   [[nodiscard]] constexpr T *get() const noexcept { return m_ptr.get(); }
 
-  // value_ref only asserts; nothing proves the referent outlives it: reading through it is unsafe, as dereferencing
-  // a raw pointer is (Rust's *const T). Prefer a plain reference, span, unique_ptr or rc.
-  RELOCO_UNSAFE("callers ensure the referent is still alive")
-  [[nodiscard]] constexpr T &operator*() const noexcept { return m_ptr.unsafe_deref(); }
+  // A reference (Rust's `&T`, or `&mut T` for a non-const T): built only from a live lvalue or another value_ref,
+  // and borrow-checked as one, so reading through it is safe. value_ptr, built from any raw pointer, stays unsafe.
+  [[nodiscard]] constexpr T &operator*() const noexcept {
+    RELOCO_UNSAFE("built from a live lvalue, and the borrow checker keeps the referent alive while this is used") {
+      return m_ptr.unsafe_deref();
+    }
+  }
 
-  RELOCO_UNSAFE("callers ensure the referent is still alive")
   [[nodiscard]] constexpr T *operator->() const noexcept { return m_ptr.get(); }
 
   /**

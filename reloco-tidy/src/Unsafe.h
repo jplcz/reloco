@@ -58,4 +58,9 @@ bool inUnsafeTier(const clang::Decl *d);
 // function's signature it carries no lifetime, as `*mut T` in Rust.
 bool rawHandle(clang::QualType t);
 
+// A pointer class that is a safe mutable reference (Rust's `&mut T`, as `value_ref<T>`): its `operator->` is safe and
+// reaches a non-const object. A raw pointer class (`value_ptr`, whose deref is unsafe) is Copy, as `*mut T` is; an
+// iterator (std's or a library's, as it moves) is a position.
+bool mutableHandle(clang::QualType t);
+
 } // namespace reloco::tidy
