@@ -4,6 +4,8 @@
 
 #include "UnsafeCheck.h"
 
+#include "FactDb.h"
+
 #include "Facts.h"
 #include "SendSync.h"
 #include "StaticString.h"
@@ -432,19 +434,7 @@ bool syncType(QualType t, const ASTContext &ctx, SendSync &traits, int depth = 0
     for (const Attr *a : pattern->attrs())
       if (const auto *an = llvm::dyn_cast<AnnotateAttr>(a); an && an->getAnnotation() == "reloco_sync")
         return true;
-  if (!rd->getIdentifier())
-    return false;
-  bool std = false;
-  for (const DeclContext *dc = rd->getDeclContext(); dc; dc = dc->getParent())
-    std = std || dc->isStdNamespace();
-  if (!std)
-    return false;
-  return llvm::StringSwitch<bool>(rd->getName())
-      .Cases({"atomic", "atomic_flag", "atomic_ref", "__atomic_base", "__atomic_float", "once_flag"}, true)
-      .Cases({"mutex", "recursive_mutex", "timed_mutex", "recursive_timed_mutex", "shared_mutex"}, true)
-      .Cases({"shared_timed_mutex", "condition_variable", "condition_variable_any", "latch", "barrier"}, true)
-      .Cases({"counting_semaphore", "binary_semaphore", "stop_source", "stop_token"}, true)
-      .Default(false);
+  return FactDb::get().hasTrait(rd, "sync_primitive"); // std.rfacts: atomics, mutexes, condition variables, ...
 }
 
 // A global its uses may not reach without unsafe code. A `const` one is a Rust `static`, sound to share when its type
@@ -488,66 +478,6 @@ bool unionRead(const MemberExpr *m, ASTContext &ctx) {
   return true;
 }
 
-// The standard library's unchecked operations (Rust's get_unchecked, unwrap_unchecked, from_raw_parts,
-// Box::from_raw), stated by name: their headers carry no marks.
-bool inStdLib(const Decl *d) {
-  for (const DeclContext *dc = d->getDeclContext(); dc; dc = dc->getParent())
-    if (dc->isStdNamespace())
-      return true;
-  return false;
-}
-
-// A standard iterator: a class from a system header with an iterator_category.
-bool stdIterator(QualType t, const SourceManager &sm) {
-  t = t.getNonReferenceType().getCanonicalType();
-  const auto *rd = t->getAsCXXRecordDecl();
-  if (!rd || !rd->hasDefinition() || !sm.isInSystemHeader(sm.getExpansionLoc(rd->getLocation())))
-    return false;
-  const IdentifierInfo &id = rd->getASTContext().Idents.get("iterator_category");
-  for (const CXXRecordDecl *r = rd->getDefinition(); r;) {
-    if (!r->lookup(DeclarationName(&id)).empty())
-      return true;
-    const CXXRecordDecl *next = nullptr;
-    for (const CXXBaseSpecifier &b : r->bases())
-      if (const auto *br = b.getType()->getAsCXXRecordDecl(); br && br->hasDefinition()) {
-        next = br->getDefinition();
-        break;
-      }
-    r = next;
-  }
-  return false;
-}
-
-llvm::StringRef stdClassName(const CXXRecordDecl *rd) {
-  return rd && rd->getIdentifier() && inStdLib(rd) ? rd->getName() : llvm::StringRef();
-}
-
-bool stdElementClass(llvm::StringRef n) {
-  return llvm::StringSwitch<bool>(n)
-      .Cases({"vector", "deque", "list", "forward_list", "array", "inplace_vector", "basic_string"}, true)
-      .Cases({"basic_string_view", "span", "valarray", "queue", "stack", "priority_queue", "mdspan", "bitset"}, true)
-      .Default(false);
-}
-
-bool stdContainerClass(llvm::StringRef n) {
-  return stdElementClass(n) ||
-         llvm::StringSwitch<bool>(n)
-             .Cases({"map", "multimap", "set", "multiset", "unordered_map", "unordered_multimap", "unordered_set"},
-                    true)
-             .Cases({"unordered_multiset", "flat_map", "flat_multimap", "flat_set", "flat_multiset", "hive"}, true)
-             .Default(false);
-}
-
-bool stdNullableClass(llvm::StringRef n) {
-  return llvm::StringSwitch<bool>(n)
-      .Cases({"unique_ptr", "shared_ptr", "__shared_ptr", "__shared_ptr_access", "optional", "expected"}, true)
-      .Default(false);
-}
-
-bool stdPointerTrustingClass(llvm::StringRef n) {
-  return stdContainerClass(n) || n == "unique_ptr" || n == "shared_ptr" || n == "__shared_ptr";
-}
-
 // An argument a raw-pointer parameter may take safely: a string literal (static and terminated), null, or the
 // parameter's default.
 bool safePointerArgument(const Expr *e, const ASTContext &ctx) {
@@ -558,9 +488,9 @@ bool safePointerArgument(const Expr *e, const ASTContext &ctx) {
          e->isNullPointerConstant(const_cast<ASTContext &>(ctx), Expr::NPC_ValueDependentIsNotNull);
 }
 
-// What an unchecked standard operation is, or empty.
-llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx,
-                             const SourceManager &sm) {
+// What an unchecked standard operation is (Rust's get_unchecked, unwrap_unchecked, from_raw_parts), or empty: an
+// iterator step or dereference, or what std.rfacts states unsafe (the headers carry no marks).
+llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args, const ASTContext &ctx) {
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
   // Iterators: dereferencing, stepping and subtracting (member or free operators).
   if (const OverloadedOperatorKind op = fd->getOverloadedOperator(); op != OO_None) {
@@ -574,11 +504,15 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
     case OO_PlusEqual:
     case OO_MinusEqual:
     case OO_Subscript: {
-      if (md && stdIterator(ctx.getCanonicalTagType(md->getParent()), sm))
+      // An entry stating the operator safe (std.rfacts: an output iterator, whose `*it` is the iterator and whose
+      // `++it` does nothing) exempts it.
+      if (const FnEntry *e = FactDb::get().safetyRule(fd); e && e->entry->safety == facts::Fn::Safety::safe)
+        break;
+      if (md && FactDb::systemIterator(ctx.getCanonicalTagType(md->getParent())))
         return "an unchecked iterator step or dereference";
       if (!md)
         for (const Expr *a : args)
-          if (stdIterator(a->getType(), sm))
+          if (FactDb::systemIterator(a->getType()))
             return "an unchecked iterator step or dereference";
       break;
     }
@@ -588,30 +522,24 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
   }
   if (!md)
     return {};
-  const llvm::StringRef cls = stdClassName(md->getParent());
-  if (cls.empty())
+  // What std.rfacts states unsafe: unchecked element access and dereference, members trusting a raw pointer or an
+  // iterator. `accepts(literal, null)` lets a raw pointer parameter take a literal, null or its default safely.
+  const FnEntry *e = FactDb::get().safetyRule(md);
+  if (!e || e->entry->safety != facts::Fn::Safety::unsafe)
     return {};
-  const llvm::StringRef name = md->getIdentifier() ? md->getName() : llvm::StringRef();
-  const OverloadedOperatorKind op = md->getOverloadedOperator();
-  if (stdElementClass(cls) && (op == OO_Subscript || name == "front" || name == "back" || name == "top" ||
-                               name == "pop_front" || name == "pop_back" || name == "pop"))
-    return "an unchecked element access";
-  if (stdNullableClass(cls) && (op == OO_Star || op == OO_Arrow || op == OO_Subscript || name == "error"))
-    return "an unchecked dereference of what may be null or empty";
-  if (stdPointerTrustingClass(cls) || cls == "basic_string_view" || cls == "span" || cls == "mdspan") {
-    if (llvm::isa<CXXConstructorDecl>(md) && cls == "span" && md->getNumParams() == 2)
-      return "a standard member that trusts a raw pointer or iterator";
-    for (unsigned i = 0; i < md->getNumParams() && i < args.size(); ++i) {
+  const bool literalsOk = llvm::any_of(e->entry->modifiers, [](const facts::Modifier &m) {
+    return m.name == "accepts" && llvm::any_of(m.args, [](const facts::Name &a) { return a.text == "literal"; });
+  });
+  if (literalsOk) {
+    bool trusted = false;
+    for (unsigned i = 0; i < md->getNumParams() && i < args.size() && !trusted; ++i) {
       const QualType pt = md->getParamDecl(i)->getType();
-      if (pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx))
-        return "a standard member that trusts a raw pointer or iterator";
+      trusted = pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx);
     }
+    if (!trusted)
+      return {};
   }
-  if (stdContainerClass(cls) && !llvm::isa<CXXConstructorDecl>(md))
-    for (unsigned i = 0; i < md->getNumParams(); ++i)
-      if (stdIterator(md->getParamDecl(i)->getType(), sm))
-        return "a standard member that trusts a raw pointer or iterator";
-  return {};
+  return e->entry->reason;
 }
 
 // The arguments that bind the callee's parameters: a member operator call passes its object first.
@@ -1335,7 +1263,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       what = "a C function taking a raw pointer";
     else if (isStd(fd, "bit_cast") && invalidBits(c->getType()))
       what = "a bit_cast to a type some bit patterns of which are not values (bool, an enum, a pointer)";
-    else if (llvm::StringRef u = stdUnchecked(fd, parameterArgs(c), *result.Context, sm);
+    else if (llvm::StringRef u = stdUnchecked(fd, parameterArgs(c), *result.Context);
              !u.empty() && !rangeForStep(c, *result.Context) && !notRunAsWritten(c, *result.Context))
       what = u;
     else
@@ -1360,7 +1288,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     if (unsafeToCall(ce->getConstructor())) {
       what = "a call into the unsafe tier";
     } else {
-      what = stdUnchecked(ce->getConstructor(), llvm::ArrayRef(ce->getArgs(), ce->getNumArgs()), *result.Context, sm);
+      what = stdUnchecked(ce->getConstructor(), llvm::ArrayRef(ce->getArgs(), ce->getNumArgs()), *result.Context);
       if (what.empty() || notRunAsWritten(ce, *result.Context))
         return;
     }

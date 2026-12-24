@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include <gtest/gtest.h>
+#include <cerrno>
+#include <cstdint>
 #include <reloco/tamper.hpp>
 
 #include <cstdint>
@@ -52,3 +54,21 @@ TEST(TamperTest, ProtectedBooleanSupportsBitwiseAndLogicalOperations) {
   disabled = true;
   EXPECT_TRUE(static_cast<bool>(disabled));
 }
+
+TEST(TamperCookies, AreDistinctAndStable) {
+  using cookies = reloco::security::os_integer_region_cookie;
+  EXPECT_NE(cookies::integer_region_cookie(), cookies::integer_region_cookie1());
+  EXPECT_NE(cookies::integer_region_cookie(), cookies::integer_region_cookie2());
+  EXPECT_NE(cookies::integer_region_cookie1(), cookies::integer_region_cookie2());
+  EXPECT_EQ(cookies::integer_region_cookie1(), cookies::integer_region_cookie1());
+}
+
+#if RELOCO_HAS_POSIX_OS
+TEST(TamperCookies, UseSystemRandomness) {
+  errno = 1234;
+  const std::uint64_t a = reloco::detail::mix_system_random(0);
+  EXPECT_EQ(errno, 1234);
+  EXPECT_NE(a, 0U);
+  EXPECT_NE(a, reloco::detail::mix_system_random(0));
+}
+#endif

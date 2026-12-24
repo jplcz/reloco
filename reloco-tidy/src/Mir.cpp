@@ -1518,6 +1518,45 @@ private:
     return false;
   }
 
+  // Rule B1 through an object: a member that writes through what the object borrows mutably (`w.put(x)` with
+  // `std::vector<int> &v` in w, `*it = x` on a back_insert_iterator) writes those borrowed places, as Rust's
+  // `&mut self` call reaching a `&mut T` field. The object is the place a call returning it names (`*it`, `++it`).
+  void writeThroughObject(const CXXMethodDecl *md, const Expr *obj, SourceLocation at) {
+    if (!md || !obj || !facts_.writesThroughBorrows(md))
+      return;
+    auto q = placeOf(objectItself(obj)->IgnoreImplicit());
+    if (!q || q->deref)
+      return;
+    Op write{Op::write};
+    write.place = *q;
+    write.place.deref = true;
+    write.access = AccessKind::write;
+    write.loc = at;
+    emit(std::move(write));
+  }
+
+  // The object a chain of members returning it names: `it` for `*it` and `++it` on an iterator whose `*` gives the
+  // iterator itself (an inserter), `os` for `os << x`.
+  const Expr *objectItself(const Expr *obj) {
+    for (int depth = 0; depth < 8; ++depth) {
+      const Expr *e = obj->IgnoreParenImpCasts();
+      const CXXMethodDecl *inner = nullptr;
+      const Expr *base = nullptr;
+      if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e); oc && oc->getNumArgs() > 0) {
+        inner = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+        base = oc->getArg(0);
+      } else if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
+        inner = mc->getMethodDecl();
+        base = mc->getImplicitObjectArgument();
+      }
+      if (!inner || !base || !inner->getReturnType()->isReferenceType() ||
+          facts_.memberResult(inner) != Facts::ResultFrom::object)
+        break;
+      obj = base;
+    }
+    return obj;
+  }
+
   // Effects of passing arguments: moves into rvalue-reference parameters, writes through non-const references.
   // Effects of a call: moves into rvalue-reference parameters, writes through non-const references, and (`obj`)
   // a write to the object a member function is called on. While the call runs, every other argument's borrows
@@ -2245,7 +2284,20 @@ private:
         }
         if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
           call(md, oc->arguments(), 1, at);
+          // A writer's converting assignment (`*it = x` on an inserter, Rust's `Extend::extend(&mut v, [x])`) puts
+          // the value where the writer borrows, as `*r = x`: the writer keeps its borrow.
+          if (Facts::stdKind(md->getParent()) == Facts::StdKind::writer && !md->isCopyAssignmentOperator() &&
+              !md->isMoveAssignmentOperator()) {
+            if (auto q = placeOf(objectItself(oc->getArg(0))->IgnoreImplicit()); q && !q->deref) {
+              Sources src;
+              copyOf(oc->getArg(1), src);
+              storeThrough(q->root, std::move(src), at);
+            }
+            writeThroughObject(md, oc->getArg(0), at);
+            return;
+          }
           assignTo(oc->getArg(0), oc->getArg(1), false, at);
+          writeThroughObject(md, oc->getArg(0), at);
           // A converting assignment builds the object's value from its argument (`opt = closure` makes the
           // function_ref the optional holds): what that value keeps of the argument itself is kept, as Rust's
           // `opt = Some(&closure)`. A copy or move assignment only copies what the argument carries, above.
@@ -2258,9 +2310,11 @@ private:
         // moves `i: &'a mut T` into the call, which is not a use of `i` while `self` holds it).
         if (const Expr *src = consumedObject(md, oc->getArg(0)))
           call(md, oc->arguments(), 1, at, src, AccessKind::move);
-        else
-          call(md, oc->arguments(), 1, at,
-               ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, oc) ? oc->getArg(0) : nullptr);
+        else if (ReceiverUse(ctx_, facts_, pm_, fn_->getReturnType()).writes(md, oc)) {
+          call(md, oc->arguments(), 1, at, oc->getArg(0));
+          writeThroughObject(md, oc->getArg(0), at);
+        } else
+          call(md, oc->arguments(), 1, at, nullptr);
         stores(md, oc->getArg(0), llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front());
         storesInto(md, llvm::ArrayRef<const Expr *>(oc->getArgs(), oc->getNumArgs()).drop_front(), oc->getArg(0));
         return;
@@ -2289,6 +2343,8 @@ private:
         call(md, mc->arguments(), 0, at, writes ? mc->getImplicitObjectArgument() : nullptr,
              llvm::isa_and_nonnull<CXXDestructorDecl>(md) ? AccessKind::drop : AccessKind::write,
              writes ? nullptr : mc->getImplicitObjectArgument());
+      if (writes)
+        writeThroughObject(md, mc->getImplicitObjectArgument(), at);
       if (reinitialises(mc))
         if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(mc->getImplicitObjectArgument()->IgnoreParenImpCasts());
             dre && assignedWhole(dre))

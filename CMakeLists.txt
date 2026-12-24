@@ -505,6 +505,10 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_byte_cursor.cpp
         tests/test_c_fd.cpp
         tests/test_c_file.cpp
+        tests/test_memory_map.cpp
+        tests/test_posix_files.cpp
+        tests/test_posix_process.cpp
+        tests/test_posix_socket.cpp
         tests/test_command_line.cpp
         tests/test_bulk_append.cpp
         tests/test_bytes.cpp

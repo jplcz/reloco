@@ -1,0 +1,1 @@
+6:3: error: a function in an extern block is declared `safe fn` or `unsafe("why") fn`, as in Rust 2024

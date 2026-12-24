@@ -1,0 +1,1 @@
+6:11: error: only a negated trait takes an argument: the reason it does not hold, `!Send("why")`

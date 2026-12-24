@@ -132,6 +132,9 @@
 // there.
 #if defined(RELOCO_THREAD_BACKEND_PTHREAD)
 #include <pthread.h>
+#if defined(__FreeBSD__)
+#include <pthread_np.h>
+#endif
 #include <sched.h>
 #include <unistd.h>
 #else
@@ -139,6 +142,9 @@
 #include <thread>
 #if RELOCO_HAS_INCLUDE(<pthread.h>) && (defined(__linux__) || defined(__FreeBSD__))
 #include <pthread.h>
+#if defined(__FreeBSD__)
+#include <pthread_np.h>
+#endif
 #endif
 #endif
 

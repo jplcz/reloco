@@ -1,0 +1,13 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The code being checked keeps its annotations: a facts file may not describe it, in the main file or in a header
+// the header filter selects. The missing file is reported at its `use`.
+use "missing.rfacts";
+
+unsafe extern "C++" namespace app {
+  class widget: owner;
+  class panel: owner;
+  safe fn helper(x: c_int) -> c_int;
+}

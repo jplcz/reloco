@@ -162,6 +162,46 @@ TEST(CFd, WritesAndReadsAFile) {
   RELOCO_UNSAFE("test code: the path is NUL-terminated and alive for the call") { ::unlink(path->unsafe_c_str()); }
 }
 
+TEST(CFd, ReadsAndWritesAtOffsets) {
+  const std::string name = ::testing::TempDir() + "reloco_c_fd_offsets.bin";
+  auto path = reloco::string::try_create(name);
+  ASSERT_TRUE(path);
+  fd_open_options options = fd_open_options::create_truncate();
+  options.read = true;
+  auto file = reloco::owned_c_fd::open(*path, options);
+  ASSERT_TRUE(file);
+  const reloco::c_fd fd = file->borrow();
+  ASSERT_TRUE(fd.write_all("0123456789"));
+
+  const reloco::string_view ab = "ab";
+  ASSERT_TRUE(fd.write_all_at(3, reloco::span<const char>(ab).as_bytes()));
+  reloco::array<std::byte, 4> four{};
+  ASSERT_TRUE(fd.read_exact_at(2, four.as_span()));
+  EXPECT_EQ(four[1], std::byte{'a'});
+  EXPECT_EQ(four[3], std::byte{'5'});
+  EXPECT_EQ(fd.read_exact_at(8, four.as_span()).error(), reloco::error::out_of_range);
+  EXPECT_EQ(fd.read_at(~std::uint64_t{0}, four.as_span()).error(), reloco::error::out_of_range);
+
+  EXPECT_EQ(fd.seek(reloco::seek_from::current(0)), std::uint64_t{10}); // the calls above did not move it
+  EXPECT_EQ(fd.seek(reloco::seek_from::end(-2)), std::uint64_t{8});
+  auto copy = fd.try_clone();
+  ASSERT_TRUE(copy);
+  EXPECT_GE(copy->borrow().as_raw(), 3);
+  EXPECT_EQ(read_all(copy->borrow()), "89"); // the position is shared
+  EXPECT_EQ(fd.seek(reloco::seek_from::start(-1)).error(), reloco::error::invalid_argument);
+
+  ASSERT_TRUE(fd.set_size(4));
+  EXPECT_TRUE(fd.sync_data());
+  EXPECT_TRUE(fd.sync_all());
+  const auto info = fd.metadata();
+  ASSERT_TRUE(info);
+  EXPECT_EQ(info->size, 4U);
+  EXPECT_EQ(info->kind, reloco::file_kind::regular);
+  EXPECT_EQ(info->links, 1U);
+  EXPECT_GT(info->modified_seconds, 0);
+  RELOCO_UNSAFE("test code: the path is NUL-terminated and alive for the call") { ::unlink(path->unsafe_c_str()); }
+}
+
 TEST(CFd, ReportsAMissingFile) {
   const std::string name = ::testing::TempDir() + "reloco_c_fd_missing/none.bin";
   auto path = reloco::string::try_create(name);

@@ -15,19 +15,27 @@
 // Rust:      Vec, String, BTreeMap, Option, Box, Rc / Weak, &str, &[T].
 // Prevents:  iterator and reference invalidation, views of dead strings, dangling get() results.
 // Stated:    reloco-tidy's StdModel; the rest of namespace std is derived from its bodies.
+//
+// std: c++23 (span streams)
 
 #include "rules.hpp"
 
 #include <algorithm>
+#include <array>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <spanstream>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <syncstream>
 #include <utility>
 #include <vector>
 
@@ -356,6 +364,110 @@ void good_directory_iterator_keeps_no_borrow_of_its_path() {
     first = std::filesystem::directory_iterator(dir)->path();
   }
   sink(n + static_cast<int>(first.empty()));
+}
+
+// case: good file_stream_keeps_no_borrow_of_its_path run
+// Rust's `File::open(path)` copies the path into the open call and owns the handle it gets: a stream opened from a
+// temporary string keeps nothing of it.
+void good_file_stream_keeps_no_borrow_of_its_path() {
+  const std::string_view name = "/dev/null";
+  std::ifstream in(std::string(name), std::ios::binary);
+  std::ofstream out{std::string(name)};
+  std::fstream both(std::string(name), std::ios::in | std::ios::out);
+  const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  out << text;
+  sink(static_cast<int>(text.size()) + static_cast<int>(both.good()));
+}
+
+// case: bad stream_iterator_outlives_its_stream
+// An istreambuf_iterator reads through the stream's buffer: it borrows the stream, as Rust's `Bytes<&mut File>`.
+void bad_stream_iterator_outlives_its_stream() {
+  std::istreambuf_iterator<char> it;
+  {
+    std::ifstream in("/dev/null");
+    it = std::istreambuf_iterator<char>(in); // expect: reloco-borrow
+  }
+  sink(static_cast<int>(it == std::istreambuf_iterator<char>()));
+}
+
+// case: bad span_buffer_outlives_its_memory
+// A span buffer reads and writes memory it does not own (Rust's `Cursor<&mut [u8]>`): it borrows that memory.
+void bad_span_buffer_outlives_its_memory() {
+  std::spanbuf buffer;
+  {
+    std::array<char, 16> bytes{'x'};
+    buffer = std::spanbuf(std::span<char>(bytes)); // expect: reloco-borrow
+  }
+  sink(buffer.sgetc());
+}
+
+// case: bad span_stream_given_memory_that_dies
+// `span(s)` hands the stream new memory to read: the stream borrows it from then on.
+void bad_span_stream_given_memory_that_dies() {
+  std::ispanstream in(std::span<const char>{});
+  {
+    std::string text = "12";
+    in.span(std::span<char>(text)); // expect: reloco-borrow
+  }
+  int x = 0;
+  in >> x;
+  sink(x);
+}
+
+// case: good stream_reads_into_a_short_lived_variable run
+// Extraction writes the variable and keeps nothing of it.
+void good_stream_reads_into_a_short_lived_variable() {
+  std::istringstream in("1 2");
+  int sum = 0;
+  for (int i = 0; i < 2; ++i) {
+    int x = 0;
+    in >> x;
+    sum += x;
+  }
+  sink(sum);
+}
+
+// case: bad stream_iterator_emplaced_from_a_derived_stream
+// `emplace(os)` builds an ostream_iterator from an ostringstream through its base: the iterator borrows the stream.
+void bad_stream_iterator_emplaced_from_a_derived_stream() {
+  std::optional<std::ostream_iterator<int>> out;
+  {
+    std::ostringstream os;
+    out.emplace(os); // expect: reloco-borrow
+  }
+  *out.value() = 1;
+}
+
+// case: bad synchronized_stream_outlives_its_stream
+// A synchronized stream hands its text to the wrapped one, at the latest when destroyed: it borrows that stream.
+void bad_synchronized_stream_outlives_its_stream() {
+  std::optional<std::osyncstream> out;
+  {
+    std::ostringstream os;
+    out.emplace(os); // expect: reloco-borrow
+  }
+  out.value() << 1;
+}
+
+// case: bad inserter_writes_while_vector_is_borrowed run
+// An inserter borrows its vector mutably from its creation (Rust's `Extend` through `&mut Vec`): a reference into
+// the vector taken while it lives conflicts, and the inserts reallocate what that reference refers to.
+void bad_inserter_writes_while_vector_is_borrowed() {
+  std::vector<int> v{1};
+  std::back_insert_iterator<std::vector<int>> it(v);
+  const int &first = v.at(0); // expect: reloco-borrow
+  for (int i = 0; i < 64; ++i)
+    *it = i; // expect: reloco-borrow
+  sink(first);
+}
+
+// case: good inserter_done_before_vector_is_borrowed run
+void good_inserter_done_before_vector_is_borrowed() {
+  std::vector<int> v{1};
+  const std::array<int, 3> more{1, 2, 3};
+  std::copy(more.begin(), more.end(), std::back_inserter(v));
+  const int &first = v.at(0);
+  sink(first);
 }
 
 // case: bad directory_entry_outlives_its_iterator

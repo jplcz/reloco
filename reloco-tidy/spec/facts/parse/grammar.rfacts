@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Every construct of the facts language, written loosely: the expected output is its canonical form.
+use "common.rfacts";
+use "dir/with \"quotes\".rfacts";
+
+set accessors = { begin, end, "operator*" };
+set empty = { };
+
+/* a block comment
+   over two lines */
+kind sequence<T>: owner<T> {
+  fn (const) (&self) -> borrows self;
+  fn (non_const, returns(ref)) (&mut self) -> borrows self;
+  fn accessors (&self) -> borrows self;
+  unsafe("an element access without a bounds check") fn "operator[]"(&self, _: usize) -> &T;
+  unsafe("may be empty") fn { front, back };
+  fn { clear, assign } reinitializes;
+  param (element) carries;
+  param (position, count) borrows nothing;
+  fn { emplace, emplace_back }(&mut self, args: ..) builds T(args);
+}
+
+unsafe extern "C" {
+  type z_stream: owner, Send, !Sync;
+  type FILE: owner, !Sync("a C stream has no lock of its own");
+  safe fn crc32(crc: u32, buf: &[u8; len], len: u32) -> u32;
+  safe fn zlibVersion() -> &'static CStr;
+  safe fn fopen(path: &CStr, mode: &CStr) -> Option<Owned<FILE, free = fclose>>;
+  safe fn fclose(f: Owned<FILE>) -> c_int;
+  safe fn fill(out: Out<z_stream>, at: &mut [u8; 16]);
+  unsafe("trusts a pointer and a length") fn memcpy(dst: *mut u8, src: *const u8, n: usize) -> *mut u8;
+  safe fn lock(m: &pthread_mutex_t) might_sleep;
+}
+
+unsafe extern "C++" namespace tiny::xml {
+  class document: owner, !Send {
+    safe fn root(&self) -> Option<&element>;
+    safe fn make(&mut self, name: &CStr) -> &mut element;
+    safe fn clear(&mut self) reinitializes;
+  }
+  class element: pinned;
+  class small_vector<T, N>: owner<T>;
+  class map<K, V, C, A>: owner<K, V, alloc = A>;
+  class unique<T, D>: owner<Box<T>, D>;
+  class view<'a>: view<'a>;
+  impl<'a> parser<'a> {
+    safe fn reset(&mut self, input: &'a str);
+    safe fn take(self) -> document;
+    safe fn get<'b>(&'b self) -> &'b element;
+  }
+  impl<I> I where I has type iterator_category, I derives from "base<int>" {
+    fn { "operator*", "operator->" }(&self) -> borrows *self;
+  }
+  safe fn { min, max }<'a>(a: &'a T, b: &'a T, ..) -> &'a T;
+  safe fn "find(const char*, size_t)"(s: &[u8; n], n: usize) -> usize accepts(literal, null);
+  safe fn copy(.., out: named(result, dest, d_first, out)) -> borrows out;
+  safe fn print(&self, x: _) -> Self;
+  kind local: view<'a> {
+    fn (operator) (&self) -> &mut Self;
+  }
+  set local_names = { a };
+}
+
+unsafe extern "C++" {
+  safe fn global(p: Option<&int>) -> int;
+}

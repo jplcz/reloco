@@ -1,0 +1,15 @@
+resolve.cpp:9:18: facts: local is the class tiny::document at resolve.rfacts:25
+resolve.cpp:10:28: facts: tiny::document::root follows its entry at resolve.rfacts:26
+resolve.cpp:11:3: facts: tiny::document::make follows its entry at resolve.rfacts:27
+resolve.cpp:11:3: facts: tiny::element::set_name follows its entry at resolve.rfacts:23
+resolve.cpp:12:3: facts: tiny::document::clear follows its entry at resolve.rfacts:28
+resolve.cpp:15:38: facts: tiny::document::find follows its entry at resolve.rfacts:29
+resolve.cpp:15:57: facts: tiny::document::find follows its entry at resolve.rfacts:30
+resolve.cpp:15:71: facts: tiny::copy follows its entry at resolve.rfacts:36
+resolve.cpp:16:31: facts: tiny::small_vector<int, 4>::operator[] follows a rule of its kind at resolve.rfacts:9
+resolve.cpp:16:38: facts: tiny::small_vector<int, 4>::begin follows a rule of its kind at resolve.rfacts:8
+resolve.cpp:17:3: facts: tiny::element::first_child follows its entry at resolve.rfacts:21
+resolve.cpp:17:4: facts: tiny::node_iterator::operator* follows a blanket rule at resolve.rfacts:34
+resolve.cpp:18:8: facts: crc32 follows its entry at resolve.rfacts:14
+resolve.cpp:18:51: facts: deflateInit follows its entry at resolve.rfacts:16
+resolve.cpp:19:32: facts: zlibVersion follows its entry at resolve.rfacts:15

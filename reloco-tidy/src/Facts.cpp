@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Facts.h"
+
+#include "FactDb.h"
 #include "ReceiverUse.h"
 #include "SendSync.h"
 #include "StaticString.h"
@@ -252,7 +254,8 @@ bool Facts::carrier(QualType t) {
           // kept in a field of its own type, which the fields above already account for.
           const bool borrowed =
               !pt->isReferenceType() &&
-              (pt->isPointerType() || (prd && (prd->hasAttr<PointerAttr>() || stdKind(prd) == StdKind::view)));
+              (pt->isPointerType() || (prd && (prd->hasAttr<PointerAttr>() || stdKind(prd) == StdKind::view ||
+                                               stdKind(prd) == StdKind::writer)));
           result = borrowed && storesParam(c, i, false);
         }
       }
@@ -358,8 +361,32 @@ bool Facts::bodyUsesBorrows(const Stmt *s, int depth) {
       return p->isPointerType() ? dropUses(p->getPointeeType()) : true;
     }
   }
+  // `&value_`, `std::addressof(value_)`: the member's address, which reads nothing of it (Rust's
+  // `&raw const self.value`), as an optional poisoning its emptied storage does.
+  // A member of the object, reached through anonymous unions and structs (`union { T value_; }`).
+  auto ofThis = [](const MemberExpr *me) {
+    for (const Expr *base = me->getBase()->IgnoreParenImpCasts();;) {
+      if (llvm::isa<CXXThisExpr>(base))
+        return true;
+      const auto *outer = llvm::dyn_cast<MemberExpr>(base);
+      const auto *f = outer ? llvm::dyn_cast<FieldDecl>(outer->getMemberDecl()) : nullptr;
+      if (!f || !f->isAnonymousStructOrUnion())
+        return false;
+      base = outer->getBase()->IgnoreParenImpCasts();
+    }
+  };
+  auto addressOfMember = [&](const Expr *e) {
+    const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
+    return me && ofThis(me);
+  };
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(s);
+      u && u->getOpcode() == UO_AddrOf && addressOfMember(u->getSubExpr()))
+    return false;
+  if (const auto *c = llvm::dyn_cast<CallExpr>(s);
+      c && c->getNumArgs() == 1 && isStd(c->getDirectCallee(), "addressof") && addressOfMember(c->getArg(0)))
+    return false;
   if (const auto *me = llvm::dyn_cast<MemberExpr>(s)) {
-    if (llvm::isa<CXXThisExpr>(me->getBase()->IgnoreParenImpCasts())) {
+    if (ofThis(me)) {
       if (const auto *f = llvm::dyn_cast<FieldDecl>(me->getMemberDecl()))
         return carrier(f->getType()) && !ownedField(f); // a borrowing member is read
       return false;
@@ -885,12 +912,10 @@ void Facts::ownedFields(const CXXRecordDecl *rd) {
 }
 
 namespace {
+// The language's own release; the libraries' (free, deallocate, fclose, ...) are `Owned` parameters in std.rfacts.
 bool isDeallocation(const FunctionDecl *fd) {
   const OverloadedOperatorKind op = fd->getOverloadedOperator();
-  if (op == OO_Delete || op == OO_Array_Delete)
-    return true;
-  // The C library's release (the language has no other primitive below `operator delete`).
-  return fd->getIdentifier() && fd->getName() == "free" && fd->isExternC();
+  return op == OO_Delete || op == OO_Array_Delete;
 }
 } // namespace
 
@@ -956,8 +981,8 @@ bool Facts::reachesOpaque(const Stmt *body, const Origin &o) {
 bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams())
     return false;
-  if (auto stated = stdReleasesParam(fd, i))
-    return *stated;
+  if (FactDb::get().releasesParam(fd, i)) // stated: an `Owned` parameter
+    return true;
   const QualType pt = fd->getParamDecl(i)->getType().getNonReferenceType().getCanonicalType();
   if (!pt->isPointerType() && !pt->isRecordType())
     return false;
@@ -968,8 +993,6 @@ bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
     // No body: what the declaration says (RELOCO_FREES), or the C library's model.
     if (auto declared = declaredFrees(fd, i))
       return *declared;
-    if (auto stated = cReleasesParam(fd, i))
-      return *stated;
     return false; // nothing shows it frees
   }
   if (depth_ > maxDepth)
@@ -1004,6 +1027,69 @@ bool Facts::writesObject(const CXXMethodDecl *md) {
   if (md->isConst() || SendSync::selfSynchronizing(getRecordType(md->getParent())))
     return false;
   return true;
+}
+
+// A member through which the object borrows mutably (Rust: a `&mut T` field).
+static bool mutableBorrowMember(const FieldDecl *f) {
+  const QualType t = f->getType();
+  if (t->isLValueReferenceType())
+    return !t->getPointeeType().isConstQualified();
+  if (mutableHandle(t))
+    return true;
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  return rd && Facts::stdKind(rd) == Facts::StdKind::writer;
+}
+
+bool Facts::writesThroughBorrows(const CXXMethodDecl *md) {
+  if (!md || md->isStatic() || md->isConst() || llvm::isa<CXXDestructorDecl>(md))
+    return false;
+  const CXXRecordDecl *rd = md->getParent();
+  switch (stdKind(rd)) {
+  case StdKind::writer:
+    return true;
+  case StdKind::none:
+    break;
+  default:
+    return false;
+  }
+  if (rd->isLambda() || !rd->hasDefinition())
+    return false;
+  if (auto it = throughBorrows_.find(md); it != throughBorrows_.end())
+    return it->second;
+  throughBorrows_[md] = false; // a member calling itself adds nothing
+  llvm::SmallVector<const FieldDecl *, 4> members;
+  for (const FieldDecl *f : rd->getDefinition()->fields())
+    if (mutableBorrowMember(f))
+      members.push_back(f);
+  bool result = false;
+  if (!members.empty()) {
+    const Stmt *body = bodyOf(md);
+    if (!body) {
+      result = true; // `&mut self` may write through any `&mut` field
+    } else {
+      for (const FieldDecl *f : members)
+        if ((result = writesVia(body, f, 0)))
+          break;
+    }
+  }
+  // Or through another member it calls on the same object.
+  if (!result)
+    if (const Stmt *body = bodyOf(md)) {
+      struct V : RecursiveASTVisitor<V> {
+        Facts *facts;
+        bool found = false;
+        bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
+          if (const Expr *obj = c->getImplicitObjectArgument(); obj && llvm::isa<CXXThisExpr>(strip(obj)))
+            found |= facts->writesThroughBorrows(c->getMethodDecl());
+          return !found;
+        }
+      } v;
+      v.facts = this;
+      v.TraverseStmt(const_cast<Stmt *>(body));
+      result = v.found;
+    }
+  throughBorrows_[md] = result;
+  return result;
 }
 
 bool Facts::exprWritesObject(const Stmt *s, ASTContext &ctx) {
@@ -1184,6 +1270,11 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
     bool at(const Expr *e, int depth = 0) const {
       e = passedOn(e);
       if (rootDecl(e) == root)
+        return true;
+      // A member of the object, when the root is a field: `this->v`, `v` in a member function.
+      if (const auto *me = llvm::dyn_cast<MemberExpr>(strip(e)); me && llvm::isa<FieldDecl>(root) &&
+                                                                 me->getMemberDecl() == root &&
+                                                                 llvm::isa<CXXThisExpr>(strip(me->getBase())))
         return true;
       if (depth > 8)
         return false;
@@ -1418,7 +1509,8 @@ bool Facts::copiesBorrow(const CXXRecordDecl *rd) {
   if (!rd)
     return false;
   const CXXRecordDecl *def = rd->getDefinition() ? rd->getDefinition() : rd;
-  return (stdKind(def) == StdKind::view || def->hasAttr<PointerAttr>()) && def->hasTrivialDestructor();
+  return (stdKind(def) == StdKind::view || stdKind(def) == StdKind::writer || def->hasAttr<PointerAttr>()) &&
+         def->hasTrivialDestructor();
 }
 
 bool Facts::arrowIntoItself(const CXXMethodDecl *md) {
@@ -1958,7 +2050,8 @@ bool Facts::viewOfItself(const Expr *obj, const Origin &o, int depth) {
   // Any class that carries a borrow: the constructor below must keep a reference to that very argument, which is
   // what makes it a view (derived, as for an unannotated `struct ref { const T *p_; }`).
   const CXXRecordDecl *rd = obj->getType()->getAsCXXRecordDecl();
-  if (stdKind(rd) != StdKind::view && !rd->hasAttr<PointerAttr>() && !carrier(obj->getType()))
+  if (stdKind(rd) != StdKind::view && stdKind(rd) != StdKind::writer && !rd->hasAttr<PointerAttr>() &&
+      !carrier(obj->getType()))
     return false;
   if (const auto *se = llvm::dyn_cast<StmtExpr>(obj))
     return viewOfItself(stmtExprValue(se), o, depth + 1);

@@ -335,8 +335,6 @@ TEST(IoCoroutineThreads, CancelFromAnotherThread) {
 
 #endif
 
-#endif // RELOCO_HAS_COROUTINES
-
 // ---- timeouts, when_all, when_any, strands ----
 
 namespace {
@@ -557,3 +555,5 @@ TEST_F(IoCoroutineTest, TaskHandleAbortNowEndsItAtOnce) {
   EXPECT_TRUE(r.run());
   EXPECT_EQ(h.take().value(), 8);
 }
+
+#endif // RELOCO_HAS_COROUTINES

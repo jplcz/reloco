@@ -899,7 +899,8 @@ bool handsOutReference(QualType t, int depth = 0) {
   if (const auto *ts = t->getAs<TemplateSpecializationType>()) {
     if (const TemplateDecl *td = ts->getTemplateName().getAsTemplateDecl())
       if (const auto *trd = llvm::dyn_cast_or_null<CXXRecordDecl>(td->getTemplatedDecl()))
-        if (trd->hasAttr<PointerAttr>() || Facts::stdKind(trd) == Facts::StdKind::view)
+        if (trd->hasAttr<PointerAttr>() ||
+            (Facts::stdKind(trd) == Facts::StdKind::view || Facts::stdKind(trd) == Facts::StdKind::writer))
           return true;
     for (const TemplateArgument &arg : ts->template_arguments())
       if (arg.getKind() == TemplateArgument::Type && handsOutReference(arg.getAsType(), depth + 1))
@@ -908,7 +909,8 @@ bool handsOutReference(QualType t, int depth = 0) {
   const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
   if (!rd)
     return false;
-  if (rd->hasAttr<PointerAttr>() || Facts::stdKind(rd) == Facts::StdKind::view)
+  if (rd->hasAttr<PointerAttr>() || Facts::stdKind(rd) == Facts::StdKind::view ||
+      Facts::stdKind(rd) == Facts::StdKind::writer)
     return true;
   if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd))
     for (const TemplateArgument &arg : spec->getTemplateArgs().asArray())

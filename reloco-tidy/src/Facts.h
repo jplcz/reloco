@@ -80,6 +80,12 @@ public:
   // the object. Without a body: true for a non-const member.
   bool writesObject(const clang::CXXMethodDecl *md);
 
+  // The member function writes through what the object borrows mutably: a non-const reference member, a mutable
+  // handle member or a standard writer it holds (Rust: `&mut self` reaching a `&mut T` field). A call to it writes
+  // what the object borrows, which makes that borrow exclusive (rule B1). Without a body: true for a non-const
+  // member of a class holding such a member. A standard writer's non-const members do.
+  bool writesThroughBorrows(const clang::CXXMethodDecl *md);
+
   // The function may change the argument bound to parameter `i` (a non-const reference parameter it writes through).
   bool writesParam(const clang::FunctionDecl *fd, unsigned i);
 
@@ -252,8 +258,9 @@ public:
   // under Pin and Drop).
   static bool pinLinked(clang::QualType t);
 
-  // The standard library's classes, as StdModel.cpp states them.
-  enum class StdKind { none, owner, erased, shared, view };
+  // The standard library's classes, as StdModel.cpp states them. A view borrows shared (&'a T); a writer borrows
+  // what it is built from and writes through it (&'a mut T: an inserter, a stream iterator, a stream over a buffer).
+  enum class StdKind { none, owner, erased, shared, view, writer };
   static StdKind stdKind(const clang::CXXRecordDecl *rd);
 
   // A view (a standard one or a `[[gsl::Pointer]]` class) whose copies are copies of its borrow (Rust's `&T`, which
@@ -278,9 +285,6 @@ private:
   // keeps argument @p i itself (`emplace(x)` of a `view(T &x [[lifetimebound]])`).
   bool emplaceKeepsArgument(const clang::CXXMethodDecl *md, unsigned i);
   std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
-  std::optional<bool> stdReleasesParam(const clang::FunctionDecl *fd, unsigned i);
-  // The C library's releases (fclose, closedir, freeaddrinfo, ...), which no header can state.
-  static std::optional<bool> cReleasesParam(const clang::FunctionDecl *fd, unsigned i);
   static clang::QualType getRecordType(const clang::CXXRecordDecl *rd);
 
   bool ownedCarrier(clang::QualType t);
@@ -360,6 +364,7 @@ private:
   Memo<const clang::Type *, bool> carrier_;
   llvm::DenseMap<const clang::Type *, bool> dropUses_;
   llvm::DenseMap<const clang::FieldDecl *, bool> owned_;
+  llvm::DenseMap<const clang::CXXMethodDecl *, bool> throughBorrows_;
   // Members whose value reaches code the analyzer cannot see (no body, a virtual call): they may be released.
   llvm::DenseMap<const clang::FieldDecl *, bool> maybeReleased_;
   // Classes whose members call member functions the analyzer cannot see on the object itself.

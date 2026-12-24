@@ -300,7 +300,7 @@ public:
   std::enable_if_t<std::is_constructible_v<T, U &&> && std::is_assignable_v<T &, U &&>, optional &>
   operator=(U &&value) noexcept(std::is_nothrow_assignable_v<T &, U &&> && std::is_nothrow_constructible_v<T, U &&>) {
     if (has_value_) {
-      value_ = std::forward<U>(value);
+      RELOCO_UNSAFE("has_value_ says that value_ is the live member") { value_ = std::forward<U>(value); }
     } else {
       construct(std::forward<U>(value));
     }

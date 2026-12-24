@@ -1,0 +1,1 @@
+6:17: error: a raw pointer is `*const T` or `*mut T`

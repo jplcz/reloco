@@ -5,6 +5,7 @@
 #include "AnnotationCheck.h"
 #include "AtomicContextCheck.h"
 #include "BorrowCheck.h"
+#include "FactsCheck.h"
 #include "SendSyncCheck.h"
 #include "StaticString.h"
 #include "UninitCheck.h"
@@ -24,6 +25,7 @@ public:
     f.registerCheck<AnnotationCheck>("reloco-annotation");
     f.registerCheck<AtomicContextCheck>("reloco-atomic-context");
     f.registerCheck<BorrowCheck>("reloco-borrow");
+    f.registerCheck<FactsCheck>("reloco-facts");
     f.registerCheck<SendSyncCheck>("reloco-send-sync");
     f.registerCheck<StaticStringCheck>("reloco-static-string");
     f.registerCheck<UninitCheck>("reloco-uninit");

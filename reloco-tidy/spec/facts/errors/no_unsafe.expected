@@ -1,0 +1,1 @@
+5:1: error: a block of facts is written `unsafe extern`: each entry in it is an assertion nothing checks

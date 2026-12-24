@@ -442,7 +442,8 @@
  * like any other, as in Rust. The reason is required (reloco-tidy reports an empty one). Keep the block as small as
  * the operation it vouches for, and keep raw pointers behind safe wrappers (unique_ptr, rc, intrusive_ptr, span).
  */
-#if defined(__clang__)
+// Clang takes annotate on a statement since version 20, the oldest that reloco-tidy supports too.
+#if defined(__clang__) && __clang_major__ >= 20
 #define RELOCO_UNSAFE(reason) [[clang::annotate("reloco_unsafe", reason)]]
 #else
 #define RELOCO_UNSAFE(reason)

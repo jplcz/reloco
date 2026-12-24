@@ -1,0 +1,37 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+set ends = { begin, end };
+
+kind tiny_sequence<T>: owner<T> {
+  fn ends(&mut self) -> borrows self;
+  unsafe("no bounds check") fn "operator[]"(&mut self, _: usize) -> &mut T;
+}
+
+unsafe extern "C" in "tinyxml.h" {
+  type z_stream: owner, Send, !Sync;
+  safe fn crc32(crc: u32, buf: &[u8; len], len: u32) -> u32;
+  safe fn zlibVersion() -> &'static CStr;
+  safe fn deflateInit(strm: Out<z_stream>, level: c_int) -> c_int;
+}
+
+unsafe extern "C++" namespace tiny in "tinyxml.h" {
+  class element: plain {
+    safe fn first_child(&self) -> Option<&element>;
+    safe fn name(&self) -> &CStr;
+    safe fn set_name(&mut self, name: &CStr);
+  }
+  class document: owner, !Send {
+    safe fn root(&self) -> Option<&element>;
+    safe fn make(&mut self, name: &CStr) -> &mut element;
+    safe fn clear(&mut self) reinitializes;
+    safe fn "find(const char*, size_t)"(&self, s: &[u8; n], n: usize) -> usize;
+    safe fn "find(char)"(&self, c: c_char) -> usize;
+  }
+  class small_vector<T, N>: tiny_sequence<T>;
+  impl<I> I where I has type iterator_category, I derives from "tiny::iterator_base" {
+    fn "operator*"(&self) -> borrows *self;
+  }
+  safe fn copy(from: &[u8; n], to: &mut [u8; n], n: usize) -> usize;
+}

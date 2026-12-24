@@ -781,3 +781,64 @@ void bad_element_write_while_indexed_ref_lives() {
     v = 0;              // expect: reloco-borrow
   sink(first);
 }
+
+namespace b1 {
+// Holds a mutable borrow of a vector and writes through it (Rust: `struct Appender<'a> { v: &'a mut Vec<i32> }`).
+struct appender {
+  toy::vec<int> &values;
+  void put(int x) {
+    for (int i = 0; i < 64; ++i)
+      values.push(x);
+  }
+  void put_twice(int x) {
+    put(x);
+    put(x);
+  }
+  [[nodiscard]] int count() const { return static_cast<int>(values.size()); }
+};
+// Holds a non-const reference it only reads through: the borrow is shared, as Rust would type it.
+struct peeker {
+  toy::vec<int> &values;
+  [[nodiscard]] int first() { return values[0]; }
+};
+} // namespace b1
+
+// case: bad object_writing_through_its_borrow_while_vector_is_borrowed run
+// The appender's member writes through the vector it borrows: its borrow is mutable from its creation (Rust: E0502
+// at `&v[0]`), and the push reallocates what `first` refers to.
+void bad_object_writing_through_its_borrow_while_vector_is_borrowed() {
+  toy::vec<int> v = b1::numbers(1);
+  b1::appender a{v};
+  int &first = v[0]; // expect: reloco-borrow
+  a.put(1);          // expect: reloco-borrow
+  sink(first);
+}
+
+// case: bad object_writing_through_another_member run
+// The write is in a member the called one calls on the same object.
+void bad_object_writing_through_another_member() {
+  toy::vec<int> v = b1::numbers(1);
+  b1::appender a{v};
+  int &first = v[0]; // expect: reloco-borrow
+  a.put_twice(1);    // expect: reloco-borrow
+  sink(first);
+}
+
+// case: good object_writing_through_its_borrow_before_vector_is_borrowed run
+void good_object_writing_through_its_borrow_before_vector_is_borrowed() {
+  toy::vec<int> v = b1::numbers(1);
+  b1::appender a{v};
+  a.put(1);
+  const int count = a.count(); // the appender's last use: its borrow ends here
+  int &first = v[0];
+  sink(first + count);
+}
+
+// case: good object_only_reading_through_its_borrow run
+// A member that only reads through the borrow, though not const, keeps it shared.
+void good_object_only_reading_through_its_borrow() {
+  toy::vec<int> v = b1::numbers(1);
+  b1::peeker p{v};
+  const int &first = v[0];
+  sink(first + p.first());
+}

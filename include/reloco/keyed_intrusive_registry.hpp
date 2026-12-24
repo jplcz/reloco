@@ -415,7 +415,8 @@ private:
   static table_type make_table(span<node *> buckets RELOCO_LIFETIMEBOUND) noexcept {
     auto created = table_type::try_create(buckets);
     RELOCO_ASSERT(created.has_value(), "reloco::keyed_intrusive_registry: buckets must not be empty");
-    return std::move(*created);
+    table_type table = std::move(*created); // returning it directly looks like a dangling borrow to older clangs
+    return table;
   }
 
   [[nodiscard]] static result<node *> allocate_node(const OwnerKey &owner, allocator_ref alloc RELOCO_LIFETIMEBOUND,

@@ -1,0 +1,5 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// std.cpp checks only the built-in std.rfacts.

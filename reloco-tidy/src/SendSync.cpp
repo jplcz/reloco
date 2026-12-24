@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "SendSync.h"
+
+#include "FactDb.h"
 #include "StaticString.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -62,49 +64,9 @@ void typeArgs(const CXXRecordDecl *rd, llvm::SmallVectorImpl<QualType> &out) {
   }
 }
 
-// Synchronization primitives: they change through shared access, atomically or under their own lock.
-bool stdPrimitive(llvm::StringRef name) {
-  return llvm::StringSwitch<bool>(name)
-      .Cases({"atomic", "atomic_flag", "atomic_ref", "mutex", "recursive_mutex", "timed_mutex"}, true)
-      .Cases({"recursive_timed_mutex", "shared_mutex", "shared_timed_mutex", "condition_variable"}, true)
-      .Cases({"condition_variable_any", "once_flag", "latch", "barrier", "counting_semaphore"}, true)
-      .Cases({"thread", "jthread", "stop_source", "stop_token", "__atomic_base", "__atomic_float"}, true)
-      .Default(false);
-}
-
-// The C library's synchronization objects (POSIX threads, C11 threads), which no header can declare Send or Sync:
-// they are built to be shared between threads and changed through shared access.
-bool cPrimitive(const RecordDecl *rd) {
-  const auto *td = rd->getTypedefNameForAnonDecl();
-  const IdentifierInfo *id = td ? td->getIdentifier() : rd->getIdentifier();
-  if (!id || !rd->getDeclContext()->getRedeclContext()->isTranslationUnit())
-    return false;
-  return llvm::StringSwitch<bool>(id->getName())
-      .Cases({"pthread_mutex_t", "pthread_cond_t", "pthread_rwlock_t", "pthread_spinlock_t", "pthread_barrier_t"}, true)
-      .Cases({"pthread_once_t", "sem_t", "mtx_t", "cnd_t", "once_flag", "__pthread_mutex_s", "__pthread_cond_s"}, true)
-      .Cases({"__pthread_rwlock_arch_t", "__pthread_internal_list", "__pthread_internal_slist"}, true)
-      .Default(false);
-}
-
-// A C typedef of a primitive, as written for a member: `pthread_mutex_t handle_`.
-bool cPrimitiveType(QualType t) {
-  for (QualType cur = t; !cur.isNull();) {
-    if (const auto *tt = cur->getAs<TypedefType>()) {
-      const TypedefNameDecl *d = tt->getDecl();
-      if (d->getDeclContext()->getRedeclContext()->isTranslationUnit() && d->getIdentifier() &&
-          llvm::StringSwitch<bool>(d->getName())
-              .Cases({"pthread_mutex_t", "pthread_cond_t", "pthread_rwlock_t", "pthread_spinlock_t"}, true)
-              .Cases({"pthread_barrier_t", "pthread_once_t", "sem_t", "mtx_t", "cnd_t"}, true)
-              .Default(false))
-        return true;
-      cur = d->getUnderlyingType();
-      continue;
-    }
-    break;
-  }
-  const RecordDecl *rd = t->getAsRecordDecl();
-  return rd && cPrimitive(rd);
-}
+// What std.rfacts (or a project's facts) states of a type: `sync_primitive`, `Send`, `Sync`. Asked of the type as
+// written too, as a C type is named by its typedef (`pthread_mutex_t handle_`).
+bool stated(QualType t, llvm::StringRef trait) { return FactDb::get().typeTrait(t, trait).value_or(false); }
 
 bool polymorphicPointee(QualType p) {
   const CXXRecordDecl *rd = p->getAsCXXRecordDecl();
@@ -119,7 +81,7 @@ bool SendSync::holds(Trait k, QualType t, std::string *why) { return derive(k, t
 bool SendSync::derive(Trait k, QualType t, std::string *why, int depth) {
   if (t.isNull())
     return true;
-  if (cPrimitiveType(t))
+  if (stated(t, traitName(k))) // std.rfacts: a synchronization primitive, a thread handle, a C mutex
     return true;
   t = t.getCanonicalType();
   if (depth > maxDepth)
@@ -321,8 +283,14 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
   if (!rd->getIdentifier())
     return std::nullopt;
   const llvm::StringRef name = rd->getName();
-  if (stdPrimitive(name))
-    return true;
+  // What std.rfacts states: the primitives are Send and Sync; a lock guard is Sync, not Send (Rust's MutexGuard).
+  std::string reason;
+  if (auto s = FactDb::get().traitOf(rd, traitName(k), &reason)) {
+    if (!*s && why)
+      *why = reason.empty() ? "'" + typeName(rd->getASTContext().getCanonicalTagType(rd)) + "' is not " + traitName(k)
+                            : reason;
+    return *s;
+  }
   llvm::SmallVector<QualType, 4> args;
   typeArgs(rd, args);
   auto all = [&](Trait need) {
@@ -331,12 +299,6 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
         return false;
     return true;
   };
-  if (name == "lock_guard" || name == "unique_lock" || name == "scoped_lock" || name == "shared_lock") {
-    // Rust's MutexGuard: it must be released on the thread that locked.
-    if (k == send && why)
-      *why = "a lock guard must release its lock on the thread that took it";
-    return k == sync;
-  }
   switch (Facts::stdKind(rd)) {
   case Facts::StdKind::none:
     return std::nullopt;
@@ -356,6 +318,9 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
     }
     return true;
   }
+  case Facts::StdKind::writer:
+    // &mut T: Send and Sync exactly when T is.
+    return all(k);
   case Facts::StdKind::owner:
     if (name == "unique_ptr" && !args.empty() && polymorphicPointee(args[0])) {
       if (why)
@@ -367,23 +332,18 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
   return std::nullopt;
 }
 
+// std.rfacts: a `sync_primitive` (not a thread handle, whose join() and detach() race).
 bool SendSync::selfSynchronizing(QualType t) {
-  if (cPrimitiveType(t))
+  if (stated(t, "sync_primitive"))
     return true;
   t = t.getCanonicalType();
   while (const auto *at = llvm::dyn_cast<ArrayType>(t.getTypePtr()))
     t = at->getElementType().getCanonicalType();
-  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
-  if (!rd || !rd->getIdentifier())
-    return false;
-  if (!inStd(rd))
-    return cPrimitive(rd);
-  // A thread's join() and detach() are not synchronized: two callers race.
-  return stdPrimitive(rd->getName()) && rd->getName() != "thread" && rd->getName() != "jthread";
+  return stated(t, "sync_primitive");
 }
 
 bool SendSync::interior(QualType t, int depth) {
-  if (cPrimitiveType(t))
+  if (stated(t, "sync_primitive"))
     return true;
   t = t.getCanonicalType();
   if (depth > maxDepth)
@@ -397,7 +357,7 @@ bool SendSync::interior(QualType t, int depth) {
     return it->second;
   interior_[t.getTypePtr()] = true;
   bool r = false;
-  if (inStd(rd) && rd->getIdentifier() && stdPrimitive(rd->getName()))
+  if (stated(t, "Send") && stated(t, "Sync")) // std.rfacts: a primitive, or a thread handle
     r = true;
   else if (annotated(rd, "reloco_sync"))
     r = true;

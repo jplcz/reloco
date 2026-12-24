@@ -51,10 +51,13 @@
  * ## Threat model and honesty about "weak" entropy
  *
  * Both software traits seed their process-wide cookie(s) from
- * `security::detail::generate_weak_process_cookie()`: a SplitMix64-style
+ * `security::detail::generate_process_cookie()`: a SplitMix64-style
  * avalanche of a couple of ASLR-influenced addresses (this header's own
- * code address and a stack address), lazily computed once via
- * `once_lock<uintptr_t>` (never a function-local "magic" static, matching
+ * code address and a stack address), combined in a hosted POSIX build with
+ * the system's random generator (see `detail/system_random.hpp`). Without
+ * one, or if it fails, only the addresses remain, which is weak entropy. A
+ * `RELOCO_KERNEL` port defines the cookie functions itself. The cookies are
+ * lazily computed once via `once_lock<uintptr_t>` (never a function-local "magic" static, matching
  * every other lazily-initialized global in reloco, see `once_lock.hpp`).
  * This is **obfuscation and corruption detection, not cryptographic
  * secrecy**: an attacker who can read arbitrary process memory more than
@@ -65,8 +68,8 @@
  * `masked_pointer<T, sw_signed_cookie_traits>`'s at-rest bytes is caught
  * at `get()`/`operator->`/`operator*` time, before the corrupted address
  * is ever dereferenced, rather than silently followed. A caller that
- * needs an actually cryptographically-strong cookie (e.g. seeded from a
- * hardware RNG, or `mprotect()`-ed read-only after initialization) should
+ * needs more (e.g. a cookie from a hardware RNG, one that must not fall
+ * back, or one `mprotect()`-ed read-only after initialization) should
  * write its own `AuthPolicy` matching this file's four static members
  * (`internal_type`, `sign()`, `auth()`); nothing about `masked_pointer`
  * itself is tied to the cookie-generation strategy above.
@@ -85,6 +88,7 @@
 
 #include "array.hpp"
 #include "detail/assert.hpp"
+#include "detail/system_random.hpp"
 #include "lifetime.hpp"
 #include "once_lock.hpp"
 
@@ -127,6 +131,14 @@ namespace detail {
   // Pointer <-> integer conversion is the purpose of this type.
   const uintptr_t code_addr = reinterpret_cast<uintptr_t>(&generate_weak_process_cookie);
   return avalanche_mix(stack_addr ^ avalanche_mix(code_addr));
+}
+
+/**
+ * @brief A process-wide cookie: @p weak, strengthened with system randomness
+ * where a hosted build has it.
+ */
+[[nodiscard]] inline uintptr_t generate_process_cookie(uintptr_t weak = generate_weak_process_cookie()) noexcept {
+  return static_cast<uintptr_t>(reloco::detail::mix_system_random(weak));
 }
 
 } // namespace detail

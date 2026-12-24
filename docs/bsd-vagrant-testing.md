@@ -90,6 +90,16 @@ VM size defaults to 4 vCPUs / 4096 MiB; override with the
 `RELOCO_BSD_VM_CPUS`/`RELOCO_BSD_VM_MEMORY` environment variables before
 `vagrant up` if your host needs different sizing.
 
+### If `vagrant up openbsd` stops at "Installing rsync to the VM"
+
+Vagrant installs `rsync` itself, from a mirror that no longer has packages for the box's OpenBSD release. Install it
+from one that does, then carry on:
+
+```sh
+vagrant ssh openbsd -c 'doas env PKG_PATH=https://ftp.eu.openbsd.org/pub/OpenBSD/$(uname -r)/packages/$(machine -a)/ pkg_add -I rsync--'
+vagrant reload --provision openbsd
+```
+
 ## Iterating and debugging
 
 The VM is left running by default. To re-run after editing source:

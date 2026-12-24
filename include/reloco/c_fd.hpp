@@ -20,6 +20,15 @@
  *   static reloco::result<std::size_t> write(int fd, reloco::span<const std::byte> bytes) noexcept;
  *   // Closes the descriptor; it is gone afterwards even when this fails.
  *   static reloco::result<void> close(int fd) noexcept;
+ *   // Optional, each needed only by the member of basic_c_fd that calls it; all may fail with error::interrupted.
+ *   static reloco::result<std::size_t> read_at(int fd, std::uint64_t offset, reloco::span<std::byte> out) noexcept;
+ *   static reloco::result<std::size_t> write_at(int fd, std::uint64_t offset,
+ *                                               reloco::span<const std::byte> bytes) noexcept;
+ *   static reloco::result<std::uint64_t> seek(int fd, reloco::seek_from position) noexcept;
+ *   static reloco::result<reloco::file_metadata> metadata(int fd) noexcept;
+ *   static reloco::result<void> set_size(int fd, std::uint64_t size) noexcept;
+ *   static reloco::result<void> sync(int fd, bool metadata_too) noexcept;
+ *   static reloco::result<int> duplicate(int fd) noexcept; // a new descriptor for the same open file
  *   // Optional: standard_input, standard_output and standard_error (static constexpr int), for in(), out(), err().
  * };
  * @endcode
@@ -47,6 +56,8 @@
 #include "error_errno.hpp"
 #include <cerrno>
 #include <fcntl.h>
+#include <limits>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -94,6 +105,54 @@ struct fd_open_options {
     }
     return !(truncate && append);
   }
+};
+
+/** @brief A position in a file, matching Rust's `SeekFrom`. */
+class seek_from {
+public:
+  enum class origin : unsigned char { start, current, end };
+
+  /** @brief @p offset bytes from the start of the file. */
+  [[nodiscard]] static constexpr seek_from start(std::int64_t offset) noexcept { return {origin::start, offset}; }
+  /** @brief @p offset bytes from the current position; may be negative. */
+  [[nodiscard]] static constexpr seek_from current(std::int64_t offset) noexcept { return {origin::current, offset}; }
+  /** @brief @p offset bytes from the end; negative for positions inside the file. */
+  [[nodiscard]] static constexpr seek_from end(std::int64_t offset) noexcept { return {origin::end, offset}; }
+
+  [[nodiscard]] constexpr origin whence() const noexcept { return whence_; }
+  [[nodiscard]] constexpr std::int64_t offset() const noexcept { return offset_; }
+
+private:
+  constexpr seek_from(origin whence, std::int64_t offset) noexcept : offset_(offset), whence_(whence) {}
+
+  std::int64_t offset_;
+  origin whence_;
+};
+
+/** @brief What a descriptor or a directory entry names. */
+enum class file_kind : unsigned char {
+  unknown,
+  regular,
+  directory,
+  symlink,
+  block_device,
+  character_device,
+  fifo,
+  socket
+};
+
+/** @brief What the system knows about a file, matching Rust's `Metadata`. */
+struct file_metadata {
+  std::uint64_t size = 0;
+  file_kind kind = file_kind::unknown;
+  unsigned permissions = 0; ///< The lower 12 mode bits.
+  std::uint64_t device = 0; ///< With `inode`, identifies the file.
+  std::uint64_t inode = 0;
+  std::uint64_t links = 0;
+  unsigned user = 0;
+  unsigned group = 0;
+  std::int64_t modified_seconds = 0; ///< Since 1970-01-01 UTC.
+  std::uint32_t modified_nanoseconds = 0;
 };
 
 template <typename System> class basic_owned_c_fd;
@@ -170,6 +229,89 @@ public:
   result<void> write_all(string_view text) const noexcept { return write_all(span<const char>(text).as_bytes()); }
 
   /**
+   * @brief Reads up to `out.size()` bytes from @p offset, leaving the file position alone (`pread`; Rust's
+   * `FileExt::read_at`); 0 at the end of the file.
+   */
+  result<std::size_t> read_at(std::uint64_t offset, span<std::byte> out) const noexcept {
+    return uninterrupted([&]() noexcept { return System::read_at(fd_, offset, out); });
+  }
+
+  /** @brief Fills @p out from @p offset; `error::out_of_range` if the file ends first. */
+  result<void> read_exact_at(std::uint64_t offset, span<std::byte> out) const noexcept {
+    while (!out.empty()) {
+      const result<std::size_t> n = read_at(offset, out);
+      if (!n) {
+        return reloco::unexpected(n.error());
+      }
+      if (*n == 0) {
+        return reloco::unexpected(error::out_of_range);
+      }
+      if (*n > out.size()) {
+        return reloco::unexpected(error::io_error);
+      }
+      out = out.subspan(*n);
+      offset += *n;
+    }
+    return {};
+  }
+
+  /** @brief Writes up to `bytes.size()` bytes at @p offset, leaving the file position alone (`pwrite`). */
+  result<std::size_t> write_at(std::uint64_t offset, span<const std::byte> bytes) const noexcept {
+    return uninterrupted([&]() noexcept { return System::write_at(fd_, offset, bytes); });
+  }
+
+  /** @brief Writes all of @p bytes at @p offset; `error::io_error` when a write takes nothing. */
+  result<void> write_all_at(std::uint64_t offset, span<const std::byte> bytes) const noexcept {
+    while (!bytes.empty()) {
+      const result<std::size_t> n = write_at(offset, bytes);
+      if (!n) {
+        return reloco::unexpected(n.error());
+      }
+      if (*n == 0 || *n > bytes.size()) {
+        return reloco::unexpected(error::io_error);
+      }
+      bytes = bytes.subspan(*n);
+      offset += *n;
+    }
+    return {};
+  }
+
+  /** @brief Moves the file position, which duplicates of the descriptor share; the new position from the start. */
+  result<std::uint64_t> seek(seek_from position) const noexcept { return System::seek(fd_, position); }
+
+  /** @brief The size, kind, permissions, ... of the open file. */
+  [[nodiscard]] result<file_metadata> metadata() const noexcept { return System::metadata(fd_); }
+
+  /**
+   * @brief Truncates the file to @p size bytes or extends it with zeros (Rust's `File::set_len`). Shrinking a file
+   * that is mapped makes touching the lost pages raise `SIGBUS` (see memory_map.hpp).
+   */
+  result<void> set_size(std::uint64_t size) const noexcept {
+    return uninterrupted([&]() noexcept { return System::set_size(fd_, size); });
+  }
+
+  /** @brief Waits until the file's contents and metadata are on the storage device. */
+  result<void> sync_all() const noexcept {
+    return uninterrupted([&]() noexcept { return System::sync(fd_, true); });
+  }
+
+  /** @brief As `sync_all`, but may skip metadata not needed to read the contents back. */
+  result<void> sync_data() const noexcept {
+    return uninterrupted([&]() noexcept { return System::sync(fd_, false); });
+  }
+
+  /** @brief A new descriptor for the same open file, sharing its position (Rust's `File::try_clone`). */
+  [[nodiscard]] result<basic_owned_c_fd<System>> try_clone() const noexcept {
+    const result<int> fd = System::duplicate(fd_);
+    if (!fd) {
+      return reloco::unexpected(fd.error());
+    }
+    RELOCO_UNSAFE("System::duplicate returned a new descriptor that only the result will close") {
+      return basic_owned_c_fd<System>::from_raw(*fd);
+    }
+  }
+
+  /**
    * @brief A sink that writes to the descriptor with `write_all`; write errors are dropped, as `sink` has no way to
    * report them.
    *
@@ -187,6 +329,16 @@ private:
 
   explicit basic_c_fd(int fd) noexcept : fd_(fd) {}
   basic_c_fd(int fd, const basic_owned_c_fd<System> &owner RELOCO_LIFETIMEBOUND) noexcept : fd_(fd), owner_(owner) {}
+
+  // Calls f again for as long as a signal interrupts it.
+  template <typename F> static auto uninterrupted(F f) noexcept {
+    for (;;) {
+      auto r = f();
+      if (r || r.error() != error::interrupted) {
+        return r;
+      }
+    }
+  }
 
   RELOCO_UNSAFE("only as_sink stores this trampoline, beside the number of an open descriptor")
   static void write_text(void *ctx, string_view text) noexcept {
@@ -289,8 +441,8 @@ struct posix_fd_system {
   static constexpr int standard_output = 1;
   static constexpr int standard_error = 2;
 
-  RELOCO_UNSAFE("callers pass a NUL-terminated path")
-  static result<int> open(const char *path, const fd_open_options &options) noexcept {
+  /** @brief The `open` flags for @p options, which must be `valid()`; always with `O_CLOEXEC`. */
+  [[nodiscard]] static int open_flags(const fd_open_options &options) noexcept {
     int flags = O_CLOEXEC;
     if (options.read && !options.write && !options.append) {
       flags |= O_RDONLY;
@@ -310,6 +462,12 @@ struct posix_fd_system {
     } else if (options.create) {
       flags |= O_CREAT;
     }
+    return flags;
+  }
+
+  RELOCO_UNSAFE("callers pass a NUL-terminated path")
+  static result<int> open(const char *path, const fd_open_options &options) noexcept {
+    const int flags = open_flags(options);
     for (;;) {
       const int fd = ::open(path, flags, static_cast<mode_t>(options.permissions));
       if (fd >= 0) {
@@ -339,12 +497,143 @@ struct posix_fd_system {
     return static_cast<std::size_t>(n);
   }
 
+  static result<std::size_t> read_at(int fd, std::uint64_t offset, span<std::byte> out) noexcept {
+    if (offset > max_offset) {
+      return reloco::unexpected(error::out_of_range);
+    }
+    ssize_t n = 0;
+    RELOCO_UNSAFE("pread writes at most out.size() bytes of out") {
+      n = ::pread(fd, out.data(), out.size(), static_cast<off_t>(offset));
+    }
+    if (n < 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    return static_cast<std::size_t>(n);
+  }
+
+  static result<std::size_t> write_at(int fd, std::uint64_t offset, span<const std::byte> bytes) noexcept {
+    if (offset > max_offset) {
+      return reloco::unexpected(error::out_of_range);
+    }
+    ssize_t n = 0;
+    RELOCO_UNSAFE("pwrite reads at most bytes.size() bytes of bytes") {
+      n = ::pwrite(fd, bytes.data(), bytes.size(), static_cast<off_t>(offset));
+    }
+    if (n < 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    return static_cast<std::size_t>(n);
+  }
+
+  static result<std::uint64_t> seek(int fd, seek_from position) noexcept {
+    if (position.offset() > std::numeric_limits<off_t>::max() ||
+        position.offset() < std::numeric_limits<off_t>::min()) {
+      return reloco::unexpected(error::out_of_range);
+    }
+    const int whence = position.whence() == seek_from::origin::start     ? SEEK_SET
+                       : position.whence() == seek_from::origin::current ? SEEK_CUR
+                                                                         : SEEK_END;
+    const off_t at = ::lseek(fd, static_cast<off_t>(position.offset()), whence);
+    if (at < 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    return static_cast<std::uint64_t>(at);
+  }
+
+  static result<file_metadata> metadata(int fd) noexcept {
+    struct stat info = {};
+    RELOCO_UNSAFE("fstat fills info") {
+      if (::fstat(fd, &info) != 0) {
+        return reloco::unexpected(from_errno(errno));
+      }
+    }
+    return to_metadata(info);
+  }
+
+  /** @brief A `stat` result as `file_metadata`. */
+  [[nodiscard]] static file_metadata to_metadata(const struct stat &info) noexcept {
+    file_metadata m;
+    m.size = static_cast<std::uint64_t>(info.st_size);
+    m.kind = kind_of(info.st_mode);
+    m.permissions = static_cast<unsigned>(info.st_mode) & 07777U;
+    m.device = static_cast<std::uint64_t>(info.st_dev);
+    m.inode = static_cast<std::uint64_t>(info.st_ino);
+    m.links = static_cast<std::uint64_t>(info.st_nlink);
+    m.user = info.st_uid;
+    m.group = info.st_gid;
+#if defined(__APPLE__)
+    const struct timespec modified = info.st_mtimespec;
+#else
+    const struct timespec modified = info.st_mtim;
+#endif
+    m.modified_seconds = static_cast<std::int64_t>(modified.tv_sec);
+    m.modified_nanoseconds = static_cast<std::uint32_t>(modified.tv_nsec);
+    return m;
+  }
+
+  static result<void> set_size(int fd, std::uint64_t size) noexcept {
+    if (size > max_offset) {
+      return reloco::unexpected(error::out_of_range);
+    }
+    return check(::ftruncate(fd, static_cast<off_t>(size)));
+  }
+
+  static result<void> sync(int fd, bool metadata_too) noexcept {
+#if defined(__APPLE__)
+    // fsync leaves the data in the drive's cache on macOS.
+    (void)metadata_too;
+    return check(::fcntl(fd, F_FULLFSYNC));
+#else
+    return check(metadata_too ? ::fsync(fd) : ::fdatasync(fd));
+#endif
+  }
+
+  static result<int> duplicate(int fd) noexcept {
+    // Not below 3, so the copy never becomes a standard descriptor.
+    const int copy = ::fcntl(fd, F_DUPFD_CLOEXEC, 3);
+    if (copy < 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    return copy;
+  }
+
   static result<void> close(int fd) noexcept {
     // The descriptor is released even when close fails; EINTR is not a failure (retrying could close another one).
     if (::close(fd) != 0 && errno != EINTR) {
       return reloco::unexpected(from_errno(errno));
     }
     return {};
+  }
+
+private:
+  static constexpr auto max_offset = static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
+
+  static result<void> check(int r) noexcept {
+    if (r < 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    return {};
+  }
+
+  static file_kind kind_of(mode_t mode) noexcept {
+    switch (mode & S_IFMT) {
+    case S_IFREG:
+      return file_kind::regular;
+    case S_IFDIR:
+      return file_kind::directory;
+    case S_IFLNK:
+      return file_kind::symlink;
+    case S_IFBLK:
+      return file_kind::block_device;
+    case S_IFCHR:
+      return file_kind::character_device;
+    case S_IFIFO:
+      return file_kind::fifo;
+    case S_IFSOCK:
+      return file_kind::socket;
+    default:
+      return file_kind::unknown;
+    }
   }
 };
 

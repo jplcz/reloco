@@ -25,9 +25,9 @@
  * buffer overflow read), not cryptographic secrecy**: both the
  * process-wide cookie and every instance's nonce live in the very same
  * address space as the data they protect, derived from ASLR-influenced
- * addresses rather than a hardware RNG (see
- * `security::generate_weak_nonce`/`security::detail::generate_weak_region_cookie`
- * in this file and `masked_pointer.hpp` respectively). An attacker who
+ * addresses and, for the cookie of a hosted POSIX build, the system's random
+ * generator (see `security::generate_weak_nonce` and
+ * `security::detail::generate_region_cookie` in this file). An attacker who
  * can read arbitrary process memory more than once can always recover
  * the cookie, the nonce, and therefore the plaintext. What this class
  * *does* guarantee is that a single snapshot of memory (one coredump, one
@@ -56,6 +56,7 @@
  */
 
 #include "detail/assert.hpp"
+#include "detail/system_random.hpp"
 #include "lifetime.hpp"
 #include "once_lock.hpp"
 
@@ -86,6 +87,15 @@ namespace detail {
   mix *= 0x94d049bb133111ebULL;
   mix ^= (mix >> 31);
   return mix;
+}
+
+/**
+ * @brief A process-wide cookie: the weak source, strengthened with system
+ * randomness where a hosted build has it (`detail/system_random.hpp`).
+ * Cookies made with different @p salt values differ even without it.
+ */
+[[nodiscard]] inline uint64_t generate_region_cookie(uint64_t salt) noexcept {
+  return reloco::detail::mix_system_random(generate_weak_region_cookie() ^ salt);
 }
 
 } // namespace detail

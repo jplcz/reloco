@@ -122,6 +122,23 @@ struct multi_threaded {};
 
 template <typename Platform, typename Threading = single_threaded> class basic_reactor;
 
+namespace detail {
+/**
+ * @brief What the handlers of a pinned object hold to reach it: its address, Send where the object is. A raw pointer
+ * is never Send (Rust: the `struct SendPtr(*mut T)` wrapper with its `unsafe impl Send`).
+ */
+template <typename T> class pinned_self {
+public:
+  RELOCO_UNSAFE("the object does not move, and outlives every copy: its own members hold them")
+  explicit pinned_self(T *self) noexcept : self_(self) {}
+  RELOCO_UNSAFE("self_ is the live object whose handler is running (see the constructor)")
+  T *operator->() const noexcept { return self_; }
+
+private:
+  T *self_;
+};
+} // namespace detail
+
 /** @brief Whether @p Reactor's callbacks may run on any of the threads that drive it, so they must be Send (checked
  * by reloco-send-sync through RELOCO_REQUIRE_SEND_IF), as Rust requires `F: Send` of what a multi-threaded runtime
  * runs. */
@@ -1052,7 +1069,8 @@ private:
 /** @brief One wait on an `io_event`: its callback runs (on the reactor, as a completion) when the event is set. */
 template <typename Reactor> class io_event_waiter {
 public:
-  explicit io_event_waiter(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept : done_(reactor) {}
+  explicit io_event_waiter(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
+      : reactor_(std::addressof(reactor)), done_(reactor) {}
   ~io_event_waiter() { (void)cancel(); }
   io_event_waiter(const io_event_waiter &) = delete;
   io_event_waiter &operator=(const io_event_waiter &) = delete;
@@ -1063,11 +1081,12 @@ public:
   }
 
   /** @brief Waits for @p ev: the callback is posted when it is set, at once if it already is. A waiter waits on one
-   * event at a time; waiting again first cancels the previous wait. */
+   * event at a time, of the same reactor; waiting again first cancels the previous wait. */
   void wait(const io_event<Reactor> &ev RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    RELOCO_ASSERT(ev.reactor_.get() == reactor_.get(), "io: event of another reactor");
     (void)cancel();
-    RELOCO_UNSAFE("ev.reactor_ was bound from a reference the event captures, so the reactor outlives it") {
-      ev.reactor_->wait_event(ev, const_cast<io_event_waiter &>(*this));
+    RELOCO_UNSAFE("reactor_ was bound from the constructor's lifetimebound reactor, which outlives the waiter") {
+      reactor_->wait_event(ev, const_cast<io_event_waiter &>(*this));
     }
   }
 
@@ -1075,21 +1094,26 @@ public:
    * a posted callback was taken back. */
   bool cancel() const noexcept {
     bool was = false;
-    if (event_ != nullptr) {
-      RELOCO_UNSAFE("event_ is set only while linked into a live event (an event unlinks its waiters before it dies), "
-                    "and its reactor outlives it") {
-        was = event_->reactor_->unlink_event_waiter(*event_, const_cast<io_event_waiter &>(*this));
-      }
+    // event_ is read under the lock only: a set() on another thread clears it.
+    RELOCO_UNSAFE("reactor_ was bound from the constructor's lifetimebound reactor, which outlives the waiter") {
+      was = reactor_->unlink_event_waiter(const_cast<io_event_waiter &>(*this));
     }
     return done_.cancel() || was;
   }
 
   /** @brief Linked into an event, its callback not yet posted. */
-  [[nodiscard]] bool waiting() const noexcept { return event_ != nullptr; }
+  [[nodiscard]] bool waiting() const noexcept {
+    RELOCO_UNSAFE(
+        "reactor_ was bound from the constructor's lifetimebound reactor, which outlives the waiter; the link "
+        "is read under the lock") {
+      return reactor_->read_locked(event_) != nullptr;
+    }
+  }
 
 private:
   friend Reactor;
 
+  value_ptr<const Reactor> reactor_;
   io_completion<Reactor> done_;
   RELOCO_UNSAFE("the waiter's links: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
@@ -1306,7 +1330,7 @@ public:
     // The handlers reach this signal through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("an io_timeout_signal does not move (it is neither copyable nor movable), and its timer and slot "
                   "die with it, so their handlers never run on a dead signal") {
-      auto *const self = this;
+      const detail::pinned_self<io_timeout_signal> self(this);
       timer_.on_expiry([self]() noexcept {
         self->expired_.store(true, std::memory_order_release);
         (void)self->signal_.emit();
@@ -2047,6 +2071,7 @@ private:
     bool now_set = false;
     {
       guard g(lock_);
+      (void)unlink_waiter_if_linked(w); // linked by a wait on another thread since the caller's cancel
       now_set = ev.set_;
       if (!now_set) {
         w.event_ = &ev;
@@ -2086,12 +2111,18 @@ private:
     w.event_ = nullptr;
     core_.remove_work();
   }
-  bool unlink_event_waiter(const event &ev, event_waiter &w) const noexcept {
+  bool unlink_event_waiter(event_waiter &w) const noexcept {
     guard g(lock_);
-    if (w.event_ != &ev) {
-      return false; // woken (or cancelled) meanwhile
+    return unlink_waiter_if_linked(w);
+  }
+  /** @brief Lock held: ends @p w's wait, if it has not been woken or cancelled meanwhile. */
+  bool unlink_waiter_if_linked(event_waiter &w) const noexcept {
+    if (w.event_ == nullptr) {
+      return false;
     }
-    unlink_waiter_locked(ev, w);
+    RELOCO_UNSAFE("a linked waiter's event is live (an event unlinks its waiters under the lock before it dies)") {
+      unlink_waiter_locked(*w.event_, w);
+    }
     return true;
   }
   void set_event(const event &ev) const noexcept {
@@ -2551,6 +2582,29 @@ struct RELOCO_UNSAFE(
     "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
     "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
     is_sync<io::io_completion<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename T>
+struct RELOCO_UNSAFE("only the pinned object's own handlers hold it, and they use the object where it is Send")
+    is_send<io::detail::pinned_self<T>> : is_send<T> {};
+template <typename Platform>
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
+    is_send<io::io_event<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
+    is_sync<io::io_event<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
+    is_send<io::io_event_waiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE(
+    "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "
+    "callback one invocation at a time; the handlers are Send, as every entry point that sets one requires")
+    is_sync<io::io_event_waiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 template <typename Platform>
 struct RELOCO_UNSAFE(
     "a multi-threaded reactor changes its state and its objects' only under its lock, and runs each "

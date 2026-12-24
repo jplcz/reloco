@@ -9,9 +9,10 @@
 
 set -eu
 
-export PKG_PATH="https://cdn.openbsd.org/pub/OpenBSD/$(uname -r)/packages/$(machine -a)/"
+# This mirror keeps the packages of older releases, which the main one drops.
+export PKG_PATH="https://ftp.eu.openbsd.org/pub/OpenBSD/$(uname -r)/packages/$(machine -a)/"
 
-pkg_add -Iz cmake ninja bash rsync git
+pkg_add -Iz cmake ninja bash rsync-- git python%3.11
 
 echo "== base compiler =="
 cc --version

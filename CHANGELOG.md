@@ -57,6 +57,16 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
 - `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
   capacity.
+- `c_fd`: `read_at`, `write_at`, `seek`, `metadata`, `set_size`, `sync_all`, `sync_data`, `try_clone`, ...
+- `memory_map.hpp`: `memory_map`, `memory_map_mut`, and `shared_memory_map(_mut)`, which map files safely.
+- `reloco/posix/`: sockets, addresses, name lookup and descriptor passing, child processes, directories, shared and
+  sealed memory, file locks, pipes, terminal modes, locked memory for secrets, and system random bytes.
+- `io`: cancelling or destroying an `event_waiter` while another thread sets its event no longer races (it could
+  crash). A waiter and its event must belong to the same reactor.
+- Clang 13 to 19 compile reloco again (`RELOCO_UNSAFE` expands to nothing there), and FreeBSD builds the pthread
+  backend.
+- Hosted POSIX builds mix system random bytes into the masking cookies of `masked_pointer`, `masked_byte_region` and
+  the tamper-protected values, whose cookies are now all different.
 - `command_line` (Rust's `std::env::args`): `main`'s `argv` as string views, with `has`, `value_of`,
   `integer_of<T>` (checked) and `positional`.
 - `shared_ptr` `try_get_mut`, `try_make_mut`, `try_unwrap`, `into_inner`, `unwrap_or_clone`,

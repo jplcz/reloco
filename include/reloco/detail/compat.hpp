@@ -65,6 +65,29 @@
 #define RELOCO_HAS_POSIX_FD 1
 #endif
 
+/** @brief `1` when reloco may use POSIX `mmap`: with `RELOCO_HAS_POSIX_FD`, where `<sys/mman.h>` exists. */
+#if RELOCO_HAS_POSIX_FD
+#if __has_include(<sys/mman.h>)
+#define RELOCO_HAS_POSIX_MMAP 1
+#endif
+#endif
+#ifndef RELOCO_HAS_POSIX_MMAP
+#define RELOCO_HAS_POSIX_MMAP 0
+#endif
+
+/**
+ * @brief `1` when reloco may use the rest of POSIX (sockets, processes, directories, terminals; `reloco/posix/`): with
+ * `RELOCO_HAS_POSIX_MMAP`, where `<sys/socket.h>` and `<spawn.h>` exist.
+ */
+#if RELOCO_HAS_POSIX_MMAP
+#if __has_include(<sys/socket.h>) && __has_include(<spawn.h>)
+#define RELOCO_HAS_POSIX_OS 1
+#endif
+#endif
+#ifndef RELOCO_HAS_POSIX_OS
+#define RELOCO_HAS_POSIX_OS 0
+#endif
+
 #if defined(__has_cpp_attribute)
 #define RELOCO_HAS_CPP_ATTRIBUTE(attribute) __has_cpp_attribute(attribute)
 #else

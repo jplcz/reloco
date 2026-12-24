@@ -116,7 +116,7 @@ public:
     RELOCO_UNSAFE(
         "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
         "with it, so they never run on a dead awaiter") {
-      auto *const self = this;
+      const detail::pinned_self<ready_awaiter> self(this);
       watch_.on_ready([self](io_events ev) noexcept { self->on_ready(ev); });
       if (cancel_) {
         slot_.on_cancel([self]() noexcept { self->on_cancel(); });
@@ -204,7 +204,7 @@ public:
     RELOCO_UNSAFE(
         "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
         "with it, so they never run on a dead awaiter") {
-      auto *const self = this;
+      const detail::pinned_self<sleep_awaiter> self(this);
       timer_.on_expiry([self]() noexcept { self->on_expiry(); });
       if (cancel_) {
         slot_.on_cancel([self]() noexcept { self->on_cancel(); });
@@ -297,7 +297,7 @@ public:
     RELOCO_UNSAFE(
         "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
         "with it, so they never run on a dead awaiter") {
-      auto *const self = this;
+      const detail::pinned_self<event_awaiter> self(this);
       waiter_.on_set([self]() noexcept { self->on_set(); });
       if (cancel_) {
         slot_.on_cancel([self]() noexcept { self->on_cancel(); });
@@ -424,7 +424,7 @@ public:
     RELOCO_UNSAFE(
         "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
         "with it, so they never run on a dead awaiter") {
-      auto *const self = this;
+      const detail::pinned_self<timeout_awaiter> self(this);
       timer_.on_expiry([self]() noexcept {
         self->expired_.store(true, std::memory_order_release);
         (void)self->signal_.emit();
@@ -715,6 +715,7 @@ private:
  * task was made; the `co_await` on the group could, and checked every task Send where one of them may finish on
  * another thread (rule T4). This type carries that to the child.
  */
+// Name Task when making one: clang deduces it only since version 17.
 template <typename Task> struct joined_task {
   Task task;
 };
@@ -760,7 +761,11 @@ private:
   template <std::size_t I> void start() noexcept {
     bool started = false;
     RELOCO_UNSAFE("await_suspend runs once: each task is handed to its child once, and tasks_ is not used after") {
-      started = detail::when_all_child<I>(state_, detail::joined_task{std::move(tasks_.template get<I>())}).started;
+      started =
+          detail::when_all_child<I>(state_,
+                                    detail::joined_task<std::remove_reference_t<decltype(tasks_.template get<I>())>>{
+                                        std::move(tasks_.template get<I>())})
+              .started;
     }
     if (!started) {
       state_.results.template get<I>() = reloco::unexpected(error::allocation_failed);
@@ -841,7 +846,7 @@ public:
 
       bool started = false;
       RELOCO_UNSAFE("await_suspend runs once: each task is handed to its child once, and tasks_ is not used after") {
-        started = detail::when_any_child(state_, detail::joined_task{std::move(tasks_[i])}, i).started;
+        started = detail::when_any_child(state_, detail::joined_task<reloco::task<T>>{std::move(tasks_[i])}, i).started;
       }
       if (!started) {
         state_.join.arrive();
@@ -927,6 +932,23 @@ struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run
                      "borrowed reactor and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
                      "was checked Send where it suspended (await_suspend requires it, rule T4)")
     is_sync<io::sleep_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed event and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_send<io::event_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("under a multi-threaded reactor the awaiter's callbacks run on whichever thread drives it, one at "
+                     "a time: wait_sync's countdown orders the setup and the one event that ends the wait; the "
+                     "borrowed event and cancel signal are Sync and outlive the awaiter; the coroutine it resumes "
+                     "was checked Send where it suspended (await_suspend requires it, rule T4)")
+    is_sync<io::event_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform, typename Inner>
+struct RELOCO_UNSAFE(
+    "its own callbacks only set an atomic flag and emit a signal, which any thread may do; the borrowed "
+    "reactor and signal are Sync and outlive it; the rest is the wrapped awaitable")
+    is_send<io::timeout_awaiter<io::basic_reactor<Platform, io::multi_threaded>, Inner>> : is_send<Inner> {};
 
 } // namespace reloco
 

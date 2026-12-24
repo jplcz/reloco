@@ -13,7 +13,8 @@
 //    parameter (string_view(p, n), string(p), span(p, n), unique_ptr(p), reset(p), shared_ptr's aliasing
 //    constructor, ...), unless the argument is a string literal or null. span's iterator-pair constructors too.
 //  * Iterators: dereferencing, stepping and subtracting a standard iterator, and container members that take one
-//    (erase(pos), insert(pos, ...)). Range-for and the algorithms walk them for the code, and stay safe.
+//    (erase(pos), insert(pos, ...)). Range-for and the algorithms walk them for the code, and stay safe. An output
+//    iterator (an inserter, ostream_iterator) is not: its `*` gives itself and its `++` does nothing.
 //
 // Checked alternatives stay safe: at(), value(), find(), get(), comparisons, size(), empty(), range-for.
 //
@@ -27,10 +28,12 @@
 
 #include <array>
 #include <deque>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
 #include <span>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -95,6 +98,23 @@ void bad_iterator_steps(const std::vector<int> &v) {
   ++it;            // expect: reloco-unsafe
   sink(*it);       // expect: reloco-unsafe
   sink(v.end() - v.begin()); // expect: reloco-unsafe
+}
+
+// case: good output_iterator_steps
+// `*it` on an output iterator gives the iterator itself and `++it` does nothing: neither can go out of bounds.
+void good_output_iterator_steps(std::vector<int> &v, std::ostringstream &os) {
+  std::back_insert_iterator<std::vector<int>> in(v);
+  *in = 1;
+  ++in;
+  std::ostream_iterator<int> out(os, " ");
+  *out++ = 2;
+}
+
+// case: bad input_stream_iterator_dereference
+// An input stream iterator at the end of its stream has no value to give (Rust's `next()` returns `None`).
+void bad_input_stream_iterator_dereference(std::istringstream &is) {
+  std::istream_iterator<int> it(is);
+  sink(*it); // expect: reloco-unsafe
 }
 
 // case: good range_for_and_algorithms

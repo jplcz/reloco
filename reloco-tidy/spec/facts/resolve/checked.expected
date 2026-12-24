@@ -1,0 +1,4 @@
+checked.rfacts:7:1: cannot read the facts file: No such file or directory
+checked.rfacts:10:9: `app::widget` is declared in the code being checked: facts files describe only code reloco-tidy does not check; annotate it in its source instead
+checked.rfacts:11:9: `app::panel` is declared in the code being checked: facts files describe only code reloco-tidy does not check; annotate it in its source instead
+checked.rfacts:12:11: `app::helper` is declared in the code being checked: facts files describe only code reloco-tidy does not check; annotate it in its source instead

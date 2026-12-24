@@ -486,4 +486,38 @@ TYPED_TEST(IoThreadsTest, CancelSignalFromAnotherThread) {
     EXPECT_EQ(runs.load(), n);
   }
 }
+
+// A waiter cancelled, asked, or destroyed while another thread sets its event.
+TYPED_TEST(IoThreadsTest, EventWaiterCancelledWhileTheEventIsSet) {
+  using reactor_type = typename TestFixture::reactor;
+  this->start_threads();
+  std::atomic<bool> stop{false};
+  std::atomic<int> runs{0};
+  {
+    typename reactor_type::event ev(this->r);
+    auto scope = reloco::scope([&](reloco::thread_scope &threads) noexcept {
+      auto setter = threads.spawn([&ev, &stop]() noexcept {
+        while (!stop.load()) {
+          ev.set();
+          ev.reset();
+        }
+      });
+      ASSERT_TRUE(setter.has_value());
+      for (int i = 0; i < 5000; ++i) {
+        typename reactor_type::event_waiter w(this->r);
+        w.on_set([&runs]() noexcept { runs.fetch_add(1); });
+        w.wait(ev);
+        (void)w.waiting();
+        if (i % 2 == 0) {
+          (void)w.cancel();
+          EXPECT_FALSE(w.waiting());
+        } // else destroyed while it may be waiting
+      }
+      stop.store(true);
+    });
+    ASSERT_TRUE(scope.has_value());
+  }
+  this->stop_threads();
+  EXPECT_LE(runs.load(), 5000);
+}
 #endif

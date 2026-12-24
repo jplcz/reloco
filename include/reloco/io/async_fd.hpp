@@ -111,7 +111,7 @@ public:
     RELOCO_UNSAFE(
         "this awaiter does not move while suspended (its coroutine frame holds it), and what holds its handlers dies "
         "with it, so they never run on a dead awaiter") {
-      auto *const self = this;
+      const io::detail::pinned_self<fd_awaiter> self(this);
       watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
       if (cancel_) {
         slot_.on_cancel([self]() noexcept { self->on_cancel(); });

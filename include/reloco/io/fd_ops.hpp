@@ -492,7 +492,7 @@ private:
     // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("this operation does not move once initialized, and its watch, completion and slot die with it, "
                   "so their handlers never run on a dead operation") {
-      auto *const self = this;
+      const io::detail::pinned_self<fd_operation> self(this);
       watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
       completion_.on_run([self]() noexcept { self->deliver(); });
       slot_.on_cancel([self]() noexcept { self->request_cancel(); });

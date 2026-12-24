@@ -10,7 +10,7 @@
 set -eu
 
 env ASSUME_ALWAYS_YES=yes pkg bootstrap -f
-pkg install -y cmake ninja bash rsync git
+pkg install -y cmake ninja bash rsync git python3
 
 echo "== base compiler =="
 cc --version

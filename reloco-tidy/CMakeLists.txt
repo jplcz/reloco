@@ -65,11 +65,24 @@ endforeach()
 find_package(Clang REQUIRED CONFIG PATHS "${_reloco_tidy_root}/lib/cmake/clang" NO_DEFAULT_PATH)
 message(STATUS "reloco-tidy: LLVM ${LLVM_PACKAGE_VERSION} at ${_reloco_tidy_root}")
 
+# std.rfacts is built into the plugin; diagnostics about it name the source file.
+set(_reloco_tidy_std_facts "${CMAKE_CURRENT_SOURCE_DIR}/facts/std.rfacts")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_reloco_tidy_std_facts}")
+file(READ "${_reloco_tidy_std_facts}" _reloco_tidy_std_text)
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/StdFacts.inc.tmp"
+     "constexpr const char stdFactsPath[] = \"${_reloco_tidy_std_facts}\";\n"
+     "constexpr const char stdFactsText[] = R\"rfacts(${_reloco_tidy_std_text})rfacts\";\n")
+configure_file("${CMAKE_CURRENT_BINARY_DIR}/StdFacts.inc.tmp" "${CMAKE_CURRENT_BINARY_DIR}/generated/StdFacts.inc"
+               COPYONLY)
+
 add_library(reloco-tidy MODULE
     src/Module.cpp
     src/AnnotationCheck.cpp
     src/AtomicContextCheck.cpp
     src/Facts.cpp
+    src/FactsDsl.cpp
+    src/FactDb.cpp
+    src/FactsCheck.cpp
     src/StaticString.cpp
     src/StdModel.cpp
     src/Mir.cpp
@@ -87,10 +100,19 @@ set_target_properties(reloco-tidy PROPERTIES
     PREFIX "lib" OUTPUT_NAME "reloco-tidy")
 target_include_directories(reloco-tidy SYSTEM PRIVATE "${LLVM_INCLUDE_DIRS}" "${CLANG_INCLUDE_DIRS}"
                            "${_reloco_tidy_root}/include")
-target_include_directories(reloco-tidy PRIVATE src)
+target_include_directories(reloco-tidy PRIVATE src "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_options(reloco-tidy PRIVATE -fno-rtti -Wall -Wextra -Wno-missing-field-initializers)
 # clang-tidy provides the Clang and LLVM symbols; the module binds to them when loaded.
 target_compile_definitions(reloco-tidy PRIVATE RELOCO_TIDY_LLVM_MAJOR=${LLVM_VERSION_MAJOR})
+
+# reloco-facts: the facts-file tool (docs/reloco-tidy-facts.md). It shares the facts-file sources with the plugin and
+# links LLVM itself, as it runs on its own rather than inside clang-tidy.
+add_executable(reloco-facts tools/reloco-facts.cpp src/FactsDsl.cpp)
+set_target_properties(reloco-facts PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+target_include_directories(reloco-facts SYSTEM PRIVATE "${LLVM_INCLUDE_DIRS}")
+target_include_directories(reloco-facts PRIVATE src)
+target_compile_options(reloco-facts PRIVATE -fno-rtti -Wall -Wextra -Wno-missing-field-initializers)
+target_link_libraries(reloco-facts PRIVATE LLVM)
 
 enable_testing()
 find_program(_reloco_tidy_bin NAMES clang-tidy-${RELOCO_TIDY_LLVM_VERSION} clang-tidy
@@ -106,6 +128,12 @@ if(_reloco_tidy_bin AND _reloco_tidy_clang AND Python3_FOUND)
                    --clang-tidy "${_reloco_tidy_bin}" --plugin "$<TARGET_FILE:reloco-tidy>"
                    --clang "${_reloco_tidy_clang}" --report "${CMAKE_CURRENT_BINARY_DIR}/spec-report.md")
   set_tests_properties(reloco_tidy_spec PROPERTIES TIMEOUT 1800)
+  # Facts files (spec/facts): the parser's canonical forms and syntax errors, and the resolver's matches and
+  # reports against a stand-in library.
+  add_test(NAME reloco_tidy_facts
+           COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/spec/facts/run_facts.py"
+                   --tool "$<TARGET_FILE:reloco-facts>" --clang-tidy "${_reloco_tidy_bin}"
+                   --plugin "$<TARGET_FILE:reloco-tidy>")
   # The library rules (reloco's own headers) and the ported rustc UI tests.
   foreach(_set IN ITEMS library rustc)
     file(GLOB _reloco_tidy_rules CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/spec/${_set}/*.cpp")

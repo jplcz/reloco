@@ -87,6 +87,15 @@ def parse(path):
     return cases
 
 
+STANDARD = re.compile(r"^//\s*std:\s*(?P<std>c\+\+\d+)\b", re.M)
+
+
+def standard_of(path):
+    """The language standard a spec file asks for (`// std: c++23`), C++20 by default."""
+    m = STANDARD.search(path.read_text())
+    return "-std=" + (m.group("std") if m else "c++20")
+
+
 def include_flags(path, args):
     flags = [f"-I{Path(__file__).resolve().parent}", f"-I{path.parent}"]
     if args.include:
@@ -103,7 +112,7 @@ def owner(cases, line):
 
 def static_check(path, cases, args):
     cmd = [args.clang_tidy, f"--load={args.plugin}", f"--checks=-*,{checks_of(path)}", "--quiet", str(path), "--",
-           "-std=c++20", "-fno-exceptions", *include_flags(path, args)]
+           standard_of(path), "-fno-exceptions", *include_flags(path, args)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     prelude = []
     found = {}
@@ -159,7 +168,7 @@ def runtime_check(path, cases, args, tmp):
         main.write_text(f'#include "{path}"\n#include <cstring>\nint main(int argc, char **argv) {{\n'
                         f'  if (argc < 2) return 2;\n{table}\n  return 3;\n}}\n')
         exe = Path(tmp) / f"{path.stem}_{mode}"
-        cmd = [args.clang, "-std=c++20", "-fno-exceptions", "-g", "-O0", "-fno-omit-frame-pointer", "-pthread", *flags,
+        cmd = [args.clang, standard_of(path), "-fno-exceptions", "-g", "-O0", "-fno-omit-frame-pointer", "-pthread", *flags,
                "-w", *include_flags(path, args), str(main), "-o", str(exe)]
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
         if proc.returncode != 0:

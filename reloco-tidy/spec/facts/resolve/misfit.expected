@@ -1,0 +1,17 @@
+misfit.rfacts:7:8: names no C type of its header: `z_stream_t`
+misfit.rfacts:8:22: parameter `crc` is `unsigned int` in C++, which is not a reference or a pointer
+misfit.rfacts:9:33: the element count `size` is no parameter
+misfit.rfacts:11:29: parameter `strm` is `z_stream *` in C++, which is not of the kind `c_int` names
+misfit.rfacts:11:43: parameter `level` is `int` in C++, which is not of the kind `f32` names
+misfit.rfacts:12:11: names no function of its header: `inflateInit`
+misfit.rfacts:18:13: `tiny::element` has no member `nmae`
+misfit.rfacts:19:13: no overload of `tiny::element::set_name` takes 2 parameters
+misfit.rfacts:21:26: `Sendable` is no kind or trait: a kind is one of owner, shared, view, writer, erased, guard, pinned, plain, or one a `kind` item declares
+misfit.rfacts:22:28: undeclared lifetime 'b
+misfit.rfacts:23:35: parameter `name` is `const char *` in C++, which points to const: write `*const`
+misfit.rfacts:24:13: no overload of `tiny::document::find` has the parameter types the pattern names
+misfit.rfacts:25:5: the result borrows `other`, which is no parameter
+misfit.rfacts:27:9: `tiny::small_vector` has 2 template parameters, the entry names 1
+misfit.rfacts:28:9: names no class of its header: `tiny::missing`
+misfit.rfacts:29:3: a `where` clause is `I has type NAME`, `I has member NAME` or `I derives from NAME`
+misfit.rfacts:30:9: unknown predicate `consty`

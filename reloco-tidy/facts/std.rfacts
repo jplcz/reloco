@@ -1,0 +1,328 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The standard library's facts (docs/reloco-tidy-facts.md), loaded before every project facts file. The standard
+// headers cannot carry reloco's annotations, and their bodies differ between libstdc++, libc++ and the MSVC STL
+// (union storage, allocator layers, out-of-line code), so the classes are stated here, the way Rust's std declares
+// its lifetimes:
+//
+//  * owners (vector, string, map, optional, unique_ptr, ...): own their elements and carry what the elements carry.
+//    A reference, pointer, iterator or view they return borrows the owner (Vec::iter, &v[i]); a value they return
+//    copies an element. Non-const members other than accessors change the owner; members that take elements store
+//    what those elements carry, never the argument itself.
+//  * co-owners (shared_ptr, weak_ptr): a copy is another owner, not a borrow (Rc::clone). What they return borrows
+//    them, as Rc's Deref does.
+//  * views (string_view, span, reference_wrapper, initializer_list): borrow what they are built from; what they
+//    return borrows the viewed memory, not the view (&'a str is Copy).
+//  * writers: Rust's &mut holders. Inserters write their container (Extend through &mut Vec), stream iterators read
+//    or write their stream, streams and buffers over memory or another stream write it (Cursor<&mut [u8]>,
+//    BufWriter<&mut W>).
+//  * type-erased callables and values (function, any): may hold anything.
+//
+// Classes not listed (iterators, range adaptors, locks' internals) are derived from their bodies, as user code is.
+
+// Members of an owner that hand out access without changing it, their non-const overloads included.
+set accessors = { begin, end, rbegin, rend, cbegin, cend, crbegin, crend, data, c_str, at, front, back, top, str,
+                  view, rdbuf, find, lower_bound, upper_bound, equal_range, contains, count, get, "operator*",
+                  "operator->", "operator[]", value, error, get_deleter, base, keys, values };
+
+// What an owner's, a co-owner's or a type-erased value's members do to it: an accessor hands out access, any other
+// non-const member changes it. The first rule that matches a member wins.
+kind access {
+  fn accessors(&self, ..);
+  fn (non_const)(&mut self, ..);
+}
+kind owning: owner, access;
+kind co_owning: shared, access;
+kind erasing: erased, access;
+// A map's `operator[]` inserts what it does not find.
+kind mapping: owning {
+  fn "operator[]"(&mut self, ..);
+}
+
+// A view changes only by being pointed elsewhere; nothing else it does writes it.
+kind viewing<'a>: view<'a> {
+  fn { "operator=", remove_prefix, remove_suffix, swap }(&mut self, ..);
+  fn (non_const)(&self, ..);
+}
+// A writer keeps what its setters are given (a stream's buffer and tied stream, a span buffer's memory), and every
+// other non-const member writes or reads on (a read advances the stream).
+kind writing<'a>: writer<'a> {
+  fn { rdbuf, tie, span, init, set_rdbuf }(&mut self, x: &'a _);
+  fn (non_const)(&mut self, ..);
+}
+
+// The standard library's unchecked operations (Rust's get_unchecked, unwrap_unchecked, from_raw_parts), each kind
+// added to the classes it applies to. They come after the classes' access kinds, which state the receivers.
+kind unchecked_elements {
+  unsafe("an unchecked element access") fn { "operator[]", front, back, top }(&self, ..);
+  unsafe("an unchecked element access") fn { pop_front, pop_back, pop }(&mut self, ..);
+}
+kind unchecked_deref {
+  unsafe("an unchecked dereference of what may be null or empty")
+  fn { "operator*", "operator->", "operator[]", error }(&self, ..);
+}
+// A raw pointer is trusted to point at what the member reads or writes; a literal or null needs no trust.
+kind trusts_pointers {
+  unsafe("a standard member that trusts a raw pointer or iterator") fn (takes(ptr))(..) accepts(literal, null);
+}
+// An iterator argument is trusted to belong to this container (`v.erase(other.begin())`).
+kind trusts_iterators {
+  unsafe("a standard member that trusts a raw pointer or iterator") fn (member, takes(iterator))(..);
+}
+kind sequence: owning, unchecked_elements, trusts_pointers, trusts_iterators;
+kind associative: owning, trusts_pointers, trusts_iterators;
+kind associative_map: mapping, trusts_pointers, trusts_iterators;
+kind view_sequence: viewing, unchecked_elements, trusts_pointers, trusts_iterators;
+
+unsafe extern "C++" namespace std {
+  // sequences and strings
+  class vector: sequence;
+  class deque: sequence;
+  class list: sequence;
+  class forward_list: sequence;
+  class array: sequence;
+  class inplace_vector: sequence;
+  class hive: associative;
+  class basic_string: sequence;
+  class valarray: sequence;
+  class basic_stringbuf: owning;
+  class basic_stringstream: owning;
+  class basic_istringstream: owning;
+  class basic_ostringstream: owning;
+
+  // associative
+  class map: associative_map;
+  class multimap: associative;
+  class set: associative;
+  class multiset: associative;
+  class flat_map: associative_map;
+  class flat_multimap: associative;
+  class flat_set: associative;
+  class flat_multiset: associative;
+  class unordered_map: associative_map;
+  class unordered_multimap: associative;
+  class unordered_set: associative;
+  class unordered_multiset: associative;
+
+  // Synchronization primitives (Rust's Mutex, AtomicUsize, Condvar, ...): they change through shared access,
+  // atomically or under their own lock. libstdc++ declares the atomics' members in __atomic_base and __atomic_float.
+  class atomic: sync_primitive, Send, Sync;
+  class atomic_flag: sync_primitive, Send, Sync;
+  class __atomic_base: sync_primitive, Send, Sync;
+  class __atomic_float: sync_primitive, Send, Sync;
+  class once_flag: sync_primitive, Send, Sync;
+  class mutex: sync_primitive, Send, Sync;
+  class recursive_mutex: sync_primitive, Send, Sync;
+  class timed_mutex: sync_primitive, Send, Sync;
+  class recursive_timed_mutex: sync_primitive, Send, Sync;
+  class shared_mutex: sync_primitive, Send, Sync;
+  class shared_timed_mutex: sync_primitive, Send, Sync;
+  class condition_variable: sync_primitive, Send, Sync;
+  class condition_variable_any: sync_primitive, Send, Sync;
+  class latch: sync_primitive, Send, Sync;
+  class barrier: sync_primitive, Send, Sync;
+  class counting_semaphore: sync_primitive, Send, Sync;
+  class stop_source: sync_primitive, Send, Sync;
+  class stop_token: sync_primitive, Send, Sync;
+  // A thread handle may be moved and shared between threads (Rust's JoinHandle), but its join() and detach() are not
+  // synchronized: two callers race, so it is no primitive.
+  class thread: Send, Sync;
+  class jthread: Send, Sync;
+
+  // a fixed set of bits: no kind (it holds no borrow), only its unchecked access
+  class bitset: unchecked_elements, trusts_pointers, trusts_iterators;
+
+  // adaptors
+  class queue: sequence;
+  class stack: sequence;
+  class priority_queue: sequence;
+
+  // single values
+  class optional: owning, unchecked_deref;
+  class expected: owning, unchecked_deref;
+  class variant: owning;
+  class tuple: owning;
+  class pair: owning;
+  class unique_ptr: owning, unchecked_deref, trusts_pointers;
+  class indirect: owning;
+  class polymorphic: owning;
+  class future: owning;
+  class promise: owning;
+  class basic_regex: owning;
+
+  // file streams own the file they open (Rust's File): the path is copied into the open call
+  class basic_filebuf: owning;
+  class basic_ifstream: owning;
+  class basic_ofstream: owning;
+  class basic_fstream: owning;
+
+  // type erased
+  class function: erasing;
+  class move_only_function: erasing;
+  class copyable_function: erasing;
+  class any: erasing;
+  class packaged_task: erasing;
+
+  // co-owners; libstdc++ declares shared_ptr's members in __shared_ptr and __shared_ptr_access
+  class shared_ptr: co_owning, unchecked_deref, trusts_pointers;
+  class weak_ptr: co_owning;
+  class __shared_ptr: co_owning, unchecked_deref, trusts_pointers;
+  class __shared_ptr_access: co_owning, unchecked_deref;
+  class __weak_ptr: co_owning;
+  class shared_future: co_owning;
+
+  // views
+  class basic_string_view: view_sequence;
+  class span: view_sequence {
+    unsafe("a standard member that trusts a raw pointer or iterator") fn "span(_, _)"(..);
+  }
+  class mdspan: view_sequence;
+  class reference_wrapper: viewing;
+  class initializer_list: viewing;
+  class function_ref: viewing;
+  class sub_match: viewing;
+  class match_results: viewing;
+  class atomic_ref: viewing, sync_primitive, Send, Sync;
+  class lock_guard: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
+  class scoped_lock: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
+  class unique_lock: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
+  class shared_lock: viewing, !Send("a lock guard must release its lock on the thread that took it"), Sync;
+
+  // writers; a synchronized stream hands what it holds to the wrapped one when destroyed. The stream bases hold
+  // their buffer; the file and string streams derived from them own theirs (above), and what the bases' members do
+  // is stated here, never derived from their bodies.
+  class back_insert_iterator: writing {
+    safe fn { "operator*", "operator++" }(&mut self, ..); // `*it` is the iterator, `++it` does nothing
+  }
+  class front_insert_iterator: writing {
+    safe fn { "operator*", "operator++" }(&mut self, ..); // `*it` is the iterator, `++it` does nothing
+  }
+  class insert_iterator: writing {
+    safe fn { "operator*", "operator++" }(&mut self, ..); // `*it` is the iterator, `++it` does nothing
+  }
+  class istream_iterator: writing;
+  class ostream_iterator: writing {
+    safe fn { "operator*", "operator++" }(&mut self, ..); // `*it` is the iterator, `++it` does nothing
+  }
+  class istreambuf_iterator: writing;
+  class ostreambuf_iterator: writing {
+    safe fn { "operator*", "operator++" }(&mut self, ..); // `*it` is the iterator, `++it` does nothing
+  }
+  class basic_spanbuf: writing;
+  class basic_ispanstream: writing;
+  class basic_ospanstream: writing;
+  class basic_spanstream: writing;
+  class basic_syncbuf: writing, drop_uses;
+  class basic_osyncstream: writing, drop_uses;
+  class basic_ios: writing;
+  class basic_istream: writing;
+  class basic_ostream: writing;
+  class basic_iostream: writing;
+}
+
+unsafe extern "C++" namespace std::ranges {
+  class single_view: owning;
+  class owning_view: owning;
+  class ref_view: viewing;
+  class subrange: viewing;
+}
+
+// A path and an entry own their text; a directory iterator co-owns its directory stream (Rust's ReadDir), so what
+// `*` and `->` give borrows the iterator, never the path it was opened from.
+unsafe extern "C++" namespace std::filesystem {
+  class path: owning;
+  class directory_entry: owning;
+  class directory_iterator: co_owning;
+  class recursive_directory_iterator: co_owning;
+}
+
+// Free functions whose result is stated rather than derived.
+unsafe extern "C++" namespace std {
+  // The result is the argument itself, and the argument is only read (`std::addressof(x)` is Rust's `&raw const x`;
+  // a write through the result is a write where it happens).
+  safe fn { addressof, ref, cref, as_const }(x: &_) -> borrows x;
+  // Results that refer to an argument itself: wrappers, element access, and the comparisons that return one of
+  // their arguments (`const int &m = std::max(a, 1)` dangles).
+  safe fn { launder, tie, forward_as_tuple, get, get_if, begin, end, cbegin, cend, rbegin, rend, crbegin, crend, data,
+            min, max, clamp, minmax, back_inserter, front_inserter, inserter }(args: ..) -> borrows args;
+  // Algorithms that write to an output iterator return that iterator, advanced: the result is a copy of the output
+  // argument, never of the input range (`it = std::copy(sv.begin(), sv.end(), it)` keeps nothing of sv). The output
+  // parameter is the one the library names so; `move` with one argument is the cast, not the algorithm.
+  safe fn { copy, copy_if, copy_n, copy_backward, "move(_, _, ..)", move_backward, transform, replace_copy,
+            replace_copy_if, remove_copy, remove_copy_if, unique_copy, reverse_copy, rotate_copy, merge, set_union,
+            set_intersection, set_difference, set_symmetric_difference, partition_copy, inclusive_scan,
+            exclusive_scan, partial_sum, adjacent_difference, uninitialized_copy, uninitialized_move,
+            uninitialized_copy_n }<O>(.., out: named(result, dest, d_first, out)) -> O;
+  safe fn { fill_n, generate_n, uninitialized_fill_n }<O>(.., out: named(first, dest)) -> O;
+  // Results built from copies of the arguments, or iterators copied from iterator arguments.
+  safe fn { make_unique, make_shared, allocate_shared, make_optional, make_pair, make_tuple, make_unique_for_overwrite,
+            make_shared_for_overwrite, make_any, make_from_tuple, make_move_iterator, make_reverse_iterator, next,
+            prev, to_address, construct_at, as_bytes, as_writable_bytes, move_if_noexcept, find, find_if,
+            find_if_not, find_end, find_first_of, adjacent_find, search, search_n, lower_bound, upper_bound,
+            partition_point, equal_range, mismatch, min_element, max_element, minmax_element, is_sorted_until,
+            is_heap_until, remove, remove_if, unique, partition, stable_partition, rotate, shift_left, shift_right,
+            partial_sort_copy, iota }<T>(args: ..) -> T;
+}
+
+unsafe extern "C++" namespace std::filesystem {
+  // A directory iterator's range access gives the iterator itself.
+  safe fn { begin, end }(args: ..) -> borrows args;
+}
+
+// What frees its argument: a deleter, every allocator's `deallocate(p, n)` (the first pointer), and allocator_traits,
+// which takes the allocator first.
+unsafe extern "C++" namespace std {
+  impl<T> default_delete<T> {
+    safe fn "operator()"(&self, p: Owned<T>);
+  }
+  impl<A> allocator_traits<A> {
+    unsafe("frees memory the allocator gave out, which must not be used again")
+    fn deallocate(a: &mut A, p: Owned<_>, n: usize);
+  }
+  impl<C> C {
+    fn deallocate(&mut self, p: Owned<_>, ..);
+  }
+}
+unsafe extern "C++" namespace std::pmr {
+  impl<C> C {
+    fn deallocate(&mut self, p: Owned<_>, ..);
+  }
+}
+
+// The C library's releases: each frees (or unmaps, or closes and frees) what its first parameter points to; `realloc`
+// gives it up too, as Rust's `realloc` takes the old allocation.
+unsafe extern "C" {
+  // POSIX and C11 synchronization objects: built to be shared between threads and changed through shared access.
+  type pthread_mutex_t: sync_primitive, Send, Sync;
+  type pthread_cond_t: sync_primitive, Send, Sync;
+  type pthread_rwlock_t: sync_primitive, Send, Sync;
+  type pthread_spinlock_t: sync_primitive, Send, Sync;
+  type pthread_barrier_t: sync_primitive, Send, Sync;
+  type pthread_once_t: sync_primitive, Send, Sync;
+  type sem_t: sync_primitive, Send, Sync;
+  type mtx_t: sync_primitive, Send, Sync;
+  type cnd_t: sync_primitive, Send, Sync;
+  type once_flag: sync_primitive, Send, Sync;
+  // glibc's records behind those typedefs
+  type __pthread_mutex_s: sync_primitive, Send, Sync;
+  type __pthread_cond_s: sync_primitive, Send, Sync;
+  type __pthread_rwlock_arch_t: sync_primitive, Send, Sync;
+  type __pthread_internal_list: sync_primitive, Send, Sync;
+  type __pthread_internal_slist: sync_primitive, Send, Sync;
+
+  unsafe("the C allocator: the memory must not be used again") fn { free, realloc }(p: Owned<_>, ..);
+  safe fn { reallocarray, reallocf, _aligned_free, _aligned_realloc, aligned_free, free_sized, free_aligned_sized, fclose,
+            pclose, closedir, freeaddrinfo, freeifaddrs, globfree, regfree, freelocale, munmap, dlclose, iconv_close,
+            if_freenameindex }(p: Owned<_>, ..);
+}
+
+// A standard library iterator (any std class with an `iterator_category`, other than the classes listed above) is
+// pointer-like: its `*`, `->` and `[]` hand out what it points into, the container it borrows, not the iterator
+// itself; also when their bodies are not instantiated in the translation unit.
+unsafe extern "C++" namespace std {
+  impl<I> I where I has type iterator_category {
+    fn { "operator*", "operator->", "operator[]" }(&self, ..) -> borrows *self;
+  }
+}
