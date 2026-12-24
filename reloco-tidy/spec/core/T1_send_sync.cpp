@@ -21,9 +21,12 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <array>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -261,4 +264,71 @@ void good_send_callback_of_multi_threaded_loop() {
   t1::event_loop<t1::multi_policy> loop;
   const t1::counted c;
   t1::async_wait(loop, [&c]() { sink(c.get()); });
+}
+
+namespace t1_impls {
+// A polymorphic class, whose objects may be of any derived class at run time, and a final one, which may not.
+struct shape {
+  virtual ~shape() = default;
+  virtual long area() const { return 1; }
+};
+struct square final : shape {
+  long area() const override { return 4; }
+};
+} // namespace t1_impls
+
+// case: good mutable_span_of_unsync_elements_to_thread
+// span<T> is &mut [T]: Send when T is, as memo is (std.rfacts: `impl<T> Send for span<T> where T: Send`).
+void good_mutable_span_of_unsync_elements_to_thread() {
+  std::array<t1::memo, 2> m;
+  toy::thread_scope([&m](const toy::scope &s) {
+    const std::span<t1::memo> sp(m);
+    s.spawn([sp]() { sink(static_cast<long>(sp.size())); });
+  });
+}
+
+// case: bad const_span_of_unsync_elements_to_thread
+// span<const T> is &[T]: Send only when T is Sync, which memo is not.
+void bad_const_span_of_unsync_elements_to_thread() {
+  const std::array<t1::memo, 2> m;
+  toy::thread_scope([&m](const toy::scope &s) {
+    const std::span<const t1::memo> sp(m);
+    s.spawn([sp]() { sink(static_cast<long>(sp.size())); }); // expect: reloco-send-sync
+  });
+}
+
+// case: good mutable_reference_wrapper_to_thread
+// reference_wrapper<T> is &mut T: Send when T is.
+void good_mutable_reference_wrapper_to_thread() {
+  t1::memo m;
+  toy::thread_scope([&m](const toy::scope &s) {
+    const std::reference_wrapper<t1::memo> r = std::ref(m);
+    s.spawn([r]() { sink(r.get().value); });
+  });
+}
+
+// case: bad const_reference_wrapper_to_thread
+// reference_wrapper<const T> is &T: Send only when T is Sync.
+void bad_const_reference_wrapper_to_thread() {
+  const t1::memo m;
+  toy::thread_scope([&m](const toy::scope &s) {
+    const std::reference_wrapper<const t1::memo> r = std::cref(m);
+    s.spawn([r]() { sink(r.get().get()); }); // expect: reloco-send-sync
+  });
+}
+
+// case: bad polymorphic_unique_ptr_to_thread
+// Box<dyn Trait> is Send only when the trait object says so: a polymorphic pointee may be any derived class.
+void bad_polymorphic_unique_ptr_to_thread() {
+  std::unique_ptr<t1_impls::shape> p = std::make_unique<t1_impls::shape>();
+  std::thread t([p = std::move(p)]() { sink(static_cast<long>(p != nullptr)); }); // expect: reloco-send-sync
+  t.join();
+}
+
+// case: good final_class_unique_ptr_to_thread
+// A final class is what it is: its unique_ptr is Send as its members are.
+void good_final_class_unique_ptr_to_thread() {
+  std::unique_ptr<t1_impls::square> p = std::make_unique<t1_impls::square>();
+  std::thread t([p = std::move(p)]() { sink(static_cast<long>(p != nullptr)); });
+  t.join();
 }

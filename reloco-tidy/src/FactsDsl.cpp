@@ -89,7 +89,7 @@ public:
             break;
           }
         if (t.text.empty()) {
-          if (!llvm::StringRef("&*<>(){}[],;:=!").contains(c))
+          if (!llvm::StringRef("&*<>(){}[],;:=!+").contains(c))
             return Error{t.pos, std::string("unexpected character '") + c + "'"};
           t.text = std::string(1, c);
           advance();
@@ -355,23 +355,28 @@ private:
     std::vector<Bound> out;
     if (!accept(":"))
       return out;
-    do {
-      Bound b;
-      b.negated = accept("!");
-      b.type = type();
-      if (b.type->kind != Type::Kind::path)
-        failAt(b.type->pos, "a bound is a kind or a trait name");
-      if (b.type->call) { // `!Send("why")`
-        if (!b.negated || b.type->call->size() != 1 || !b.type->call->front().quoted)
-          failAt(b.type->pos, "only a negated trait takes an argument: the reason it does not hold, `!Send(\"why\")`");
-        b.reason = b.type->call->front().text;
-        if (llvm::StringRef(b.reason).trim().empty())
-          failAt(b.type->pos, "an empty reason");
-        b.type->call.reset();
-      }
-      out.push_back(std::move(b));
-    } while (accept(","));
+    do
+      out.push_back(bound(accept("!"), type()));
+    while (accept(","));
     return out;
+  }
+
+  // A kind or a trait, its `!` already read; a negated trait may say why (`!Send("why")`).
+  Bound bound(bool negated, TypePtr type) {
+    Bound b;
+    b.negated = negated;
+    b.type = std::move(type);
+    if (b.type->kind != Type::Kind::path || b.type->constant)
+      failAt(b.type->pos, "a bound is a kind or a trait name");
+    if (b.type->call) {
+      if (!b.negated || b.type->call->size() != 1 || !b.type->call->front().quoted)
+        failAt(b.type->pos, "only a negated trait takes an argument: the reason it does not hold, `!Send(\"why\")`");
+      b.reason = b.type->call->front().text;
+      if (llvm::StringRef(b.reason).trim().empty())
+        failAt(b.type->pos, "an empty reason");
+      b.type->call.reset();
+    }
+    return b;
   }
 
   Class klass(bool cType) {
@@ -396,14 +401,29 @@ private:
     Impl i;
     i.pos = take().pos;
     i.generics = generics();
-    i.target = type();
+    // `impl<T> Send for span<T>`, `impl<T> !Send("why") for ...`: a trait impl, with no members.
+    if (accept("!")) {
+      i.trait = bound(true, type());
+      if (!isWord("for"))
+        fail("expected `for` and the type the trait impl is for");
+    } else {
+      i.target = type();
+      if (isWord("for"))
+        i.trait = bound(false, std::move(i.target));
+    }
+    if (i.trait) {
+      take();
+      i.target = type();
+      if (i.target->kind != Type::Kind::path || i.target->constant)
+        failAt(i.target->pos, "a trait impl is for a class, with a pattern of its template arguments");
+    }
     if (isWord("where")) {
       take();
       do {
         std::vector<std::string> clause;
-        while (!isPunct(",") && !isPunct("{")) {
+        while (!isPunct(",") && !isPunct("{") && !isPunct(";")) {
           if (atEnd())
-            fail("a `where` clause ends at '{'");
+            fail(i.trait ? "a `where` clause ends at ';'" : "a `where` clause ends at '{'");
           const Token t = take();
           clause.push_back(t.kind == Token::Kind::string ? "\"" + t.text + "\"" : t.text);
         }
@@ -412,7 +432,10 @@ private:
         i.where.push_back(std::move(clause));
       } while (accept(","));
     }
-    i.members = members();
+    if (i.trait)
+      expect(";");
+    else
+      i.members = members();
     return i;
   }
 
@@ -690,6 +713,10 @@ private:
       return t;
     }
     t->kind = Type::Kind::path;
+    if (isWord("const")) { // `const T` in a type pattern
+      take();
+      t->constant = true;
+    }
     t->path = path("a type");
     if (accept("<")) {
       while (!isPunct(">")) {
@@ -807,6 +834,8 @@ private:
     case Type::Kind::path:
       break;
     }
+    if (t.constant)
+      os_ << "const ";
     os_ << t.path;
     if (!t.args.empty()) {
       os_ << "<";
@@ -838,12 +867,16 @@ private:
     for (size_t i = 0; i < bs.size(); ++i) {
       if (i)
         os_ << ", ";
-      if (bs[i].negated)
-        os_ << "!";
-      type(*bs[i].type);
-      if (!bs[i].reason.empty())
-        os_ << "(" << quote(bs[i].reason) << ")";
+      bound(bs[i]);
     }
+  }
+
+  void bound(const Bound &b) {
+    if (b.negated)
+      os_ << "!";
+    type(*b.type);
+    if (!b.reason.empty())
+      os_ << "(" << quote(b.reason) << ")";
   }
 
   void selector(const Selector &s) {
@@ -1003,10 +1036,20 @@ private:
       os_ << "impl";
       generics(im->generics);
       os_ << " ";
+      if (im->trait) {
+        bound(*im->trait);
+        os_ << " for ";
+      }
       type(*im->target);
-      for (size_t c = 0; c < im->where.size(); ++c)
-        os_ << (c ? ", " : " where ") << llvm::join(im->where[c], " ");
-      members(im->members, depth);
+      for (size_t c = 0; c < im->where.size(); ++c) {
+        os_ << (c ? ", " : " where ");
+        for (size_t w = 0; w < im->where[c].size(); ++w)
+          os_ << (w && im->where[c][w] != ":" ? " " : "") << im->where[c][w];
+      }
+      if (im->trait)
+        os_ << ";\n";
+      else
+        members(im->members, depth);
     } else if (const auto *f = std::get_if<Fn>(&i)) {
       fn(*f, depth);
     } else if (const auto *k = std::get_if<Kind>(&i)) {

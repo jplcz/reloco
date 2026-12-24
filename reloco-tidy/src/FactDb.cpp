@@ -7,6 +7,7 @@
 #include "clang/AST/DeclTemplate.h"
 #include "clang/Basic/SourceManager.h"
 
+#include "clang/AST/Attr.h"
 #include "llvm/ADT/StringExtras.h"
 #include "llvm/ADT/StringSet.h"
 #include "llvm/Support/FileSystem.h"
@@ -591,6 +592,7 @@ void FactDb::index() {
   kinds_.clear();
   sets_.clear();
   blankets_.clear();
+  traitImpls_.clear();
   auto qualify = [](const std::string &ns, llvm::StringRef name) {
     return ns.empty() ? name.str() : ns + "::" + name.str();
   };
@@ -637,6 +639,8 @@ void FactDb::index() {
               if (const auto *fn = std::get_if<facts::Fn>(&m))
                 member(name, *fn, f);
         } else if (const auto *im = std::get_if<facts::Impl>(&i)) {
+          if (im->trait)
+            continue; // indexed below, the later files' first
           if (llvm::is_contained(im->generics, im->target->path)) {
             blankets_.push_back({im, f, b->ns});
             continue;
@@ -651,6 +655,94 @@ void FactDb::index() {
         }
       }
     }
+  indexTraitImpls();
+}
+
+void FactDb::indexTraitImpls() {
+  for (auto f = active_.rbegin(); f != active_.rend(); ++f)
+    for (const facts::TopItem &item : (*f)->tree.items)
+      if (const auto *b = std::get_if<facts::Block>(&item))
+        for (const facts::Item &i : b->items)
+          if (const auto *im = std::get_if<facts::Impl>(&i); im && im->trait)
+            traitImpls_[b->ns.empty() ? im->target->path : b->ns + "::" + im->target->path].push_back({im, *f});
+}
+
+namespace {
+bool polymorphicType(QualType t) {
+  const CXXRecordDecl *rd = t->getAsCXXRecordDecl();
+  rd = rd ? rd->getDefinition() : nullptr;
+  return rd && rd->isPolymorphic() && !rd->hasAttr<FinalAttr>();
+}
+} // namespace
+
+std::optional<bool> FactDb::implTrait(const CXXRecordDecl *rd, llvm::StringRef trait, TraitBound bound, TypeNamer name,
+                                      std::string *why) {
+  const auto *cs = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  if (!cs)
+    return std::nullopt;
+  auto it = traitImpls_.find(qualifiedName(rd));
+  if (it == traitImpls_.end())
+    return std::nullopt;
+  const llvm::ArrayRef<TemplateArgument> args = cs->getTemplateArgs().asArray();
+  for (const TraitImpl &ti : it->second) {
+    const facts::Impl &im = *ti.entry;
+    if (im.trait->type->path != trait)
+      continue;
+    // The pattern: its arguments, lifetimes aside, are the leading template arguments.
+    llvm::StringMap<QualType> bindings;
+    bool matches = true;
+    unsigned at = 0;
+    for (const facts::TypeArg &a : im.target->args) {
+      if (!a.type)
+        continue; // a lifetime
+      if (at >= args.size()) {
+        matches = false;
+        break;
+      }
+      const TemplateArgument &arg = args[at++];
+      if (a.type->kind == facts::Type::Kind::infer)
+        continue;
+      if (arg.getKind() != TemplateArgument::Type) {
+        matches = false;
+        break;
+      }
+      QualType t = arg.getAsType().getCanonicalType();
+      if (a.type->constant) {
+        if (!t.isConstQualified()) {
+          matches = false;
+          break;
+        }
+        t.removeLocalConst();
+      }
+      bindings[a.type->path] = t;
+    }
+    if (!matches)
+      continue;
+    const bool negated = im.trait->negated;
+    bool holds = true;
+    for (const std::vector<std::string> &clause : im.where) {
+      auto b = bindings.find(clause.front());
+      if (b == bindings.end())
+        continue; // the validator reports it
+      for (size_t w = 2; w < clause.size() && holds; w += 2)
+        holds = clause[w] == "polymorphic" ? polymorphicType(b->second) : bound(b->second, clause[w], !negated);
+      if (!holds)
+        break;
+    }
+    if (!negated)
+      return holds;
+    if (!holds)
+      continue;
+    if (why) {
+      std::string r = im.trait->reason;
+      for (const auto &b : bindings)
+        for (size_t p; (p = r.find("{" + b.getKey().str() + "}")) != std::string::npos;)
+          r.replace(p, b.getKey().size() + 2, name(b.getValue()));
+      *why = r.empty() ? "'" + name(rd->getASTContext().getCanonicalTagType(rd)) + "' is not " + trait.str() : r;
+    }
+    return false;
+  }
+  return std::nullopt;
 }
 
 std::optional<bool> FactDb::traitIn(const facts::Class &c, llvm::StringRef trait, std::string *reason) {
@@ -1102,7 +1194,70 @@ private:
         member(m, rd, c.generics, name);
   }
 
+  // `impl<T> Send for span<T> where T: Send;`: a trait, a class with a pattern of its template arguments (generic
+  // parameters, `const T`, `_`), and bounds on what the parameters are.
+  void traitImpl(const facts::Impl &im, bool present) {
+    const facts::Bound &t = *im.trait;
+    if (t.negated ? t.type->path != "Send" && t.type->path != "Sync" : !builtinTrait(t.type->path))
+      problem(t.type->pos, t.negated ? "only `Send` and `Sync` can be negated"
+                                     : "`" + t.type->path +
+                                           "` is no trait: a trait impl is for Send, Sync, "
+                                           "sync_primitive, stays_on_thread, drop_uses or inline_values");
+    llvm::StringSet<> used;
+    size_t patternArgs = 0;
+    for (const facts::TypeArg &a : im.target->args) {
+      if (!a.type)
+        continue;
+      ++patternArgs;
+      if (!a.key.empty())
+        problem(a.type->pos, "a type pattern names no parameter: `" + a.key + " =`");
+      if (a.type->kind == facts::Type::Kind::infer)
+        continue;
+      if (a.type->kind != facts::Type::Kind::path || !a.type->args.empty() ||
+          !llvm::is_contained(im.generics, a.type->path)) {
+        problem(a.type->pos, "a type pattern argument is a generic parameter of the impl, `const` one, or `_`");
+        continue;
+      }
+      if (!used.insert(a.type->path).second)
+        problem(a.type->pos, "`" + a.type->path + "` stands for one template argument only");
+    }
+    for (const std::string &g : im.generics)
+      if (g.front() != '\'' && !used.count(g))
+        problem(im.pos, "the generic parameter `" + g + "` is in no template argument of the pattern");
+    for (const std::vector<std::string> &clause : im.where) {
+      bool ok = clause.size() >= 3 && clause.size() % 2 == 1 && used.count(clause[0]) && clause[1] == ":";
+      for (size_t w = 2; ok && w < clause.size(); w += 2)
+        ok =
+            (builtinTrait(clause[w]) || clause[w] == "polymorphic") && (w + 1 == clause.size() || clause[w + 1] == "+");
+      if (!ok)
+        problem(im.pos, "a trait impl's `where` clause is `T: Trait + ...`, T a parameter of the pattern and each "
+                        "bound a trait or `polymorphic`");
+    }
+    for (size_t p = t.reason.find('{'); p != std::string::npos; p = t.reason.find('{', p + 1)) {
+      const size_t e = t.reason.find('}', p);
+      if (e == std::string::npos || !used.count(t.reason.substr(p + 1, e - p - 1)))
+        problem(t.type->pos, "a reason names a parameter of the pattern as `{T}`");
+    }
+    const std::string name = qualify(im.target->path);
+    const auto decls = classDecls(name);
+    if (decls.empty()) {
+      if (present)
+        problem(im.target->pos, "names no class of its header: `" + name + "`");
+      return;
+    }
+    if (llvm::any_of(decls, [&](const CXXRecordDecl *d) { return inCheckedCode(d); }))
+      checkedCode(im.target->pos, name);
+    const ClassTemplateDecl *ct = decls.front()->getDescribedClassTemplate();
+    const size_t templateParams = ct ? ct->getTemplateParameters()->size() : 0;
+    if (patternArgs > templateParams)
+      problem(im.target->pos, "`" + name + "` has " + std::to_string(templateParams) + " template parameter" +
+                                  (templateParams == 1 ? "" : "s") + ", the pattern names " +
+                                  std::to_string(patternArgs));
+  }
+
   void impl(const facts::Impl &im, bool present) {
+    if (im.trait)
+      return traitImpl(im, present);
     if (llvm::is_contained(im.generics, im.target->path)) {
       for (const std::vector<std::string> &clause : im.where) {
         const bool known =

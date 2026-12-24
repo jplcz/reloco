@@ -282,7 +282,6 @@ bool SendSync::closure(Trait k, const CXXRecordDecl *rd, std::string *why, int d
 std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::string *why, int depth) {
   if (!rd->getIdentifier())
     return std::nullopt;
-  const llvm::StringRef name = rd->getName();
   // What std.rfacts states: the primitives are Send and Sync; a lock guard is Sync, not Send (Rust's MutexGuard).
   std::string reason;
   if (auto s = FactDb::get().traitOf(rd, traitName(k), &reason)) {
@@ -291,6 +290,18 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
                             : reason;
     return *s;
   }
+  // A trait impl over its template arguments (std.rfacts: `impl<T> Send for span<T> where T: Send;`).
+  auto bound = [&](QualType t, llvm::StringRef b, bool explain) {
+    std::string *w = explain ? why : nullptr;
+    if (b == "Send" || b == "Sync")
+      return derive(b == "Send" ? send : sync, t, w, depth + 1);
+    const bool r = stated(t, b);
+    if (!r && w)
+      *w = "'" + typeName(t) + "' is not " + b.str();
+    return r;
+  };
+  if (auto s = FactDb::get().implTrait(rd, traitName(k), bound, [](QualType t) { return typeName(t); }, why))
+    return *s;
   llvm::SmallVector<QualType, 4> args;
   typeArgs(rd, args);
   auto all = [&](Trait need) {
@@ -310,23 +321,13 @@ std::optional<bool> SendSync::stdClass(Trait k, const CXXRecordDecl *rd, std::st
     // Arc<T>: shared between the clones' threads, T must be both.
     return args.empty() || (derive(send, args[0], why, depth + 1) && derive(sync, args[0], why, depth + 1));
   case Facts::StdKind::view: {
-    // A view is a reference to its elements: &T, or &mut T for span<T> and reference_wrapper<T>.
-    for (QualType a : args) {
-      const bool mut = (name == "span" || name == "reference_wrapper") && !a.isConstQualified();
-      if (!derive(k == send && !mut ? sync : k, a, why, depth + 1))
-        return false;
-    }
-    return true;
+    // A view is a reference to its elements, &T, unless its trait impls say otherwise (span<T> is &mut T).
+    return all(k == send ? sync : k);
   }
   case Facts::StdKind::writer:
     // &mut T: Send and Sync exactly when T is.
     return all(k);
   case Facts::StdKind::owner:
-    if (name == "unique_ptr" && !args.empty() && polymorphicPointee(args[0])) {
-      if (why)
-        *why = "it owns a polymorphic '" + typeName(args[0]) + "', whose dynamic type is unknown";
-      return false;
-    }
     return all(k);
   }
   return std::nullopt;

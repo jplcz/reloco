@@ -60,6 +60,7 @@ struct Type {
   std::optional<std::vector<Name>> call; // path: `(...)` after it, as in `named(result, dest)`
   std::string lifetime;                  // ref: without the quote
   bool mut = false;                      // ref, ptr
+  bool constant = false;                 // path, in a type pattern: `span<const T>` matches a const argument
   TypePtr inner;                         // ref, ptr, slice
   std::string count;                     // slice
 };
@@ -155,10 +156,13 @@ struct Class {
 };
 
 // `impl<P...> target where preds { members }`
+// `impl<I> I where ... { members }` (a blanket rule), `impl cls { members }`, or a trait impl over a type pattern:
+// `impl<T> Send for span<T> where T: Send;`, `impl<T> !Send("why") for unique_ptr<T> where T: polymorphic;`.
 struct Impl {
   std::vector<std::string> generics;
+  std::optional<Bound> trait; // a trait impl: the trait, negated or not; it has no members
   TypePtr target;
-  std::vector<std::vector<std::string>> where; // each clause as its words: `I has type iterator_category`
+  std::vector<std::vector<std::string>> where; // each clause as its words: `I has type iterator_category`, `T : Send`
   std::vector<Member> members;
   Pos pos;
 };

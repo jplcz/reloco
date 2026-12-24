@@ -44,6 +44,15 @@ bool isStdCall(const CallExpr *c, llvm::StringRef name) {
   return fd && fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == name;
 }
 
+// The object `std::move(x)`, `std::forward<T>(x)` or `std::move_if_noexcept(x)` names, or null.
+const Expr *forwardedObject(const Expr *e) {
+  const auto *c = llvm::dyn_cast<CallExpr>(e);
+  return c && c->getNumArgs() == 1 &&
+                 (isStdCall(c, "move") || isStdCall(c, "forward") || isStdCall(c, "move_if_noexcept"))
+             ? c->getArg(0)
+             : nullptr;
+}
+
 class Lowerer {
 public:
   Lowerer(const FunctionDecl *fn, ASTContext &ctx, Facts &facts, Body &body)
@@ -368,6 +377,9 @@ private:
       }
       return derefPlace(as->getBase());
     }
+    // `std::move(x)`: x itself, as the cast it stands for.
+    if (const Expr *x = forwardedObject(e))
+      return placeOf(x);
     // What an owner holds (`*box`): the owner's own place, so its fields are the owner's parts (Rust's `Box`).
     if (const Expr *owner = ownerDerefObject(e); owner && e->isLValue())
       return placeOf(owner);
@@ -761,8 +773,8 @@ private:
       }
     }
     if (const auto *c = llvm::dyn_cast<CallExpr>(e)) {
-      if ((isStdCall(c, "move") || isStdCall(c, "forward")) && c->getNumArgs() == 1) {
-        copyOf(c->getArg(0), out);
+      if (const Expr *x = forwardedObject(c)) {
+        copyOf(x, out);
         return;
       }
       // `reloco::ptr::from_mut(x)` (Rust's `&raw mut x`): a raw pointer, which keeps x from dangling but holds no

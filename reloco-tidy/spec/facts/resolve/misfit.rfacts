@@ -26,6 +26,13 @@ unsafe extern "C++" namespace tiny in "tinyxml.h" {
   }
   class small_vector<T>: owner<T>;
   class missing: owner;
+  impl<T> Send for small_vector<T, _> where T: Send;
+  impl<T> !Ord("ordered by nothing") for small_vector<T>;
+  impl<T> Sync for small_vector<int>;
+  impl<T> Send for small_vector<T> where T: Copy;
+  impl<T> !Send("its '{U}' stays") for small_vector<T>;
+  impl<T, U, V> Send for small_vector<T, U, V>;
+  impl<T> Send for missing<T>;
   impl<I> I where I is iterator {
     fn (consty)(&self) -> borrows self;
   }

@@ -1,0 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+unsafe extern "C++" namespace std {
+  impl<T> Send for span<T> {
+    fn size(&self) -> usize;
+  }
+}

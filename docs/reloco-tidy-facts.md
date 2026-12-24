@@ -265,6 +265,31 @@ unsafe extern "C++" namespace std {
 to classes declared directly in it, inline namespaces included: not to classes of a nested namespace, nor to classes
 nested in classes.
 
+### Trait impls over type patterns
+
+Where a trait depends on a class's template arguments, a trait impl states it as Rust's impls for references and
+boxes do:
+
+```rust
+unsafe extern "C++" namespace std {
+  impl<T> Send for span<const T> where T: Sync;   // &[T]
+  impl<T> Send for span<T> where T: Send;         // &mut [T]
+  impl<T> !Send("it owns a polymorphic '{T}', whose dynamic type is unknown") for unique_ptr<T> where T: polymorphic;
+}
+```
+
+- The pattern's arguments are the leading template arguments, in order: a generic parameter of the impl, `const T`
+  (matching only a const-qualified argument, T then the type without the const), or `_` (any argument, a non-type
+  one too). Template arguments past the pattern are not looked at.
+- A `where` clause is `T: Bound + ...`: a trait (`Send`, `Sync`, `sync_primitive`, ...), or `polymorphic` (a class
+  with virtual functions that is not final).
+- A negated impl may say why, naming the bound types as `{T}`.
+- The impls of a class are tried in order, a project's files before `std.rfacts`. The first that applies decides: a
+  positive impl applies when its pattern matches, and the trait then holds exactly when its bounds do; a negated one
+  applies when its pattern and its bounds match, and the trait then does not hold. Where none applies, the trait
+  comes from the class's kind, as without impls (a view is `&T`, an owner what its arguments are). Rust's impls do not
+  overlap; here the order replaces the coherence rules, so a more specific pattern (`span<const T>`) goes first.
+
 ### Free functions and algorithms
 
 ```rust
@@ -454,6 +479,7 @@ Every name list in the plugin today moves into `std.rfacts`:
 | `stdUnchecked`, `stdElementClass`, `stdNullableClass`, `stdPointerTrustingClass` | `unsafe(...)` members, `accepts(...)` |
 | `stdPrimitive`, `cPrimitive`, `cPrimitiveType` | `sync_primitive` traits |
 | `stdValueWrapper` | `owner<T...>` value wrappers (`pair`, `tuple`, `optional`, `variant`, `expected`) |
+| the `span`/`reference_wrapper` mutable views and the polymorphic `unique_ptr` (Send/Sync) | trait impls over type patterns |
 
 ## Implementation
 
@@ -470,7 +496,7 @@ Every name list in the plugin today moves into `std.rfacts`:
    unchecked operations of the unsafe check, the Send/Sync and synchronization-primitive lists, the `reinitializes`
    members, the inline value wrappers, the in-place builders (`builds T(args)`), the results that are the object
    (`-> &mut Self`) or what it carries (`-> borrows *self`), and the containers' allocator parameters (`alloc = A`)
-   are in `facts/std.rfacts`, built into the plugin.)
+   and the Send/Sync impls over template arguments are in `facts/std.rfacts`, built into the plugin.)
    - `Facts`, `UnsafeCheck`, `SendSync`, `AtomicContextCheck` and `UninitCheck` ask a single `FactDb` before
      deriving.
    - The `std*` functions and name lists go.

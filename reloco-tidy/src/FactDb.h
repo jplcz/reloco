@@ -64,6 +64,16 @@ public:
   // The kind a class's entry gives it, through the kinds it names (`sequence<T>: owner<T>`): one of owner, shared,
   // view, writer, erased, guard, pinned, plain; empty without an entry or a kind.
   llvm::StringRef kindOf(const clang::CXXRecordDecl *rd);
+  // The trait impls over type patterns (`impl<T> Send for span<T> where T: Send;`) of a class template
+  // specialization, project files before std.rfacts, each file's in order. The first impl whose pattern matches the
+  // template arguments and that applies decides: a positive impl always applies, and the trait holds when its `where`
+  // bounds do; a negative impl applies when its bounds hold, and the trait then does not (why: its reason, `{T}`
+  // naming what T is). nullopt: no impl decides. `bound` answers a bound other than the built-in `polymorphic` (a
+  // class with virtual functions that is not final); `explain` says whether it should say why it fails.
+  using TraitBound = llvm::function_ref<bool(clang::QualType, llvm::StringRef bound, bool explain)>;
+  using TypeNamer = llvm::function_ref<std::string(clang::QualType)>;
+  std::optional<bool> implTrait(const clang::CXXRecordDecl *rd, llvm::StringRef trait, TraitBound bound, TypeNamer name,
+                                std::string *why);
   // The template parameter a class's entry names as its allocator (`owner<T, alloc = A>`), by position.
   std::optional<unsigned> allocatorParam(const clang::CXXRecordDecl *rd);
   // What a class's entry, or a kind it names, says of a trait (`Send`, `sync_primitive`, ...): true for `Send`,
@@ -135,6 +145,7 @@ private:
   void bind(clang::ASTContext &ctx);
   const FactFile *load(const std::string &path, std::vector<Problem> &problems, int depth);
   void index();
+  void indexTraitImpls();
   std::optional<bool> traitIn(const facts::Class &c, llvm::StringRef trait, std::string *reason);
 
   std::string option_;
@@ -164,6 +175,11 @@ private:
     std::string ns;
   };
   std::vector<Blanket> blankets_;
+  struct TraitImpl {
+    const facts::Impl *entry = nullptr;
+    const FactFile *file = nullptr;
+  };
+  llvm::StringMap<std::vector<TraitImpl>> traitImpls_; // by the qualified name of the class they are for
 
   // Per declaration, what applies (null: nothing); the entries themselves stay put in the deques.
   llvm::DenseMap<const clang::Decl *, const ClassEntry *> classCache_;

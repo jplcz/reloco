@@ -46,6 +46,10 @@ unsafe extern "C++" namespace tiny::xml {
   class map<K, V, C, A>: owner<K, V, alloc = A>;
   class unique<T, D>: owner<Box<T>, D>;
   class view<'a>: view<'a>;
+  // Trait impls over type patterns: the first whose pattern matches decides.
+  impl<T> Send for span<const T> where T: Sync;
+  impl<T> Send for span<T> where T: Send + Sync;
+  impl<T> !Send("it owns a polymorphic '{T}'") for unique_ptr<T, _> where T: polymorphic;
   impl<'a> parser<'a> {
     safe fn reset(&mut self, input: &'a str);
     safe fn take(self) -> document;

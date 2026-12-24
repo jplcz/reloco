@@ -176,3 +176,86 @@ void bad_destructor_reading_its_borrow() {
   const b6_drop_use::logger l{s};
   s = toy::str(8); // expect: reloco-borrow
 }
+
+// A value moved out of `std::move(x)` holds what x held (Rust: a move keeps the value's lifetime `'a`), whether its
+// class only borrows, or owns memory besides.
+namespace b6_move {
+struct reader { // owns a buffer and borrows its source
+  const toy::str &from;
+  toy::vec<int> buffer;
+  explicit reader(const toy::str &s [[clang::lifetimebound]]) : from(s) {}
+  reader(reader &&) noexcept = default;
+  int first() const { return from[0]; }
+};
+struct written { // the same with a move constructor of its own
+  toy::ref<toy::str> from;
+  toy::vec<int> buffer;
+  explicit written(const toy::str &s [[clang::lifetimebound]]) : from(s) {}
+  written(written &&o) noexcept : from(std::move(o.from)), buffer(std::move(o.buffer)) {}
+  int first() const { return from.get()[0]; }
+};
+} // namespace b6_move
+
+// case: bad moved_view_outlives_its_source run
+void bad_moved_view_outlives_its_source() {
+  toy::ref<toy::str> kept;
+  {
+    const toy::str s(40);
+    toy::ref<toy::str> r(s); // expect: reloco-borrow @dies
+    kept = std::move(r);
+  }
+  sink(kept.get()[0]); // expect: reloco-borrow @dies
+}
+
+// case: bad moved_owner_keeps_its_borrow run
+void bad_moved_owner_keeps_its_borrow() {
+  auto s = toy::box<toy::str>::make(40);
+  b6_move::reader a(*s);
+  b6_move::reader b(std::move(a));
+  s = toy::box<toy::str>::make(8); // expect: reloco-borrow
+  sink(b.first());
+}
+
+// case: bad written_move_keeps_its_borrow run
+void bad_written_move_keeps_its_borrow() {
+  auto s = toy::box<toy::str>::make(40);
+  b6_move::written a(*s);
+  b6_move::written b(std::move(a));
+  s = toy::box<toy::str>::make(8); // expect: reloco-borrow
+  sink(b.first());
+}
+
+// case: bad twice_moved_keeps_its_borrow run
+void bad_twice_moved_keeps_its_borrow() {
+  auto s = toy::box<toy::str>::make(40);
+  b6_move::reader a(*s);
+  b6_move::reader b(std::move(a));
+  const b6_move::reader c(std::move_if_noexcept(b));
+  s = toy::box<toy::str>::make(8); // expect: reloco-borrow
+  sink(c.first());
+}
+
+// case: bad reference_to_moved_expression run
+// `std::move(s)` is s itself: a reference bound to it borrows s.
+void bad_reference_to_moved_expression() {
+  toy::ref<toy::str> kept;
+  {
+    toy::str s(40);
+    const toy::str &r = std::move(s); // expect: reloco-borrow @dies
+    kept = toy::ref<toy::str>(r);
+  }
+  sink(kept.get()[0]); // expect: reloco-borrow @dies
+}
+
+// case: good borrow_ends_with_the_moved_value run
+// The moved-from object holds nothing any more: the borrow ends with its new owner.
+void good_borrow_ends_with_the_moved_value() {
+  toy::str s(40);
+  b6_move::reader a(s);
+  {
+    const b6_move::reader b(std::move(a));
+    sink(b.first());
+  }
+  s = toy::str(8);
+  sink(s[0]);
+}

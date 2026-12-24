@@ -18,6 +18,7 @@
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/array.hpp>
+#include <reloco/buf_io.hpp>
 #include <reloco/c_fd.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
@@ -330,4 +331,26 @@ void bad_inline_vector_of_views_carries_their_borrow() {
       return;
   }
   sink(static_cast<long>(v[0].at(0)));
+}
+
+// case: bad moved_reader_outlives_its_descriptor
+// A buffered reader owns its buffer and borrows its descriptor; moved, it still does (Rust: `BufReader<BorrowedFd>`).
+void bad_moved_reader_outlives_its_descriptor(reloco::owned_c_fd fd) {
+  auto made = reloco::buf_reader<reloco::c_fd>::try_create(fd.borrow());
+  if (!made)
+    return;
+  reloco::buf_reader<reloco::c_fd> reader(std::move(*made));
+  const reloco::owned_c_fd taken = std::move(fd); // expect: reloco-borrow
+  reloco::string line;
+  sink(static_cast<long>(reader.next_line(line).has_value()));
+}
+
+// case: good moved_reader_within_its_descriptor
+void good_moved_reader_within_its_descriptor(reloco::owned_c_fd fd) {
+  auto made = reloco::buf_reader<reloco::c_fd>::try_create(fd.borrow());
+  if (!made)
+    return;
+  reloco::buf_reader<reloco::c_fd> reader(std::move(*made));
+  reloco::string line;
+  sink(static_cast<long>(reader.next_line(line).has_value()));
 }
