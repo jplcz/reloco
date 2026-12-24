@@ -170,8 +170,9 @@ public:
    * `*this` is guaranteed to have finished before `scope()` returns.
    */
   template <typename F, typename R = std::invoke_result_t<std::decay_t<F> &>>
-  [[nodiscard]] result<scoped_join_handle<R>> spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_KEEPS_BORROWS,
-                                                    allocator_ref alloc = default_allocator()) noexcept {
+  [[nodiscard]] result<scoped_join_handle<R>>
+  spawn(F &&f RELOCO_REQUIRE_SEND RELOCO_KEEPS_BORROWS,
+        allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
     static_assert(is_send_v<std::decay_t<F>>,
                   "thread_scope::spawn: F must be Send (see send_sync.hpp) -- it (and everything it captures) will "
                   "run on another thread");

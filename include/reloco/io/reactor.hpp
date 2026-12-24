@@ -269,6 +269,12 @@ private:
   mutable bool busy_{false};
 };
 
+/** @brief The strand a node runs on: a borrow, unlike the node's links (RELOCO_PIN_LINK), which end by themselves.
+ * The strand must outlive the nodes on it. */
+struct strand_borrow {
+  optional<const strand_base &> to{};
+};
+
 /**
  * @brief Something the reactor dispatches: a watch, a timer or a completion. A pinned link (tokio's intrusive nodes
  * under `Pin` and `Drop`): it does not move, and every derived handle's destructor takes it out of the reactor's
@@ -312,7 +318,7 @@ protected:
   }
 
   mutable std::atomic<std::uint32_t> state_{0};
-  const strand_base *strand_{nullptr};
+  strand_borrow strand_{};
 
 private:
   friend class reactor_core;
@@ -527,7 +533,7 @@ public:
   void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     RELOCO_ASSERT(!attached_, "io: set_strand on an armed watch");
     RELOCO_ASSERT(!reactor_ || reactor_.get() == s.reactor_.get(), "io: strand of another reactor");
-    strand_ = &s;
+    strand_.to = s;
   }
 
   /**
@@ -673,7 +679,7 @@ public:
                 const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
       : io_completion(reactor) {
     RELOCO_ASSERT(s.reactor_.get() == reactor_.get(), "io: strand of another reactor");
-    strand_ = &s;
+    strand_.to = s;
   }
   ~io_completion() {
     RELOCO_UNSAFE(
@@ -807,7 +813,7 @@ public:
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before starting. */
   void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     RELOCO_ASSERT(!reactor_ || reactor_.get() == s.reactor_.get(), "io: strand of another reactor");
-    strand_ = &s;
+    strand_.to = s;
   }
 
   /** @brief Runs the callback once at @p deadline (restarting the timer if it was pending). */
@@ -1066,8 +1072,9 @@ private:
   mutable io_event_waiter<Reactor> *last_{nullptr};
 };
 
-/** @brief One wait on an `io_event`: its callback runs (on the reactor, as a completion) when the event is set. */
-template <typename Reactor> class io_event_waiter {
+/** @brief One wait on an `io_event`: its callback runs (on the reactor, as a completion) when the event is set.
+ * A pinned link, as every object of the reactor: its destructor takes it off the event's list. */
+template <typename Reactor> class RELOCO_PIN_LINK io_event_waiter {
 public:
   explicit io_event_waiter(const Reactor &reactor RELOCO_LIFETIMEBOUND) noexcept
       : reactor_(std::addressof(reactor)), done_(reactor) {}
@@ -1240,7 +1247,7 @@ public:
   }
 
   /** @brief Runs the callback on @p s, serialized with the strand's other objects. Before connecting. */
-  void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { strand_ = &s; }
+  void set_strand(const typename Reactor::strand &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { strand_.to = s; }
 
   /** @brief Connects to @p signal (moving from another signal if connected). If @p signal was already emitted, the
    * callback runs soon. */
@@ -1682,7 +1689,7 @@ private:
       unlink_held(n);
       removed = true;
     } else if (n.place_ == node::place::strand) {
-      unlink_strand(*n.strand_, n);
+      unlink_strand(*n.strand_.to, n);
       removed = true;
     }
     if (removed) {
@@ -1703,7 +1710,7 @@ private:
           n.deferred_ = true; // its callback runs on another thread: once it returns
           continue;
         }
-        const detail::strand_base *s = n.strand_;
+        const detail::strand_base *s = n.strand_.to ? &*n.strand_.to : nullptr;
         if (s != nullptr && s->busy_) {
 
           append_strand(*s, n);
@@ -1857,7 +1864,7 @@ private:
     }
     RELOCO_UNSAFE("strand_ was set from a strand reference the watch captures (set_strand), so it is alive, and every "
                   "strand is an io_strand of this reactor type") {
-      RELOCO_ASSERT(w.strand_ == nullptr || static_cast<const strand &>(*w.strand_).reactor_.get() == this,
+      RELOCO_ASSERT(!w.strand_.to || static_cast<const strand &>(*w.strand_.to).reactor_.get() == this,
                     "io: strand of another reactor");
     }
     RELOCO_ASSERT(!w.reactor_ || w.reactor_.get() == this, "io: watch armed on another reactor");

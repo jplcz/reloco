@@ -148,7 +148,10 @@ public:
     if (this != &other) {
       reset();
       if (other.vptr_) {
-        other.vptr_->relocate(storage_, other.storage_);
+        RELOCO_UNSAFE("other.vptr_ is not null, checked above: the table of the callable in other's storage, relocated "
+                      "into this storage, which reset() emptied") {
+          other.vptr_->relocate(storage_, other.storage_);
+        }
         vptr_ = other.vptr_;
         other.vptr_ = nullptr;
       }

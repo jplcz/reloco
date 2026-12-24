@@ -701,7 +701,7 @@ public:
    * Best-effort at the OS level regardless: some platforms/backends
    * ignore it entirely (see `thread::try_spawn_named`).
    */
-  [[nodiscard]] thread_builder &&name(basic_string_view<char> requested_name) && noexcept {
+  [[nodiscard]] thread_builder &&name(basic_string_view<char> requested_name) && noexcept RELOCO_LIFETIMEBOUND {
     auto created = inline_string<15>::try_create(requested_name);
     if (!created) {
       name_error_ = true;
@@ -718,7 +718,7 @@ public:
    * `error::unsupported_operation` from `spawn()` instead of silently
    * ignoring the request.
    */
-  [[nodiscard]] thread_builder &&stack_size(std::size_t bytes) && noexcept {
+  [[nodiscard]] thread_builder &&stack_size(std::size_t bytes) && noexcept RELOCO_LIFETIMEBOUND {
     stack_size_ = bytes;
     return std::move(*this);
   }

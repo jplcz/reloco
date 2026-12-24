@@ -93,7 +93,7 @@ struct RELOCO_EXPORT RELOCO_POINTER sink {
   void push_back(char c) const noexcept { put(c); }
 
   // Output-iterator idiom (`*it = c`): returns the sink itself, nothing is indexed.
-  [[nodiscard]] constexpr sink &operator*() noexcept { return *this; }
+  [[nodiscard]] constexpr sink &operator*() noexcept RELOCO_LIFETIMEBOUND { return *this; }
 
   template <typename T> constexpr sink &operator=(T value) noexcept {
     put(static_cast<char>(value));

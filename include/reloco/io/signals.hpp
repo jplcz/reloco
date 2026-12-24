@@ -229,8 +229,9 @@ template <typename Reactor> struct sig_access {
 #if RELOCO_HAS_COROUTINES
   /** @brief The awaiter of the set's next signal, built from its fields at once (Rust: a split borrow of disjoint
    * fields). */
-  static fd_awaiter<Reactor, sig::wait_op> wait(signal_set<Reactor> &s RELOCO_LIFETIMEBOUND,
-                                                const typename Reactor::cancel_signal *cancel) noexcept {
+  static fd_awaiter<Reactor, sig::wait_op>
+  wait(signal_set<Reactor> &s RELOCO_LIFETIMEBOUND,
+       const typename Reactor::cancel_signal *cancel RELOCO_LIFETIMEBOUND) noexcept {
     posix_wakeup &wake = s.wake_;
     RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to the set") {
       return {*s.reactor_, wake.fd(), sig::wait_op(wake, s.slot_), cancel};
