@@ -54,7 +54,8 @@ TEST(BoxedSliceTest, AsSpanViewsTheElements) {
   EXPECT_EQ(view.size(), 3u);
   view[2] = 9;
   EXPECT_EQ(std::as_const(*s).as_span()[2], 9);
-  EXPECT_TRUE(boxed_slice<int>().as_span().empty());
+  const boxed_slice<int> empty;
+  EXPECT_TRUE(empty.as_span().empty());
 }
 
 TEST(BoxedSliceTest, DefaultConstructedIsEmpty) {

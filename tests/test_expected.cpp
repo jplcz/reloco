@@ -395,6 +395,11 @@ reloco::result<int &> second_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) {
 }
 #endif
 
+reloco::result<int &> third_of(reloco::span<int> values RELOCO_LIFETIMEBOUND) {
+  RELOCO_ASSIGN_OR_RETURN(int &found, find(values, 2));
+  return found;
+}
+
 } // namespace expected_ref_test
 
 static_assert(std::is_same_v<decltype(std::declval<reloco::result<int &>>().value()), int &>);
@@ -402,6 +407,15 @@ static_assert(std::is_same_v<reloco::result<int &>::value_type, int &>);
 // No reference to a temporary, and no conversion that would move out of the referent.
 static_assert(!std::is_constructible_v<reloco::result<const int &>, int &&>);
 static_assert(!std::is_constructible_v<reloco::result<int>, reloco::result<int &> &&>);
+
+TEST(ExpectedRefTest, AssignOrReturnBindsTheReference) {
+  reloco::array<int, 3> values{{1, 2, 3}};
+  reloco::result<int &> r = expected_ref_test::third_of(values.as_span());
+  ASSERT_TRUE(r.has_value());
+  EXPECT_EQ(&r.value(), &values[2]);
+  reloco::array<int, 2> short_values{{1, 2}};
+  EXPECT_FALSE(expected_ref_test::third_of(short_values.as_span()).has_value());
+}
 
 TEST(ExpectedRefTest, RefersToTheValue) {
   reloco::array<int, 3> values{{1, 2, 3}};

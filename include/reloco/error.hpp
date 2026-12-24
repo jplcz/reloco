@@ -265,6 +265,7 @@ template <typename E> constexpr void try_unwrap(::reloco::expected<void, E> &&) 
  * @code
  * RELOCO_ASSIGN_OR_RETURN(auto v, get_value()); // Declares new variable
  * RELOCO_ASSIGN_OR_RETURN(existing_var, get_value()); // Assigns to existing
+ * RELOCO_ASSIGN_OR_RETURN(node &n, find(id)); // Binds the reference a result<node &> holds
  * @endcode
  */
 #define RELOCO_ASSIGN_OR_RETURN(lhs, ...)                                                                              \
@@ -272,4 +273,4 @@ template <typename E> constexpr void try_unwrap(::reloco::expected<void, E> &&) 
   if (!RELOCO_TRY_UNIQUE_NAME(_reloco_res_)) {                                                                         \
     return ::reloco::unexpected(std::move(RELOCO_TRY_UNIQUE_NAME(_reloco_res_).error()));                              \
   }                                                                                                                    \
-  lhs = std::move(*RELOCO_TRY_UNIQUE_NAME(_reloco_res_))
+  lhs = ::reloco::detail::try_unwrap(std::move(RELOCO_TRY_UNIQUE_NAME(_reloco_res_)))
