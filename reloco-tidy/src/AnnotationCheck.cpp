@@ -845,6 +845,7 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
        h.owner.justified, h.owner.written, h.owner.seen);
   note(built && carries && !mayOwn && builtFromBorrow, carries && !owns, rd->hasAttr<PointerAttr>(), h.pointer.needed,
        h.pointer.justified, h.pointer.written, h.pointer.seen);
+  h.carriesButOwns |= carries && owns;
 }
 
 namespace {
@@ -1072,6 +1073,11 @@ void AnnotationCheck::onEndOfTranslationUnit() {
     if (h.pointer.needed && !h.pointer.written)
       diag(rd->getLocation(), "%0 borrows what it is built from: mark it [[gsl::Pointer]] (RELOCO_POINTER) so clang "
                               "sees the borrow")
+          << rd;
+    else if (h.pointer.written && !h.pointer.justified && h.carriesButOwns)
+      diag(rd->getLocation(), "%0 is marked [[gsl::Pointer]], but it owns memory as well as borrowing: mark it "
+                              "[[gsl::Owner]] (RELOCO_OWNER), and tie it to what it borrows with lifetimebound where "
+                              "it is made (Rust: a struct with a lifetime that owns a Vec)")
           << rd;
     else if (h.pointer.written && !h.pointer.justified)
       diag(rd->getLocation(), "%0 is marked [[gsl::Pointer]], but it borrows nothing") << rd;

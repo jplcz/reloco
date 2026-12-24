@@ -63,6 +63,7 @@ private:
   struct ClassHints {
     Hint owner;   // [[gsl::Owner]]
     Hint pointer; // [[gsl::Pointer]]
+    bool carriesButOwns = false; // carries borrows, but owns memory too: an Owner whose source a lifetimebound names
     // RELOCO_SHARED_OWNER's shape: seen, has copies from shared owners, one of them retains, destructor releases.
     bool sharedSeen = false;
     bool sharedCopies = false;
