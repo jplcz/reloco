@@ -340,8 +340,16 @@ bool aliasingCast(const ExplicitCastExpr *c) {
     return true;
   const QualType to = c->getType();
   const QualType from = c->getSubExpr()->getType();
-  if (to->isDependentType() || from->isDependentType())
-    return false;
+  if (to->isDependentType() || from->isDependentType()) {
+    // A template pattern: report what holds for every instantiation, so a template nothing instantiates is still
+    // checked. A cast from `void *` to a pointer whose pointee is not `void` aliases whatever the arguments are.
+    if (from->isDependentType() || !from->isPointerType() || !from->getPointeeType()->isVoidType())
+      return false;
+    if (!to->isPointerType())
+      return false;
+    const QualType pointee = to->getPointeeType();
+    return !pointee->isVoidType();
+  }
   // A pointer made from an address and back (Rust: `addr as *const T`, `ptr as usize`) aliases nothing until it is
   // dereferenced, which is unsafe on its own.
   if (llvm::isa<CXXReinterpretCastExpr>(c))

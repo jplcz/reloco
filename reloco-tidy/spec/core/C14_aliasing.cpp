@@ -245,3 +245,30 @@ template <typename T> struct counter_table {
 };
 } // namespace c14
 void bad_generic_static_mut_instantiated() { c14::counter_table<long>::get().slot = 1; }
+
+// case: bad cast_from_void_pointer_in_uninstantiated_template
+// A class template nothing instantiates still checks what holds for every instantiation: a cast from `void *` to a
+// pointer to the class (or to a type parameter) aliases whatever the arguments are.
+namespace c14 {
+template <typename T> struct trampoline_owner {
+  T value;
+  static T &self_value(void *ctx) {
+    return static_cast<trampoline_owner *>(ctx)->value; // expect: reloco-unsafe
+  }
+  static T &as_value(void *ctx) {
+    return *static_cast<T *>(ctx); // expect: reloco-unsafe
+  }
+};
+} // namespace c14
+
+// case: good dependent_cast_to_void_pointer
+// Into `void *` hides the type but aliases nothing, in a template as anywhere.
+namespace c14 {
+template <typename T> struct erases {
+  static void *erase(T *p) { return static_cast<void *>(p); }
+};
+} // namespace c14
+void good_dependent_cast_to_void_pointer() {
+  int x = 0;
+  sink(c14::erases<int>::erase(&x) != nullptr);
+}
