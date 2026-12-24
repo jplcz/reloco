@@ -319,3 +319,32 @@ void good_owned_value_filled_through_a_generic_store() {
   }
   sink(static_cast<int>(kept.size()));
 }
+
+// case: bad converting_assignment_keeps_its_argument run
+// A converting operator= builds the object's value from its argument: the reference it makes borrows the argument
+// itself (Rust: `slot = Some(&s)`), so the slot may not outlive it.
+namespace a2c {
+template <typename T> struct slot {
+  toy::ref<T> held;
+  template <typename U> slot &operator=(U &&u) {
+    held = toy::ref<T>(std::forward<U>(u));
+    return *this;
+  }
+};
+} // namespace a2c
+void bad_converting_assignment_keeps_its_argument() {
+  a2c::slot<toy::str> keep;
+  {
+    const toy::str s(40);
+    keep = s; // expect: reloco-borrow @dies
+  }
+  sink(keep.held.get()[0]); // expect: reloco-borrow @dies
+}
+
+// case: good converting_assignment_from_a_live_argument run
+void good_converting_assignment_from_a_live_argument() {
+  const toy::str s(40);
+  a2c::slot<toy::str> keep;
+  keep = s;
+  sink(keep.held.get()[0]);
+}

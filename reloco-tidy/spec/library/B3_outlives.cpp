@@ -14,6 +14,7 @@
 #include <reloco/arena_allocator.hpp>
 #include <reloco/function_ref.hpp>
 #include <reloco/intrusive_c_list.hpp>
+#include <reloco/optional.hpp>
 #include <reloco/span.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/unique_ptr.hpp>
@@ -195,6 +196,28 @@ void good_library_function_ref_to_named_closure() {
   auto read = [&s]() { return static_cast<long>(s.at(0)); };
   reloco::function_ref<long()> f(read);
   sink(f());
+}
+
+// case: bad closure_assigned_into_optional_function_ref_outlives_it run
+// `keep = read` builds the function_ref inside the optional from the closure: it borrows the closure itself, as
+// Rust's `keep = Some(&read)`.
+void bad_closure_assigned_into_optional_function_ref_outlives_it() {
+  const std::string s(40, 'x');
+  reloco::optional<reloco::function_ref<long()>> keep;
+  {
+    auto read = [&s]() { return static_cast<long>(s.at(0)); };
+    keep = read; // expect: reloco-borrow @dies
+  }
+  sink((*keep)()); // expect: reloco-borrow @dies
+}
+
+// case: good closure_assigned_into_optional_function_ref_used_while_alive run
+void good_closure_assigned_into_optional_function_ref_used_while_alive() {
+  const std::string s(40, 'x');
+  auto read = [&s]() { return static_cast<long>(s.at(0)); };
+  reloco::optional<reloco::function_ref<long()>> keep;
+  keep = read;
+  sink((*keep)());
 }
 
 // case: bad handle_naming_its_view_owner_outlives_it run

@@ -2246,6 +2246,11 @@ private:
         if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2) {
           call(md, oc->arguments(), 1, at);
           assignTo(oc->getArg(0), oc->getArg(1), false, at);
+          // A converting assignment builds the object's value from its argument (`opt = closure` makes the
+          // function_ref the optional holds): what that value keeps of the argument itself is kept, as Rust's
+          // `opt = Some(&closure)`. A copy or move assignment only copies what the argument carries, above.
+          if (!md->isCopyAssignmentOperator() && !md->isMoveAssignmentOperator() && facts_.storesParam(md, 0, true))
+            stores(md, oc->getArg(0), {oc->getArg(1)});
           return;
         }
         holdObjectWhileArguments(md, oc->getArg(0), at);
