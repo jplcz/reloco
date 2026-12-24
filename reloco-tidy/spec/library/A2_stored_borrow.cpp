@@ -19,6 +19,9 @@
 
 #include "rules.hpp"
 
+#include <memory_resource>
+#include <vector>
+
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/cell.hpp>
@@ -731,3 +734,21 @@ struct holder {
   }
 };
 } // namespace a2_coro
+
+// case: bad pmr_container_outlives_its_resource
+// A pmr container borrows the memory resource its allocator names (std.rfacts: `alloc = A`): returning it outlives
+// the local resource.
+std::pmr::vector<int> bad_pmr_container_outlives_its_resource() {
+  std::pmr::monotonic_buffer_resource r;
+  std::pmr::vector<int> v(&r); // expect: reloco-borrow
+  v.push_back(1);
+  return v;
+}
+
+// case: good pmr_container_used_with_its_resource
+void good_pmr_container_used_with_its_resource() {
+  std::pmr::monotonic_buffer_resource r;
+  std::pmr::vector<int> v(&r);
+  v.push_back(1);
+  sink(static_cast<long>(v.size()));
+}

@@ -79,19 +79,22 @@ bool Facts::elementsBorrow(const CXXRecordDecl *rd) {
   const auto *cs = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
   if (!cs)
     return true;
-  bool allocator = false;
-  for (const TemplateArgument &a : cs->getTemplateArgs().asArray()) {
-    if (a.getKind() != TemplateArgument::Type)
-      continue;
-    const CXXRecordDecl *ard = a.getAsType()->getAsCXXRecordDecl();
-    if (ard && ard->getIdentifier() && ard->getName().contains("allocator")) {
-      allocator = true;
-      continue;
-    }
-    if (carrier(a.getAsType()))
+  const std::optional<unsigned> alloc = FactDb::get().allocatorParam(rd); // std.rfacts: `alloc = A`
+  const llvm::ArrayRef<TemplateArgument> args = cs->getTemplateArgs().asArray();
+  for (unsigned i = 0; i < args.size(); ++i)
+    if (args[i].getKind() == TemplateArgument::Type && (!alloc || i != *alloc) && carrier(args[i].getAsType()))
       return true;
-  }
-  return !allocator;
+  return !alloc || *alloc >= args.size();
+}
+
+// The allocator type argument of a container (std.rfacts: `alloc = A`), or null.
+static QualType allocatorType(const CXXRecordDecl *rd) {
+  const auto *cs = llvm::dyn_cast_or_null<ClassTemplateSpecializationDecl>(rd);
+  const std::optional<unsigned> alloc = cs ? FactDb::get().allocatorParam(rd) : std::nullopt;
+  if (!alloc || *alloc >= cs->getTemplateArgs().size() ||
+      cs->getTemplateArgs()[*alloc].getKind() != TemplateArgument::Type)
+    return {};
+  return cs->getTemplateArgs()[*alloc].getAsType().getCanonicalType();
 }
 
 // The kind std.rfacts gives the class.
@@ -155,16 +158,12 @@ std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
   }
   llvm::SmallVector<QualType, 4> args;
   typeArgs(rd, args);
-  for (QualType a : args) {
-    a = a.getCanonicalType();
-    if (dropUses(a))
+  for (QualType a : args)
+    if (dropUses(a.getCanonicalType()))
       return true;
-    // An allocator the owner returns its memory to: using it uses what it borrows (a pmr resource).
-    if (const CXXRecordDecl *ard = a->getAsCXXRecordDecl();
-        ard && ard->getIdentifier() && ard->getName().contains("allocator") && carrier(a))
-      return true;
-  }
-  return false;
+  // An allocator the owner returns its memory to: using it uses what it borrows (a pmr resource).
+  const QualType alloc = allocatorType(rd);
+  return !alloc.isNull() && carrier(alloc);
 }
 
 std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md) {
@@ -179,13 +178,23 @@ std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md)
   const QualType ret = md->getReturnType().getCanonicalType();
   if (!carrier(ret))
     return ResultFrom::nothing;
-  const std::string name = nameOf(md);
+  // A result std.rfacts states: the object itself (`-> &mut Self`), or what it borrows (`-> borrows *self`).
+  if (const FnEntry *e = FactDb::get().resultRule(md)) {
+    const facts::Fn &f = *e->entry;
+    if (f.borrows && f.borrows->kind == facts::Borrows::Kind::selfsBorrows)
+      return ResultFrom::objectsBorrows;
+    if (f.borrows && f.borrows->kind == facts::Borrows::Kind::self)
+      return ResultFrom::object;
+    const facts::Type *t = f.result.get();
+    if (t && t->kind == facts::Type::Kind::ref)
+      t = t->inner.get();
+    if (t && t->kind == facts::Type::Kind::path && t->path == "Self")
+      return ResultFrom::object;
+  }
   if (kind == StdKind::view)
-    return name == "operator=" ? ResultFrom::object : ResultFrom::objectsBorrows;
+    return ResultFrom::objectsBorrows;
   if (kind == StdKind::writer) // `*it`, `++it`, `os << x` give the object; rdbuf(), span() what it writes
     return ret->isReferenceType() ? ResultFrom::object : ResultFrom::objectsBorrows;
-  if (name == "release")
-    return ResultFrom::objectsBorrows; // unique_ptr hands its ownership over
   if (ret->isReferenceType() || ret->isPointerType())
     return ResultFrom::object;
   if (const CXXRecordDecl *rd = ret->getAsCXXRecordDecl()) {
@@ -285,7 +294,9 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
     const CXXRecordDecl *rd = pt.getNonReferenceType()->getAsCXXRecordDecl();
     if (!rd)
       return false;
-    if (rd->getIdentifier() && rd->getName().contains("allocator"))
+    if (const QualType alloc = allocatorType(md->getParent());
+        !alloc.isNull() &&
+        pt.getNonReferenceType().getCanonicalType().getUnqualifiedType() == alloc.getUnqualifiedType())
       return true;
     const auto *ps = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
     const auto *os = llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent());
@@ -296,7 +307,7 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
 }
 
 bool Facts::emplaceKeepsArgument(const CXXMethodDecl *md, unsigned i) {
-  if (!llvm::StringSwitch<bool>(nameOf(md)).Cases({"emplace", "emplace_back", "emplace_front"}, true).Default(false))
+  if (!FactDb::get().modified(md, "builds")) // std.rfacts: `builds T(args)`
     return false;
   const FunctionDecl *pattern = md->getTemplateInstantiationPattern();
   if (!pattern)

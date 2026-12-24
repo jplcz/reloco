@@ -468,7 +468,9 @@ Every name list in the plugin today moves into `std.rfacts`:
 2. **One query layer.** (In progress: the class kinds, owner accessors, view reassignments, writer setters,
    `drop_uses`, the free functions' results, the releases (`Owned<T>`), the iterator blanket rule and the
    unchecked operations of the unsafe check, the Send/Sync and synchronization-primitive lists, the `reinitializes`
-   members and the inline value wrappers are in `facts/std.rfacts`, built into the plugin.)
+   members, the inline value wrappers, the in-place builders (`builds T(args)`), the results that are the object
+   (`-> &mut Self`) or what it carries (`-> borrows *self`), and the containers' allocator parameters (`alloc = A`)
+   are in `facts/std.rfacts`, built into the plugin.)
    - `Facts`, `UnsafeCheck`, `SendSync`, `AtomicContextCheck` and `UninitCheck` ask a single `FactDb` before
      deriving.
    - The `std*` functions and name lists go.

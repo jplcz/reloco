@@ -51,7 +51,10 @@ def resolve(args, cpp):
         m = DIAG.match(line)
         if m:
             path = os.path.relpath(m.group("file"), cpp.parent)
-            lines.add(f"{path}:{m.group('line')}:{m.group('col')}: {m.group('msg')}")
+            # Which rule of the built-in std.rfacts applies is pinned by its kind (entry, kind rule, blanket rule),
+            # not by its line, which every edit of that file moves.
+            msg = re.sub(r"\bstd\.rfacts:\d+", "std.rfacts", m.group("msg"))
+            lines.add(f"{path}:{m.group('line')}:{m.group('col')}: {msg}")
         elif " error: " in line:
             lines.add("compile error: " + line)
     diags = [l for l in lines if not l.startswith("compile")]

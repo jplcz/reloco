@@ -30,6 +30,10 @@ set accessors = { begin, end, rbegin, rend, cbegin, cend, crbegin, crend, data, 
 // What an owner's, a co-owner's or a type-erased value's members do to it: an accessor hands out access, any other
 // non-const member changes it. The first rule that matches a member wins.
 kind access {
+  // An element built in place from the arguments (`v.emplace_back(x)` hands x to the element's constructor).
+  fn { emplace, emplace_back, emplace_front }(&mut self, args: ..) builds T(args);
+  // unique_ptr's release hands its ownership over: the pointer carries what the object did, not a borrow of it.
+  fn release(&mut self) -> borrows *self;
   fn accessors(&self, ..);
   fn (non_const)(&mut self, ..);
 }
@@ -43,6 +47,7 @@ kind mapping: owning {
 
 // A view changes only by being pointed elsewhere; nothing else it does writes it.
 kind viewing<'a>: view<'a> {
+  fn "operator="(&mut self, ..) -> &mut Self; // the view itself; anything else a view returns borrows what it views
   fn { "operator=", remove_prefix, remove_suffix, swap }(&mut self, ..);
   fn (non_const)(&self, ..);
 }
@@ -84,35 +89,37 @@ kind associative: owning, trusts_pointers, trusts_iterators;
 kind associative_map: mapping, trusts_pointers, trusts_iterators;
 kind view_sequence: viewing, unchecked_elements, trusts_pointers, trusts_iterators;
 
+// The allocator-aware containers name their allocator parameter (`alloc = A`): what it borrows (a pmr resource) the
+// container borrows too, and gives back what it frees to.
 unsafe extern "C++" namespace std {
   // sequences and strings
-  class vector: sequence, refillable;
-  class deque: sequence, refillable;
-  class list: sequence, refillable;
-  class forward_list: sequence, refillable;
+  class vector<T, A>: sequence, refillable, owner<T, alloc = A>;
+  class deque<T, A>: sequence, refillable, owner<T, alloc = A>;
+  class list<T, A>: sequence, refillable, owner<T, alloc = A>;
+  class forward_list<T, A>: sequence, refillable, owner<T, alloc = A>;
   class array: sequence;
   class inplace_vector: sequence;
-  class hive: associative;
-  class basic_string: sequence, refillable;
+  class hive<T, A>: associative, owner<T, alloc = A>;
+  class basic_string<C, T, A>: sequence, refillable, owner<C, alloc = A>;
   class valarray: sequence;
-  class basic_stringbuf: owning;
-  class basic_stringstream: owning;
-  class basic_istringstream: owning;
-  class basic_ostringstream: owning;
+  class basic_stringbuf<C, T, A>: owning, owner<C, alloc = A>;
+  class basic_stringstream<C, T, A>: owning, owner<C, alloc = A>;
+  class basic_istringstream<C, T, A>: owning, owner<C, alloc = A>;
+  class basic_ostringstream<C, T, A>: owning, owner<C, alloc = A>;
 
   // associative
-  class map: associative_map, refillable;
-  class multimap: associative, refillable;
-  class set: associative, refillable;
-  class multiset: associative, refillable;
+  class map<K, V, C, A>: associative_map, refillable, owner<K, V, alloc = A>;
+  class multimap<K, V, C, A>: associative, refillable, owner<K, V, alloc = A>;
+  class set<K, C, A>: associative, refillable, owner<K, alloc = A>;
+  class multiset<K, C, A>: associative, refillable, owner<K, alloc = A>;
   class flat_map: associative_map;
   class flat_multimap: associative;
   class flat_set: associative;
   class flat_multiset: associative;
-  class unordered_map: associative_map, refillable;
-  class unordered_multimap: associative, refillable;
-  class unordered_set: associative, refillable;
-  class unordered_multiset: associative, refillable;
+  class unordered_map<K, V, H, E, A>: associative_map, refillable, owner<K, V, alloc = A>;
+  class unordered_multimap<K, V, H, E, A>: associative, refillable, owner<K, V, alloc = A>;
+  class unordered_set<K, H, E, A>: associative, refillable, owner<K, alloc = A>;
+  class unordered_multiset<K, H, E, A>: associative, refillable, owner<K, alloc = A>;
 
   // Synchronization primitives (Rust's Mutex, AtomicUsize, Condvar, ...): they change through shared access,
   // atomically or under their own lock. libstdc++ declares the atomics' members in __atomic_base and __atomic_float.

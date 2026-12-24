@@ -64,6 +64,8 @@ public:
   // The kind a class's entry gives it, through the kinds it names (`sequence<T>: owner<T>`): one of owner, shared,
   // view, writer, erased, guard, pinned, plain; empty without an entry or a kind.
   llvm::StringRef kindOf(const clang::CXXRecordDecl *rd);
+  // The template parameter a class's entry names as its allocator (`owner<T, alloc = A>`), by position.
+  std::optional<unsigned> allocatorParam(const clang::CXXRecordDecl *rd);
   // What a class's entry, or a kind it names, says of a trait (`Send`, `sync_primitive`, ...): true for `Send`,
   // false for `!Send` (with its reason, when one is written), nullopt when it says nothing.
   std::optional<bool> traitOf(const clang::CXXRecordDecl *rd, llvm::StringRef trait, std::string *reason = nullptr);
