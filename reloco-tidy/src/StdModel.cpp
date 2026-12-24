@@ -324,8 +324,8 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
     const CXXRecordDecl *rd = pt.getNonReferenceType()->getAsCXXRecordDecl();
     return !rd || stdKind(rd) != StdKind::view;
   }
-  if (itself)
-    return false; // owners copy or move what they are given into memory they own
+  if (itself) // owners copy or move what they are given into memory they own, except what builds an element in place
+    return emplaceKeepsArgument(md, i);
   if (!carrier(getRecordType(md->getParent())))
     return false; // elements that borrow nothing
   if (!ctor && !*stdWritesObject(md))
@@ -344,6 +344,39 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
            ps->getSpecializedTemplate()->getCanonicalDecl() == os->getSpecializedTemplate()->getCanonicalDecl();
   }
   return takesElement(fd, i);
+}
+
+bool Facts::emplaceKeepsArgument(const CXXMethodDecl *md, unsigned i) {
+  if (!llvm::StringSwitch<bool>(nameOf(md)).Cases({"emplace", "emplace_back", "emplace_front"}, true).Default(false))
+    return false;
+  const FunctionDecl *pattern = md->getTemplateInstantiationPattern();
+  if (!pattern)
+    return false;
+  unsigned first = 0; // where the arguments forwarded to the element's constructor begin
+  while (first < pattern->getNumParams() && !pattern->getParamDecl(first)->isParameterPack())
+    ++first;
+  if (first == pattern->getNumParams() || i < first)
+    return false;
+  const auto found = md->getParent()->lookup(&md->getASTContext().Idents.get("value_type"));
+  const auto *alias = found.empty() ? nullptr : llvm::dyn_cast<TypedefNameDecl>(found.front());
+  const CXXRecordDecl *element = alias ? alias->getUnderlyingType()->getAsCXXRecordDecl() : nullptr;
+  if (!element || !element->hasDefinition())
+    return false;
+  const unsigned n = md->getNumParams() - first;
+  auto bare = [](QualType t) { return t.getNonReferenceType().getCanonicalType().getUnqualifiedType(); };
+  // The constructors the forwarded arguments may pick: same arity, same parameter types up to references and cv.
+  for (const CXXConstructorDecl *c : element->getDefinition()->ctors()) {
+    if (c->getNumParams() != n || c->isDeleted())
+      continue;
+    bool matches = true;
+    for (unsigned k = 0; k < n && matches; ++k)
+      matches = bare(c->getParamDecl(k)->getType()) == bare(md->getParamDecl(first + k)->getType());
+    // By value, the argument is moved or copied into the element: only what it borrows flows, which the
+    // non-`itself` question covers. By reference, the constructor may keep the argument itself.
+    if (matches && c->getParamDecl(i - first)->getType()->isReferenceType() && storesParam(c, i - first, true))
+      return true;
+  }
+  return false;
 }
 
 std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned i, bool itself) {

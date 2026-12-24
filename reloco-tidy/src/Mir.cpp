@@ -85,6 +85,11 @@ public:
         auto el = e ? l->varLocal(e) : std::nullopt;
         if (bl && el)
           l->body_.rangeFor.push_back({*bl, *el});
+        if (bl && f->getLoopVariable()) {
+          l->rangeLoopVar_[f->getLoopVariable()] = *bl;
+          if (auto v = l->varLocal(f->getLoopVariable()))
+            l->body_.rangeElement[*v] = *bl;
+        }
         return true;
       }
     } rf;
@@ -1482,6 +1487,11 @@ private:
     return vd && vd->isImplicit() && vd->getIdentifier() && vd->getName() == "__promise";
   }
 
+  // A standard function whose `T &` parameter is a shared borrow by its definition (`std::as_const`).
+  static bool sharedByDefinition(const FunctionDecl *fd) {
+    return fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == "as_const";
+  }
+
   // Parameter `p` is declared a forwarding reference (`T &&` of the function template's own parameter, or `auto &&`).
   static bool forwardingParam(const FunctionDecl *fd, unsigned p) {
     const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
@@ -1551,9 +1561,10 @@ private:
           continue;
         }
       } else if (pt->isLValueReferenceType() && !pt->getPointeeType().isConstQualified() &&
-                 (!forwardingParam(fd, p) || facts_.writesParam(fd, p))) {
+                 (!forwardingParam(fd, p) || facts_.writesParam(fd, p)) && !sharedByDefinition(fd)) {
         // Rust's `&mut T` parameter lends the argument mutably, whatever the body does with it; a forwarding
-        // reference deduced as `T &` is generic, and lends it as the body uses it.
+        // reference deduced as `T &` is generic, and lends it as the body uses it. `std::as_const(x)` takes `T &`
+        // only to hand back `const T &`: it is Rust's `&x`.
         effects.push_back({a, AccessKind::write});
         continue;
       }
@@ -2162,7 +2173,15 @@ private:
         if (const Expr *init = vd->getInit()) {
           if (vd->getType()->isLValueReferenceType() && !vd->getType()->getPointeeType().isConstQualified())
             writeThroughShared(init, true, vd->getLocation()); // `T &r = s.ref;`: a mutable lend
-          if (vd->getType()->isReferenceType()) {
+          if (auto begin = rangeLoopVar_.find(vd);
+              begin != rangeLoopVar_.end() && vd->getType()->isReferenceType()) {
+            // `for (T &x : v)`: Rust's `for x in v.iter_mut()`. Each element is a fresh `&'a mut T` from the one loan
+            // the loop's iterator holds (`IterMut::next` yields `'a`, not a reborrow of the iterator), so the
+            // elements of different iterations, and what they are stored into, do not conflict with one another.
+            src.push_back(Source{Source::copy, begin->second});
+            if (vd->getType()->getPointeeType().isConstQualified())
+              markShared(src, 0);
+          } else if (vd->getType()->isReferenceType()) {
             bind(init, src);
             // `const T &r = (*p).f;`: a shared reborrow (Rust's `&(*p).f`), which holds what it reaches through `p`
             // shared, as a `const T&` argument the result borrows does: writing through what else holds those
@@ -2884,6 +2903,8 @@ private:
   LocalId thisLocal_ = 0;
   LocalId resultLocal_ = 0, outLocal_ = 0, globalLocal_ = 0, staticLocal_ = 0;
   llvm::DenseMap<const ValueDecl *, LocalId> varLocal_;
+  // A range-for's loop variable, to the local of its hidden begin iterator.
+  llvm::DenseMap<const VarDecl *, LocalId> rangeLoopVar_;
   llvm::DenseMap<const Expr *, LocalId> tempLocal_;
   llvm::DenseMap<LocalId, const LambdaExpr *> closures_;
   llvm::DenseMap<const ValueDecl *, FieldDecl *> captureFields_;

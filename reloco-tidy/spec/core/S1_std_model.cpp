@@ -296,6 +296,26 @@ void bad_forwarded_to_writing_constructor() {
   RULES_UNSAFE("b owns a bumper: make_unique made it") { sink(a.read() + b->n); }
 }
 
+// case: bad emplaced_view_keeps_its_argument
+// `o.emplace(c)` builds a watcher of `c` in place: the optional keeps the borrow of `c` the constructor takes, so
+// writing `c` while it lives is Rust's E0506 (`o.insert(Watcher::new(&c))`).
+void bad_emplaced_view_keeps_its_argument() {
+  s1::counted c;
+  std::optional<s1::watcher> o;
+  o.emplace(c);
+  c.n = 2; // expect: reloco-borrow
+  sink(o.value().read());
+}
+
+// case: bad emplaced_back_view_keeps_its_argument
+void bad_emplaced_back_view_keeps_its_argument() {
+  s1::counted c;
+  std::vector<s1::watcher> v;
+  v.emplace_back(c);
+  c.n = 3; // expect: reloco-borrow
+  sink(v.at(0).read());
+}
+
 // An algorithm that writes to an output iterator returns that iterator: what it read from stays where it was.
 
 // case: good copy_result_is_the_output_iterator run

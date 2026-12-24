@@ -626,6 +626,18 @@ private:
     return false;
   }
 
+  // `r` is a range-for's element variable and `id` a loan its loop's begin iterator holds: whoever else holds that
+  // very loan got it from an earlier element (Rust's `IterMut::next` hands out disjoint `&'a mut T`), not this one.
+  bool elementOfLoopLoan(unsigned r, LoanId id, const State &s) const {
+    auto it = body_.rangeElement.find(r);
+    if (it == body_.rangeElement.end())
+      return false;
+    for (auto [held, slot] : s.holds[it->second])
+      if (held == id)
+        return true;
+    return false;
+  }
+
   // `l` reborrowed parts of what `place.root` refers to (Rust's `&(*r).a`), and none of them overlaps `place`: an
   // access of `place` through the reference leaves them alone, as Rust's `(*r).b = 1` does `&(*r).a`.
   bool reborrowsApart(unsigned l, const Place &place, const State &s) const {
@@ -657,6 +669,8 @@ private:
           const Loan &loan = body_.loans[id];
           if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))
             continue;
+          if (id == target && elementOfLoopLoan(r, id, s))
+            continue; // an earlier element of the same `IterMut` loop: a different element of the range
           if (!reported_.insert(op.loc.getRawEncoding()).second)
             return;
           check_.diag(op.loc, "%0 through '%1' of '%2' while it is borrowed by '%3'")

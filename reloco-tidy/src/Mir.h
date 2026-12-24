@@ -196,6 +196,9 @@ struct Body {
   unsigned entry = 0;
   // Each range-for's hidden begin and end iterators: one borrow, as Rust's iter_mut.
   std::vector<std::pair<LocalId, LocalId>> rangeFor;
+  // A range-for's element variable (`for (T &x : v)`), to its begin iterator: each element is a fresh `&'a mut T`
+  // from the iterator's loan (Rust's `IterMut`), disjoint from the elements of other iterations.
+  llvm::DenseMap<LocalId, LocalId> rangeElement;
 };
 
 // Prints the body to stderr (debugging: RELOCO_TIDY_DUMP_MIR=1).

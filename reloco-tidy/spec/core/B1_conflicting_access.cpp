@@ -31,6 +31,7 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <optional>
 #include <utility>
 
 using rules::sink;
@@ -689,3 +690,94 @@ struct grid_writer {
   }
 };
 } // namespace b1
+
+// case: good as_const_lends_shared run
+// `std::as_const(x)` takes `T &` only to hand back `const T &`: Rust's `&x`, so reading `x` beside it is fine.
+namespace b1 {
+struct settings {
+  int width = 4;
+};
+class [[gsl::Pointer]] settings_view {
+public:
+  explicit settings_view(const settings &s [[clang::lifetimebound]]) : s_(s) {}
+  int width() const { return s_.width; }
+
+private:
+  const settings &s_;
+};
+} // namespace b1
+void good_as_const_lends_shared() {
+  b1::settings s;
+  const b1::settings_view v(std::as_const(s));
+  const int w = s.width;
+  sink(w + v.width());
+}
+
+// case: bad write_while_lent_through_as_const
+// A shared borrow still forbids writes, as Rust's `&x` does.
+void bad_write_while_lent_through_as_const() {
+  b1::settings s;
+  const b1::settings_view v(std::as_const(s));
+  s.width = 8; // expect: reloco-borrow
+  sink(v.width());
+}
+
+// case: good iter_mut_elements_kept_apart run
+// `for (T &x : v)` is Rust's `for x in v.iter_mut()`: each element is a fresh `&'a mut T` from the loop's one loan,
+// so keeping one element and then writing through the next does not conflict.
+namespace b1 {
+class [[gsl::Pointer]] counter_ref {
+public:
+  explicit counter_ref(int &c [[clang::lifetimebound]]) : c_(c) {}
+  void bump() { ++c_; }
+
+private:
+  int &c_;
+};
+struct counters {
+  std::optional<counter_ref> first;
+  std::optional<counter_ref> last;
+  void keep_all(toy::vec<int> &values [[clang::lifetime_capture_by(this)]]) {
+    for (int &v : values) {
+      v += 1;
+      if (!first)
+        first.emplace(v);
+      else
+        last.emplace(v);
+    }
+  }
+};
+} // namespace b1
+void good_iter_mut_elements_kept_apart() {
+  toy::vec<int> values = b1::numbers(3);
+  b1::counters c;
+  c.keep_all(values);
+  c.first.value().bump();
+  c.last.value().bump();
+  sink(values[0]);
+}
+
+// case: bad write_range_while_element_kept
+// The elements kept still borrow the range: growing it while one is held is Rust's E0499.
+namespace b1 {
+struct counters_grow {
+  std::optional<counter_ref> kept;
+  void keep_then_grow(toy::vec<int> &values [[clang::lifetime_capture_by(this)]]) {
+    for (int &v : values)
+      kept.emplace(v);
+    values.push(0); // expect: reloco-borrow
+    kept.value().bump();
+  }
+};
+} // namespace b1
+
+// case: bad element_write_while_indexed_ref_lives
+// A reference taken by indexing is a borrow of its own, not one of the loop's elements: the loop's mutable borrow
+// conflicts with it (Rust: E0502 at `values.iter_mut()`).
+void bad_element_write_while_indexed_ref_lives() {
+  toy::vec<int> values = b1::numbers(3);
+  const int &first = values[0];
+  for (int &v : values) // expect: reloco-borrow
+    v = 0;              // expect: reloco-borrow
+  sink(first);
+}

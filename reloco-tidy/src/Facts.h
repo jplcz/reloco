@@ -274,6 +274,9 @@ private:
   std::optional<bool> stdWritesParam(const clang::FunctionDecl *fd, unsigned i);
   bool elementsBorrow(const clang::CXXRecordDecl *rd);
   std::optional<bool> stdStoresParam(const clang::FunctionDecl *fd, unsigned i, bool itself);
+  // An emplace (`optional::emplace`, `vector::emplace_back`): whether the element constructor its arguments reach
+  // keeps argument @p i itself (`emplace(x)` of a `view(T &x [[lifetimebound]])`).
+  bool emplaceKeepsArgument(const clang::CXXMethodDecl *md, unsigned i);
   std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
   std::optional<bool> stdReleasesParam(const clang::FunctionDecl *fd, unsigned i);
   // The C library's releases (fclose, closedir, freeaddrinfo, ...), which no header can state.
