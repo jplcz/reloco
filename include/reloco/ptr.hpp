@@ -101,6 +101,17 @@ template <typename T> [[nodiscard]] inline T *with_exposed_provenance(std::uintp
   return reinterpret_cast<T *>(addr);
 }
 
+/**
+ * @brief @p p moved by @p count bytes (Rust's `<*mut T>::wrapping_byte_add`): only an address is computed, so it may
+ * leave the object @p p points into, which built-in pointer arithmetic may not. Using the result is unsafe code
+ * that must know what lives there.
+ */
+template <typename T> [[nodiscard]] inline T *wrapping_byte_add(T *p, std::size_t count) noexcept {
+  RELOCO_UNSAFE("only an address is made, through an integer: nothing is read or written") {
+    return reinterpret_cast<T *>(reinterpret_cast<std::uintptr_t>(p) + count);
+  }
+}
+
 /** @brief Whether @p a and @p b point to the same address (Rust's `ptr::eq`, `ptr::addr_eq`). */
 template <typename T, typename U> [[nodiscard]] constexpr bool eq(const T *a, const U *b) noexcept {
   return static_cast<const void *>(a) == static_cast<const void *>(b);

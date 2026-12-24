@@ -35,6 +35,13 @@ TEST(Ptr, CastAndProvenanceRoundTrip) {
   EXPECT_EQ(ptr::with_exposed_provenance<std::uint32_t>(addr), &word);
 }
 
+TEST(Ptr, WrappingByteAddMovesTheAddressOnly) {
+  std::uint32_t words[2] = {};
+  std::uint32_t *const first = ptr::from_mut(words[0]);
+  EXPECT_EQ(ptr::wrapping_byte_add(first, sizeof(std::uint32_t)), ptr::from_mut(words[1]));
+  EXPECT_EQ(ptr::expose_provenance(ptr::wrapping_byte_add(first, 4096)), ptr::expose_provenance(first) + 4096);
+}
+
 TEST(Ptr, SameObjectComparesAddresses) {
   const int a = 1;
   const int b = 1;

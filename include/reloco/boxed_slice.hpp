@@ -309,6 +309,15 @@ public:
 
   [[nodiscard]] const T *data() const && = delete;
 
+  /** @brief The elements as a slice (Rust's `Deref<Target = [T]>` for `Box<[T]>`). */
+  [[nodiscard]] span<T> as_span() & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("ptr_ holds size_ live elements, owned by this slice") { return span<T>(ptr_, size_); }
+  }
+  [[nodiscard]] span<const T> as_span() const & noexcept RELOCO_LIFETIMEBOUND {
+    RELOCO_UNSAFE("ptr_ holds size_ live elements, owned by this slice") { return span<const T>(ptr_, size_); }
+  }
+  [[nodiscard]] span<const T> as_span() const && = delete;
+
 private:
   boxed_slice(T *ptr, size_type size, allocator_ref alloc RELOCO_LIFETIMEBOUND) noexcept
       : ptr_(ptr), size_(size), alloc_(alloc) {}

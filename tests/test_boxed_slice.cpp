@@ -47,6 +47,16 @@ TEST(BoxedSliceTest, TryCreateFromCopiesSpan) {
   }
 }
 
+TEST(BoxedSliceTest, AsSpanViewsTheElements) {
+  auto s = boxed_slice<int>::try_create(3, 5);
+  ASSERT_TRUE(s);
+  const reloco::span<int> view = s->as_span();
+  EXPECT_EQ(view.size(), 3u);
+  view[2] = 9;
+  EXPECT_EQ(std::as_const(*s).as_span()[2], 9);
+  EXPECT_TRUE(boxed_slice<int>().as_span().empty());
+}
+
 TEST(BoxedSliceTest, DefaultConstructedIsEmpty) {
   boxed_slice<int> bs;
   EXPECT_TRUE(bs.empty());
