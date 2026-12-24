@@ -237,12 +237,38 @@ public:
         liveStep(ops[i], live);
       }
       State s = in_[b];
-      for (size_t i = 0; i < ops.size(); ++i)
-        step(ops[i], s, &after[i]);
+      for (size_t i = 0; i < ops.size(); ++i) {
+        const llvm::BitVector live = impliedLive(after[i], s);
+        step(ops[i], s, &live);
+      }
     }
   }
 
 private:
+  // Rust's implied bounds: a borrow of a value that itself borrows (`&'b mut Rule<'a>`, a closure capturing it)
+  // needs 'a: 'b, so while the holder is live, what the borrowed local holds is live too. Raw pointers carry no
+  // lifetime (Rust's `*mut Rule<'a>` keeps nothing alive).
+  llvm::BitVector impliedLive(const llvm::BitVector &live, const State &s) const {
+    llvm::BitVector out = live;
+    llvm::SmallVector<LocalId, 8> work(live.set_bits_begin(), live.set_bits_end());
+    while (!work.empty()) {
+      const LocalId l = work.pop_back_val();
+      if (l >= s.holds.size())
+        continue;
+      for (const Held &h : s.holds[l]) {
+        const Loan &loan = body_.loans[h.first];
+        if (loan.rawTwin == h.first || loan.throughRaw)
+          continue;
+        const LocalId root = loan.place.root;
+        if (root < out.size() && !out.test(root)) {
+          out.set(root);
+          work.push_back(root);
+        }
+      }
+    }
+    return out;
+  }
+
   void liveStep(const Op &op, llvm::BitVector &live) const {
     switch (op.kind) {
     case Op::use:

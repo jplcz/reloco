@@ -424,7 +424,7 @@ struct model {
   [[nodiscard]] reloco::cell_ref<reloco::string_view> read() const noexcept RELOCO_LIFETIMEBOUND {
     auto g = rows_.borrow();
     const reloco::string_view v(g->first); // expect: reloco-borrow
-    return std::move(g).map([&v](const rows &) noexcept { return v; });
+    return std::move(g).map([&v](const rows &) noexcept { return v; }); // expect: reloco-borrow
   }
   // case: good value_built_inside_a_fallible_projection run
   // `Ref::filter_map(g, |r| Some(&r.first[..2]))`: built from the borrowed rows, it keeps their borrow.

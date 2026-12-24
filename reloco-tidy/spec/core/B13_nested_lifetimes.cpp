@@ -223,3 +223,70 @@ void good_reference_member_hands_out_what_object_borrows() {
   toy::str s(8);
   sink(static_cast<long>(text_of(s).size()));
 }
+
+// A rule object holding a `&mut` of a list (Rust: struct Rule<'a> { errors: &'a mut List }).
+namespace b13_rule {
+struct list {
+  int n = 0;
+  void add() { ++n; }
+};
+struct rule {
+  list &errors;
+  void operator()() { errors.add(); }
+};
+void run(list &l, rule &r) {
+  l.add();
+  r();
+}
+} // namespace b13_rule
+
+// case: bad reference_to_a_borrowing_value_keeps_its_borrow
+// `let rr = &mut r; errors.add(); rr()`: rr: &'b mut Rule<'a> needs 'a: 'b, so errors stays borrowed (E0499).
+void bad_reference_to_a_borrowing_value_keeps_its_borrow() {
+  b13_rule::list errors;
+  b13_rule::rule r{errors};
+  b13_rule::rule &rr = r;
+  errors.add(); // expect: reloco-borrow
+  rr();
+}
+
+// case: bad closure_over_a_borrowing_value_keeps_its_borrow
+// A closure capturing `&mut r` holds what r borrows while it lives.
+void bad_closure_over_a_borrowing_value_keeps_its_borrow() {
+  b13_rule::list errors;
+  b13_rule::rule r{errors};
+  auto call = [&r]() mutable { r(); };
+  errors.add(); // expect: reloco-borrow
+  call();
+}
+
+// case: bad borrowing_value_and_its_referent_lent_to_one_call
+// `run(&mut errors, &mut r)`: both lends live for the whole call (E0499), though r is not used after it.
+void bad_borrowing_value_and_its_referent_lent_to_one_call() {
+  b13_rule::list errors;
+  b13_rule::rule r{errors};
+  b13_rule::run(errors, r); // expect: reloco-borrow
+}
+
+// case: good borrowing_value_used_before_its_referent run
+// The reference is last used before the list is touched again: the borrow has ended (NLL).
+void good_borrowing_value_used_before_its_referent() {
+  b13_rule::list errors;
+  b13_rule::rule r{errors};
+  b13_rule::rule &rr = r;
+  rr();
+  errors.add();
+  sink(errors.n);
+}
+
+// case: good raw_pointer_to_a_borrowing_value_keeps_nothing run
+// `*mut Rule<'a>` carries no lifetime: the list may be used while the pointer lives.
+void good_raw_pointer_to_a_borrowing_value_keeps_nothing() {
+  b13_rule::list errors;
+  b13_rule::rule r{errors};
+  RULES_UNSAFE("p is only compared, never dereferenced") {
+    const b13_rule::rule *p = &r;
+    errors.add();
+    sink(p != nullptr ? errors.n : 0);
+  }
+}

@@ -1705,12 +1705,17 @@ private:
     hold(true);
     // Each written argument (or the object) is a mutable borrow for the whole call: two that reach the same object
     // conflict (Rust's E0499, `foo.method(&mut foo)`). Its loan is taken after its own write.
+    llvm::SmallVector<LocalId, 2> lentWhole;
     for (const Effect &e : effects) {
       if (e.kind == AccessKind::write)
         writeThroughShared(e.target, true, at); // lent `&mut` to the call
       access(e.target, e.kind, at);
       if (e.kind != AccessKind::write || effects.size() < 2)
         continue;
+      // A whole local lent `&mut` (`&'b mut Rule<'a>`) keeps what it holds alive for the call ('a: 'b): lending one
+      // of those places as another argument conflicts with it (Rust: `run(&mut errors, &mut rule)`, E0499).
+      if (auto p = placeOf(e.target); p && !p->deref && p->path.empty() && !body_.locals[p->root].temp)
+        lentWhole.push_back(p->root);
       // Through a raw pointer (`swap(p[a], p[b])`): Rust's ptr::swap, which holds no borrow.
       if (throughRawPointer(e.target))
         continue;
@@ -1727,6 +1732,12 @@ private:
       op.loc = e.target->getBeginLoc();
       emit(std::move(op));
       held.push_back(id);
+    }
+    for (LocalId id : lentWhole) {
+      Op use{Op::use};
+      use.local = id;
+      use.loc = at;
+      emit(use);
     }
     for (LocalId id : held) {
       Op use{Op::use};
