@@ -1,22 +1,22 @@
-std_calls.cpp:15:70: facts: sv is the class std::basic_string_view at std.rfacts:177
-std_calls.cpp:17:13: facts: std::addressof follows its entry at std.rfacts:245
-std_calls.cpp:18:20: facts: std::max follows its entry at std.rfacts:248
+std_calls.cpp:15:70: facts: sv is the class std::basic_string_view at std.rfacts:185
+std_calls.cpp:17:13: facts: std::addressof follows its entry at std.rfacts:253
+std_calls.cpp:18:20: facts: std::max follows its entry at std.rfacts:256
 std_calls.cpp:18:32: facts: std::vector<int>::front follows a rule of its kind at std.rfacts:33
-std_calls.cpp:19:20: facts: out is the class std::vector at std.rfacts:81
-std_calls.cpp:20:3: facts: std::copy follows its entry at std.rfacts:253
+std_calls.cpp:19:20: facts: out is the class std::vector at std.rfacts:89
+std_calls.cpp:20:3: facts: std::copy follows its entry at std.rfacts:261
 std_calls.cpp:20:13: facts: std::vector<int>::begin follows a rule of its kind at std.rfacts:33
 std_calls.cpp:20:24: facts: std::vector<int>::end follows a rule of its kind at std.rfacts:33
 std_calls.cpp:20:33: facts: std::vector<int>::begin follows a rule of its kind at std.rfacts:33
-std_calls.cpp:21:16: facts: std::find follows its entry at std.rfacts:260
+std_calls.cpp:21:16: facts: std::find follows its entry at std.rfacts:268
 std_calls.cpp:21:26: facts: std::vector<int>::begin follows a rule of its kind at std.rfacts:33
 std_calls.cpp:21:37: facts: std::vector<int>::end follows a rule of its kind at std.rfacts:33
 std_calls.cpp:22:4: facts: std::map<int, int>::operator[] follows a rule of its kind at std.rfacts:41
-std_calls.cpp:23:22: facts: std::_Rb_tree_iterator<std::pair<const int, int>>::operator* follows a blanket rule at std.rfacts:326
+std_calls.cpp:23:22: facts: std::_Rb_tree_iterator<std::pair<const int, int>>::operator* follows a blanket rule at std.rfacts:334
 std_calls.cpp:23:23: facts: std::map<int, int>::begin follows a rule of its kind at std.rfacts:33
 std_calls.cpp:24:3: facts: std::basic_string_view<char>::remove_prefix follows a rule of its kind at std.rfacts:46
 std_calls.cpp:25:3: facts: std::basic_ios<char>::rdbuf follows a rule of its kind at std.rfacts:52
-std_calls.cpp:26:29: facts: std::default_delete<int>::operator() follows its entry at std.rfacts:278
-std_calls.cpp:28:3: facts: std::allocator<int>::deallocate follows a blanket rule at std.rfacts:285
-std_calls.cpp:29:3: facts: free follows its entry at std.rfacts:315
-std_calls.cpp:30:3: facts: fclose follows its entry at std.rfacts:316
+std_calls.cpp:26:29: facts: std::default_delete<int>::operator() follows its entry at std.rfacts:286
+std_calls.cpp:28:3: facts: std::allocator<int>::deallocate follows a blanket rule at std.rfacts:293
+std_calls.cpp:29:3: facts: free follows its entry at std.rfacts:323
+std_calls.cpp:30:3: facts: fclose follows its entry at std.rfacts:324
 std_calls.cpp:31:55: facts: std::vector<int>::begin follows a rule of its kind at std.rfacts:33

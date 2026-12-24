@@ -29,7 +29,7 @@ bool builtinKind(llvm::StringRef n) {
   return llvm::is_contained({"owner", "shared", "view", "writer", "erased", "guard", "pinned", "plain"}, n);
 }
 bool builtinTrait(llvm::StringRef n) {
-  return llvm::is_contained({"Send", "Sync", "sync_primitive", "stays_on_thread", "drop_uses"}, n);
+  return llvm::is_contained({"Send", "Sync", "sync_primitive", "stays_on_thread", "drop_uses", "inline_values"}, n);
 }
 bool knownPredicate(llvm::StringRef n) {
   return llvm::is_contained({"const", "non_const", "static", "ctor", "dtor", "member", "operator", "returns", "takes",
@@ -737,6 +737,13 @@ bool FactDb::sharedParam(const FunctionDecl *fd, unsigned i) {
   const facts::Param *p = entryParam(*e->entry, fd, i);
   return p && p->kind == facts::Param::Kind::named && p->type && p->type->kind == facts::Type::Kind::ref &&
          !p->type->mut;
+}
+
+bool FactDb::modified(const FunctionDecl *fd, llvm::StringRef modifier) {
+  for (const FnEntry &e : rulesOf(fd))
+    if (llvm::any_of(e.entry->modifiers, [&](const facts::Modifier &m) { return m.name == modifier; }))
+      return true;
+  return false;
 }
 
 bool FactDb::keepsParam(const facts::Fn &f, unsigned i) {

@@ -4,6 +4,8 @@
 
 #include "AnnotationCheck.h"
 
+#include "FactDb.h"
+
 #include "clang/AST/Attr.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/AST/StmtCXX.h"
@@ -577,14 +579,8 @@ bool addressEscapes(const FunctionDecl *fd, unsigned i) {
   return v.found;
 }
 
-// std's inline value wrappers: what they own is what their type arguments own.
-bool stdValueWrapper(const CXXRecordDecl *rd) {
-  const IdentifierInfo *id = rd->getIdentifier();
-  if (!id)
-    return false;
-  const llvm::StringRef n = id->getName();
-  return n == "pair" || n == "tuple" || n == "optional" || n == "variant" || n == "expected";
-}
+// std's inline value wrappers (std.rfacts: `inline_values`): what they own is what their type arguments own.
+bool stdValueWrapper(const CXXRecordDecl *rd) { return FactDb::get().hasTrait(rd, "inline_values"); }
 
 bool ownsMemory(Facts &facts, const CXXRecordDecl *rd, bool maybe, int depth, bool ownOnly) {
   rd = rd->getDefinition();

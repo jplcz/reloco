@@ -722,18 +722,9 @@ bool Facts::reinitializes(const CXXMethodDecl *md) {
   if (const FunctionDecl *pattern = md->getTemplateInstantiationPattern();
       pattern && pattern->hasAttr<ReinitializesAttr>())
     return true;
-  const CXXRecordDecl *rd = md->getParent();
-  if (!rd->isInStdNamespace() || !rd->getIdentifier() || !md->getIdentifier())
-    return false;
-  const llvm::StringRef cls = rd->getName(), name = md->getName();
-  if (name == "reset")
-    return llvm::is_contained({"unique_ptr", "shared_ptr", "weak_ptr", "optional"}, cls);
-  if (name == "clear" || name == "assign")
-    return llvm::is_contained({"basic_string", "vector", "deque", "list", "forward_list", "set", "map", "multiset",
-                               "multimap", "unordered_set", "unordered_map", "unordered_multiset",
-                               "unordered_multimap"},
-                              cls);
-  return false;
+  // Code that cannot carry the attribute: std.rfacts (`reset` of the smart pointers and optional, `clear` and
+  // `assign` of the growable containers).
+  return FactDb::get().modified(md, "reinitializes");
 }
 
 bool Facts::pinLinked(QualType t) {

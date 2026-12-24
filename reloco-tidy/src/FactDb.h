@@ -95,6 +95,8 @@ public:
   const FnEntry *paramsRule(const clang::FunctionDecl *fd);
   // The first rule that states the result (`-> T`, `-> borrows x`).
   const FnEntry *resultRule(const clang::FunctionDecl *fd);
+  // Whether a rule that applies has the modifier (`reinitializes`, `might_sleep`): modifiers add up.
+  bool modified(const clang::FunctionDecl *fd, llvm::StringRef modifier);
   // The first rule that states safety (`safe fn`, `unsafe("why") fn`).
   const FnEntry *safetyRule(const clang::FunctionDecl *fd);
 

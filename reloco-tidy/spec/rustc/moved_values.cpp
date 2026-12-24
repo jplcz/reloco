@@ -18,6 +18,7 @@
 #include "../core/toy.hpp"
 #include "rules.hpp"
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -167,4 +168,13 @@ void good_std_container_clear_after_move() {
   v.clear();
   v.push_back(static_cast<int>(w.size()));
   sink(static_cast<long>(v.size()));
+}
+
+// case: good std_shared_pointer_reset_after_move
+// A shared pointer's `reset` reinitialises it too, where libstdc++ declares it (in the __shared_ptr base).
+void good_std_shared_pointer_reset_after_move() {
+  std::shared_ptr<int> p = std::make_shared<int>(1);
+  const std::shared_ptr<int> q = std::move(p);
+  p.reset();
+  sink(static_cast<long>(p.use_count() + q.use_count()));
 }

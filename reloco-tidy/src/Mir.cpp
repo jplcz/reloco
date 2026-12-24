@@ -1879,6 +1879,27 @@ private:
     }
   }
 
+  // A cast after which the expression still names the whole object: a no-op, or a conversion to a base through
+  // classes that add no data members (`shared_ptr` to libstdc++'s `__shared_ptr`, which holds all of it). A base with
+  // members of the derived class beside it is only part of the object: assigning it leaves the rest as it was.
+  static bool wholeObjectCast(const Stmt *s) {
+    const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(s);
+    if (!ic)
+      return false;
+    if (ic->getCastKind() == CK_NoOp)
+      return true;
+    if (ic->getCastKind() != CK_DerivedToBase && ic->getCastKind() != CK_UncheckedDerivedToBase)
+      return false;
+    const CXXRecordDecl *cur = ic->getSubExpr()->getType()->getAsCXXRecordDecl();
+    for (const CXXBaseSpecifier *b : ic->path()) {
+      if (!cur || !cur->hasDefinition() || !cur->getDefinition()->field_empty() ||
+          cur->getDefinition()->getNumBases() != 1)
+        return false;
+      cur = b->getType()->getAsCXXRecordDecl();
+    }
+    return cur != nullptr;
+  }
+
   // Whether the DeclRefExpr is the whole left-hand side of an assignment: a definition, not a use.
   // Assigning to a reference writes what it refers to (Rust's `*r = v`): a use of the reference.
   bool assignedWhole(const DeclRefExpr *dre) {
@@ -1886,9 +1907,7 @@ private:
       return false;
     const Stmt *child = dre;
     const Stmt *parent = pm_.getParent(child);
-    while (parent &&
-           (llvm::isa<ParenExpr>(parent) ||
-            (llvm::isa<ImplicitCastExpr>(parent) && llvm::cast<ImplicitCastExpr>(parent)->getCastKind() == CK_NoOp))) {
+    while (parent && (llvm::isa<ParenExpr>(parent) || wholeObjectCast(parent))) {
       child = parent;
       parent = pm_.getParent(parent);
     }

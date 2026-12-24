@@ -193,3 +193,33 @@ struct holder {
   void flush() noexcept { sink(std::move(pending).commit()); } // expect: reloco-borrow
 };
 } // namespace b5_tx
+
+namespace b5_base {
+// A base whose reset gives it a value again; derived classes with and without members of their own.
+struct slot {
+  toy::box<toy::str> value = toy::box<toy::str>::make(1);
+  [[clang::reinitializes]] void reset() noexcept { value = toy::box<toy::str>::make(1); }
+};
+struct same : slot {};
+struct more : slot {
+  toy::box<toy::str> extra = toy::box<toy::str>::make(2);
+};
+} // namespace b5_base
+
+// case: good base_reset_reinitialises_a_class_adding_no_members
+// The base is the whole object: its reset gives the moved-from object a value again.
+void good_base_reset_reinitialises_a_class_adding_no_members() {
+  b5_base::same a;
+  b5_base::same b = std::move(a);
+  a.reset();
+  sink(static_cast<long>(a.value->size() + b.value->size()));
+}
+
+// case: bad base_reset_leaves_the_derived_members_moved
+// The base is only part of the object: its reset is a call on a moved-from value (Rust: E0382), not an assignment.
+void bad_base_reset_leaves_the_derived_members_moved() {
+  b5_base::more a;
+  b5_base::more b = std::move(a);
+  a.reset(); // expect: reloco-borrow
+  sink(static_cast<long>(b.extra->size()));
+}

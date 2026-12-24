@@ -61,6 +61,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `memory_map.hpp`: `memory_map`, `memory_map_mut`, and `shared_memory_map(_mut)`, which map files safely.
 - `reloco/posix/`: sockets, addresses, name lookup and descriptor passing, child processes, directories, shared and
   sealed memory, file locks, pipes, terminal modes, locked memory for secrets, and system random bytes.
+- `posix::confined_directory` (paths that cannot leave a directory) and `posix::dynamic_library`.
+- `buf_reader`/`buf_writer`: buffered I/O with `next_line`, `read_until`, `read_exact`.
+- `untrusted<T>`/`untrusted_bytes`, `secret<T>` and constant-time operations (`ct_eq`, `ct_select`, ...).
+- `watch_channel` and `broadcast_channel`; `arc_swap<T>`; epoch reclamation (`epoch_collector`, `epoch_ptr<T>`).
 - `io`: cancelling or destroying an `event_waiter` while another thread sets its event no longer races (it could
   crash). A waiter and its event must belong to the same reactor.
 - Clang 13 to 19 compile reloco again (`RELOCO_UNSAFE` expands to nothing there), and FreeBSD builds the pthread

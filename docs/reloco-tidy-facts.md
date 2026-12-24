@@ -117,6 +117,8 @@ Traits follow the kind:
 - `sync_primitive`: changes through shared access, atomically or under its own lock (a mutex, an atomic).
 - `stays_on_thread`.
 - `drop_uses`: its destructor uses what it borrows, as for `basic_osyncstream`.
+- `inline_values`: an owner that holds its values inline and owns no memory of its own (`Option<T>`, `(A, B)`: the
+  standard `optional`, `pair`, `tuple`, `variant`, `expected`). It owns what its values own.
 
 ### Signatures
 
@@ -227,7 +229,8 @@ unsafe extern "C++" namespace std {
 A member selector is a name, a quoted name, a `set`, or a predicate in parentheses. Rules apply in order: the
 member's own entries, then the rules of its class's kinds (outer kinds first, each kind's rules in order), then
 blanket rules. Each fact is taken from the first rule that states it: the receiver, the parameters, the result, the
-safety. So `unsafe("an unchecked element access") fn front(&self, ..);` in one kind and `fn accessors(&self, ..);`
+safety. Modifiers add up instead: one rule's `reinitializes` holds whichever rule states the rest.
+So `unsafe("an unchecked element access") fn front(&self, ..);` in one kind and `fn accessors(&self, ..);`
 in another both apply to `vector::front`: an entry states only what it writes, as a Rust impl's method overrides a
 trait's default and keeps the rest. A rule matches only members its parameter list fits (`..` for any rest).
 
@@ -464,8 +467,8 @@ Every name list in the plugin today moves into `std.rfacts`:
      a stand-in library.
 2. **One query layer.** (In progress: the class kinds, owner accessors, view reassignments, writer setters,
    `drop_uses`, the free functions' results, the releases (`Owned<T>`), the iterator blanket rule and the
-   unchecked operations of the unsafe check, and the Send/Sync and synchronization-primitive lists are in
-   `facts/std.rfacts`, built into the plugin.)
+   unchecked operations of the unsafe check, the Send/Sync and synchronization-primitive lists, the `reinitializes`
+   members and the inline value wrappers are in `facts/std.rfacts`, built into the plugin.)
    - `Facts`, `UnsafeCheck`, `SendSync`, `AtomicContextCheck` and `UninitCheck` ask a single `FactDb` before
      deriving.
    - The `std*` functions and name lists go.

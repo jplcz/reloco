@@ -378,7 +378,7 @@ public:
 
   /** @brief `try_concat` with an explicit allocator. */
   template <class... Vs>
-  [[nodiscard]] static result<basic_string> try_allocate_concat(allocator_ref alloc, const Vs &...parts) noexcept {
+  [[nodiscard]] static result<basic_string> try_allocate_concat(allocator_ref alloc RELOCO_LIFETIMEBOUND, const Vs &...parts) noexcept {
     static_assert(sizeof...(Vs) > 0 && (std::is_convertible_v<const Vs &, view_type> && ...),
                   "every part must be convertible to the string view type");
     auto out = try_allocate(alloc, view_type());

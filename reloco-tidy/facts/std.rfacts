@@ -71,6 +71,14 @@ kind trusts_pointers {
 kind trusts_iterators {
   unsafe("a standard member that trusts a raw pointer or iterator") fn (member, takes(iterator))(..);
 }
+// Members that give a moved-from object a value again, as an assignment does.
+kind refillable {
+  fn { clear, assign }(&mut self, ..) reinitializes;
+}
+kind resettable {
+  fn reset(&mut self, ..) reinitializes;
+}
+
 kind sequence: owning, unchecked_elements, trusts_pointers, trusts_iterators;
 kind associative: owning, trusts_pointers, trusts_iterators;
 kind associative_map: mapping, trusts_pointers, trusts_iterators;
@@ -78,14 +86,14 @@ kind view_sequence: viewing, unchecked_elements, trusts_pointers, trusts_iterato
 
 unsafe extern "C++" namespace std {
   // sequences and strings
-  class vector: sequence;
-  class deque: sequence;
-  class list: sequence;
-  class forward_list: sequence;
+  class vector: sequence, refillable;
+  class deque: sequence, refillable;
+  class list: sequence, refillable;
+  class forward_list: sequence, refillable;
   class array: sequence;
   class inplace_vector: sequence;
   class hive: associative;
-  class basic_string: sequence;
+  class basic_string: sequence, refillable;
   class valarray: sequence;
   class basic_stringbuf: owning;
   class basic_stringstream: owning;
@@ -93,18 +101,18 @@ unsafe extern "C++" namespace std {
   class basic_ostringstream: owning;
 
   // associative
-  class map: associative_map;
-  class multimap: associative;
-  class set: associative;
-  class multiset: associative;
+  class map: associative_map, refillable;
+  class multimap: associative, refillable;
+  class set: associative, refillable;
+  class multiset: associative, refillable;
   class flat_map: associative_map;
   class flat_multimap: associative;
   class flat_set: associative;
   class flat_multiset: associative;
-  class unordered_map: associative_map;
-  class unordered_multimap: associative;
-  class unordered_set: associative;
-  class unordered_multiset: associative;
+  class unordered_map: associative_map, refillable;
+  class unordered_multimap: associative, refillable;
+  class unordered_set: associative, refillable;
+  class unordered_multiset: associative, refillable;
 
   // Synchronization primitives (Rust's Mutex, AtomicUsize, Condvar, ...): they change through shared access,
   // atomically or under their own lock. libstdc++ declares the atomics' members in __atomic_base and __atomic_float.
@@ -139,13 +147,13 @@ unsafe extern "C++" namespace std {
   class stack: sequence;
   class priority_queue: sequence;
 
-  // single values
-  class optional: owning, unchecked_deref;
-  class expected: owning, unchecked_deref;
-  class variant: owning;
-  class tuple: owning;
-  class pair: owning;
-  class unique_ptr: owning, unchecked_deref, trusts_pointers;
+  // single values; the wrappers hold their values inline, owning only what those own
+  class optional: owning, inline_values, unchecked_deref, resettable;
+  class expected: owning, inline_values, unchecked_deref;
+  class variant: owning, inline_values;
+  class tuple: owning, inline_values;
+  class pair: owning, inline_values;
+  class unique_ptr: owning, unchecked_deref, trusts_pointers, resettable;
   class indirect: owning;
   class polymorphic: owning;
   class future: owning;
@@ -166,11 +174,11 @@ unsafe extern "C++" namespace std {
   class packaged_task: erasing;
 
   // co-owners; libstdc++ declares shared_ptr's members in __shared_ptr and __shared_ptr_access
-  class shared_ptr: co_owning, unchecked_deref, trusts_pointers;
-  class weak_ptr: co_owning;
-  class __shared_ptr: co_owning, unchecked_deref, trusts_pointers;
+  class shared_ptr: co_owning, unchecked_deref, trusts_pointers, resettable;
+  class weak_ptr: co_owning, resettable;
+  class __shared_ptr: co_owning, unchecked_deref, trusts_pointers, resettable;
   class __shared_ptr_access: co_owning, unchecked_deref;
-  class __weak_ptr: co_owning;
+  class __weak_ptr: co_owning, resettable;
   class shared_future: co_owning;
 
   // views

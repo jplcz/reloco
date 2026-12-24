@@ -507,6 +507,12 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_c_file.cpp
         tests/test_memory_map.cpp
         tests/test_posix_files.cpp
+        tests/test_posix_confined.cpp
+        tests/test_buf_io.cpp
+        tests/test_untrusted.cpp
+        tests/test_secret.cpp
+        tests/test_reclaim.cpp
+        tests/test_watch_broadcast.cpp
         tests/test_posix_process.cpp
         tests/test_posix_socket.cpp
         tests/test_command_line.cpp
@@ -622,7 +628,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_packed_bits.cpp
     )
 
-    target_link_libraries(jplcz_reloco_tests PRIVATE jplcz_reloco GTest::gtest_main)
+    target_link_libraries(jplcz_reloco_tests PRIVATE jplcz_reloco GTest::gtest_main ${CMAKE_DL_LIBS})
     jplcz_reloco_enable_warnings(jplcz_reloco_tests)
     gtest_discover_tests(jplcz_reloco_tests)
 
