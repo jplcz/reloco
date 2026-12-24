@@ -100,6 +100,15 @@ vagrant ssh openbsd -c 'doas env PKG_PATH=https://ftp.eu.openbsd.org/pub/OpenBSD
 vagrant reload --provision openbsd
 ```
 
+### If `vagrant up` fails on a stopped VM
+
+Some vagrant-libvirt versions stop with "Call to virDomainSetMemory failed" when they restart a VM. Start it with
+libvirt instead; `vagrant ssh` works as usual afterwards:
+
+```sh
+virsh -c qemu:///system start reloco_openbsd   # or reloco_freebsd
+```
+
 ## Iterating and debugging
 
 The VM is left running by default. To re-run after editing source:

@@ -44,9 +44,24 @@ const Expr *source(const Expr *e) {
   }
 }
 
+// `coroutine_handle<P>` converted to `coroutine_handle<>` still names the same coroutine: the handle converted, or null.
+const Expr *convertedHandle(const Expr *e) {
+  const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e);
+  if (!mc || !llvm::isa_and_nonnull<CXXConversionDecl>(mc->getMethodDecl()))
+    return nullptr;
+  auto handle = [](const CXXRecordDecl *rd) {
+    return rd && rd->isInStdNamespace() && rd->getIdentifier() && rd->getName() == "coroutine_handle";
+  };
+  return handle(mc->getMethodDecl()->getParent()) && handle(mc->getType()->getAsCXXRecordDecl())
+             ? mc->getImplicitObjectArgument()
+             : nullptr;
+}
+
 // The parameter the argument passes on, through std::forward or std::move: `std::forward<F>(f)` is `f`.
 const ParmVarDecl *forwardedParam(const Expr *e) {
   e = e->IgnoreImplicit()->IgnoreParens();
+  if (const Expr *h = convertedHandle(e))
+    e = h->IgnoreImplicit()->IgnoreParens();
   if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(e);
       ce && ce->getNumArgs() == 1 && ce->getConstructor()->isCopyOrMoveConstructor())
     e = ce->getArg(0)->IgnoreImplicit()->IgnoreParens(); // a copy of the parameter

@@ -253,6 +253,38 @@ struct sloppy_awaiter {
   void await_resume() noexcept {}
 };
 
+// An awaiter that wraps another and passes the handle on, as a time limit around a wait does. Its own parameter
+// states the boundary or not.
+struct stating_wrapper {
+  to_pool inner;
+  bool await_ready() noexcept { return false; }
+  template <typename H> void await_suspend(H h REQUIRE_SEND) noexcept { inner.await_suspend(h); }
+  void await_resume() noexcept {}
+};
+
+// case: good wrapped_awaiter_states_its_boundary
+// `coroutine_handle<promise>` becomes `coroutine_handle<>` on the way in: the same coroutine, checked where it suspends.
+task good_wrapped_awaiter_states_its_boundary(const pool &p) { co_await stating_wrapper{to_pool{p}}; }
+
+// case: bad local_across_wrapped_hop
+task bad_local_across_wrapped_hop(const pool &p) {
+  long n = 0;
+  const local_ref r{&n};
+  co_await stating_wrapper{to_pool{p}}; // expect: reloco-send-sync
+  sink(read(r));
+}
+
+// case: bad wrapped_awaiter_hides_its_boundary
+struct sloppy_wrapper {
+  to_pool inner;
+  bool await_ready() noexcept { return false; }
+  template <typename H> void await_suspend(H h) noexcept {
+    inner.await_suspend(h); // expect: reloco-send-sync
+  }
+  void await_resume() noexcept {}
+};
+task bad_wrapped_awaiter_hides_its_boundary(const pool &p) { co_await sloppy_wrapper{to_pool{p}}; }
+
 namespace t4_local {
 // A thread-bound task type (reloco::local_task): every coroutine returning it stays on the thread that runs it,
 // which reloco-tidy checks in each body and relies on where the coroutine is not visible.
