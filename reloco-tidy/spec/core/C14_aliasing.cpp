@@ -215,3 +215,33 @@ void good_const_global_of_sync_type() {
 void good_mutable_global_in_unsafe_block() {
   RULES_UNSAFE("only the main thread calls this, before any other starts") { c14::counter = 0; }
 }
+
+// case: good generic_static_decided_per_instantiation
+// A function-local static of a template's own type: its type is known only per instantiation, so each one is
+// checked with its own (a `const` table of a Sync type is a Rust `static`).
+namespace c14 {
+template <typename T> struct shared_table {
+  T slot;
+  static const shared_table &get() {
+    static const shared_table instance{};
+    return instance;
+  }
+};
+} // namespace c14
+void good_generic_static_decided_per_instantiation() {
+  sink(c14::shared_table<long>::get().slot);
+  sink(c14::shared_table<std::atomic<long>>::get().slot.load());
+}
+
+// case: bad generic_static_mut_instantiated
+// The same function-local static, non-const, instantiated with a plain field: a `static mut`.
+namespace c14 {
+template <typename T> struct counter_table {
+  T slot;
+  static counter_table &get() {
+    static counter_table instance{};
+    return instance; // expect: reloco-unsafe
+  }
+};
+} // namespace c14
+void bad_generic_static_mut_instantiated() { c14::counter_table<long>::get().slot = 1; }

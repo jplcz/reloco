@@ -916,8 +916,8 @@ template <typename T> [[nodiscard]] constexpr bool operator!=(nullopt_t, const o
 
 template <typename T, typename U>
 [[nodiscard]] constexpr bool operator==(const optional<T> &opt, const U &value) noexcept {
-
-  RELOCO_UNSAFE("opt.has_value() is checked first") { return opt.has_value() ? opt.unsafe_value() == value : false; }
+  // `*opt`, not `unsafe_value()`: the reference specialisation (optional_ref.hpp) compares through this too.
+  return opt.has_value() ? *opt == value : false;
 }
 
 template <typename T, typename U>

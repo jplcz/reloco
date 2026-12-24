@@ -113,6 +113,15 @@ TEST(OptionalRefTest, ClonedCopiesTheValue) {
   EXPECT_FALSE(optional_ref<const std::string>().cloned().has_value());
 }
 
+TEST(OptionalRefTest, ComparesTheReferencedValue) {
+  int v = 4;
+  const optional_ref<int> r(v);
+  EXPECT_TRUE(r == 4);
+  EXPECT_TRUE(4 == r);
+  EXPECT_TRUE(r != 5);
+  EXPECT_FALSE(optional_ref<int>() == 4);
+}
+
 TEST(OptionalRefDeathTest, DereferencingAnEmptyOneTraps) {
   const optional_ref<int> empty;
   EXPECT_DEATH((void)empty.value(), "");

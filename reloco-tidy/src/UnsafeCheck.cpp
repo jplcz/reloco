@@ -445,6 +445,10 @@ bool mutableGlobal(const VarDecl *vd, SendSync &traits) {
   if (!vd->hasGlobalStorage() || vd->getTLSKind() != VarDecl::TLS_None || vd->isConstexpr())
     return false;
   const QualType t = vd->getType().getNonReferenceType();
+  // In a template's pattern the type is not known yet: each instantiation is checked with its own (Rust checks a
+  // generic static's type against its bounds; C++ has none to check against).
+  if (t->isDependentType())
+    return false;
   return !syncType(t, vd->getASTContext(), traits);
 }
 
@@ -991,7 +995,7 @@ void UnsafeCheck::registerMatchers(MatchFinder *finder) {
       this);
   finder->addMatcher(varDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
-  finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("mutablefield"), this);
+  finder->addMatcher(fieldDecl(unless(isImplicit())).bind("mutablefield"), this);
   // Every RELOCO_UNSAFE mark gives its reason.
   finder->addMatcher(decl(unless(isInstantiated())).bind("marked"), this);
   finder->addMatcher(stmt(unless(isInTemplateInstantiation()), attributedStmt()).bind("block"), this);
@@ -1152,6 +1156,21 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
         regions_->contains(sm, at) || unsafeMark(fd) || inUnsafeTier(fd) ||
         SendSync::selfSynchronizing(fd->getType()) || fd->getParent()->isLambda())
       return;
+    // A field of a template parameter's type (a `mutable Lock`) is decided per instantiation, with its own type; an
+    // instantiated field whose pattern's type is not dependent was decided with the pattern.
+    if (fd->getType()->isDependentType())
+      return;
+    if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(fd->getParent());
+        spec && spec->getTemplateSpecializationKind() != TSK_ExplicitSpecialization) {
+      const CXXRecordDecl *pattern = spec->getTemplateInstantiationPattern();
+      const FieldDecl *from = nullptr;
+      if (pattern && fd->getIdentifier())
+        for (const FieldDecl *f : pattern->fields())
+          if (f->getIdentifier() == fd->getIdentifier())
+            from = f;
+      if (!from || !from->getType()->isDependentType())
+        return;
+    }
     if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 6U}).second)
       return;
     diag(at, "a mutable field outside unsafe code: it changes through shared (const) access, which nothing checks; "

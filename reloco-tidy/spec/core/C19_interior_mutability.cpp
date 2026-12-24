@@ -61,6 +61,24 @@ public:
 private:
   mutable T value_{}; // expect: reloco-unsafe
 };
+// A field of a template parameter's type is decided per instantiation: with a plain type it is an UnsafeCell.
+template class bad_mutable_in_template<int>;
+
+// case: good lock_parameter_instantiated_with_a_lock
+// The same `mutable` field of a parameter type, instantiated with a lock: it changes only through the lock's own
+// synchronized (const-callable) API.
+template <typename Lock> class good_lock_parameter_instantiated_with_a_lock {
+public:
+  int read() const {
+    std::lock_guard<Lock> g(lock_);
+    return value_;
+  }
+
+private:
+  mutable Lock lock_;
+  int value_ = 0;
+};
+template class good_lock_parameter_instantiated_with_a_lock<std::mutex>;
 
 // case: good synchronizing_primitives
 class good_synchronizing_primitives {
