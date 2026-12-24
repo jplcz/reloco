@@ -22,6 +22,7 @@
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
 #include <reloco/cell.hpp>
+#include <reloco/coroutine.hpp>
 #include <reloco/flat_map.hpp>
 #include <reloco/function.hpp>
 #include <reloco/guarded_mutex.hpp>
@@ -29,6 +30,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/malloc_allocator.hpp>
 #include <reloco/optional.hpp>
+#include <reloco/optional_ref.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/value_ptr.hpp>
 #include <reloco/vector.hpp>
@@ -716,3 +718,16 @@ void good_handler_kept_by_a_shared_self_through_a_helper() {
   box.show(a, "hello");
   sink(static_cast<int>(box.title_.get().size()));
 }
+
+// case: bad coroutine_member_stores_argument_unmarked
+// An async method keeps its argument in the object past the task: its signature says so, as an `async fn` on a
+// `Holder<'a>` takes `s: &'a str`. What the task itself borrows the coroutine type says (coro_lifetimebound).
+namespace a2_coro {
+struct holder {
+  reloco::optional<const std::string &> name;
+  reloco::local_task<void> attach(const std::string &s) noexcept { // expect: reloco-annotation
+    name = s;
+    co_return;
+  }
+};
+} // namespace a2_coro

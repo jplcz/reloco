@@ -54,6 +54,8 @@ public:
   // A value of the type may refer to memory it does not own: a reference, a pointer the type does not release,
   // or a class with such a member (closures included). An owned pointer carries what its target carries.
   bool carrier(clang::QualType t);
+  // A base every constructor builds over the object's own storage: a self-borrow, not a carried one.
+  bool baseBuiltFromItself(const clang::CXXRecordDecl *rd, const clang::CXXBaseSpecifier &b);
 
   // Destroying a value of the type may use the borrows it carries (Rust's drop check): a user-written destructor,
   // or a member function it calls, reads a member that carries borrows or hands the object to code the analyzer
@@ -302,19 +304,26 @@ private:
 
   // A cache of answers about functions and types, which call each other. An answer computed below the top that
   // leaned on a cutoff (maxDepth) or on a placeholder (a recursion still in progress) is an approximation: it is
-  // handed to the caller that asked, but not remembered, so what a function's facts are does not depend on which
-  // caller asked first.
+  // handed to the caller that asked, and kept only until that top-level question is answered, so what a function's
+  // facts are does not depend on which caller asked first, and each question is worked out once per top-level one
+  // (not once per path to it, which grows exponentially with the depth).
   template <class K, class V> struct Memo {
     llvm::DenseMap<K, V> done;
     llvm::DenseMap<K, V> open;
+    llvm::DenseMap<K, std::pair<V, unsigned>> approx; // with the top-level question it belongs to
   };
-  // The remembered answer, or the placeholder of a recursion in progress (an approximation), or null.
+  // The remembered answer, the placeholder of a recursion in progress or an approximation of this top-level question
+  // (both approximations), or null.
   template <class K, class V> std::optional<V> recall(Memo<K, V> &m, const K &k) {
     if (auto it = m.done.find(k); it != m.done.end())
       return it->second;
     if (auto it = m.open.find(k); it != m.open.end()) {
       ++approx_;
       return it->second;
+    }
+    if (auto it = m.approx.find(k); it != m.approx.end() && it->second.second == top_) {
+      ++approx_;
+      return it->second.first;
     }
     return std::nullopt;
   }
@@ -326,8 +335,14 @@ private:
   template <class K, class V> V settle(Memo<K, V> &m, const K &k, V v, unsigned before) {
     --nest_;
     m.open.erase(k);
-    if (nest_ == 0 || approx_ == before)
+    if (nest_ == 0 || approx_ == before) {
       m.done[k] = v;
+      m.approx.erase(k);
+    } else {
+      m.approx[k] = {v, top_};
+    }
+    if (nest_ == 0)
+      ++top_; // the approximations made for this question are spent
     return v;
   }
   // A cutoff: the answer is what the signature allows, not what the code does.
@@ -337,6 +352,7 @@ private:
   }
   unsigned approx_ = 0;
   int nest_ = 0;
+  unsigned top_ = 0; // the top-level question being answered
 
   Memo<const clang::Type *, bool> carrier_;
   llvm::DenseMap<const clang::Type *, bool> dropUses_;

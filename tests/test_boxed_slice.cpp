@@ -9,6 +9,8 @@
 #include <reloco/sso_vector.hpp>
 #include <reloco/vector.hpp>
 
+#include <cstddef>
+#include <cstdint>
 #include <utility>
 
 using reloco::boxed_slice;
@@ -70,6 +72,24 @@ TEST(BoxedSliceTest, TryCreateWithFillValue) {
   for (int v : bs) {
     EXPECT_EQ(v, 7);
   }
+}
+
+TEST(BoxedSliceTest, TryAllocateAlignedPlacesTheBlockOnTheBoundary) {
+  auto s = reloco::boxed_slice<std::byte>::try_allocate_aligned(reloco::default_allocator(), 100, std::byte{7}, 4096);
+  ASSERT_TRUE(s.has_value());
+  ASSERT_EQ(s->size(), 100u);
+  RELOCO_UNSAFE("only the address is inspected") {
+    EXPECT_EQ(reinterpret_cast<std::uintptr_t>(s->data()) % 4096, 0u);
+  }
+  for (std::size_t i = 0; i < s->size(); ++i)
+    EXPECT_EQ((*s)[i], std::byte{7});
+}
+
+TEST(BoxedSliceTest, TryAllocateAlignedRejectsABadAlignment) {
+  EXPECT_EQ(reloco::boxed_slice<int>::try_allocate_aligned(reloco::default_allocator(), 4, 0, 3).error(),
+            reloco::error::invalid_argument);
+  EXPECT_EQ(reloco::boxed_slice<int>::try_allocate_aligned(reloco::default_allocator(), 4, 0, 1).error(),
+            reloco::error::invalid_argument);
 }
 
 TEST(BoxedSliceTest, TryCreateZeroDoesNotAllocate) {

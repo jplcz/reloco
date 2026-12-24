@@ -26,6 +26,7 @@
 
 #include "rules.hpp"
 
+#include <type_traits>
 #include <algorithm>
 #include <bit>
 #include <cstdlib>
@@ -583,4 +584,27 @@ inline void *good_pointer_from_a_computed_address(unsigned long (*lookup)(const 
   RULES_UNSAFE("for the analysis: the address names memory that outlives the call") {
     return std::bit_cast<void *>(address);
   }
+}
+
+// case: good capture_by_kept_by_some_instantiations
+// What the template keeps depends on its argument (`if constexpr`): the instantiation that keeps nothing does not
+// refute the mark, which the other instantiation needs.
+namespace d1c {
+struct holder {
+  const int *seen = nullptr;
+};
+struct keeps {};
+struct drops {};
+template <typename Tag> void put(const int &x [[clang::lifetime_capture_by(h)]], holder &h) {
+  if constexpr (std::is_same_v<Tag, keeps>)
+    h.seen = &x;
+  else
+    (void)x;
+}
+} // namespace d1c
+inline void good_capture_by_kept_by_some_instantiations(const int &x [[clang::lifetime_capture_by(h)]],
+                                                        const int &y [[clang::lifetime_capture_by(h)]],
+                                                        d1c::holder &h) {
+  d1c::put<d1c::keeps>(x, h);
+  d1c::put<d1c::drops>(y, h);
 }

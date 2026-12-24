@@ -15,6 +15,9 @@
 #include "rules.hpp"
 #include "toy.hpp"
 
+#include <string>
+#include <string_view>
+
 using rules::sink;
 
 namespace a2 {
@@ -300,4 +303,19 @@ void good_mutable_borrow_passed_on_to_store() {
   a2::outer o;
   o.keep(s);
   sink(o.inner.at != nullptr ? 1 : 0);
+}
+
+// case: good owned_value_filled_through_a_generic_store run
+// A generic function may keep its source in `v` (lifetime_capture_by(v), for a `T` that views it); a `T` that owns
+// its text cannot hold the borrow, so the source may die first (Rust: `T: DeserializeOwned` takes nothing from 'de).
+namespace a2g {
+template <typename T> void fill(std::string_view s [[clang::lifetime_capture_by(v)]], T &v) { v = T(s); }
+} // namespace a2g
+void good_owned_value_filled_through_a_generic_store() {
+  std::string kept;
+  {
+    const std::string source = "text";
+    a2g::fill(std::string_view(source), kept);
+  }
+  sink(static_cast<int>(kept.size()));
 }

@@ -145,6 +145,48 @@ static bool rootedAtParam(const Expr *e, const ParmVarDecl *p) {
   }
 }
 
+// Whether every constructor of @p rd that builds base @p b builds it over the object itself, and from no constructor
+// parameter (`base_t(inline_slots(*this), Capacity)`).
+bool Facts::baseBuiltFromItself(const CXXRecordDecl *rd, const CXXBaseSpecifier &b) {
+  const QualType bt = b.getType().getCanonicalType();
+  bool seen = false;
+  for (const CXXConstructorDecl *c : rd->ctors()) {
+    if (c->isDeleted())
+      continue;
+    const CXXConstructorDecl *def = llvm::dyn_cast_or_null<CXXConstructorDecl>(c->getDefinition());
+    if (!def) {
+      // A template's constructor this translation unit never instantiates builds nothing here; another class's
+      // undefined one may build the base from anything.
+      if (c->getTemplateInstantiationPattern() || c->getInstantiatedFromMemberFunction())
+        continue;
+      return false;
+    }
+    for (const CXXCtorInitializer *init : def->inits()) {
+      if (!init->isBaseInitializer() || init->getBaseClass()->getCanonicalTypeInternal() != bt)
+        continue;
+      const auto *ce = llvm::dyn_cast<CXXConstructExpr>(init->getInit()->IgnoreImplicit());
+      if (!ce)
+        return false;
+      bool self = false;
+      for (const Expr *arg : ce->arguments()) {
+        for (const ParmVarDecl *p : def->parameters()) {
+          Origin o;
+          o.param = p;
+          if (flowsFrom(arg, o))
+            return false;
+        }
+        Origin me;
+        me.anyThis = true;
+        self = self || flowsFrom(arg, me);
+      }
+      if (!self)
+        return false; // built from nothing at all: what the base carries, it may take later
+      seen = true;
+    }
+  }
+  return seen;
+}
+
 bool Facts::carrier(QualType t) {
   if (t.isNull() || isStaticString(t))
     return false; // &'static str: it can never dangle
@@ -174,12 +216,27 @@ bool Facts::carrier(QualType t) {
         result = true;
         break;
       }
+    // A base built over the object's own storage (`inline_vector` handing its inline slots to the vector base) borrows
+    // the object itself, as a pinned self-reference: not something it carries. What its elements carry it still does:
+    // an owner template carries what its type arguments carry (Rust's `ArrayVec<T>` borrows what `T` borrows).
+    bool selfBorrowed = false;
     if (!result)
       for (const CXXBaseSpecifier &b : def->bases())
         if (carrier(b.getType())) {
+          if (baseBuiltFromItself(def, b)) {
+            selfBorrowed = true;
+            continue;
+          }
           result = true;
           break;
         }
+    if (!result && selfBorrowed)
+      if (const auto *spec = llvm::dyn_cast<ClassTemplateSpecializationDecl>(def))
+        for (const TemplateArgument &arg : spec->getTemplateArgs().asArray())
+          if (arg.getKind() == TemplateArgument::Type && carrier(arg.getAsType())) {
+            result = true;
+            break;
+          }
     // Built from a borrow it keeps (an outline vector over a caller's span, whose engine also frees heap blocks
     // for other containers): what the constructor keeps, the object carries.
     if (!result && (depth_ <= maxDepth || cutoff(false)))
@@ -2181,7 +2238,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
   if (const auto *se = llvm::dyn_cast<StmtExpr>(e))
     return flows(stmtExprValue(se), o, depth + 1);
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e))
-    return flows(ce->getSubExpr(), o, depth + 1);
+    return flows(ce->getSubExpr(), o, depth);
   if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
     if ((o.param && dre->getDecl() == o.param) || (o.captured && dre->getDecl() == o.captured))
       return true;
@@ -2351,7 +2408,8 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (const auto *md = llvm::dyn_cast_or_null<CXXMethodDecl>(fd); md && llvm::isa<CXXOperatorCallExpr>(c)) {
       // As for a member call: not through copies, only a result that borrows the object itself refers to it.
       const auto from = static_cast<int>(memberResult(md));
-      if (!args.empty() && (o.throughCopies ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0) &&
+      if (!args.empty() &&
+          (o.throughCopies && !o.thisValue ? from != 0 : (from & static_cast<int>(ResultFrom::object)) != 0) &&
           flows(args[0], o, depth + 1))
         return true;
       args = args.drop_front();
@@ -2709,10 +2767,10 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     }
     // A helper that constructs in the object's own buffer from the origin: `try_construct(alloc, ptr, args...)`.
     // A call that stores argument i into what argument j refers to, where j is the object itself
-    // (`ev.reactor_->wait_event(ev, *this)`): the object keeps argument i. The callee's written capture_by(j) is its
-    // signature, as a Rust signature binds the caller.
+    // (`ev.reactor_->wait_event(ev, *this)`), or the place `into` (`keep(make, holder)`): it keeps argument i. The
+    // callee's written capture_by(j) is its signature, as a Rust signature binds the caller.
     void intoThisArgument(const FunctionDecl *fd, llvm::ArrayRef<const Expr *> args) {
-      if (!fd || into)
+      if (!fd)
         return;
       const unsigned n = std::min<unsigned>(args.size(), fd->getNumParams());
       for (unsigned j = 0; j < n && !found; ++j) {
@@ -3065,6 +3123,10 @@ bool Facts::storesParamInto(const FunctionDecl *fd, unsigned i, unsigned j, bool
   const QualType into = fd->getParamDecl(j)->getType();
   if (!into->isReferenceType() && !into->isPointerType())
     return false;
+  // What cannot hold a borrow keeps none, whatever a generic declaration allows (Rust: `v: &mut T` with an owned
+  // `T: DeserializeOwned` takes nothing from `e: Event<'de>`).
+  if (const QualType held = into->getPointeeType(); !held->isVoidType() && !held->isDependentType() && !carrier(held))
+    return false;
   // Through a const view only interior mutability stores (Rust's `Cell::set(&self, v)` keeps `v` in what `&self`
   // refers to): the body tells.
   if (honorHints && !pinned && paramCapturedByParam(fd, i, j))
@@ -3208,14 +3270,16 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
   if (depth > 16)
     return unknownLevel;
   e = e->IgnoreParens();
+  // Wrappers (full-expressions, temporaries, casts) only descend the tree: they do not count against the depth,
+  // which bounds the hops through initializers and calls.
   if (const auto *fe = llvm::dyn_cast<FullExpr>(e))
-    return levelOf(fe->getSubExpr(), o, depth + 1);
+    return levelOf(fe->getSubExpr(), o, depth);
   if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e))
-    return levelOf(bt->getSubExpr(), o, depth + 1);
+    return levelOf(bt->getSubExpr(), o, depth);
   if (const auto *se = llvm::dyn_cast<StmtExpr>(e))
     return levelOf(stmtExprValue(se), o, depth + 1);
   if (const auto *mt = llvm::dyn_cast<MaterializeTemporaryExpr>(e)) // a place holding the value
-    return addLevel(levelOf(mt->getSubExpr(), o, depth + 1), -1);
+    return addLevel(levelOf(mt->getSubExpr(), o, depth), -1);
   if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(e)) {
     if (ic->getCastKind() == CK_LValueToRValue) { // a copy of what the place holds
       // A pointer its class may own (a member, or an element of a member array, its tree's children) points at
@@ -3229,17 +3293,17 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
         if (const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
             fd && ic->getType()->isPointerType() &&
             (fd->getType()->isArrayType() || (fd->getType()->isPointerType() && mayOwnField(fd))))
-          return levelOf(ic->getSubExpr(), o, depth + 1);
-      return addLevel(levelOf(ic->getSubExpr(), o, depth + 1), 1);
+          return levelOf(ic->getSubExpr(), o, depth);
+      return addLevel(levelOf(ic->getSubExpr(), o, depth), 1);
     }
-    return levelOf(ic->getSubExpr(), o, depth + 1);
+    return levelOf(ic->getSubExpr(), o, depth);
   }
   if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {
     // std::bit_cast reads the value and copies its bits (Rust's transmute_copy): the result carries what the value
     // does, never the place it was read from (`bit_cast<T *>(address)` borrows nothing).
     if (ce->getCastKind() == CK_LValueToRValueBitCast)
-      return addLevel(levelOf(ce->getSubExpr(), o, depth + 1), 1);
-    return levelOf(ce->getSubExpr(), o, depth + 1);
+      return addLevel(levelOf(ce->getSubExpr(), o, depth), 1);
+    return levelOf(ce->getSubExpr(), o, depth);
   }
   // What a pointer value read from a member refers to: the member's own place when its class may own it (an owned
   // pointer's target is the object's memory), else what the value refers to.
@@ -3424,16 +3488,25 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
   const auto key = std::make_pair(def, i);
   if (auto known = recall(levels_, key))
     return *known;
-  const unsigned before = enter(levels_, key, shallow); // recursion through itself: what the signature allows
+  // A recursion through itself passes on what this call returns, so the other returns decide (as in flows()).
+  const unsigned before = enter(levels_, key, noLevel);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     Origin o;
     int level = noLevel;
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    bool untraced = false;
     bool VisitReturnStmt(ReturnStmt *r) {
-      if (r->getRetValue())
-        level = std::min(level, facts->levelOf(r->getRetValue(), o, 0));
+      if (const Expr *rv = r->getRetValue()) {
+        const unsigned seen = facts->approx_;
+        const int l = facts->levelOf(rv, o, 0);
+        level = std::min(level, l);
+        // A flow the levels cannot trace; not one through a recursion still in progress, which passes on nothing
+        // more than the other returns.
+        if (l == noLevel && facts->approx_ == seen && facts->flows(rv, o, 0))
+          untraced = true;
+      }
       return level > 0;
     }
   } v;
@@ -3442,7 +3515,7 @@ int Facts::paramLevel(const FunctionDecl *fd, unsigned i) {
   v.TraverseStmt(def->getBody());
   --depth_;
   // A flow the levels could not trace keeps the signature's level.
-  const int level = v.level == noLevel ? shallow : std::max(v.level, 0);
+  const int level = v.level != noLevel ? std::max(v.level, 0) : v.untraced ? shallow : noLevel;
   return settle(levels_, key, level, before);
 }
 
@@ -3455,7 +3528,8 @@ int Facts::captureLevel(const CXXMethodDecl *md, const ValueDecl *var) {
   const auto key = std::make_pair(md->getCanonicalDecl(), var);
   if (auto known = recall(captureLevels_, key))
     return *known;
-  const unsigned before = enter(captureLevels_, key, 0);
+  // A recursion through itself passes on what this call returns, so the other returns decide (as in flows()).
+  const unsigned before = enter(captureLevels_, key, noLevel);
   ++depth_;
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
@@ -3497,9 +3571,14 @@ std::optional<std::pair<Facts::ResultFrom, bool>> Facts::closureResult(const CXX
     // `[this]` copies the pointer: what the result reaches through it is the enclosing object, which the closure
     // borrows (Rust's `move || self.x` with `self: &Self`), as with a by-reference capture. `[*this]` copies the
     // object into the closure: the visit below tells.
+    // As a variable captured by reference: only when the result reaches it, and only what the object carries when
+    // the result reaches no deeper than that (Rust: a closure returning a `Token<'src>` copied out of `self`).
     if (c.capturesThis() && c.getCaptureKind() == LCK_This) {
-      from |= static_cast<int>(ResultFrom::objectsBorrows);
-      inner = false;
+      const int level = captureLevel(md, nullptr);
+      if (level != noLevel) {
+        from |= static_cast<int>(ResultFrom::objectsBorrows);
+        inner = inner && level >= 1;
+      }
       continue;
     }
     if (c.capturesThis() || c.capturesVLAType())
@@ -3555,9 +3634,36 @@ const CXXMethodDecl *Facts::onlyCalled(const FunctionDecl *fd, unsigned i) {
       ++calls;
       return true;
     }
+    // Handed on to a function that only calls it (`run_lending(rule, ts, lent)`): a call as well.
+    bool VisitCallExpr(CallExpr *c) {
+      if (llvm::isa<CXXOperatorCallExpr>(c))
+        return true;
+      const FunctionDecl *callee = c->getDirectCallee();
+      if (!callee || isStd(callee, "forward") || isStd(callee, "move"))
+        return true;
+      for (unsigned k = 0; k < c->getNumArgs() && k < callee->getNumParams(); ++k) {
+        if (!names(c->getArg(k)) || !callee->getParamDecl(k)->getType()->isReferenceType())
+          continue;
+        const CXXMethodDecl *md = facts->onlyCalled(callee, k);
+        if (!md || (op && op->getCanonicalDecl() != md->getCanonicalDecl())) {
+          calls = 0;
+          uses = ~0U;
+          return false;
+        }
+        op = md;
+        ++calls;
+      }
+      return true;
+    }
+    Facts *facts = nullptr;
   } v;
+  if (depth_ > maxDepth)
+    return cutoff<const CXXMethodDecl *>(nullptr);
+  ++depth_;
+  v.facts = this;
   v.param = def->getParamDecl(i);
   v.TraverseStmt(def->getBody());
+  --depth_;
   return v.calls > 0 && v.calls == v.uses ? v.op : nullptr;
 }
 

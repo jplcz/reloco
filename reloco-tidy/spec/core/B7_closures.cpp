@@ -221,3 +221,88 @@ void bad_closure_called_where_made_returns_a_view_of_its_capture() {
   v.push(9);                                                                    // expect: reloco-borrow @a
   sink(view[0]);
 }
+
+// case: good closure_capturing_this_whose_result_reaches_only_its_argument run
+// `[this]` lends the object only when the result reaches it (Rust infers a closure's result from its body), so the
+// other captures stay free once the call returns.
+namespace b7_this {
+template <typename Make> toy::span<const int> call(Make &make, const toy::vec<int> &o) { return make(o); }
+struct holder_t {
+  toy::vec<int> mine;
+  void use(const toy::vec<int> &other) {
+    int count = 0;
+    auto make = [this, &count](const toy::vec<int> &o) {
+      ++count;
+      sink(mine[0]);
+      return toy::span<const int>(o);
+    };
+    const toy::span<const int> view = call(make, other);
+    ++count;
+    sink(view[0]);
+    sink(count);
+  }
+};
+} // namespace b7_this
+void good_closure_capturing_this_whose_result_reaches_only_its_argument() {
+  b7_this::holder_t h;
+  h.mine.push(1);
+  toy::vec<int> other;
+  other.push(2);
+  h.use(other);
+}
+
+// case: bad closure_capturing_this_whose_result_reaches_the_object
+// The result is a view of a member: changing the member while the view lives is the conflict.
+namespace b7_this {
+struct grower_t {
+  toy::vec<int> mine;
+  void use(const toy::vec<int> &other) {
+    auto make = [this](const toy::vec<int> &) { return toy::span<const int>(mine); };
+    const toy::span<const int> view = call(make, other); // expect: reloco-borrow @a
+    mine.push(1);                                        // expect: reloco-borrow @a
+    sink(view[0]);
+  }
+};
+} // namespace b7_this
+void bad_closure_capturing_this_whose_result_reaches_the_object() {
+  b7_this::grower_t g;
+  toy::vec<int> other;
+  g.use(other);
+}
+
+// case: good closure_handed_on_keeps_only_what_its_calls_return run
+// A callee that only calls the closure (directly or through a helper it hands the closure to) keeps what the calls
+// return, not every borrow the closure holds: the stored view borrows `other`, so `count` is free afterwards.
+namespace b7_keep {
+struct holder_t {
+  toy::span<const int> kept;
+};
+template <typename Make> void keep(Make &make, holder_t &h) { h.kept = make(); }
+template <typename Make> void keep_via(Make &make, holder_t &h) { keep(make, h); }
+} // namespace b7_keep
+void good_closure_handed_on_keeps_only_what_its_calls_return() {
+  toy::vec<int> other;
+  other.push(4);
+  int count = 0;
+  b7_keep::holder_t h;
+  auto make = [&count, &other] {
+    ++count;
+    return toy::span<const int>(other);
+  };
+  b7_keep::keep_via(make, h);
+  ++count;
+  sink(h.kept[0]);
+  sink(count);
+}
+
+// case: bad closure_handed_on_keeps_what_its_calls_return
+// What the calls return is kept: growing `other` while the holder lives invalidates the view.
+void bad_closure_handed_on_keeps_what_its_calls_return() {
+  toy::vec<int> other;
+  other.push(4);
+  b7_keep::holder_t h;
+  auto make = [&other] { return toy::span<const int>(other); };
+  b7_keep::keep_via(make, h); // expect: reloco-borrow @a
+  other.push(5);              // expect: reloco-borrow @a
+  sink(h.kept[0]);
+}

@@ -73,6 +73,24 @@ bool genericCarrier(QualType t) {
   return true;
 }
 
+// An instantiation of a template whose body picks its statements by template argument (`if constexpr`): what it
+// keeps differs between instantiations, so one that keeps nothing does not refute a written mark (Rust checks a
+// generic function's signature once, against the generic body).
+bool branchesByArgument(const FunctionDecl *fd) {
+  const FunctionDecl *pattern = fd ? fd->getTemplateInstantiationPattern() : nullptr;
+  if (!pattern || !pattern->getBody())
+    return false;
+  struct V : RecursiveASTVisitor<V> {
+    bool found = false;
+    bool VisitIfStmt(IfStmt *s) {
+      found |= s->isConstexpr();
+      return !found;
+    }
+  } v;
+  v.TraverseStmt(pattern->getBody());
+  return v.found;
+}
+
 // A forwarding reference (`U &&` of a function template's own parameter): what it keeps is decided by the type an
 // instantiation deduces, as `P: Pattern<'a>` in Rust; it takes a hint only where the result is the reference itself.
 bool forwardingParam(QualType t) {
@@ -182,6 +200,60 @@ void AnnotationCheck::releaseIndexes(const FunctionDecl *fd) {
   }
 }
 
+
+// Where parameter @p i is stored: into the object (lifetime_capture_by(this)) or into what another parameter refers
+// to (lifetime_capture_by(j)).
+void AnnotationCheck::storeHints(const FunctionDecl *fd, const CXXMethodDecl *md, unsigned i, bool member, bool ctor,
+                                 FunctionHints &h) {
+  const QualType pt = fd->getParamDecl(i)->getType();
+  const bool ref = pt->isReferenceType();
+  const bool flows =
+      ctor && facts_.carrier(pt) && ((ref && facts_.paramFlows(fd, i, true)) || facts_.paramFlows(fd, i, false));
+  if (member) {
+    const bool storesItself = ref && facts_.storesParam(fd, i, true);
+    const bool storesFlow = facts_.storesParam(fd, i, false);
+    const bool storesCarried = storesFlow && !genericCarrier(patternParamType(fd, i));
+    Hint &c = h.capture[i];
+    // A pinned link's address linked in unsafe code keeps no borrow: it unlinks itself.
+    const bool linked = !Facts::pinLinked(pt) &&
+                        (linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i)));
+    // A forwarding reference (`emplace(Args &&...args)`) is stored, or not, by the type an instantiation builds from
+    // it, as Rust's `fn emplace<A>(a: A) where T: From<A>`: the lifetime is in the type, no hint is asked for.
+    const bool forwarded = forwardingParam(patternParamType(fd, i));
+    // An instantiation for a pinned link keeps nothing (it unlinks itself), which does not refute a template's
+    // mark: other element types are kept.
+    const bool pinnedInstance = Facts::pinLinked(pt) && patternParamType(fd, i)->isDependentType();
+    note(ref ? storesItself && !forwarded : storesCarried, storesItself || storesFlow || linked || pinnedInstance,
+         Facts::paramCapturedByThis(fd, i), c.needed, c.justified, c.written, c.seen);
+  } else if (ctor && Facts::paramCapturedByThis(fd, i)) {
+    // A constructor's lifetimebound says it all; capture_by(this) there is allowed when it is true.
+    Hint &c = h.capture[i];
+    note(false, flows, true, c.needed, c.justified, c.written, c.seen);
+  }
+  // Stored into what another parameter refers to (`attach(owner, holder)` setting the holder's backref):
+  // lifetime_capture_by(j), Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
+  for (unsigned j = 0; j < fd->getNumParams(); ++j) {
+    if (j == i)
+      continue;
+    const QualType jt = fd->getParamDecl(j)->getType();
+    if (!jt->isReferenceType() && !jt->isPointerType())
+      continue;
+    const bool intoItself = ref && facts_.storesParamInto(fd, i, j, true);
+    const bool intoFlow = facts_.storesParamInto(fd, i, j, false);
+    const bool intoCarried = intoFlow && !genericCarrier(patternParamType(fd, i));
+    const bool written = Facts::paramCapturedByParam(fd, i, j);
+    if (!intoItself && !intoFlow && !written)
+      continue;
+    // Into a `T &`: what it keeps depends on what T is (Rust's `v: &mut T` with `T: Deserialize<'de>`), so an
+    // instantiation that keeps nothing does not refute the mark.
+    const bool generic = genericCarrier(patternParamType(fd, j));
+    Hint &c = h.captureParam[{i, j}];
+    note(ref ? intoItself : intoCarried, intoItself || intoFlow || (written && (generic || branchesByArgument(fd))),
+         written, c.needed,
+         c.justified, c.written, c.seen);
+  }
+}
+
 void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
   if (Facts::markedUnbound(fd)) {
     // Detaching a result from every borrow is Rust's lifetime transmute: only an unsafe function may do it, and its
@@ -214,10 +286,13 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
   if (md && (md->isCopyAssignmentOperator() || md->isMoveAssignmentOperator()))
     return;
   // A coroutine returning a [[clang::coro_lifetimebound]] type: clang takes every parameter (and the object) as
-  // lifetimebound, which is what the frame does (it keeps them all). The type is the hint.
+  // lifetimebound, which is what the frame does (it keeps them all). The type is the hint for what the result
+  // borrows; what the body stores into the object or another argument outlives the frame, and takes its hint as an
+  // async fn's signature names it (`self: &mut Holder<'a>, d: &'a Dev`).
+  bool frameKeeps = false;
   if (const FunctionDecl *def = fd->getDefinition(); def && llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     if (const CXXRecordDecl *rd = fd->getReturnType()->getAsCXXRecordDecl(); rd && rd->hasAttr<CoroLifetimeBoundAttr>())
-      return;
+      frameKeeps = true;
   const bool ctor = llvm::isa<CXXConstructorDecl>(fd);
   const bool member = md && !md->isStatic() && !ctor && !llvm::isa<CXXDestructorDecl>(md);
   const bool result = facts_.carrier(fd->getReturnType());
@@ -270,6 +345,10 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     // function does with it (adopting it) is its callers' duty. What it frees is its interface, checked above.
     if (!hints || (rawHandle(pt) && inUnsafeTier(fd)))
       continue;
+    if (frameKeeps) {
+      storeHints(fd, md, i, member, ctor, h);
+      continue;
+    }
     // Handed on where it must live as long as the program (an any, a thread): the parameter says so, as Rust's
     // `T: 'static` bound. A value that owns its memory has what it borrows in its type, as above.
     {
@@ -294,50 +373,10 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
     b.flows |= flows;
     note((ref ? itself : carried) && !inner, flows && !inner, Facts::paramBound(fd, i), b.needed, b.justified,
          b.written, b.seen);
-    if (member) {
-      const bool storesItself = ref && facts_.storesParam(fd, i, true);
-      const bool storesFlow = facts_.storesParam(fd, i, false);
-      const bool storesCarried = storesFlow && !genericCarrier(patternParamType(fd, i));
-      Hint &c = h.capture[i];
-      // A pinned link's address linked in unsafe code keeps no borrow: it unlinks itself.
-      const bool linked = !Facts::pinLinked(pt) &&
-                          (linksThroughCall(facts_, md, i) || (inUnsafeTier(fd) && addressEscapes(fd, i)));
-      // A forwarding reference (`emplace(Args &&...args)`) is stored, or not, by the type an instantiation builds from
-      // it, as Rust's `fn emplace<A>(a: A) where T: From<A>`: the lifetime is in the type, no hint is asked for.
-      const bool forwarded = forwardingParam(patternParamType(fd, i));
-      // An instantiation for a pinned link keeps nothing (it unlinks itself), which does not refute a template's
-      // mark: other element types are kept.
-      const bool pinnedInstance = Facts::pinLinked(pt) && patternParamType(fd, i)->isDependentType();
-      note(ref ? storesItself && !forwarded : storesCarried, storesItself || storesFlow || linked || pinnedInstance,
-           Facts::paramCapturedByThis(fd, i), c.needed, c.justified, c.written, c.seen);
-    } else if (ctor && Facts::paramCapturedByThis(fd, i)) {
-      // A constructor's lifetimebound says it all; capture_by(this) there is allowed when it is true.
-      Hint &c = h.capture[i];
-      note(false, flows, true, c.needed, c.justified, c.written, c.seen);
-    }
-    // Stored into what another parameter refers to (`attach(owner, holder)` setting the holder's backref):
-    // lifetime_capture_by(j), Rust's `fn attach(owner: &'a O, holder: &mut H<'a>)`.
-    for (unsigned j = 0; j < fd->getNumParams(); ++j) {
-      if (j == i)
-        continue;
-      const QualType jt = fd->getParamDecl(j)->getType();
-      if (!jt->isReferenceType() && !jt->isPointerType())
-        continue;
-      const bool intoItself = ref && facts_.storesParamInto(fd, i, j, true);
-      const bool intoFlow = facts_.storesParamInto(fd, i, j, false);
-      const bool intoCarried = intoFlow && !genericCarrier(patternParamType(fd, i));
-      const bool written = Facts::paramCapturedByParam(fd, i, j);
-      if (!intoItself && !intoFlow && !written)
-        continue;
-      // Into a `T &`: what it keeps depends on what T is (Rust's `v: &mut T` with `T: Deserialize<'de>`), so an
-      // instantiation that keeps nothing does not refute the mark.
-      const bool generic = genericCarrier(patternParamType(fd, j));
-      Hint &c = h.captureParam[{i, j}];
-      note(ref ? intoItself : intoCarried, intoItself || intoFlow || (written && generic), written, c.needed,
-           c.justified, c.written, c.seen);
-    }
+    storeHints(fd, md, i, member, ctor, h);
   }
-  namedLifetimes(fd, unseen, hints);
+  if (!frameKeeps)
+    namedLifetimes(fd, unseen, hints);
   // The object lent to what a parameter refers to (`cmds.lend_to(shell)`): lifetime_capture_by(j) after the
   // parameter list, Rust's `fn lend_to(&'a mut self, holder: &mut H<'a>)`.
   if (member && hints && md->isInstance()) {
@@ -354,7 +393,7 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
       note(itself, itself || flow, written, c.needed, c.justified, c.written, c.seen);
     }
   }
-  if (member && hints) {
+  if (member && hints && !frameKeeps) {
     const auto from = static_cast<int>(facts_.memberResult(md));
     const bool object = (from & static_cast<int>(Facts::ResultFrom::object)) != 0;
     // An unsafe raw getter (`unsafe_data()`) carries no lifetime, as Vec::as_ptr's; lifetimebound there is allowed,

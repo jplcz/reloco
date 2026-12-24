@@ -2334,8 +2334,15 @@ private:
         continue;
       Sources src;
       for (unsigned i = 0; i < n; ++i)
-        if (i != j && facts_.storesParamInto(fd, i, j))
+        if (i != j && facts_.storesParamInto(fd, i, j)) {
+          // A closure the callee only calls keeps there what its calls return, not every borrow the closure holds
+          // (Rust: the stored value has the closure's return type).
+          const CXXMethodDecl *called = nullptr;
+          if (const LambdaExpr *le = closureOf(args[i]);
+              le && (called = facts_.onlyCalled(fd, i)) && closureResultOf(le, called, args[i]->getBeginLoc(), src))
+            continue;
           argument(fd->getParamDecl(i)->getType(), args[i], facts_.storesParamInto(fd, i, j, true), src);
+        }
       // The object itself, lent to the holder (`cmds.lend_to(shell)`): Rust's `fn lend_to(&'a mut self, h: &mut
       // H<'a>)`.
       if (obj && !obj->getType()->isPointerType() && facts_.storesThisInto(fd, j)) {

@@ -117,12 +117,25 @@ public:
    */
   [[nodiscard]] static result<boxed_slice> try_allocate(allocator_ref alloc RELOCO_LIFETIMEBOUND, size_type count,
                                                         const T &value) noexcept {
+    return try_allocate_aligned(alloc, count, value, alignof(T));
+  }
+
+  /**
+   * @brief As `try_allocate(alloc, count, value)`, with the block aligned to @p alignment: memory another party maps
+   * by pages (a guest's view of a device buffer), as Rust's `Box<[T]>` built from a `Layout` with a larger alignment.
+   * `invalid_argument` unless @p alignment is a power of two of at least `alignof(T)`.
+   */
+  [[nodiscard]] static result<boxed_slice> try_allocate_aligned(allocator_ref alloc RELOCO_LIFETIMEBOUND,
+                                                                size_type count, const T &value,
+                                                                std::size_t alignment) noexcept {
+    if (alignment < alignof(T) || (alignment & (alignment - 1)) != 0)
+      return reloco::unexpected(error::invalid_argument);
     RELOCO_UNSAFE(
         "Allocates the block this owner will hold and constructs into it; a failure frees it before returning.") {
       if (count == 0)
         return boxed_slice();
 
-      auto block = alloc.allocate(count * sizeof(T), alignof(T));
+      auto block = alloc.allocate(count * sizeof(T), alignment);
       if (!block)
         return reloco::unexpected(block.error());
       auto *ptr = static_cast<T *>(block->ptr);

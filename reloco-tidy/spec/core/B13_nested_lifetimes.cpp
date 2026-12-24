@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -289,4 +290,32 @@ void good_raw_pointer_to_a_borrowing_value_keeps_nothing() {
     errors.add();
     sink(p != nullptr ? errors.n : 0);
   }
+}
+
+// case: good element_copy_through_wrappers_outlives_the_table run
+// Temporaries, casts and copies between the element and the result change nothing: the error still borrows only
+// the string (Rust: `Err(Error { at: t, .. })` with `t: &'s str` copied out of `ops: &'t [Op<'s>]`).
+namespace b13_wrap {
+struct error {
+  std::string_view message;
+  std::string_view at;
+};
+struct outcome {
+  std::optional<error> failure;
+};
+inline std::optional<outcome> deep_error(std::span<const b13::op> ops) {
+  const std::string_view a = b13::first_text(ops);
+  const std::string_view b = a;
+  const std::string_view c = b;
+  return std::optional<outcome>(outcome{std::optional<error>(error{"bad operator", std::string_view(c)})});
+}
+} // namespace b13_wrap
+void good_element_copy_through_wrappers_outlives_the_table() {
+  const std::string plus = "+";
+  std::optional<b13_wrap::outcome> result;
+  {
+    const std::array<b13::op, 1> ops{{{plus, 10}}};
+    result = b13_wrap::deep_error(ops);
+  }
+  sink(static_cast<int>(result.value().failure.value().at.size()));
 }

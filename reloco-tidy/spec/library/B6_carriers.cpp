@@ -22,6 +22,7 @@
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
 #include <reloco/function.hpp>
+#include <reloco/inline_vector.hpp>
 #include <reloco/inplace_function.hpp>
 #include <reloco/error.hpp>
 #include <reloco/expected.hpp>
@@ -299,4 +300,34 @@ void bad_variant_keeps_a_view_through_its_inherited_constructor() {
     v = reloco::variant<int, std::string_view>(std::string_view(s)); // expect: reloco-borrow @dies
   }
   sink(static_cast<long>(v.get<std::string_view>().at(0)));
+}
+
+// case: good inline_vector_of_values_keeps_no_borrow run
+// An inline vector points its base at its own slots: that borrows the vector itself, which it does not carry. Of
+// owning values it carries nothing (Rust's `ArrayVec<i32, 4>`), so a store through a generic hint keeps nothing.
+namespace b6i {
+template <typename T> void note(std::string_view s [[clang::lifetime_capture_by(into)]], T &into) {
+  (void)s;
+  (void)into;
+}
+} // namespace b6i
+void good_inline_vector_of_values_keeps_no_borrow() {
+  reloco::inline_vector<int, 4> v;
+  {
+    const std::string s(40, 'x');
+    b6i::note(std::string_view(s), v);
+  }
+  sink(static_cast<long>(v.size()));
+}
+
+// case: bad inline_vector_of_views_carries_their_borrow run
+// Of views it carries what they borrow (Rust's `ArrayVec<&'a str, 4>`).
+void bad_inline_vector_of_views_carries_their_borrow() {
+  reloco::inline_vector<std::string_view, 4> v;
+  {
+    const std::string s(40, 'x');
+    if (!v.try_push_back(std::string_view(s))) // expect: reloco-borrow @dies
+      return;
+  }
+  sink(static_cast<long>(v[0].at(0)));
 }

@@ -9,7 +9,7 @@
  * @brief Rust's `core::ptr`: making raw pointers in safe code, and the unsafe operations on them.
  *
  * As in Rust, making a raw pointer is safe and using it is not. The constructors here (`from_mut`, `from_ref`,
- * `cast`, `null_mut`, `dangling`, `with_exposed_provenance`) are safe. A pointer made by `from_mut`/`from_ref`
+ * `cast`, `cast_mut`, `null_mut`, `dangling`, `with_exposed_provenance`) are safe. A pointer made by `from_mut`/`from_ref`
  * keeps no borrow that conflicts with later uses of what it points to; reloco-tidy only checks that the pointee
  * outlives it. So code that links an object to itself (a handler registered in a member, a self pointer stored in
  * a node) needs no unsafe block to take the pointer. The operations (`as_mut`, `read`, `write`, `copy`, ...) are
@@ -78,6 +78,14 @@ template <typename U, typename T> [[nodiscard]] inline U *cast(T *p) noexcept {
   static_assert(std::is_const_v<U> || !std::is_const_v<T>, "ptr::cast does not cast away const");
   using void_ptr = std::conditional_t<std::is_const_v<T>, const void *, void *>;
   return static_cast<U *>(static_cast<void_ptr>(p));
+}
+
+/**
+ * @brief @p p as a pointer to non-const `T` (Rust's `<*const T>::cast_mut`): the same address, nothing written.
+ * Writing through the result is unsafe code that must know the object is not const and not shared.
+ */
+template <typename T> [[nodiscard]] constexpr T *cast_mut(const T *p) noexcept {
+  RELOCO_UNSAFE("only a pointer is made: writing through it is the caller's unsafe code") { return const_cast<T *>(p); }
 }
 
 /** @brief The address of @p p as an integer (Rust's `<*const T>::expose_provenance`). */

@@ -76,6 +76,8 @@ private:
   };
 
   void function(const clang::FunctionDecl *fd, bool hints);
+  void storeHints(const clang::FunctionDecl *fd, const clang::CXXMethodDecl *md, unsigned i, bool member, bool ctor,
+                  FunctionHints &h);
   void releaseIndexes(const clang::FunctionDecl *fd);
   void namedLifetimes(const clang::FunctionDecl *fd, bool apart, bool hints);
   void record(const clang::CXXRecordDecl *rd);

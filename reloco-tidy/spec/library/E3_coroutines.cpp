@@ -18,6 +18,7 @@
 #include <reloco/cell.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/executor.hpp>
+#include <reloco/optional_ref.hpp>
 
 #include <coroutine>
 #include <string>
@@ -102,4 +103,28 @@ void good_copy_before_suspension() {
   (void)ex.try_spawn(e3_copy::reader(shared));
   (void)ex.try_spawn(e3_copy::writer(shared));
   ex.run_until_idle();
+}
+
+// case: bad coroutine_stores_its_argument_in_the_object run
+// An async method that keeps its argument in the object (Rust: `async fn attach(&mut self, s: &'a str)` on a
+// `Holder<'a>`): the object borrows the argument past the task, so the signature says so, and the argument must
+// outlive the object.
+namespace e3_attach {
+struct holder {
+  reloco::optional<const std::string &> name;
+  reloco::task<void> attach(const std::string &s RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    name = s;
+    co_return;
+  }
+};
+} // namespace e3_attach
+void bad_coroutine_stores_its_argument_in_the_object() {
+  e3_attach::holder h;
+  reloco::static_executor<1> ex;
+  {
+    const std::string s(40, 'x');
+    (void)ex.try_spawn(h.attach(s)); // expect: reloco-borrow @dies
+    ex.run_until_idle();
+  }
+  sink(h.name->at(0));
 }
