@@ -397,10 +397,12 @@ bool castsAwayConst(const ExplicitCastExpr *c, const ASTContext &ctx) {
 
 // A variable every thread and caller shares, open to writes: Rust's `static mut`. Constants, thread_local
 // variables, atomics, the standard synchronization types and classes declared RELOCO_SYNC are safe to share.
-bool syncType(QualType t, const ASTContext &ctx, int depth = 0) {
+bool syncType(QualType t, const ASTContext &ctx, SendSync &traits, int depth = 0) {
   t = t.getNonReferenceType();
+  // A const part changes only through interior mutability, so it is as safe to share as its type is Sync (an array
+  // of const elements too: its canonical type carries their const).
   if (!t->isDependentType() && t.isConstant(ctx))
-    return true; // an array of const elements too: its canonical type carries their const
+    return traits.holds(SendSync::sync, t);
   const auto *rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
   if (!rd)
     return false;
@@ -409,9 +411,9 @@ bool syncType(QualType t, const ASTContext &ctx, int depth = 0) {
   if (const CXXRecordDecl *def = rd->getDefinition(); def && !def->isUnion() && depth < 8 && !def->fields().empty()) {
     bool parts = true;
     for (const CXXBaseSpecifier &b : def->bases())
-      parts = parts && syncType(b.getType(), ctx, depth + 1);
+      parts = parts && syncType(b.getType(), ctx, traits, depth + 1);
     for (const FieldDecl *f : def->fields())
-      parts = parts && !f->isMutable() && syncType(f->getType(), ctx, depth + 1);
+      parts = parts && !f->isMutable() && syncType(f->getType(), ctx, traits, depth + 1);
     if (parts)
       return true;
   }
@@ -437,13 +439,13 @@ bool syncType(QualType t, const ASTContext &ctx, int depth = 0) {
       .Default(false);
 }
 
-bool mutableGlobal(const VarDecl *vd) {
+// A global its uses may not reach without unsafe code. A `const` one is a Rust `static`, sound to share when its type
+// is Sync; a non-const one is a `static mut` unless it changes only through synchronized parts (syncType).
+bool mutableGlobal(const VarDecl *vd, SendSync &traits) {
   if (!vd->hasGlobalStorage() || vd->getTLSKind() != VarDecl::TLS_None || vd->isConstexpr())
     return false;
-  const QualType t = vd->getType();
-  if (t->isReferenceType())
-    return !syncType(t, vd->getASTContext());
-  return !syncType(t, vd->getASTContext());
+  const QualType t = vd->getType().getNonReferenceType();
+  return !syncType(t, vd->getASTContext(), traits);
 }
 
 // A read of a union member: nothing records which member is alive. Assigning a member (with the built-in `=`) and
@@ -1182,6 +1184,7 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
   }
   const Stmt *s = result.Nodes.getNodeAs<Stmt>("op");
   llvm::StringRef what;
+  std::string owned; // a message made here, which what views
   bool atUse = false; // a system macro builds it (setjmp, va_arg): reported where the macro is used
   if (const auto *a = result.Nodes.getNodeAs<Stmt>("arith")) {
     if (notRunAsWritten(a, *result.Context) || rangeForStep(a, *result.Context))
@@ -1263,14 +1266,24 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     }
   } else if (const auto *g = result.Nodes.getNodeAs<DeclRefExpr>("global")) {
     const auto *vd = llvm::cast<VarDecl>(g->getDecl());
-    if (!mutableGlobal(vd) || notRunAsWritten(g, *result.Context))
+    if (!mutableGlobal(vd, traits_) || notRunAsWritten(g, *result.Context))
       return;
     // Taking its address makes a raw pointer, which is safe until it is used.
     if (DynTypedNodeList ps = result.Context->getParents(*g); !ps.empty())
       if (const auto *uo = ps[0].get<UnaryOperator>(); uo && uo->getOpcode() == UO_AddrOf)
         return;
     s = g;
-    what = "a use of a mutable global or static variable";
+    const QualType vt = vd->getType().getNonReferenceType();
+    if (std::string why; !vt->isDependentType() && vt.isConstant(*result.Context) &&
+                         !traits_.holds(SendSync::sync, vt, &why)) {
+      // A Rust static must be Sync: this one may change through shared access.
+      owned = "a use of a const global or static variable whose type is not Sync";
+      if (!why.empty())
+        owned += " (" + why + ")";
+      what = owned;
+    } else {
+      what = "a use of a mutable global or static variable";
+    }
   } else if (s) {
     what = llvm::isa<CXXNewExpr>(s) ? "'new'" : "'delete'";
   } else if (const auto *c = result.Nodes.getNodeAs<CallExpr>("call")) {

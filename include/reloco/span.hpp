@@ -672,6 +672,9 @@ public:
                                     // dedicated span(const span<U> &) converting constructor above for
                                     // any span<X> (see detail::is_span_v's doc comment).
                                     !std::is_same_v<std::decay_t<Container>, span> && !detail::is_span_v<Container> &&
+                                    // A view of const elements lends the container shared (Rust's `&v[..]`): the
+                                    // `const Container &` overload below serves it, even for a non-const container.
+                                    !std::is_const_v<T> &&
                                     // Ensure the container has a .data() that converts to T*
                                     std::is_convertible_v<decltype(std::declval<Container &>().data()), T *> &&
                                     // Ensure the container has a .size() that returns an integer
@@ -692,7 +695,8 @@ public:
   template <typename Container, typename = std::enable_if_t<
                                     !std::is_same_v<std::decay_t<Container>, span> && !detail::is_span_v<Container> &&
                                     std::is_convertible_v<decltype(std::declval<Container &>().data()), T *> &&
-                                    std::is_integral_v<decltype(std::declval<Container &>().size())>>>
+                                    std::is_integral_v<decltype(std::declval<Container &>().size())> &&
+                                    !std::is_lvalue_reference_v<Container>>>
   constexpr span(Container &&) = delete;
 
 #if RELOCO_HAS_STD_SPAN

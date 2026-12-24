@@ -40,6 +40,7 @@
 #include "optional.hpp"
 #include "optional_ref.hpp"
 #include "owner_from_member.hpp"
+#include "send_sync.hpp"
 
 #include <type_traits>
 #include <utility>
@@ -284,5 +285,15 @@ private:
     return owner_of(h);
   }
 };
+
+/**
+ * @brief A list is Send when its nodes are, as tokio's intrusive `LinkedList`: it reaches nothing but them, and a node
+ * type is Send only when it says so (its hook's links are not), since a node unlinks itself as it goes, on whichever
+ * thread that is. Not Sync: its operations change the links through shared access, unsynchronized.
+ */
+template <typename T, auto Hook>
+struct RELOCO_UNSAFE("the list reaches only its nodes, which unlink themselves; a Send node type vouches for that")
+    is_send<pin_list<T, Hook>> : is_send<T> {};
+template <typename T, auto Hook> struct is_sync<pin_list<T, Hook>> : std::false_type {};
 
 } // namespace reloco

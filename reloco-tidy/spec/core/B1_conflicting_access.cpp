@@ -658,3 +658,34 @@ void good_raw_pointer_elements_of_an_array() {
     sink(*pointers[1]);
   }
 }
+
+// case: good nested_index_reads_while_row_borrowed run
+// `grid[i][0]` only read is Rust's `Index` all the way down: the shared borrow `row` stays valid beside it.
+namespace b1 {
+struct grid {
+  toy::vec<toy::vec<int>> rows;
+  int first_of(std::size_t i) {
+    const toy::vec<int> &row = rows[i];
+    const int head = rows[i][0];
+    return head + row[0];
+  }
+};
+} // namespace b1
+void good_nested_index_reads_while_row_borrowed() {
+  b1::grid g;
+  g.rows.push(b1::numbers(2));
+  sink(g.first_of(0));
+}
+
+// case: bad nested_index_write_while_row_borrowed
+// `grid[i][0] = v` is `IndexMut` twice: it writes the grid while `row` still borrows it.
+namespace b1 {
+struct grid_writer {
+  toy::vec<toy::vec<int>> rows;
+  int reset(std::size_t i) {
+    const toy::vec<int> &row = rows[i];
+    rows[i][0] = 0; // expect: reloco-borrow
+    return row[0];
+  }
+};
+} // namespace b1

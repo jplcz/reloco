@@ -8,6 +8,9 @@
 // (unsafe_* functions) is unsafe too, as calling an `unsafe fn` is in Rust: the caller takes over its duties.
 #pragma once
 
+#include "Facts.h"
+#include "SendSync.h"
+
 #include "Unsafe.h"
 
 #include "clang-tidy/ClangTidyCheck.h"
@@ -33,6 +36,9 @@ private:
   // them, or a class with a public field of such a type. Memoized per class.
   bool unsafeFieldType(clang::QualType t);
   llvm::DenseMap<const clang::RecordDecl *, bool> unsafeRecords_;
+  // A `const` global is a Rust `static`: its type must be Sync (a `cell` inside is not).
+  Facts facts_;
+  SendSync traits_{facts_};
 };
 
 } // namespace reloco::tidy

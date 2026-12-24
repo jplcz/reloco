@@ -9,12 +9,12 @@
 //    an object pointer, a cast down a class hierarchy (static_cast or C-style), and C-style or functional casts that
 //    do any of these. dynamic_cast checks, and std::bit_cast copies: both stay safe.
 //  * Reading a union member: nothing records which member is alive. Assigning one, and taking its address, are safe.
-//  * Any use of a mutable global or static variable: every thread and every caller share it. Constants, atomics, the
-//    standard synchronization types, classes built only of these (an array of atomics) and thread_local variables
-//    stay safe.
+//  * Any use of a mutable global or static variable: every thread and every caller share it. Constants of Sync types
+//    (a const global holding a cell changes through shared access, so it is not one), atomics, the standard
+//    synchronization types, classes built only of these (an array of atomics) and thread_local variables stay safe.
 //
 // Rust:      transmute and pointer-to-reference casts are unsafe; reading a union field is unsafe; using a
-//            `static mut` is unsafe.
+//            `static mut` is unsafe; a `static` must be Sync.
 // Prevents:  type confusion, writing through a const view, reading the wrong union member, data races on globals.
 // Derived:   from the casts' kinds and the declarations' types; nothing is declared.
 
@@ -179,6 +179,36 @@ inline tally tallies{};
 } // namespace c14
 void bad_static_aggregate_with_plain_field() {
   c14::tallies.hits.fetch_add(1); // expect: reloco-unsafe
+}
+
+// case: bad const_global_with_interior_mutability
+// A const global is a Rust `static`, whose type must be Sync: a `mutable` member changes through it unsynchronized
+// (E0277 for `static C: Cell<i32>`).
+namespace c14 {
+struct bumped {
+  RULES_UNSAFE("changed only through bump, on one thread") mutable long n = 0;
+  void bump() const noexcept {
+    RULES_UNSAFE("one thread") { ++n; }
+  }
+};
+inline const bumped bumps{};
+} // namespace c14
+void bad_const_global_with_interior_mutability() {
+  c14::bumps.bump(); // expect: reloco-unsafe
+}
+
+// case: good const_global_of_sync_type
+// Immutable, or changing only atomically: a Sync `static`.
+namespace c14 {
+struct config {
+  long width = 8;
+  std::atomic<long> uses{0};
+};
+inline const config settings{};
+} // namespace c14
+void good_const_global_of_sync_type() {
+  sink(c14::settings.width);
+  sink(c14::settings.uses.load());
 }
 
 // case: good mutable_global_in_unsafe_block

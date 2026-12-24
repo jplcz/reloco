@@ -114,7 +114,15 @@ bool ReceiverUse::usedMutably(const Expr *e) {
       if (llvm::isa<FieldDecl>(me->getMemberDecl()))
         continue; // a field of the element: how that is used
       const auto *m = llvm::dyn_cast<CXXMethodDecl>(me->getMemberDecl());
-      return !m || !m->isConst();
+      if (!m)
+        return true;
+      if (m->isConst())
+        return false;
+      // A method with a shared overload is itself picked by use (`v[i].first()` read is Index all the way down).
+      if (const auto *mc = llvm::dyn_cast_or_null<CXXMemberCallExpr>(pm_.getParent(parent));
+          mc && mc->getCallee()->IgnoreParens() == parent)
+        return writes(m, mc);
+      return true;
     }
     if (const auto *bo = llvm::dyn_cast<BinaryOperator>(parent))
       return bo->isAssignmentOp() && bo->getLHS() == child;
@@ -145,7 +153,8 @@ bool ReceiverUse::usedMutably(const Expr *e) {
       unsigned skip = llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa_and_nonnull<CXXMethodDecl>(fd) ? 1 : 0;
       if (skip && call->getArg(0) == child) {
         const auto *m = llvm::cast<CXXMethodDecl>(fd);
-        return !m->isConst();
+        // An operator with a shared overload is itself picked by use (`v[i][j]` read is Index twice).
+        return !m->isConst() && writes(m, call);
       }
       for (unsigned i = 0; fd && i < call->getNumArgs(); ++i)
         if (call->getArg(i) == child) {
