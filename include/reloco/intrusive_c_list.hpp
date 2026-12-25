@@ -121,8 +121,10 @@ private:
  * Supports O(1) removal of any node without traversing the list, making it
  * ideal for tracking resources that might be removed out-of-order.
  */
-// Intrusive containers link caller-owned nodes.
-template <typename T, auto Hook> class c_list {
+// Intrusive containers link caller-owned nodes. Like tokio's intrusive `LinkedList`, the list is Send exactly when its
+// nodes are: moving it hands its links, and through them the nodes, to the other thread.
+template <typename T, auto Hook>
+class RELOCO_SEND RELOCO_UNSAFE("the list holds only links to its nodes, which go with it") c_list {
 public:
   using value_type = T;
   using iterator = c_list_iterator<T, Hook, false>;
