@@ -400,7 +400,15 @@ the `reloco-facts` check, `reloco-facts check` and `update`, at the entry, namin
 - an entry says a parameter is not kept but the body stores it in the object, a static, or another parameter;
 - an entry says `&self`, but the body writes the object through something other than a `sync_primitive` or interior
   mutability;
-- an entry says a parameter is `&T`, but the body writes through it.
+- an entry says a parameter is `&T`, but the body writes through it;
+- an entry lends a pointer (`&T`, `&mut T`, `Option<&T>`, `Out<T>`) that the body frees, closes or hands to a
+  release: its callers would keep it after the call (`Owned<T>`);
+- an entry says `Option<&T>`, but the body dereferences the pointer and never tests it for null;
+- an entry says `Out<T>`, but the body's first use reads what the pointer points to (`*io = *io + 1` reads first:
+  the right side runs before the store).
+
+The last three are what the call-site checks rely on: a call shown safe against a form must reach a body that takes
+what the form lets it pass.
 
 A stricter entry is not reported: one may declare more borrowing than the body does, as Rust allows a signature to be
 less general than its body.
@@ -492,6 +500,7 @@ unsafe extern "C" {
 | `const char *` with no length | `&CStr` |
 | `T *create(...)` / `T *open(...)` paired with `void destroy(T *)` / `close(T *)` / `free(T *)` | `-> Option<Owned<T, free = destroy>>`, `x: Owned<T>` |
 | a `T *` of such a pair passed to any other function | `&mut T` / `&T`: the handle is borrowed |
+| a non-const `T *` the body frees, closes or hands to a release (whatever the function is named) | `x: Owned<T>`, and a creation function returning `T *` pairs with it |
 | a non-const `T &` or `T *` (`T **` included) that the body only assigns whole (`out = v`, `*out = v`), never reads, tests or passes on | `Out<T>` |
 | a pointer whose first use in the body is a null test, and whose other uses only dereference it (`*p`, `p->x`) | `Option<&T>` / `Option<&mut T>` |
 | a member returning a pointer, every `return` of which is `&field` of its own object | `-> &T` (`-> &mut T` from `&mut self`) |
@@ -584,7 +593,12 @@ Every name list in the plugin today moves into `std.rfacts`:
      counts an `Out<T>` argument as initialized.
    - `spec/library/F2_bounded_calls.cpp` against a mock C library (`F2_clib.h`, a system header with bodies) and
      `F2_bounded_calls.rfacts`: good and bad cases for each form, run under ASan.
-6. **`reloco-facts` suggestions and `update`.**
+6. **`reloco-facts` suggestions and `update`.** (Done.)
+   - The suggestions in the table above, each tested by taking it and checking that it fits
+     (`spec/facts/dump`); `update` keeps reviewed entries, comments out stale ones and drafts new ones
+     (`spec/facts/update`).
+   - Body-derived `Owned<T>` (a pointer the body releases) and the contradictions with the pointer forms the call
+     sites are checked against (`spec/facts/resolve/contradict`).
 
 ## Settled questions
 

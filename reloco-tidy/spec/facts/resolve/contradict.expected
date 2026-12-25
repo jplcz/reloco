@@ -3,3 +3,7 @@ contradict.rfacts:11:5: the body returns a borrow of what the object borrows, wh
 contradict.rfacts:16:18: the entry says `&self`, but the body changes the object (its body at inline.h:32)
 contradict.rfacts:19:25: the entry says `&` for `out`, but the body writes through it (its body at inline.h:34)
 contradict.rfacts:24:17: the body returns a borrow of `a`, which the entry does not declare (its body at inline.h:41)
+contradict.rfacts:27:17: the entry says `Option<...>` for `p`, but the body dereferences it without testing it for null (its body at inline.h:64)
+contradict.rfacts:31:19: the entry says `Out<...>` for `io`, but the body reads what it points to before writing it (its body at inline.h:66)
+contradict.rfacts:36:18: the body releases `n`, which the entry lends: a caller would keep it after the call (`Owned<T>`) (its body at inline.h:72)
+contradict.rfacts:38:19: the body releases `n`, which the entry lends: a caller would keep it after the call (`Owned<T>`) (its body at inline.h:75)

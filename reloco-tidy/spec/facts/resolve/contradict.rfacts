@@ -23,4 +23,19 @@ unsafe extern "C++" namespace ink in "inline.h" {
   // laxer: the body returns a borrow of a
   safe fn first(a: &c_int, b: &c_int) -> borrows b;
   safe fn sum(a: &c_int, b: &c_int) -> c_int;
+  // laxer: the body dereferences p without testing it, so null is no argument it takes
+  safe fn deref(p: Option<&c_int>) -> c_int;
+  // stricter: the body tests p first
+  safe fn value_or(p: Option<&c_int>, fallback: c_int) -> c_int;
+  // laxer: the body reads *io first, so it is no out-parameter
+  safe fn add_one(io: Out<c_int>);
+  // stricter: written whole
+  safe fn get_count(out: Out<c_int>);
+  type node: owner;
+  // laxer: the body frees n, which a caller would keep using
+  safe fn retire(n: &mut node);
+  // laxer: as retire, with null allowed
+  safe fn drop_if(n: Option<&mut node>);
+  // stricter: the call takes what the body releases
+  safe fn free_node(n: Owned<node>);
 }

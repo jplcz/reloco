@@ -30,6 +30,7 @@ struct ParamUses : RecursiveASTVisitor<ParamUses> {
   bool pointer = false;
   unsigned writes = 0, tests = 0, derefs = 0, other = 0;
   bool firstIsTest = false;
+  bool firstIsRead = false; // the first use reads what the pointer points to (`*p`, `p->x`, not assigned)
   unsigned seen = 0;
 
   // The expression the use is part of, past parentheses and implicit casts.
@@ -38,6 +39,23 @@ struct ParamUses : RecursiveASTVisitor<ParamUses> {
     while (p && (llvm::isa<ParenExpr>(p) || llvm::isa<ImplicitCastExpr>(p)))
       p = parents->getParent(p);
     return p;
+  }
+  // The expression names the parameter somewhere in it.
+  bool mentions(const Stmt *s) const {
+    if (const auto *d = llvm::dyn_cast_or_null<DeclRefExpr>(s); d && d->getDecl() == param)
+      return true;
+    for (const Stmt *c : s ? s->children() : Stmt::const_child_range(nullptr, nullptr))
+      if (c && mentions(c))
+        return true;
+    return false;
+  }
+  // `*p = e` / `p->x = e` reading the parameter in `e`: the right side runs first (C++17), so it is read first.
+  bool readsInValue(const Stmt *assign) const {
+    if (const auto *b = llvm::dyn_cast_or_null<BinaryOperator>(assign))
+      return mentions(b->getRHS());
+    if (const auto *c = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(assign); c && c->getNumArgs() == 2)
+      return mentions(c->getArg(1));
+    return false;
   }
   static bool assignedTo(const Stmt *p, const Stmt *child) {
     if (const auto *b = llvm::dyn_cast_or_null<BinaryOperator>(p))
@@ -84,14 +102,18 @@ struct ParamUses : RecursiveASTVisitor<ParamUses> {
       return true;
     }
     if (const auto *u = llvm::dyn_cast_or_null<UnaryOperator>(p); u && u->getOpcode() == UO_Deref) {
-      if (assignedTo(up(u), u))
+      if (assignedTo(up(u), u)) {
         ++writes; // `*p = v`
-      else
+        firstIsRead = firstIsRead || (first && readsInValue(up(u)));
+      } else {
         ++derefs;
+        firstIsRead = firstIsRead || first;
+      }
       return true;
     }
     if (const auto *m = llvm::dyn_cast_or_null<MemberExpr>(p); m && m->isArrow()) {
       ++derefs; // `p->x`: a use of what it points to, never a whole write
+      firstIsRead = firstIsRead || (first && (!assignedTo(up(m), m) || readsInValue(up(m))));
       return true;
     }
     ++other;
@@ -130,6 +152,20 @@ void shapeFacts(const FunctionDecl *def, BodyFacts &b) {
   const unsigned n = def->getNumParams();
   b.onlyWritten.assign(n, false);
   b.nullTested.assign(n, false);
+  b.untested.assign(n, false);
+  b.readFirst.assign(n, false);
+  for (unsigned i = 0; i < n; ++i) {
+    const QualType t = def->getParamDecl(i)->getType();
+    if (!t->isPointerType() || t->isFunctionPointerType())
+      continue;
+    ParamUses u;
+    u.param = def->getParamDecl(i);
+    u.parents = &parents;
+    u.pointer = true;
+    u.TraverseStmt(body);
+    b.untested[i] = u.tests == 0 && u.writes + u.derefs > 0;
+    b.readFirst[i] = u.firstIsRead;
+  }
   for (unsigned i = 0; i < n; ++i) {
     const ParmVarDecl *p = def->getParamDecl(i);
     const QualType t = p->getType();
@@ -186,12 +222,14 @@ std::optional<BodyFacts> deriveBody(Facts &facts, const FunctionDecl *fd) {
   b.kept.assign(n, false);
   b.keptStatic.assign(n, false);
   b.written.assign(n, false);
+  b.released.assign(n, false);
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(def);
   const bool ctor = llvm::isa<CXXConstructorDecl>(def);
   const QualType ret = def->getReturnType();
   const bool carries = !ctor && !ret->isVoidType() && facts.carrier(ret.getCanonicalType());
   for (unsigned i = 0; i < n; ++i) {
     b.written[i] = facts.writesParam(def, i);
+    b.released[i] = def->getParamDecl(i)->getType()->isPointerType() && facts.releasesParam(def, i);
     b.keptStatic[i] = facts.paramReachesStatic(def, i);
     // A constructor's "result" is the object it builds: what flows there is kept in it.
     if (ctor) {
@@ -316,6 +354,25 @@ void contradictions(const facts::Fn &f, const FunctionDecl *fd,
       report(ps[i]->pos, "the body keeps `" + ps[i]->name + "` in a static: it is `&'static`" + at);
     if (!t->mut && b->written[i])
       report(ps[i]->pos, "the entry says `&` for `" + ps[i]->name + "`, but the body writes through it" + at);
+  }
+  // The pointer forms a call is checked against (docs/reloco-tidy-facts.md, "Bounded pointers"): what the entry lets
+  // a caller pass must be what the body can take.
+  for (size_t i = 0; i < ps.size() && i < b->released.size(); ++i) {
+    const facts::Type *t = ps[i]->type.get();
+    if (!t)
+      continue;
+    const bool option = t->kind == facts::Type::Kind::path && t->path == "Option";
+    const bool lent =
+        t->kind == facts::Type::Kind::ref || option || (t->kind == facts::Type::Kind::path && t->path == "Out");
+    if (lent && b->released[i])
+      report(ps[i]->pos, "the body releases `" + ps[i]->name +
+                             "`, which the entry lends: a caller would keep it after the call (`Owned<T>`)" + at);
+    if (option && !t->args.empty() && firstRef(t->args.front().type.get()) && b->untested[i])
+      report(ps[i]->pos, "the entry says `Option<...>` for `" + ps[i]->name +
+                             "`, but the body dereferences it without testing it for null" + at);
+    if (t->kind == facts::Type::Kind::path && t->path == "Out" && b->readFirst[i])
+      report(ps[i]->pos, "the entry says `Out<...>` for `" + ps[i]->name +
+                             "`, but the body reads what it points to before writing it" + at);
   }
   if (self && self->kind == facts::Param::Kind::selfRef && b->writesObject)
     report(self->pos, "the entry says `&self`, but the body changes the object" + at);

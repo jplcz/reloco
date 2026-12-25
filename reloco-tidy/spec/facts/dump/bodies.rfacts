@@ -28,17 +28,20 @@ unsafe extern "C++" namespace ink in "inline.h" {
     // suggest: safe fn fill(&self, out: Out<c_int>);
   }
 
-  // inline.h:66
+  // inline.h:69
+  class node;
+
+  // inline.h:80
   class table {
-    // inline.h:68
+    // inline.h:82
     safe fn raw_n(&self) -> *const c_int;
     // suggest: safe fn raw_n(&self) -> &c_int;
-    // inline.h:69
+    // inline.h:83
     safe fn mut_n(&mut self) -> *mut c_int;
     // suggest: safe fn mut_n(&mut self) -> &mut c_int;
-    // inline.h:70
+    // inline.h:84
     safe fn pick<'r>(&'r self, fallback: &'r c_int, own: bool) -> &'r c_int;
-    // inline.h:71
+    // inline.h:85
     safe fn other<'r>(&self, fallback: &'r c_int) -> &'r c_int;
   }
 
@@ -75,4 +78,19 @@ unsafe extern "C++" namespace ink in "inline.h" {
 
   // inline.h:64
   unsafe("review: trusts p") fn deref(p: *const c_int) -> c_int;
+
+  // inline.h:66
+  unsafe("review: trusts io") fn add_one(io: *mut c_int);
+
+  // inline.h:72
+  unsafe("review: trusts n") fn retire(n: *mut node);
+  // suggest: safe fn retire(n: Owned<node>);
+
+  // inline.h:73
+  unsafe("review: trusts n") fn free_node(n: *mut node);
+  // suggest: safe fn free_node(n: Owned<node>);
+
+  // inline.h:75
+  unsafe("review: trusts n") fn drop_if(n: *mut node);
+  // suggest: safe fn drop_if(n: Owned<node>);
 }

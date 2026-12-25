@@ -62,6 +62,20 @@ inline void maybe_count(int *out) {
 inline int value_or(const int *p, int fallback) { return p != nullptr ? *p : fallback; }
 // Not tested: a raw pointer the caller vouches for.
 inline int deref(const int *p) { return *p; }
+// Reads before it writes: not an out-parameter.
+inline void add_one(int *io) { *io = *io + 1; }
+
+// Released by its body, whatever its name: the call takes the pointer.
+struct node {
+  int v;
+};
+inline void retire(node *n) { delete n; }
+inline void free_node(node *n) { delete n; }
+// Released only after a test: still the call's to take.
+inline void drop_if(node *n) {
+  if (n)
+    delete n;
+}
 
 class table {
 public:

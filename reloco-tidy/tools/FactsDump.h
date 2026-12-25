@@ -60,6 +60,7 @@ struct ParamDraft {
   bool flows = false; // the visible body returns a borrow of it
   bool onlyWritten = false; // the visible body only writes it whole: `Out<T>`
   bool nullTested = false;  // the visible body tests it for null before using it: `Option<&T>`
+  bool released = false;    // the visible body frees, closes or releases it: `Owned<T>`
 };
 
 struct FnDraft {

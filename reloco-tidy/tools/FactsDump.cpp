@@ -492,6 +492,7 @@ private:
         f.params[i].flows = b->flows[i];
         f.params[i].onlyWritten = b->onlyWritten[i];
         f.params[i].nullTested = b->nullTested[i];
+        f.params[i].released = b->released[i];
       }
       f.returnsOwnField = b->returnsOwnField;
     }
@@ -571,6 +572,11 @@ void suggest(const FnDraft &f, const std::map<std::string, std::string> &destroy
     }
     if (!p.raw)
       continue;
+    // Released by the visible body: the call takes it, whatever the function is named.
+    if (p.released && !p.constPointee) {
+      types[i] = "Owned<" + p.pointee + ">";
+      continue;
+    }
     // The length right after the pointer is its length; another length only of a pointer to plain data, and only
     // where no other such pointer could own it. A handle (a pointer to a class) is not a slice.
     size_t len = f.params.size();
@@ -592,7 +598,7 @@ void suggest(const FnDraft &f, const std::map<std::string, std::string> &destroy
       types[i] = "&CStr";
     } else if (owned.count(p.pointeeKey)) {
       // A handle a creation function hands out: its destroying function takes it back, the others borrow it.
-      if (f.params.size() == 1 && !p.constPointee && destructionName(f.name))
+      if (f.params.size() == 1 && !p.constPointee && (destructionName(f.name) || p.released))
         types[i] = "Owned<" + p.pointee + ">";
       else
         types[i] = (p.constPointee ? "&" : "&mut ") + p.pointee;
@@ -723,7 +729,8 @@ struct Pairs {
   std::map<std::string, bool> owned;
   explicit Pairs(const std::map<std::string, FnDraft> &functions) {
     for (const auto &[id, f] : functions)
-      if (f.params.size() == 1 && f.params[0].raw && !f.params[0].constPointee && destructionName(f.name))
+      if (f.params.size() == 1 && f.params[0].raw && !f.params[0].constPointee &&
+          (destructionName(f.name) || f.params[0].released))
         destroyers.emplace(f.params[0].pointeeKey, f.name);
     for (const auto &[id, f] : functions)
       if (!f.resultKey.empty() && creationName(f.name) && destroyers.count(f.resultKey))
