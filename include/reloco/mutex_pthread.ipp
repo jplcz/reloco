@@ -131,7 +131,8 @@ RELOCO_API condition_variable::condition_variable() noexcept {
   RELOCO_UNSAFE("attr is a local attribute object, initialized before use and destroyed after; cond_ is this object's "
                 "own condition variable") {
     pthread_condattr_init(&attr);
-    pthread_condattr_setclock(&attr, RELOCO_DETAIL_MUTEX_COND_CLOCKID);
+    const int r = pthread_condattr_setclock(&attr, RELOCO_DETAIL_MUTEX_COND_CLOCKID);
+    RELOCO_ASSERT(r == 0, "pthread_condattr_setclock failed: timed waits would use the wrong clock");
     pthread_cond_init(&cond_, &attr);
     pthread_condattr_destroy(&attr);
   }

@@ -102,11 +102,12 @@ RELOCO_API result<void> uring_ring::open(unsigned entries) noexcept {
     }
     static_assert(sizeof(std::atomic<unsigned>) == sizeof(unsigned) && std::atomic<unsigned>::is_always_lock_free);
     auto *base = static_cast<std::byte *>(map_);
+    // Through void *: the kernel aligns what it puts at these offsets, which the compiler cannot see (-Wcast-align).
     const auto index = [base](std::uint32_t offset) noexcept {
-      return reinterpret_cast<std::atomic<unsigned> *>(base + offset);
+      return static_cast<std::atomic<unsigned> *>(static_cast<void *>(base + offset));
     };
     sqes_ = static_cast<io_uring_sqe *>(sqes);
-    cqes_ = reinterpret_cast<io_uring_cqe *>(base + p.cq_off.cqes);
+    cqes_ = static_cast<io_uring_cqe *>(static_cast<void *>(base + p.cq_off.cqes));
     sq_head_ = index(p.sq_off.head);
     sq_tail_ = index(p.sq_off.tail);
     cq_head_ = index(p.cq_off.head);

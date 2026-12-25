@@ -94,7 +94,7 @@
  *   manual `date` change, ...), unlike `CLOCK_REALTIME`. Falls back to the
  *   default `CLOCK_REALTIME` on a platform that does not support clock
  *   selection at all (e.g. Darwin/macOS, whose pthread does not implement
- *   `pthread_condattr_setclock`). Define `RELOCO_MUTEX_NO_MONOTONIC_CLOCK`
+ *   `pthread_condattr_setclock`, and MinGW, whose timed waits ignore it). Define `RELOCO_MUTEX_NO_MONOTONIC_CLOCK`
  *   (see `reloco_config.hpp`) to force `CLOCK_REALTIME` even on a platform
  *   that would otherwise be detected as supporting the monotonic clock.
  * - **`RELOCO_MUTEX_BACKEND_STD`**: backed directly by
@@ -175,6 +175,10 @@ namespace detail {
 #define RELOCO_DETAIL_MUTEX_MONOTONIC_CLOCK 0
 #elif defined(__APPLE__) || defined(__MACH__)
 // Darwin's pthread does not implement pthread_condattr_setclock at all.
+#define RELOCO_DETAIL_MUTEX_MONOTONIC_CLOCK 0
+#elif defined(_WIN32)
+// MinGW's winpthreads advertises Clock Selection, but its pthread_condattr_setclock rejects CLOCK_MONOTONIC. Against
+// its CLOCK_REALTIME a monotonic deadline is always in the past, so every timed wait would return at once.
 #define RELOCO_DETAIL_MUTEX_MONOTONIC_CLOCK 0
 #elif defined(_POSIX_CLOCK_SELECTION) && _POSIX_CLOCK_SELECTION >= 0 && defined(CLOCK_MONOTONIC)
 #define RELOCO_DETAIL_MUTEX_MONOTONIC_CLOCK 1

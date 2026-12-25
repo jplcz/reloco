@@ -143,5 +143,10 @@ RELOCO_API result<non_zero<std::size_t>> available_parallelism() noexcept {
   if (const long n = sysconf(_SC_NPROCESSORS_ONLN); n > 0)
     return non_zero<std::size_t>::try_create(static_cast<std::size_t>(n));
 #endif
+#if defined(__MINGW32__)
+  // winpthreads has no sysconf.
+  if (const int n = pthread_num_processors_np(); n > 0)
+    return non_zero<std::size_t>::try_create(static_cast<std::size_t>(n));
+#endif
   return reloco::unexpected(error::unsupported_operation);
 }
