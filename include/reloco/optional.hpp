@@ -37,7 +37,7 @@
  * reloco/detail/sanitizer.hpp), the inline `T` storage is poisoned
  * whenever the optional is empty (from construction, and again after
  * every `reset()`/`destroy()`) and unpoisoned right before it is
- * (re)constructed, so reading/writing through `unsafe_ptr()`/
+ * (re)constructed or its bytes are given back by the destructor, so reading/writing through `unsafe_ptr()`/
  * `unsafe_value()` while empty is caught even in a release build with
  * `RELOCO_DEBUG_ASSERT` compiled out.
  */
@@ -132,7 +132,14 @@ public:
     construct(std::forward<Args>(args)...);
   }
 
-  RELOCO_CONSTEXPR20 ~optional_storage() { destroy(); }
+  /** @brief Destroys the value and leaves the storage readable: something else may use these bytes next (another object
+   * in a coroutine frame, the owner of a buffer), and it does not know they were poisoned. */
+  RELOCO_CONSTEXPR20 ~optional_storage() {
+    destroy();
+    RELOCO_UNSAFE("only the address of the storage is taken, to give it back unpoisoned") {
+      detail::unpoison_memory_region(std::addressof(value_), sizeof(T));
+    }
+  }
 
   optional_storage &operator=(const optional_storage &other) noexcept(std::is_nothrow_copy_assignable_v<T> &&
                                                                       std::is_nothrow_copy_constructible_v<T>) {

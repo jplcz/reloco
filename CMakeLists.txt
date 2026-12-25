@@ -872,8 +872,11 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL)
     add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_single_tests
         RELOCO_TLS_MODEL_SINGLE RELOCO_PER_CPU_MODEL_SINGLE)
-    add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_shared_tests
-        RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL RELOCO_SHARED)
+    # Not on Windows: a dllimport reference needs a real DLL, which tests/shared_objects/ has.
+    if(NOT WIN32)
+        add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_shared_tests
+            RELOCO_TLS_MODEL_THREAD_LOCAL RELOCO_PER_CPU_MODEL_THREAD_LOCAL RELOCO_SHARED)
+    endif()
     if(JPLCZ_RELOCO_HAVE_PTHREAD_H)
         add_jplcz_reloco_slot_ownership_test(jplcz_reloco_slot_ownership_pthread_tests
             RELOCO_TLS_MODEL_PTHREAD RELOCO_PER_CPU_MODEL_SINGLE)

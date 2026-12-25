@@ -98,8 +98,8 @@
  * @endcode
  *
  * @par One slot across shared objects: `RELOCO_TLS_DECLARE`/`RELOCO_TLS_DEFINE`
- * Every model keeps a slot's state in static members of a class template
- * (`tls_provider<T, Tag>::instance_`, or `detail::tls_key_holder<Tag>`'s
+ * Every model keeps a slot's state in a class template
+ * (`tls_provider<T, Tag>`, or `detail::tls_key_holder<Tag>`'s
  * key under `RELOCO_TLS_MODEL_PTHREAD`). Under `-fvisibility=hidden`, each
  * shared object that uses a slot therefore gets its *own* copy -- a value
  * set from one module is invisible to another, and under the pthread model
@@ -148,7 +148,7 @@
  *   one `T` (under the pthread model every `T` of one `Tag` shares that
  *   `Tag`'s key).
  * - The `RELOCO_TLS_MODEL_THREAD_LOCAL`/`_SINGLE` providers reach their
- *   `instance_` only through a non-inline, out-of-class `slot()` member,
+ *   instance only through a non-inline, out-of-class `slot()` member,
  *   so a module bound to the owner calls the owner's exported `slot()` and
  *   never touches the variable (or, for `thread_local`, its TLS init
  *   function) itself: an inlined direct access to an `extern template`
@@ -250,16 +250,18 @@ template <typename T, typename Tag> struct tls_provider {
   }
 
 private:
-  /** @brief The only access to `instance_`. Defined out of class and not
+  /** @brief The calling thread's instance. Defined out of class and not
    * `inline`, so `RELOCO_TLS_DECLARE` suppresses it in every non-owning
    * module (see this file's docs). */
   [[nodiscard]] static T &slot() noexcept;
-
-  // Per-thread storage is the purpose of this provider; no cross-thread sharing.
-  static inline thread_local T instance_ = {};
 };
 
-template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept { return instance_; }
+template <typename T, typename Tag> T &tls_provider<T, Tag>::slot() noexcept {
+  // A local of slot(), not a static member: for a member that needs dynamic initialisation, GCC on Windows emits its
+  // TLS init function as an ordinary symbol in every file that uses it, and those do not link together.
+  static thread_local T instance = {};
+  return instance;
+}
 
 #elif (RELOCO_TLS_MODEL == RELOCO_TLS_MODEL_PTHREAD)
 

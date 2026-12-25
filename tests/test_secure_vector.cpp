@@ -31,8 +31,8 @@ struct spy_context {
 
 struct spy_allocator_tag {};
 
-// MSVC has no std::aligned_alloc; its aligned blocks must be released with _aligned_free.
-#ifdef _MSC_VER
+// Windows has no std::aligned_alloc; its aligned blocks must be released with _aligned_free.
+#ifdef _WIN32
 void *spy_aligned_alloc(std::size_t alignment, std::size_t bytes) noexcept { return _aligned_malloc(bytes, alignment); }
 void spy_aligned_free(void *ptr) noexcept { _aligned_free(ptr); }
 #else

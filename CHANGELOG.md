@@ -117,7 +117,9 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 ### Fixed
 
-- io: the POSIX platforms are no longer selected on MinGW, where they did not compile.
+- MinGW: the POSIX parts (`c_fd`, io platforms) are no longer selected, and a `tls_provider` slot whose type needs a
+  constructor links when several files use it.
+- A destroyed `optional` left its storage poisoned for ASan, so reusing it (as coroutine frames do) was reported.
 - Memory errors: `join_handle::detach()`, `thread_scope` closures outliving `scope()`, moved-from `bytes`,
   failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,
   storage-less `ring_buffer`, moved `flatten`/`flat_map`, `co_await` on a `result`.

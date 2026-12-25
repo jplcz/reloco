@@ -5,8 +5,10 @@
 #include "reloco/error.hpp"
 #include "reloco/expected.hpp"
 #include "reloco/optional.hpp"
+#include <cstddef>
 #include <gtest/gtest.h>
 #include <memory>
+#include <new>
 #include <string>
 
 using namespace reloco;
@@ -569,4 +571,25 @@ TEST(OptionalRustTest, GetOrInsertDefaultAndUnzip) {
   EXPECT_FALSE(c || d);
   int value = 7;
   EXPECT_EQ(*reloco::optional<int &>(value).copied(), 7);
+}
+
+TEST(OptionalRustTest, DestructorGivesTheStorageBack) {
+  // Under ASan an empty optional's storage is poisoned. Bytes the optional is gone from belong to someone else again,
+  // e.g. to the next object in a coroutine frame.
+  using opt = reloco::optional<std::string>;
+  const auto storage = std::make_unique<std::byte[]>(sizeof(opt));
+  for (const bool engaged : {false, true}) {
+    RELOCO_UNSAFE("test code: the storage is large enough and aligned for the optional, which is destroyed once before "
+                  "the bytes are written") {
+      auto *const o = new (storage.get()) opt();
+      if (engaged) {
+        *o = std::string("a value");
+      }
+      o->~opt();
+      for (std::size_t i = 0; i < sizeof(opt); ++i) {
+        storage[i] = std::byte{1};
+      }
+      EXPECT_EQ(storage[0], std::byte{1});
+    }
+  }
 }

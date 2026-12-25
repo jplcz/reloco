@@ -137,15 +137,18 @@ template <typename T, typename Tag> struct per_cpu_provider {
   }
 
 private:
-  /** @brief The only access to `instance_`. Out of class and not `inline`, so `RELOCO_PER_CPU_DECLARE` suppresses it
+  /** @brief The calling thread's block. Out of class and not `inline`, so `RELOCO_PER_CPU_DECLARE` suppresses it
    * in every non-owning module (see this file's docs). */
   [[nodiscard]] static T &slot() noexcept;
-
-  // The hosted stand-in for the CPU-local block; it is thread-local.
-  static inline thread_local T instance_ = {};
 };
 
-template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept { return instance_; }
+template <typename T, typename Tag> T &per_cpu_provider<T, Tag>::slot() noexcept {
+  // The hosted stand-in for the CPU-local block; it is thread-local.
+  // A local of slot(), not a static member: for a member that needs dynamic initialisation, GCC on Windows emits its
+  // TLS init function as an ordinary symbol in every file that uses it, and those do not link together.
+  static thread_local T instance = {};
+  return instance;
+}
 
 #elif (RELOCO_PER_CPU_MODEL == RELOCO_PER_CPU_MODEL_OS)
 

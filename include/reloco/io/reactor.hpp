@@ -1404,7 +1404,7 @@ private:
 // ---- reactor ----------------------------------------------------------------------------------------------------
 
 /** @brief The event loop (see the file comment). Not copyable or movable: objects refer to it. */
-template <typename Platform, typename Threading> class basic_reactor {
+template <typename Platform, typename Threading> class RELOCO_OWNER basic_reactor {
   static_assert(std::is_same_v<Threading, single_threaded> || std::is_same_v<Threading, multi_threaded>,
                 "io: the threading policy is single_threaded or multi_threaded");
 
