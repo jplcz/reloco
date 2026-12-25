@@ -1,0 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// The facts F1_facts.cpp's stand-in library needs: what the body that is not visible does.
+unsafe extern "C++" namespace f1_lib in "F1_facts_lib.h" {
+  safe fn retain(v: &'static c_int);
+}

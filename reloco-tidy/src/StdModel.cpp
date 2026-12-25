@@ -170,7 +170,7 @@ std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md)
   const StdKind kind = stdKind(md->getParent());
   if (kind == StdKind::none) {
     // A rule that states the result borrows what the object borrows (std.rfacts: an iterator's `*`, `->`, `[]`).
-    const FnEntry *e = FactDb::get().resultRule(md);
+    const FnEntry *e = asideFrom(md) ? nullptr : FactDb::get().resultRule(md);
     if (!e || !e->entry->borrows || e->entry->borrows->kind != facts::Borrows::Kind::selfsBorrows)
       return std::nullopt;
     return carrier(md->getReturnType().getCanonicalType()) ? ResultFrom::objectsBorrows : ResultFrom::nothing;
@@ -216,7 +216,7 @@ std::optional<bool> Facts::stdWritesObject(const CXXMethodDecl *md) {
 std::optional<bool> Facts::stdWritesParam(const FunctionDecl *fd, unsigned i) {
   // Functions that hand their argument on as a pointer or reference (std.rfacts: `x: &_`): they change nothing; a
   // write through their result is a write where it happens.
-  if (!llvm::isa<CXXMethodDecl>(fd) && FactDb::get().sharedParam(fd, i))
+  if (!llvm::isa<CXXMethodDecl>(fd) && !asideFrom(fd) && FactDb::get().sharedParam(fd, i))
     return false;
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
   const StdKind kind = md ? stdKind(md->getParent()) : StdKind::none;
@@ -336,7 +336,7 @@ bool Facts::emplaceKeepsArgument(const CXXMethodDecl *md, unsigned i) {
 std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && stdKind(md->getParent()) != StdKind::none)
     return false; // what a member returns comes from its object (memberResult), not from its arguments
-  if (llvm::isa<CXXMethodDecl>(fd))
+  if (llvm::isa<CXXMethodDecl>(fd) || asideFrom(fd))
     return std::nullopt;
   return FactDb::get().resultFlows(fd, i, itself); // std.rfacts: the free functions whose result is stated
 }

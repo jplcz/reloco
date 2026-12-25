@@ -129,6 +129,7 @@ A member or function signature is written in Rust and maps onto the C++ declarat
 | `&self` / `&mut self` / `self` | receiver: shared / exclusive / consumed | any; `self` means the call ends the object |
 | `x: T` | a value, copied in, carrying what `T` borrows | by value or `const T&` |
 | `x: &T` / `x: &mut T` | borrowed for the call: shared / exclusive | `const T&` or `const T*` / `T&` or `T*` |
+| `x: &'static T` | kept for the whole program (in a static, by a thread): callers pass only what lives that long | a reference or pointer |
 | `x: Option<&T>` | as `&T`, may be null | a pointer |
 | `x: &CStr` | a NUL-terminated string, read | `const char*` |
 | `x: &[T; n]` / `x: &mut [T; n]` | `n` elements, where `n` is another parameter | a pointer, next to an integer named `n` |
@@ -368,8 +369,9 @@ Mutability of references is the entry's to state, as with any assertion:
 
 ## Contradictions
 
-Where a body is visible, reloco-tidy also derives facts from it, as today, and compares them with the entry. These
-are reported, at the entry and at the body:
+Where a body is visible, reloco-tidy also derives facts from it, as today, and compares them with the entry. The
+derivation sets that entry aside (its own statements are what is checked) and keeps every other entry. Reported by
+the `reloco-facts` check, `reloco-facts check` and `update`, at the entry, naming the body's location:
 
 - an entry says a result borrows nothing (`'static`, owned) but the body returns a borrow of an argument or the object;
 - an entry says a parameter is not kept but the body stores it in the object, a static, or another parameter;
@@ -379,6 +381,11 @@ are reported, at the entry and at the body:
 
 A stricter entry is not reported: one may declare more borrowing than the body does, as Rust allows a signature to be
 less general than its body.
+
+Without an entry, what a visible body of unchecked code (a system header) does binds its callers, as no hint can be
+written there: a parameter it keeps in a static, directly or through a callee, takes only what lives as long as the
+program. A raw pointer kept there counts, as it keeps a borrow that must not dangle. Checked code is held to its
+declaration instead (`RELOCO_REQUIRE_STATIC`, which reloco-annotation asks for).
 
 ## The `reloco-facts` tool
 
@@ -407,7 +414,7 @@ reloco-facts check -p build facts/zlib.rfacts src/*.cpp
 
 `--all` dumps every declaration in the selected headers, including ones the given sources never reach. `check`
 reports what the plugin's `reloco-facts` check reports for each source, each problem once; `--header-filter` says
-which headers are checked code, as clang-tidy's option does. `update` is still to come.
+which headers are checked code, as clang-tidy's option does.
 
 The tests run every drafted file through `check`, and the draft with every suggestion taken: both must fit the
 library they were drafted from.
@@ -433,8 +440,16 @@ an entry.
 - Without `--all`, the draft has what the sources reach: the functions they call, the members they use, the
   classes they name, and the types those functions take and return.
 
-Still to come: facts derived from visible bodies (parameter modes, what a result borrows, what is stored), and the
-suggestions that need them (the last four rows below).
+Where a body is visible, the entry states what it does, so that the draft passes `check` as written:
+
+- A parameter a member keeps in its object gets the class's lifetime: the class becomes `class C<'a>`, the parameter
+  `&'a T`, and a result that carries only what the object borrows `&'a T`.
+- A parameter a free function keeps (in a static, or in another parameter) is `&'static T`, stricter than it may
+  need, for the review to relax.
+- A result that borrows some of the reference parameters, but not all that elision would name, names them by a
+  lifetime of its own: `fn first<'r>(a: &'r c_int, b: &c_int) -> &'r c_int`; with the object too, `&'r self`.
+
+Still to come: the suggestions that need more of the body (the `Out<T>`, `Option<&T>` and getter rows below).
 
 ### Suggestions
 
@@ -469,6 +484,14 @@ unsafe extern "C" {
 - An entry whose declaration is gone, or no longer fits, is kept and commented out with the reason, so that the person
   reviewing the change decides what became of it.
 - A reviewed entry that now contradicts a visible body is reported, as `check` reports it, and is not changed.
+
+The selection is the file's own blocks: a declaration is new when it is in a block's header and namespace (from
+its `in` clause; a block without one takes no new entries), the sources use it (every one with `--all`), and no
+entry describes it. A declaration whose entry is commented out in the same update is new too, so its draft entry
+stands next to the old one for the review. New members of a class whose entry has a body go into that body; a class
+entry without a body takes none, as its kind describes its members. The file is rewritten in place, or written to
+`-o OUT`, and a summary says how many entries were kept, commented out and added. Problems outside any entry (a
+kind, a set) are printed, not changed. A second `update` with nothing new changes nothing.
 
 ## What stays in C++
 

@@ -54,6 +54,9 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `RELOCO_STAYS_ON_THREAD`, ...); `local_task<T>`, a task that stays on its thread.
 - io: `reactor::poller`, `reactor::event`/`wait_event`, `io::task_handle`, `io_completion::poster()`,
   `basic_reactor::stopper()`, `RELOCO_IO_PLATFORM_HEADER`.
+- io: `task_group`, `try_when_all` (stop at the first error), `semaphore`, `async_mutex`.
+- io: `uring_platform` (Linux `io_uring`) and `iocp_platform` (Windows, the default there). `io_op` and `submit` run
+  whole operations on them, regular files included.
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
 - `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
   capacity.
@@ -114,6 +117,7 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 ### Fixed
 
+- io: the POSIX platforms are no longer selected on MinGW, where they did not compile.
 - Memory errors: `join_handle::detach()`, `thread_scope` closures outliving `scope()`, moved-from `bytes`,
   failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,
   storage-less `ring_buffer`, moved `flatten`/`flat_map`, `co_await` on a `result`.

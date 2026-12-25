@@ -82,8 +82,8 @@ public:
     resultLocal_ = addLocal(exitLocal("the result"));
     outLocal_ = addLocal(exitLocal("what a parameter refers to"));
     globalLocal_ = addLocal(exitLocal("a global"));
-    staticLocal_ =
-        addLocal(exitLocal("what may keep it for the rest of the program (RELOCO_REQUIRE_STATIC: a thread, an any)"));
+    staticLocal_ = addLocal(
+        exitLocal("what may keep it for the rest of the program (a thread, an any, a static: RELOCO_REQUIRE_STATIC)"));
     body_.locals[staticLocal_].staticOnly = true;
     struct RangeFors : RecursiveASTVisitor<RangeFors> {
       Lowerer *l;
@@ -1649,8 +1649,8 @@ private:
       unsigned j = 0;
       for (const Expr *a : range) {
         const unsigned idx = j++;
-        if (idx < skip || idx - skip >= fd->getNumParams() ||
-            !Facts::paramRequires(fd, idx - skip, Facts::Requires::staticLifetime))
+        // Declared (RELOCO_REQUIRE_STATIC, a facts entry's `&'static`), or, in unchecked code, what its body does.
+        if (idx < skip || idx - skip >= fd->getNumParams() || !facts_.requiresStatic(fd, idx - skip))
           continue;
         Sources src;
         // A reference parameter declared so (`const T &x` marked RELOCO_REQUIRE_STATIC, Rust's `&'static T`) keeps

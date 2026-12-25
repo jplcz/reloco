@@ -1,0 +1,5 @@
+contradict.rfacts:9:20: the body keeps `b` past the call, for no lifetime the entry gives it (`&'a`, the class's) (its body at inline.h:22)
+contradict.rfacts:11:5: the body returns a borrow of what the object borrows, which the entry does not declare (its body at inline.h:23)
+contradict.rfacts:16:18: the entry says `&self`, but the body changes the object (its body at inline.h:32)
+contradict.rfacts:19:25: the entry says `&` for `out`, but the body writes through it (its body at inline.h:34)
+contradict.rfacts:24:17: the body returns a borrow of `a`, which the entry does not declare (its body at inline.h:41)

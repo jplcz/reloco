@@ -1,0 +1,52 @@
+// Drafted by `reloco-facts dump` for namespace ink.
+// Until a person reviews an entry it is as strict as reloco-tidy is without it: a `// suggest:` line under
+// an entry is what the declaration suggests, for that review to take or leave.
+
+unsafe extern "C++" namespace ink in "inline.h" {
+  // inline.h:15
+  class buffer;
+
+  // inline.h:20
+  class cursor<'a> {
+    // inline.h:22
+    safe fn "cursor(const buffer &)"(b: &'a buffer);
+    // inline.h:23
+    safe fn source(&self) -> &'a buffer;
+    // inline.h:24
+    safe fn size(&self) -> usize;
+  }
+  // suggest: view (it holds a pointer or reference to const it does not free)
+
+  // inline.h:30
+  class counter {
+    // inline.h:32
+    safe fn bump(&mut self) -> c_int;
+    // inline.h:33
+    safe fn value(&self) -> c_int;
+    // inline.h:34
+    safe fn fill(&self, out: &mut c_int);
+  }
+
+  // inline.h:54
+  class table {
+    // inline.h:56
+    safe fn pick<'r>(&'r self, fallback: &'r c_int, own: bool) -> &'r c_int;
+    // inline.h:57
+    safe fn other<'r>(&self, fallback: &'r c_int) -> &'r c_int;
+  }
+
+  // inline.h:40
+  safe fn larger(a: &c_int, b: &c_int) -> &c_int;
+
+  // inline.h:41
+  safe fn first<'r>(a: &'r c_int, b: &c_int) -> &'r c_int;
+
+  // inline.h:45
+  safe fn sum(a: &c_int, b: &c_int) -> c_int;
+
+  // inline.h:49
+  safe fn remember(v: &'static c_int);
+
+  // inline.h:52
+  safe fn note_address(v: &'static c_int);
+}

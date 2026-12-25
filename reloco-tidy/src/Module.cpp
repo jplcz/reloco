@@ -5,6 +5,7 @@
 #include "AnnotationCheck.h"
 #include "AtomicContextCheck.h"
 #include "BorrowCheck.h"
+#include "FactDb.h"
 #include "FactsCheck.h"
 #include "SendSyncCheck.h"
 #include "StaticString.h"
@@ -19,17 +20,30 @@
 namespace reloco::tidy {
 namespace {
 
+// Every check reads the facts files (FactDb), whichever of them a run enables: each one names them to the shared
+// database as it is created, for the translation unit it is created for.
+template <typename Check> void add(clang::tidy::ClangTidyCheckFactories &f, llvm::StringRef name) {
+  f.registerCheckFactory(name, [](llvm::StringRef n, clang::tidy::ClangTidyContext *context) {
+    const clang::tidy::ClangTidyOptions::OptionMap &options = context->getOptions().CheckOptions;
+    if (auto it = options.find("reloco.FactFiles"); it != options.end())
+      FactDb::get().configure(it->getValue().Value);
+    else
+      FactDb::get().configure("");
+    return std::make_unique<Check>(n, context);
+  });
+}
+
 class Module : public clang::tidy::ClangTidyModule {
 public:
   void addCheckFactories(clang::tidy::ClangTidyCheckFactories &f) override {
-    f.registerCheck<AnnotationCheck>("reloco-annotation");
-    f.registerCheck<AtomicContextCheck>("reloco-atomic-context");
-    f.registerCheck<BorrowCheck>("reloco-borrow");
-    f.registerCheck<FactsCheck>("reloco-facts");
-    f.registerCheck<SendSyncCheck>("reloco-send-sync");
-    f.registerCheck<StaticStringCheck>("reloco-static-string");
-    f.registerCheck<UninitCheck>("reloco-uninit");
-    f.registerCheck<UnsafeCheck>("reloco-unsafe");
+    add<AnnotationCheck>(f, "reloco-annotation");
+    add<AtomicContextCheck>(f, "reloco-atomic-context");
+    add<BorrowCheck>(f, "reloco-borrow");
+    add<FactsCheck>(f, "reloco-facts"); // which configures it again, with its std validation switch
+    add<SendSyncCheck>(f, "reloco-send-sync");
+    add<StaticStringCheck>(f, "reloco-static-string");
+    add<UninitCheck>(f, "reloco-uninit");
+    add<UnsafeCheck>(f, "reloco-unsafe");
   }
 };
 

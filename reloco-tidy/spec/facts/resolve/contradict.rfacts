@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Every entry fits its declaration; the ones marked laxer say less than the body does.
+unsafe extern "C++" namespace ink in "inline.h" {
+  class cursor {
+    // laxer: the constructor keeps b in the object, for no lifetime this entry gives
+    safe fn cursor(b: &buffer);
+    // laxer: the result borrows what the object borrows, not nothing
+    safe fn source(&self) -> &'static buffer;
+    safe fn size(&self) -> usize;
+  }
+  class counter {
+    // laxer: bump changes the object
+    safe fn bump(&self) -> c_int;
+    safe fn value(&self) -> c_int;
+    // laxer: fill writes through out
+    safe fn fill(&self, out: &c_int);
+  }
+  // stricter than the body, which returns only a: not reported
+  safe fn larger(a: &c_int, b: &c_int) -> &c_int;
+  // laxer: the body returns a borrow of a
+  safe fn first(a: &c_int, b: &c_int) -> borrows b;
+  safe fn sum(a: &c_int, b: &c_int) -> c_int;
+}

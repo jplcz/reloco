@@ -4,6 +4,7 @@
 
 #include "FactsCheck.h"
 
+#include "BodyFacts.h"
 #include "FactDb.h"
 
 #include "clang/AST/ASTContext.h"
@@ -73,13 +74,17 @@ void FactsCheck::check(const MatchFinder::MatchResult &result) {
       return opts.HeaderFilterRegex && !opts.HeaderFilterRegex->empty() && include.match(file) &&
              !(opts.ExcludeHeaderFilterRegex && !opts.ExcludeHeaderFilterRegex->empty() && exclude.match(file));
     };
-    db.validate(*result.Context, checked, [&](const FactDb::Problem &p) {
-      const SourceLocation loc = at(sm, p.path, p.pos.line, p.pos.column);
-      if (loc.isValid())
-        diag(loc, "%0") << p.message;
-      else
-        diag(p.path + ": " + p.message);
-    });
+    db.validate(
+        *result.Context, checked,
+        [&](const FactDb::Problem &p) {
+          const SourceLocation loc = at(sm, p.path, p.pos.line, p.pos.column);
+          if (loc.isValid())
+            diag(loc, "%0") << p.message;
+          else
+            diag(p.path + ": " + p.message);
+        },
+        [&](const facts::Fn &f, const clang::FunctionDecl *fd,
+            llvm::function_ref<void(facts::Pos, const std::string &)> report) { contradictions(f, fd, report); });
     return;
   }
   auto where = [&](const FactFile *f, facts::Pos pos) {

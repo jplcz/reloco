@@ -1,0 +1,168 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+#include "StaticValue.h"
+
+#include "clang/AST/Attr.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/StmtCXX.h"
+
+using namespace clang;
+
+namespace reloco::tidy {
+
+bool isStaticString(QualType t) {
+  for (int guard = 0; !t.isNull() && guard < 32; ++guard) {
+    const Type *ty = t.getTypePtr();
+    if (const auto *at = llvm::dyn_cast<AttributedType>(ty))
+      if (const auto *a = llvm::dyn_cast_or_null<AnnotateTypeAttr>(at->getAttr());
+          a && a->getAnnotation() == "reloco_static_str")
+        return true;
+    const QualType next = ty->getLocallyUnqualifiedSingleStepDesugaredType();
+    if (next.getTypePtr() == ty)
+      return false;
+    t = next;
+  }
+  return false;
+}
+
+namespace {
+// The type an object expression was declared with, sugar kept: `array<const char *RELOCO_STATIC_STR, 4> notes_`.
+QualType declaredType(const Expr *obj) {
+  obj = obj->IgnoreParenImpCasts();
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(obj))
+    return me->getMemberDecl()->getType();
+  if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(obj))
+    return dre->getDecl()->getType();
+  return QualType();
+}
+
+} // namespace
+
+// Whether @p obj was declared as a class template specialization with a static-string argument of type @p t: what a
+// container of static strings holds and hands out is static (Rust: `Vec<&'static str>`).
+bool markedArgument(const Expr *obj, QualType t) {
+  QualType d = declaredType(obj);
+  if (d.isNull() || t.isNull())
+    return false;
+  d = d.getNonReferenceType();
+  const QualType want = t.getNonReferenceType().getCanonicalType().getUnqualifiedType();
+  for (int guard = 0; !d.isNull() && guard < 32; ++guard) {
+    if (const auto *ts = d->getAs<TemplateSpecializationType>()) {
+      for (const TemplateArgument &a : ts->template_arguments())
+        if (a.getKind() == TemplateArgument::Type && isStaticString(a.getAsType()) &&
+            a.getAsType().getCanonicalType().getUnqualifiedType() == want)
+          return true;
+      return false;
+    }
+    const QualType next = d->getLocallyUnqualifiedSingleStepDesugaredType();
+    if (next.getTypePtr() == d.getTypePtr())
+      return false;
+    d = next;
+  }
+  return false;
+}
+
+// The object a member call acts on.
+const Expr *callObject(const Expr *e) {
+  e = e->IgnoreParens();
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e))
+    return mc->getImplicitObjectArgument();
+  if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+      oc && llvm::isa_and_nonnull<CXXMethodDecl>(oc->getDirectCallee()) && oc->getNumArgs() > 0)
+    return oc->getArg(0);
+  return nullptr;
+}
+
+// An element of an array whose element type is a static string: `notes_[i]`.
+bool staticElement(const Expr *e) {
+  if (const Expr *obj = callObject(e))
+    return markedArgument(obj, e->getType());
+  const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e->IgnoreParens());
+  if (!as)
+    return false;
+  const Expr *base = as->getBase()->IgnoreParens();
+  if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(base); ic && ic->getCastKind() == CK_ArrayToPointerDecay)
+    base = ic->getSubExpr()->IgnoreParens();
+  const auto *at = base->getType()->getAsArrayTypeUnsafe();
+  return at && isStaticString(at->getElementType());
+}
+
+namespace {
+
+// The object with static storage duration an array or object expression names.
+bool staticObject(const Expr *x, int depth) {
+  x = x->IgnoreParenImpCasts();
+  if (const auto *sub = llvm::dyn_cast<SubstNonTypeTemplateParmExpr>(x))
+    x = sub->getReplacement()->IgnoreParenImpCasts();
+  if (llvm::isa<StringLiteral, PredefinedExpr>(x))
+    return true;
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(x))
+    return depth < 16 && staticObject(co->getTrueExpr(), depth + 1) && staticObject(co->getFalseExpr(), depth + 1);
+  const auto *dre = llvm::dyn_cast<DeclRefExpr>(x);
+  // A reference template parameter: the language requires its argument to have static storage duration.
+  if (const auto *tp = dre ? llvm::dyn_cast<NonTypeTemplateParmDecl>(dre->getDecl()) : nullptr)
+    return tp->getType()->isReferenceType();
+  const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+  return vd && vd->hasGlobalStorage() && !vd->getType()->isReferenceType();
+}
+
+// Functions whose results the language or library guarantee to be static.
+bool staticResult(const FunctionDecl *fd) {
+  const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+  return md && md->getParent()->isInStdNamespace() && md->getParent()->getIdentifier() &&
+         md->getParent()->getName() == "type_info" && md->getIdentifier() && md->getName() == "name";
+}
+} // namespace
+
+bool isStaticValue(const Expr *e, int depth) {
+  if (!e || depth > 16)
+    return false;
+  e = e->IgnoreParens();
+  if (isStaticString(e->getType()) || staticElement(e))
+    return true;
+  if (llvm::isa<StringLiteral>(e) || llvm::isa<PredefinedExpr>(e) || llvm::isa<CXXNullPtrLiteralExpr>(e) ||
+      llvm::isa<GNUNullExpr>(e))
+    return true;
+  if (const auto *il = llvm::dyn_cast<IntegerLiteral>(e))
+    return il->getValue() == 0;
+  if (const auto *da = llvm::dyn_cast<CXXDefaultArgExpr>(e))
+    return isStaticValue(da->getExpr(), depth + 1);
+  if (const auto *di = llvm::dyn_cast<CXXDefaultInitExpr>(e))
+    return isStaticValue(di->getExpr(), depth + 1);
+  if (const auto *co = llvm::dyn_cast<AbstractConditionalOperator>(e))
+    return isStaticValue(co->getTrueExpr(), depth + 1) && isStaticValue(co->getFalseExpr(), depth + 1);
+  if (const auto *call = llvm::dyn_cast<CallExpr>(e))
+    if (const FunctionDecl *fd = call->getDirectCallee()) {
+      // std::addressof(x) is &x without the overloaded operator.
+      if (fd->isInStdNamespace() && fd->getIdentifier() && fd->getName() == "addressof" && call->getNumArgs() == 1)
+        return staticObject(call->getArg(0), depth);
+      return isStaticString(fd->getReturnType()) || staticResult(fd);
+    }
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_AddrOf)
+    return staticObject(u->getSubExpr(), depth);
+  if (const auto *ce = llvm::dyn_cast<CastExpr>(e)) {
+    switch (ce->getCastKind()) {
+    case CK_ArrayToPointerDecay:
+      return staticObject(ce->getSubExpr(), depth);
+    case CK_LValueToRValue: {
+      if (isStaticString(ce->getSubExpr()->getType()) || staticElement(ce->getSubExpr()))
+        return true;
+      // A constant pointer whose initialiser is static: `constexpr const char *name = "x";`.
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(ce->getSubExpr()->IgnoreParens());
+      const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+      return vd && vd->getType().isConstQualified() && vd->getInit() && isStaticValue(vd->getInit(), depth + 1);
+    }
+    case CK_NoOp:
+    case CK_BitCast:
+    case CK_NullToPointer:
+      return isStaticValue(ce->getSubExpr(), depth + 1);
+    default:
+      return false;
+    }
+  }
+  return false;
+}
+
+} // namespace reloco::tidy

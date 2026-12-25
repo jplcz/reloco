@@ -163,6 +163,9 @@ target_include_directories(jplcz_reloco INTERFACE
     $<INSTALL_INTERFACE:${JPLCZ_RELOCO_INSTALL_INCLUDEDIR}>
 )
 
+# io/iocp_platform.hpp
+target_link_libraries(jplcz_reloco INTERFACE $<$<PLATFORM_ID:Windows>:ws2_32>)
+
 add_library(jplcz_reloco::reloco ALIAS jplcz_reloco)
 
 # JPLCZ_RELOCO_PORTING_HEADERS: copy reloco_user_config.hpp and whichever of
@@ -684,7 +687,12 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
     gtest_discover_tests(jplcz_reloco_coroutine_tests TEST_PREFIX "Coroutine.")
 
-    add_executable(jplcz_reloco_io_coroutine_tests tests/test_io_coroutine.cpp tests/test_io_async_fd.cpp)
+    add_executable(jplcz_reloco_io_coroutine_tests
+        tests/test_io_coroutine.cpp
+        tests/test_io_async_fd.cpp
+        tests/test_io_structured.cpp
+        tests/test_io_uring.cpp
+        tests/test_io_iocp.cpp)
     target_link_libraries(jplcz_reloco_io_coroutine_tests PRIVATE
         jplcz_reloco GTest::gtest_main)
     jplcz_reloco_enable_warnings(jplcz_reloco_io_coroutine_tests)

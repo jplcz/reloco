@@ -1,0 +1,28 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Reviewed for handles.h 1.0.
+
+unsafe extern "C" in "handles.h" {
+  type conn: owner;
+
+  // Reviewed: the host is a C string, the handle is ours until conn_close.
+  safe fn conn_open(host: &CStr, port: c_int) -> Option<Owned<conn, free = conn_close>>;
+  safe fn conn_close(c: Owned<conn>);
+
+  // 1.0 sent a C string; 2.0 takes a buffer and its size.
+  safe fn conn_send(c: &mut conn, text: &CStr) -> c_int;
+
+  // Gone in 2.0.
+  safe fn conn_reset(c: &mut conn);
+}
+
+unsafe extern "C++" namespace net in "handles.h" {
+  class session: owner;
+
+  class registry {
+    safe fn add(&mut self, s: &mut session);
+    safe fn flush(&mut self);
+  }
+}

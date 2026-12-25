@@ -14,6 +14,7 @@
 
 #include "llvm/Support/raw_ostream.h"
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -22,12 +23,27 @@
 
 namespace reloco::tidy::dump {
 
+struct BlockKey {
+  std::string abi, ns, header;
+  bool operator<(const BlockKey &o) const { return std::tie(abi, ns, header) < std::tie(o.abi, o.ns, o.header); }
+};
+
 struct Options {
   std::string header;    // a regular expression the declaring file's path matches; empty: any
   std::string ns;        // the namespace the declarations are in, nested ones included; empty: any
   bool all = false;      // every declaration selected, not only those the sources use
   std::string selection; // how the selection was given, for the draft's heading
+  // `update`: the blocks of the file being updated, which limit the selection to their headers and namespaces;
+  // whether an entry of it describes a declaration (0: none; 1: a class entry with a body, which takes new
+  // members; 2: an entry that describes it whole); and a `// new in this update` line above each new entry.
+  std::vector<BlockKey> only;
+  std::function<int(const clang::Decl *)> coverage;
+  bool mark = false;
 };
+
+// Whether a block of a facts file describes the declarations of a drafted block: the same language and namespace,
+// and the same header, named from the same directory or from one above it.
+bool sameBlock(const BlockKey &file, const BlockKey &drafted);
 
 // A parameter as the draft writes it, with what the suggestions need.
 struct ParamDraft {
@@ -40,6 +56,8 @@ struct ParamDraft {
   bool cString = false;   // `const char *`
   bool record = false;    // a pointer to a class or struct: a handle, unless a length follows it
   bool integer = false;
+  bool kept = false;  // the visible body keeps it past the call
+  bool flows = false; // the visible body returns a borrow of it
 };
 
 struct FnDraft {
@@ -55,6 +73,10 @@ struct FnDraft {
   std::string resultKey; // a returned raw pointer's pointee, canonical
   std::string resultPointee;
   bool isConst = false; // a const member, ordered before its non-const overload
+  bool body = false;    // its body is visible: the flags below are what it does
+  bool fromObject = false;
+  bool fromObjectsBorrows = false;
+  bool member = false; // of a class
 };
 
 struct ClassDraft {
@@ -62,12 +84,8 @@ struct ClassDraft {
   unsigned line = 0;
   std::string head; // `class small_vector<T, N>`, `type z_stream`
   std::string suggestion;
+  bool existing = false;                  // `update`: the file has its entry; these are members to add to it
   std::map<std::string, FnDraft> members; // by selector
-};
-
-struct BlockKey {
-  std::string abi, ns, header;
-  bool operator<(const BlockKey &o) const { return std::tie(abi, ns, header) < std::tie(o.abi, o.ns, o.header); }
 };
 
 struct BlockDraft {
@@ -83,13 +101,20 @@ public:
   std::unique_ptr<clang::ASTConsumer> consumer(clang::CompilerInstance &ci);
 
   void write(llvm::raw_ostream &os) const;
+  // `update`: the new classes and functions of a block, as a block's items; the new members of a class the file
+  // has, as its members.
+  std::string itemsText(const BlockDraft &b) const;
+  std::string membersText(const ClassDraft &c) const;
 
   const Options &options() const { return options_; }
   std::map<BlockKey, BlockDraft> &blocks() { return blocks_; }
+  // Every selected free function, described or not: what pairs creation and destruction functions.
+  std::map<std::string, FnDraft> &pairing() { return pairing_; }
 
 private:
   Options options_;
   std::map<BlockKey, BlockDraft> blocks_;
+  std::map<std::string, FnDraft> pairing_;
 };
 
 } // namespace reloco::tidy::dump

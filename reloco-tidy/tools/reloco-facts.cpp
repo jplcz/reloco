@@ -9,15 +9,20 @@
 //       MESSAGE, and the tool exits with 1.
 //   reloco-facts dump [-p BUILD] (--header REGEX | --namespace NS) [--all] [-o OUT] SOURCE... [-- FLAGS]
 //       Writes a first draft for the library declarations the sources use (with --all, every one selected).
+//   reloco-facts update [-p BUILD] [--all] [-o OUT] FACTS.rfacts SOURCE... [-- FLAGS]
+//       Keeps the entries that still fit as written, comments out those that no longer do with the reason, and adds
+//       the declarations of the file's blocks that no entry describes; writes the file in place, or OUT.
 //   reloco-facts check [-p BUILD] [--header-filter REGEX] FACTS.rfacts... SOURCE... [-- FLAGS]
 //       Validates the facts files against each source's translation unit, as reloco-tidy's reloco-facts check
 //       does, and prints each problem once; exits with 1 when there is any.
 //
 // The sources are compiled as compile_commands.json in BUILD says, or with the flags after `--`.
 
+#include "BodyFacts.h"
 #include "FactDb.h"
 #include "FactsDsl.h"
 #include "FactsDump.h"
+#include "FactsUpdate.h"
 
 #include "clang/Frontend/FrontendActions.h"
 #include "clang/Tooling/CommonOptionsParser.h"
@@ -53,6 +58,7 @@ llvm::cl::opt<std::string> headerFilterOpt("header-filter",
 int usage() {
   llvm::errs() << "usage: reloco-facts parse FILE...\n"
                   "       reloco-facts dump [-p BUILD] (--header REGEX | --namespace NS) [--all] [-o OUT] SOURCE...\n"
+                  "       reloco-facts update [-p BUILD] [--all] [-o OUT] FACTS.rfacts SOURCE...\n"
                   "       reloco-facts check [-p BUILD] [--header-filter REGEX] FACTS.rfacts... SOURCE...\n";
   return 2;
 }
@@ -128,6 +134,7 @@ int dumpCommand(std::vector<const char *> args) {
     llvm::errs() << "reloco-facts dump: --header: " << err << "\n";
     return 2;
   }
+  FactDb::get().configure(""); // std.rfacts only: what the class kinds and traits of the suggestions come from
   dump::Draft draft(o);
   auto make = [&](clang::CompilerInstance &ci) { return draft.consumer(ci); };
   Factory<decltype(make)> factory(make);
@@ -165,7 +172,9 @@ public:
             os << ":" << p.pos.line << ":" << p.pos.column;
           os << ": error: " << p.message;
           problems_.insert(line);
-        });
+        },
+        [&](const facts::Fn &f, const clang::FunctionDecl *fd,
+            llvm::function_ref<void(facts::Pos, const std::string &)> report) { contradictions(f, fd, report); });
   }
   std::string headerFilter;
 
@@ -174,15 +183,18 @@ private:
   std::set<std::string> &problems_;
 };
 
-int checkCommand(std::vector<const char *> args) {
-  // The facts files are the arguments ending in .rfacts, before `--`; the rest are the tool's.
-  std::vector<std::string> factFiles;
-  std::vector<const char *> rest;
+// Splits the facts files (the arguments ending in .rfacts, before `--`, made absolute) from the tool's arguments.
+void splitFactFiles(const std::vector<const char *> &args, std::vector<std::string> &factFiles,
+                    std::vector<const char *> &rest) {
   bool flags = false;
+  const char *previous = "";
   for (const char *a : args) {
     if (std::strcmp(a, "--") == 0)
       flags = true;
-    if (!flags && llvm::StringRef(a).ends_with(".rfacts")) {
+    // An option's value is not a facts file to read: `-o out.rfacts`.
+    const bool value = std::strcmp(previous, "-o") == 0 || std::strcmp(previous, "--o") == 0;
+    previous = a;
+    if (!flags && !value && llvm::StringRef(a).ends_with(".rfacts")) {
       llvm::SmallString<256> p(a);
       llvm::sys::fs::make_absolute(p);
       llvm::sys::path::remove_dots(p, true);
@@ -191,6 +203,30 @@ int checkCommand(std::vector<const char *> args) {
       rest.push_back(a);
     }
   }
+}
+
+int updateCommand(const std::vector<const char *> &args) {
+  std::vector<std::string> factFiles;
+  std::vector<const char *> rest;
+  splitFactFiles(args, factFiles, rest);
+  if (factFiles.size() != 1) {
+    llvm::errs() << "reloco-facts update: name the one facts file to update (FILE.rfacts)\n";
+    return 2;
+  }
+  auto op = options(rest);
+  if (!op)
+    return 2;
+  update::Options o;
+  o.file = factFiles.front();
+  o.output = outOpt;
+  o.all = allOpt;
+  return update::run(o, op->getCompilations(), op->getSourcePathList());
+}
+
+int checkCommand(std::vector<const char *> args) {
+  std::vector<std::string> factFiles;
+  std::vector<const char *> rest;
+  splitFactFiles(args, factFiles, rest);
   if (factFiles.empty()) {
     llvm::errs() << "reloco-facts check: name the facts files to check (FILE.rfacts)\n";
     return 2;
@@ -230,6 +266,8 @@ int main(int argc, char **argv) {
     return parseFiles(argc, argv);
   if (std::strcmp(argv[1], "dump") == 0)
     return dumpCommand(std::move(args));
+  if (std::strcmp(argv[1], "update") == 0)
+    return updateCommand(args);
   if (std::strcmp(argv[1], "check") == 0)
     return checkCommand(std::move(args));
   return usage();

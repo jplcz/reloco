@@ -24,6 +24,7 @@
 
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -58,8 +59,8 @@ public:
   // The value of `reloco.FactFiles` for the translation unit being checked (`a.rfacts;b.rfacts`). Called by each
   // check as it is created; the files are loaded on the first query of the translation unit. std.rfacts, built into
   // the plugin, is always loaded first; `validateStd` checks it against the translation unit too, which walks every
-  // declaration of the standard headers and is for the plugin's own tests.
-  void configure(llvm::StringRef option, bool validateStd = false);
+  // declaration of the standard headers and is for the plugin's own tests; left as it is when not given.
+  void configure(llvm::StringRef option, std::optional<bool> validateStd = std::nullopt);
 
   // The kind a class's entry gives it, through the kinds it names (`sequence<T>: owner<T>`): one of owner, shared,
   // view, writer, erased, guard, pinned, plain; empty without an entry or a kind.
@@ -95,6 +96,9 @@ public:
   bool releasesParam(const clang::FunctionDecl *fd, unsigned i);
   // Whether the entry takes C++ parameter `i` as `&T`: read for the call, never written through.
   bool sharedParam(const clang::FunctionDecl *fd, unsigned i);
+  // The entry's parameter `i` is `&'static T` (or `&'static mut T`): what it refers to must live as long as the
+  // program, as RELOCO_REQUIRE_STATIC says in C++.
+  bool staticParam(const clang::FunctionDecl *fd, unsigned i);
 
   // What the facts files state about a class, or null.
   const ClassEntry *classOf(const clang::CXXRecordDecl *rd);
@@ -120,12 +124,17 @@ public:
     std::string path;
     facts::Pos pos;
     std::string message;
+    bool contradiction = false; // the entry fits the declaration, but the body does what the entry says it does not
   };
+  // Called for each entry and each declaration it fits, with the way to report what the body contradicts
+  // (BodyFacts.h: `contradictions`).
+  using Fitted = llvm::function_ref<void(const facts::Fn &, const clang::FunctionDecl *,
+                                         llvm::function_ref<void(facts::Pos, const std::string &)>)>;
   // Checks the facts files against the translation unit (see the file comment). `checked` tells whether a file is
   // one reloco-tidy checks (the main file, and headers its header filter selects), whose code facts files may not
   // describe.
   void validate(clang::ASTContext &ctx, llvm::function_ref<bool(llvm::StringRef file)> checked,
-                llvm::function_ref<void(const Problem &)> report);
+                llvm::function_ref<void(const Problem &)> report, Fitted fitted = {});
 
   // A kind item, with its file.
   struct KindEntry {

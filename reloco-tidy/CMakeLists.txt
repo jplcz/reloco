@@ -75,23 +75,29 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/StdFacts.inc.tmp"
 configure_file("${CMAKE_CURRENT_BINARY_DIR}/StdFacts.inc.tmp" "${CMAKE_CURRENT_BINARY_DIR}/generated/StdFacts.inc"
                COPYONLY)
 
-add_library(reloco-tidy MODULE
-    src/Module.cpp
-    src/AnnotationCheck.cpp
-    src/AtomicContextCheck.cpp
+# The analysis: facts files, the std model and what functions do with their parameters. It depends on Clang alone,
+# so reloco-facts builds it too, to derive draft entries from the bodies it sees.
+set(RELOCO_TIDY_ANALYSIS_SOURCES
+    src/BodyFacts.cpp
     src/Facts.cpp
     src/FactsDsl.cpp
     src/FactDb.cpp
+    src/StdModel.cpp
+    src/ReceiverUse.cpp
+    src/StaticValue.cpp
+    src/SendSync.cpp
+    src/Unsafe.cpp)
+add_library(reloco-tidy MODULE
+    ${RELOCO_TIDY_ANALYSIS_SOURCES}
+    src/Module.cpp
+    src/AnnotationCheck.cpp
+    src/AtomicContextCheck.cpp
     src/FactsCheck.cpp
     src/StaticString.cpp
-    src/StdModel.cpp
     src/Mir.cpp
-    src/ReceiverUse.cpp
     src/BorrowCheck.cpp
     src/UninitCheck.cpp
-    src/Unsafe.cpp
     src/UnsafeCheck.cpp
-    src/SendSync.cpp
     src/SendSyncCheck.cpp
     src/SendSyncCoroutine.cpp)
 set_target_properties(reloco-tidy PROPERTIES
@@ -108,7 +114,8 @@ target_compile_definitions(reloco-tidy PRIVATE RELOCO_TIDY_LLVM_MAJOR=${LLVM_VER
 # reloco-facts: the facts-file tool (docs/reloco-tidy-facts.md). It shares the facts-file sources with the plugin and
 # links LLVM itself, as it runs on its own rather than inside clang-tidy.
 # `dump` and `check` read compile_commands.json and parse the sources with clang's tooling library.
-add_executable(reloco-facts tools/reloco-facts.cpp tools/FactsDump.cpp src/FactsDsl.cpp src/FactDb.cpp)
+add_executable(reloco-facts tools/reloco-facts.cpp tools/FactsDump.cpp tools/FactsUpdate.cpp
+               ${RELOCO_TIDY_ANALYSIS_SOURCES})
 set_target_properties(reloco-facts PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_include_directories(reloco-facts SYSTEM PRIVATE "${LLVM_INCLUDE_DIRS}" "${CLANG_INCLUDE_DIRS}")
 target_include_directories(reloco-facts PRIVATE src tools "${CMAKE_CURRENT_BINARY_DIR}/generated")

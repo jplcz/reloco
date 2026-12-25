@@ -8,8 +8,8 @@
  * @brief Pieces shared by the user-space reactor platforms (`epoll_platform`, `kqueue_platform`,
  * `poll_platform`, `select_platform`): the wakeup descriptor and timeout conversion.
  *
- * `RELOCO_IO_HAS_POSIX` is 1 where these exist: a hosted build (not `RELOCO_KERNEL`) with `<unistd.h>`. Elsewhere
- * this header declares nothing.
+ * `RELOCO_IO_HAS_POSIX` is 1 where these exist: a hosted build (not `RELOCO_KERNEL`) with `<unistd.h>`, other than
+ * Windows (MinGW has that header, but no `pipe` or `fcntl`). Elsewhere this header declares nothing.
  */
 
 #include "../detail/compat.hpp"
@@ -21,7 +21,7 @@
 #include <atomic>
 
 #if !defined(RELOCO_IO_HAS_POSIX)
-#if !defined(RELOCO_KERNEL) && RELOCO_HAS_INCLUDE(<unistd.h>)
+#if !defined(RELOCO_KERNEL) && !defined(_WIN32) && RELOCO_HAS_INCLUDE(<unistd.h>)
 #define RELOCO_IO_HAS_POSIX 1
 #else
 #define RELOCO_IO_HAS_POSIX 0

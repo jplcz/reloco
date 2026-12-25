@@ -1,0 +1,57 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Reviewed for handles.h 1.0.
+
+unsafe extern "C" in "handles.h" {
+  type conn: owner;
+
+  // Reviewed: the host is a C string, the handle is ours until conn_close.
+  safe fn conn_open(host: &CStr, port: c_int) -> Option<Owned<conn, free = conn_close>>;
+  safe fn conn_close(c: Owned<conn>);
+
+  // 1.0 sent a C string; 2.0 takes a buffer and its size.
+  // reloco-facts update: no longer fits: no overload of `conn_send` takes 2 parameters
+  // safe fn conn_send(c: &mut conn, text: &CStr) -> c_int;
+
+  // Gone in 2.0.
+  // reloco-facts update: no longer fits: names no function of its header: `conn_reset`
+  // safe fn conn_reset(c: &mut conn);
+
+  // new in this update
+  // handles.h:15
+  type conn_status;
+
+  // new in this update
+  // handles.h:19
+  unsafe("review: trusts c, data") fn conn_send(c: *mut conn, data: *const u8, size: usize) -> c_int;
+  // suggest: safe fn conn_send(c: &mut conn, data: &[u8; size], size: usize) -> c_int;
+
+  // new in this update
+  // handles.h:20
+  unsafe("review: trusts c, buf") fn conn_recv(c: *mut conn, buf: *mut c_uchar, buf_len: usize) -> c_int;
+  // suggest: safe fn conn_recv(c: &mut conn, buf: &mut [c_uchar; buf_len], buf_len: usize) -> c_int;
+
+  // new in this update
+  // handles.h:22
+  unsafe("review: trusts c") fn conn_poll(c: *mut conn) -> conn_status;
+  // suggest: safe fn conn_poll(c: &mut conn) -> conn_status;
+}
+
+unsafe extern "C++" namespace net in "handles.h" {
+  class session: owner;
+
+  class registry {
+    safe fn add(&mut self, s: &mut session);
+    // reloco-facts update: no longer fits: `net::registry` has no member `flush`
+    // safe fn flush(&mut self);
+    // new in this update
+    // handles.h:41
+    safe fn "count() const"(&self) -> usize;
+    // new in this update
+    // handles.h:42
+    unsafe("review: trusts host") fn "count(const char *) const"(&self, host: *const c_char) -> usize;
+    // suggest: safe fn "count(const char *) const"(&self, host: &CStr) -> usize;
+  }
+}

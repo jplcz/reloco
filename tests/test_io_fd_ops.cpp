@@ -13,6 +13,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/uring_platform.hpp>
 #include <reloco/scope.hpp>
 
 #include <array>
@@ -110,12 +111,24 @@ template <typename T> error error_of(const result<T> &v) noexcept { return v ? e
 template <typename Platform> class IoFdOpsTest : public ::testing::Test {
 protected:
   using reactor = io::basic_reactor<Platform>;
-  void SetUp() override { ASSERT_TRUE(r.open()); }
+  void SetUp() override {
+    const bool ok = r.open().has_value();
+#if RELOCO_IO_HAS_URING
+    // Containers often forbid io_uring; the other platforms must open.
+    if (!ok && std::is_same_v<Platform, io::uring_platform>) {
+      GTEST_SKIP() << "io_uring is not available here";
+    }
+#endif
+    ASSERT_TRUE(ok);
+  }
   reactor r;
   socket_pair sp;
 };
 
 using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_URING
+    io::uring_platform,
+#endif
 #if RELOCO_IO_HAS_EPOLL
     io::epoll_platform,
 #endif
@@ -127,6 +140,11 @@ using platforms = ::testing::Types<
 class platform_names {
 public:
   template <typename T> static std::string GetName(int) {
+#if RELOCO_IO_HAS_URING
+    if (std::is_same_v<T, io::uring_platform>) {
+      return "uring";
+    }
+#endif
     if (std::is_same_v<T, io::poll_platform>) {
       return "poll";
     }

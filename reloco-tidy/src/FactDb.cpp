@@ -470,8 +470,9 @@ std::optional<llvm::StringRef> FactDb::textOf(llvm::StringRef path) const {
   return llvm::StringRef(it->second->text);
 }
 
-void FactDb::configure(llvm::StringRef option, bool validateStd) {
-  validateStd_ = validateStd;
+void FactDb::configure(llvm::StringRef option, std::optional<bool> validateStd) {
+  if (validateStd)
+    validateStd_ = *validateStd;
   if (option == option_)
     return;
   option_ = option.str();
@@ -904,6 +905,15 @@ bool FactDb::sharedParam(const FunctionDecl *fd, unsigned i) {
          !p->type->mut;
 }
 
+bool FactDb::staticParam(const FunctionDecl *fd, unsigned i) {
+  const FnEntry *e = paramsRule(fd);
+  if (!e)
+    return false;
+  const facts::Param *p = entryParam(*e->entry, fd, i);
+  return p && p->kind == facts::Param::Kind::named && p->type && p->type->kind == facts::Type::Kind::ref &&
+         p->type->lifetime == "static";
+}
+
 bool FactDb::modified(const FunctionDecl *fd, llvm::StringRef modifier) {
   for (const FnEntry &e : rulesOf(fd))
     if (llvm::any_of(e.entry->modifiers, [&](const facts::Modifier &m) { return m.name == modifier; }))
@@ -1113,8 +1123,8 @@ struct TuIndex {
 class Validator {
 public:
   Validator(FactDb &db, ASTContext &ctx, const TuIndex &tu, llvm::function_ref<bool(llvm::StringRef)> checked,
-            llvm::function_ref<void(const FactDb::Problem &)> report)
-      : db_(db), ctx_(ctx), tu_(tu), checked_(checked), report_(report) {}
+            llvm::function_ref<void(const FactDb::Problem &)> report, FactDb::Fitted fitted)
+      : db_(db), ctx_(ctx), tu_(tu), checked_(checked), report_(report), fitted_(fitted) {}
 
   void file(const FactFile &f, const llvm::StringMap<FactDb::KindEntry> &kinds,
             const llvm::StringMap<const facts::Set *> &sets) {
@@ -1497,6 +1507,10 @@ private:
       problem(f.pos, "the result borrows `" + f.borrows->param + "`, which is no parameter");
     if (f.result)
       result(*f.result, fd);
+    if (fitted_)
+      fitted_(f, fd, [&](facts::Pos pos, const std::string &message) {
+        report_({file_->path, pos, message, /*contradiction=*/true});
+      });
   }
 
   // A class the facts make a view or a writer, by value: in Rust terms, a reference (`reference_wrapper<T>`).
@@ -1635,6 +1649,7 @@ private:
   const TuIndex &tu_;
   llvm::function_ref<bool(llvm::StringRef)> checked_;
   llvm::function_ref<void(const FactDb::Problem &)> report_;
+  FactDb::Fitted fitted_;
   const FactFile *file_ = nullptr;
   const facts::Block *block_ = nullptr;
   const llvm::StringMap<FactDb::KindEntry> *kinds_ = nullptr;
@@ -1644,7 +1659,7 @@ private:
 } // namespace
 
 void FactDb::validate(ASTContext &ctx, llvm::function_ref<bool(llvm::StringRef)> checked,
-                      llvm::function_ref<void(const Problem &)> report) {
+                      llvm::function_ref<void(const Problem &)> report, Fitted fitted) {
   bind(ctx);
   if (stdProblem_)
     report(*stdProblem_);
@@ -1661,7 +1676,7 @@ void FactDb::validate(ASTContext &ctx, llvm::function_ref<bool(llvm::StringRef)>
   const SourceManager &sm = ctx.getSourceManager();
   for (auto it = sm.fileinfo_begin(); it != sm.fileinfo_end(); ++it)
     tu.includedFiles.push_back(it->first.getName().str());
-  Validator v(*this, ctx, tu, checked, report);
+  Validator v(*this, ctx, tu, checked, report, fitted);
   for (const FactFile *f : files)
     v.file(*f, kinds_, sets_);
 }

@@ -19,7 +19,7 @@ One loop that waits for three kinds of things and runs a callback when one happe
 - **Posted work** (`completion`): another thread, an interrupt handler or a signal handler asked the loop to run
   something.
 
-The same loop runs in a process (on epoll, kqueue, poll or select) and inside a kernel, on the kernel's own sleep
+The same loop runs in a process (on epoll, kqueue, poll, select, `io_uring` or a Windows completion port) and inside a kernel, on the kernel's own sleep
 and wakeup primitives. The core contains no system calls, descriptors, threads or globals. Everything that depends
 on the environment sits in a small *platform* class, and the [kernel ports](io-kernel-ports.md) page shows what
 such a platform looks like on FreeBSD and Haiku.
@@ -345,6 +345,11 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `with_timeout(r, d, make[, cancel])`, `with_deadline(r, at, make[, cancel])` | what the wrapped wait yields | the wrapped wait ends, or the time is up: `timed_out` |
 | `when_all(tasks...)` | `tuple<result<T>...>` | every task has finished |
 | `when_any(stop, tasks...)` | `when_any_result<T>{index, value}` | the first task has finished, `stop` is emitted, and the others have ended |
+| `try_when_all(stop, tasks...)` | `result<tuple<T...>>` | every task has finished; at the first error `stop` is emitted, and the error is the result (`<reloco/io/task_group.hpp>`) |
+| `group.join()` | `result<void>` | every task of the `task_group` has ended |
+| `acquire(semaphore, n[, cancel])` | `result<semaphore_permit>` | `n` permits are free (`<reloco/io/async_sync.hpp>`) |
+| `lock(async_mutex[, cancel])` | `result<async_mutex_guard>` | the mutex is free |
+| `submit(r, request[, cancel])` | `result<std::size_t>` | the kernel has carried out the request (`<reloco/io/op.hpp>`, [io_uring and IOCP](#whole-operations-io_uring-and-iocp) only) |
 
 With a `cancel_signal`, a wait also ends when the signal is emitted, before or during the wait, with
 `error::operation_canceled`, and its watch or timer is cancelled. Awaiting the result again (`co_await
@@ -388,7 +393,48 @@ reactor, `task_handle<Reactor, T>` runs a task the caller keeps hold of (tokio's
 until the task ends, then calls `done` with its `result<T>` on the reactor and frees the frame. It fails with
 `allocation_failed` when the frame cannot be allocated.
 
-Things to know:
+### Task groups
+
+`task_group` (`<reloco/io/task_group.hpp>`) runs any number of tasks, started as you go, that all end before the
+group does:
+
+```cpp
+reloco::task<void> fetch_all(const reactor &r, reloco::span<const int> fds, const reactor::cancel_signal &shutdown) {
+  io::task_group<reactor> group(r, shutdown);            // the outer signal is optional
+  for (int fd : fds) {
+    if (!group.spawn(fetch(r, fd, group.stop_signal()))) break;
+  }
+  auto all = co_await group.join();                      // the first error, once every task has ended
+  co_return co_await std::move(all);
+}
+```
+
+- The first task that fails emits `stop_signal()`; so do `stop()` and the outer signal. Give it to the tasks' waits.
+  After `stop()`, tasks that end with `operation_canceled` do not count as failures.
+- Tasks are asked to end, never destroyed, so a group works on a multi-threaded reactor too. A task that ignores the
+  signal is waited for.
+- `co_await join()` on every path out of the scope. Destroying a group whose tasks still run aborts the program, since
+  they may use what the scope owns.
+- A task of the group may spawn more tasks into it.
+
+### Semaphores and mutexes
+
+`semaphore<Reactor>` and `async_mutex<Reactor, T>` (`<reloco/io/async_sync.hpp>`) make callbacks and coroutines wait
+instead of threads. A guard may be held across a `co_await`, which a `guarded_mutex` guard must not be:
+
+```cpp
+io::semaphore<reactor> slots(r, 8);
+io::async_mutex<reactor, connection> shared(r, std::move(c));
+
+auto permit = co_await io::acquire(slots);     // given back when it is destroyed
+auto held = co_await io::lock(shared, stop);   // unlocked when it is destroyed
+```
+
+Waiters are served in order, and one that wants many permits is not overtaken. Cancelling a wait loses no permit. In
+C++17, `semaphore_waiter` and `async_mutex_waiter` give the permit or guard to a handler, which always runs from the
+reactor.
+
+### Things to know
 
 - A coroutine is resumed from a reactor callback, on whichever thread runs it, and runs on that thread until it
   next suspends. With `multi_threaded` it can continue on a different thread after every `co_await`, so the
@@ -417,11 +463,39 @@ Things to know:
 | `kqueue_platform` | `kqueue_platform.hpp` | level, edge, oneshot | BSDs, macOS. One watch per descriptor. Woken through `EVFILT_USER`, or a pipe on older systems. `priority` needs `EVFILT_EXCEPT`. |
 | `poll_platform` | `poll_platform.hpp` | level, oneshot | Any Unix. A fixed table of `RELOCO_IO_POLL_CAPACITY` (64) watches; then `capacity_exceeded`. |
 | `select_platform` | `select_platform.hpp` | level, oneshot | Descriptors below `FD_SETSIZE` only. Errors and hangups show up as readable or writable. |
+| `uring_platform` | `uring_platform.hpp` | level, edge, oneshot | Linux 5.13 or later, no liburing. Watches descriptors and runs whole operations. Often forbidden in containers: `open` then fails. |
+| `iocp_platform` | `iocp_platform.hpp` | oneshot | Windows. Runs whole operations only: a completion port has no readiness. Link `ws2_32`. |
 
 `edge` on poll or select fails with `unsupported_operation`, because those calls only report levels. Each platform
 is a template with a size (`basic_epoll_platform<MaxEvents>`, `basic_poll_platform<Capacity>`, ...). Its buffers
 live inside the reactor, never on the stack. A failed system call is reported as a `reloco::error` translated from
 `errno`.
+
+### Whole operations: `io_uring` and IOCP
+
+On these two platforms a watch's source can be a request that the kernel carries out: `uring_request` (`read`,
+`write`, `recv`, `send`, `accept`, `sync_all`, `sync_data`) or `iocp_request` (`read`, `write`, `recv`, `send`,
+`accept`, `connect`). `<reloco/io/op.hpp>` runs them:
+
+```cpp
+using request = reactor::platform_type::request_type;
+
+io::io_op<reactor> op(r);                                                    // C++17
+op.start(request::read(file, buf, 4096), [](reloco::result<std::size_t> n) noexcept { /* ... */ });
+
+auto n = co_await io::submit(r, request::read(file, buf, 4096), stop);       // C++20
+```
+
+This is how to read regular files without blocking the loop, which readiness cannot do.
+
+- The kernel owns the buffer until the request ends. Cancelling or destroying the `io_op` or the coroutine takes it
+  back first, so the buffer only has to outlive them. That can block: a disk read already started finishes first.
+- A request that had finished before it was cancelled reports its real outcome, so data is not lost.
+- On `uring_platform` everything written for descriptors works too: `wait_ready`, `fd_ops.hpp`, `async_fd.hpp`. A
+  descriptor that cannot be watched is reported to the callback as `error`, not by `arm`.
+- On `iocp_platform` those three do not compile. Open handles for overlapped I/O, and use each with one reactor only.
+- With `multi_threaded`, starting and cancelling wake the waiting thread first, as on poll. One single-threaded
+  reactor per thread scales better.
 
 ### Choosing the platform
 
@@ -431,9 +505,9 @@ live inside the reactor, never on the stack. A failed system call is reported as
    header that declares it, which `platform.hpp` then includes, so compile definitions alone can choose it:
    `-DRELOCO_IO_PLATFORM=::reloco::io::manual_platform -DRELOCO_IO_PLATFORM_HEADER='<reloco/io/manual_platform.hpp>'`
    runs code written for `reloco::io::reactor` on simulated time in tests.
-2. `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL` or `RELOCO_IO_BACKEND_SELECT`:
-   that platform. Defining more than one is an error.
-3. Otherwise epoll on Linux, kqueue on the BSDs and macOS, and poll on other Unix systems.
+2. `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL`, `RELOCO_IO_BACKEND_SELECT`,
+   `RELOCO_IO_BACKEND_URING` or `RELOCO_IO_BACKEND_IOCP`: that platform. Defining more than one is an error.
+3. Otherwise epoll on Linux, kqueue on the BSDs and macOS, poll on other Unix systems, and IOCP on Windows.
 
 Kernel builds (`RELOCO_KERNEL`) have no default. When nothing is chosen, `RELOCO_IO_HAS_DEFAULT_PLATFORM` is 0 and
 neither name exists.

@@ -9,6 +9,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/uring_platform.hpp>
 #include <reloco/scope.hpp>
 
 #if RELOCO_IO_HAS_POSIX
@@ -89,7 +90,16 @@ struct test_pipe {
 template <typename Platform> class IoPlatformTest : public ::testing::Test {
 protected:
   using reactor = reloco::io::basic_reactor<Platform>;
-  void SetUp() override { ASSERT_TRUE(reactor_.open()); }
+  void SetUp() override {
+    const bool ok = reactor_.open().has_value();
+#if RELOCO_IO_HAS_URING
+    // Containers often forbid io_uring; the other platforms must open.
+    if (!ok && std::is_same_v<Platform, reloco::io::uring_platform>) {
+      GTEST_SKIP() << "io_uring is not available here";
+    }
+#endif
+    ASSERT_TRUE(ok);
+  }
   static constexpr bool has_edge = !std::is_same_v<Platform, reloco::io::poll_platform>
 #if RELOCO_IO_HAS_SELECT
                                    && !std::is_same_v<Platform, reloco::io::select_platform>
@@ -99,6 +109,9 @@ protected:
 };
 
 using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_URING
+    reloco::io::uring_platform,
+#endif
 #if RELOCO_IO_HAS_EPOLL
     reloco::io::epoll_platform,
 #endif
@@ -113,6 +126,11 @@ using platforms = ::testing::Types<
 class platform_names {
 public:
   template <typename T> static std::string GetName(int) {
+#if RELOCO_IO_HAS_URING
+    if (std::is_same_v<T, reloco::io::uring_platform>) {
+      return "uring";
+    }
+#endif
 #if RELOCO_IO_HAS_EPOLL
     if (std::is_same_v<T, reloco::io::epoll_platform>) {
       return "epoll";

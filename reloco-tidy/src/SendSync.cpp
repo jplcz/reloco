@@ -5,7 +5,7 @@
 #include "SendSync.h"
 
 #include "FactDb.h"
-#include "StaticString.h"
+#include "StaticValue.h"
 
 #include "clang/AST/RecursiveASTVisitor.h"
 

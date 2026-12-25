@@ -51,6 +51,13 @@ public:
   // off, to tell a hint the code does not need from one it does.
   bool honorHints = true;
 
+  // A function whose facts entry the analysis sets aside, to derive what its body does (BodyFacts.h): what the
+  // entry states is what is checked against the result, so it cannot be an input. Other functions keep theirs.
+  const clang::FunctionDecl *setAside = nullptr;
+  bool asideFrom(const clang::FunctionDecl *fd) const {
+    return setAside && fd && fd->getCanonicalDecl() == setAside->getCanonicalDecl();
+  }
+
   // A value of the type may refer to memory it does not own: a reference, a pointer the type does not release,
   // or a class with such a member (closures included). An owned pointer carries what its target carries.
   bool carrier(clang::QualType t);
@@ -236,6 +243,10 @@ public:
   // require Send and 'static of every argument.
   enum class Requires { send, sync, staticLifetime };
   static bool paramRequires(const clang::FunctionDecl *fd, unsigned i, Requires what);
+  // The same for 'static, and for code reloco-tidy does not check (a system header: a third-party library), whose
+  // declarations cannot carry the attribute, also what its visible body does (paramReachesStatic). Checked code is
+  // held to its declaration instead (reloco-annotation asks for the attribute), as Rust holds callers to a signature.
+  bool requiresStatic(const clang::FunctionDecl *fd, unsigned i);
   // `body` passes a value flowing from `o` to code the analyzer cannot see (an indirect call, no definition).
   bool reachesOpaque(const clang::Stmt *body, const Origin &o);
 
@@ -298,7 +309,9 @@ private:
   int levelOf(const clang::Expr *e, const Origin &o, int depth);
   int callLevel(const clang::FunctionDecl *fd, unsigned i, const clang::Expr *arg, const Origin &o, int depth);
   // into: null for the object (`*this`), else a reference or pointer parameter whose referent is the place.
-  bool storesInto(const clang::Stmt *body, const Origin &o, int depth, const clang::ParmVarDecl *into = nullptr);
+  // statics: instead, a variable with static storage (a global, a static member or local), and what it leads to.
+  bool storesInto(const clang::Stmt *body, const Origin &o, int depth, const clang::ParmVarDecl *into = nullptr,
+                  bool statics = false);
   bool releases(const clang::Stmt *body, const Origin &o);
   // The function overwrites `field` of the argument bound to `param`: what it read from there was taken.
   bool takenFrom(const clang::ParmVarDecl *param, const clang::FieldDecl *field);

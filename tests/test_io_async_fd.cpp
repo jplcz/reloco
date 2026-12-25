@@ -11,6 +11,7 @@
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/uring_platform.hpp>
 #include <reloco/scope.hpp>
 
 #include <array>
@@ -83,6 +84,9 @@ protected:
 };
 
 using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_URING
+    io::uring_platform,
+#endif
 #if RELOCO_IO_HAS_EPOLL
     io::epoll_platform,
 #endif
@@ -94,6 +98,11 @@ using platforms = ::testing::Types<
 class platform_names {
 public:
   template <typename T> static std::string GetName(int) {
+#if RELOCO_IO_HAS_URING
+    if (std::is_same_v<T, io::uring_platform>) {
+      return "uring";
+    }
+#endif
     if (std::is_same_v<T, io::poll_platform>) {
       return "poll";
     }

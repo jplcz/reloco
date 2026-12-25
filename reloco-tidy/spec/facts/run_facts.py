@@ -108,6 +108,14 @@ def dump(args, cpp):
     return proc.stdout + errors
 
 
+def update(args, cpp, facts, out):
+    """`reloco-facts update` of a facts file, written to out; its summary line."""
+    proc = subprocess.run([args.tool, "update", "-o", str(out), str(facts), cpp.name, "--", "-std=c++20",
+                           "-I" + str(HERE / "dump" / "lib")], cwd=cpp.parent, capture_output=True, text=True,
+                          timeout=600)
+    return proc.returncode, proc.stderr
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tool", required=True)
@@ -221,6 +229,41 @@ def main():
             failures += 1
             continue
         print(f"ok   dump/{cpp.name}")
+    # update/NAME.rfacts, reviewed against an older library: NAME.expected is it updated. The update fits, and a
+    # second one changes nothing.
+    for cpp in sorted((HERE / "update").glob("*.cpp")):
+        total += 1
+        facts, expected = cpp.with_suffix(".rfacts"), cpp.with_suffix(".expected")
+        build = Path(args.tool).parent
+        once, twice = build / f"facts-update-{cpp.stem}.1.rfacts", build / f"facts-update-{cpp.stem}.2.rfacts"
+        code, err = update(args, cpp, facts, once)
+        if code != 0:
+            print(f"FAIL update/{cpp.name}: {err.strip()}")
+            failures += 1
+            continue
+        got = once.read_text()
+        if args.update:
+            expected.write_text(got)
+        elif not expected.exists() or expected.read_text() != got:
+            want = expected.read_text().splitlines() if expected.exists() else []
+            have = got.splitlines()
+            print(f"FAIL update/{cpp.name}:"
+                  + "".join(f"\n       missing {l}" for l in want if l not in have)
+                  + "".join(f"\n       unexpected {l}" for l in have if l not in want))
+            failures += 1
+            continue
+        problems = tool_check(args, cpp, once)
+        if problems:
+            print(f"FAIL update/{cpp.name}: the updated file does not fit:\n       "
+                  + problems.strip().replace("\n", "\n       "))
+            failures += 1
+            continue
+        code, err = update(args, cpp, once, twice)
+        if code != 0 or twice.read_text() != got:
+            print(f"FAIL update/{cpp.name}: a second update changes the file again ({err.strip()})")
+            failures += 1
+            continue
+        print(f"ok   update/{cpp.name}")
     print(f"\n{total - failures} of {total} facts cases hold")
     return 1 if failures else 0
 

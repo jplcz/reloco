@@ -9,6 +9,7 @@
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/uring_platform.hpp>
 #include <reloco/scope.hpp>
 #include <reloco/shared_ptr.hpp>
 
@@ -79,7 +80,15 @@ template <typename Platform> class IoThreadsTest : public ::testing::Test {
 protected:
   using reactor = reloco::io::basic_reactor<Platform, multi_threaded>;
 
-  void SetUp() override { ASSERT_TRUE(opened_); }
+  void SetUp() override {
+#if RELOCO_IO_HAS_URING
+    // Containers often forbid io_uring; the other platforms must open.
+    if (!opened_ && std::is_same_v<Platform, reloco::io::uring_platform>) {
+      GTEST_SKIP() << "io_uring is not available here";
+    }
+#endif
+    ASSERT_TRUE(opened_);
+  }
   void TearDown() override { stop_threads(); }
 
   /** Starts `thread_count` threads in run(), kept alive by a work guard until stop_threads(). */
@@ -139,6 +148,9 @@ protected:
 };
 
 using platforms = ::testing::Types<
+#if RELOCO_IO_HAS_URING
+    reloco::io::uring_platform,
+#endif
 #if RELOCO_IO_HAS_EPOLL
     reloco::io::epoll_platform,
 #endif
@@ -153,6 +165,11 @@ using platforms = ::testing::Types<
 class platform_names {
 public:
   template <typename T> static std::string GetName(int) {
+#if RELOCO_IO_HAS_URING
+    if (std::is_same_v<T, reloco::io::uring_platform>) {
+      return "uring";
+    }
+#endif
 #if RELOCO_IO_HAS_EPOLL
     if (std::is_same_v<T, reloco::io::epoll_platform>) {
       return "epoll";

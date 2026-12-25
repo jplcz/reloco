@@ -30,6 +30,9 @@ from pathlib import Path
 # against it. A file that specifies another check names it in a `// checks: a,b` line, which replaces the default.
 MEMORY_CHECKS = "reloco-borrow,reloco-send-sync,reloco-static-string,reloco-uninit,reloco-unsafe"
 CHECKS_LINE = re.compile(r"^// checks: (?P<checks>[\w,-]+)\s*$", re.M)
+# `// facts: NAME.rfacts`: the facts files (relative to the spec, `;`-separated) that describe the code it uses but
+# reloco-tidy does not check (a stand-in third-party header).
+FACTS_LINE = re.compile(r"^// facts: (?P<files>\S+)\s*$", re.M)
 
 
 def checks_of(path):
@@ -110,9 +113,17 @@ def owner(cases, line):
     return None
 
 
+def facts_config(path):
+    m = FACTS_LINE.search(path.read_text())
+    if not m:
+        return []
+    files = ";".join(str((path.parent / f).resolve()) for f in m.group("files").split(";"))
+    return ["--config={CheckOptions: {reloco.FactFiles: '%s'}}" % files]
+
+
 def static_check(path, cases, args):
-    cmd = [args.clang_tidy, f"--load={args.plugin}", f"--checks=-*,{checks_of(path)}", "--quiet", str(path), "--",
-           standard_of(path), "-fno-exceptions", *include_flags(path, args)]
+    cmd = [args.clang_tidy, f"--load={args.plugin}", f"--checks=-*,{checks_of(path)}", "--quiet", *facts_config(path),
+           str(path), "--", standard_of(path), "-fno-exceptions", *include_flags(path, args)]
     proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     prelude = []
     found = {}

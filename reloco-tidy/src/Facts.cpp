@@ -7,7 +7,8 @@
 #include "FactDb.h"
 #include "ReceiverUse.h"
 #include "SendSync.h"
-#include "StaticString.h"
+#include "StaticValue.h"
+#include "Unsafe.h"
 
 #include "clang/AST/ParentMap.h"
 #include "clang/AST/RecursiveASTVisitor.h"
@@ -630,6 +631,15 @@ bool Facts::hinted(const FunctionDecl *fd) {
   return false;
 }
 
+bool Facts::requiresStatic(const FunctionDecl *fd, unsigned i) {
+  if (paramRequires(fd, i, Requires::staticLifetime))
+    return true;
+  if (!fd || fd->isInStdNamespace())
+    return false; // the std model states what the standard library keeps
+  const SourceManager &sm = fd->getASTContext().getSourceManager();
+  return sm.isInSystemHeader(sm.getExpansionLoc(fd->getLocation())) && paramReachesStatic(fd, i);
+}
+
 bool Facts::paramRequires(const FunctionDecl *fd, unsigned i, Requires what) {
   if (!fd || i >= fd->getNumParams())
     return false;
@@ -655,6 +665,9 @@ bool Facts::paramRequires(const FunctionDecl *fd, unsigned i, Requires what) {
           return true;
     }
   }
+  // A facts entry's `x: &'static T`, for code that cannot carry the attribute.
+  if (what == Requires::staticLifetime && FactDb::get().staticParam(fd, i))
+    return true;
   const char *tag = what == Requires::send   ? "reloco_require_send"
                     : what == Requires::sync ? "reloco_require_sync"
                                              : "reloco_require_static";
@@ -972,7 +985,7 @@ bool Facts::reachesOpaque(const Stmt *body, const Origin &o) {
 bool Facts::releasesParam(const FunctionDecl *fd, unsigned i) {
   if (!fd || i >= fd->getNumParams())
     return false;
-  if (FactDb::get().releasesParam(fd, i)) // stated: an `Owned` parameter
+  if (!asideFrom(fd) && FactDb::get().releasesParam(fd, i)) // stated: an `Owned` parameter
     return true;
   const QualType pt = fd->getParamDecl(i)->getType().getNonReferenceType().getCanonicalType();
   if (!pt->isPointerType() && !pt->isRecordType())
@@ -2560,14 +2573,21 @@ std::optional<bool> Facts::closureCallFlows(const FunctionDecl *fd, unsigned i, 
 
 // Whether `body` stores a borrow flowing from `o` into its object: assigns it to a member, or passes it to a
 // member's function that stores it.
-bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl *into) {
+bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl *into, bool statics) {
   struct V : RecursiveASTVisitor<V> {
     Facts *facts;
     const Origin *o;
     const ParmVarDecl *into = nullptr;
+    bool statics = false;
     bool found = false;
-    // The place stored into: the object, or what parameter `into` refers to.
+    // The place stored into: the object, what parameter `into` refers to, or a variable with static storage (not a
+    // reference: what a global reference names is not its own).
     bool rootIs(const Expr *e) const {
+      if (statics) {
+        const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(e));
+        const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+        return vd && vd->hasGlobalStorage() && !vd->getType()->isReferenceType();
+      }
       if (into)
         return rootedAtParam(e, into);
       return llvm::isa<CXXThisExpr>(strip(e)) || rootedAtThis(e);
@@ -2941,6 +2961,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
   v.facts = this;
   v.o = &o;
   v.into = into;
+  v.statics = statics;
   v.TraverseStmt(const_cast<Stmt *>(body));
   return v.found;
 }
@@ -3042,8 +3063,7 @@ bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
     const ParmVarDecl *param = nullptr;
     bool found = false;
     void arg(const FunctionDecl *callee, unsigned j, const Expr *a) {
-      if (found || !callee || j >= callee->getNumParams() ||
-          !Facts::paramRequires(callee, j, Facts::Requires::staticLifetime))
+      if (found || !callee || j >= callee->getNumParams() || !facts->requiresStatic(callee, j))
         return;
       // As the MIR does: a reference parameter declared so keeps the reference itself; a forwarding or by-value one
       // is decay-copied, keeping only what the argument's value carries (`keep(r.key)` with `T &&` takes a number).
@@ -3073,6 +3093,14 @@ bool Facts::paramReachesStatic(const FunctionDecl *fd, unsigned i) {
   v.facts = this;
   v.param = def->getParamDecl(i);
   v.TraverseStmt(def->getBody());
+  // Kept in a static (`last = std::cref(v)`, `registry.add(v)` on a global): Rust's `v: &'static T`. A raw pointer
+  // kept there too: it keeps a borrow that must not dangle. A C contract that keeps it valid for less than the
+  // program (a debugger's image list) detaches the lifetime by name (reloco::mem::unbound, in unsafe code).
+  if (!v.found) {
+    Origin o;
+    o.param = def->getParamDecl(i);
+    v.found = storesInto(def->getBody(), o, depth_, nullptr, /*statics=*/true);
+  }
   reachesStatic_[{def, i}] = v.found;
   return v.found;
 }

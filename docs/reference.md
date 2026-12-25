@@ -184,8 +184,13 @@ where, not a tutorial.
 | `timer_queue.hpp` | `timer_queue<N>`, `sleep_until` | Fixed-capacity deadline table that wakes sleeping tasks as the clock advances |
 | `io/reactor.hpp` | `io::basic_reactor<Platform, Threading>`, `watch`, `timer`, `completion`, `strand`, `cancel_signal`, `cancel_slot`, `timeout_signal`, `work_guard` | Readiness reactor for user space and kernels: callbacks on fd/wait-object readiness, timers and posted work; `single_threaded` or `multi_threaded` (see [io-reactor.md](io-reactor.md)) |
 | `io/events.hpp` | `io::io_events`, `io::interest`, `io::trigger` | Readiness bits (readable, writable, priority, error, hangup) and level/edge/oneshot triggering |
-| `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll or select) and `io::reactor` on it |
+| `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll, select, `io_uring` or IOCP) and `io::reactor` on it |
 | `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp` | `io::epoll_platform`, `io::kqueue_platform`, `io::basic_poll_platform<N>`, `io::basic_select_platform<N>` | User-space reactor platforms; each needs only its own system header |
+| `io/uring_platform.hpp` | `io::uring_platform`, `io::uring_request`, `io::uring_source` | Linux `io_uring` reactor platform: descriptor readiness, and whole operations |
+| `io/iocp_platform.hpp` | `io::iocp_platform`, `io::iocp_request`, `io::windows_sync` | Windows completion port reactor platform: whole operations only |
+| `io/op.hpp` | `io::io_op`, `io::submit` | Runs a request of `uring_platform` or `iocp_platform`, with a handler or as a C++20 awaitable |
+| `io/async_sync.hpp` | `io::semaphore`, `semaphore_permit`, `semaphore_waiter`, `io::async_mutex`, `async_mutex_guard`, `async_mutex_waiter`, `io::acquire`, `io::lock` | Semaphore and mutex that callbacks and coroutines wait for (tokio's `Semaphore` and `Mutex`) |
+| `io/task_group.hpp` | `io::task_group`, `io::try_when_all` | C++20 structured concurrency: tasks that stop at the first error and all end before the group does |
 | `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |
 | `io/manual_platform.hpp` | `io::manual_platform`, `io::manual_source` | Simulated-time platform with software wait objects, for testing reactor code |
 | `io/fd_ops.hpp` | `io::read_some_operation`, `read_operation`, `write_some_operation`, `write_operation`, `accept_operation`, `connect_operation`, `io::async_read_some`, ... | C++17 descriptor and socket operations with completion handlers, run by caller-owned operation objects; nothing allocated |
@@ -4443,7 +4448,7 @@ which must outlive them and cannot move.
 
 Runs callbacks when watched sources become ready, timers expire or work is
 posted. The platform supplies the clock, the wait and the attach/detach of
-watches, so the same core runs on epoll, kqueue, poll and select and, through
+watches, so the same core runs on epoll, kqueue, poll, select, `io_uring` and IOCP and, through
 a kernel's own wait objects and timers, inside a kernel
 ([io-kernel-ports.md](io-kernel-ports.md)). Nothing allocates: every object
 embeds its links and its callback (`inplace_function`,

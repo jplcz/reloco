@@ -373,7 +373,7 @@ private:
 };
 
 template <typename Reactor> constexpr void check_reactor() noexcept {
-  static_assert(std::is_same_v<typename Reactor::platform_type::source_type, int>,
+  static_assert(std::is_convertible_v<int, typename Reactor::platform_type::source_type>,
                 "io: async_fd operations need a platform whose sources are file descriptors");
 }
 

@@ -7,18 +7,12 @@
 // reloco-static-string proves every value that enters one is static.
 #pragma once
 
+#include "StaticValue.h"
 #include "Unsafe.h"
 
 #include "clang-tidy/ClangTidyCheck.h"
 
 namespace reloco::tidy {
-
-// The type, or the type a typedef of it names, carries the static-string mark.
-bool isStaticString(clang::QualType t);
-
-// The value has static storage: a string literal, __func__, a null pointer, the address of a static object, or
-// a value of a static-string type.
-bool isStaticValue(const clang::Expr *e, int depth = 0);
 
 class StaticStringCheck : public clang::tidy::ClangTidyCheck {
 public:

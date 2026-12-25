@@ -4,6 +4,7 @@
 
 #include "FactsDump.h"
 
+#include "BodyFacts.h"
 #include "FactDb.h"
 
 #include "clang/AST/ASTContext.h"
@@ -248,7 +249,6 @@ public:
   void HandleTranslationUnit(ASTContext &ctx) override {
     ctx_ = &ctx;
     sm_ = &ctx.getSourceManager();
-    FactDb::get().configure("");
     if (!draft_.options().all)
       reached(ctx.getTranslationUnitDecl());
     walk(ctx.getTranslationUnitDecl());
@@ -282,8 +282,16 @@ private:
       if (ns != o.ns && !llvm::StringRef(ns).starts_with(o.ns + "::"))
         return false;
     }
+    if (!o.only.empty()) {
+      const auto *fd = llvm::dyn_cast<FunctionDecl>(d);
+      const BlockKey k = keyOf(d, fd ? fd->isExternC() : cDeclared(d));
+      if (!llvm::any_of(o.only, [&](const BlockKey &b) { return sameBlock(b, k); }))
+        return false;
+    }
     return true;
   }
+
+  int coverage(const Decl *d) const { return draft_.options().coverage ? draft_.options().coverage(d) : 0; }
 
   bool used(const Decl *d) const { return draft_.options().all || uses_.decls.count(d->getCanonicalDecl()); }
 
@@ -316,14 +324,14 @@ private:
         d = ct->getTemplatedDecl();
       if (const auto *fd = llvm::dyn_cast<FunctionDecl>(d)) {
         if (!llvm::isa<CXXMethodDecl>(fd) && !fd->isDeleted() && fd == fd->getCanonicalDecl() && used(fd))
-          freeFunction(fd);
+          freeFunction(fd, !coverage(fd));
       } else if (const auto *rd = llvm::dyn_cast<RecordDecl>(d)) {
         if (!llvm::isa<ClassTemplateSpecializationDecl>(rd))
           record(rd);
       } else if (const auto *td = llvm::dyn_cast<TypedefNameDecl>(d)) {
         // `typedef struct { ... } name;`: a C type known by its typedef only.
         const RecordDecl *rd = td->getUnderlyingType()->getAsRecordDecl();
-        if (rd && !rd->getIdentifier() && cDeclared(rd) && used(rd))
+        if (rd && !rd->getIdentifier() && cDeclared(rd) && used(rd) && !coverage(td))
           cType(td, td->getName().str());
       }
     }
@@ -343,11 +351,14 @@ private:
     if ((def && rd != def) || (!def && rd != rd->getCanonicalDecl()))
       return; // one entry for the class, at its definition
     if (cDeclared(rd)) {
-      if (used(rd))
+      if (used(rd) && !coverage(rd))
         cType(rd, rd->getName().str());
       return;
     }
     const auto *crd = llvm::cast<CXXRecordDecl>(rd);
+    const int covered = coverage(crd);
+    if (covered == 2)
+      return;
     std::vector<const FunctionDecl *> members;
     if (const CXXRecordDecl *cdef = crd->getDefinition())
       for (const Decl *m : cdef->decls()) {
@@ -355,11 +366,11 @@ private:
         if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(m))
           fd = ft->getTemplatedDecl();
         if (!fd || fd->isImplicit() || fd->isDeleted() || fd->getAccess() != AS_public ||
-            llvm::isa<CXXDestructorDecl>(fd) || llvm::isa<CXXConversionDecl>(fd) || !used(fd))
+            llvm::isa<CXXDestructorDecl>(fd) || llvm::isa<CXXConversionDecl>(fd) || !used(fd) || coverage(fd))
           continue;
         members.push_back(fd);
       }
-    if (!used(crd) && members.empty())
+    if ((!used(crd) || covered) && members.empty())
       return;
     const std::string q = FactDb::qualifiedName(crd);
     if (q.empty())
@@ -372,6 +383,7 @@ private:
       const ClassTemplateDecl *ct = crd->getDescribedClassTemplate();
       c.head = "class " + crd->getName().str() + templateGenerics(ct ? ct->getTemplateParameters() : nullptr);
       c.suggestion = kindSuggestion(crd);
+      c.existing = covered == 1;
     }
     const std::string ns = namespaceOf(crd);
     for (const FunctionDecl *fd : members) {
@@ -380,10 +392,12 @@ private:
     }
   }
 
-  void freeFunction(const FunctionDecl *fd) {
+  void freeFunction(const FunctionDecl *fd, bool entry) {
     const bool c = fd->isExternC();
     FnDraft f = function(fd, c ? std::string() : namespaceOf(fd), nullptr);
-    draft_.blocks()[keyOf(fd, c)].functions.try_emplace(f.selector, std::move(f));
+    draft_.pairing().try_emplace(FactDb::qualifiedName(fd) + " " + f.selector, f);
+    if (entry)
+      draft_.blocks()[keyOf(fd, c)].functions.try_emplace(f.selector, std::move(f));
   }
 
   // What the class's fields imply, for a person to decide: an entry with a kind changes what reloco-tidy does.
@@ -468,6 +482,16 @@ private:
       f.params.push_back(std::move(pd));
     }
     f.variadic = fd->isVariadic();
+    f.member = cls != nullptr;
+    if (const std::optional<BodyFacts> b = deriveBody(analysis_, fd)) {
+      f.body = true;
+      f.fromObject = b->fromObject;
+      f.fromObjectsBorrows = b->fromObjectsBorrows;
+      for (size_t i = 0; i < f.params.size() && i < b->kept.size(); ++i) {
+        f.params[i].kept = b->kept[i];
+        f.params[i].flows = b->flows[i];
+      }
+    }
     const QualType r = fd->getReturnType();
     if (!r->isVoidType() && !llvm::isa<CXXConstructorDecl>(fd)) {
       f.result = dslType(r, ns);
@@ -485,6 +509,7 @@ private:
   const ASTContext *ctx_ = nullptr;
   const SourceManager *sm_ = nullptr;
   Uses uses_;
+  Facts analysis_; // what visible bodies do (no entry is set aside: drafts are for declarations without one)
 };
 
 // The signature, with the parameter types given (the declared ones, or the suggested ones).
@@ -569,11 +594,65 @@ void suggest(const FnDraft &f, const std::map<std::string, std::string> &destroy
       result = "Option<Owned<" + f.resultPointee + ", free = " + it->second + ">>";
 }
 
-void writeFn(llvm::raw_ostream &os, const FnDraft &f, const std::string &indent,
-             const std::map<std::string, std::string> &destroyers, const std::map<std::string, bool> &owned) {
+// `&T` / `&mut T` with a lifetime: `&'a T`.
+std::string withLifetime(const std::string &type, const std::string &lt) {
+  return type.empty() || type[0] != '&' ? type : "&'" + lt + " " + type.substr(1);
+}
+
+// A member that keeps a reference parameter: the class takes a lifetime, which the parameter gets.
+bool keepsInObject(const FnDraft &f) {
+  return f.member && llvm::any_of(f.params, [](const ParamDraft &p) { return p.kept && p.type[0] == '&'; });
+}
+
+// The entry as the visible body needs it, never laxer: a parameter it keeps has the class's lifetime (`'a`) or,
+// kept by a free function, `'static`; a result it takes from parameters elision does not name borrows them by a
+// lifetime of the function's own (`'r`).
+FnDraft fitBody(const FnDraft &in, bool classLifetime, std::string &receiver) {
+  FnDraft f = in;
+  receiver = f.receiver;
+  if (!f.body)
+    return f;
+  for (ParamDraft &p : f.params)
+    if (p.kept && !p.type.empty() && p.type[0] == '&')
+      p.type = withLifetime(p.type, f.member && classLifetime ? "a" : "static");
+  if (f.result.empty() || f.result[0] != '&')
+    return f;
+  const bool self = f.receiver == "&self" || f.receiver == "&mut self";
+  std::vector<ParamDraft *> refs, flowing;
+  for (ParamDraft &p : f.params)
+    if (p.type[0] == '&' && p.type.rfind("&'", 0) != 0) {
+      refs.push_back(&p);
+      if (p.flows)
+        flowing.push_back(&p);
+    }
+  // Elided: the object's, or else every reference parameter's.
+  if (flowing.empty()) {
+    if (classLifetime && self && f.fromObjectsBorrows && !f.fromObject)
+      f.result = withLifetime(f.result, "a"); // what the object borrows, not the object
+    return f;
+  }
+  if (!self && flowing.size() == refs.size())
+    return f;
+  for (ParamDraft *p : flowing)
+    p->type = withLifetime(p->type, "r");
+  if (self && (f.fromObject || f.fromObjectsBorrows))
+    receiver = "&'r " + f.receiver.substr(1);
+  f.result = withLifetime(f.result, "r");
+  f.generics = f.generics.empty() ? "<'r>" : "<'r, " + f.generics.substr(1);
+  return f;
+}
+
+void writeFn(llvm::raw_ostream &os, const FnDraft &drafted, const std::string &indent,
+             const std::map<std::string, std::string> &destroyers, const std::map<std::string, bool> &owned, bool mark,
+             bool classLifetime = false) {
+  std::string receiver;
+  FnDraft f = fitBody(drafted, classLifetime, receiver);
+  f.receiver = receiver;
   std::vector<std::string> types;
   for (const ParamDraft &p : f.params)
     types.push_back(p.type);
+  if (mark)
+    os << indent << "// new in this update\n";
   os << indent << "// " << llvm::sys::path::filename(f.file) << ":" << f.line << "\n";
   os << indent << safety(f, types) << signature(f, types, f.result) << "\n";
   std::vector<std::string> suggested = types;
@@ -608,20 +687,88 @@ std::vector<const FnDraft *> orderedFns(const std::map<std::string, FnDraft> &m)
 
 } // namespace
 
+bool sameBlock(const BlockKey &file, const BlockKey &drafted) {
+  if (file.abi != drafted.abi || file.ns != drafted.ns)
+    return false;
+  const llvm::StringRef a = file.header, b = drafted.header;
+  return a == b || a.ends_with("/" + b.str()) || b.ends_with("/" + a.str());
+}
+
 std::unique_ptr<ASTConsumer> Draft::consumer(CompilerInstance &ci) { return std::make_unique<Collector>(*this, ci); }
 
-void Draft::write(llvm::raw_ostream &os) const {
-  // Destroying functions by the type they take, and the types some creation function hands out.
+namespace {
+// Destroying functions by the type they take, and the types some creation function hands out.
+struct Pairs {
   std::map<std::string, std::string> destroyers;
   std::map<std::string, bool> owned;
-  for (const auto &[key, b] : blocks_)
-    for (const auto &[sel, f] : b.functions)
+  explicit Pairs(const std::map<std::string, FnDraft> &functions) {
+    for (const auto &[id, f] : functions)
       if (f.params.size() == 1 && f.params[0].raw && !f.params[0].constPointee && destructionName(f.name))
         destroyers.emplace(f.params[0].pointeeKey, f.name);
-  for (const auto &[key, b] : blocks_)
-    for (const auto &[sel, f] : b.functions)
+    for (const auto &[id, f] : functions)
       if (!f.resultKey.empty() && creationName(f.name) && destroyers.count(f.resultKey))
         owned[f.resultKey] = true;
+  }
+};
+
+void writeItems(llvm::raw_ostream &os, const BlockDraft &b, const Pairs &pairs, bool mark, bool newOnly) {
+  bool first = true;
+  auto gap = [&] {
+    if (!first)
+      os << "\n";
+    first = false;
+  };
+  for (const ClassDraft *c : ordered(b.classes)) {
+    if (newOnly && c->existing)
+      continue;
+    gap();
+    if (mark)
+      os << "  // new in this update\n";
+    os << "  // " << llvm::sys::path::filename(c->file) << ":" << c->line << "\n";
+    const bool lifetime = llvm::any_of(c->members, [](const auto &m) { return keepsInObject(m.second); });
+    std::string head = c->head;
+    if (lifetime && llvm::StringRef(head).starts_with("class ")) {
+      const size_t open = head.find('<');
+      head = open == std::string::npos ? head + "<'a>" : head.insert(open + 1, "'a, ");
+    }
+    if (c->members.empty()) {
+      os << "  " << head << ";\n";
+    } else {
+      os << "  " << head << " {\n";
+      for (const FnDraft *f : orderedFns(c->members))
+        writeFn(os, *f, "    ", pairs.destroyers, pairs.owned, false, lifetime);
+      os << "  }\n";
+    }
+    if (!c->suggestion.empty())
+      os << "  // suggest: " << c->suggestion << "\n";
+  }
+  for (const FnDraft *f : orderedFns(b.functions)) {
+    gap();
+    writeFn(os, *f, "  ", pairs.destroyers, pairs.owned, mark);
+  }
+}
+} // namespace
+
+std::string Draft::itemsText(const BlockDraft &b) const {
+  std::string out;
+  llvm::raw_string_ostream os(out);
+  writeItems(os, b, Pairs(pairing_), options_.mark, true);
+  return out;
+}
+
+std::string Draft::membersText(const ClassDraft &c) const {
+  std::string out;
+  llvm::raw_string_ostream os(out);
+  const Pairs pairs(pairing_);
+  // Members added to a reviewed class: a lifetime they need is the class's to declare, which the reviewer does.
+  const bool lifetime = llvm::any_of(c.members, [](const auto &m) { return keepsInObject(m.second); });
+  for (const FnDraft *f : orderedFns(c.members))
+    writeFn(os, *f, "    ", pairs.destroyers, pairs.owned, options_.mark, lifetime);
+  return out;
+}
+
+void Draft::write(llvm::raw_ostream &os) const {
+  const Pairs pairs(pairing_);
 
   os << "// Drafted by `reloco-facts dump` for " << options_.selection << ".\n"
      << "// Until a person reviews an entry it is as strict as reloco-tidy is without it: a `// suggest:` line under\n"
@@ -633,30 +780,7 @@ void Draft::write(llvm::raw_ostream &os) const {
     if (!key.header.empty())
       os << " in \"" << key.header << "\"";
     os << " {\n";
-    bool first = true;
-    auto gap = [&] {
-      if (!first)
-        os << "\n";
-      first = false;
-    };
-    for (const ClassDraft *c : ordered(b.classes)) {
-      gap();
-      os << "  // " << llvm::sys::path::filename(c->file) << ":" << c->line << "\n";
-      if (c->members.empty()) {
-        os << "  " << c->head << ";\n";
-      } else {
-        os << "  " << c->head << " {\n";
-        for (const FnDraft *f : orderedFns(c->members))
-          writeFn(os, *f, "    ", destroyers, owned);
-        os << "  }\n";
-      }
-      if (!c->suggestion.empty())
-        os << "  // suggest: " << c->suggestion << "\n";
-    }
-    for (const FnDraft *f : orderedFns(b.functions)) {
-      gap();
-      writeFn(os, *f, "  ", destroyers, owned);
-    }
+    writeItems(os, b, pairs, false, false);
     os << "}\n";
   }
 }

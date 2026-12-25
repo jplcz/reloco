@@ -12,8 +12,8 @@
  *   `RELOCO_IO_PLATFORM_HEADER` as the header that declares it (`<reloco/io/manual_platform.hpp>`, a board's own) to
  *   have it included here, so the choice can be made with compile definitions alone.
  * - One of `RELOCO_IO_BACKEND_EPOLL`, `RELOCO_IO_BACKEND_KQUEUE`, `RELOCO_IO_BACKEND_POLL`,
- *   `RELOCO_IO_BACKEND_SELECT` defined: that one.
- * - Otherwise: `epoll` on Linux, `kqueue` on the BSDs and macOS, `poll` on other Unix systems.
+ *   `RELOCO_IO_BACKEND_SELECT`, `RELOCO_IO_BACKEND_URING`, `RELOCO_IO_BACKEND_IOCP` defined: that one.
+ * - Otherwise: `epoll` on Linux, `kqueue` on the BSDs and macOS, `poll` on other Unix systems, `iocp` on Windows.
  *
  * Kernel builds (`RELOCO_KERNEL`) have no default: name the kernel's platform with `RELOCO_IO_PLATFORM`, or use
  * `basic_reactor<your_platform>` directly. Where no platform is chosen, `RELOCO_IO_HAS_DEFAULT_PLATFORM` is 0 and
@@ -24,7 +24,7 @@
 #include "reactor.hpp"
 
 #if (defined(RELOCO_IO_BACKEND_EPOLL) + defined(RELOCO_IO_BACKEND_KQUEUE) + defined(RELOCO_IO_BACKEND_POLL) +          \
-     defined(RELOCO_IO_BACKEND_SELECT)) > 1
+     defined(RELOCO_IO_BACKEND_SELECT) + defined(RELOCO_IO_BACKEND_URING) + defined(RELOCO_IO_BACKEND_IOCP)) > 1
 #error "reloco::io: define at most one RELOCO_IO_BACKEND_* macro"
 #endif
 
@@ -57,6 +57,18 @@
 #error "reloco::io: RELOCO_IO_BACKEND_SELECT, but this system has no select"
 #endif
 #define RELOCO_IO_PLATFORM ::reloco::io::select_platform
+#elif defined(RELOCO_IO_BACKEND_URING)
+#include "uring_platform.hpp"
+#if !RELOCO_IO_HAS_URING
+#error "reloco::io: RELOCO_IO_BACKEND_URING, but this system's headers have no (recent enough) io_uring"
+#endif
+#define RELOCO_IO_PLATFORM ::reloco::io::uring_platform
+#elif defined(RELOCO_IO_BACKEND_IOCP)
+#include "iocp_platform.hpp"
+#if !RELOCO_IO_HAS_IOCP
+#error "reloco::io: RELOCO_IO_BACKEND_IOCP, but this is not Windows"
+#endif
+#define RELOCO_IO_PLATFORM ::reloco::io::iocp_platform
 #elif RELOCO_IO_HAS_POSIX && defined(__linux__)
 #include "epoll_platform.hpp"
 #define RELOCO_IO_PLATFORM ::reloco::io::epoll_platform
@@ -67,6 +79,9 @@
 #elif RELOCO_IO_HAS_POSIX
 #include "poll_platform.hpp"
 #define RELOCO_IO_PLATFORM ::reloco::io::poll_platform
+#elif defined(_WIN32) && !defined(RELOCO_KERNEL)
+#include "iocp_platform.hpp"
+#define RELOCO_IO_PLATFORM ::reloco::io::iocp_platform
 #endif
 
 #if defined(RELOCO_IO_PLATFORM)
