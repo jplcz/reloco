@@ -80,6 +80,8 @@ public:
   static std::string patternText(const clang::FunctionDecl *fd, llvm::StringRef name);
   // The template parameter a class's entry names as its allocator (`owner<T, alloc = A>`), by position.
   std::optional<unsigned> allocatorParam(const clang::CXXRecordDecl *rd);
+  // The type argument the class owns through a pointer (`owner<Box<T>, D>`: unique_ptr), if one is listed.
+  std::optional<unsigned> boxedParam(const clang::CXXRecordDecl *rd);
   // What a class's entry, or a kind it names, says of a trait (`Send`, `sync_primitive`, ...): true for `Send`,
   // false for `!Send` (with its reason, when one is written), nullopt when it says nothing.
   std::optional<bool> traitOf(const clang::CXXRecordDecl *rd, llvm::StringRef trait, std::string *reason = nullptr);

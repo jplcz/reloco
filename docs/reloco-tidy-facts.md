@@ -561,13 +561,15 @@ Every name list in the plugin today moves into `std.rfacts`:
    - The `reloco-facts` check validates the files against each translation unit.
    - Golden tests are in `spec/facts`: canonical forms, syntax errors, and the resolver's matches and reports against
      a stand-in library.
-2. **One query layer.** (In progress: the class kinds, owner accessors, view reassignments, writer setters,
+2. **One query layer.** (Done: the class kinds, owner accessors, view reassignments, writer setters,
    `drop_uses`, the free functions' results, the releases (`Owned<T>`), the iterator blanket rule and the
    unchecked operations of the unsafe check, the Send/Sync and synchronization-primitive lists, the `reinitializes`
    members, the inline value wrappers, the in-place builders (`builds T(args)`), the results that are the object
-   (`-> &mut Self`) or what it carries (`-> borrows *self`), and the containers' allocator parameters (`alloc = A`)
-   the Send/Sync impls over template arguments and the member results by shape are in `facts/std.rfacts`, built into
-   the plugin.)
+   (`-> &mut Self`) or what it carries (`-> borrows *self`), the containers' allocator parameters (`alloc = A`) and
+   what they own through a pointer (`owner<Box<T>, D>`), the in-place builders among the free functions
+   (`make_unique<T>(args) builds T(args)`), the C allocator and raw memory functions, the Send/Sync impls over
+   template arguments and the member results by shape are in `facts/std.rfacts`, built into the plugin. What stays
+   in C++ is the C++ meaning of types and operators: `operator new` and `delete`, iterators' operators.)
    - `Facts`, `UnsafeCheck`, `SendSync`, `AtomicContextCheck` and `UninitCheck` ask a single `FactDb` before
      deriving.
    - The `std*` functions and name lists go.

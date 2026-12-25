@@ -324,6 +324,52 @@ void bad_emplaced_back_view_keeps_its_argument() {
   sink(v.at(0).read());
 }
 
+// case: bad made_unique_view_outlives_its_string run
+// `make_unique<string_view>(s)` builds the view in place from `s`, through the string's conversion to a view: the
+// box keeps that borrow (Rust: `Box::new(s.as_str())` is a `Box<&str>`).
+void bad_made_unique_view_outlives_its_string() {
+  std::unique_ptr<std::string_view> p;
+  {
+    const std::string s(40, 'x');
+    p = std::make_unique<std::string_view>(s); // expect: reloco-borrow
+  }
+  RULES_UNSAFE("p owns a view: make_unique made it") { sink(static_cast<long>(p->at(0))); }
+}
+
+// case: bad emplaced_view_converted_from_a_string run
+void bad_emplaced_view_converted_from_a_string() {
+  std::vector<std::string_view> v;
+  {
+    const std::string s(40, 'x');
+    v.emplace_back(s); // expect: reloco-borrow
+  }
+  sink(static_cast<long>(v.at(0).at(0)));
+}
+
+// case: bad initializer_list_elements_carry_their_borrows run
+// `{sv}` as an initializer_list is Rust's slice literal `&[sv]`: what the vector copies out of it carries what `sv`
+// borrows.
+void bad_initializer_list_elements_carry_their_borrows() {
+  std::vector<std::string_view> v;
+  {
+    const std::string s(40, 'x');
+    const std::string_view sv(s); // expect: reloco-borrow
+    v = std::vector<std::string_view>{sv};
+  }
+  sink(static_cast<long>(v.at(0).at(0)));
+}
+
+// case: bad adopted_pointer_carries_its_borrows run
+// An owner adopting a raw pointer (`reset(p)`) owns what it points to, and with it what that borrows.
+void bad_adopted_pointer_carries_its_borrows() {
+  std::unique_ptr<std::string_view> p;
+  {
+    const std::string s(40, 'x');
+    RULES_UNSAFE("a new view, adopted at once") { p.reset(new std::string_view(s)); } // expect: reloco-borrow
+  }
+  RULES_UNSAFE("p owns the view it adopted") { sink(static_cast<long>(p->at(0))); }
+}
+
 // An algorithm that writes to an output iterator returns that iterator: what it read from stays where it was.
 
 // case: good copy_result_is_the_output_iterator run

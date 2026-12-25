@@ -66,6 +66,10 @@ bool takesElement(const FunctionDecl *fd, unsigned i) {
     t = t->getPointeeType(); // `const CharT *s`, `element_type *p`
   if (t->getAs<TemplateTypeParmType>() || t->getAs<PackExpansionType>())
     return true;
+  // A member type the template computes from its arguments (unique_ptr's `pointer`, from the deleter or `T *`): the
+  // caller already found it carries a borrow, so it may be the element.
+  if (t->getAs<DependentNameType>())
+    return true;
   if (const CXXRecordDecl *rd = templateRecord(t))
     return Facts::stdKind(rd) != Facts::StdKind::none;
   return false;
@@ -127,10 +131,11 @@ std::optional<bool> Facts::stdCarrier(const CXXRecordDecl *rd) {
   }
   llvm::SmallVector<QualType, 4> args;
   typeArgs(rd, args);
-  const bool pointerOwner = kind == StdKind::shared || rd->getName() == "unique_ptr";
+  // Owned through a pointer: a shared owner's object, or the argument std.rfacts lists as `Box<T>` (unique_ptr).
+  const std::optional<unsigned> boxed = kind == StdKind::shared ? 0U : FactDb::get().boxedParam(rd);
   for (unsigned i = 0; i < args.size(); ++i) {
     const QualType a = args[i].getCanonicalType();
-    if (pointerOwner && i == 0) {
+    if (boxed && i == *boxed) {
       if (ownedCarrier(rd->getASTContext().getPointerType(a)))
         return true;
       continue;
@@ -347,18 +352,19 @@ std::optional<bool> Facts::stdStoresParam(const FunctionDecl *fd, unsigned i, bo
 bool Facts::emplaceKeepsArgument(const CXXMethodDecl *md, unsigned i) {
   if (!FactDb::get().modified(md, "builds")) // std.rfacts: `builds T(args)`
     return false;
+  const auto found = md->getParent()->lookup(&md->getASTContext().Idents.get("value_type"));
+  const auto *alias = found.empty() ? nullptr : llvm::dyn_cast<TypedefNameDecl>(found.front());
+  return buildKeepsArgument(md, alias ? alias->getUnderlyingType()->getAsCXXRecordDecl() : nullptr, i);
+}
+
+bool Facts::buildKeepsArgument(const FunctionDecl *md, const CXXRecordDecl *element, unsigned i) {
   const FunctionDecl *pattern = md->getTemplateInstantiationPattern();
-  if (!pattern)
+  if (!pattern || !element || !element->hasDefinition())
     return false;
   unsigned first = 0; // where the arguments forwarded to the element's constructor begin
   while (first < pattern->getNumParams() && !pattern->getParamDecl(first)->isParameterPack())
     ++first;
   if (first == pattern->getNumParams() || i < first)
-    return false;
-  const auto found = md->getParent()->lookup(&md->getASTContext().Idents.get("value_type"));
-  const auto *alias = found.empty() ? nullptr : llvm::dyn_cast<TypedefNameDecl>(found.front());
-  const CXXRecordDecl *element = alias ? alias->getUnderlyingType()->getAsCXXRecordDecl() : nullptr;
-  if (!element || !element->hasDefinition())
     return false;
   const unsigned n = md->getNumParams() - first;
   auto bare = [](QualType t) { return t.getNonReferenceType().getCanonicalType().getUnqualifiedType(); };
@@ -375,13 +381,50 @@ bool Facts::emplaceKeepsArgument(const CXXMethodDecl *md, unsigned i) {
       const CXXRecordDecl *ar = bare(arg)->getAsCXXRecordDecl();
       return param->isReferenceType() && pr && ar && ar->hasDefinition() && ar->isDerivedFrom(pr);
     };
+    // Through a conversion of the argument's class to the parameter's (`string` to `string_view`): what the
+    // conversion returns borrows the argument when it is the object's.
+    auto convertsBorrowing = [&](QualType param, QualType arg) {
+      const auto *ar = bare(arg)->getAsCXXRecordDecl();
+      if (!ar || !ar->hasDefinition())
+        return false;
+      for (const NamedDecl *d : ar->getVisibleConversionFunctions()) {
+        const auto *cv = llvm::dyn_cast<CXXConversionDecl>(d->getUnderlyingDecl());
+        if (cv && bare(cv->getConversionType()) == bare(param) &&
+            (static_cast<int>(memberResult(cv)) & static_cast<int>(ResultFrom::object)))
+          return true;
+      }
+      return false;
+    };
     bool matches = true;
-    for (unsigned k = 0; k < n && matches; ++k)
-      matches = binds(c->getParamDecl(k)->getType(), md->getParamDecl(first + k)->getType());
+    bool converted = false; // the argument at i reaches the constructor through a borrowing conversion
+    for (unsigned k = 0; k < n && matches; ++k) {
+      const QualType param = c->getParamDecl(k)->getType(), arg = md->getParamDecl(first + k)->getType();
+      if (binds(param, arg))
+        continue;
+      matches = arg->isLValueReferenceType() && convertsBorrowing(param, arg);
+      converted |= matches && k == i - first;
+    }
+    if (!matches)
+      continue;
+    // Converted: the element holds the conversion's result, which borrows the argument, when the constructor keeps
+    // that parameter (a view's copy constructor does: it is the view).
+    if (converted && (storesParam(c, i - first, false) || storesParam(c, i - first, true) ||
+                      (c->isCopyOrMoveConstructor() && carrier(getRecordType(element)))))
+      return true;
     // By value, the argument is moved or copied into the element: only what it borrows flows, which the
     // non-`itself` question covers. By reference, the constructor may keep the argument itself.
-    if (matches && c->getParamDecl(i - first)->getType()->isReferenceType() && storesParam(c, i - first, true))
+    if (c->getParamDecl(i - first)->getType()->isReferenceType() && storesParam(c, i - first, true))
       return true;
+  }
+  // The element is the argument's conversion itself (`string_view` from a `string`, with no constructor taking one).
+  if (n == 1 && md->getParamDecl(first)->getType()->isLValueReferenceType() && i == first) {
+    const auto *ar = bare(md->getParamDecl(first)->getType())->getAsCXXRecordDecl();
+    if (ar && ar->hasDefinition())
+      for (const NamedDecl *d : ar->getVisibleConversionFunctions())
+        if (const auto *cv = llvm::dyn_cast<CXXConversionDecl>(d->getUnderlyingDecl());
+            cv && bare(cv->getConversionType()) == bare(getRecordType(element)) &&
+            (static_cast<int>(memberResult(cv)) & static_cast<int>(ResultFrom::object)))
+          return true;
   }
   return false;
 }
@@ -391,6 +434,12 @@ std::optional<bool> Facts::stdParamFlows(const FunctionDecl *fd, unsigned i, boo
     return false; // what a member returns comes from its object (memberResult), not from its arguments
   if (llvm::isa<CXXMethodDecl>(fd) || asideFrom(fd))
     return std::nullopt;
+  // Built in place (`make_unique<T>(args)` builds T(args)): the element may keep an argument itself.
+  if (itself && FactDb::get().modified(fd, "builds"))
+    if (const TemplateArgumentList *ta = fd->getTemplateSpecializationArgs();
+        ta && ta->size() > 0 && (*ta)[0].getKind() == TemplateArgument::Type &&
+        buildKeepsArgument(fd, (*ta)[0].getAsType()->getAsCXXRecordDecl(), i))
+      return true;
   return FactDb::get().resultFlows(fd, i, itself); // std.rfacts: the free functions whose result is stated
 }
 

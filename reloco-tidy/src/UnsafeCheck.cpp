@@ -16,7 +16,6 @@
 #include "clang/Lex/Preprocessor.h"
 
 #include "llvm/ADT/DenseMap.h"
-#include "llvm/ADT/StringSwitch.h"
 
 #include <cstdint>
 #include <optional>
@@ -33,25 +32,6 @@ const internal::VariadicDynCastAllOfMatcher<Stmt, AttributedStmt>
     attributedStmt; // NOLINT(readability-identifier-naming)
 
 // The C allocator, by its C names.
-bool cAllocator(const FunctionDecl *fd) {
-  if (!fd->isExternC() || !fd->getIdentifier())
-    return false;
-  const llvm::StringRef n = fd->getName();
-  return n == "malloc" || n == "calloc" || n == "realloc" || n == "free" || n == "aligned_alloc" ||
-         n == "posix_memalign";
-}
-
-// The C library's raw memory and string functions: they trust a pointer and a length (Rust: `ptr::copy`).
-bool rawMemoryFunction(const FunctionDecl *fd) {
-  if (!fd->getIdentifier() || !(fd->isExternC() || fd->isInStdNamespace()))
-    return false;
-  return llvm::StringSwitch<bool>(fd->getName())
-      .Cases({"memcpy", "memmove", "memset", "memcmp", "memchr", "strcpy", "strncpy", "strcat", "strncat"}, true)
-      .Cases({"strlen", "strnlen", "strcmp", "strncmp", "strchr", "strrchr", "strstr", "sprintf", "vsprintf"}, true)
-      .Cases({"snprintf", "vsnprintf", "wmemcpy", "wmemmove", "wmemset", "wcslen", "wcscpy"}, true)
-      .Default(false);
-}
-
 // A compile-time constant, if the expression is one.
 std::optional<std::int64_t> constant(const Expr *e, const ASTContext &ctx) {
   Expr::EvalResult r;
@@ -561,6 +541,7 @@ bool foreignPointerFunction(const FunctionDecl *fd) {
   return false;
 }
 
+// `operator new` and `operator delete` (the C allocator and the raw memory functions are std.rfacts entries).
 bool allocationFunction(const FunctionDecl *fd) {
   switch (fd->getOverloadedOperator()) {
   case OO_New:
@@ -569,7 +550,7 @@ bool allocationFunction(const FunctionDecl *fd) {
   case OO_Array_Delete:
     return true;
   default:
-    return cAllocator(fd);
+    return false;
   }
 }
 
@@ -1256,8 +1237,9 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
       what = reasons_.emplace_back(*bounded);
     else if (allocationFunction(fd))
       what = "a raw allocation function";
-    else if (rawMemoryFunction(fd))
-      what = "a raw memory function";
+    else if (llvm::StringRef ce = fd->isExternC() ? stdUnchecked(fd, parameterArgs(c), *result.Context) : "";
+             !ce.empty())
+      what = ce; // a C entry's own reason (std.rfacts: the allocator, the raw memory functions), not the generic one
     else if (unsafeToCall(fd))
       what = "a call into the unsafe tier";
     else if (llvm::StringRef pe = promiseOrEscape(fd); !pe.empty()) {

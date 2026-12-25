@@ -842,6 +842,31 @@ std::optional<unsigned> FactDb::allocatorParam(const CXXRecordDecl *rd) {
   return std::nullopt;
 }
 
+std::optional<unsigned> FactDb::boxedParam(const CXXRecordDecl *rd) {
+  const ClassEntry *e = classOf(rd);
+  if (!e)
+    return std::nullopt;
+  for (const facts::Bound &b : e->entry->bounds) {
+    if (b.negated || !b.type || b.type->path != "owner")
+      continue;
+    for (const facts::TypeArg &a : b.type->args) {
+      const facts::Type *t = a.type.get();
+      if (!a.key.empty() || !t || t->kind != facts::Type::Kind::path || t->path != "Box" || t->args.size() != 1 ||
+          !t->args.front().type)
+        continue;
+      unsigned index = 0; // among the entry's generic parameters other than lifetimes: the template's
+      for (const std::string &g : e->entry->generics) {
+        if (g.front() == '\'')
+          continue;
+        if (g == t->args.front().type->path)
+          return index;
+        ++index;
+      }
+    }
+  }
+  return std::nullopt;
+}
+
 bool FactDb::hasTrait(const CXXRecordDecl *rd, llvm::StringRef trait) { return traitOf(rd, trait).value_or(false); }
 
 std::optional<bool> FactDb::typeTrait(QualType t, llvm::StringRef trait) {

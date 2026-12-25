@@ -181,7 +181,7 @@ unsafe extern "C++" namespace std {
   class variant: owning, inline_values;
   class tuple: owning, inline_values;
   class pair: owning, inline_values;
-  class unique_ptr: owning, unchecked_deref, trusts_pointers, resettable;
+  class unique_ptr<T, D>: owning, owner<Box<T>, D>, unchecked_deref, trusts_pointers, resettable;
   class indirect: owning;
   class polymorphic: owning;
   class future: owning;
@@ -292,9 +292,11 @@ unsafe extern "C++" namespace std {
             exclusive_scan, partial_sum, adjacent_difference, uninitialized_copy, uninitialized_move,
             uninitialized_copy_n }<O>(.., out: named(result, dest, d_first, out)) -> O;
   safe fn { fill_n, generate_n, uninitialized_fill_n }<O>(.., out: named(first, dest)) -> O;
+  // Results that own an element built in place from the arguments: it may keep an argument itself
+  // (`make_unique<string_view>(s)` borrows s), as an `emplace` does.
+  safe fn { make_unique, make_shared, allocate_shared, make_optional }<T>(args: ..) -> T builds T(args);
   // Results built from copies of the arguments, or iterators copied from iterator arguments.
-  safe fn { make_unique, make_shared, allocate_shared, make_optional, make_pair, make_tuple, make_unique_for_overwrite,
-            make_shared_for_overwrite, make_any, make_from_tuple, make_move_iterator, make_reverse_iterator, next,
+  safe fn { make_pair, make_tuple, make_unique_for_overwrite, make_shared_for_overwrite, make_any, make_from_tuple, make_move_iterator, make_reverse_iterator, next,
             prev, to_address, construct_at, as_bytes, as_writable_bytes, move_if_noexcept, find, find_if,
             find_if_not, find_end, find_first_of, adjacent_find, search, search_n, lower_bound, upper_bound,
             partition_point, equal_range, mismatch, min_element, max_element, minmax_element, is_sorted_until,
@@ -348,7 +350,14 @@ unsafe extern "C" {
   type __pthread_internal_list: sync_primitive, Send, Sync;
   type __pthread_internal_slist: sync_primitive, Send, Sync;
 
-  unsafe("the C allocator: the memory must not be used again") fn { free, realloc }(p: Owned<_>, ..);
+  // The C allocator: what it hands out is raw memory, which only unsafe code may use, and what it frees must not be
+  // used again.
+  unsafe("a raw allocation function") fn { malloc, calloc, aligned_alloc, posix_memalign }(..);
+  unsafe("a raw allocation function") fn { free, realloc }(p: Owned<_>, ..);
+  // The raw memory and string functions: they trust a pointer and a length, or a terminator (Rust: `ptr::copy`).
+  unsafe("a raw memory function") fn { memcpy, memmove, memset, memcmp, memchr, strcpy, strncpy, strcat, strncat,
+                                       strlen, strnlen, strcmp, strncmp, strchr, strrchr, strstr, sprintf, vsprintf,
+                                       snprintf, vsnprintf, wmemcpy, wmemmove, wmemset, wcslen, wcscpy }(..);
   safe fn { reallocarray, reallocf, _aligned_free, _aligned_realloc, aligned_free, free_sized, free_aligned_sized, fclose,
             pclose, closedir, freeaddrinfo, freeifaddrs, globfree, regfree, freelocale, munmap, dlclose, iconv_close,
             if_freenameindex }(p: Owned<_>, ..);

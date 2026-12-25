@@ -662,6 +662,12 @@ private:
       value(mte->getSubExpr(), out);
       return;
     }
+    // `{a, b}` as a std::initializer_list (Rust's slice literal `&[a, b]`): it carries what its elements carry. Its
+    // backing array lives through the call it is passed to, or as long as the list variable it initializes.
+    if (const auto *sil = llvm::dyn_cast<CXXStdInitializerListExpr>(e)) {
+      value(sil->getSubExpr(), out);
+      return;
+    }
     if (const auto *bt = llvm::dyn_cast<CXXBindTemporaryExpr>(e)) {
       value(bt->getSubExpr(), out);
       return;

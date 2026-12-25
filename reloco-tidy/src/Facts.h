@@ -295,6 +295,9 @@ private:
   // An emplace (`optional::emplace`, `vector::emplace_back`): whether the element constructor its arguments reach
   // keeps argument @p i itself (`emplace(x)` of a `view(T &x [[lifetimebound]])`).
   bool emplaceKeepsArgument(const clang::CXXMethodDecl *md, unsigned i);
+  // `builds T(args)` (std.rfacts): parameter i of fd is forwarded to a constructor of `element`, which keeps the
+  // argument itself (by reference, or through a conversion whose result borrows it: a string to a string_view).
+  bool buildKeepsArgument(const clang::FunctionDecl *fd, const clang::CXXRecordDecl *element, unsigned i);
   std::optional<bool> stdParamFlows(const clang::FunctionDecl *fd, unsigned i, bool itself);
   static clang::QualType getRecordType(const clang::CXXRecordDecl *rd);
 
