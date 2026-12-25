@@ -290,6 +290,64 @@ private:
 };
 } // namespace a2_guard
 
+// A store through a cell's guard the object lends (`RefCell::borrow_mut`) is a store into the object too, through a
+// guard held or a temporary one, assigned to (`*cell.borrow_mut() = x`) or through its arrow (`->slot = x`), as Rust's
+// `*self.slot.borrow_mut() = Some(x)` needs `x` to outlive the object's lifetime parameter.
+// case: good store_through_cell_guard
+namespace a2_cell {
+struct item {
+  long v = 0;
+};
+struct box {
+  reloco::optional<const item &> slot{};
+};
+class registry {
+public:
+  void set(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { *slot_.borrow_mut() = x; }
+  void set_held(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
+    const auto g = slot_.borrow_mut();
+    *g = x;
+  }
+  void set_field(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { box_.borrow_mut()->slot = x; }
+
+private:
+  reloco::ref_cell<reloco::optional<const item &>> slot_{};
+  reloco::ref_cell<box> box_{};
+};
+} // namespace a2_cell
+
+void good_store_through_cell_guard() {
+  a2_cell::item a;
+  const a2_cell::registry r;
+  r.set(a);
+  r.set_held(a);
+  r.set_field(a);
+}
+
+// case: bad store_through_cell_guard_unmarked
+namespace a2_cell {
+class unmarked {
+public:
+  void set(const item &x) const noexcept { *slot_.borrow_mut() = x; }           // expect: reloco-annotation
+  void set_field(const item &x) const noexcept { box_.borrow_mut()->slot = x; } // expect: reloco-annotation
+
+private:
+  reloco::ref_cell<reloco::optional<const item &>> slot_{};
+  reloco::ref_cell<box> box_{};
+};
+} // namespace a2_cell
+
+// case: bad store_through_cell_guard_outlives
+void bad_store_through_cell_guard_outlives() {
+  const a2_cell::registry r;
+  a2_cell::item kept;
+  {
+    a2_cell::item a;
+    r.set(a); // expect: reloco-borrow @dies
+  }
+  r.set_held(kept); // the registry is used after a died
+}
+
 // Stored into what another parameter refers to: `lifetime_capture_by(holder)` on the stored parameter, as Rust's
 // `fn attach<'a>(owner: &'a Owner, holder: &mut Holder<'a>)`. The mark is derived and checked like
 // `lifetime_capture_by(this)`, and the caller's holder borrows the argument from the call on.

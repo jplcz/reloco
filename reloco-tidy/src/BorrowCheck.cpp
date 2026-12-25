@@ -896,12 +896,22 @@ void BorrowCheck::registerMatchers(MatchFinder *finder) {
 }
 
 namespace {
-// The member a store writes: `this->x`, `this->x.y`, `x[i]` of the object.
-const FieldDecl *storedMember(const Expr *e) {
+// The member a store writes: `this->x`, `this->x.y`, `x[i]` of the object, or what a guard of a member reaches
+// (`*x.borrow_mut() = v`, `x.lock()->y = v`: a method whose result refers to the member, then `*` or `->` of it).
+const FieldDecl *storedMember(const Expr *e, Facts &facts) {
   const FieldDecl *f = nullptr;
   for (e = e->IgnoreParenImpCasts();;) {
     if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
       e = as->getBase()->IgnoreParenImpCasts();
+      continue;
+    }
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e);
+        oc && (oc->getOperator() == OO_Star || oc->getOperator() == OO_Arrow) && oc->getNumArgs() >= 1) {
+      e = oc->getArg(0)->IgnoreImplicit()->IgnoreParenImpCasts(); // a guard is a temporary with a destructor
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e);
+          mc && mc->getMethodDecl() &&
+          (static_cast<int>(facts.memberResult(mc->getMethodDecl())) & static_cast<int>(Facts::ResultFrom::object)))
+        e = mc->getImplicitObjectArgument()->IgnoreParenImpCasts();
       continue;
     }
     const auto *me = llvm::dyn_cast<MemberExpr>(e);
@@ -920,8 +930,13 @@ const FieldDecl *storedMember(const Expr *e) {
 } // namespace
 
 namespace {
-// `e` names member `y` of the object itself (`y`, `y.z`, `y[i]` of an array member), not through a pointer.
+// `e` names member `y` of the object itself (`y`, `y.z`, `y[i]` of an array member), not through a pointer; with
+// no `y`, the object itself (`*this`).
 bool namesMember(const Expr *e, const FieldDecl *y) {
+  if (!y) {
+    const auto *u = llvm::dyn_cast<UnaryOperator>(e->IgnoreParenImpCasts());
+    return u && u->getOpcode() == UO_Deref && llvm::isa<CXXThisExpr>(u->getSubExpr()->IgnoreParenImpCasts());
+  }
   for (e = e->IgnoreParenImpCasts();;) {
     if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(e)) {
       const auto *decay = llvm::dyn_cast<ImplicitCastExpr>(as->getBase()->IgnoreParens());
@@ -950,6 +965,20 @@ bool BorrowCheck::borrowsMember(const Expr *e, const FieldDecl *y, int depth) {
   if (!e || depth > 8)
     return false;
   e = e->IgnoreParens();
+  if (!y) {
+    // The object itself: its address, or a closure that captures it (`[this]`, `[&]` using it; `[*this]` copies).
+    if (llvm::isa<CXXThisExpr>(e))
+      return true;
+    if (const auto *le = llvm::dyn_cast<LambdaExpr>(e)) {
+      for (const LambdaCapture &c : le->captures())
+        if (c.capturesThis() && c.getCaptureKind() == LCK_This)
+          return true;
+      for (const Expr *init : le->capture_inits())
+        if (init && borrowsMember(init, nullptr, depth + 1))
+          return true;
+      return false;
+    }
+  }
   if (const auto *c = llvm::dyn_cast<ImplicitCastExpr>(e)) {
     if (c->getCastKind() == CK_ArrayToPointerDecay)
       return namesMember(c->getSubExpr(), y);
@@ -1021,7 +1050,7 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
   if (rd->isLambda() || rd->isDependentContext() || rd->isUnion())
     return;
   llvm::SmallVector<const FieldDecl *, 8> fields(rd->fields());
-  if (fields.size() < 2)
+  if (fields.empty())
     return;
   // Moving or copying the object moves the borrower, not what it borrows (Rust: a self-referential struct needs Pin).
   // A copy or move the compiler writes copies the borrow as it is; one the class writes may re-point it (as
@@ -1038,6 +1067,21 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
   auto report = [&](const FieldDecl *x, const FieldDecl *y, SourceLocation at) {
     if (!at.isValid() || !memberReported_.insert(sm.getExpansionLoc(at).getRawEncoding()).second)
       return;
+    // A borrow of the whole object (`[this]` kept in a member, or the object's own store of it): Rust's Pin, so the
+    // object must not move; the order of its members cannot help, as the borrow reaches all of them.
+    if (!y) {
+      if (movable) {
+        if (x)
+          diag(at, "%0 keeps a borrow of the object it is in, but %1 can be moved or copied: the copy would still "
+                   "reach the original; delete its copy and move operations (pin it)")
+              << x << rd;
+        else
+          diag(at, "the object keeps a borrow of itself, but %0 can be moved or copied: the copy would still reach "
+                   "the original; delete its copy and move operations (pin it)")
+              << rd;
+      }
+      return;
+    }
     if (x->getFieldIndex() < y->getFieldIndex())
       diag(at, "%0 keeps a borrow of %1, which is declared after it: members are destroyed in reverse order, so %1 "
                "is gone while %0 still uses it; declare %1 first")
@@ -1047,13 +1091,22 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
                "borrow the original's %1; delete its copy and move operations (pin it)")
           << x << y << rd;
   };
-  for (const FieldDecl *y : fields) {
-    // A reference or pointer member lends what it refers to, not itself.
-    if (y->getType()->isReferenceType() || y->getType()->isPointerType())
-      continue;
+  // y: each member that is not a reference or pointer (which lend what they refer to, not themselves), then none:
+  // the object itself.
+  llvm::SmallVector<const FieldDecl *, 9> borrowed;
+  for (const FieldDecl *y : fields)
+    if (!y->getType()->isReferenceType() && !y->getType()->isPointerType())
+      borrowed.push_back(y);
+  borrowed.push_back(nullptr);
+  for (const FieldDecl *y : borrowed) {
     auto check = [&](const FieldDecl *x, const Expr *init) {
       if (x && x != y && init && facts_.carrier(x->getType()) && borrowsMember(init, y, 0))
         report(x, y, init->getBeginLoc());
+    };
+    // A method of the object that keeps its argument in the object (`keep([this] { ... })`).
+    auto checkSelf = [&](const Expr *arg) {
+      if (!y && arg && borrowsMember(arg, nullptr, 0))
+        report(nullptr, nullptr, arg->getBeginLoc());
     };
     for (const FieldDecl *x : fields)
       if (x->hasInClassInitializer())
@@ -1071,30 +1124,37 @@ void BorrowCheck::checkMembers(const CXXRecordDecl *rd) {
       struct V : RecursiveASTVisitor<V> {
         Facts *facts;
         std::function<void(const FieldDecl *, const Expr *)> check;
+        std::function<void(const Expr *)> checkSelf;
         bool TraverseLambdaExpr(LambdaExpr *) { return true; }
         bool VisitBinaryOperator(BinaryOperator *b) {
           if (b->getOpcode() == BO_Assign)
-            check(storedMember(b->getLHS()), b->getRHS());
+            check(storedMember(b->getLHS(), *facts), b->getRHS());
           return true;
         }
         bool VisitCXXMemberCallExpr(CXXMemberCallExpr *c) {
           const Expr *obj = c->getImplicitObjectArgument();
-          const FieldDecl *x = obj && !obj->getType()->isPointerType() ? storedMember(obj) : nullptr;
           const CXXMethodDecl *md = c->getMethodDecl();
-          if (x && md)
+          const bool self = obj && llvm::isa<CXXThisExpr>(obj->IgnoreParenImpCasts());
+          const FieldDecl *x = obj && !obj->getType()->isPointerType() ? storedMember(obj, *facts) : nullptr;
+          if ((x || self) && md)
             for (unsigned i = 0; i < c->getNumArgs() && i < md->getNumParams(); ++i)
-              if (facts->storesParam(md, i, false) || facts->storesParam(md, i, true))
-                check(x, c->getArg(i));
+              if (facts->storesParam(md, i, false) || facts->storesParam(md, i, true)) {
+                if (x)
+                  check(x, c->getArg(i));
+                else
+                  checkSelf(c->getArg(i));
+              }
           return true;
         }
         bool VisitCXXOperatorCallExpr(CXXOperatorCallExpr *c) {
           if (c->getOperator() == OO_Equal && c->getNumArgs() == 2)
-            check(storedMember(c->getArg(0)), c->getArg(1));
+            check(storedMember(c->getArg(0), *facts), c->getArg(1));
           return true;
         }
       } v;
       v.facts = &facts_;
       v.check = check;
+      v.checkSelf = checkSelf;
       v.TraverseStmt(m->getBody());
     }
   }

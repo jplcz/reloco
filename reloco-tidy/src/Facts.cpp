@@ -2663,26 +2663,37 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     // An element a member's accessor hands out (`storage_[i].x`, `slots_.at(i)`): an owner's element is the
     // object's own memory, a view's element memory the object borrows. Either way the object keeps what is stored
     // there, as Rust's `self.storage[i] = x` requires `x` to outlive the object's lifetime parameter.
+    // So is the place behind a guard the object lends by value (`*slot_.borrow_mut() = x`, `box_.lock()->slot = x`),
+    // as Rust's `*self.slot.borrow_mut() = x` needs `x` to outlive the object's lifetime parameter.
     bool memberElement(const Expr *e, int depth = 0) const {
       e = strip(e);
       while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
-        if (me->isArrow())
-          return false;
+        if (me->isArrow()) {
+          // Only a class's `operator->` (a guard's): a raw pointer's target is not the object's.
+          const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(strip(me->getBase()));
+          if (!oc || oc->getOperator() != OO_Arrow)
+            return false;
+          e = oc;
+          break;
+        }
         e = strip(me->getBase());
       }
       const Expr *obj = nullptr;
       const CXXMethodDecl *md = nullptr;
+      bool arrow = false;
       if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e); oc && oc->getNumArgs() > 0) {
         md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
         obj = oc->getArg(0);
+        arrow = oc->getOperator() == OO_Arrow;
       } else if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
         md = mc->getMethodDecl();
         obj = mc->getImplicitObjectArgument();
       }
-      if (!md || !obj || depth > 8 || obj->getType()->isPointerType() || !md->getReturnType()->isReferenceType() ||
+      if (!md || !obj || depth > 8 || obj->getType()->isPointerType() ||
+          !(md->getReturnType()->isReferenceType() || (arrow && md->getReturnType()->isPointerType())) ||
           facts->memberResult(md) == Facts::ResultFrom::nothing)
         return false;
-      return rootIs(obj) || memberElement(obj, depth + 1);
+      return rootIs(obj) || memberElement(obj, depth + 1) || (depth < 8 && memberHandle(obj));
     }
     // A borrowing value an accessor of the object hands out (`map_.try_at(k)`, a `result<T &>`): a handle on one of
     // its places.
