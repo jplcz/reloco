@@ -166,31 +166,84 @@ std::optional<bool> Facts::stdDropUses(const CXXRecordDecl *rd) {
   return !alloc.isNull() && carrier(alloc);
 }
 
+namespace {
+
+// The first reference in a result type, `Option<&T>` included.
+const facts::Type *resultRef(const facts::Type *t) {
+  for (int hops = 0; t && hops < 8; ++hops) {
+    if (t->kind == facts::Type::Kind::ref)
+      return t;
+    if (t->kind != facts::Type::Kind::path || t->path != "Option" || t->args.empty())
+      return nullptr;
+    t = t->args.front().type.get();
+  }
+  return nullptr;
+}
+
+// How an entry's result relates to the object, by Rust's rules; nullopt where the entry does not say.
+std::optional<Facts::ResultFrom> resultOfEntry(const facts::Fn &f) {
+  using RF = Facts::ResultFrom;
+  if (f.borrows)
+    switch (f.borrows->kind) {
+    case facts::Borrows::Kind::selfsBorrows:
+      return RF::objectsBorrows; // `-> borrows *self`
+    case facts::Borrows::Kind::self:
+      return RF::object; // `-> borrows self`
+    case facts::Borrows::Kind::param:
+      return RF::nothing; // an argument, not the object
+    }
+  const facts::Type *r = resultRef(f.result.get());
+  std::string lifetime;
+  if (r) {
+    if (const facts::Type *in = r->inner.get(); in && in->kind == facts::Type::Kind::path && in->path == "Self")
+      return RF::object; // `-> &mut Self`
+    lifetime = r->lifetime;
+  } else if (const facts::Type *t = f.result.get(); t && t->kind == facts::Type::Kind::path) {
+    // A class that borrows, by its lifetime argument: `-> guard<'_>` from `&mut self` borrows the object.
+    const auto lt = llvm::find_if(t->args, [](const facts::TypeArg &a) { return !a.lifetime.empty(); });
+    if (lt == t->args.end())
+      return std::nullopt; // a value: what it carries is the kind's to say
+    lifetime = lt->lifetime;
+  } else {
+    return std::nullopt;
+  }
+  const facts::Param *self = f.params && !f.params->empty() && f.params->front().kind != facts::Param::Kind::named &&
+                                     f.params->front().kind != facts::Param::Kind::rest
+                                 ? &f.params->front()
+                                 : nullptr;
+  const bool selfRef = self && self->kind != facts::Param::Kind::self;
+  if (lifetime.empty() || lifetime == "_") // elided: the object's, from `&self` or `&mut self`
+    return selfRef ? std::optional<RF>(RF::object) : std::nullopt;
+  if (lifetime == "static")
+    return RF::nothing;
+  if (selfRef && self->lifetime == lifetime)
+    return RF::object; // `fn get<'b>(&'b self) -> &'b T`
+  if (llvm::is_contained(f.generics, "'" + lifetime))
+    return RF::nothing;      // the function's own lifetime, which only its parameters have
+  return RF::objectsBorrows; // the class's: what the object borrows (`fn get(&self) -> &'a T` of `holder<'a>`)
+}
+
+} // namespace
+
 std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md) {
   const StdKind kind = stdKind(md->getParent());
-  if (kind == StdKind::none) {
-    // A rule that states the result borrows what the object borrows (std.rfacts: an iterator's `*`, `->`, `[]`).
-    const FnEntry *e = asideFrom(md) ? nullptr : FactDb::get().resultRule(md);
-    if (!e || !e->entry->borrows || e->entry->borrows->kind != facts::Borrows::Kind::selfsBorrows)
-      return std::nullopt;
-    return carrier(md->getReturnType().getCanonicalType()) ? ResultFrom::objectsBorrows : ResultFrom::nothing;
-  }
   const QualType ret = md->getReturnType().getCanonicalType();
+  if (kind == StdKind::none) {
+    // What a rule states (an entry of a third-party class, std.rfacts' iterator `*`, `->`, `[]`); otherwise the
+    // body says.
+    const FnEntry *e = asideFrom(md) ? nullptr : FactDb::get().resultRule(md);
+    const std::optional<ResultFrom> stated = e ? resultOfEntry(*e->entry) : std::nullopt;
+    if (!stated)
+      return std::nullopt;
+    return carrier(ret) ? *stated : ResultFrom::nothing;
+  }
   if (!carrier(ret))
     return ResultFrom::nothing;
-  // A result std.rfacts states: the object itself (`-> &mut Self`), or what it borrows (`-> borrows *self`).
-  if (const FnEntry *e = FactDb::get().resultRule(md)) {
-    const facts::Fn &f = *e->entry;
-    if (f.borrows && f.borrows->kind == facts::Borrows::Kind::selfsBorrows)
-      return ResultFrom::objectsBorrows;
-    if (f.borrows && f.borrows->kind == facts::Borrows::Kind::self)
-      return ResultFrom::object;
-    const facts::Type *t = f.result.get();
-    if (t && t->kind == facts::Type::Kind::ref)
-      t = t->inner.get();
-    if (t && t->kind == facts::Type::Kind::path && t->path == "Self")
-      return ResultFrom::object;
-  }
+  // A result the rule states: the object itself (`-> &T` from `&self`, `-> &mut Self`), what it borrows
+  // (`-> borrows *self`), or nothing (`-> &'static T`).
+  if (const FnEntry *e = FactDb::get().resultRule(md))
+    if (const std::optional<ResultFrom> stated = resultOfEntry(*e->entry))
+      return *stated;
   // Every member of a std-kind class has a result rule (std.rfacts: by its result's shape, last in each kind); a
   // class whose kinds state none keeps what it borrows only.
   return ResultFrom::objectsBorrows;

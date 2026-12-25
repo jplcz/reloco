@@ -1,0 +1,3 @@
+relax_std.cpp:9:62: facts: std::vector<int>::operator[] follows its entry at relax_std.rfacts:8
+relax_std.cpp:9:85: facts: std::basic_string<char>::c_str follows its entry at relax_std.rfacts:12
+relax_std.rfacts:8:5: std.rfacts declares `std::vector::operator[]` unsafe (an unchecked element access): a project file may make a std fact stricter, not declare it safe

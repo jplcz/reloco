@@ -1,0 +1,8 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// Found through ../.clang-tidy: the misfit below is how the test sees that it was read.
+unsafe extern "C" {
+  safe fn abs(x: &c_int) -> c_int;
+}

@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+#
+# SPDX-License-Identifier: BSD-2-Clause
+# A project naming its facts file relative to this file, as a real project's configuration does.
+Checks: '-*,reloco-facts'
+HeaderFilterRegex: '^$'
+CheckOptions:
+  reloco.FactFiles: 'facts/lib.rfacts'

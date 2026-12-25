@@ -10,6 +10,8 @@ errors/NAME.rfacts   must fail; the error, as LINE:COLUMN: error: MESSAGE, must 
 resolve/NAME.cpp     is checked by reloco-facts with resolve/NAME.rfacts as its facts file, tracing which entry
                      applies where (RELOCO_TIDY_TRACE_FACTS); the diagnostics, paths relative to resolve/, sorted,
                      must equal resolve/NAME.expected.
+project/NAME/        a project whose .clang-tidy names its facts file relatively; what reloco-facts reports for
+                     src/main.cpp, run with no --config, must equal project/NAME/expected.
 
 usage: run_facts.py --tool build/reloco-facts [--clang-tidy clang-tidy --plugin libreloco-tidy.so] [--update]
 """
@@ -264,6 +266,24 @@ def main():
             failures += 1
             continue
         print(f"ok   update/{cpp.name}")
+    # project/NAME/src/main.cpp: checked with no --config, so clang-tidy reads project/NAME/.clang-tidy, whose
+    # reloco.FactFiles is relative to it. project/NAME/expected is what reloco-facts reports.
+    if args.clang_tidy and args.plugin:
+        for main_cpp in sorted((HERE / "project").glob("*/src/main.cpp")):
+            total += 1
+            root = main_cpp.parent.parent
+            proc = subprocess.run([args.clang_tidy, f"--load={args.plugin}", "--quiet", str(main_cpp), "--",
+                                   "-std=c++20"], capture_output=True, text=True, timeout=600)
+            got = "".join(sorted(f"{os.path.relpath(m.group('file'), root)}:{m.group('line')}:{m.group('col')}: "
+                                 f"{m.group('msg')}\n" for m in map(DIAG.match, proc.stdout.splitlines()) if m))
+            expected = root / "expected"
+            if args.update:
+                expected.write_text(got)
+            elif not expected.exists() or expected.read_text() != got or not got:
+                print(f"FAIL project/{root.name}: got {got!r}")
+                failures += 1
+                continue
+            print(f"ok   project/{root.name}")
     print(f"\n{total - failures} of {total} facts cases hold")
     return 1 if failures else 0
 

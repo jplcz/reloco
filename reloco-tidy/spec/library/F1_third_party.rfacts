@@ -1,0 +1,47 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// What F1_lib.h's classes and functions are: reloco-tidy does not check that header, so these entries are trusted.
+unsafe extern "C++" namespace tp in "F1_lib.h" {
+  class buffer<T>: owner<T> {
+    safe fn push(&mut self, v: T);
+    safe fn clear(&mut self) reinitializes;
+    safe fn front(&self) -> &T;
+    unsafe("an element access without a bounds check") fn unchecked(&self, i: usize) -> &T;
+    safe fn size(&self) -> usize;
+  }
+  class text_view<'a>: view<'a>;
+  class appender<'a>: writer<'a>;
+  class holder<'a> {
+    safe fn set(&mut self, v: &'a c_int);
+    safe fn get(&self) -> c_int;
+  }
+  safe fn version() -> &'static c_char;
+  class local_handle: plain, !Send("it belongs to the thread that made it");
+  class shared_box<T>: shared<T> {
+    safe fn get(&self) -> &T;
+  }
+  class any_value: erased;
+  class int_guard<'a>: guard<'a> {
+    safe fn value(&mut self) -> &mut c_int;
+  }
+  class guarded_int: owner {
+    safe fn lock(&mut self) -> int_guard<'_>;
+  }
+  safe fn first_of(a: &c_int, b: &c_int) -> borrows a;
+  unsafe("every handle still held dangles") fn reset_handles();
+  class int_table: owner {
+    safe fn put(&mut self, v: c_int);
+    safe fn find(&self, v: c_int) -> Option<&c_int>;
+  }
+  class event_count: plain, sync_primitive, Send, Sync;
+}
+
+// A refinement of std.rfacts: this file's entry is the one that applies (a later file's own entry first), the
+// class's other members keep the built-in rules.
+unsafe extern "C++" namespace std {
+  impl<C, T, A> basic_string<C, T, A> {
+    unsafe("the C layer reviews every raw string it is handed") fn c_str(&self) -> *const C;
+  }
+}

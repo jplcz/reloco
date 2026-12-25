@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+unsafe extern "C++" namespace std {
+  impl<T, A> vector<T, A> {
+    // not allowed: std.rfacts declares it unsafe (no bounds check)
+    safe fn "operator[]"(&mut self, i: usize) -> &mut T;
+  }
+  impl<C, T, A> basic_string<C, T, A> {
+    // allowed: stricter than std.rfacts
+    unsafe("the C layer reviews every raw string") fn c_str(&self) -> *const C;
+  }
+}

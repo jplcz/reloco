@@ -1,0 +1,1 @@
+facts/lib.rfacts:7:18: parameter `x` is `int` in C++, which is not a reference or a pointer

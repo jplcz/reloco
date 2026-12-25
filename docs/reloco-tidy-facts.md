@@ -41,8 +41,8 @@ For any query about a declaration, the first source that answers wins:
 5. The default: nothing is borrowed or kept, and a function that trusts a raw pointer is unsafe to call.
 
 A project file may refine `std.rfacts` (an entry for the same declaration replaces the shipped one), but it may only
-make a fact stricter: it may not declare safe what `std.rfacts` declares unsafe. Doing that needs a source
-annotation in code reloco-tidy checks, where a reviewer sees it.
+make a fact stricter: it may not declare safe what `std.rfacts` declares unsafe, which the `reloco-facts` check
+reports. Doing that needs a source annotation in code reloco-tidy checks, where a reviewer sees it.
 
 ## Loading
 
@@ -145,6 +145,9 @@ A member or function signature is written in Rust and maps onto the C++ declarat
 
 **Lifetimes** follow Rust's elision rules. One borrowed input means the result borrows it; with `&self` or
 `&mut self` the result borrows the object. Explicit lifetimes name other sources: `fn pick<'a>(a: &'a T, b: &T) -> &'a T`.
+`'_` is the elided lifetime written out, as in Rust: `fn lock(&mut self) -> guard<'_>` borrows the object. A
+member's result relates to its object by the same rules: elided or `&'b T` with `&'b self` borrows the object,
+`&'a T` with the class's `'a` carries what the object borrows, `&'static T` borrows nothing.
 
 **Stores** use the lifetime of `Self`, as in Rust:
 
@@ -548,10 +551,15 @@ Every name list in the plugin today moves into `std.rfacts`:
    - `check` reports stale entries, entries that no longer fit, and contradictions with visible bodies.
    - Its tests are golden files: a mock library, the draft expected from it, and the `check` report expected for a
      hand-edited copy.
-4. **Third-party facts.**
-   - Project facts files, refinement of std entries, and the contradiction reports in reloco-tidy itself.
-   - `spec/library` cases against a mock third-party header with a facts file next to it: good and bad cases for
-     each kind, each parameter form and each modifier, run under ASan as today.
+4. **Third-party facts.** (Done.)
+   - Project facts files (`spec/facts/project`: found through `.clang-tidy`), refinement of std entries (stricter
+     only, `spec/facts/resolve/relax_std`), and the contradiction reports in reloco-tidy itself.
+   - `spec/library/F1_third_party.cpp` against a mock third-party header (a system header) with
+     `F1_third_party.rfacts` next to it: good and bad cases for each kind, receiver, result form, stored parameter,
+     unsafe member and function, `reinitializes`, `!Send`, `sync_primitive` and a refined std member, run under
+     ASan. The parameter forms with call-site checks (`&[T; n]`, `&CStr`, `Owned<T>`, `Out<T>`) come with phase 5.
+   - The C library stays as reloco-tidy treats it without facts (a C function taking a raw pointer is unsafe to
+     call) until phase 5 can check the arguments a `safe fn` over pointers is given.
 5. **Bounded pointers, `Owned<T>`, `Out<T>`.** The call-site checks and their spec cases.
 6. **`reloco-facts` suggestions and `update`.**
 

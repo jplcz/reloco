@@ -927,7 +927,7 @@ bool FactDb::keepsParam(const facts::Fn &f, unsigned i) {
     return false;
   const facts::Type *t = ps[i]->type.get();
   return t && t->kind == facts::Type::Kind::ref && !t->lifetime.empty() && t->lifetime != "static" &&
-         !llvm::is_contained(f.generics, "'" + t->lifetime);
+         t->lifetime != "_" && !llvm::is_contained(f.generics, "'" + t->lifetime);
 }
 
 llvm::StringRef FactDb::kindOf(const CXXRecordDecl *rd) {
@@ -1460,7 +1460,8 @@ private:
   void lifetimes(const facts::Fn &f, const std::vector<std::string> &outer) {
     auto declared = [&](const std::string &l) {
       const std::string q = "'" + l;
-      return l == "static" || llvm::is_contained(f.generics, q) || llvm::is_contained(outer, q);
+      // `'_`: elided, as Rust's anonymous lifetime (`-> guard<'_>`).
+      return l == "static" || l == "_" || llvm::is_contained(f.generics, q) || llvm::is_contained(outer, q);
     };
     auto check = [&](const facts::Type *t, auto &self) -> void {
       if (!t)
@@ -1507,6 +1508,16 @@ private:
       problem(f.pos, "the result borrows `" + f.borrows->param + "`, which is no parameter");
     if (f.result)
       result(*f.result, fd);
+    // A project file refines std.rfacts only to make it stricter: what std.rfacts declares unsafe stays so, unless
+    // code reloco-tidy checks says otherwise, where a reviewer sees it.
+    if (f.safety == facts::Fn::Safety::safe && file_->path != stdFactsPath)
+      for (const FnEntry &e : db_.rulesOf(fd))
+        if (e.file && e.file->path == stdFactsPath && e.entry->safety != facts::Fn::Safety::unstated) {
+          if (e.entry->safety == facts::Fn::Safety::unsafe)
+            problem(f.pos, "std.rfacts declares `" + fd->getQualifiedNameAsString() + "` unsafe (" + e.entry->reason +
+                               "): a project file may make a std fact stricter, not declare it safe");
+          break;
+        }
     if (fitted_)
       fitted_(f, fd, [&](facts::Pos pos, const std::string &message) {
         report_({file_->path, pos, message, /*contradiction=*/true});
@@ -1533,6 +1544,8 @@ private:
     auto misfit = [&](const std::string &want) {
       problem(e.pos, "parameter `" + p.name + "` is `" + t.getAsString() + "` in C++, which " + want);
     };
+    if (t->isDependentType())
+      return; // what its arguments make it, as for the result
     switch (e.kind) {
     case facts::Type::Kind::infer:
     case facts::Type::Kind::rest:
@@ -1619,7 +1632,9 @@ private:
     auto misfit = [&](const std::string &want) {
       problem(r.pos, "the result is `" + t.getAsString() + "` in C++, which " + want);
     };
-    if (r.kind == facts::Type::Kind::infer)
+    // A dependent type (`typename _Alloc_traits::reference` in a class template) names what its arguments make it:
+    // nothing to compare the entry with here.
+    if (r.kind == facts::Type::Kind::infer || t->isDependentType())
       return;
     if (r.kind == facts::Type::Kind::ref) {
       if (!t->isReferenceType() && !t->isPointerType())

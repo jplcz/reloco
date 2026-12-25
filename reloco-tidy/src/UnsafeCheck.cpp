@@ -520,11 +520,10 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
       break;
     }
   }
-  if (!md)
-    return {};
-  // What std.rfacts states unsafe: unchecked element access and dereference, members trusting a raw pointer or an
-  // iterator. `accepts(literal, null)` lets a raw pointer parameter take a literal, null or its default safely.
-  const FnEntry *e = FactDb::get().safetyRule(md);
+  // What a facts file states unsafe: std.rfacts' unchecked element access and dereference and members trusting a raw
+  // pointer or an iterator, a third-party library's own unsafe functions. `accepts(literal, null)` lets a raw pointer
+  // parameter take a literal, null or its default safely.
+  const FnEntry *e = FactDb::get().safetyRule(fd);
   if (!e || e->entry->safety != facts::Fn::Safety::unsafe)
     return {};
   const bool literalsOk = llvm::any_of(e->entry->modifiers, [](const facts::Modifier &m) {
@@ -532,8 +531,8 @@ llvm::StringRef stdUnchecked(const FunctionDecl *fd, llvm::ArrayRef<const Expr *
   });
   if (literalsOk) {
     bool trusted = false;
-    for (unsigned i = 0; i < md->getNumParams() && i < args.size() && !trusted; ++i) {
-      const QualType pt = md->getParamDecl(i)->getType();
+    for (unsigned i = 0; i < fd->getNumParams() && i < args.size() && !trusted; ++i) {
+      const QualType pt = fd->getParamDecl(i)->getType();
       trusted = pt->isPointerType() && !pt->isFunctionPointerType() && !safePointerArgument(args[i], ctx);
     }
     if (!trusted)

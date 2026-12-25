@@ -275,7 +275,7 @@ void contradictions(const facts::Fn &f, const FunctionDecl *fd,
           declared[i] = ps[i]->name == f.borrows->param;
         break;
       }
-    } else if (const facts::Type *r = firstRef(result); r && !r->lifetime.empty()) {
+    } else if (const facts::Type *r = firstRef(result); r && !r->lifetime.empty() && r->lifetime != "_") {
       // A named lifetime: the parameters and the object that have it; one the function does not declare is the
       // class's, which the object's borrows have (`fn get(&self) -> &'a T` for `holder<'a>`).
       const std::string lt = r->lifetime;

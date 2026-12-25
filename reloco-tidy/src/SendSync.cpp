@@ -140,7 +140,8 @@ bool SendSync::record(Trait k, const CXXRecordDecl *rd, QualType t, std::string 
         return false;
     return true;
   }
-  if (inStd(rd))
+  // What the facts files state: std.rfacts for the standard library, a project's for a third-party library.
+  if (inStd(rd) || FactDb::get().classOf(rd))
     if (auto s = stdClass(k, rd, why, depth))
       return *s;
   if (rd->isLambda())
