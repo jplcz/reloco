@@ -191,23 +191,8 @@ std::optional<Facts::ResultFrom> Facts::stdMemberResult(const CXXMethodDecl *md)
     if (t && t->kind == facts::Type::Kind::path && t->path == "Self")
       return ResultFrom::object;
   }
-  if (kind == StdKind::view)
-    return ResultFrom::objectsBorrows;
-  if (kind == StdKind::writer) // `*it`, `++it`, `os << x` give the object; rdbuf(), span() what it writes
-    return ret->isReferenceType() ? ResultFrom::object : ResultFrom::objectsBorrows;
-  if (ret->isReferenceType() || ret->isPointerType())
-    return ResultFrom::object;
-  if (const CXXRecordDecl *rd = ret->getAsCXXRecordDecl()) {
-    const StdKind rk = stdKind(rd);
-    if (rk == StdKind::owner || rk == StdKind::shared || rk == StdKind::erased)
-      return ResultFrom::objectsBorrows; // a copy: substr, lock
-    llvm::SmallVector<QualType, 4> args;
-    typeArgs(md->getParent(), args);
-    for (QualType a : args)
-      if (a.getCanonicalType().getUnqualifiedType() == ret.getUnqualifiedType())
-        return ResultFrom::objectsBorrows; // an element by value: value_or, a popped element
-    return ResultFrom::object;             // an iterator or a view into the owner
-  }
+  // Every member of a std-kind class has a result rule (std.rfacts: by its result's shape, last in each kind); a
+  // class whose kinds state none keeps what it borrows only.
   return ResultFrom::objectsBorrows;
 }
 

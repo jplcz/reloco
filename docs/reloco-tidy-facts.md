@@ -232,7 +232,9 @@ blanket rules. Each fact is taken from the first rule that states it: the receiv
 safety. Modifiers add up instead: one rule's `reinitializes` holds whichever rule states the rest.
 So `unsafe("an unchecked element access") fn front(&self, ..);` in one kind and `fn accessors(&self, ..);`
 in another both apply to `vector::front`: an entry states only what it writes, as a Rust impl's method overrides a
-trait's default and keeps the rest. A rule matches only members its parameter list fits (`..` for any rest).
+trait's default and keeps the rest. A rule matches only members its parameter list fits (`..` for any rest). A rule without a parameter list
+matches whatever the parameters are and states nothing of them: `fn (returns(ref, ptr)) -> borrows self;` states only
+the result, so it stays last in its kind, after the rules for named members.
 
 Predicates:
 
@@ -241,7 +243,7 @@ Predicates:
 | `const`, `non_const`, `static`, `ctor`, `dtor`, `operator` | members by what they are |
 | `member` | member functions other than constructors and destructors |
 | `takes(ptr)`, `takes(iterator)` | members with a raw (not function) pointer parameter, or a standard iterator one |
-| `returns(ref)`, `returns(ptr)`, `returns(T)`, `returns(owner)`, `returns(view)` | members by result type |
+| `returns(ref)`, `returns(ptr)`, `returns(value)`, `returns(class)`, `returns(owner)`, `returns(element)` | members by result shape: a class by value, a class of an owning kind (owner, shared, erased), one of the class's type arguments by value; any of those listed |
 | `element`, `position`, `count`, `allocator`, `same_family`, `forwarding` | parameters by what they take |
 | `named(result, dest, d_first, out)` | parameters by the name the library gives them, in any of its redeclarations |
 
@@ -470,7 +472,7 @@ Every name list in the plugin today moves into `std.rfacts`:
 | `accessor` | `set accessors` and the kinds that use it |
 | `stdIteratorAccess`, `stdIterator` | the blanket iterator rule |
 | `elementsBorrow`, `takesElement` | `owner<T, alloc = A>`, `param (element)` |
-| `stdMemberResult`, `stdWritesObject`, `stdWritesParam`, `stdStoresParam` | kind rules |
+| `stdMemberResult`, `stdWritesObject`, `stdWritesParam`, `stdStoresParam` | kind rules; results by shape (`fn (returns(ref, ptr)) -> borrows self;`) |
 | `emplaceKeepsArgument` | `builds T(args)` |
 | `stdParamFlows` | free function entries, `named(...)` selectors |
 | `stdReleasesParam`, `cReleasesParam` | `Owned<T>` parameters |
@@ -496,7 +498,8 @@ Every name list in the plugin today moves into `std.rfacts`:
    unchecked operations of the unsafe check, the Send/Sync and synchronization-primitive lists, the `reinitializes`
    members, the inline value wrappers, the in-place builders (`builds T(args)`), the results that are the object
    (`-> &mut Self`) or what it carries (`-> borrows *self`), and the containers' allocator parameters (`alloc = A`)
-   and the Send/Sync impls over template arguments are in `facts/std.rfacts`, built into the plugin.)
+   the Send/Sync impls over template arguments and the member results by shape are in `facts/std.rfacts`, built into
+   the plugin.)
    - `Facts`, `UnsafeCheck`, `SendSync`, `AtomicContextCheck` and `UninitCheck` ask a single `FactDb` before
      deriving.
    - The `std*` functions and name lists go.

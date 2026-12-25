@@ -36,6 +36,13 @@ kind access {
   fn release(&mut self) -> borrows *self;
   fn accessors(&self, ..);
   fn (non_const)(&mut self, ..);
+  // What a result borrows, by its shape, where no rule above says: a reference, a pointer or a class by value (an
+  // iterator, a view) points into the object; a copy of an owning class (substr, lock), an element by value
+  // (value_or, a popped element) and a plain value carry only what the object borrows.
+  fn (returns(ref, ptr)) -> borrows self;
+  fn (returns(owner, element)) -> borrows *self;
+  fn (returns(class)) -> borrows self;
+  fn (returns(value)) -> borrows *self;
 }
 kind owning: owner, access;
 kind co_owning: shared, access;
@@ -50,12 +57,16 @@ kind viewing<'a>: view<'a> {
   fn "operator="(&mut self, ..) -> &mut Self; // the view itself; anything else a view returns borrows what it views
   fn { "operator=", remove_prefix, remove_suffix, swap }(&mut self, ..);
   fn (non_const)(&self, ..);
+  fn (member) -> borrows *self;
 }
 // A writer keeps what its setters are given (a stream's buffer and tied stream, a span buffer's memory), and every
 // other non-const member writes or reads on (a read advances the stream).
 kind writing<'a>: writer<'a> {
   fn { rdbuf, tie, span, init, set_rdbuf }(&mut self, x: &'a _);
   fn (non_const)(&mut self, ..);
+  // `*it`, `++it`, `os << x` give the object; rdbuf(), span() what it writes into.
+  fn (returns(ref)) -> borrows self;
+  fn (member) -> borrows *self;
 }
 
 // The standard library's unchecked operations (Rust's get_unchecked, unwrap_unchecked, from_raw_parts), each kind

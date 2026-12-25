@@ -264,7 +264,7 @@ public:
     return true;
   }
 
-  static bool holds(const facts::Predicate &p, const FunctionDecl *fd) {
+  bool holds(const facts::Predicate &p, const FunctionDecl *fd) const {
     const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
     const llvm::StringRef n = p.name;
     if (n == "const")
@@ -302,6 +302,22 @@ public:
           return r->isPointerType();
         if (a.text == "value")
           return !r->isReferenceType() && !r->isPointerType() && !r->isVoidType();
+        const CXXRecordDecl *rrd = r->isReferenceType() || r->isPointerType() ? nullptr : r->getAsCXXRecordDecl();
+        if (a.text == "class")
+          return rrd != nullptr;
+        if (a.text == "owner")
+          return rrd && llvm::is_contained({"owner", "shared", "erased"}, db_.kindOf(rrd));
+        if (a.text == "element") {
+          // One of the class's type arguments, by value: `value_or`, a popped element.
+          const auto *cs = md ? llvm::dyn_cast<ClassTemplateSpecializationDecl>(md->getParent()) : nullptr;
+          if (!cs || r->isReferenceType() || r->isPointerType())
+            return false;
+          const QualType want = r.getCanonicalType().getUnqualifiedType();
+          for (const TemplateArgument &t : cs->getTemplateArgs().asArray())
+            if (t.getKind() == TemplateArgument::Type && t.getAsType().getCanonicalType().getUnqualifiedType() == want)
+              return true;
+          return false;
+        }
         return false;
       });
     }
@@ -1384,9 +1400,16 @@ private:
   }
 
   void selector(const facts::Selector &s) {
-    for (const facts::Predicate &p : s.predicates)
+    for (const facts::Predicate &p : s.predicates) {
       if (!knownPredicate(p.name))
         problem(p.pos, "unknown predicate `" + p.name + "`");
+      if (p.name == "returns")
+        for (const facts::Name &a : p.args)
+          if (!llvm::is_contained({"ref", "ptr", "value", "class", "owner", "element"}, a.text))
+            problem(a.pos, "`returns(" + a.text +
+                               ")` is no result shape: ref, ptr, value, class (a class by value), owner (a class of "
+                               "an owning kind: owner, shared, erased) or element (a type argument of the class)");
+    }
   }
 
   // Every lifetime the signature uses is declared by it, by its impl or class, or is 'static.

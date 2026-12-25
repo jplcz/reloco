@@ -35,6 +35,10 @@ unsafe extern "C++" namespace tiny::xml {
   class map<K, V, C, A>: owner<K, V, alloc = A>;
   class unique<T, D>: owner<Box<T>, D>;
   class view<'a>: view<'a>;
+  kind shaped {
+    fn (returns(ref, ptr)) -> borrows self;
+    fn (returns(owner, element)) -> borrows *self;
+  }
   impl<T> Send for span<const T> where T: Sync;
   impl<T> Send for span<T> where T: Send + Sync;
   impl<T> !Send("it owns a polymorphic '{T}'") for unique_ptr<T, _> where T: polymorphic;

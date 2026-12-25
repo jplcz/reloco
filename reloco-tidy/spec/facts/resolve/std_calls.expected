@@ -20,3 +20,4 @@ std_calls.cpp:28:3: facts: std::allocator<int>::deallocate follows a blanket rul
 std_calls.cpp:29:3: facts: free follows its entry at std.rfacts
 std_calls.cpp:30:3: facts: fclose follows its entry at std.rfacts
 std_calls.cpp:31:55: facts: std::vector<int>::begin follows a rule of its kind at std.rfacts
+std_calls.cpp:31:85: facts: std::basic_string_view<char>::size follows a rule of its kind at std.rfacts

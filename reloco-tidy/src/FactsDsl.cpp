@@ -559,11 +559,11 @@ private:
       failAt(f.pos, "a function in an extern block is declared `safe fn` or `unsafe(\"why\") fn`, as in Rust 2024");
     f.selector = selector();
     f.generics = generics();
-    if (isPunct("(")) {
+    if (isPunct("("))
       f.params = params();
-      if (accept("->"))
-        result(f);
-    }
+    // Without a parameter list a rule states only its result: `fn (returns(ref)) -> borrows self;`.
+    if (accept("->"))
+      result(f);
     while (!isPunct(";")) {
       if (!isIdent())
         fail("expected ';' after a function, found " + describe(peek()));
@@ -957,6 +957,8 @@ private:
         }
       }
       os_ << ")";
+    }
+    {
       if (f.borrows) {
         os_ << " -> borrows ";
         switch (f.borrows->kind) {

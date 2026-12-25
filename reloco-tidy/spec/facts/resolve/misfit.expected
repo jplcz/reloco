@@ -20,5 +20,6 @@ misfit.rfacts:32:3: a trait impl's `where` clause is `T: Trait + ...`, T a param
 misfit.rfacts:33:12: a reason names a parameter of the pattern as `{T}`
 misfit.rfacts:34:26: `tiny::small_vector` has 2 template parameters, the pattern names 3
 misfit.rfacts:35:20: names no class of its header: `tiny::missing`
-misfit.rfacts:36:3: a `where` clause is `I has type NAME`, `I has member NAME` or `I derives from NAME`
-misfit.rfacts:37:9: unknown predicate `consty`
+misfit.rfacts:37:17: `returns(view)` is no result shape: ref, ptr, value, class (a class by value), owner (a class of an owning kind: owner, shared, erased) or element (a type argument of the class)
+misfit.rfacts:39:3: a `where` clause is `I has type NAME`, `I has member NAME` or `I derives from NAME`
+misfit.rfacts:40:9: unknown predicate `consty`
