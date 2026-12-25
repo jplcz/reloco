@@ -449,7 +449,6 @@ Where a body is visible, the entry states what it does, so that the draft passes
 - A result that borrows some of the reference parameters, but not all that elision would name, names them by a
   lifetime of its own: `fn first<'r>(a: &'r c_int, b: &c_int) -> &'r c_int`; with the object too, `&'r self`.
 
-Still to come: the suggestions that need more of the body (the `Out<T>`, `Option<&T>` and getter rows below).
 
 ### Suggestions
 
@@ -470,9 +469,9 @@ unsafe extern "C" {
 | `const char *` with no length | `&CStr` |
 | `T *create(...)` / `T *open(...)` paired with `void destroy(T *)` / `close(T *)` / `free(T *)` | `-> Option<Owned<T, free = destroy>>`, `x: Owned<T>` |
 | a `T *` of such a pair passed to any other function | `&mut T` / `&T`: the handle is borrowed |
-| a `T **` or a non-const `T &` that the body only writes | `Out<T>` |
-| a pointer the body tests for null before using | `Option<&T>` |
-| a getter on a class that returns a pointer to one of its own fields | `-> &T` from `&self` |
+| a non-const `T &` or `T *` (`T **` included) that the body only assigns whole (`out = v`, `*out = v`), never reads, tests or passes on | `Out<T>` |
+| a pointer whose first use in the body is a null test, and whose other uses only dereference it (`*p`, `p->x`) | `Option<&T>` / `Option<&mut T>` |
+| a member returning a pointer, every `return` of which is `&field` of its own object | `-> &T` (`-> &mut T` from `&mut self`) |
 | a member that stores a parameter in a field | `impl<'a> C<'a> { fn f(&mut self, x: &'a T); }` |
 
 ### Updating after an upgrade

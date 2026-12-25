@@ -58,6 +58,8 @@ struct ParamDraft {
   bool integer = false;
   bool kept = false;  // the visible body keeps it past the call
   bool flows = false; // the visible body returns a borrow of it
+  bool onlyWritten = false; // the visible body only writes it whole: `Out<T>`
+  bool nullTested = false;  // the visible body tests it for null before using it: `Option<&T>`
 };
 
 struct FnDraft {
@@ -77,6 +79,7 @@ struct FnDraft {
   bool fromObject = false;
   bool fromObjectsBorrows = false;
   bool member = false; // of a class
+  bool returnsOwnField = false; // every `return` is the address of one of its own fields: `-> &T`
 };
 
 struct ClassDraft {

@@ -51,8 +51,22 @@ inline void remember(const int &v) { last_seen = std::cref(v); }
 inline const int *last_address = nullptr;
 inline void note_address(const int &v) { last_address = &v; }
 
+// Out-parameters: written whole, never read.
+inline void get_size(int &out) { out = 4; }
+inline void get_count(int *out) { *out = 2; }
+// May be null: tested before anything else, then only dereferenced.
+inline void maybe_count(int *out) {
+  if (out)
+    *out = 2;
+}
+inline int value_or(const int *p, int fallback) { return p != nullptr ? *p : fallback; }
+// Not tested: a raw pointer the caller vouches for.
+inline int deref(const int *p) { return *p; }
+
 class table {
 public:
+  const int *raw_n() const { return &n_; }
+  int *mut_n() { return &this->n_; }
   const int &pick(const int &fallback, bool own) const { return own ? n_ : fallback; }
   const int &other(const int &fallback) const { return fallback; }
 

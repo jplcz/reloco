@@ -29,6 +29,10 @@ struct BodyFacts {
   std::vector<bool> keptStatic;              // by parameter: kept in a static, so for the whole program
   std::vector<bool> written;                 // by parameter: written through
   bool writesObject = false;                 // a member that changes its object
+  // What only suggestions use (reloco-facts dump), read from the body's shape rather than its borrows:
+  std::vector<bool> onlyWritten; // by parameter: a non-const `T &` or `T *` the body only writes whole (`Out<T>`)
+  std::vector<bool> nullTested;  // by parameter: a pointer tested for null before any other use (`Option<&T>`)
+  bool returnsOwnField = false;  // a member whose every `return` is the address of one of its own fields
 };
 
 // The facts of the function's definition, when its body is visible and not a template's (whose code is dependent).

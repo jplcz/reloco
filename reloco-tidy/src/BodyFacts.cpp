@@ -7,6 +7,9 @@
 #include "FactDb.h"
 
 #include "clang/AST/DeclCXX.h"
+#include "clang/AST/ExprCXX.h"
+#include "clang/AST/ParentMap.h"
+#include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/Basic/SourceManager.h"
 
 #include "llvm/Support/Path.h"
@@ -14,6 +17,156 @@
 using namespace clang;
 
 namespace reloco::tidy {
+
+namespace {
+
+const Expr *bare(const Expr *e) { return e ? e->IgnoreParenImpCasts() : nullptr; }
+
+// Each use of one parameter in a body, by what it does there. Anything this does not recognise is `other`, which
+// rules both suggestions out: they are offered only where every use is understood.
+struct ParamUses : RecursiveASTVisitor<ParamUses> {
+  const ParmVarDecl *param = nullptr;
+  ParentMap *parents = nullptr;
+  bool pointer = false;
+  unsigned writes = 0, tests = 0, derefs = 0, other = 0;
+  bool firstIsTest = false;
+  unsigned seen = 0;
+
+  // The expression the use is part of, past parentheses and implicit casts.
+  const Stmt *up(const Stmt *s) const {
+    const Stmt *p = parents->getParent(s);
+    while (p && (llvm::isa<ParenExpr>(p) || llvm::isa<ImplicitCastExpr>(p)))
+      p = parents->getParent(p);
+    return p;
+  }
+  static bool assignedTo(const Stmt *p, const Stmt *child) {
+    if (const auto *b = llvm::dyn_cast_or_null<BinaryOperator>(p))
+      return b->getOpcode() == BO_Assign && bare(b->getLHS()) == child;
+    if (const auto *c = llvm::dyn_cast_or_null<CXXOperatorCallExpr>(p))
+      return c->getOperator() == OO_Equal && c->getNumArgs() == 2 && bare(c->getArg(0)) == child;
+    return false;
+  }
+  // A null test: `p`, `!p` as a condition, `p == nullptr`, `p != 0`.
+  bool nullTest(const Stmt *p, const Expr *use) const {
+    if (!p)
+      return false;
+    if (const auto *u = llvm::dyn_cast<UnaryOperator>(p); u && u->getOpcode() == UO_LNot)
+      return true;
+    if (const auto *b = llvm::dyn_cast<BinaryOperator>(p); b && b->isEqualityOp()) {
+      const Expr *other = bare(b->getLHS()) == use ? b->getRHS() : b->getLHS();
+      return other->isNullPointerConstant(param->getASTContext(), Expr::NPC_ValueDependentIsNotNull);
+    }
+    if (const auto *b = llvm::dyn_cast<BinaryOperator>(p); b && b->isLogicalOp())
+      return true;
+    if (const auto *i = llvm::dyn_cast<IfStmt>(p))
+      return bare(i->getCond()) == use;
+    if (const auto *c = llvm::dyn_cast<ConditionalOperator>(p))
+      return bare(c->getCond()) == use;
+    if (const auto *w = llvm::dyn_cast<WhileStmt>(p))
+      return bare(w->getCond()) == use;
+    return false;
+  }
+  bool VisitDeclRefExpr(DeclRefExpr *e) {
+    if (e->getDecl() != param)
+      return true;
+    const Stmt *p = up(e);
+    const bool first = seen++ == 0;
+    if (!pointer) { // a reference: only `out = v`
+      if (assignedTo(p, e))
+        ++writes;
+      else
+        ++other;
+      return true;
+    }
+    if (nullTest(p, e)) {
+      ++tests;
+      firstIsTest = firstIsTest || first;
+      return true;
+    }
+    if (const auto *u = llvm::dyn_cast_or_null<UnaryOperator>(p); u && u->getOpcode() == UO_Deref) {
+      if (assignedTo(up(u), u))
+        ++writes; // `*p = v`
+      else
+        ++derefs;
+      return true;
+    }
+    if (const auto *m = llvm::dyn_cast_or_null<MemberExpr>(p); m && m->isArrow()) {
+      ++derefs; // `p->x`: a use of what it points to, never a whole write
+      return true;
+    }
+    ++other;
+    return true;
+  }
+};
+
+// `&field` of the object itself, through nested fields (`&a_.b`), not through a pointer member.
+bool ownFieldAddress(const Expr *e) {
+  const auto *u = llvm::dyn_cast_or_null<UnaryOperator>(bare(e));
+  if (!u || u->getOpcode() != UO_AddrOf)
+    return false;
+  const Expr *x = bare(u->getSubExpr());
+  while (const auto *m = llvm::dyn_cast<MemberExpr>(x)) {
+    if (!llvm::isa<FieldDecl>(m->getMemberDecl()))
+      return false;
+    if (m->isArrow()) // `this->f`, as a member's own `f` is written: through any other pointer, not its own
+      return llvm::isa<CXXThisExpr>(bare(m->getBase()));
+    x = bare(m->getBase());
+  }
+  return false; // a field of a local or a parameter
+}
+
+struct Returns : RecursiveASTVisitor<Returns> {
+  unsigned own = 0, other = 0;
+  bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+  bool VisitReturnStmt(ReturnStmt *r) {
+    ++(ownFieldAddress(r->getRetValue()) ? own : other);
+    return true;
+  }
+};
+
+void shapeFacts(const FunctionDecl *def, BodyFacts &b) {
+  Stmt *body = def->getBody();
+  ParentMap parents(body);
+  const unsigned n = def->getNumParams();
+  b.onlyWritten.assign(n, false);
+  b.nullTested.assign(n, false);
+  for (unsigned i = 0; i < n; ++i) {
+    const ParmVarDecl *p = def->getParamDecl(i);
+    const QualType t = p->getType();
+    const bool pointer = t->isPointerType() && !t->isFunctionPointerType();
+    if (!(pointer || t->isLValueReferenceType()) || t->getPointeeType().isConstQualified())
+      continue;
+    ParamUses u;
+    u.param = p;
+    u.parents = &parents;
+    u.pointer = pointer;
+    u.TraverseStmt(body);
+    // A pointer it may skip (`if (out) *out = v`) is optional: `Option<&mut T>`, not a value the call initializes.
+    b.onlyWritten[i] = u.writes > 0 && u.derefs == 0 && u.tests == 0 && u.other == 0;
+    b.nullTested[i] = pointer && u.firstIsTest && u.writes + u.derefs > 0 && u.other == 0;
+  }
+  // The const pointers too: `Option<&T>` is about the pointer, not what it may write.
+  for (unsigned i = 0; i < n; ++i) {
+    const ParmVarDecl *p = def->getParamDecl(i);
+    const QualType t = p->getType();
+    if (b.nullTested[i] || !t->isPointerType() || t->isFunctionPointerType() || !t->getPointeeType().isConstQualified())
+      continue;
+    ParamUses u;
+    u.param = p;
+    u.parents = &parents;
+    u.pointer = true;
+    u.TraverseStmt(body);
+    b.nullTested[i] = u.firstIsTest && u.derefs > 0 && u.other == 0;
+  }
+  if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(def);
+      md && !md->isStatic() && def->getReturnType()->isPointerType()) {
+    Returns r;
+    r.TraverseStmt(body);
+    b.returnsOwnField = r.own > 0 && r.other == 0;
+  }
+}
+
+} // namespace
 
 std::optional<BodyFacts> deriveBody(const FunctionDecl *fd) {
   // A fresh analysis: what it caches about other functions must not have seen this one's entry set aside.
@@ -59,6 +212,7 @@ std::optional<BodyFacts> deriveBody(Facts &facts, const FunctionDecl *fd) {
     }
     b.writesObject = !md->isConst() && facts.writesObject(md);
   }
+  shapeFacts(def, b);
   return b;
 }
 

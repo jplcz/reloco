@@ -490,7 +490,10 @@ private:
       for (size_t i = 0; i < f.params.size() && i < b->kept.size(); ++i) {
         f.params[i].kept = b->kept[i];
         f.params[i].flows = b->flows[i];
+        f.params[i].onlyWritten = b->onlyWritten[i];
+        f.params[i].nullTested = b->nullTested[i];
       }
+      f.returnsOwnField = b->returnsOwnField;
     }
     const QualType r = fd->getReturnType();
     if (!r->isVoidType() && !llvm::isa<CXXConstructorDecl>(fd)) {
@@ -560,6 +563,12 @@ void suggest(const FnDraft &f, const std::map<std::string, std::string> &destroy
              const std::map<std::string, bool> &owned, std::vector<std::string> &types, std::string &result) {
   for (size_t i = 0; i < f.params.size(); ++i) {
     const ParamDraft &p = f.params[i];
+    // Written before it is read, and only so: the call initializes it.
+    if (p.onlyWritten && !p.kept) {
+      const llvm::StringRef t = p.type;
+      types[i] = "Out<" + (p.raw ? p.pointee : t.drop_front(t.starts_with("&mut ") ? 5 : 1).str()) + ">";
+      continue;
+    }
     if (!p.raw)
       continue;
     // The length right after the pointer is its length; another length only of a pointer to plain data, and only
@@ -587,8 +596,19 @@ void suggest(const FnDraft &f, const std::map<std::string, std::string> &destroy
         types[i] = "Owned<" + p.pointee + ">";
       else
         types[i] = (p.constPointee ? "&" : "&mut ") + p.pointee;
+    } else if (p.nullTested && !p.kept) {
+      types[i] = std::string(p.constPointee ? "&" : "&mut ") + p.pointee;
     }
+    // Tested for null before it is used: the borrow may be absent.
+    if (p.nullTested && !p.kept && llvm::StringRef(types[i]).starts_with("&") &&
+        !llvm::StringRef(types[i]).starts_with("&["))
+      types[i] = "Option<" + types[i] + ">";
   }
+  // A getter for one of its own fields: never null, and borrowing the object (elided from `&self`). A non-const
+  // field from a const member would be interior mutability, which only a review can state.
+  if (f.returnsOwnField && llvm::StringRef(f.result).starts_with("*") &&
+      (f.result.rfind("*const ", 0) == 0 || f.receiver == "&mut self"))
+    result = (f.result.rfind("*const ", 0) == 0 ? "&" : "&mut ") + f.result.substr(f.result.find(' ') + 1);
   if (!f.resultKey.empty() && creationName(f.name))
     if (auto it = destroyers.find(f.resultKey); it != destroyers.end())
       result = "Option<Owned<" + f.resultPointee + ", free = " + it->second + ">>";

@@ -25,13 +25,20 @@ unsafe extern "C++" namespace ink in "inline.h" {
     safe fn value(&self) -> c_int;
     // inline.h:34
     safe fn fill(&self, out: &mut c_int);
+    // suggest: safe fn fill(&self, out: Out<c_int>);
   }
 
-  // inline.h:54
+  // inline.h:66
   class table {
-    // inline.h:56
+    // inline.h:68
+    safe fn raw_n(&self) -> *const c_int;
+    // suggest: safe fn raw_n(&self) -> &c_int;
+    // inline.h:69
+    safe fn mut_n(&mut self) -> *mut c_int;
+    // suggest: safe fn mut_n(&mut self) -> &mut c_int;
+    // inline.h:70
     safe fn pick<'r>(&'r self, fallback: &'r c_int, own: bool) -> &'r c_int;
-    // inline.h:57
+    // inline.h:71
     safe fn other<'r>(&self, fallback: &'r c_int) -> &'r c_int;
   }
 
@@ -49,4 +56,23 @@ unsafe extern "C++" namespace ink in "inline.h" {
 
   // inline.h:52
   safe fn note_address(v: &'static c_int);
+
+  // inline.h:55
+  safe fn get_size(out: &mut c_int);
+  // suggest: safe fn get_size(out: Out<c_int>);
+
+  // inline.h:56
+  unsafe("review: trusts out") fn get_count(out: *mut c_int);
+  // suggest: safe fn get_count(out: Out<c_int>);
+
+  // inline.h:58
+  unsafe("review: trusts out") fn maybe_count(out: *mut c_int);
+  // suggest: safe fn maybe_count(out: Option<&mut c_int>);
+
+  // inline.h:62
+  unsafe("review: trusts p") fn value_or(p: *const c_int, fallback: c_int) -> c_int;
+  // suggest: safe fn value_or(p: Option<&c_int>, fallback: c_int) -> c_int;
+
+  // inline.h:64
+  unsafe("review: trusts p") fn deref(p: *const c_int) -> c_int;
 }
