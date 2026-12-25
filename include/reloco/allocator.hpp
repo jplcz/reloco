@@ -275,11 +275,12 @@ public:
    * management explicit, greppable and justified.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers free the block exactly once, through this allocator") result<mem_block> allocate(
-      std::size_t bytes, std::size_t alignment) const noexcept {
+      std::size_t bytes, std::size_t alignment) const noexcept { RELOCO_UNSAFE("callers free the block exactly once, through this allocator") {
     if (!vtbl_)
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->allocate(ctx_.get(), bytes, alignment);
   }
+}
 
   /**
    * @brief True when both handles dispatch to the same backend and context, i.e. memory allocated through one
@@ -299,10 +300,11 @@ public:
    */
   RELOCO_FREES(0)
   RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards")
-  void deallocate(void *ptr, std::size_t bytes) const noexcept {
+  void deallocate(void *ptr, std::size_t bytes) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned, and do not use it afterwards") {
     if (vtbl_)
       vtbl_->deallocate(ctx_.get(), ptr, bytes);
   }
+}
 
   /**
    * @brief Reports whether the bound backend supports in-place growth.
@@ -318,11 +320,12 @@ public:
    * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this allocator returned") result<std::size_t> expand_in_place(
-      void *ptr, std::size_t old_size, std::size_t new_size) const noexcept {
+      void *ptr, std::size_t old_size, std::size_t new_size) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned") {
     if (!can_expand_in_place())
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->expand_in_place(ctx_.get(), ptr, old_size, new_size);
   }
+}
 
   /**
    * @brief Reports whether the bound backend supports reallocation.
@@ -341,11 +344,12 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers pass a live block this allocator returned, and use only the returned one afterwards")
       result<mem_block> reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                   std::size_t alignment) const noexcept {
+                                   std::size_t alignment) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned, and use only the returned one afterwards") {
     if (!can_reallocate())
       return reloco::unexpected(error::unsupported_operation);
     return vtbl_->reallocate(ctx_.get(), ptr, old_size, new_size, alignment);
   }
+}
 
   /**
    * @brief Reports whether the bound backend accepts usage advice.
@@ -361,17 +365,18 @@ public:
    * See @ref allocate for why this is marked `RELOCO_UNSAFE`.
    */
   RELOCO_UNSAFE("callers pass a live block this allocator returned")
-  void advise(void *ptr, std::size_t bytes, usage_hint hint) const noexcept {
+  void advise(void *ptr, std::size_t bytes, usage_hint hint) const noexcept { RELOCO_UNSAFE("callers pass a live block this allocator returned") {
     if (can_advise())
       vtbl_->advise(ctx_.get(), ptr, bytes, hint);
   }
+}
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return vtbl_ != nullptr; }
 
 private:
   template <typename Tag>
   RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
-  static result<mem_block> allocate_entry(const void *ctx, std::size_t bytes, std::size_t alignment) noexcept {
+  static result<mem_block> allocate_entry(const void *ctx, std::size_t bytes, std::size_t alignment) noexcept { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       (void)ctx;
@@ -381,10 +386,13 @@ private:
       return allocator_traits<Tag>::allocate(value_ref<const context_type>(typed), bytes, alignment);
     }
   }
+}
+}
+}
 
   template <typename Tag>
   RELOCO_UNSAFE("callers pass the context this allocator_ref was built from")
-  static void deallocate_entry(const void *ctx, void *ptr, std::size_t bytes) noexcept {
+  static void deallocate_entry(const void *ctx, void *ptr, std::size_t bytes) noexcept { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") { RELOCO_UNSAFE("callers pass the context this allocator_ref was built from") {
     using context_type = typename allocator_traits<Tag>::context_type;
     if constexpr (std::is_void_v<context_type>) {
       (void)ctx;
@@ -394,6 +402,9 @@ private:
       allocator_traits<Tag>::deallocate(value_ref<const context_type>(typed), ptr, bytes);
     }
   }
+}
+}
+}
 
   template <typename Tag> [[nodiscard]] static constexpr auto expand_in_place_entry() noexcept {
     using context_type = typename allocator_traits<Tag>::context_type;

@@ -170,7 +170,9 @@ template <typename T> class RELOCO_POINTER link_ptr {
 public:
   link_ptr() noexcept = default;
   link_ptr(T *p RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept : p_(p) {}
-  RELOCO_UNSAFE("callers ensure the pointee is still alive") T &operator*() const noexcept { return *p_; }
+  RULES_UNSAFE("callers ensure the pointee is still alive") T &operator*() const noexcept {
+    RULES_UNSAFE("callers ensure the pointee is still alive") { return *p_; }
+  }
   RELOCO_UNSAFE("callers ensure the pointee is still alive") T *operator->() const noexcept { return p_; }
 
 private:

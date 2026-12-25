@@ -128,14 +128,18 @@ template <typename T, typename U> [[nodiscard]] constexpr bool same_object(const
 template <typename T>
 RELOCO_UNSAFE("p is not null, points to a live T, and nothing else uses that T while the reference is used")
 [[nodiscard]] constexpr T &as_mut(T *p) noexcept {
-  return *p;
+  RELOCO_UNSAFE("p is not null, points to a live T, and nothing else uses that T while the reference is used") {
+    return *p;
+  }
 }
 
 /** @brief The object @p p points to, shared (Rust's `&*p`, `<*const T>::as_ref`). */
 template <typename T>
 RELOCO_UNSAFE("p is not null, points to a live T, and nothing writes that T while the reference is used")
 [[nodiscard]] constexpr const T &as_ref(const T *p) noexcept {
-  return *p;
+  RELOCO_UNSAFE("p is not null, points to a live T, and nothing writes that T while the reference is used") {
+    return *p;
+  }
 }
 
 /**
@@ -145,14 +149,18 @@ RELOCO_UNSAFE("p is not null, points to a live T, and nothing writes that T whil
 template <typename T>
 RELOCO_UNSAFE("p points to a live T that nothing else uses, and the caller destroys or overwrites it next")
 [[nodiscard]] constexpr T read(T *p) noexcept(std::is_nothrow_move_constructible_v<T>) {
-  return T(std::move(*p));
+  RELOCO_UNSAFE("p points to a live T that nothing else uses, and the caller destroys or overwrites it next") {
+    return T(std::move(*p));
+  }
 }
 
 /** @brief Constructs @p value in the storage at @p p, destroying nothing there (Rust's `ptr::write`). */
 template <typename T>
 RELOCO_UNSAFE("p is aligned storage for a T that holds no live object, or one that needs no destruction")
 inline void write(T *p, T value) noexcept(std::is_nothrow_move_constructible_v<T>) {
-  ::new (static_cast<void *>(p)) T(std::move(value));
+  RELOCO_UNSAFE("p is aligned storage for a T that holds no live object, or one that needs no destruction") {
+    ::new (static_cast<void *>(p)) T(std::move(value));
+  }
 }
 
 /** @brief Replaces `*p` with @p value and returns the old value (Rust's `ptr::replace`). */
@@ -160,18 +168,22 @@ template <typename T>
 RELOCO_UNSAFE("p points to a live T that nothing else uses during the call")
 [[nodiscard]] constexpr T
     replace(T *p, T value) noexcept(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>) {
-  T old(std::move(*p));
-  *p = std::move(value);
-  return old;
+  RELOCO_UNSAFE("p points to a live T that nothing else uses during the call") {
+    T old(std::move(*p));
+    *p = std::move(value);
+    return old;
+  }
 }
 
 /** @brief Swaps `*a` and `*b` (Rust's `ptr::swap`); they may be the same object. */
 template <typename T>
 RELOCO_UNSAFE("a and b point to live Ts that nothing else uses during the call")
 constexpr void swap(T *a, T *b) noexcept(std::is_nothrow_swappable_v<T>) {
-  if (a != b) {
-    using std::swap;
-    swap(*a, *b);
+  RELOCO_UNSAFE("a and b point to live Ts that nothing else uses during the call") {
+    if (a != b) {
+      using std::swap;
+      swap(*a, *b);
+    }
   }
 }
 
@@ -189,27 +201,34 @@ inline void drop_in_place(T *p) noexcept {
 template <typename T>
 RELOCO_UNSAFE("src holds count readable values, dst has room for count values, and the two do not overlap")
 inline void copy_nonoverlapping(const T *src, T *dst, std::size_t count) noexcept {
-  static_assert(std::is_trivially_copyable_v<T>, "ptr::copy_nonoverlapping copies bits: T must be trivially copyable");
-  if (count != 0)
-    std::memcpy(dst, src, count * sizeof(T));
+  RELOCO_UNSAFE("src holds count readable values, dst has room for count values, and the two do not overlap") {
+    static_assert(std::is_trivially_copyable_v<T>,
+                  "ptr::copy_nonoverlapping copies bits: T must be trivially copyable");
+    if (count != 0)
+      std::memcpy(dst, src, count * sizeof(T));
+  }
 }
 
 /** @brief Copies @p count values from @p src to @p dst, which may overlap (Rust's `ptr::copy`). */
 template <typename T>
 RELOCO_UNSAFE("src holds count readable values and dst has room for count values")
 inline void copy(const T *src, T *dst, std::size_t count) noexcept {
-  static_assert(std::is_trivially_copyable_v<T>, "ptr::copy copies bits: T must be trivially copyable");
-  if (count != 0)
-    std::memmove(dst, src, count * sizeof(T));
+  RELOCO_UNSAFE("src holds count readable values and dst has room for count values") {
+    static_assert(std::is_trivially_copyable_v<T>, "ptr::copy copies bits: T must be trivially copyable");
+    if (count != 0)
+      std::memmove(dst, src, count * sizeof(T));
+  }
 }
 
 /** @brief Sets every byte of @p count values at @p dst to @p byte (Rust's `ptr::write_bytes`). */
 template <typename T>
 RELOCO_UNSAFE("dst has room for count values, and these bytes form a valid T")
 inline void write_bytes(T *dst, unsigned char byte, std::size_t count) noexcept {
-  static_assert(std::is_trivially_copyable_v<T>, "ptr::write_bytes sets bits: T must be trivially copyable");
-  if (count != 0)
-    std::memset(dst, byte, count * sizeof(T));
+  RELOCO_UNSAFE("dst has room for count values, and these bytes form a valid T") {
+    static_assert(std::is_trivially_copyable_v<T>, "ptr::write_bytes sets bits: T must be trivially copyable");
+    if (count != 0)
+      std::memset(dst, byte, count * sizeof(T));
+  }
 }
 
 } // namespace reloco::ptr

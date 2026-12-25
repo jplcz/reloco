@@ -500,3 +500,36 @@ void bad_closure_with_this_returns_a_captured_local() {
   const a4_try_map::toucher t;
   sink(t.pick());
 }
+
+// case: good temporary_guards_deref_within_the_statement run
+// `*c.borrow()`, `c.borrow_mut().push(..)`, `m.lock().unwrap().len()`: a guard made for one statement derefs there,
+// and is dropped at its end (Rust 2024 drops a tail expression's temporaries before the block's locals).
+void good_temporary_guards_deref_within_the_statement() {
+  const reloco::ref_cell<std::vector<int>> c{std::vector<int>{1, 2}};
+  c.borrow_mut()->push_back(3);
+  (*c.borrow_mut()).push_back(4);
+  sink(static_cast<int>(c.borrow()->size()));
+  sink((*c.borrow()).at(3));
+  const reloco::guarded_mutex<std::vector<int>> m{std::vector<int>{5}};
+  m.lock()->push_back(6);
+  sink(static_cast<int>(m.lock()->size())); // one guard per statement: two in one would deadlock, as in Rust
+  sink((*m.lock()).at(0));
+}
+
+// case: bad reference_into_a_temporary_guard_outlives_it
+// `let r = &*c.borrow();` used later: the temporary `Ref` is dropped at the end of the statement while `r` still
+// refers through it (E0716), so a `borrow_mut` could change the vector under `r`.
+void bad_reference_into_a_temporary_guard_outlives_it() {
+  const reloco::ref_cell<std::vector<int>> c{std::vector<int>{1, 2}};
+  const std::vector<int> &r = *c.borrow(); // expect: reloco-borrow
+  c.borrow_mut()->clear();
+  sink(r.at(0));
+}
+
+// case: bad reference_into_a_temporary_lock_guard_outlives_it
+// `let r = &*m.lock().unwrap();` used later: the lock is released at the end of the statement (E0716).
+void bad_reference_into_a_temporary_lock_guard_outlives_it() {
+  const reloco::guarded_mutex<std::vector<int>> m{std::vector<int>{5}};
+  const std::vector<int> &r = *m.lock(); // expect: reloco-borrow
+  sink(r.at(0));
+}

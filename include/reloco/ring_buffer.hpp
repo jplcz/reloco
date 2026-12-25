@@ -402,13 +402,18 @@ public:
     std::size_t physical = this->head_ + index;
     if (physical >= this->cap_)
       physical -= this->cap_;
-    return static_cast<const T *>(this->data_) + physical;
+    RELOCO_UNSAFE("data_ holds cap_ elements of T; index was checked against len_, and physical is reduced modulo "
+                  "cap_") {
+      return static_cast<const T *>(this->data_) + physical;
+    }
   }
 
   [[nodiscard]] result<T *> try_front() & noexcept RELOCO_LIFETIMEBOUND {
     if (this->len_ == 0)
       return reloco::unexpected(error::container_empty);
-    return static_cast<T *>(this->data_) + this->head_;
+    RELOCO_UNSAFE("data_ holds cap_ elements of T; the ring was checked not to be empty, and head_ stays below cap_") {
+      return static_cast<T *>(this->data_) + this->head_;
+    }
   }
 
   [[nodiscard]] result<T *> try_back() & noexcept RELOCO_LIFETIMEBOUND {
@@ -417,7 +422,10 @@ public:
     std::size_t tail = this->head_ + this->len_ - 1;
     if (tail >= this->cap_)
       tail -= this->cap_;
-    return static_cast<T *>(this->data_) + tail;
+    RELOCO_UNSAFE("data_ holds cap_ elements of T; the ring was checked not to be empty, and tail is reduced modulo "
+                  "cap_") {
+      return static_cast<T *>(this->data_) + tail;
+    }
   }
 
   /**
@@ -1475,8 +1483,11 @@ public:
     friend class unowned_ring_base;
     RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
     write_tx(unowned_ring_base *buf RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, size_type limit) noexcept
-
-        : buf_(buf), spans_(buf->allocate_slices(limit)) {}
+        : buf_(buf) {
+      RELOCO_UNSAFE("the caller passes the ring starting the transaction, which outlives it") {
+        spans_ = buf->allocate_slices(limit);
+      }
+    }
 
   public:
     write_tx(const write_tx &) = delete;

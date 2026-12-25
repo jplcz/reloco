@@ -33,34 +33,38 @@ inline optional<tlsf_allocator_context::mapping> tlsf_allocator_context::map_sea
 }
 
 inline void tlsf_allocator_context::insert_free(detail::tlsf_block *b) const noexcept {
-  const mapping m = map_insert(size_of(b));
-  detail::tlsf_block *head = heads_[m.fl][m.sl];
-  b->size |= free_bit;
-  b->prev_free = nullptr;
-  b->next_free = head;
-  if (head != nullptr)
-    head->prev_free = b;
-  heads_[m.fl][m.sl] = b;
-  fl_bitmap_ |= std::uint64_t{1} << m.fl;
-  sl_bitmap_[m.fl] |= 1U << m.sl;
-  free_bytes_ += size_of(b);
+  RELOCO_UNSAFE("callers pass a free block of this context that is in no free list") {
+    const mapping m = map_insert(size_of(b));
+    detail::tlsf_block *head = heads_[m.fl][m.sl];
+    b->size |= free_bit;
+    b->prev_free = nullptr;
+    b->next_free = head;
+    if (head != nullptr)
+      head->prev_free = b;
+    heads_[m.fl][m.sl] = b;
+    fl_bitmap_ |= std::uint64_t{1} << m.fl;
+    sl_bitmap_[m.fl] |= 1U << m.sl;
+    free_bytes_ += size_of(b);
+  }
 }
 
 inline void tlsf_allocator_context::remove_free(detail::tlsf_block *b) const noexcept {
-  const mapping m = map_insert(size_of(b));
-  if (b->prev_free != nullptr)
-    b->prev_free->next_free = b->next_free;
-  else
-    heads_[m.fl][m.sl] = b->next_free;
-  if (b->next_free != nullptr)
-    b->next_free->prev_free = b->prev_free;
-  if (heads_[m.fl][m.sl] == nullptr) {
-    sl_bitmap_[m.fl] &= ~(1U << m.sl);
-    if (sl_bitmap_[m.fl] == 0)
-      fl_bitmap_ &= ~(std::uint64_t{1} << m.fl);
+  RELOCO_UNSAFE("callers pass a block in one of this context's free lists") {
+    const mapping m = map_insert(size_of(b));
+    if (b->prev_free != nullptr)
+      b->prev_free->next_free = b->next_free;
+    else
+      heads_[m.fl][m.sl] = b->next_free;
+    if (b->next_free != nullptr)
+      b->next_free->prev_free = b->prev_free;
+    if (heads_[m.fl][m.sl] == nullptr) {
+      sl_bitmap_[m.fl] &= ~(1U << m.sl);
+      if (sl_bitmap_[m.fl] == 0)
+        fl_bitmap_ &= ~(std::uint64_t{1} << m.fl);
+    }
+    b->size &= ~free_bit;
+    free_bytes_ -= size_of(b);
   }
-  b->size &= ~free_bit;
-  free_bytes_ -= size_of(b);
 }
 
 // A free block of at least @p size, removed from its list, or null. Two bitmap scans, no list walk.
@@ -91,34 +95,38 @@ inline detail::tlsf_block *tlsf_allocator_context::find_free(std::size_t size) c
 
 // Merges free block @p b (not in a list) with free physical neighbours; returns the merged block, still unlisted.
 inline detail::tlsf_block *tlsf_allocator_context::merge_free(detail::tlsf_block *b) const noexcept {
-  detail::tlsf_block *prev = b->prev_phys;
-  if (prev != nullptr && is_free(prev)) {
-    remove_free(prev);
-    prev->size = size_of(prev) + header_size + size_of(b);
-    b = prev;
-    next_phys(b)->prev_phys = b;
+  RELOCO_UNSAFE("callers pass a free block of this context that is in no free list") {
+    detail::tlsf_block *prev = b->prev_phys;
+    if (prev != nullptr && is_free(prev)) {
+      remove_free(prev);
+      prev->size = size_of(prev) + header_size + size_of(b);
+      b = prev;
+      next_phys(b)->prev_phys = b;
+    }
+    detail::tlsf_block *next = next_phys(b);
+    if (is_free(next)) {
+      remove_free(next);
+      b->size = size_of(b) + header_size + size_of(next);
+      next_phys(b)->prev_phys = b;
+    }
+    return b;
   }
-  detail::tlsf_block *next = next_phys(b);
-  if (is_free(next)) {
-    remove_free(next);
-    b->size = size_of(b) + header_size + size_of(next);
-    next_phys(b)->prev_phys = b;
-  }
-  return b;
 }
 
 // Shrinks used block @p b to @p size payload bytes when the rest can form a block of its own, freeing the rest.
 inline void tlsf_allocator_context::split_tail(detail::tlsf_block *b, std::size_t size) const noexcept {
-  const std::size_t have = size_of(b);
-  if (have < size + header_size + min_block)
-    return; // the tail is split off only when it can form a block of its own
+  RELOCO_UNSAFE("callers pass a used block of this context") {
+    const std::size_t have = size_of(b);
+    if (have < size + header_size + min_block)
+      return; // the tail is split off only when it can form a block of its own
 
-  auto *rest = block_at(payload(b) + size);
-  rest->prev_phys = b;
-  rest->size = have - size - header_size;
-  b->size = size;
-  next_phys(rest)->prev_phys = rest;
-  insert_free(merge_free(rest));
+    auto *rest = block_at(payload(b) + size);
+    rest->prev_phys = b;
+    rest->size = have - size - header_size;
+    b->size = size;
+    next_phys(rest)->prev_phys = rest;
+    insert_free(merge_free(rest));
+  }
 }
 
 inline result<mem_block> tlsf_allocator_context::allocate_once(std::size_t size, std::size_t alignment) const noexcept {
@@ -193,25 +201,27 @@ inline result<void> tlsf_allocator_context::grow(std::size_t size, std::size_t a
 }
 
 inline void tlsf_allocator_context::add_region(std::byte *start, std::size_t bytes, bool owned) const noexcept {
-  auto *pool = static_cast<detail::tlsf_pool *>(static_cast<void *>(start));
-  pool->next = pools_;
-  pool->bytes = bytes;
-  pool->owned = owned;
-  pools_ = pool;
+  RELOCO_UNSAFE("callers pass bytes of writable memory at start that nothing else uses while this context lives") {
+    auto *pool = static_cast<detail::tlsf_pool *>(static_cast<void *>(start));
+    pool->next = pools_;
+    pool->bytes = bytes;
+    pool->owned = owned;
+    pools_ = pool;
 
-  constexpr std::size_t pool_header = (sizeof(detail::tlsf_pool) + unit - 1) / unit * unit;
-  // the region holds bytes bytes; the pool header and the first and end blocks fit in it, as add_pool checked
+    constexpr std::size_t pool_header = (sizeof(detail::tlsf_pool) + unit - 1) / unit * unit;
+    // the region holds bytes bytes; the pool header and the first and end blocks fit in it, as add_pool checked
 
-  auto *first = block_at(start + pool_header);
-  std::size_t usable = (bytes - pool_header - 2 * header_size) / unit * unit;
-  if (usable > max_block)
-    usable = max_block;
-  first->prev_phys = nullptr;
-  first->size = usable;
-  detail::tlsf_block *end = next_phys(first);
-  end->prev_phys = first;
-  end->size = 0; // used, size 0: stops merging at the end of the pool
-  insert_free(first);
+    auto *first = block_at(start + pool_header);
+    std::size_t usable = (bytes - pool_header - 2 * header_size) / unit * unit;
+    if (usable > max_block)
+      usable = max_block;
+    first->prev_phys = nullptr;
+    first->size = usable;
+    detail::tlsf_block *end = next_phys(first);
+    end->prev_phys = first;
+    end->size = 0; // used, size 0: stops merging at the end of the pool
+    insert_free(first);
+  }
 }
 
 inline void tlsf_allocator_context::take(tlsf_allocator_context &other) noexcept {
@@ -254,70 +264,77 @@ RELOCO_API result<mem_block> tlsf_allocator_context::allocate(std::size_t bytes,
 }
 
 RELOCO_API void tlsf_allocator_context::deallocate(void *ptr, std::size_t) const noexcept {
-  if (ptr == nullptr)
-    return;
-  detail::tlsf_block *b = block_of(ptr);
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
-    RELOCO_ASSERT(!is_free(b), "tlsf_allocator: double free");
-  }
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, and it is not free (asserted above): "
-                "merging and listing it frees it once") {
-    insert_free(merge_free(b));
+  RELOCO_UNSAFE("callers pass a block this allocator returned, with its size, and do not use it afterwards") {
+    if (ptr == nullptr)
+      return;
+    detail::tlsf_block *b = block_of(ptr);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
+      RELOCO_ASSERT(!is_free(b), "tlsf_allocator: double free");
+    }
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, and it is not free (asserted above): "
+                  "merging and listing it frees it once") {
+      insert_free(merge_free(b));
+    }
   }
 }
 
 RELOCO_API result<std::size_t> tlsf_allocator_context::expand_in_place(void *ptr, std::size_t,
                                                                        std::size_t new_size) const noexcept {
-  detail::tlsf_block *b = block_of(ptr);
-  if (new_size > SIZE_MAX - unit)
-    return reloco::unexpected(error::allocation_failed);
-  const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
-    if (size_of(b) >= want)
-      return size_of(b);
-  }
-  detail::tlsf_block *next = next_phys(b);
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; next is its physical neighbour (a "
-                "sentinel ends every pool), removed from its free list before being absorbed") {
-    if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
+  RELOCO_UNSAFE("callers pass a live block this allocator returned, with its current size") {
+    detail::tlsf_block *b = block_of(ptr);
+    if (new_size > SIZE_MAX - unit)
       return reloco::unexpected(error::allocation_failed);
-    remove_free(next);
-    b->size = size_of(b) + header_size + size_of(next);
-    next_phys(b)->prev_phys = b;
-  }
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, resized above") {
-    split_tail(b, want);
-    return size_of(b);
+    const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
+      if (size_of(b) >= want)
+        return size_of(b);
+    }
+    detail::tlsf_block *next = next_phys(b);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; next is its physical neighbour (a "
+                  "sentinel ends every pool), removed from its free list before being absorbed") {
+      if (!is_free(next) || size_of(b) + header_size + size_of(next) < want)
+        return reloco::unexpected(error::allocation_failed);
+      remove_free(next);
+      b->size = size_of(b) + header_size + size_of(next);
+      next_phys(b)->prev_phys = b;
+    }
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, resized above") {
+      split_tail(b, want);
+      return size_of(b);
+    }
   }
 }
 
 RELOCO_API result<mem_block> tlsf_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
                                                                 std::size_t alignment) const noexcept {
-  if (ptr == nullptr)
-    return allocate(new_size, alignment);
-  detail::tlsf_block *b = block_of(ptr);
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
-    if (new_size <= size_of(b)) {
-      const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
-      split_tail(b, want);
-      return mem_block{ptr, size_of(b)};
+  RELOCO_UNSAFE(
+      "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards") {
+    if (ptr == nullptr)
+      return allocate(new_size, alignment);
+    detail::tlsf_block *b = block_of(ptr);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, so b is its header") {
+      if (new_size <= size_of(b)) {
+        const std::size_t want = round_up(new_size) < min_block ? min_block : round_up(new_size);
+        split_tail(b, want);
+        return mem_block{ptr, size_of(b)};
+      }
     }
-  }
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, as expand_in_place requires") {
-    if (auto grown = expand_in_place(ptr, old_size, new_size))
-      return mem_block{ptr, *grown};
-  }
-  auto moved = allocate(new_size, alignment);
-  if (!moved)
-    return moved;
-  RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; moved holds at least new_size bytes, "
-                "and keep is at most both sizes") {
-    const std::size_t keep = old_size < size_of(b) ? old_size : size_of(b);
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context, as expand_in_place requires") {
+      if (auto grown = expand_in_place(ptr, old_size, new_size))
+        return mem_block{ptr, *grown};
+    }
+    auto moved = allocate(new_size, alignment);
+    if (!moved)
+      return moved;
+    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; moved holds at least new_size bytes, "
+                  "and keep is at most both sizes") {
+      const std::size_t keep = old_size < size_of(b) ? old_size : size_of(b);
 
-    std::memcpy(moved->ptr, ptr, keep);
+      std::memcpy(moved->ptr, ptr, keep);
 
-    deallocate(ptr, old_size);
-    return moved;
+      deallocate(ptr, old_size);
+      return moved;
+    }
   }
 }
 

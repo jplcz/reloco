@@ -206,50 +206,52 @@ private:
   // `friend base_type;` declaration above.
   RELOCO_UNSAFE("callers pass a node linked into this tree")
   void unlink(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    T *z = &node;
-    T *y = z;
-    bool y_original_red = hook_of(*y).red;
-    T *x = nullptr;
-    T *x_parent = nullptr;
+    RELOCO_UNSAFE("callers pass a node linked into this tree") {
+      T *z = &node;
+      T *y = z;
+      bool y_original_red = hook_of(*y).red;
+      T *x = nullptr;
+      T *x_parent = nullptr;
 
-    if (hook_of(*z).left == nullptr) {
-      x = hook_of(*z).right;
-      x_parent = hook_of(*z).parent;
-      transplant(z, x);
-    } else if (hook_of(*z).right == nullptr) {
-      x = hook_of(*z).left;
-      x_parent = hook_of(*z).parent;
-      transplant(z, x);
-    } else {
-      y = this->leftmost(hook_of(*z).right);
-      y_original_red = hook_of(*y).red;
-      x = hook_of(*y).right;
-      if (hook_of(*y).parent == z) {
-        x_parent = y;
-        if (x != nullptr)
-          hook_of(*x).parent = y;
+      if (hook_of(*z).left == nullptr) {
+        x = hook_of(*z).right;
+        x_parent = hook_of(*z).parent;
+        transplant(z, x);
+      } else if (hook_of(*z).right == nullptr) {
+        x = hook_of(*z).left;
+        x_parent = hook_of(*z).parent;
+        transplant(z, x);
       } else {
-        x_parent = hook_of(*y).parent;
-        transplant(y, hook_of(*y).right);
-        hook_of(*y).right = hook_of(*z).right;
-        hook_of(*hook_of(*y).right).parent = y;
+        y = this->leftmost(hook_of(*z).right);
+        y_original_red = hook_of(*y).red;
+        x = hook_of(*y).right;
+        if (hook_of(*y).parent == z) {
+          x_parent = y;
+          if (x != nullptr)
+            hook_of(*x).parent = y;
+        } else {
+          x_parent = hook_of(*y).parent;
+          transplant(y, hook_of(*y).right);
+          hook_of(*y).right = hook_of(*z).right;
+          hook_of(*hook_of(*y).right).parent = y;
+        }
+        transplant(z, y);
+        hook_of(*y).left = hook_of(*z).left;
+        hook_of(*hook_of(*y).left).parent = y;
+        hook_of(*y).red = hook_of(*z).red;
       }
-      transplant(z, y);
-      hook_of(*y).left = hook_of(*z).left;
-      hook_of(*hook_of(*y).left).parent = y;
-      hook_of(*y).red = hook_of(*z).red;
+
+      if (!y_original_red)
+        delete_fixup(x, x_parent);
+
+      auto &hz = hook_of(*z);
+      hz.parent = nullptr;
+      hz.left = nullptr;
+      hz.right = nullptr;
+      hz.red = false;
+      hz.linked = false;
+      --this->size_;
     }
-
-    if (!y_original_red)
-      delete_fixup(x, x_parent);
-
-    auto &hz = hook_of(*z);
-    hz.parent = nullptr;
-    hz.left = nullptr;
-    hz.right = nullptr;
-    hz.red = false;
-    hz.linked = false;
-    --this->size_;
   }
 
   // Called by `detail::intrusive_bst_base` (a friend) during
@@ -262,137 +264,145 @@ private:
 
   RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static bool is_red(const T *node) noexcept {
-    return node != nullptr && hook_of(*const_cast<T *>(node)).red;
+    RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+      return node != nullptr && hook_of(*const_cast<T *>(node)).red;
+    }
   }
 
   RELOCO_UNSAFE("callers pass a node just linked as a leaf of this tree") void insert_fixup(T *z) noexcept {
-    while (hook_of(*z).parent != nullptr && is_red(hook_of(*z).parent)) {
-      T *parent = hook_of(*z).parent;
-      T *grandparent = hook_of(*parent).parent; // non-null: a red node is never the root
-      if (parent == hook_of(*grandparent).left) {
-        T *uncle = hook_of(*grandparent).right;
-        if (is_red(uncle)) {
-          hook_of(*parent).red = false;
-          hook_of(*uncle).red = false;
-          hook_of(*grandparent).red = true;
-          z = grandparent;
-        } else {
-          if (z == hook_of(*parent).right) {
-            z = parent;
-            rotate_left(z);
-            parent = hook_of(*z).parent;
+    RELOCO_UNSAFE("callers pass a node just linked as a leaf of this tree") {
+      while (hook_of(*z).parent != nullptr && is_red(hook_of(*z).parent)) {
+        T *parent = hook_of(*z).parent;
+        T *grandparent = hook_of(*parent).parent; // non-null: a red node is never the root
+        if (parent == hook_of(*grandparent).left) {
+          T *uncle = hook_of(*grandparent).right;
+          if (is_red(uncle)) {
+            hook_of(*parent).red = false;
+            hook_of(*uncle).red = false;
+            hook_of(*grandparent).red = true;
+            z = grandparent;
+          } else {
+            if (z == hook_of(*parent).right) {
+              z = parent;
+              rotate_left(z);
+              parent = hook_of(*z).parent;
+            }
+            hook_of(*parent).red = false;
+            hook_of(*grandparent).red = true;
+            rotate_right(grandparent);
           }
-          hook_of(*parent).red = false;
-          hook_of(*grandparent).red = true;
-          rotate_right(grandparent);
-        }
-      } else {
-        T *uncle = hook_of(*grandparent).left;
-        if (is_red(uncle)) {
-          hook_of(*parent).red = false;
-          hook_of(*uncle).red = false;
-          hook_of(*grandparent).red = true;
-          z = grandparent;
         } else {
-          if (z == hook_of(*parent).left) {
-            z = parent;
-            rotate_right(z);
-            parent = hook_of(*z).parent;
+          T *uncle = hook_of(*grandparent).left;
+          if (is_red(uncle)) {
+            hook_of(*parent).red = false;
+            hook_of(*uncle).red = false;
+            hook_of(*grandparent).red = true;
+            z = grandparent;
+          } else {
+            if (z == hook_of(*parent).left) {
+              z = parent;
+              rotate_right(z);
+              parent = hook_of(*z).parent;
+            }
+            hook_of(*parent).red = false;
+            hook_of(*grandparent).red = true;
+            rotate_left(grandparent);
           }
-          hook_of(*parent).red = false;
-          hook_of(*grandparent).red = true;
-          rotate_left(grandparent);
         }
       }
+      hook_of(*this->root_).red = false;
     }
-    hook_of(*this->root_).red = false;
   }
 
   // Replaces the subtree rooted at @p target with @p replacement (CLRS
   // "transplant"); @p replacement may be `nullptr`.
   RELOCO_UNSAFE("callers pass a node of this tree, and null or a subtree to put in its place")
   void transplant(T *target, T *replacement) noexcept {
-    T *parent = hook_of(*target).parent;
-    if (parent == nullptr)
-      this->root_ = replacement;
-    else if (target == hook_of(*parent).left)
-      hook_of(*parent).left = replacement;
-    else
-      hook_of(*parent).right = replacement;
-    if (replacement != nullptr)
-      hook_of(*replacement).parent = parent;
+    RELOCO_UNSAFE("callers pass a node of this tree, and null or a subtree to put in its place") {
+      T *parent = hook_of(*target).parent;
+      if (parent == nullptr)
+        this->root_ = replacement;
+      else if (target == hook_of(*parent).left)
+        hook_of(*parent).left = replacement;
+      else
+        hook_of(*parent).right = replacement;
+      if (replacement != nullptr)
+        hook_of(*replacement).parent = parent;
+    }
   }
 
   RELOCO_UNSAFE("callers pass the node that took the removed node's place (or null) and its parent in this tree")
   void delete_fixup(T *x, T *x_parent) noexcept {
-    while (x != this->root_ && !is_red(x)) {
-      RELOCO_ASSERT(x_parent != nullptr, "reloco::intrusive_rbtree: delete_fixup lost track of parent");
-      if (x == hook_of(*x_parent).left) {
-        T *sibling = hook_of(*x_parent).right;
-        RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
-        if (is_red(sibling)) {
-          hook_of(*sibling).red = false;
-          hook_of(*x_parent).red = true;
-          rotate_left(x_parent);
-          sibling = hook_of(*x_parent).right;
+    RELOCO_UNSAFE("callers pass the node that took the removed node's place (or null) and its parent in this tree") {
+      while (x != this->root_ && !is_red(x)) {
+        RELOCO_ASSERT(x_parent != nullptr, "reloco::intrusive_rbtree: delete_fixup lost track of parent");
+        if (x == hook_of(*x_parent).left) {
+          T *sibling = hook_of(*x_parent).right;
           RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
-        }
-        if (!is_red(hook_of(*sibling).left) && !is_red(hook_of(*sibling).right)) {
-          hook_of(*sibling).red = true;
-          x = x_parent;
-          x_parent = hook_of(*x).parent;
-        } else {
-          if (!is_red(hook_of(*sibling).right)) {
-            if (hook_of(*sibling).left != nullptr)
-              hook_of(*hook_of(*sibling).left).red = false;
-            hook_of(*sibling).red = true;
-            rotate_right(sibling);
+          if (is_red(sibling)) {
+            hook_of(*sibling).red = false;
+            hook_of(*x_parent).red = true;
+            rotate_left(x_parent);
             sibling = hook_of(*x_parent).right;
             RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
           }
-          hook_of(*sibling).red = hook_of(*x_parent).red;
-          hook_of(*x_parent).red = false;
-          if (hook_of(*sibling).right != nullptr)
-            hook_of(*hook_of(*sibling).right).red = false;
-          rotate_left(x_parent);
-          x = this->root_;
-          x_parent = nullptr;
-        }
-      } else {
-        T *sibling = hook_of(*x_parent).left;
-        RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
-        if (is_red(sibling)) {
-          hook_of(*sibling).red = false;
-          hook_of(*x_parent).red = true;
-          rotate_right(x_parent);
-          sibling = hook_of(*x_parent).left;
-          RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
-        }
-        if (!is_red(hook_of(*sibling).right) && !is_red(hook_of(*sibling).left)) {
-          hook_of(*sibling).red = true;
-          x = x_parent;
-          x_parent = hook_of(*x).parent;
-        } else {
-          if (!is_red(hook_of(*sibling).left)) {
+          if (!is_red(hook_of(*sibling).left) && !is_red(hook_of(*sibling).right)) {
+            hook_of(*sibling).red = true;
+            x = x_parent;
+            x_parent = hook_of(*x).parent;
+          } else {
+            if (!is_red(hook_of(*sibling).right)) {
+              if (hook_of(*sibling).left != nullptr)
+                hook_of(*hook_of(*sibling).left).red = false;
+              hook_of(*sibling).red = true;
+              rotate_right(sibling);
+              sibling = hook_of(*x_parent).right;
+              RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
+            }
+            hook_of(*sibling).red = hook_of(*x_parent).red;
+            hook_of(*x_parent).red = false;
             if (hook_of(*sibling).right != nullptr)
               hook_of(*hook_of(*sibling).right).red = false;
-            hook_of(*sibling).red = true;
-            rotate_left(sibling);
+            rotate_left(x_parent);
+            x = this->root_;
+            x_parent = nullptr;
+          }
+        } else {
+          T *sibling = hook_of(*x_parent).left;
+          RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
+          if (is_red(sibling)) {
+            hook_of(*sibling).red = false;
+            hook_of(*x_parent).red = true;
+            rotate_right(x_parent);
             sibling = hook_of(*x_parent).left;
             RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
           }
-          hook_of(*sibling).red = hook_of(*x_parent).red;
-          hook_of(*x_parent).red = false;
-          if (hook_of(*sibling).left != nullptr)
-            hook_of(*hook_of(*sibling).left).red = false;
-          rotate_right(x_parent);
-          x = this->root_;
-          x_parent = nullptr;
+          if (!is_red(hook_of(*sibling).right) && !is_red(hook_of(*sibling).left)) {
+            hook_of(*sibling).red = true;
+            x = x_parent;
+            x_parent = hook_of(*x).parent;
+          } else {
+            if (!is_red(hook_of(*sibling).left)) {
+              if (hook_of(*sibling).right != nullptr)
+                hook_of(*hook_of(*sibling).right).red = false;
+              hook_of(*sibling).red = true;
+              rotate_left(sibling);
+              sibling = hook_of(*x_parent).left;
+              RELOCO_ASSERT(sibling != nullptr, "reloco::intrusive_rbtree: x's sibling must exist (x is double-black)");
+            }
+            hook_of(*sibling).red = hook_of(*x_parent).red;
+            hook_of(*x_parent).red = false;
+            if (hook_of(*sibling).left != nullptr)
+              hook_of(*hook_of(*sibling).left).red = false;
+            rotate_right(x_parent);
+            x = this->root_;
+            x_parent = nullptr;
+          }
         }
       }
+      if (x != nullptr)
+        hook_of(*x).red = false;
     }
-    if (x != nullptr)
-      hook_of(*x).red = false;
   }
 };
 

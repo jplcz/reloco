@@ -65,10 +65,19 @@ clang-tidy options. In reloco itself, `-DJPLCZ_RELOCO_BUILD_TIDY=ON` builds the 
 
 * **On a block:** the block may use unsafe operations. The reason states why they are sound here.
 * **On a function:** callers must be in unsafe code. The reason states the contract callers must keep.
+  As in Rust 2024, the mark does not make the function's body unsafe code: each unsafe operation in
+  the body needs its own block, saying why the operation is sound given the contract. The report's
+  fix-it wraps the whole body in one block with the function's reason, as `cargo fix` does. Narrow
+  that block afterwards where you can.
 
 ```cpp
 RELOCO_UNSAFE("callers pass a live block this context returned")
 void release(void *p) noexcept;
+
+RELOCO_UNSAFE("callers pass a pointer to n writable bytes")
+void zero(char *p, std::size_t n) noexcept {
+  RELOCO_UNSAFE("the caller passes n writable bytes at p") { std::memset(p, 0, n); }
+}
 
 void drop(handle &h) noexcept {
   RELOCO_UNSAFE("h.ptr is the block allocate() returned, released once here") { release(h.ptr); }
@@ -78,6 +87,16 @@ void drop(handle &h) noexcept {
 Unsafe code is still borrow-checked, and every other check still runs inside it. A function is unsafe
 only because of its mark, never because of its name or namespace. Keep each unsafe block to the
 statements that need it. Never mark a whole file.
+
+Unsafe code may not make a reference to a mutable non-Sync global (Rust 2024's `static_mut_refs`):
+no `T &` bound to it, no reference parameter, no member call on it, no range-for over it. Read or
+write it as a place, or take its address and work through that raw pointer. Better still, make
+it Sync (an atomic, a lock, a type built only of these).
+
+A definition that makes its own symbol is unsafe too (Rust 2024's `#[unsafe(no_mangle)]` and
+`#[unsafe(link_section)]`): an `extern "C"` function or variable with external linkage, an asm
+label, an alias, a named section. Give the definition, or any declaration of it,
+`RELOCO_UNSAFE_ATTR("why the symbol is sound")`.
 
 ## Hints
 

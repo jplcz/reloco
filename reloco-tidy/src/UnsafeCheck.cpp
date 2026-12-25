@@ -156,6 +156,13 @@ bool notRunAsWritten(const Stmt *s, ASTContext &ctx) {
       continue;
     }
     if (const auto *d = p.get<Decl>()) {
+      // A range-for's hidden `__range` variable is initialized with the range as written (`for (x : items)`).
+      if (const auto *vd = llvm::dyn_cast<VarDecl>(d); vd && vd->isImplicit())
+        if (DynTypedNodeList up = ctx.getParents(*vd); !up.empty())
+          if (const auto *ds = up[0].get<DeclStmt>())
+            if (DynTypedNodeList up2 = ctx.getParents(*ds); !up2.empty())
+              if (const auto *fr = up2[0].get<CXXForRangeStmt>(); fr && fr->getRangeStmt() == ds)
+                return false;
       if (d->isImplicit())
         return true;
       if (const auto *fd = llvm::dyn_cast<FunctionDecl>(d); fd && fd->isDefaulted())
@@ -395,17 +402,22 @@ bool syncType(QualType t, const ASTContext &ctx, SendSync &traits, int depth = 0
   // of const elements too: its canonical type carries their const).
   if (!t->isDependentType() && t.isConstant(ctx))
     return traits.holds(SendSync::sync, t);
+  // A primitive that synchronizes itself (a pthread mutex, std::atomic), as the mutable-field check accepts it.
+  if (SendSync::selfSynchronizing(t))
+    return true;
   const auto *rd = t->getBaseElementTypeUnsafe()->getAsCXXRecordDecl();
   if (!rd)
     return false;
   // A class built only of such parts (an array of atomics) changes only through them, as a Rust `static` whose
-  // type is Sync: none of it can be written plainly, and assigning it whole assigns each part.
+  // type is Sync: none of it can be written plainly, and assigning it whole assigns each part. A `mutable` part is
+  // one too when its own type is Sync (`mutable std::atomic<bool>` is Rust's `AtomicBool` field); any other mutable
+  // part fails on its type.
   if (const CXXRecordDecl *def = rd->getDefinition(); def && !def->isUnion() && depth < 8 && !def->fields().empty()) {
     bool parts = true;
     for (const CXXBaseSpecifier &b : def->bases())
       parts = parts && syncType(b.getType(), ctx, traits, depth + 1);
     for (const FieldDecl *f : def->fields())
-      parts = parts && !f->isMutable() && syncType(f->getType(), ctx, traits, depth + 1);
+      parts = parts && syncType(f->getType(), ctx, traits, depth + 1);
     if (parts)
       return true;
   }
@@ -430,6 +442,109 @@ bool mutableGlobal(const VarDecl *vd, SendSync &traits) {
   if (t->isDependentType())
     return false;
   return !syncType(t, vd->getASTContext(), traits);
+}
+
+// The global's use makes a reference to it (Rust 2024's `static_mut_refs`: `&X`, `&mut X`, a method call's
+// autoref), rather than reading, writing or taking the address of a place: a member call or class operator on it, a
+// reference bound to it (a variable, a parameter, a return, a range-for), a copy that is not a trivial one.
+bool referenceToGlobal(const DeclRefExpr *g, ASTContext &ctx) {
+  // A `const T &` argument of a trivially copyable type, to a call whose result is a value, lives for that call
+  // and only reads: in effect a copy, as Rust's `NOW + period` copies a `Copy` value (a relaxation of
+  // `static_mut_refs`, which C++ operators taking `const T &` would otherwise trip on every read). A result that is
+  // a reference or a pointer could carry the reference out (`std::max(X, 3)`), so it is not one.
+  auto byValue = [](const FunctionDecl *fd) {
+    const QualType r = fd->getReturnType();
+    return !r->isReferenceType() && !r->isPointerType();
+  };
+  auto readOnly = [&](QualType param) {
+    const QualType pointee = param.getNonReferenceType();
+    return param->isLValueReferenceType() && pointee.isConstQualified() && pointee.isTriviallyCopyableType(ctx);
+  };
+  const Stmt *child = g;
+  for (DynTypedNodeList ps = ctx.getParents(*g); !ps.empty(); ps = ctx.getParents(ps[0])) {
+    if (const auto *vd = ps[0].get<VarDecl>())
+      return vd->getType()->isReferenceType(); // `T &r = X`, `const T &r = X`; `T y = X` copies (casts above)
+    const Stmt *p = ps[0].get<Stmt>();
+    if (!p)
+      return false;
+    if (llvm::isa<ParenExpr>(p) || llvm::isa<ArraySubscriptExpr>(p)) { // `X[i]` of an array: still a place
+      if (const auto *as = llvm::dyn_cast<ArraySubscriptExpr>(p);
+          as && as->getBase()->IgnoreParenImpCasts() != g && as->getBase() != child)
+        return false; // X is the index
+      child = p;
+      continue;
+    }
+    if (const auto *ic = llvm::dyn_cast<ImplicitCastExpr>(p)) {
+      switch (ic->getCastKind()) {
+      case CK_NoOp:
+      case CK_DerivedToBase:
+      case CK_UncheckedDerivedToBase:
+        child = p;
+        continue;
+      case CK_ArrayToPointerDecay: // a raw pointer to the array (`&raw`), safe until used
+        if (const auto *as = ctx.getParents(*p).empty() ? nullptr : ctx.getParents(*p)[0].get<ArraySubscriptExpr>()) {
+          child = as;
+          continue; // `X[i]`: a place in the array
+        }
+        return false;
+      default:
+        return false; // a read of its value
+      }
+    }
+    if (const auto *m = llvm::dyn_cast<MemberExpr>(p)) {
+      if (m->isArrow())
+        return false; // X is a pointer: its value is read
+      if (llvm::isa<CXXMethodDecl>(m->getMemberDecl()))
+        return true; // `X.f()`: autoref
+      child = p;     // `X.field`: still a place
+      continue;
+    }
+    if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(p))
+      return mc->getImplicitObjectArgument() && mc->getImplicitObjectArgument()->IgnoreParens() == child;
+    if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(p)) {
+      // `X = v` as a whole is an assignment to the place (Rust's `X = v`); every other operator borrows it, unless
+      // it only reads a trivially copyable operand.
+      if (oc->getOperator() == OO_Equal && oc->getNumArgs() == 2 && oc->getArg(0)->IgnoreParens() == child)
+        return false;
+      const auto *fd = llvm::dyn_cast_or_null<FunctionDecl>(oc->getCalleeDecl());
+      if (!fd)
+        return true;
+      const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+      for (unsigned i = 0; i < oc->getNumArgs(); ++i) {
+        if (oc->getArg(i)->IgnoreParens() != child)
+          continue;
+        if (!byValue(fd))
+          return true;
+        if (md && !md->isStatic() && i == 0) // the object of a member operator: `this`, a const one only reads
+          return !(md->isConst() && oc->getArg(0)->getType().isTriviallyCopyableType(ctx));
+        const unsigned param = md && !md->isStatic() ? i - 1 : i;
+        return param >= fd->getNumParams() || !readOnly(fd->getParamDecl(param)->getType());
+      }
+      return true;
+    }
+    if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(p)) {
+      const CXXConstructorDecl *ctor = ce->getConstructor();
+      return !(ctor && ctor->isCopyOrMoveConstructor() && ctor->isTrivial()); // a trivial copy is Rust's Copy
+    }
+    if (const auto *c = llvm::dyn_cast<CallExpr>(p)) {
+      const FunctionDecl *fd = c->getDirectCallee();
+      for (unsigned i = 0; fd && i < c->getNumArgs() && i < fd->getNumParams(); ++i)
+        if (c->getArg(i)->IgnoreParens() == child)
+          return fd->getParamDecl(i)->getType()->isReferenceType() &&
+                 !(byValue(fd) && readOnly(fd->getParamDecl(i)->getType()));
+      return false;
+    }
+    if (const auto *r = llvm::dyn_cast<ReturnStmt>(p)) {
+      for (DynTypedNodeList up = ctx.getParents(*r); !up.empty(); up = ctx.getParents(up[0]))
+        if (const auto *fd = up[0].get<FunctionDecl>())
+          return fd->getReturnType()->isReferenceType();
+      return false;
+    }
+    if (llvm::isa<CXXForRangeStmt>(p))
+      return true;
+    return false; // `X = v`, `++X`, `X += v`, `&X`: the place itself
+  }
+  return false;
 }
 
 // A read of a union member: nothing records which member is alive. Assigning a member (with the built-in `=`) and
@@ -911,6 +1026,11 @@ void UnsafeCheck::registerMatchers(MatchFinder *finder) {
                          hasAttr(attr::AllocAlign), hasAttr(attr::NonNull), hasAnyParameter(hasAttr(attr::NonNull))))
           .bind("promiseattr"),
       this);
+  // Symbol attributes (Rust 2024's `#[unsafe(no_mangle)]`, `export_name`, `link_section`): a definition that
+  // exports an unmangled name, names its own symbol, or places itself in a section.
+  finder->addMatcher(functionDecl(isDefinition(), unless(isImplicit()), unless(isInstantiated())).bind("symbol"), this);
+  finder->addMatcher(
+      varDecl(isDefinition(), hasGlobalStorage(), unless(isImplicit()), unless(isInstantiated())).bind("symbol"), this);
   finder->addMatcher(varDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit()), unless(isInstantiated())).bind("arraydecl"), this);
   finder->addMatcher(fieldDecl(unless(isImplicit())).bind("mutablefield"), this);
@@ -940,10 +1060,13 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     const SourceLocation at = b->getBeginLoc();
     if (!assume || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at))
       return;
-    if (const Decl *d = enclosing(result, b); d && inUnsafeTier(d))
-      return;
     if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 5U}).second)
       return;
+    if (const Decl *d = enclosing(result, b); d)
+      if (const UnsafeFn uf = unsafeFunctionOf(d); uf.fn) {
+        reportInUnsafeFn(at, "a promise to the optimizer ([[assume]])", uf, sm);
+        return;
+      }
     diag(at, "a promise to the optimizer ([[assume]]) outside unsafe code: if it is false the behaviour is "
              "undefined; check it with RELOCO_ASSERT, or mark the code RELOCO_UNSAFE(\"why it holds\")");
     return;
@@ -1054,6 +1177,35 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
              "reloco macro, which takes one");
     return;
   }
+  if (const auto *dd = result.Nodes.getNodeAs<DeclaratorDecl>("symbol")) {
+    const SourceLocation at = dd->getLocation();
+    if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)))
+      return;
+    const auto *fd = llvm::dyn_cast<FunctionDecl>(dd);
+    const auto *vd = llvm::dyn_cast<VarDecl>(dd);
+    if (fd && fd->isMain())
+      return;
+    const bool exported = (fd ? fd->isExternC() : vd && vd->isExternC()) && dd->hasExternalFormalLinkage();
+    const char *what = exported                      ? "an unmangled exported symbol (extern \"C\")"
+                       : dd->hasAttr<AsmLabelAttr>() ? "a symbol named by an asm label"
+                       : dd->hasAttr<AliasAttr>()    ? "an alias of another symbol"
+                       : dd->hasAttr<SectionAttr>()  ? "a definition placed in a named section"
+                                                     : nullptr;
+    if (!what)
+      return;
+    // RELOCO_UNSAFE_ATTR("why") on any declaration of it: a header declaring the export is a fine place.
+    for (const Decl *r : dd->redecls())
+      for (const auto *an : r->specific_attrs<AnnotateAttr>())
+        if (an->getAnnotation() == "reloco_unsafe_attr" && !unsafeReason(an).empty())
+          return;
+    if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 7U}).second)
+      return;
+    diag(at, "%0 outside unsafe code: another definition of the same name, or a section the linker does not expect, "
+             "is undefined behaviour no check can see (Rust 2024: #[unsafe(no_mangle)], #[unsafe(link_section)]); "
+             "give the definition or a declaration of it RELOCO_UNSAFE_ATTR(\"why the symbol is sound\")")
+        << what;
+    return;
+  }
   if (const auto *rd = result.Nodes.getNodeAs<CXXRecordDecl>("synctag")) {
     bool sync = false;
     for (const auto *an : rd->specific_attrs<AnnotateAttr>())
@@ -1071,8 +1223,8 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     // synchronizes itself (std::atomic, std::mutex) is sound to change so.
     const SourceLocation at = fd->getLocation();
     if (!fd->isMutable() || at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
-        regions_->contains(sm, at) || unsafeMark(fd) || inUnsafeTier(fd) ||
-        SendSync::selfSynchronizing(fd->getType()) || fd->getParent()->isLambda())
+        regions_->contains(sm, at) || unsafeMark(fd) || SendSync::selfSynchronizing(fd->getType()) ||
+        fd->getParent()->isLambda())
       return;
     // A field of a template parameter's type (a `mutable Lock`) is decided per instantiation, with its own type; an
     // instantiated field whose pattern's type is not dependent was decided with the pattern.
@@ -1104,14 +1256,15 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     if (!t->isArrayType())
       return;
     const SourceLocation at = dd->getLocation();
-    if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at) || unsafeMark(dd) ||
-        inUnsafeTier(dd))
+    if (at.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(at)) || regions_->contains(sm, at) || unsafeMark(dd))
       return;
     if (const auto *vd = llvm::dyn_cast<VarDecl>(dd); vd && vd->isLocalVarDecl() == false && !vd->isFileVarDecl() &&
                                                       !llvm::isa<ParmVarDecl>(vd) && !vd->isStaticDataMember())
       return;
+    // A parameter of an unsafe function: its signature, which states raw types (Rust: `unsafe fn f(a: *mut [T; 4])`).
+    // A local there needs its own unsafe block, as the body is not unsafe code (Rust 2024).
     if (const DeclContext *dc = dd->getDeclContext();
-        dc && llvm::isa<FunctionDecl>(dc) && inUnsafeTier(llvm::cast<FunctionDecl>(dc)))
+        llvm::isa<ParmVarDecl>(dd) && dc && llvm::isa<FunctionDecl>(dc) && inUnsafeTier(llvm::cast<FunctionDecl>(dc)))
       return;
     if (!reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 0U}).second)
       return;
@@ -1209,6 +1362,18 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     if (DynTypedNodeList ps = result.Context->getParents(*g); !ps.empty())
       if (const auto *uo = ps[0].get<UnaryOperator>(); uo && uo->getOpcode() == UO_AddrOf)
         return;
+    // Rust 2024 denies a reference to a `static mut` even in unsafe code (`static_mut_refs`): only places and raw
+    // pointers reach it. Outside unsafe code the use is reported below anyway.
+    if (const SourceLocation at = g->getLocation();
+        !vd->getType().isConstant(*result.Context) && !sm.isInSystemHeader(sm.getExpansionLoc(at)) &&
+        regions_->contains(sm, at) && referenceToGlobal(g, *result.Context)) {
+      if (reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 6U}).second)
+        diag(at, "a reference to the mutable global '%0', which unsafe code does not permit either (Rust 2024: "
+                 "static_mut_refs): reach it through its address (`&%0`, a raw pointer), read or write it as a "
+                 "place, or make it a synchronized type")
+            << vd->getName();
+      return;
+    }
     s = g;
     const QualType vt = vd->getType().getNonReferenceType();
     if (std::string why; !vt->isDependentType() && vt.isConstant(*result.Context) &&
@@ -1296,13 +1461,39 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
 
   if (sm.isInSystemHeader(sm.getExpansionLoc(loc)) || regions_->contains(sm, loc))
     return;
-  if (const Decl *d = enclosing(result, s); d && inUnsafeTier(d))
-    return;
   if (!reported_.insert({sm.getExpansionLoc(loc).getRawEncoding(), static_cast<unsigned>(what.size())}).second)
     return;
+  const Decl *d = enclosing(result, s);
+  if (const UnsafeFn uf = d ? unsafeFunctionOf(d) : UnsafeFn{}; uf.fn) {
+    reportInUnsafeFn(loc, what, uf, sm);
+    return;
+  }
   diag(loc, "%0 outside unsafe code: go through an owner type, a span or a container, or mark the code "
             "RELOCO_UNSAFE(\"why it is sound\")")
       << what;
+}
+
+// Rust 2024 (`unsafe_op_in_unsafe_fn`): the body of an unsafe function is not unsafe code. The first report in a
+// function carries the fix `cargo fix` makes: its body wrapped in one block that gives the function's reason.
+void UnsafeCheck::reportInUnsafeFn(SourceLocation loc, llvm::StringRef what, const UnsafeFn &uf,
+                                   const SourceManager &sm) {
+  auto d = diag(loc, "%0 in the body of an unsafe function: calling the function is unsafe, but its body is not "
+                     "unsafe code (Rust 2024); mark the operation RELOCO_UNSAFE(\"why it is sound\")")
+           << what;
+  const auto *body = llvm::dyn_cast_or_null<CompoundStmt>(uf.fn->getBody());
+  if (!body || body->getLBracLoc().isMacroID() || body->getRBracLoc().isMacroID() ||
+      !sm.isBeforeInTranslationUnit(body->getLBracLoc(), sm.getExpansionLoc(loc)) ||
+      !sm.isBeforeInTranslationUnit(sm.getExpansionLoc(loc), body->getRBracLoc()) ||
+      !wrapped_.insert(sm.getExpansionLoc(body->getLBracLoc()).getRawEncoding()).second)
+    return;
+  std::string reason;
+  for (const char c : unsafeReason(uf.mark)) {
+    if (c == '"' || c == '\\')
+      reason += '\\';
+    reason += c;
+  }
+  d << FixItHint::CreateInsertion(body->getLBracLoc().getLocWithOffset(1), " RELOCO_UNSAFE(\"" + reason + "\") {")
+    << FixItHint::CreateInsertion(body->getRBracLoc(), "}\n");
 }
 
 } // namespace reloco::tidy

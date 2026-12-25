@@ -38,43 +38,53 @@ inline constexpr unsigned char red = 0;
 inline constexpr unsigned char black = 1;
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
-[[nodiscard]] inline bool is_red(const node_header *node) noexcept { return node && node->aux() == red; }
+[[nodiscard]] inline bool is_red(const node_header *node) noexcept {
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") { return node && node->aux() == red; }
+}
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
-[[nodiscard]] inline bool is_black(const node_header *node) noexcept { return !node || node->aux() == black; }
+[[nodiscard]] inline bool is_black(const node_header *node) noexcept {
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") { return !node || node->aux() == black; }
+}
 
 RELOCO_UNSAFE("callers pass null or a node of the tree rooted at root as parent, with old_child its child")
 inline void replace_child(node_header *&root, node_header *parent, node_header *old_child,
                           node_header *new_child) noexcept {
-  if (!parent)
-    root = new_child;
-  else if (parent->left == old_child)
-    parent->left = new_child;
-  else
-    parent->right = new_child;
+  RELOCO_UNSAFE("callers pass null or a node of the tree rooted at root as parent, with old_child its child") {
+    if (!parent)
+      root = new_child;
+    else if (parent->left == old_child)
+      parent->left = new_child;
+    else
+      parent->right = new_child;
+  }
 }
 
 RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a right child")
 inline void rotate_left(node_header *&root, node_header *x) noexcept {
-  node_header *y = x->right;
-  x->right = y->left;
-  if (y->left)
-    y->left->set_parent(x);
-  y->set_parent(x->parent());
-  replace_child(root, x->parent(), x, y);
-  y->left = x;
-  x->set_parent(y);
+  RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a right child") {
+    node_header *y = x->right;
+    x->right = y->left;
+    if (y->left)
+      y->left->set_parent(x);
+    y->set_parent(x->parent());
+    replace_child(root, x->parent(), x, y);
+    y->left = x;
+    x->set_parent(y);
+  }
 }
 
 RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a left child")
 inline void rotate_right(node_header *&root, node_header *x) noexcept {
-  node_header *y = x->left;
-  x->left = y->right;
-  if (y->right)
-    y->right->set_parent(x);
-  y->set_parent(x->parent());
-  replace_child(root, x->parent(), x, y);
-  y->right = x;
-  x->set_parent(y);
+  RELOCO_UNSAFE("callers pass a node of the tree rooted at root that has a left child") {
+    node_header *y = x->left;
+    x->left = y->right;
+    if (y->right)
+      y->right->set_parent(x);
+    y->set_parent(x->parent());
+    replace_child(root, x->parent(), x, y);
+    y->right = x;
+    x->set_parent(y);
+  }
 }
 
 } // namespace rb_detail
@@ -101,23 +111,27 @@ struct rb_policy {
   // Fast paths are inline; only the genuinely branchy rebalancing is out of line.
   RELOCO_UNSAFE("callers pass a node just linked as a leaf of the red-black tree rooted at root")
   static void after_insert(node_header *&root, node_header *node) noexcept {
-    if (!node->parent()) {
-      node->set_aux(rb_detail::black);
-    } else if (rb_detail::is_black(node->parent())) {
-      node->set_aux(rb_detail::red); // a red leaf under a black parent breaks no invariant
-    } else {
-      rb_insert_fixup(root, node);
+    RELOCO_UNSAFE("callers pass a node just linked as a leaf of the red-black tree rooted at root") {
+      if (!node->parent()) {
+        node->set_aux(rb_detail::black);
+      } else if (rb_detail::is_black(node->parent())) {
+        node->set_aux(rb_detail::red); // a red leaf under a black parent breaks no invariant
+      } else {
+        rb_insert_fixup(root, node);
+      }
     }
   }
 
   RELOCO_UNSAFE("callers pass a node linked in the red-black tree rooted at root")
   static void unlink(node_header *&root, node_header *node) noexcept {
-    if (rb_detail::is_red(node) && !node->left && !node->right) {
-      // Removing a red leaf never changes any black height.
-      rb_detail::replace_child(root, node->parent(), node, nullptr);
-      return;
+    RELOCO_UNSAFE("callers pass a node linked in the red-black tree rooted at root") {
+      if (rb_detail::is_red(node) && !node->left && !node->right) {
+        // Removing a red leaf never changes any black height.
+        rb_detail::replace_child(root, node->parent(), node, nullptr);
+        return;
+      }
+      rb_unlink(root, node);
     }
-    rb_unlink(root, node);
   }
 };
 

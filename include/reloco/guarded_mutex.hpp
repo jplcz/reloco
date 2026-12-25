@@ -109,7 +109,6 @@ public:
     }
 
     [[nodiscard]] U &get_mut() const & noexcept RELOCO_LIFETIMEBOUND { return **this; }
-    [[nodiscard]] U &get_mut() const && = delete;
 
   private:
     friend class guard;
@@ -177,7 +176,6 @@ public:
       }
     }
 
-    [[nodiscard]] const T &get() const && = delete;
 
     /** @brief Mutable access to the protected value; equivalent to `*this`, spelled out for parity with `get()`. */
     [[nodiscard]] T &get_mut() const & noexcept RELOCO_LIFETIMEBOUND {
@@ -188,7 +186,6 @@ public:
       }
     }
 
-    [[nodiscard]] T &get_mut() const && = delete;
 
     /**
      * @brief Narrows this guard to a part of the protected value (Rust's

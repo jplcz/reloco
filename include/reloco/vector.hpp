@@ -213,9 +213,10 @@ public:
   /** @brief `try_allocate_for_overwrite` using the default allocator. */
   [[nodiscard]] RELOCO_UNSAFE(
       "callers write every new element before reading it: the new elements are "
-      "uninitialized") static result<vector> try_create_for_overwrite(size_type count) noexcept {
+      "uninitialized") static result<vector> try_create_for_overwrite(size_type count) noexcept { RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized") {
     return try_allocate_for_overwrite(default_allocator(), count);
   }
+}
 
   /**
    * @brief Fallible factory that copies every element of @p items into a new vector (`T` must be

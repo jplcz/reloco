@@ -96,12 +96,13 @@ struct json_impl {
     }
   }
 
-  RELOCO_UNSAFE("callers pass a node linked into c") static void unlink(json &c, json_node *n) noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into c") static void unlink(json &c, json_node *n) noexcept { RELOCO_UNSAFE("callers pass a node linked into c") {
     (n->prev != nullptr ? n->prev->next : c.block_->first) = n->next;
     (n->next != nullptr ? n->next->prev : c.block_->last) = n->prev;
     --c.block_->size;
     free_node(n);
   }
+}
 
   /**
    * @brief Prepares @p v to be stored in @p parent: a value owning no memory takes the parent's allocator, and one

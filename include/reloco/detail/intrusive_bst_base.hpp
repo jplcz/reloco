@@ -185,24 +185,28 @@ private:
     return node;
   }
   RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *successor(T *node) noexcept {
-    if ((node->*Hook).right != nullptr)
-      return leftmost((node->*Hook).right);
-    T *parent = (node->*Hook).parent;
-    while (parent != nullptr && node == (parent->*Hook).right) {
-      node = parent;
-      parent = (parent->*Hook).parent;
+    RELOCO_UNSAFE("callers pass a node of a well-formed tree") {
+      if ((node->*Hook).right != nullptr)
+        return leftmost((node->*Hook).right);
+      T *parent = (node->*Hook).parent;
+      while (parent != nullptr && node == (parent->*Hook).right) {
+        node = parent;
+        parent = (parent->*Hook).parent;
+      }
+      return parent;
     }
-    return parent;
   }
   RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *predecessor(T *node) noexcept {
-    if ((node->*Hook).left != nullptr)
-      return rightmost((node->*Hook).left);
-    T *parent = (node->*Hook).parent;
-    while (parent != nullptr && node == (parent->*Hook).left) {
-      node = parent;
-      parent = (parent->*Hook).parent;
+    RELOCO_UNSAFE("callers pass a node of a well-formed tree") {
+      if ((node->*Hook).left != nullptr)
+        return rightmost((node->*Hook).left);
+      T *parent = (node->*Hook).parent;
+      while (parent != nullptr && node == (parent->*Hook).left) {
+        node = parent;
+        parent = (parent->*Hook).parent;
+      }
+      return parent;
     }
-    return parent;
   }
 
   T *m_node = nullptr;
@@ -292,11 +296,13 @@ public:
 
   RELOCO_UNSAFE("callers pass a node linked into this tree")
   [[nodiscard]] const_iterator iterator_to(const T &node) const & noexcept RELOCO_LIFETIMEBOUND {
-    // Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.
+    RELOCO_UNSAFE("callers pass a node linked into this tree") {
+      // Intrusive tree: nodes are owned by the caller; const_cast recovers the node mutably from a const view.
 
-    RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
-                  "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
-    return const_iterator(const_cast<T *>(&node), root_);
+      RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
+                    "reloco::detail::intrusive_bst_base::iterator_to: node is not linked");
+      return const_iterator(const_cast<T *>(&node), root_);
+    }
   }
 
   iterator iterator_to(T &node) && = delete;
@@ -388,10 +394,11 @@ public:
    * (no re-walk needed to locate it). `RELOCO_ASSERT`s @p node is
    * currently linked.
    */
-  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept { RELOCO_UNSAFE("callers pass a node linked into this tree") {
     RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::remove: node is not linked");
     derived().unlink(node);
   }
+}
   void remove(T &&node) & noexcept = delete;
 
   /** @brief Reference to the smallest element, without removing it. Fails with `error::container_empty`. */
@@ -720,25 +727,27 @@ public:
   RELOCO_UNSAFE("callers pass a range of source")
   size_type splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last,
                            Disposer disposer) & noexcept {
-    RELOCO_ASSERT(&source != static_cast<Derived *>(this),
-                  "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
-    const KeyOf keyOf{};
-    size_type moved = 0;
-    while (first != last) {
-      T &node = *first;
-      ++first;
-      T *existing = find_ptr(keyOf(node));
-      if (existing != nullptr) {
-        derived().unlink(*existing);
-        disposer(*existing);
+    RELOCO_UNSAFE("callers pass a range of source") {
+      RELOCO_ASSERT(&source != static_cast<Derived *>(this),
+                    "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
+      const KeyOf keyOf{};
+      size_type moved = 0;
+      while (first != last) {
+        T &node = *first;
+        ++first;
+        T *existing = find_ptr(keyOf(node));
+        if (existing != nullptr) {
+          derived().unlink(*existing);
+          disposer(*existing);
+        }
+        source.derived().unlink(node);
+        [[maybe_unused]] result<void> inserted = derived().try_insert(node);
+        RELOCO_ASSERT(inserted.has_value(), "reloco::detail::intrusive_bst_base::splice_replace: spurious "
+                                            "try_insert failure after evicting any conflicting node");
+        ++moved;
       }
-      source.derived().unlink(node);
-      [[maybe_unused]] result<void> inserted = derived().try_insert(node);
-      RELOCO_ASSERT(inserted.has_value(), "reloco::detail::intrusive_bst_base::splice_replace: spurious "
-                                          "try_insert failure after evicting any conflicting node");
-      ++moved;
+      return moved;
     }
-    return moved;
   }
   template <typename Disposer>
   size_type splice_replace(Derived &source, iterator first, iterator last, Disposer disposer) && = delete;
@@ -931,19 +940,23 @@ protected:
 
   RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *leftmost(T *node) noexcept {
-    if (node == nullptr)
-      return nullptr;
-    while (hook_of(*node).left != nullptr)
-      node = hook_of(*node).left;
-    return node;
+    RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+      if (node == nullptr)
+        return nullptr;
+      while (hook_of(*node).left != nullptr)
+        node = hook_of(*node).left;
+      return node;
+    }
   }
   RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
   [[nodiscard]] static T *rightmost(T *node) noexcept {
-    if (node == nullptr)
-      return nullptr;
-    while (hook_of(*node).right != nullptr)
-      node = hook_of(*node).right;
-    return node;
+    RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+      if (node == nullptr)
+        return nullptr;
+      while (hook_of(*node).right != nullptr)
+        node = hook_of(*node).right;
+      return node;
+    }
   }
 
   // In-order predecessor/successor of a non-null, currently-linked node --
@@ -952,60 +965,68 @@ protected:
   // keeps its own), needed here by the interval/gap helpers below to walk
   // outward from a `lower_bound`/`upper_bound` anchor one node at a time.
   RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *predecessor(T *node) noexcept {
-    if (hook_of(*node).left != nullptr)
-      return rightmost(hook_of(*node).left);
-    T *parent = hook_of(*node).parent;
-    while (parent != nullptr && node == hook_of(*parent).left) {
-      node = parent;
-      parent = hook_of(*parent).parent;
+    RELOCO_UNSAFE("callers pass a node of a well-formed tree") {
+      if (hook_of(*node).left != nullptr)
+        return rightmost(hook_of(*node).left);
+      T *parent = hook_of(*node).parent;
+      while (parent != nullptr && node == hook_of(*parent).left) {
+        node = parent;
+        parent = hook_of(*parent).parent;
+      }
+      return parent;
     }
-    return parent;
   }
   RELOCO_UNSAFE("callers pass a node of a well-formed tree") [[nodiscard]] static T *successor(T *node) noexcept {
-    if (hook_of(*node).right != nullptr)
-      return leftmost(hook_of(*node).right);
-    T *parent = hook_of(*node).parent;
-    while (parent != nullptr && node == hook_of(*parent).right) {
-      node = parent;
-      parent = hook_of(*parent).parent;
+    RELOCO_UNSAFE("callers pass a node of a well-formed tree") {
+      if (hook_of(*node).right != nullptr)
+        return leftmost(hook_of(*node).right);
+      T *parent = hook_of(*node).parent;
+      while (parent != nullptr && node == hook_of(*parent).right) {
+        node = parent;
+        parent = hook_of(*parent).parent;
+      }
+      return parent;
     }
-    return parent;
   }
 
   RELOCO_UNSAFE("callers pass a node of this tree that has a right child") void rotate_left(T *x) noexcept {
-    auto &hx = hook_of(*x);
-    T *y = hx.right;
-    auto &hy = hook_of(*y);
-    hx.right = hy.left;
-    if (hy.left != nullptr)
-      hook_of(*hy.left).parent = x;
-    hy.parent = hx.parent;
-    if (hx.parent == nullptr)
-      root_ = y;
-    else if (x == hook_of(*hx.parent).left)
-      hook_of(*hx.parent).left = y;
-    else
-      hook_of(*hx.parent).right = y;
-    hy.left = x;
-    hx.parent = y;
+    RELOCO_UNSAFE("callers pass a node of this tree that has a right child") {
+      auto &hx = hook_of(*x);
+      T *y = hx.right;
+      auto &hy = hook_of(*y);
+      hx.right = hy.left;
+      if (hy.left != nullptr)
+        hook_of(*hy.left).parent = x;
+      hy.parent = hx.parent;
+      if (hx.parent == nullptr)
+        root_ = y;
+      else if (x == hook_of(*hx.parent).left)
+        hook_of(*hx.parent).left = y;
+      else
+        hook_of(*hx.parent).right = y;
+      hy.left = x;
+      hx.parent = y;
+    }
   }
 
   RELOCO_UNSAFE("callers pass a node of this tree that has a left child") void rotate_right(T *x) noexcept {
-    auto &hx = hook_of(*x);
-    T *y = hx.left;
-    auto &hy = hook_of(*y);
-    hx.left = hy.right;
-    if (hy.right != nullptr)
-      hook_of(*hy.right).parent = x;
-    hy.parent = hx.parent;
-    if (hx.parent == nullptr)
-      root_ = y;
-    else if (x == hook_of(*hx.parent).right)
-      hook_of(*hx.parent).right = y;
-    else
-      hook_of(*hx.parent).left = y;
-    hy.right = x;
-    hx.parent = y;
+    RELOCO_UNSAFE("callers pass a node of this tree that has a left child") {
+      auto &hx = hook_of(*x);
+      T *y = hx.left;
+      auto &hy = hook_of(*y);
+      hx.left = hy.right;
+      if (hy.right != nullptr)
+        hook_of(*hy.right).parent = x;
+      hy.parent = hx.parent;
+      if (hx.parent == nullptr)
+        root_ = y;
+      else if (x == hook_of(*hx.parent).right)
+        hook_of(*hx.parent).right = y;
+      else
+        hook_of(*hx.parent).left = y;
+      hy.right = x;
+      hx.parent = y;
+    }
   }
 
   template <typename K> [[nodiscard]] T *find_ptr(const K &key) const & noexcept {

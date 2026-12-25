@@ -64,27 +64,31 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type index) & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     RELOCO_DEBUG_ASSERT(index < N, "array index out of bounds");
     return data_[index];
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr const T &unsafe_at(
-      size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+      size_type index) const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     RELOCO_DEBUG_ASSERT(index < N, "array index out of bounds");
     return data_[index];
   }
+}
 
   /** @brief Element access with no check at all, in any build mode; see `span::unchecked_at`. Out of range is UB. */
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unchecked_at(
-      size_type index) & noexcept RELOCO_LIFETIMEBOUND {
+      size_type index) & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     return data_[index];
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr const T &unchecked_at(
-      size_type index) const & noexcept RELOCO_LIFETIMEBOUND {
+      size_type index) const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     return data_[index];
   }
+}
 
   [[nodiscard]] constexpr T &front() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_UNSAFE("N > 0 in this template (array<T, 0> is a separate specialization)") { return data_[0]; }
@@ -116,24 +120,28 @@ template <typename T, std::size_t N> struct RELOCO_OWNER array {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     return data_[0];
   }
+}
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const T &unsafe_front() const & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     return data_[0];
   }
+}
   T &unsafe_front() && = delete;
   const T &unsafe_front() const && = delete;
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_back() & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     return data_[N - 1];
   }
+}
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const T &unsafe_back() const & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     return data_[N - 1];
   }
+}
   T &unsafe_back() && = delete;
   const T &unsafe_back() const && = delete;
 
@@ -314,52 +322,60 @@ template <typename T> struct array<T, 0> {
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(size_type) & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     RELOCO_DEBUG_ASSERT(false, "array index out of bounds");
     return *static_cast<T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr const T &unsafe_at(
-      size_type) const & noexcept RELOCO_LIFETIMEBOUND {
+      size_type) const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     RELOCO_DEBUG_ASSERT(false, "array index out of bounds");
     return *static_cast<const T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unchecked_at(size_type) & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     return *static_cast<T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr const T &unchecked_at(
-      size_type) const & noexcept RELOCO_LIFETIMEBOUND {
+      size_type) const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers pass an index below size()") {
     return *static_cast<const T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(false, "front() called on empty array");
     return *static_cast<T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const T &unsafe_front() const & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(false, "front() called on empty array");
     return *static_cast<const T *>(nullptr);
   }
+}
   T &unsafe_front() && = delete;
   const T &unsafe_front() const && = delete;
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_back() & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(false, "back() called on empty array");
     return *static_cast<T *>(nullptr);
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const T &unsafe_back() const & noexcept
-      RELOCO_LIFETIMEBOUND {
+      RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(false, "back() called on empty array");
     return *static_cast<const T *>(nullptr);
   }
+}
   T &unsafe_back() && = delete;
   const T &unsafe_back() const && = delete;
 

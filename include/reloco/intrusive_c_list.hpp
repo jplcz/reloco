@@ -27,11 +27,12 @@ template <typename T> struct c_list_hook_layout {
 // Extracts the `next` and `prev` pointers via reinterpret_cast from ANY struct field.
 /** @brief Accesses an intrusive BSD-style C-list hook in an object. */
 template <typename T, auto Hook> struct c_list_hook_access {
-  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *&next(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *&next(T *node) noexcept { RELOCO_UNSAFE("callers pass a live node") {
 
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     return reinterpret_cast<c_list_hook_layout<T> *>(&(node->*Hook))->next;
   }
+}
 
   RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *const &next(const T *node) noexcept {
 
@@ -39,11 +40,12 @@ template <typename T, auto Hook> struct c_list_hook_access {
     return reinterpret_cast<const c_list_hook_layout<T> *>(&(node->*Hook))->next;
   }
 
-  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T **&prev(T *node) noexcept {
+  RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T **&prev(T *node) noexcept { RELOCO_UNSAFE("callers pass a live node") {
 
     // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
     return reinterpret_cast<c_list_hook_layout<T> *>(&(node->*Hook))->prev;
   }
+}
 };
 
 } // namespace detail
@@ -189,7 +191,7 @@ public:
 
   /** @brief LIST_INSERT_HEAD: O(1) insertion at the front. */
   RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check")
-  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
+  void push_front(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept { RELOCO_UNSAFE("callers pass a node not linked into any list: the sys/queue.h hook has no unlinked state to check") {
     T *n = first_;
     detail::c_list_hook_access<T, Hook>::next(&node) = n;
     if (n != nullptr) {
@@ -198,6 +200,7 @@ public:
     first_ = &node;
     detail::c_list_hook_access<T, Hook>::prev(&node) = &first_;
   }
+}
 
   /** @brief O(1) removal from the front. Returns the removed node. */
   // Returns a caller-owned node, not storage of the list itself.
@@ -234,7 +237,7 @@ public:
   }
 
   /** @brief LIST_REMOVE: O(1) removal of an arbitrary node. */
-  RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept {
+  RELOCO_UNSAFE("callers pass a node linked into this list") void remove(T &node) & noexcept { RELOCO_UNSAFE("callers pass a node linked into this list") {
     T *next_node = detail::c_list_hook_access<T, Hook>::next(&node);
     T **prev_ptr = detail::c_list_hook_access<T, Hook>::prev(&node);
 
@@ -246,6 +249,7 @@ public:
     detail::c_list_hook_access<T, Hook>::next(&node) = nullptr;
     detail::c_list_hook_access<T, Hook>::prev(&node) = nullptr;
   }
+}
 
   /**
    * @brief O(1) move of the inclusive node range [@p first, @p last] to just after @p pos.
@@ -257,28 +261,31 @@ public:
   // `other` is unnamed on purpose: every node stores its predecessor slot, so the source list is never consulted; it
   // may even be this list (moving a range within one list is valid as long as the target lies outside the range).
   RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
-  void splice_after(T &pos, c_list & /*other*/, T &first, T &last) & noexcept {
+  void splice_after(T &pos, c_list & /*other*/, T &first, T &last) & noexcept { RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last") {
     detach_range(first, last);
     attach_after(pos, first, last);
   }
+}
 
   /** @brief O(1) move of the inclusive node range [@p first, @p last] of @p other to just before @p pos. */
   // `other` is unnamed on purpose: every node stores its predecessor slot, so the source list is never consulted; it
   // may even be this list (moving a range within one list is valid as long as the target lies outside the range).
   RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
-  void splice_before(T &pos, c_list & /*other*/, T &first, T &last) & noexcept {
+  void splice_before(T &pos, c_list & /*other*/, T &first, T &last) & noexcept { RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last") {
     detach_range(first, last);
     attach_before(pos, first, last);
   }
+}
 
   /** @brief O(1) move of the inclusive node range [@p first, @p last] of @p other to the front of this list. */
   // `other` is unnamed on purpose: every node stores its predecessor slot, so the source list is never consulted; it
   // may even be this list (moving a range within one list is valid as long as the target lies outside the range).
   RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
-  void splice_front(c_list & /*other*/, T &first RELOCO_LIFETIME_CAPTURE_BY_THIS, T &last) & noexcept {
+  void splice_front(c_list & /*other*/, T &first RELOCO_LIFETIME_CAPTURE_BY_THIS, T &last) & noexcept { RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last") {
     detach_range(first, last);
     attach_front(first, last);
   }
+}
 
   /** @brief O(n) move of all nodes of @p other to the front; `n` is the length of @p other (its tail is unknown). */
   void slow_splice_front(c_list &other) & noexcept {
@@ -295,7 +302,7 @@ public:
   }
 
   /** @brief O(n) move of all nodes of @p other to just after @p pos; `n` is the length of @p other. */
-  RELOCO_UNSAFE("callers pass pos linked into this list") void slow_splice_after(T &pos, c_list &other) & noexcept {
+  RELOCO_UNSAFE("callers pass pos linked into this list") void slow_splice_after(T &pos, c_list &other) & noexcept { RELOCO_UNSAFE("callers pass pos linked into this list") {
     RELOCO_ASSERT(&other != this, "reloco::c_list: splicing a list into itself");
     if (other.first_ == nullptr) {
       return;
@@ -305,9 +312,10 @@ public:
     other.first_ = nullptr;
     attach_after(pos, *first, *last);
   }
+}
 
   /** @brief O(n) move of all nodes of @p other to just before @p pos; `n` is the length of @p other. */
-  RELOCO_UNSAFE("callers pass pos linked into this list") void slow_splice_before(T &pos, c_list &other) & noexcept {
+  RELOCO_UNSAFE("callers pass pos linked into this list") void slow_splice_before(T &pos, c_list &other) & noexcept { RELOCO_UNSAFE("callers pass pos linked into this list") {
     RELOCO_ASSERT(&other != this, "reloco::c_list: splicing a list into itself");
     if (other.first_ == nullptr) {
       return;
@@ -317,6 +325,7 @@ public:
     other.first_ = nullptr;
     attach_before(pos, *first, *last);
   }
+}
 
   /** @brief O(n) move of all nodes of @p other to the back; `n` is the length of this list plus @p other. */
   void slow_splice_back(c_list &other) & noexcept {
@@ -360,7 +369,7 @@ private:
 
   // Unlinks [first, last] from whichever list holds it and leaves the range's own hooks dangling.
   RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last")
-  static void detach_range(T &first, T &last) noexcept {
+  static void detach_range(T &first, T &last) noexcept { RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last") {
     T **prev_slot = detail::c_list_hook_access<T, Hook>::prev(&first);
     T *after = detail::c_list_hook_access<T, Hook>::next(&last);
     *prev_slot = after;
@@ -368,6 +377,7 @@ private:
       detail::c_list_hook_access<T, Hook>::prev(after) = prev_slot;
     }
   }
+}
 
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void attach_after(T &pos, T &first, T &last) noexcept {
@@ -392,13 +402,14 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
-  void attach_before(T &pos, T &first, T &last) noexcept {
+  void attach_before(T &pos, T &first, T &last) noexcept { RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list") {
     T **prev_slot = detail::c_list_hook_access<T, Hook>::prev(&pos);
     *prev_slot = &first;
     detail::c_list_hook_access<T, Hook>::prev(&first) = prev_slot;
     detail::c_list_hook_access<T, Hook>::next(&last) = &pos;
     detail::c_list_hook_access<T, Hook>::prev(&pos) = &detail::c_list_hook_access<T, Hook>::next(&last);
   }
+}
 
   T *first_ = nullptr;
 };

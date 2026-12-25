@@ -267,14 +267,18 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
       RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
-    return ptr_[index];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
+      return ptr_[index];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
-    return ptr_[index];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(index < size_, "boxed_slice index out of bounds");
+      return ptr_[index];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const && =

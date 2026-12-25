@@ -39,7 +39,10 @@ struct RELOCO_EXPORT RELOCO_POINTER stack_allocator_context {
   RELOCO_UNSAFE("callers pass size bytes of writable memory at ptr that nothing else uses while the context lives")
   RELOCO_SANITIZER_CONSTEXPR stack_allocator_context(void *ptr RELOCO_LIFETIME_CAPTURE_BY_THIS,
                                                      std::size_t size) noexcept
-      : buffer(static_cast<std::byte *>(ptr)), capacity(size) {
+      : buffer(nullptr), capacity(size) {
+    RELOCO_UNSAFE("the caller passes size bytes of writable memory at ptr that nothing else uses") {
+      buffer = static_cast<std::byte *>(ptr);
+    }
     detail::poison_memory_region(buffer, capacity);
   }
 

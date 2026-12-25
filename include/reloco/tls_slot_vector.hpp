@@ -584,7 +584,7 @@ template <typename Tag> struct tls_local_state_traits;
  */
 template <> struct RELOCO_EXPORT tls_local_state_traits<void> {
   [[nodiscard]] static RELOCO_API void *get() noexcept;
-  static RELOCO_API void set(void *ptr) noexcept;
+  static RELOCO_API void set(void *ptr RELOCO_REQUIRE_STATIC) noexcept;
 
 private:
   static inline thread_local void *ptr_ = nullptr;

@@ -144,7 +144,9 @@ private:
 
   RELOCO_UNSAFE("only as_sink stores this trampoline, beside an open FILE")
   static void write_text(void *ctx, string_view text) noexcept {
-    std::fwrite(text.data(), 1, text.size(), static_cast<std::FILE *>(ctx));
+    RELOCO_UNSAFE("only as_sink stores this trampoline, beside an open FILE") {
+      std::fwrite(text.data(), 1, text.size(), static_cast<std::FILE *>(ctx));
+    }
   }
 
   value_ptr<std::FILE> file_;
@@ -205,8 +207,10 @@ public:
   /** @brief Takes ownership of @p file, which must not be null. */
   RELOCO_UNSAFE("callers pass an open FILE that nothing else closes")
   [[nodiscard]] static owned_c_file from_raw(std::FILE *file) noexcept {
-    RELOCO_ASSERT(file != nullptr, "owned_c_file::from_raw: null FILE");
-    return owned_c_file(file);
+    RELOCO_UNSAFE("callers pass an open FILE that nothing else closes") {
+      RELOCO_ASSERT(file != nullptr, "owned_c_file::from_raw: null FILE");
+      return owned_c_file(file);
+    }
   }
 
   owned_c_file(owned_c_file &&other) noexcept : file_(std::exchange(other.file_, nullptr)) {}

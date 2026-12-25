@@ -12,7 +12,7 @@
  */
 
 RELOCO_API result<void> trivial_operator_set::clone_range(const type_metadata &type, const void *src, void *dest,
-                                                          std::size_t size, allocator_ref) noexcept {
+                                                          std::size_t size, allocator_ref) noexcept { RELOCO_UNSAFE("callers pass src holding size live elements and dest with room for size uninitialized ones, of the type described by type") {
   if (size > 0) {
     // Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.
 
@@ -20,10 +20,11 @@ RELOCO_API result<void> trivial_operator_set::clone_range(const type_metadata &t
   }
   return {};
 }
+}
 
 RELOCO_API result<void> trivial_operator_set::copy_construct_range(const type_metadata &type, allocator_ref, void *data,
                                                                    std::size_t from, std::size_t to,
-                                                                   const void *value_ptr) noexcept {
+                                                                   const void *value_ptr) noexcept { RELOCO_UNSAFE("callers pass data with uninitialized room at [from, to) and value_ptr null or pointing at a live element, of the type described by type") {
   char *byte_data = static_cast<char *>(data);
   if (!value_ptr) {
     // Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.
@@ -39,29 +40,32 @@ RELOCO_API result<void> trivial_operator_set::copy_construct_range(const type_me
   }
   return {};
 }
+}
 
 RELOCO_API void trivial_operator_set::move_range(const type_metadata &type, void *to, const void *from,
-                                                 std::size_t count) {
+                                                 std::size_t count) { RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by type; the ranges may overlap only as the move direction allows") {
   if (count > 0) {
     // Constructs into uninitialized slots of a buffer this vector owns; the count stays within its capacity.
 
     std::memmove(to, from, count * type.element_size);
   }
 }
+}
 
 RELOCO_API void trivial_operator_set::move_range_up(const type_metadata &type, void *to, const void *from,
-                                                    std::size_t count) {
+                                                    std::size_t count) { RELOCO_UNSAFE("callers pass from holding count live elements and to with room for count, of the type described by type; the ranges may overlap only as the move direction allows") {
   if (count > 0) {
     // Relocates elements between slots of buffers this vector owns, within their capacities.
 
     std::memmove(to, from, count * type.element_size);
   }
 }
+}
 
 RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_operations *operations, allocator_ref alloc,
                                                               const type_metadata &type, std::size_t new_cap,
                                                               void *inline_storage, std::size_t max_inline,
-                                                              std::size_t max_cap) noexcept {
+                                                              std::size_t max_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Moves the elements into a larger buffer and frees the old one, which only this container refers to.
 
   if (new_cap <= cap_)
@@ -138,11 +142,12 @@ RELOCO_API result<void> unowned_vector_base::try_reserve_base(const vector_opera
   }
   return {};
 }
+}
 
 result<void> unowned_vector_base::try_resize_base(const vector_operations *operations, allocator_ref alloc,
                                                   const type_metadata &type, std::size_t count, const void *value_ptr,
                                                   void *inline_storage, std::size_t max_inline,
-                                                  std::size_t max_cap) noexcept {
+                                                  std::size_t max_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (count <= size_) {
     if (operations->destroy_range) {
       operations->destroy_range(type, data_, count, size_);
@@ -165,10 +170,11 @@ result<void> unowned_vector_base::try_resize_base(const vector_operations *opera
   size_ = count;
   return {};
 }
+}
 
 RELOCO_API result<void> unowned_vector_base::shrink_to_base(const vector_operations *operations, allocator_ref alloc,
                                                             const type_metadata &type, void *inline_storage,
-                                                            std::size_t max_inline, std::size_t min_cap) noexcept {
+                                                            std::size_t max_inline, std::size_t min_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Moves the elements into a smaller buffer (or inline storage) and frees the old one, which only this container
   // refers to. The new capacity is the larger of the size and min_cap (Rust's Vec::shrink_to).
   const std::size_t target = size_ > min_cap ? size_ : min_cap;
@@ -242,9 +248,10 @@ RELOCO_API result<void> unowned_vector_base::shrink_to_base(const vector_operati
   }
   return {};
 }
+}
 
 RELOCO_API result<void> unowned_vector_base::try_pop_back_base(const vector_operations *operations,
-                                                               const type_metadata &type) noexcept {
+                                                               const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (size_ == 0)
     return reloco::unexpected(error::container_empty);
 
@@ -254,9 +261,10 @@ RELOCO_API result<void> unowned_vector_base::try_pop_back_base(const vector_oper
   }
   return {};
 }
+}
 
 RELOCO_API result<void> unowned_vector_base::try_erase_at_base(const vector_operations *operations,
-                                                               const type_metadata &type, std::size_t index) noexcept {
+                                                               const type_metadata &type, std::size_t index) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (index >= size_)
     return reloco::unexpected(error::out_of_bounds);
 
@@ -300,9 +308,10 @@ RELOCO_API result<void> unowned_vector_base::try_erase_at_base(const vector_oper
   --size_;
   return {};
 }
+}
 
 RELOCO_API void unowned_vector_base::retain_base(const vector_operations *operations, const type_metadata &type,
-                                                 function_ref<bool(const void *)> pred) noexcept {
+                                                 function_ref<bool(const void *)> pred) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (size_ == 0)
     return;
 
@@ -339,9 +348,10 @@ RELOCO_API void unowned_vector_base::retain_base(const vector_operations *operat
 
   size_ = write;
 }
+}
 
 RELOCO_API void unowned_vector_base::dedup_by_base(const vector_operations *operations, const type_metadata &type,
-                                                   function_ref<bool(const void *, const void *)> same) noexcept {
+                                                   function_ref<bool(const void *, const void *)> same) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (size_ < 2)
     return;
 
@@ -381,13 +391,14 @@ RELOCO_API void unowned_vector_base::dedup_by_base(const vector_operations *oper
 
   size_ = write;
 }
+}
 
 RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_operations *operations,
                                                                   allocator_ref alloc, const type_metadata &type,
                                                                   std::size_t index,
                                                                   function_ref<result<void>(void *dest)> construct_fn,
                                                                   void *inline_storage, std::size_t max_inline,
-                                                                  std::size_t max_cap) noexcept {
+                                                                  std::size_t max_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
 
   if (index > size_)
     return reloco::unexpected(error::out_of_bounds);
@@ -474,9 +485,10 @@ RELOCO_API result<void *> unowned_vector_base::try_insert_at_base(const vector_o
   ++size_;
   return dest_ptr;
 }
+}
 
 RELOCO_API void heap_vector_base::destroy_elements(const vector_operations *operations,
-                                                   const type_metadata &type) noexcept {
+                                                   const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Ends the live elements of this container, once each, within its size.
 
   if (data_) {
@@ -489,9 +501,10 @@ RELOCO_API void heap_vector_base::destroy_elements(const vector_operations *oper
     cap_ = 0;
   }
 }
+}
 
 RELOCO_API void heap_vector_base::move_assign_from_base(const vector_operations *operations, const type_metadata &type,
-                                                        heap_vector_base &&other) noexcept {
+                                                        heap_vector_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (this == &other)
     return;
 
@@ -507,9 +520,10 @@ RELOCO_API void heap_vector_base::move_assign_from_base(const vector_operations 
   other.size_ = 0;
   other.cap_ = 0;
 }
+}
 
 RELOCO_API void inline_vector_base::destroy_elements(const vector_operations *operations,
-                                                     const type_metadata &type) noexcept {
+                                                     const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (data_ && size_ > 0) {
     if (operations->destroy_range) {
       operations->destroy_range(type, data_, 0, size_);
@@ -517,10 +531,11 @@ RELOCO_API void inline_vector_base::destroy_elements(const vector_operations *op
     size_ = 0;
   }
 }
+}
 
 RELOCO_API void inline_vector_base::move_construct_from_base(const vector_operations *operations,
                                                              const type_metadata &type,
-                                                             inline_vector_base &&other) noexcept {
+                                                             inline_vector_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (other.size_ > 0 && operations->move_range) {
     operations->move_range(type, data_, other.data_, other.size_);
     size_ = other.size_;
@@ -530,19 +545,21 @@ RELOCO_API void inline_vector_base::move_construct_from_base(const vector_operat
 
   other.size_ = 0;
 }
+}
 
 RELOCO_API void inline_vector_base::move_assign_from_base(const vector_operations *operations,
                                                           const type_metadata &type,
-                                                          inline_vector_base &&other) noexcept {
+                                                          inline_vector_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (this == &other)
     return;
 
   destroy_elements(operations, type);
   move_construct_from_base(operations, type, std::move(other));
 }
+}
 
 RELOCO_API void outline_vector_base::destroy_elements(const vector_operations *operations,
-                                                      const type_metadata &type) noexcept {
+                                                      const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (data_ && size_ > 0) {
     if (operations->destroy_range) {
       operations->destroy_range(type, data_, 0, size_);
@@ -550,9 +567,10 @@ RELOCO_API void outline_vector_base::destroy_elements(const vector_operations *o
     size_ = 0;
   }
 }
+}
 
 RELOCO_API void mixed_vector_base::destroy_elements(const vector_operations *operations,
-                                                    const type_metadata &type) noexcept {
+                                                    const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Ends the live elements of this container, once each, within its size.
 
   if (data_) {
@@ -567,10 +585,11 @@ RELOCO_API void mixed_vector_base::destroy_elements(const vector_operations *ope
     cap_ = inline_capacity_;
   }
 }
+}
 
 RELOCO_API void mixed_vector_base::move_construct_from_base(const vector_operations *operations,
                                                             const type_metadata &type,
-                                                            mixed_vector_base &&other) noexcept {
+                                                            mixed_vector_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   alloc_ = other.alloc_;
 
   if (other.is_inline()) {
@@ -597,9 +616,10 @@ RELOCO_API void mixed_vector_base::move_construct_from_base(const vector_operati
     other.cap_ = other.inline_capacity_;
   }
 }
+}
 
 RELOCO_API void mixed_vector_base::move_assign_from_base(const vector_operations *operations, const type_metadata &type,
-                                                         mixed_vector_base &&other) noexcept {
+                                                         mixed_vector_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (this == &other)
     return;
 
@@ -609,11 +629,12 @@ RELOCO_API void mixed_vector_base::move_assign_from_base(const vector_operations
   // Perform the move transfer
   move_construct_from_base(operations, type, std::move(other));
 }
+}
 
 RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operations *ops, allocator_ref alloc,
                                                              const type_metadata &type, std::size_t new_cap,
                                                              void *inline_storage, std::size_t max_inline,
-                                                             std::size_t max_cap) noexcept {
+                                                             std::size_t max_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Moves the elements into a larger buffer and frees the old one, which only this container refers to.
 
   if (new_cap <= cap_)
@@ -727,8 +748,9 @@ RELOCO_API result<void> unowned_deque_base::try_reserve_base(const vector_operat
   cap_ = newly_allocated_cap;
   return {};
 }
+}
 
-RELOCO_API void heap_deque_base::deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
+RELOCO_API void heap_deque_base::deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Frees the buffer this container owns, once; its elements are already ended.
 
   if (data_) {
@@ -742,9 +764,10 @@ RELOCO_API void heap_deque_base::deallocate_elements(const vector_operations *op
     cap_ = 0;
   }
 }
+}
 
 RELOCO_API void inline_deque_base::move_construct_from_base(const vector_operations *ops, const type_metadata &type,
-                                                            inline_deque_base &&other) noexcept {
+                                                            inline_deque_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (other.len_ > 0 && ops->move_range) {
     char *dest = static_cast<char *>(data_);
     char *src = static_cast<char *>(other.data_);
@@ -774,9 +797,10 @@ RELOCO_API void inline_deque_base::move_construct_from_base(const vector_operati
   other.len_ = 0;
   other.head_ = 0;
 }
+}
 
 RELOCO_API void mixed_deque_base::deallocate_elements(const vector_operations *ops,
-                                                      const type_metadata &type) noexcept {
+                                                      const type_metadata &type) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Frees the buffer this container owns, once; its elements are already ended.
 
   if (data_) {
@@ -792,9 +816,10 @@ RELOCO_API void mixed_deque_base::deallocate_elements(const vector_operations *o
     cap_ = inline_capacity_;
   }
 }
+}
 
 RELOCO_API void mixed_deque_base::move_construct_from_base(const vector_operations *ops, const type_metadata &type,
-                                                           mixed_deque_base &&other) noexcept {
+                                                           mixed_deque_base &&other) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   alloc_ = other.alloc_;
 
   if (other.is_inline()) {
@@ -838,11 +863,12 @@ RELOCO_API void mixed_deque_base::move_construct_from_base(const vector_operatio
     other.cap_ = other.inline_capacity_;
   }
 }
+}
 
 RELOCO_API result<void> unowned_deque_base::try_make_contiguous_base(const vector_operations *ops, allocator_ref alloc,
                                                                      const type_metadata &type, void *inline_storage,
                                                                      std::size_t max_inline,
-                                                                     std::size_t max_cap) noexcept {
+                                                                     std::size_t max_cap) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   // Rotates the ring into one contiguous run inside buffers this deque owns, then frees the old one.
 
   std::size_t tail = head_ + len_;
@@ -907,9 +933,10 @@ RELOCO_API result<void> unowned_deque_base::try_make_contiguous_base(const vecto
   head_ = 0;
   return {};
 }
+}
 
 RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *ops, const type_metadata &type,
-                                                     std::size_t mid) noexcept {
+                                                     std::size_t mid) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (len_ <= 1 || mid == 0 || mid == len_)
     return;
   mid %= len_;
@@ -975,9 +1002,10 @@ RELOCO_API void unowned_deque_base::rotate_left_base(const vector_operations *op
     }
   }
 }
+}
 
 RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_operations *ops, const type_metadata &type,
-                                                              std::size_t index) noexcept {
+                                                              std::size_t index) noexcept { RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
   if (index >= len_)
     return reloco::unexpected(error::out_of_bounds);
 
@@ -1097,4 +1125,5 @@ RELOCO_API result<void> unowned_deque_base::try_erase_at_base(const vector_opera
 
   --len_;
   return {};
+}
 }

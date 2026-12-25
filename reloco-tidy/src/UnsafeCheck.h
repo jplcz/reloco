@@ -36,6 +36,9 @@ private:
   // pointer); each written location is reported once.
   llvm::DenseSet<std::pair<unsigned, unsigned>> reported_;
   std::deque<std::string> reasons_; // reasons built for a report (a bounded call's), which `what` refers to
+  llvm::DenseSet<unsigned> wrapped_; // bodies of unsafe functions a fix wraps already (one per template, too)
+  void reportInUnsafeFn(clang::SourceLocation loc, llvm::StringRef what, const UnsafeFn &uf,
+                        const clang::SourceManager &sm);
   // A type whose value outside code may not set freely (Rust's unsafe fields): a raw object pointer, an array of
   // them, or a class with a public field of such a type. Memoized per class.
   bool unsafeFieldType(clang::QualType t);

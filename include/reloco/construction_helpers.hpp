@@ -134,7 +134,7 @@ template <typename T, typename... Args>
 std::enable_if_t<has_try_construct_v<T, Args...> || has_try_allocate_v<T, Args...> || has_try_create_v<T, Args...> ||
                      std::is_constructible_v<T, Args...>,
                  result<void>>
-construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...args) noexcept {
+construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...args) noexcept { RELOCO_UNSAFE("callers pass uninitialized storage of at least sizeof(T) bytes, aligned for T") {
   // Same-type argument means move/copy; never route it through factory traits.
   if constexpr (sizeof...(Args) == 1 && (std::is_same_v<std::remove_cv_t<std::remove_reference_t<Args>>, T> && ...) &&
                 std::is_constructible_v<T, Args...> && !has_try_construct_v<T, Args...>) {
@@ -180,6 +180,7 @@ construction_helpers::try_construct(allocator_ref alloc, T *storage, Args &&...a
     return {};
 #endif
   }
+}
 }
 
 // Detect if construction_helpers::try_construct can be safely called for T and Args...
@@ -285,7 +286,7 @@ struct is_try_cloneable<
 template <typename T> inline constexpr bool is_try_cloneable_v = is_try_cloneable<T>::value;
 
 template <typename T, typename>
-result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage, const T &source) noexcept {
+result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage, const T &source) noexcept { RELOCO_UNSAFE("callers pass uninitialized storage of at least sizeof(T) bytes, aligned for T") {
   if constexpr (has_try_clone_at_v<T>) {
     return T::try_clone_at(alloc, storage, source);
   } else {
@@ -311,6 +312,7 @@ result<void> construction_helpers::try_clone_at(allocator_ref alloc, T *storage,
     return {};
 #endif
   }
+}
 }
 
 // Detect if construction_helpers::try_clone_at can be safely called for type T

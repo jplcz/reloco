@@ -297,9 +297,11 @@ public:
    */
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it was not moved from and is not null") constexpr T &unsafe_deref()
       const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
-    RELOCO_DEBUG_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
-    return *value_;
+    RELOCO_UNSAFE("callers ensure it was not moved from and is not null") {
+      RELOCO_DEBUG_ASSERT(!moved_from_, "checked_value: access after move");
+      RELOCO_DEBUG_ASSERT(value_ != nullptr, "checked_value: dereferencing a null pointer");
+      return *value_;
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE(

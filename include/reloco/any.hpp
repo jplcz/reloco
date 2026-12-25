@@ -352,16 +352,20 @@ public:
    */
   template <typename T>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it holds a T") T &unsafe_get() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
-    return *static_cast<T *>(vtable_->data(&storage_));
+    RELOCO_UNSAFE("callers ensure it holds a T") {
+      RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
+      return *static_cast<T *>(vtable_->data(&storage_));
+    }
   }
 
   /** @brief `const`-qualified overload of @ref unsafe_get. */
   template <typename T>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it holds a T") const T &unsafe_get() const & noexcept
       RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
-    return *static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)));
+    RELOCO_UNSAFE("callers ensure it holds a T") {
+      RELOCO_DEBUG_ASSERT(is<T>(), "any: unsafe_get<T>() called with an empty instance or the wrong T");
+      return *static_cast<const T *>(vtable_->data(const_cast<storage *>(&storage_)));
+    }
   }
 
   template <typename T>

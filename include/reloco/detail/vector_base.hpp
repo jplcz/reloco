@@ -199,7 +199,9 @@ inline constexpr vector_operations operations_for_trivial = {
  */
 RELOCO_UNSAFE("callers pass null or the operations table of an element type described by type")
 [[nodiscard]] inline bool can_relocate(const vector_operations *operations, const type_metadata &type) noexcept {
-  return type.is_trivially_relocatable() || (operations->move_range && operations->move_range_up);
+  RELOCO_UNSAFE("callers pass null or the operations table of an element type described by type") {
+    return type.is_trivially_relocatable() || (operations->move_range && operations->move_range_up);
+  }
 }
 
 // The four non-trivial range resolvers below all loop over
@@ -450,9 +452,11 @@ protected:
 
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void destroy_elements_base(const vector_operations *operations, const type_metadata &type) const noexcept {
-    if (data_ && operations) {
-      if (operations->destroy_range) {
-        operations->destroy_range(type, data_, 0, size_);
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (data_ && operations) {
+        if (operations->destroy_range) {
+          operations->destroy_range(type, data_, 0, size_);
+        }
       }
     }
   }
@@ -1142,15 +1146,17 @@ public:
    */
   [[nodiscard]] RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized")
       result<span<T>> try_append_for_overwrite(size_type count) & noexcept RELOCO_LIFETIMEBOUND {
-    const size_type old_size = this->size();
-    if (count > static_cast<size_type>(-1) - old_size) {
-      return reloco::unexpected(error::capacity_exceeded);
-    }
-    if (auto res = try_resize_for_overwrite(old_size + count); !res) {
-      return reloco::unexpected(res.error());
-    }
-    RELOCO_UNSAFE("the resize above made old_size + count live slots in data_") {
-      return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
+    RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized") {
+      const size_type old_size = this->size();
+      if (count > static_cast<size_type>(-1) - old_size) {
+        return reloco::unexpected(error::capacity_exceeded);
+      }
+      if (auto res = try_resize_for_overwrite(old_size + count); !res) {
+        return reloco::unexpected(res.error());
+      }
+      RELOCO_UNSAFE("the resize above made old_size + count live slots in data_") {
+        return span<T>(static_cast<T *>(this->data_), old_size + count).subspan(old_size);
+      }
     }
   }
 
@@ -1516,14 +1522,18 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") T &unsafe_at(size_type index) & noexcept
       RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
-    return static_cast<T *>(this->data_)[index];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
+      return static_cast<T *>(this->data_)[index];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const T &unsafe_at(size_type index) const & noexcept
       RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
-    return static_cast<const T *>(this->data_)[index];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(index < this->size_, "vector index out of bounds");
+      return static_cast<const T *>(this->data_)[index];
+    }
   }
 
   [[nodiscard]] T &front() & noexcept RELOCO_LIFETIMEBOUND {
@@ -1643,8 +1653,10 @@ public:
           "data_ is aligned to effective_alignment_v<T>: allocations ask the allocator for it (an allocator returns "
           "the alignment asked for), and inline and outline buffers are declared or asserted with it")
           const T *unsafe_data() const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
-    return static_cast<const T *>(this->data_);
+    RELOCO_UNSAFE("callers ensure it is not empty and do not keep the pointer past the next change") {
+      RELOCO_DEBUG_ASSERT(this->data_ != nullptr, "vector data is null");
+      return static_cast<const T *>(this->data_);
+    }
   }
 
 private:
@@ -1693,16 +1705,18 @@ protected:
   // Destroys all elements, handling the wrap-around
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void destroy_elements(const vector_operations *ops, const type_metadata &type) const noexcept {
-    if (len_ == 0 || !ops->destroy_range)
-      return;
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (len_ == 0 || !ops->destroy_range)
+        return;
 
-    if (const std::size_t tail = head_ + len_; tail <= cap_) {
-      // Contiguous
-      ops->destroy_range(type, data_, head_, tail);
-    } else {
-      // Wrapped: destroy [head, cap) and [0, tail % cap)
-      ops->destroy_range(type, data_, head_, cap_);
-      ops->destroy_range(type, data_, 0, tail - cap_);
+      if (const std::size_t tail = head_ + len_; tail <= cap_) {
+        // Contiguous
+        ops->destroy_range(type, data_, head_, tail);
+      } else {
+        // Wrapped: destroy [head, cap) and [0, tail % cap)
+        ops->destroy_range(type, data_, head_, cap_);
+        ops->destroy_range(type, data_, 0, tail - cap_);
+      }
     }
   }
 
@@ -1757,14 +1771,16 @@ protected:
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              heap_deque_base &&other) noexcept {
-    if (this == &other)
-      return;
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (this == &other)
+        return;
 
-    // Clean up current resources (destroys elements and deallocates heap)
-    deallocate_elements(ops, type);
+      // Clean up current resources (destroys elements and deallocates heap)
+      deallocate_elements(ops, type);
 
-    // Perform the move transfer
-    move_construct_from_base(std::move(other));
+      // Perform the move transfer
+      move_construct_from_base(std::move(other));
+    }
   }
 
   [[nodiscard]] static constexpr void *get_inline_storage() noexcept { return nullptr; }
@@ -1801,10 +1817,12 @@ protected:
 
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
-    if (data_ && len_ > 0) {
-      destroy_elements(ops, type);
-      len_ = 0;
-      head_ = 0;
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (data_ && len_ > 0) {
+        destroy_elements(ops, type);
+        len_ = 0;
+        head_ = 0;
+      }
     }
   }
 
@@ -1815,10 +1833,12 @@ protected:
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              inline_deque_base &&other) noexcept {
-    if (this == &other)
-      return;
-    destroy_elements(ops, type);
-    move_construct_from_base(ops, type, std::move(other));
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (this == &other)
+        return;
+      destroy_elements(ops, type);
+      move_construct_from_base(ops, type, std::move(other));
+    }
   }
 
   [[nodiscard]] constexpr void *get_inline_storage() const noexcept RELOCO_LIFETIMEBOUND { return data_; }
@@ -1846,10 +1866,12 @@ protected:
 
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void deallocate_elements(const vector_operations *ops, const type_metadata &type) noexcept {
-    if (data_ && len_ > 0) {
-      destroy_elements(ops, type);
-      len_ = 0;
-      head_ = 0;
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (data_ && len_ > 0) {
+        destroy_elements(ops, type);
+        len_ = 0;
+        head_ = 0;
+      }
     }
   }
 
@@ -1891,10 +1913,12 @@ protected:
   RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type")
   void move_assign_from_base(const vector_operations *ops, const type_metadata &type,
                              mixed_deque_base &&other) noexcept {
-    if (this == &other)
-      return;
-    deallocate_elements(ops, type);
-    move_construct_from_base(ops, type, std::move(other));
+    RELOCO_UNSAFE("callers pass the operations and metadata of this container's element type") {
+      if (this == &other)
+        return;
+      deallocate_elements(ops, type);
+      move_construct_from_base(ops, type, std::move(other));
+    }
   }
 
   [[nodiscard]] constexpr void *get_inline_storage() const noexcept { return inline_storage_; }

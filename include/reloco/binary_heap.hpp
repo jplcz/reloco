@@ -146,7 +146,6 @@ public:
       RELOCO_ASSERT(armed_, "peek_guard used after being moved from");
       return heap_.data_[0];
     }
-    const T &operator*() const && = delete;
     [[nodiscard]] const T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(**this); }
     [[nodiscard]] T *operator->() & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(**this); }
 

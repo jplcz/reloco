@@ -47,7 +47,9 @@ public:
   template <typename... Args>
   RELOCO_UNSAFE("callers ensure the slot is not initialized")
   [[nodiscard]] T &write(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
-    return *(new (&m_storage) T(std::forward<Args>(args)...));
+    RELOCO_UNSAFE("callers ensure the slot is not initialized") {
+      return *(new (&m_storage) T(std::forward<Args>(args)...));
+    }
   }
 
   /**
@@ -95,9 +97,11 @@ public:
    */
   RELOCO_UNSAFE("callers ensure the slot is initialized")
   [[nodiscard]] T extract() & noexcept {
-    T val = std::move(get_mut());
-    destroy(); // Optional depending on if T is trivially destructible, but good practice.
-    return val;
+    RELOCO_UNSAFE("callers ensure the slot is initialized") {
+      T val = std::move(get_mut());
+      destroy(); // Optional depending on if T is trivially destructible, but good practice.
+      return val;
+    }
   }
 
 private:

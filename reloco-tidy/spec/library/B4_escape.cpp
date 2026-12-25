@@ -46,8 +46,10 @@ void good_return_ref_to_static() { sink(b4_ref_ok::name().at(0)); }
 // case: bad out_param_escapes_local run
 namespace b4_out {
 RULES_UNSAFE("callers pass a pointer to a live int *") inline void get_ptr(int **out) {
-  int x = 1;
-  *out = &x; // expect: reloco-borrow
+  RULES_UNSAFE("callers pass a pointer to a live int *") {
+    int x = 1;
+    *out = &x; // expect: reloco-borrow
+  }
 }
 } // namespace b4_out
 void bad_out_param_escapes_local() {

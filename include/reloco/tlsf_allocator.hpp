@@ -157,9 +157,13 @@ private:
   };
 
   RELOCO_UNSAFE("callers pass a block header of a region of this context")
-  static std::size_t size_of(const detail::tlsf_block *b) noexcept { return b->size & ~free_bit; }
+  static std::size_t size_of(const detail::tlsf_block *b) noexcept {
+    RELOCO_UNSAFE("callers pass a block header of a region of this context") { return b->size & ~free_bit; }
+  }
   RELOCO_UNSAFE("callers pass a block header of a region of this context")
-  static bool is_free(const detail::tlsf_block *b) noexcept { return (b->size & free_bit) != 0; }
+  static bool is_free(const detail::tlsf_block *b) noexcept {
+    RELOCO_UNSAFE("callers pass a block header of a region of this context") { return (b->size & free_bit) != 0; }
+  }
   static std::byte *payload(detail::tlsf_block *b RELOCO_LIFETIMEBOUND) noexcept {
     RELOCO_UNSAFE("private: callers pass a block header inside one of this context's pools; the payload starts "
                   "header_size bytes after it, inside the same block") {

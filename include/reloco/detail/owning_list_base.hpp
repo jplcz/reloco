@@ -1215,12 +1215,14 @@ private:
   // Links `node` right after `last`, or at the front when `last` is null; used for in-order appends.
   RELOCO_UNSAFE("callers pass null or this list's last node, and a node of no list")
   void link_after(node_type *last, node_type &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    if (last == nullptr) {
-      queue_.push_front(node);
-    } else {
-      queue_.insert_after(*last, node);
+    RELOCO_UNSAFE("callers pass null or this list's last node, and a node of no list") {
+      if (last == nullptr) {
+        queue_.push_front(node);
+      } else {
+        queue_.insert_after(*last, node);
+      }
+      ++size_;
     }
-    ++size_;
   }
 
   // Nodes live in the allocator's memory and are only linked from queue_: the result is a link, not a borrow of *this.

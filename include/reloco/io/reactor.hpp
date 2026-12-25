@@ -1560,90 +1560,102 @@ private:
 
   RELOCO_UNSAFE("callers pass a node not linked into any queue")
   void append_local(node &n) const noexcept {
-    n.prev_ = tail_;
-    n.next_ = nullptr;
-    n.place_ = node::place::local;
-    if (tail_ != nullptr) {
-      tail_->next_ = &n;
-    } else {
-      head_ = &n;
+    RELOCO_UNSAFE("callers pass a node not linked into any queue") {
+      n.prev_ = tail_;
+      n.next_ = nullptr;
+      n.place_ = node::place::local;
+      if (tail_ != nullptr) {
+        tail_->next_ = &n;
+      } else {
+        head_ = &n;
+      }
+      tail_ = &n;
+      ++local_size_;
     }
-    tail_ = &n;
-    ++local_size_;
   }
   RELOCO_UNSAFE("callers pass a node linked into this reactor's local queue")
   void unlink_local(node &n) const noexcept {
-    if (n.prev_ != nullptr) {
-      n.prev_->next_ = n.next_;
-    } else {
-      head_ = n.next_;
+    RELOCO_UNSAFE("callers pass a node linked into this reactor's local queue") {
+      if (n.prev_ != nullptr) {
+        n.prev_->next_ = n.next_;
+      } else {
+        head_ = n.next_;
+      }
+      if (n.next_ != nullptr) {
+        n.next_->prev_ = n.prev_;
+      } else {
+        tail_ = n.prev_;
+      }
+      n.prev_ = nullptr;
+      n.next_ = nullptr;
+      n.place_ = node::place::none;
+      --local_size_;
     }
-    if (n.next_ != nullptr) {
-      n.next_->prev_ = n.prev_;
-    } else {
-      tail_ = n.prev_;
-    }
-    n.prev_ = nullptr;
-    n.next_ = nullptr;
-    n.place_ = node::place::none;
-    --local_size_;
   }
   // Readiness that remove_node() took off the incoming stack while looking for its node: held back until the next
   // drain_incoming(), so that what became ready during a poll() pass still waits for the next pass.
   RELOCO_UNSAFE("callers pass a node not linked into any queue")
   void append_held(node &n) const noexcept {
-    n.prev_ = held_tail_;
-    n.next_ = nullptr;
-    n.place_ = node::place::held;
-    if (held_tail_ != nullptr) {
-      held_tail_->next_ = &n;
-    } else {
-      held_head_ = &n;
+    RELOCO_UNSAFE("callers pass a node not linked into any queue") {
+      n.prev_ = held_tail_;
+      n.next_ = nullptr;
+      n.place_ = node::place::held;
+      if (held_tail_ != nullptr) {
+        held_tail_->next_ = &n;
+      } else {
+        held_head_ = &n;
+      }
+      held_tail_ = &n;
     }
-    held_tail_ = &n;
   }
   RELOCO_UNSAFE("callers pass a node linked into this reactor's held queue") void unlink_held(node &n) const noexcept {
-    if (n.prev_ != nullptr) {
-      n.prev_->next_ = n.next_;
-    } else {
-      held_head_ = n.next_;
+    RELOCO_UNSAFE("callers pass a node linked into this reactor's held queue") {
+      if (n.prev_ != nullptr) {
+        n.prev_->next_ = n.next_;
+      } else {
+        held_head_ = n.next_;
+      }
+      if (n.next_ != nullptr) {
+        n.next_->prev_ = n.prev_;
+      } else {
+        held_tail_ = n.prev_;
+      }
+      n.prev_ = nullptr;
+      n.next_ = nullptr;
+      n.place_ = node::place::none;
     }
-    if (n.next_ != nullptr) {
-      n.next_->prev_ = n.prev_;
-    } else {
-      held_tail_ = n.prev_;
-    }
-    n.prev_ = nullptr;
-    n.next_ = nullptr;
-    n.place_ = node::place::none;
   }
   RELOCO_UNSAFE("callers pass a node not linked into any queue")
   static void append_strand(const detail::strand_base &s, node &n) noexcept {
-    n.prev_ = s.tail_;
-    n.next_ = nullptr;
-    n.place_ = node::place::strand;
-    if (s.tail_ != nullptr) {
-      s.tail_->next_ = &n;
-    } else {
-      s.head_ = &n;
+    RELOCO_UNSAFE("callers pass a node not linked into any queue") {
+      n.prev_ = s.tail_;
+      n.next_ = nullptr;
+      n.place_ = node::place::strand;
+      if (s.tail_ != nullptr) {
+        s.tail_->next_ = &n;
+      } else {
+        s.head_ = &n;
+      }
+      s.tail_ = &n;
     }
-    s.tail_ = &n;
   }
   RELOCO_UNSAFE("callers pass a node linked into s's queue")
   static void unlink_strand(const detail::strand_base &s, node &n) noexcept {
-    if (n.prev_ != nullptr) {
-      n.prev_->next_ = n.next_;
-    } else {
-      s.head_ = n.next_;
+    RELOCO_UNSAFE("callers pass a node linked into s's queue") {
+      if (n.prev_ != nullptr) {
+        n.prev_->next_ = n.next_;
+      } else {
+        s.head_ = n.next_;
+      }
+      if (n.next_ != nullptr) {
+        n.next_->prev_ = n.prev_;
+      } else {
+        s.tail_ = n.prev_;
+      }
+      n.prev_ = nullptr;
+      n.next_ = nullptr;
+      n.place_ = node::place::none;
     }
-    if (n.next_ != nullptr) {
-      n.next_->prev_ = n.prev_;
-    } else {
-      s.tail_ = n.prev_;
-    }
-    n.prev_ = nullptr;
-    n.next_ = nullptr;
-    n.place_ = node::place::none;
   }
 
   /** @brief Moves what was pushed so far, oldest first, to the end of the held list. */
@@ -1679,24 +1691,26 @@ private:
    * queued or held.
    */
   RELOCO_UNSAFE("callers pass a node of this reactor") bool remove_node(node &n) const noexcept {
-    hold_incoming(); // not drain_incoming(): during a poll() pass, the pass's queue must not grow
-    bool removed = n.deferred_;
-    n.deferred_ = false;
-    if (n.place_ == node::place::local) {
-      unlink_local(n);
-      removed = true;
-    } else if (n.place_ == node::place::held) {
-      unlink_held(n);
-      removed = true;
-    } else if (n.place_ == node::place::strand) {
-      unlink_strand(*n.strand_.to, n);
-      removed = true;
+    RELOCO_UNSAFE("callers pass a node of this reactor") {
+      hold_incoming(); // not drain_incoming(): during a poll() pass, the pass's queue must not grow
+      bool removed = n.deferred_;
+      n.deferred_ = false;
+      if (n.place_ == node::place::local) {
+        unlink_local(n);
+        removed = true;
+      } else if (n.place_ == node::place::held) {
+        unlink_held(n);
+        removed = true;
+      } else if (n.place_ == node::place::strand) {
+        unlink_strand(*n.strand_.to, n);
+        removed = true;
+      }
+      if (removed) {
+        // Only now that it is in no queue: a post() from here on queues it afresh.
+        n.state_.store(0, std::memory_order_release);
+      }
+      return removed;
     }
-    if (removed) {
-      // Only now that it is in no queue: a post() from here on queues it afresh.
-      n.state_.store(0, std::memory_order_release);
-    }
-    return removed;
   }
 
   /** @brief Runs the oldest dispatchable node. Returns whether a callback ran. Lock held on entry and exit. */
@@ -1774,25 +1788,27 @@ private:
   /** @brief If @p n's callback is running: from the destructor inside that very callback, mark the frame so
    * the dispatcher leaves @p n alone; from another thread, wait for the callback to return. */
   RELOCO_UNSAFE("callers pass a node of this reactor") void settle(guard &, node &n, bool destroying) const noexcept {
-    if (!n.running_) {
-      return;
-    }
-    // a node with a frame belongs to a running dispatch whose frame object outlives it
+    RELOCO_UNSAFE("callers pass a node of this reactor") {
+      if (!n.running_) {
+        return;
+      }
+      // a node with a frame belongs to a running dispatch whose frame object outlives it
 
-    auto &f = static_cast<frame &>(*n.frame_);
+      auto &f = static_cast<frame &>(*n.frame_);
 
-    if (f.thread == sync::current_thread()) {
+      if (f.thread == sync::current_thread()) {
+        if (destroying) {
+          f.destroyed = true;
+        }
+        return;
+      }
       if (destroying) {
-        f.destroyed = true;
+        ++waiters_;
+        while (n.running_) {
+          done_cv_.wait(lock_, nullopt);
+        }
+        --waiters_;
       }
-      return;
-    }
-    if (destroying) {
-      ++waiters_;
-      while (n.running_) {
-        done_cv_.wait(lock_, nullopt);
-      }
-      --waiters_;
     }
   }
 

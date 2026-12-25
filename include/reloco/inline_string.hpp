@@ -283,14 +283,18 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") reference
       unsafe_at(size_type pos) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
+      return data_[pos];
+    }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") const_reference
       unsafe_at(size_type pos) const & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
-    return data_[pos];
+    RELOCO_UNSAFE("callers pass an index below size()") {
+      RELOCO_DEBUG_ASSERT(pos < size_, "string index out of bounds");
+      return data_[pos];
+    }
   }
 
   [[nodiscard]] reference front() & noexcept RELOCO_LIFETIMEBOUND {
@@ -317,8 +321,10 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
       unsafe_front() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty string");
-    return data_[0];
+    RELOCO_UNSAFE("callers ensure it is not empty") {
+      RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty string");
+      return data_[0];
+    }
   }
 
   [[nodiscard]] reference back() & noexcept RELOCO_LIFETIMEBOUND {
@@ -349,8 +355,10 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") reference
       unsafe_back() & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty string");
-    return data_[size_ - 1];
+    RELOCO_UNSAFE("callers ensure it is not empty") {
+      RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty string");
+      return data_[size_ - 1];
+    }
   }
 
   [[nodiscard]] const_pointer data() const & noexcept RELOCO_LIFETIMEBOUND { return data_; }

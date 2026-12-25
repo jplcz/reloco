@@ -6,7 +6,8 @@
 //
 //  * a block marked RELOCO_UNSAFE("reason"), `[[clang::annotate("reloco_unsafe", "reason")]] { ... }` (Rust:
 //    `unsafe { ... }`);
-//  * a function marked the same way (Rust: `unsafe fn`): its body is unsafe code, and calling it is unsafe;
+//  * a function marked the same way (Rust: `unsafe fn`): calling it is unsafe. Its body is not unsafe code (Rust 2024:
+//    `unsafe_op_in_unsafe_fn`): an unsafe operation there needs its own block, which says why that operation is sound;
 //
 // Nothing else is unsafe code: not a function's name or namespace, not Clang's `unsafe_buffer_usage` attribute or
 // pragma (they silence a warning about pointer arithmetic and vouch for nothing else). Unsafe code only permits the
@@ -51,8 +52,17 @@ const clang::AnnotateAttr *unsafeMark(const clang::Decl *d);
 // The reason a RELOCO_UNSAFE mark gives, trimmed; empty when it gives none.
 llvm::StringRef unsafeReason(const clang::AnnotateAttr *a);
 
-// The declaration is an unsafe function (RELOCO_UNSAFE), or is inside one.
+// The declaration is an unsafe function (RELOCO_UNSAFE), or is inside one: what its signature states (raw handles carry
+// no lifetime) and what calling it needs. Not an unsafe context for its body (Rust 2024).
 bool inUnsafeTier(const clang::Decl *d);
+
+// The unsafe function the declaration is, or is written inside (its body, a lambda or local class there), and its
+// mark; null when there is none. The definition, when one is visible.
+struct UnsafeFn {
+  const clang::FunctionDecl *fn = nullptr;
+  const clang::AnnotateAttr *mark = nullptr;
+};
+UnsafeFn unsafeFunctionOf(const clang::Decl *d);
 
 // Calling @p fd needs unsafe code: it is itself an unsafe function (RELOCO_UNSAFE on a declaration of it or of its
 // pattern). Being written inside one does not count: a closure or a local class's member there is safe to call, as

@@ -51,7 +51,7 @@ namespace mob {
 inline toy::box<int> &mut_ref() {
   RULES_UNSAFE("one thread calls it, and each caller ends its use before the next call") {
     static toy::box<int> global = toy::box<int>::make(0);
-    return global;
+    return *&global; // edition 2024: `&mut *&raw mut GLOBAL`, as `&mut GLOBAL` is denied (static_mut_refs)
   }
 }
 } // namespace mob

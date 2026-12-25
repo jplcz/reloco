@@ -412,8 +412,6 @@ public:
    */
   class RELOCO_POINTER ref_guard {
   public:
-    RELOCO_BLOCK_RVALUE_ACCESS(T);
-
     ref_guard(ref_guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     ref_guard(const ref_guard &) = delete;
     ref_guard &operator=(ref_guard &&) = delete;
@@ -538,8 +536,6 @@ public:
    */
   class RELOCO_POINTER mut_guard {
   public:
-    RELOCO_BLOCK_RVALUE_ACCESS(T);
-
     mut_guard(mut_guard &&other) noexcept : cell_(other.cell_) { other.cell_ = nullptr; }
     mut_guard(const mut_guard &) = delete;
     mut_guard &operator=(mut_guard &&) = delete;

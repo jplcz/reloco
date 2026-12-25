@@ -82,7 +82,7 @@ public:
   }
 
   /** @brief Adds a note (a string literal) as the newest one; drops the oldest if full. */
-  constexpr error_chain &with_context(const char *RELOCO_STATIC_STR text) & noexcept {
+  constexpr error_chain &with_context(const char *RELOCO_STATIC_STR text) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(text != nullptr, "error_chain note must not be null");
     if (count_ == Depth) {
       for (std::size_t i = 1; i < Depth; ++i) {
@@ -96,7 +96,8 @@ public:
     return *this;
   }
 
-  [[nodiscard]] constexpr error_chain &&with_context(const char *RELOCO_STATIC_STR text) && noexcept {
+  [[nodiscard]] constexpr error_chain &&
+  with_context(const char *RELOCO_STATIC_STR text) && noexcept RELOCO_LIFETIMEBOUND {
     with_context(text);
     return std::move(*this);
   }

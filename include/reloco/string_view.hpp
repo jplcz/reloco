@@ -717,16 +717,18 @@ public:
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const_reference
-      unsafe_front() const noexcept RELOCO_LIFETIMEBOUND {
+      unsafe_front() const noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty string_view");
     return data_[0];
   }
+}
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr const_reference
-      unsafe_back() const noexcept RELOCO_LIFETIMEBOUND {
+      unsafe_back() const noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty string_view");
     return data_[size_ - 1];
   }
+}
 
   [[nodiscard]] constexpr basic_string_view substr(size_type pos = 0, size_type count = npos) const noexcept {
     RELOCO_ASSERT(pos <= size(), "substr position out of bounds");

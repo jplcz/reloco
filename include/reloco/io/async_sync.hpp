@@ -271,8 +271,6 @@ public:
     }
   }
   [[nodiscard]] T *operator->() const & noexcept RELOCO_LIFETIMEBOUND { return std::addressof(**this); }
-  T &operator*() const && = delete;
-  T *operator->() const && = delete;
 
 private:
   friend class async_mutex<Reactor, T>;

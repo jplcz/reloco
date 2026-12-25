@@ -2,12 +2,14 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// Rule X1: the one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block or function. It
-// permits the unsafe operations (raw pointer dereference, pointer arithmetic, raw allocation, calls to unsafe
-// functions); it switches no other check off, so a borrow error inside it is still reported. A function is unsafe
+// Rule X1: the one exemption is unsafe code, as Rust's `unsafe`: a RELOCO_UNSAFE("reason") block. It permits the
+// unsafe operations (raw pointer dereference, pointer arithmetic, raw allocation, calls to unsafe functions); it
+// switches no other check off, so a borrow error inside it is still reported. A RELOCO_UNSAFE function makes calling
+// it unsafe, not its body: the body marks its own unsafe operations with blocks (Rust 2024). A function is unsafe
 // only by its mark: not by its name or namespace. A single report may be silenced with NOLINT and a reason.
 //
-// Rust:      unsafe blocks and unsafe fn; the borrow checker runs inside both.
+// Rust:      unsafe blocks and unsafe fn; the borrow checker runs inside both. Edition 2024: unsafe_op_in_unsafe_fn
+//            is denied, so an unsafe fn's body needs its own unsafe blocks.
 // Derived:   nothing: the mark is the only annotation the analyzer trusts without checking.
 
 #include "rules.hpp"
@@ -36,7 +38,9 @@ void bad_unsafe_block_is_still_borrow_checked() {
 }
 
 // case: good unsafe_function_called_from_unsafe_block run
-RELOCO_UNSAFE("callers pass a non-null pointer to a live int") inline int read_raw(const int *p) { return *p; }
+RELOCO_UNSAFE("callers pass a non-null pointer to a live int") inline int read_raw(const int *p) {
+  RELOCO_UNSAFE("callers pass a non-null pointer to a live int") { return *p; }
+}
 void good_unsafe_function_called_from_unsafe_block() {
   const int x = 4;
   RELOCO_UNSAFE("&x is a live int") { sink(read_raw(&x)); }

@@ -94,7 +94,7 @@ RELOCO_API result<std::size_t> arena_allocator_context::expand_in_place(void *pt
 }
 
 RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std::size_t old_size, std::size_t new_size,
-                                                                 std::size_t alignment) const noexcept {
+                                                                 std::size_t alignment) const noexcept { RELOCO_UNSAFE("callers pass null or a live block this allocator returned, with its size, and use only the result afterwards") {
   if (ptr == nullptr)
     return allocate(new_size, alignment);
   RELOCO_UNSAFE(
@@ -117,6 +117,7 @@ RELOCO_API result<mem_block> arena_allocator_context::reallocate(void *ptr, std:
     // The old allocation is left in place: it is no longer the newest, so freeing it would do nothing.
     return moved;
   }
+}
 }
 
 RELOCO_API void arena_allocator_context::rewind(arena_mark m) noexcept {

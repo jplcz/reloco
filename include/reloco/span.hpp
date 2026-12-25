@@ -1083,10 +1083,11 @@ public:
    * @brief Accesses an element with a debug-only bounds check.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unsafe_at(
-      std::size_t idx) const & noexcept {
+      std::size_t idx) const & noexcept { RELOCO_UNSAFE("callers pass an index below size()") {
     RELOCO_DEBUG_ASSERT(idx < m_size, "span index out of bounds");
     return m_ptr[idx];
   }
+}
 
   /**
    * @brief Accesses an element with no check at all, in any build mode.
@@ -1096,9 +1097,10 @@ public:
    * behavior.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass an index below size()") constexpr T &unchecked_at(
-      std::size_t idx) const & noexcept {
+      std::size_t idx) const & noexcept { RELOCO_UNSAFE("callers pass an index below size()") {
     return m_ptr[idx];
   }
+}
 
   [[nodiscard]] result<T &> try_front() const & noexcept {
     if (empty())
@@ -1127,17 +1129,19 @@ public:
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_front() const & noexcept
- {
+ { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(!empty(), "front() called on empty span");
     return *m_ptr;
   }
+}
 
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure it is not empty") constexpr T &unsafe_back() const & noexcept
- {
+ { RELOCO_UNSAFE("callers ensure it is not empty") {
     RELOCO_DEBUG_ASSERT(!empty(), "back() called on empty span");
     return m_ptr[m_size - 1];
   }
+}
 
 
   [[nodiscard]] constexpr span<T> first(std::size_t count) const & noexcept {
@@ -1212,7 +1216,7 @@ public:
    */
   template <typename U>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure every value read through the result is a valid U and aliasing is allowed")
-      span<U> unsafe_cast_to() const & noexcept {
+      span<U> unsafe_cast_to() const & noexcept { RELOCO_UNSAFE("callers ensure every value read through the result is a valid U and aliasing is allowed") {
     using From = std::remove_cv_t<T>;
     using To = std::remove_cv_t<U>;
     static_assert(!std::is_const_v<T> || std::is_const_v<U>, "cast_to cannot drop const");
@@ -1223,6 +1227,7 @@ public:
     // Same bytes, smaller unit, count scaled accordingly.
     return span<U>(reinterpret_cast<U *>(m_ptr), m_size * (sizeof(From) / sizeof(To)));
   }
+}
 
   /// `char` view of the same memory (`span<const char>` for const `T`).
   [[nodiscard]] auto as_chars() const & noexcept {

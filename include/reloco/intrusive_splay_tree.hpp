@@ -249,8 +249,10 @@ public:
    */
   RELOCO_UNSAFE("callers pass a node linked into this tree")
   void remove(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
-    RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_splay_tree::remove: node is not linked");
-    unlink(node);
+    RELOCO_UNSAFE("callers pass a node linked into this tree") {
+      RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_splay_tree::remove: node is not linked");
+      unlink(node);
+    }
   }
   void remove(T &&node) & noexcept = delete;
 
@@ -320,29 +322,31 @@ private:
    * into *this* tree.
    */
   RELOCO_UNSAFE("callers pass a node of this tree") void splay(T *x) noexcept {
-    while (hook_of(*x).parent != nullptr) {
-      T *parent = hook_of(*x).parent;
-      T *grandparent = hook_of(*parent).parent;
-      if (grandparent == nullptr) {
-        if (x == hook_of(*parent).left)
+    RELOCO_UNSAFE("callers pass a node of this tree") {
+      while (hook_of(*x).parent != nullptr) {
+        T *parent = hook_of(*x).parent;
+        T *grandparent = hook_of(*parent).parent;
+        if (grandparent == nullptr) {
+          if (x == hook_of(*parent).left)
+            rotate_right(parent);
+          else
+            rotate_left(parent);
+        } else if (x == hook_of(*parent).left && parent == hook_of(*grandparent).left) {
+          rotate_right(grandparent);
           rotate_right(parent);
-        else
+        } else if (x == hook_of(*parent).right && parent == hook_of(*grandparent).right) {
+          rotate_left(grandparent);
           rotate_left(parent);
-      } else if (x == hook_of(*parent).left && parent == hook_of(*grandparent).left) {
-        rotate_right(grandparent);
-        rotate_right(parent);
-      } else if (x == hook_of(*parent).right && parent == hook_of(*grandparent).right) {
-        rotate_left(grandparent);
-        rotate_left(parent);
-      } else if (x == hook_of(*parent).right && parent == hook_of(*grandparent).left) {
-        rotate_left(parent);
-        rotate_right(grandparent);
-      } else {
-        rotate_right(parent);
-        rotate_left(grandparent);
+        } else if (x == hook_of(*parent).right && parent == hook_of(*grandparent).left) {
+          rotate_left(parent);
+          rotate_right(grandparent);
+        } else {
+          rotate_right(parent);
+          rotate_left(grandparent);
+        }
       }
+      this->root_ = x;
     }
-    this->root_ = x;
   }
 
   /**
@@ -354,40 +358,44 @@ private:
    */
   RELOCO_UNSAFE("callers pass two detached subtrees of this tree, every key of left below every key of right")
   [[nodiscard]] T *join(T *left, T *right) noexcept {
-    if (left == nullptr)
-      return right;
-    if (right == nullptr)
-      return left;
-    hook_of(*left).parent = nullptr;
-    this->root_ = left; // so splay()'s loop/root bookkeeping stays confined to this detached subtree
-    T *new_root = this->rightmost(left);
-    splay(new_root);
-    hook_of(*new_root).right = right;
-    hook_of(*right).parent = new_root;
-    return new_root;
+    RELOCO_UNSAFE("callers pass two detached subtrees of this tree, every key of left below every key of right") {
+      if (left == nullptr)
+        return right;
+      if (right == nullptr)
+        return left;
+      hook_of(*left).parent = nullptr;
+      this->root_ = left; // so splay()'s loop/root bookkeeping stays confined to this detached subtree
+      T *new_root = this->rightmost(left);
+      splay(new_root);
+      hook_of(*new_root).right = right;
+      hook_of(*right).parent = new_root;
+      return new_root;
+    }
   }
 
   // Called by `detail::intrusive_bst_base` (a friend) -- see this class's
   // `friend base_type;` declaration above.
   RELOCO_UNSAFE("callers pass a node linked into this tree")
   void unlink(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    splay(&node);
-    T *left = hook_of(node).left;
-    T *right = hook_of(node).right;
-    if (left != nullptr)
-      hook_of(*left).parent = nullptr;
-    if (right != nullptr)
-      hook_of(*right).parent = nullptr;
-    this->root_ = join(left, right);
-    if (this->root_ != nullptr)
-      hook_of(*this->root_).parent = nullptr;
+    RELOCO_UNSAFE("callers pass a node linked into this tree") {
+      splay(&node);
+      T *left = hook_of(node).left;
+      T *right = hook_of(node).right;
+      if (left != nullptr)
+        hook_of(*left).parent = nullptr;
+      if (right != nullptr)
+        hook_of(*right).parent = nullptr;
+      this->root_ = join(left, right);
+      if (this->root_ != nullptr)
+        hook_of(*this->root_).parent = nullptr;
 
-    auto &hz = hook_of(node);
-    hz.parent = nullptr;
-    hz.left = nullptr;
-    hz.right = nullptr;
-    hz.linked = false;
-    --this->size_;
+      auto &hz = hook_of(node);
+      hz.parent = nullptr;
+      hz.left = nullptr;
+      hz.right = nullptr;
+      hz.linked = false;
+      --this->size_;
+    }
   }
 
   // Called by `detail::intrusive_bst_base` (a friend) during

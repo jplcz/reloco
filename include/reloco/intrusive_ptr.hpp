@@ -340,8 +340,10 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass null or an object one of whose references they own") static void drop(T *ptr) noexcept {
-    if (ptr != nullptr)
-      traits::release(*ptr);
+    RELOCO_UNSAFE("callers pass null or an object one of whose references they own") {
+      if (ptr != nullptr)
+        traits::release(*ptr);
+    }
   }
 
   T *ptr_{nullptr};
@@ -522,7 +524,9 @@ template <typename T, typename... Args>
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or points at an object that is a T (a downcast is not checked)")
 intrusive_ptr<T> static_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  return intrusive_ptr<T>::unsafe_retain(static_cast<T *>(const_cast<U *>(other.get())));
+  RELOCO_UNSAFE("callers ensure other is empty or points at an object that is a T (a downcast is not checked)") {
+    return intrusive_ptr<T>::unsafe_retain(static_cast<T *>(const_cast<U *>(other.get())));
+  }
 }
 
 template <typename T, typename U> intrusive_ptr<T> dynamic_pointer_cast(const intrusive_ptr<U> &other) noexcept {
@@ -537,7 +541,9 @@ template <typename T, typename U> intrusive_ptr<T> dynamic_pointer_cast(const in
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
 intrusive_ptr<T> const_pointer_cast(const intrusive_ptr<U> &other) noexcept {
-  return intrusive_ptr<T>::unsafe_retain(const_cast<T *>(other.get()));
+  RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed") {
+    return intrusive_ptr<T>::unsafe_retain(const_cast<T *>(other.get()));
+  }
 }
 
 /** @brief `intrusive_ptr<T>` only holds a `T *`; relocating it never

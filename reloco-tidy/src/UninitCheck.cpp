@@ -407,8 +407,8 @@ void UninitCheck::check(const MatchFinder::MatchResult &result) {
   if (vars.empty())
     return;
 
-  const bool unsafeFn = inUnsafeTier(fn);
-  auto inUnsafe = [&](SourceLocation loc) { return unsafeFn || regions_->contains(sm, loc); };
+  // Unsafe code is a block (Rust 2024: an unsafe function's body is not unsafe code).
+  auto inUnsafe = [&](SourceLocation loc) { return regions_->contains(sm, loc); };
   auto varOf = [&](const Expr *e) -> const VarDecl * {
     e = e->IgnoreParens();
     // `u.m = v` on a union variable initializes it: the written member becomes the active one (Rust: writing a union

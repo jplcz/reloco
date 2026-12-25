@@ -210,7 +210,9 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers write every new element before reading it: the new elements are "
       "uninitialized") static result<sso_vector> try_create_for_overwrite(size_type count) noexcept {
-    return try_allocate_for_overwrite(default_allocator(), count);
+    RELOCO_UNSAFE("callers write every new element before reading it: the new elements are uninitialized") {
+      return try_allocate_for_overwrite(default_allocator(), count);
+    }
   }
 
   /** @brief `try_allocate_from` using the default allocator. */

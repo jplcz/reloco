@@ -516,17 +516,21 @@ public:
    * @pre `has_value()`; violating it is undefined behavior. Rvalues are deleted so no reference outlives the object.
    */
   RELOCO_UNSAFE("callers ensure a value is present (has_value())")
-  [[nodiscard]] constexpr T &unchecked_value() & noexcept RELOCO_LIFETIMEBOUND { return m_value; }
+  [[nodiscard]] constexpr T &unchecked_value() & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure a value is present (has_value())") { return m_value; }
+}
   RELOCO_UNSAFE("callers ensure a value is present (has_value())")
-  [[nodiscard]] constexpr const T &unchecked_value() const & noexcept RELOCO_LIFETIMEBOUND { return m_value; }
+  [[nodiscard]] constexpr const T &unchecked_value() const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure a value is present (has_value())") { return m_value; }
+}
   T &unchecked_value() && = delete;
   const T &unchecked_value() const && = delete;
 
   /** @brief Error access with no check. @pre `!has_value()`. */
   RELOCO_UNSAFE("callers ensure an error is present (!has_value())")
-  [[nodiscard]] constexpr E &unchecked_error() & noexcept RELOCO_LIFETIMEBOUND { return m_error; }
+  [[nodiscard]] constexpr E &unchecked_error() & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure an error is present (!has_value())") { return m_error; }
+}
   RELOCO_UNSAFE("callers ensure an error is present (!has_value())")
-  [[nodiscard]] constexpr const E &unchecked_error() const & noexcept RELOCO_LIFETIMEBOUND { return m_error; }
+  [[nodiscard]] constexpr const E &unchecked_error() const & noexcept RELOCO_LIFETIMEBOUND { RELOCO_UNSAFE("callers ensure an error is present (!has_value())") { return m_error; }
+}
   E &unchecked_error() && = delete;
   const E &unchecked_error() const && = delete;
 

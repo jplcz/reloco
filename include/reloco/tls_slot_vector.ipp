@@ -43,5 +43,5 @@ RELOCO_API tls_destroy_fn tls_slot_table::destroy_for(std::size_t index) noexcep
 RELOCO_API void *tls_local_state_traits<void>::get() noexcept { return ptr_; }
 
 // The type-erased slot value of the void specialisation.
-RELOCO_API void tls_local_state_traits<void>::set(void *ptr) noexcept { ptr_ = ptr; }
+RELOCO_API void tls_local_state_traits<void>::set(void *ptr RELOCO_REQUIRE_STATIC) noexcept { ptr_ = ptr; }
 #endif

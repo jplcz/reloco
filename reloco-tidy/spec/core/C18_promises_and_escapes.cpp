@@ -9,9 +9,13 @@
 // reads an argument as whatever type it names. A promise attribute on a function (assume_aligned, returns_nonnull,
 // nonnull, alloc_size, alloc_align) is trusted the same way: it carries the reason it holds, in
 // annotate("reloco_unsafe_attr", "why"), which reloco's macros for them take (Rust 2024's unsafe attributes).
+// So does a definition that makes its own symbol: an extern "C" function or variable with external linkage, an asm
+// label, an alias, or a named section. Another definition of the same name, or a section the linker does not expect,
+// is undefined behaviour no check sees; the reason may sit on any declaration of it, such as a header's.
 //
 // Rust:      core::hint::assert_unchecked, unreachable_unchecked and asm! are unsafe; there is no longjmp, and
-//            VaList::arg is unsafe.
+//            VaList::arg is unsafe. Edition 2024: #[unsafe(no_mangle)], #[unsafe(export_name)],
+//            #[unsafe(link_section)].
 // Prevents:  a false promise turning into a removed bounds check; leaked or double-freed resources across a
 //            longjmp; an argument read as the wrong type.
 // Instead:   RELOCO_ASSERT checks the condition, so a false one stops the program instead of being trusted.
@@ -120,3 +124,33 @@ first() {
 void good_promise_attribute_with_a_reason() {
   RULES_UNSAFE("first() points into pool") { sink(*c18_attr2::first()); }
 }
+
+// case: bad exported_symbols_without_a_reason
+// `#[no_mangle] pub extern "C" fn`, `#[link_section]`, `#[export_name]`: edition 2024 requires `unsafe(...)`.
+extern "C" inline int c18_exported(int x) { return x + 1; } // expect: reloco-unsafe
+extern "C" {
+inline int c18_exported_value = 3; // expect: reloco-unsafe
+}
+[[gnu::section(".data.c18")]] inline int c18_placed = 1; // expect: reloco-unsafe
+inline int c18_renamed() asm("c18_renamed_symbol");
+inline int c18_renamed() { return 2; } // expect: reloco-unsafe
+void bad_exported_symbols_without_a_reason() {
+  RULES_UNSAFE("c18_exported_value and c18_placed are read on one thread") {
+    sink(c18_exported(c18_exported_value) + c18_placed + c18_renamed());
+  }
+}
+
+// case: good exported_symbols_with_a_reason run
+// The reason on the definition, or on a declaration of it (a header's), as `#[unsafe(no_mangle)]` gives one.
+extern "C" __attribute__((annotate("reloco_unsafe_attr", "the one definition of the plugin's entry point"))) inline int
+c18_entry(int x) {
+  return x * 2;
+}
+extern "C" __attribute__((annotate("reloco_unsafe_attr", "the loader's public name, defined once"))) int
+c18_declared(int x);
+extern "C" inline int c18_declared(int x) { return x - 1; }
+extern "C" int c18_imported(int x); // a declaration: what defines it vouches for it
+extern "C" {
+static int c18_internal(int x) { return x; } // internal linkage: no symbol to clash with
+}
+void good_exported_symbols_with_a_reason() { sink(c18_entry(2) + c18_declared(2) + c18_internal(1)); }

@@ -230,30 +230,33 @@ public:
       "callers pass null or a live block this allocator returned, with its size, and use only the result afterwards")
       result<mem_block> try_reallocate_block(void *ptr, std::size_t old_size, std::size_t new_size,
                                              std::size_t alignment) const noexcept {
-    if (find_bucket(old_size) == bucket_count) {
-      // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
-      // generic copy below still works (deallocate_block releases the old block to upstream_), since
-      // reallocate is optional for an allocator.
-      RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; its size class says upstream_ "
-                    "handed it out directly, with old_size") {
-        if (upstream_.can_reallocate())
-          return upstream_.reallocate(ptr, old_size, new_size, alignment);
+    RELOCO_UNSAFE("callers pass null or a live block this allocator returned, with its size, and use only the result "
+                  "afterwards") {
+      if (find_bucket(old_size) == bucket_count) {
+        // The old block belongs to upstream_, not to any bucket: let upstream_ resize it when it can. Otherwise the
+        // generic copy below still works (deallocate_block releases the old block to upstream_), since
+        // reallocate is optional for an allocator.
+        RELOCO_UNSAFE("this function's contract: ptr is a live block of this context; its size class says upstream_ "
+                      "handed it out directly, with old_size") {
+          if (upstream_.can_reallocate())
+            return upstream_.reallocate(ptr, old_size, new_size, alignment);
+        }
       }
-    }
 
-    // Generic allocate/copy/deallocate scheme: route the new size through
-    // this same context (it may land in a different bucket, the same
-    // bucket, or upstream_ directly, exactly like a fresh allocate()
-    // would), preserve the overlapping bytes, and release the old block.
-    auto new_block = try_allocate_block(new_size, alignment);
-    if (!new_block)
+      // Generic allocate/copy/deallocate scheme: route the new size through
+      // this same context (it may land in a different bucket, the same
+      // bucket, or upstream_ directly, exactly like a fresh allocate()
+      // would), preserve the overlapping bytes, and release the old block.
+      auto new_block = try_allocate_block(new_size, alignment);
+      if (!new_block)
+        return new_block;
+      RELOCO_UNSAFE("this function's contract: ptr is a live block of this context with old_size bytes; the new block "
+                    "holds at least new_size, and the copy covers the smaller") {
+        std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
+      }
+      deallocate_block(ptr, old_size);
       return new_block;
-    RELOCO_UNSAFE("this function's contract: ptr is a live block of this context with old_size bytes; the new block "
-                  "holds at least new_size, and the copy covers the smaller") {
-      std::memcpy(new_block->ptr, ptr, old_size < new_size ? old_size : new_size);
     }
-    deallocate_block(ptr, old_size);
-    return new_block;
   }
 
 private:

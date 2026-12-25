@@ -292,7 +292,9 @@ struct ring_ctx {
   int *page;
 };
 RELOCO_UNSAFE("c points at a ring_ctx; page outlives it")
-inline void ring_init(ring_ctx *c, int *page) { c->page = page; }
+inline void ring_init(ring_ctx *c, int *page) {
+  RULES_UNSAFE("c points at a ring_ctx; page outlives it") { c->page = page; }
+}
 class RELOCO_POINTER ring {
 public:
   static ring mount(int &page RELOCO_LIFETIMEBOUND) noexcept {

@@ -82,10 +82,12 @@ namespace reloco {
  */
 RELOCO_UNSAFE("callers pass a pointer to at least bytes writable bytes")
 inline void secure_wipe(void *ptr, std::size_t bytes) noexcept {
-  if (ptr == nullptr || bytes == 0) {
-    return;
+  RELOCO_UNSAFE("callers pass a pointer to at least bytes writable bytes") {
+    if (ptr == nullptr || bytes == 0) {
+      return;
+    }
+    RELOCO_SECURE_WIPE_IMPL(ptr, bytes);
   }
-  RELOCO_SECURE_WIPE_IMPL(ptr, bytes);
 }
 
 /**

@@ -113,6 +113,27 @@ bool inUnsafeTier(const Decl *d) {
   return false;
 }
 
+UnsafeFn unsafeFunctionOf(const Decl *d) {
+  for (const Decl *c = d; c && !llvm::isa<TranslationUnitDecl>(c);) {
+    const FunctionDecl *fd = llvm::dyn_cast<FunctionDecl>(c);
+    if (const auto *ft = llvm::dyn_cast<FunctionTemplateDecl>(c))
+      fd = ft->getTemplatedDecl();
+    if (fd) {
+      const FunctionDecl *pattern = fd->getTemplateInstantiationPattern();
+      for (const FunctionDecl *f : {fd, pattern})
+        if (f)
+          for (const FunctionDecl *r : f->redecls())
+            if (const AnnotateAttr *m = unsafeMark(r)) {
+              const FunctionDecl *def = f->getDefinition();
+              return {def ? def : f, m};
+            }
+    }
+    const DeclContext *dc = c->getLexicalDeclContext();
+    c = dc ? Decl::castFromDeclContext(dc) : nullptr;
+  }
+  return {};
+}
+
 bool unsafeToCall(const clang::FunctionDecl *fd) {
   if (!fd)
     return false;

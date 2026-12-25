@@ -209,9 +209,11 @@ public:
   RELOCO_BEGIN_ALLOW_USE_AFTER_DESTROY
   RELOCO_UNSAFE("callers pass a node alloc allocated for type, whose payload is destroyed; it is freed once")
   static void deallocate_node(allocator_ref alloc, header *node, const type_metadata &type) noexcept {
-    node->~header();
+    RELOCO_UNSAFE("callers pass a node alloc allocated for type, whose payload is destroyed; it is freed once") {
+      node->~header();
 
-    alloc.deallocate(node, node_size(type));
+      alloc.deallocate(node, node_size(type));
+    }
   }
   RELOCO_END_ALLOW_USE_AFTER_DESTROY
 };

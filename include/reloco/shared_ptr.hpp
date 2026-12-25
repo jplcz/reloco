@@ -316,8 +316,10 @@ public:
   template <typename U>
   RELOCO_UNSAFE("callers pass null or a pointer into the object other owns")
   inline shared_ptr(const shared_ptr<U> &other, T *ptr) noexcept : ptr_(ptr), block_(other.block_) {
-    if (block_ != nullptr)
-      block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    RELOCO_UNSAFE("callers pass null or a pointer into the object other owns") {
+      if (block_ != nullptr)
+        block_->shared_count_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
 
   constexpr shared_ptr(shared_ptr &&other) noexcept : ptr_(other.ptr_), block_(other.block_) {
@@ -566,10 +568,12 @@ public:
    */
   RELOCO_UNSAFE("callers adopt or release the returned reference exactly once")
   [[nodiscard]] reloco_shared_ref unsafe_release() noexcept {
-    reloco_shared_ref ref{const_cast<std::remove_cv_t<T> *>(ptr_), block_};
-    ptr_ = nullptr;
-    block_ = nullptr;
-    return ref;
+    RELOCO_UNSAFE("callers adopt or release the returned reference exactly once") {
+      reloco_shared_ref ref{const_cast<std::remove_cv_t<T> *>(ptr_), block_};
+      ptr_ = nullptr;
+      block_ = nullptr;
+      return ref;
+    }
   }
 
   /**
@@ -581,7 +585,9 @@ public:
    */
   RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up")
   [[nodiscard]] static shared_ptr unsafe_adopt(reloco_shared_ref ref) noexcept {
-    return shared_ptr(static_cast<detail::sp_control_block *>(ref.block), static_cast<T *>(ref.ptr));
+    RELOCO_UNSAFE("callers pass a pointer that carries one reference they give up") {
+      return shared_ptr(static_cast<detail::sp_control_block *>(ref.block), static_cast<T *>(ref.ptr));
+    }
   }
 
   template <typename U> bool owner_before(const shared_ptr<U> &other) const noexcept { return block_ < other.block_; }
@@ -592,11 +598,13 @@ private:
   // Moves the object out of a block this pointer has claimed (strong count 0), then ends it.
   RELOCO_UNSAFE("callers claimed the block: ptr_ is its object, which no other owner can reach")
   [[nodiscard]] result<T> take_claimed() noexcept {
-    T value(std::move(*ptr_));
-    detail::sp_control_block *old = std::exchange(block_, nullptr);
-    ptr_ = nullptr;
-    old->finish_claimed();
-    return value;
+    RELOCO_UNSAFE("callers claimed the block: ptr_ is its object, which no other owner can reach") {
+      T value(std::move(*ptr_));
+      detail::sp_control_block *old = std::exchange(block_, nullptr);
+      ptr_ = nullptr;
+      old->finish_claimed();
+      return value;
+    }
   }
 
   RELOCO_UNSAFE("adopts one shared count of block: callers took it, and ptr is the object block manages")
@@ -1103,7 +1111,9 @@ template <typename T, typename F> [[nodiscard]] result<shared_ptr<T>> try_create
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)")
 shared_ptr<T> static_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOUND) noexcept {
-  return shared_ptr<T>(other, static_cast<T *>(const_cast<U *>(other.get())));
+  RELOCO_UNSAFE("callers ensure other is empty or owns an object that is a T (a downcast is not checked)") {
+    return shared_ptr<T>(other, static_cast<T *>(const_cast<U *>(other.get())));
+  }
 }
 
 template <typename T, typename U>
@@ -1119,14 +1129,18 @@ shared_ptr<T> dynamic_pointer_cast(const shared_ptr<U> &other RELOCO_LIFETIMEBOU
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
 shared_ptr<T> const_pointer_cast(const shared_ptr<U> &other) noexcept {
-  return shared_ptr<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
+  RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed") {
+    return shared_ptr<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
+  }
 }
 
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T")
 shared_ptr<T> reinterpret_pointer_cast(const shared_ptr<U> &other) noexcept {
-  // Aliasing/in-place storage cast required by the control-block design.
-  return shared_ptr<T>(other, reinterpret_cast<T *>(const_cast<U *>(other.get())));
+  RELOCO_UNSAFE("callers ensure the object other owns may be accessed as a T") {
+    // Aliasing/in-place storage cast required by the control-block design.
+    return shared_ptr<T>(other, reinterpret_cast<T *>(const_cast<U *>(other.get())));
+  }
 }
 
 /**

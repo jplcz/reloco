@@ -112,21 +112,23 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers do not use the returned pointer after the slot is committed or the buffer is destroyed")
       result<U *> try_emplace(Args &&...args) & noexcept {
-    static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
-    static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
+    RELOCO_UNSAFE("callers do not use the returned pointer after the slot is committed or the buffer is destroyed") {
+      static_assert(std::is_trivially_copyable_v<U>, "Object must be trivially copyable");
+      static_assert(sizeof(U) % sizeof(T) == 0, "Size must align");
 
-    const std::size_t req_elems = sizeof(U) / sizeof(T);
-    auto tx = begin_write(req_elems); // Force cache refresh if needed!
+      const std::size_t req_elems = sizeof(U) / sizeof(T);
+      auto tx = begin_write(req_elems); // Force cache refresh if needed!
 
-    auto chunk1 = tx.chunk1();
+      auto chunk1 = tx.chunk1();
 
-    if (chunk1.size() < req_elems) {
-      return reloco::unexpected(error::capacity_exceeded);
+      if (chunk1.size() < req_elems) {
+        return reloco::unexpected(error::capacity_exceeded);
+      }
+
+      U *obj = new (chunk1.data()) U{std::forward<Args>(args)...};
+      std::move(tx).commit(req_elems);
+      return obj;
     }
-
-    U *obj = new (chunk1.data()) U{std::forward<Args>(args)...};
-    std::move(tx).commit(req_elems);
-    return obj;
   }
 
   // ---- Math Helpers for Derived Classes ----
@@ -246,7 +248,11 @@ public:
 
     friend class spsc_ring_buffer;
     RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
-    write_tx(spsc_ring_buffer *buf, size_type min_space) noexcept : buf_(buf), spans_(buf->write_slices(min_space)) {}
+    write_tx(spsc_ring_buffer *buf, size_type min_space) noexcept : buf_(buf) {
+      RELOCO_UNSAFE("the caller passes the ring starting the transaction, which outlives it") {
+        spans_ = buf->write_slices(min_space);
+      }
+    }
 
   public:
     write_tx(const write_tx &) = delete;
@@ -497,8 +503,11 @@ public:
 
     friend class spsc_ring_buffer;
     RELOCO_UNSAFE("callers pass the ring starting the transaction, which outlives it")
-    explicit read_tx(spsc_ring_buffer *buf, size_type min_elements) noexcept
-        : buf_(buf), spans_(buf->read_slices(min_elements)) {}
+    explicit read_tx(spsc_ring_buffer *buf, size_type min_elements) noexcept : buf_(buf) {
+      RELOCO_UNSAFE("the caller passes the ring starting the transaction, which outlives it") {
+        spans_ = buf->read_slices(min_elements);
+      }
+    }
 
   public:
     read_tx(const read_tx &) = delete;

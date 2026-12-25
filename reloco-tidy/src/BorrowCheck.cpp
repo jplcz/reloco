@@ -824,7 +824,7 @@ private:
 
   bool inUnsafe(SourceLocation loc) const {
     const SourceManager &sm = check_.fn_->getASTContext().getSourceManager();
-    return inUnsafeTier(check_.fn_) || unsafeMark(check_.fn_) || check_.regions_->contains(sm, loc);
+    return check_.regions_->contains(sm, loc); // a block: an unsafe function's body is not unsafe code (Rust 2024)
   }
 
   // Rust: E0507 (out of a borrow), E0509 (out of a value with a destructor). Unsafe code may, as Rust's ptr::read.

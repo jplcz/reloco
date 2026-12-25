@@ -7,12 +7,15 @@
 // The same mark on a declaration vouches for what the declaration itself makes unsafe: a C array (this rule), a
 // field of an unsafe type (rule C13), a mutable global (rule C14), an unsafe trait or a specialization of one (rule
 // C16). A promise attribute carries its reason in RELOCO_UNSAFE_ATTR("reason") (rule C18).
-// Inside a marked block or function the operations no check can prove are allowed: raw allocation (rule C10),
-// calls to unsafe functions, and buffer use the language does not bound (pointer arithmetic, subscripts through a
-// pointer or with an index not known to fit, the C library's raw memory and string functions).
+// Inside a marked block the operations no check can prove are allowed: raw allocation (rule C10), calls to unsafe
+// functions, and buffer use the language does not bound (pointer arithmetic, subscripts through a pointer or with an
+// index not known to fit, the C library's raw memory and string functions). A marked function only makes calling it
+// unsafe: its body is not unsafe code, so each such operation there needs its own block, which says why that
+// operation is sound (Rust 2024: `unsafe_op_in_unsafe_fn`). The report's fix wraps the body in one block with the
+// function's reason, as `cargo fix` does.
 //
 // Rust:      unsafe { ... } and unsafe fn, with a `// SAFETY:` comment and a `# Safety` section; slices instead of
-//            pointer arithmetic.
+//            pointer arithmetic. Edition 2024: an unsafe fn's body needs its own unsafe blocks.
 // Prevents:  out-of-bounds access through a pointer, unsound code without a stated reason.
 // Declared:  [[clang::annotate("reloco_unsafe", "reason")]] (RELOCO_UNSAFE("reason")), checked by reloco-unsafe.
 
@@ -28,7 +31,9 @@
 using rules::sink;
 
 namespace c12 {
-RULES_UNSAFE("callers pass a pointer to at least i + 1 ints") inline int at(const int *p, int i) { return p[i]; }
+RULES_UNSAFE("callers pass a pointer to at least i + 1 ints") inline int at(const int *p, int i) {
+  RULES_UNSAFE("the caller passes at least i + 1 ints") { return p[i]; }
+}
 } // namespace c12
 
 // case: bad pointer_arithmetic
@@ -69,17 +74,26 @@ void good_unsafe_block_vouches() {
   }
 }
 
-// case: good unsafe_function_body_is_unsafe_code run
+// case: good unsafe_function_marks_its_own_operations run
 RULES_UNSAFE("callers pass a buffer of at least two ints") inline void fill_two(int *p) {
-  p[0] = 1;
-  p[1] = 2;
+  RULES_UNSAFE("the caller passes two ints") {
+    p[0] = 1;
+    p[1] = 2;
+  }
 }
-void good_unsafe_function_body_is_unsafe_code() {
+void good_unsafe_function_marks_its_own_operations() {
   RULES_UNSAFE("a holds two ints") {
     int a[2] = {};
     fill_two(a);
     sink(a[1]);
   }
+}
+
+// case: bad unsafe_function_body_is_not_unsafe_code
+// Rust 2024 (`unsafe_op_in_unsafe_fn`): the mark makes calling the function unsafe, not its body.
+RULES_UNSAFE("callers pass a buffer of at least two ints") inline void fill_two_unmarked(int *p) {
+  p[0] = 1; // expect: reloco-unsafe
+  p[1] = 2; // expect: reloco-unsafe
 }
 
 // case: bad unsafe_block_without_reason
@@ -215,7 +229,8 @@ inline int next_value(const node &n) {
 
 // case: bad c_function_taking_a_pointer
 // A C function that takes a raw pointer is foreign code (Rust's FFI): the caller vouches for the pointer.
-extern "C" int c12_fill(int *out, int n);
+extern "C" __attribute__((annotate("reloco_unsafe_attr", "the one definition of c12_fill"))) int c12_fill(int *out,
+                                                                                                          int n);
 extern "C" int c12_fill(int *out, int n) {
   RULES_UNSAFE("callers pass at least n writable ints") {
     for (int i = 0; i < n; ++i)

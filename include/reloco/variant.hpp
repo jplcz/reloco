@@ -195,18 +195,22 @@ public:
   template <typename T>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure the requested alternative is active") T &unsafe_get() & noexcept
       RELOCO_LIFETIMEBOUND {
-    auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this));
-    RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
-    return *value;
+    RELOCO_UNSAFE("callers ensure the requested alternative is active") {
+      auto *value = std::get_if<T>(static_cast<std::variant<Ts...> *>(this));
+      RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
+      return *value;
+    }
   }
 
   /** @copydoc unsafe_get() & */
   template <typename T>
   [[nodiscard]] RELOCO_UNSAFE("callers ensure the requested alternative is active") const T &unsafe_get()
       const & noexcept RELOCO_LIFETIMEBOUND {
-    const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this));
-    RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
-    return *value;
+    RELOCO_UNSAFE("callers ensure the requested alternative is active") {
+      const auto *value = std::get_if<T>(static_cast<const std::variant<Ts...> *>(this));
+      RELOCO_DEBUG_ASSERT(value != nullptr, "variant does not hold the requested alternative");
+      return *value;
+    }
   }
 
   template <typename T>

@@ -18,15 +18,19 @@ namespace detail {
 /** @brief Accesses an intrusive singly linked-list hook in an object. */
 template <typename T, auto Hook> struct c_slist_hook_access {
   RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *&next(T *node) noexcept {
+    RELOCO_UNSAFE("callers pass a live node") {
 
-    // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
-    return *reinterpret_cast<T **>(&(node->*Hook));
+      // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
+      return *reinterpret_cast<T **>(&(node->*Hook));
+    }
   }
 
   RELOCO_UNSAFE("callers pass a live node") [[nodiscard]] static T *const &next(const T *node) noexcept {
+    RELOCO_UNSAFE("callers pass a live node") {
 
-    // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
-    return *reinterpret_cast<T *const *>(&(node->*Hook));
+      // C list/queue hook layout is ABI-compatible with the sys/queue.h macros by design.
+      return *reinterpret_cast<T *const *>(&(node->*Hook));
+    }
   }
 };
 
@@ -218,29 +222,37 @@ public:
   // consulted; it may even be this list (valid as long as the target lies outside the range).
   RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_after(T &pos, c_slist & /*other*/, T &before_first, T &last) & noexcept {
-    T *first = detach_range(&detail::c_slist_hook_access<T, Hook>::next(&before_first), last);
-    attach(&detail::c_slist_hook_access<T, Hook>::next(&pos), *first, last);
+    RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last") {
+      T *first = detach_range(&detail::c_slist_hook_access<T, Hook>::next(&before_first), last);
+      attach(&detail::c_slist_hook_access<T, Hook>::next(&pos), *first, last);
+    }
   }
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to just after @p pos. */
   RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last")
   void splice_after(T &pos, c_slist &other, T &last) & noexcept {
-    T *first = detach_range(&other.first_, last);
-    attach(&detail::c_slist_hook_access<T, Hook>::next(&pos), *first, last);
+    RELOCO_UNSAFE("callers pass pos linked into this list and a chain of other's nodes ending at last") {
+      T *first = detach_range(&other.first_, last);
+      attach(&detail::c_slist_hook_access<T, Hook>::next(&pos), *first, last);
+    }
   }
 
   /** @brief O(1) move of the nodes after @p before_first up to and including @p last (in @p other) to the front. */
   RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_front(c_slist &other, T &before_first, T &last) & noexcept {
-    T *first = other.detach_range(&detail::c_slist_hook_access<T, Hook>::next(&before_first), last);
-    attach(&first_, *first, last);
+    RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last") {
+      T *first = other.detach_range(&detail::c_slist_hook_access<T, Hook>::next(&before_first), last);
+      attach(&first_, *first, last);
+    }
   }
 
   /** @brief O(1) move of the nodes from the head of @p other up to and including @p last to the front. */
   RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last")
   void splice_front(c_slist &other, T &last) & noexcept {
-    T *first = detach_range(&other.first_, last);
-    attach(&first_, *first, last);
+    RELOCO_UNSAFE("callers pass a chain of other's nodes ending at last") {
+      T *first = detach_range(&other.first_, last);
+      attach(&first_, *first, last);
+    }
   }
 
   /** @brief O(n) move of all nodes of @p other to just after @p pos; `n` is the length of @p other (tail unknown). */
@@ -304,16 +316,20 @@ private:
   // Returns a caller-owned node, not storage of the list itself.
   RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last")
   static T *detach_range(T **slot, T &last) noexcept {
-    T *first = *slot;
-    *slot = detail::c_slist_hook_access<T, Hook>::next(&last);
-    return first;
+    RELOCO_UNSAFE("callers pass a chain of this list's nodes ending at last") {
+      T *first = *slot;
+      *slot = detail::c_slist_hook_access<T, Hook>::next(&last);
+      return first;
+    }
   }
 
   // Links [first, last] into *slot, in front of whatever *slot currently points to.
   RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list")
   void attach(T **slot, T &first, T &last) noexcept {
-    detail::c_slist_hook_access<T, Hook>::next(&last) = *slot;
-    *slot = &first;
+    RELOCO_UNSAFE("callers pass a detached chain of nodes and, where given, a position in this list") {
+      detail::c_slist_hook_access<T, Hook>::next(&last) = *slot;
+      *slot = &first;
+    }
   }
 
   T *first_ = nullptr;

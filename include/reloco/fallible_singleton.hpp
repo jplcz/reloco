@@ -164,17 +164,17 @@ public:
   [[nodiscard]] RELOCO_UNSAFE(
       "callers call it from one thread at a time (initialized_ is a plain bool), and never hold two references to the "
       "instance that one of them could write through") static result<T *> instance(allocator_ref alloc) noexcept {
-    bool &initialized = initialized_flag();
-    if (initialized)
-      return ptr();
-
-    RELOCO_UNSAFE("this function's contract: callers call it from one thread at a time; initialized is false, so "
-                  "storage_ holds no T yet and ptr() is its aligned slot") {
+    bool *const initialized = initialized_flag();
+    RELOCO_UNSAFE("this function's contract: callers call it from one thread at a time, so nothing else reads or "
+                  "writes initialized_ meanwhile; while it is false, storage_ holds no T yet and ptr() is its aligned "
+                  "slot") {
+      if (*initialized)
+        return ptr();
       auto res = construction_helpers::try_construct<T>(alloc, ptr());
       if (!res)
         return reloco::unexpected(res.error());
 
-      initialized = true;
+      *initialized = true;
       return ptr();
     }
   }
@@ -207,35 +207,29 @@ private:
 
   [[nodiscard]] RELOCO_ASSUME_ALIGNED(
       effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
-    RELOCO_UNSAFE(
-        "storage() is the static storage of this class; value_ is a union member, used only for its address here") {
-      return std::addressof(storage().value_);
+    RELOCO_UNSAFE("storage() points to the static storage of this class; value_ is a union member, used only for its "
+                  "address here") {
+      return std::addressof(storage()->value_);
     }
   }
 
   // The only accesses to the static data members below. Out of class and not
   // `inline`, so `RELOCO_SINGLETON_DECLARE`/`RELOCO_ATOMIC_SINGLETON_DECLARE`
-  // suppress them in every module but the owner (see this file's docs).
-  [[nodiscard]] static storage_type &storage() noexcept;
-  [[nodiscard]] static bool &initialized_flag() noexcept;
+  // suppress them in every module but the owner (see this file's docs). Their
+  // addresses, not references: a reference to a mutable static would alias
+  // every other use of it (Rust 2024's `&raw mut`, static_mut_refs).
+  [[nodiscard]] static storage_type *storage() noexcept;
+  [[nodiscard]] static bool *initialized_flag() noexcept;
 
   alignas(effective_alignment_v<T>) static inline storage_type storage_;
   static inline bool initialized_ = false;
 };
 
-template <typename T> typename fallible_singleton<T>::storage_type &fallible_singleton<T>::storage() noexcept {
-  RELOCO_UNSAFE(
-      "storage_ is a static of this class, read and written only through instance(), whose contract excludes races") {
-    return storage_;
-  }
+template <typename T> typename fallible_singleton<T>::storage_type *fallible_singleton<T>::storage() noexcept {
+  return &storage_;
 }
 
-template <typename T> bool &fallible_singleton<T>::initialized_flag() noexcept {
-  RELOCO_UNSAFE("initialized_ is a static of this class, read and written only through instance(), whose contract "
-                "excludes races") {
-    return initialized_;
-  }
-}
+template <typename T> bool *fallible_singleton<T>::initialized_flag() noexcept { return &initialized_; }
 
 /**
  * @brief Thread-safe counterpart to @ref fallible_singleton, using a
@@ -309,9 +303,9 @@ public:
 private:
   [[nodiscard]] RELOCO_ASSUME_ALIGNED(
       effective_alignment_v<T>, "storage_ is declared alignas(effective_alignment_v<T>)") static T *ptr() noexcept {
-    RELOCO_UNSAFE(
-        "storage() is the static storage of this class; value_ is a union member, used only for its address here") {
-      return std::addressof(storage().value_);
+    RELOCO_UNSAFE("storage() points to the static storage of this class; value_ is a union member, used only for its "
+                  "address here") {
+      return std::addressof(storage()->value_);
     }
   }
 
@@ -331,8 +325,9 @@ private:
 
   // The only accesses to the static data members below. Out of class and not
   // `inline`, so `RELOCO_SINGLETON_DECLARE`/`RELOCO_ATOMIC_SINGLETON_DECLARE`
-  // suppress them in every module but the owner (see this file's docs).
-  [[nodiscard]] static storage_type &storage() noexcept;
+  // suppress them in every module but the owner (see this file's docs). The
+  // storage by address, as fallible_singleton's (static_mut_refs).
+  [[nodiscard]] static storage_type *storage() noexcept;
   [[nodiscard]] static futex_word &state_word() noexcept;
 
   alignas(effective_alignment_v<T>) static inline storage_type storage_;
@@ -340,11 +335,8 @@ private:
 };
 
 template <typename T>
-typename atomic_fallible_singleton<T>::storage_type &atomic_fallible_singleton<T>::storage() noexcept {
-  RELOCO_UNSAFE("storage_ is a static of this class: only the thread that wins the state transition writes it, before "
-                "publishing ready") {
-    return storage_;
-  }
+typename atomic_fallible_singleton<T>::storage_type *atomic_fallible_singleton<T>::storage() noexcept {
+  return &storage_;
 }
 
 template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noexcept { return state_; }
@@ -382,11 +374,11 @@ template <typename T> futex_word &atomic_fallible_singleton<T>::state_word() noe
  */
 #if defined(_WIN32)
 #define RELOCO_DETAIL_SINGLETON_MEMBERS(how, api, T)                                                                   \
-  how(api, reloco::fallible_singleton<T>::storage_type &reloco::fallible_singleton<T>::storage() noexcept);            \
-  how(api, bool &reloco::fallible_singleton<T>::initialized_flag() noexcept)
+  how(api, reloco::fallible_singleton<T>::storage_type *reloco::fallible_singleton<T>::storage() noexcept);            \
+  how(api, bool *reloco::fallible_singleton<T>::initialized_flag() noexcept)
 #define RELOCO_DETAIL_ATOMIC_SINGLETON_MEMBERS(how, api, T)                                                            \
   how(api,                                                                                                             \
-      reloco::atomic_fallible_singleton<T>::storage_type &reloco::atomic_fallible_singleton<T>::storage() noexcept);   \
+      reloco::atomic_fallible_singleton<T>::storage_type *reloco::atomic_fallible_singleton<T>::storage() noexcept);   \
   how(api, reloco::futex_word &reloco::atomic_fallible_singleton<T>::state_word() noexcept)
 #define RELOCO_SINGLETON_DECLARE_API(api, T)                                                                           \
   RELOCO_DETAIL_SLOT_MARK_DECLARED(reloco::fallible_singleton<T>);                                                     \

@@ -124,7 +124,7 @@ struct RELOCO_EXPORT os_byte_region_cookie {
   [[nodiscard]] static RELOCO_API uint64_t byte_region_cookie() noexcept;
 
 private:
-  static inline once_lock<uint64_t> cookie{};
+  static inline const once_lock<uint64_t> cookie{}; // a Rust `static` OnceLock: get_or_init is `&self`
 };
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

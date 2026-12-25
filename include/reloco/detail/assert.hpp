@@ -16,6 +16,10 @@
 #include <cstdio>
 #endif
 
+#if !defined(RELOCO_KERNEL)
+#include <atomic>
+#endif
+
 namespace reloco {
 
 #if !defined(RELOCO_KERNEL)
@@ -39,17 +43,20 @@ inline void default_assert_handler(const char *expr, const char *file, int line,
 #endif
 }
 
-inline assert_handler_t &get_handler_ptr() {
-  static assert_handler_t handler = default_assert_handler;
-  RELOCO_UNSAFE("handler is a function-local static: written only by set_assert_handler (not synchronized, see "
-                "findings), read when an assert fails") {
-    return handler;
-  }
+// The installed handler, shared by every thread: an atomic, so installing one while another thread's assert fails is
+// no data race (Rust keeps its panic hook behind a lock for the same reason).
+inline std::atomic<assert_handler_t> &handler_slot() noexcept {
+  static std::atomic<assert_handler_t> handler{default_assert_handler};
+  return handler;
 }
+
+inline assert_handler_t get_handler_ptr() noexcept { return handler_slot().load(std::memory_order_acquire); }
 
 } // namespace detail
 
-inline void set_assert_handler(assert_handler_t new_handler) { detail::get_handler_ptr() = new_handler; }
+inline void set_assert_handler(assert_handler_t new_handler) {
+  detail::handler_slot().store(new_handler, std::memory_order_release);
+}
 
 #endif // !RELOCO_KERNEL
 

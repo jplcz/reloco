@@ -250,12 +250,16 @@ private:
 class heap {
 public:
   RULES_UNSAFE("callers return the memory with deallocate, once") void *allocate(std::size_t n) {
-    ++live_;
-    return ::operator new(n);
+    RULES_UNSAFE("callers return the memory with deallocate, once") {
+      ++live_;
+      return ::operator new(n);
+    }
   }
   RULES_UNSAFE("callers pass memory from allocate, not yet returned") void deallocate(void *p) {
-    --live_;
-    ::operator delete(p);
+    RULES_UNSAFE("callers pass memory from allocate, not yet returned") {
+      --live_;
+      ::operator delete(p);
+    }
   }
   std::size_t live() const { return live_; }
 
@@ -300,7 +304,9 @@ private:
 
 // Deletes what it is given.
 template <typename T> struct deleter {
-  RULES_UNSAFE("callers pass null or an object from new that they own") void operator()(T *p) const { delete p; }
+  RULES_UNSAFE("callers pass null or an object from new that they own") void operator()(T *p) const {
+    RULES_UNSAFE("callers pass null or an object from new that they own") { delete p; }
+  }
 };
 
 // The single owner of a heap object, released through a deleter kept with the pointer in one member, the way
@@ -308,7 +314,9 @@ template <typename T> struct deleter {
 template <typename T, typename D = deleter<T>> class unique {
 public:
   unique() = default;
-  RULES_UNSAFE("callers pass null or an object from new that nothing else owns") explicit unique(T *p) { m_.p = p; }
+  RULES_UNSAFE("callers pass null or an object from new that nothing else owns") explicit unique(T *p) {
+    RULES_UNSAFE("callers pass null or an object from new that nothing else owns") { m_.p = p; }
+  }
   unique(const unique &) = delete;
   unique &operator=(const unique &) = delete;
   unique(unique &&o) noexcept { m_.p = std::exchange(o.m_.p, nullptr); }
@@ -352,10 +360,10 @@ public:
 class new_pool final : public pool {
 public:
   RULES_UNSAFE("callers return the memory with deallocate, once") void *allocate(std::size_t n) override {
-    return ::operator new(n);
+    RULES_UNSAFE("callers return the memory with deallocate, once") { return ::operator new(n); }
   }
   RULES_UNSAFE("callers pass memory from allocate, not yet returned") void deallocate(void *p) override {
-    ::operator delete(p);
+    RULES_UNSAFE("callers pass memory from allocate, not yet returned") { ::operator delete(p); }
   }
 };
 

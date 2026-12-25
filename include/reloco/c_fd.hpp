@@ -391,10 +391,11 @@ public:
 
   /** @brief Takes ownership of @p fd, which must not be negative. */
   RELOCO_UNSAFE("callers pass an open descriptor that nothing else closes")
-  [[nodiscard]] static basic_owned_c_fd from_raw(int fd) noexcept {
+  [[nodiscard]] static basic_owned_c_fd from_raw(int fd) noexcept { RELOCO_UNSAFE("callers pass an open descriptor that nothing else closes") {
     RELOCO_ASSERT(fd >= 0, "owned_c_fd::from_raw: negative descriptor");
     return basic_owned_c_fd(fd);
   }
+}
 
   basic_owned_c_fd(basic_owned_c_fd &&other) noexcept : fd_(std::exchange(other.fd_, -1)) {}
   basic_owned_c_fd &operator=(basic_owned_c_fd &&other) noexcept {
@@ -467,14 +468,16 @@ struct posix_fd_system {
 
   RELOCO_UNSAFE("callers pass a NUL-terminated path")
   static result<int> open(const char *path, const fd_open_options &options) noexcept {
-    const int flags = open_flags(options);
-    for (;;) {
-      const int fd = ::open(path, flags, static_cast<mode_t>(options.permissions));
-      if (fd >= 0) {
-        return fd;
-      }
-      if (errno != EINTR) {
-        return reloco::unexpected(from_errno(errno));
+    RELOCO_UNSAFE("callers pass a NUL-terminated path") {
+      const int flags = open_flags(options);
+      for (;;) {
+        const int fd = ::open(path, flags, static_cast<mode_t>(options.permissions));
+        if (fd >= 0) {
+          return fd;
+        }
+        if (errno != EINTR) {
+          return reloco::unexpected(from_errno(errno));
+        }
       }
     }
   }

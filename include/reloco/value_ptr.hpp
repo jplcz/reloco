@@ -42,10 +42,11 @@ public:
   // as dereferencing a raw pointer is (Rust's *const T). Prefer a reference, span, unique_ptr or rc.
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
   RELOCO_UNSAFE("callers ensure the pointee is still alive")
-  [[nodiscard]] constexpr U &operator*() const noexcept {
+  [[nodiscard]] constexpr U &operator*() const noexcept { RELOCO_UNSAFE("callers ensure the pointee is still alive") {
     RELOCO_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }
+}
 
   RELOCO_UNSAFE("callers ensure the pointee is still alive")
   [[nodiscard]] constexpr T *operator->() const noexcept {
@@ -68,10 +69,11 @@ public:
    */
   template <typename U = T, std::enable_if_t<!std::is_void_v<U>, int> = 0>
   [[nodiscard]] RELOCO_UNSAFE(
-      "callers ensure it is not null and the pointee is still alive") constexpr U &unsafe_deref() const noexcept {
+      "callers ensure it is not null and the pointee is still alive") constexpr U &unsafe_deref() const noexcept { RELOCO_UNSAFE("callers ensure it is not null and the pointee is still alive") {
     RELOCO_DEBUG_ASSERT(ptr_ != nullptr, "value_ptr: dereferencing a null pointer");
     return *ptr_;
   }
+}
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return ptr_ != nullptr; }
 

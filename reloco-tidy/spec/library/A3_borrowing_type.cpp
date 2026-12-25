@@ -107,11 +107,14 @@ struct record {
 namespace a3_own {
 struct RELOCO_OWNER buffer {
   char *data_ = nullptr;
-  RULES_UNSAFE("data_ is the buffer's own allocation, freed once by the destructor")
-  buffer() noexcept : data_(new char[16]) {}
+  RULES_UNSAFE("data_ is the buffer's own allocation, freed once by the destructor") buffer() noexcept {
+    RULES_UNSAFE("data_ is the buffer's own allocation, freed once by the destructor") { data_ = new char[16]; }
+  }
   buffer(const buffer &) = delete;
   buffer &operator=(const buffer &) = delete;
-  RULES_UNSAFE("data_ is the buffer's own allocation, freed once here") ~buffer() { delete[] data_; }
+  RULES_UNSAFE("data_ is the buffer's own allocation, freed once here") ~buffer() {
+    RULES_UNSAFE("data_ is the buffer's own allocation, freed once here") { delete[] data_; }
+  }
   char &first() RELOCO_LIFETIMEBOUND {
     RULES_UNSAFE("data_ holds 16 chars this object owns") { return data_[0]; }
   }

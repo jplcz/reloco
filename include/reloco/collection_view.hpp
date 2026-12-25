@@ -355,34 +355,38 @@ protected:
 private:
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static size_type size_entry(const void *ctx) noexcept {
+  static size_type size_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static bool empty_entry(const void *ctx) noexcept {
+  static bool empty_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static void for_each_entry(const void *ctx, void *visitor_ctx, detail::collection_visit_fn<T> visit) noexcept {
+  static void for_each_entry(const void *ctx, void *visitor_ctx, detail::collection_visit_fn<T> visit) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     const auto &container = *static_cast<const Container *>(ctx);
     const size_type n = traits::size(container);
     for (size_type i = 0; i < n; ++i)
       visit(visitor_ctx, traits::at(container, i));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
-  static const T &at_entry(const void *ctx, size_type index) noexcept {
+  static const T &at_entry(const void *ctx, size_type index) noexcept { RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size") {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     return traits::at(*static_cast<const Container *>(ctx), index);
   }
+}
 
   template <typename Container> static constexpr auto data_entry() noexcept {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
@@ -577,7 +581,7 @@ private:
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
   static void mutable_for_each_entry(const void *ctx, void *visitor_ctx,
-                                     detail::collection_mutable_visit_fn<T> visit) noexcept {
+                                     detail::collection_mutable_visit_fn<T> visit) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = collection_view_traits<std::remove_const_t<Container>>;
     // Type-erased context carries const-ness separately; restored before use.
     auto &container = *static_cast<Container *>(const_cast<void *>(ctx));
@@ -585,6 +589,7 @@ private:
     for (size_type i = 0; i < n; ++i)
       visit(visitor_ctx, traits::at(container, i));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")

@@ -45,11 +45,12 @@ void good_bytes_of_a_subspan() {
 }
 
 // case: good bytes_of_a_c_array run
-RELOCO_UNSAFE("a C array, which the case is about")
 void good_bytes_of_a_c_array() {
-  unsigned char raw[8] = {};
-  sink(sum_bytes(raw, std::size(raw)));
-  sink(sum_bytes(raw, 4));
+  RELOCO_UNSAFE("a C array, which the case is about") {
+    unsigned char raw[8] = {};
+    sink(sum_bytes(raw, std::size(raw)));
+    sink(sum_bytes(raw, 4));
+  }
 }
 
 // case: good fill_an_object_by_its_size run

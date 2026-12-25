@@ -149,11 +149,13 @@ private:
   // Copies @p text into @p block, which has room for it, and views the copy.
   RELOCO_UNSAFE("callers pass a block of at least text.size() bytes")
   [[nodiscard]] static string_view unsafe_store(mem_block block, string_view text) noexcept {
+    RELOCO_UNSAFE("callers pass a block of at least text.size() bytes") {
 
-    std::memcpy(block.ptr, text.data(), text.size());
-    const string_view stored(static_cast<const char *>(block.ptr), text.size());
+      std::memcpy(block.ptr, text.data(), text.size());
+      const string_view stored(static_cast<const char *>(block.ptr), text.size());
 
-    return stored;
+      return stored;
+    }
   }
 
   arena_allocator_context text_;

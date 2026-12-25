@@ -70,68 +70,84 @@ namespace reloco::detail {
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_leftmost(const node_header *node) noexcept {
-  if (!node)
-    return nullptr;
-  while (node->left)
-    node = node->left;
-  return node;
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    if (!node)
+      return nullptr;
+    while (node->left)
+      node = node->left;
+    return node;
+  }
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_leftmost(node_header *node) noexcept {
-  return const_cast<node_header *>(bst_leftmost(static_cast<const node_header *>(node)));
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    return const_cast<node_header *>(bst_leftmost(static_cast<const node_header *>(node)));
+  }
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_rightmost(const node_header *node) noexcept {
-  if (!node)
-    return nullptr;
-  while (node->right)
-    node = node->right;
-  return node;
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    if (!node)
+      return nullptr;
+    while (node->right)
+      node = node->right;
+    return node;
+  }
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_rightmost(node_header *node) noexcept {
-  return const_cast<node_header *>(bst_rightmost(static_cast<const node_header *>(node)));
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    return const_cast<node_header *>(bst_rightmost(static_cast<const node_header *>(node)));
+  }
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_successor(const node_header *node) noexcept {
-  if (!node)
-    return nullptr;
-  if (node->right)
-    return bst_leftmost(node->right);
-  const node_header *parent = node->parent();
-  while (parent && node == parent->right) {
-    node = parent;
-    parent = parent->parent();
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    if (!node)
+      return nullptr;
+    if (node->right)
+      return bst_leftmost(node->right);
+    const node_header *parent = node->parent();
+    while (parent && node == parent->right) {
+      node = parent;
+      parent = parent->parent();
+    }
+    return parent;
   }
-  return parent;
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_successor(node_header *node) noexcept {
-  return const_cast<node_header *>(bst_successor(static_cast<const node_header *>(node)));
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    return const_cast<node_header *>(bst_successor(static_cast<const node_header *>(node)));
+  }
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline const node_header *bst_predecessor(const node_header *node) noexcept {
-  if (!node)
-    return nullptr;
-  if (node->left)
-    return bst_rightmost(node->left);
-  const node_header *parent = node->parent();
-  while (parent && node == parent->left) {
-    node = parent;
-    parent = parent->parent();
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    if (!node)
+      return nullptr;
+    if (node->left)
+      return bst_rightmost(node->left);
+    const node_header *parent = node->parent();
+    while (parent && node == parent->left) {
+      node = parent;
+      parent = parent->parent();
+    }
+    return parent;
   }
-  return parent;
 }
 
 RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 [[nodiscard]] inline node_header *bst_predecessor(node_header *node) noexcept {
-  return const_cast<node_header *>(bst_predecessor(static_cast<const node_header *>(node)));
+  RELOCO_UNSAFE("callers pass null or a node of a well-formed tree") {
+    return const_cast<node_header *>(bst_predecessor(static_cast<const node_header *>(node)));
+  }
 }
 
 /// @brief Replaces the subtree rooted at @p target (a child of @p root, or
@@ -141,14 +157,16 @@ RELOCO_UNSAFE("callers pass null or a node of a well-formed tree")
 /// payload, so it is entirely `T`-independent.
 RELOCO_UNSAFE("callers pass a node of the tree rooted at root, and null or a subtree to put in its place")
 inline void bst_transplant(node_header *&root, node_header *target, node_header *replacement) noexcept {
-  if (!target->parent())
-    root = replacement;
-  else if (target == target->parent()->left)
-    target->parent()->left = replacement;
-  else
-    target->parent()->right = replacement;
-  if (replacement)
-    replacement->set_parent(target->parent());
+  RELOCO_UNSAFE("callers pass a node of the tree rooted at root, and null or a subtree to put in its place") {
+    if (!target->parent())
+      root = replacement;
+    else if (target == target->parent()->left)
+      target->parent()->left = replacement;
+    else
+      target->parent()->right = replacement;
+    if (replacement)
+      replacement->set_parent(target->parent());
+  }
 }
 
 /**
@@ -277,7 +295,9 @@ struct unbalanced_policy {
 
   /// @brief Unlinks @p node from the tree rooted at @p root.
   RELOCO_UNSAFE("callers pass a node linked in the tree rooted at root")
-  static void unlink(node_header *&root, node_header *node) noexcept { bst_unlink(root, node); }
+  static void unlink(node_header *&root, node_header *node) noexcept {
+    RELOCO_UNSAFE("callers pass a node linked in the tree rooted at root") { bst_unlink(root, node); }
+  }
 };
 
 /**
@@ -287,19 +307,29 @@ struct unbalanced_policy {
  */
 RELOCO_UNSAFE("callers pass null or the root of a well-formed tree")
 [[nodiscard]] inline std::size_t bst_height(const node_header *root) noexcept {
-  std::size_t best = 0;
-  std::size_t depth = 1;
-  const node_header *prev = nullptr;
-  const node_header *cur = root;
-  while (cur) {
-    if (depth > best)
-      best = depth;
-    if (prev == cur->parent()) {
-      if (cur->left) {
-        prev = cur;
-        cur = cur->left;
-        ++depth;
-      } else if (cur->right) {
+  RELOCO_UNSAFE("callers pass null or the root of a well-formed tree") {
+    std::size_t best = 0;
+    std::size_t depth = 1;
+    const node_header *prev = nullptr;
+    const node_header *cur = root;
+    while (cur) {
+      if (depth > best)
+        best = depth;
+      if (prev == cur->parent()) {
+        if (cur->left) {
+          prev = cur;
+          cur = cur->left;
+          ++depth;
+        } else if (cur->right) {
+          prev = cur;
+          cur = cur->right;
+          ++depth;
+        } else {
+          prev = cur;
+          cur = cur->parent();
+          --depth;
+        }
+      } else if (prev == cur->left && cur->right) {
         prev = cur;
         cur = cur->right;
         ++depth;
@@ -308,17 +338,9 @@ RELOCO_UNSAFE("callers pass null or the root of a well-formed tree")
         cur = cur->parent();
         --depth;
       }
-    } else if (prev == cur->left && cur->right) {
-      prev = cur;
-      cur = cur->right;
-      ++depth;
-    } else {
-      prev = cur;
-      cur = cur->parent();
-      --depth;
     }
+    return best;
   }
-  return best;
 }
 
 /**

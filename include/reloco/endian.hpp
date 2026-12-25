@@ -111,15 +111,17 @@ template <byte_order Order, std::size_t Size> constexpr std::size_t wire_shift(s
 template <typename T, byte_order Order>
 [[nodiscard]] RELOCO_UNSAFE("callers pass at least sizeof(T) bytes") T
     unsafe_load(span<const std::byte> bytes) noexcept {
-  static_assert(is_wire_integer_v<T>, "unsafe_load requires an integer or enum type");
-  RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_load: not enough bytes");
-  using U = typename detail::wire_unsigned<T>::type;
-  U value = 0;
-  for (std::size_t i = 0; i < sizeof(U); ++i) {
-    const U byte = static_cast<U>(std::to_integer<unsigned>(bytes.unsafe_at(i)));
-    value = static_cast<U>(value | static_cast<U>(byte << detail::wire_shift<Order, sizeof(U)>(i)));
+  RELOCO_UNSAFE("callers pass at least sizeof(T) bytes") {
+    static_assert(is_wire_integer_v<T>, "unsafe_load requires an integer or enum type");
+    RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_load: not enough bytes");
+    using U = typename detail::wire_unsigned<T>::type;
+    U value = 0;
+    for (std::size_t i = 0; i < sizeof(U); ++i) {
+      const U byte = static_cast<U>(std::to_integer<unsigned>(bytes.unsafe_at(i)));
+      value = static_cast<U>(value | static_cast<U>(byte << detail::wire_shift<Order, sizeof(U)>(i)));
+    }
+    return static_cast<T>(value);
   }
-  return static_cast<T>(value);
 }
 
 /**
@@ -129,13 +131,15 @@ template <typename T, byte_order Order>
 template <byte_order Order, typename T>
 RELOCO_UNSAFE("callers pass at least sizeof(T) bytes")
 void unsafe_store(span<std::byte> bytes, T value) noexcept {
-  static_assert(is_wire_integer_v<T>, "unsafe_store requires an integer or enum type");
-  RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_store: not enough room");
-  using U = typename detail::wire_unsigned<T>::type;
-  const U raw = static_cast<U>(value);
-  for (std::size_t i = 0; i < sizeof(U); ++i)
-    bytes.unsafe_at(i) =
-        static_cast<std::byte>(static_cast<unsigned char>((raw >> detail::wire_shift<Order, sizeof(U)>(i)) & 0xFFU));
+  RELOCO_UNSAFE("callers pass at least sizeof(T) bytes") {
+    static_assert(is_wire_integer_v<T>, "unsafe_store requires an integer or enum type");
+    RELOCO_DEBUG_ASSERT(bytes.size() >= sizeof(T), "unsafe_store: not enough room");
+    using U = typename detail::wire_unsigned<T>::type;
+    const U raw = static_cast<U>(value);
+    for (std::size_t i = 0; i < sizeof(U); ++i)
+      bytes.unsafe_at(i) =
+          static_cast<std::byte>(static_cast<unsigned char>((raw >> detail::wire_shift<Order, sizeof(U)>(i)) & 0xFFU));
+  }
 }
 
 /** @brief Checked `unsafe_load`: `error::out_of_bounds` if `bytes` is shorter than `sizeof(T)`. */

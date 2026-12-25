@@ -389,59 +389,67 @@ public:
 private:
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static size_type size_entry(const void *ctx) noexcept {
+  static size_type size_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static bool empty_entry(const void *ctx) noexcept {
+  static bool empty_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static void clear_entry(void *ctx) noexcept {
+  static void clear_entry(void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     traits::clear(*static_cast<Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> push_back_entry(void *ctx, T &&value) noexcept {
+  static result<void> push_back_entry(void *ctx, T &&value) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_push_back(*static_cast<Container *>(ctx), std::move(value));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> push_front_entry(void *ctx, T &&value) noexcept {
+  static result<void> push_front_entry(void *ctx, T &&value) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_push_front(*static_cast<Container *>(ctx), std::move(value));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> insert_at_entry(void *ctx, size_type index, T &&value) noexcept {
+  static result<void> insert_at_entry(void *ctx, size_type index, T &&value) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_insert_at(*static_cast<Container *>(ctx), index, std::move(value));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> erase_at_entry(void *ctx, size_type index) noexcept {
+  static result<void> erase_at_entry(void *ctx, size_type index) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_erase_at(*static_cast<Container *>(ctx), index);
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size")
-  static T &at_entry(void *ctx, size_type index) noexcept {
+  static T &at_entry(void *ctx, size_type index) noexcept { RELOCO_UNSAFE("callers pass the context of the container this table was made for, and an index below its size") {
     using traits = container_ref_traits<Container>;
     return traits::at(*static_cast<Container *>(ctx), index);
   }
+}
 
   template <typename Container>
   static constexpr vtable s_vtbl{&size_entry<Container>,      &empty_entry<Container>,      &clear_entry<Container>,
@@ -620,12 +628,13 @@ public:
    * check.
    */
   [[nodiscard]] RELOCO_UNSAFE("callers pass a valid position or a key that is present") T &unsafe_at(
-      const key_type &key) & noexcept {
+      const key_type &key) & noexcept { RELOCO_UNSAFE("callers pass a valid position or a key that is present") {
     RELOCO_DEBUG_ASSERT(vtbl_, "mutable_container_ref is unbound");
     T *found = vtbl_->find(ctx_, key);
     RELOCO_DEBUG_ASSERT(found, "mutable_container_ref key not found");
     return *found;
   }
+}
 
   /**
    * @brief Visits every entry of the bound container, allowing mutation of
@@ -646,52 +655,59 @@ public:
 private:
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static size_type size_entry(const void *ctx) noexcept {
+  static size_type size_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::size(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static bool empty_entry(const void *ctx) noexcept {
+  static bool empty_entry(const void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::empty(*static_cast<const Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static void clear_entry(void *ctx) noexcept {
+  static void clear_entry(void *ctx) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     traits::clear(*static_cast<Container *>(ctx));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> insert_at_entry(void *ctx, key_type &&key, T &&value) noexcept {
+  static result<void> insert_at_entry(void *ctx, key_type &&key, T &&value) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_insert_at(*static_cast<Container *>(ctx), std::move(key), std::move(value));
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static result<void> erase_entry(void *ctx, const key_type &key) noexcept {
+  static result<void> erase_entry(void *ctx, const key_type &key) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::try_erase(*static_cast<Container *>(ctx), key);
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static T *find_entry(void *ctx, const key_type &key) noexcept {
+  static T *find_entry(void *ctx, const key_type &key) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     return traits::find(*static_cast<Container *>(ctx), key);
   }
+}
 
   template <typename Container>
   RELOCO_UNSAFE("callers pass the context of the container this view was built from")
-  static void for_each_entry(void *ctx, void *visitor_ctx, visit_fn visit) noexcept {
+  static void for_each_entry(void *ctx, void *visitor_ctx, visit_fn visit) noexcept { RELOCO_UNSAFE("callers pass the context of the container this view was built from") {
     using traits = container_ref_traits<Container>;
     traits::for_each(*static_cast<Container *>(ctx), visitor_ctx, visit);
   }
+}
 
   template <typename Container>
   static constexpr vtable s_vtbl{&size_entry<Container>,      &empty_entry<Container>, &clear_entry<Container>,

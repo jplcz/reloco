@@ -394,12 +394,14 @@ public:
 
   RELOCO_UNSAFE("callers pass a node linked into this table")
   [[nodiscard]] const_iterator iterator_to(const T &node) const & noexcept RELOCO_LIFETIMEBOUND {
-    // const node API forwards to the non-const hook accessor; no mutation of the node payload.
-    RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
-                  "reloco::intrusive_hash_table::iterator_to: node is not linked");
-    const KeyOf keyOf{};
-    // const node API forwards to the non-const hook accessor; no mutation of the node payload.
-    return const_iterator(buckets_, index_for(keyOf(node)), const_cast<T *>(&node));
+    RELOCO_UNSAFE("callers pass a node linked into this table") {
+      // const node API forwards to the non-const hook accessor; no mutation of the node payload.
+      RELOCO_ASSERT(hook_of(const_cast<T &>(node)).is_linked(),
+                    "reloco::intrusive_hash_table::iterator_to: node is not linked");
+      const KeyOf keyOf{};
+      // const node API forwards to the non-const hook accessor; no mutation of the node payload.
+      return const_iterator(buckets_, index_for(keyOf(node)), const_cast<T *>(&node));
+    }
   }
 
   /**
@@ -411,12 +413,14 @@ public:
    */
   RELOCO_UNSAFE("callers pass an iterator of this table")
   iterator erase(iterator pos RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
-    RELOCO_ASSERT(pos != end(), "reloco::intrusive_hash_table::erase: called with end() iterator");
-    T &node = *pos;
-    iterator next = pos;
-    ++next;
-    unlink(node);
-    return next;
+    RELOCO_UNSAFE("callers pass an iterator of this table") {
+      RELOCO_ASSERT(pos != end(), "reloco::intrusive_hash_table::erase: called with end() iterator");
+      T &node = *pos;
+      iterator next = pos;
+      ++next;
+      unlink(node);
+      return next;
+    }
   }
 
   // A table over a temporary -- `table_type::try_create(buckets).value().size()` and
@@ -516,8 +520,10 @@ public:
    * `RELOCO_ASSERT`s @p node is currently linked into *this* table.
    */
   RELOCO_UNSAFE("callers pass a node linked into this table") void remove(T &node) & noexcept {
-    RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_hash_table::remove: node is not linked");
-    unlink(node);
+    RELOCO_UNSAFE("callers pass a node linked into this table") {
+      RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::intrusive_hash_table::remove: node is not linked");
+      unlink(node);
+    }
   }
 
   // Same rationale as `try_insert(T &&)` above -- a temporary node cannot
@@ -629,28 +635,32 @@ private:
 
   RELOCO_UNSAFE("callers pass a bucket index below the bucket count and a node not linked into any table")
   void link_at(size_type idx, T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    RELOCO_UNSAFE("callers pass a bucket index below the bucket count and a node not linked into any table") {
 
-    T *first = buckets_[idx];
-    {
-      auto &hook = hook_of(node);
-      hook.next = first;
-      if (first != nullptr)
-        hook_of(*first).pprev = &hook.next;
-      hook.pprev = &buckets_[idx];
+      T *first = buckets_[idx];
+      {
+        auto &hook = hook_of(node);
+        hook.next = first;
+        if (first != nullptr)
+          hook_of(*first).pprev = &hook.next;
+        hook.pprev = &buckets_[idx];
+      }
+      buckets_[idx] = &node;
     }
-    buckets_[idx] = &node;
   }
 
   RELOCO_UNSAFE("callers pass a node linked into this table") void unlink(T &node) noexcept {
-    auto &hook = hook_of(node);
-    T *next = hook.next;
-    T **pprev = hook.pprev;
-    *pprev = next;
-    if (next != nullptr)
-      hook_of(*next).pprev = pprev;
-    hook.next = nullptr;
-    hook.pprev = nullptr;
-    --size_;
+    RELOCO_UNSAFE("callers pass a node linked into this table") {
+      auto &hook = hook_of(node);
+      T *next = hook.next;
+      T **pprev = hook.pprev;
+      *pprev = next;
+      if (next != nullptr)
+        hook_of(*next).pprev = pprev;
+      hook.next = nullptr;
+      hook.pprev = nullptr;
+      --size_;
+    }
   }
 
   template <typename K> [[nodiscard]] T *find_ptr(const K &key) const noexcept {

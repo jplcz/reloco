@@ -263,58 +263,60 @@ public:
   /** @brief `free(ptr)`: releases a block without needing its size. A `nullptr` is a no-op. */
   RELOCO_UNSAFE("callers pass null or a live block this context returned, and do not use it afterwards")
   void free(void *ptr) const noexcept {
-    if (ptr == nullptr)
-      return;
-
-    auto *hdr = header_from_user_ptr(ptr);
-
-    unique_lock<Lock> locked(lock_);
-    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                  "the header and its neighbors are read and merged under lock_") {
-      std::size_t size = hdr->size();
-      auto *block_start = reinterpret_cast<std::byte *>(hdr);
-
-      // Coalesce forward: at most one neighbor can ever be free here (any
-      // free block is already maximally merged with its own next neighbor
-      // the moment it was freed), so a single step suffices.
-
-      auto *next = reinterpret_cast<detail::malloc_block_header *>(block_start + size);
-      if (!next->in_use()) {
-        remove_free(lists_, next);
-        size += next->size();
-      }
-
-      // Coalesce backward, via the footer immediately preceding this block
-      // -- always readable, since every arena starts with an in-use head
-      // sentinel, never a real block with nothing before it.
-      auto *prev_footer = reinterpret_cast<detail::malloc_block_footer *>(block_start - detail::malloc_footer_size);
-      if ((prev_footer->size_and_flag & 1U) == 0) {
-        const std::size_t prev_size = prev_footer->size_and_flag;
-
-        auto *prev_hdr = reinterpret_cast<detail::malloc_block_header *>(block_start - prev_size);
-        remove_free(lists_, prev_hdr);
-        hdr = prev_hdr;
-        size += prev_size;
-      }
-
-      hdr->set(size, false);
-      write_footer(hdr);
-
-      // If the merged block now spans an entire arena's interior (both its
-      // immediate neighbors are that arena's sentinels), the whole arena is
-      // idle again -- hand it straight back to upstream_ rather than
-      // free-listing it, matching this allocator's transient-heap use case
-      // (see the file docs).
-      if (auto *arena = find_and_unlink_whole_arena(lists_, hdr); arena != nullptr) {
-        locked.unlock();
-
-        upstream_.deallocate(arena, arena->total_size);
-
+    RELOCO_UNSAFE("callers pass null or a live block this context returned, and do not use it afterwards") {
+      if (ptr == nullptr)
         return;
-      }
 
-      push_free(lists_, hdr);
-      locked.unlock();
+      auto *hdr = header_from_user_ptr(ptr);
+
+      unique_lock<Lock> locked(lock_);
+      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                    "the header and its neighbors are read and merged under lock_") {
+        std::size_t size = hdr->size();
+        auto *block_start = reinterpret_cast<std::byte *>(hdr);
+
+        // Coalesce forward: at most one neighbor can ever be free here (any
+        // free block is already maximally merged with its own next neighbor
+        // the moment it was freed), so a single step suffices.
+
+        auto *next = reinterpret_cast<detail::malloc_block_header *>(block_start + size);
+        if (!next->in_use()) {
+          remove_free(lists_, next);
+          size += next->size();
+        }
+
+        // Coalesce backward, via the footer immediately preceding this block
+        // -- always readable, since every arena starts with an in-use head
+        // sentinel, never a real block with nothing before it.
+        auto *prev_footer = reinterpret_cast<detail::malloc_block_footer *>(block_start - detail::malloc_footer_size);
+        if ((prev_footer->size_and_flag & 1U) == 0) {
+          const std::size_t prev_size = prev_footer->size_and_flag;
+
+          auto *prev_hdr = reinterpret_cast<detail::malloc_block_header *>(block_start - prev_size);
+          remove_free(lists_, prev_hdr);
+          hdr = prev_hdr;
+          size += prev_size;
+        }
+
+        hdr->set(size, false);
+        write_footer(hdr);
+
+        // If the merged block now spans an entire arena's interior (both its
+        // immediate neighbors are that arena's sentinels), the whole arena is
+        // idle again -- hand it straight back to upstream_ rather than
+        // free-listing it, matching this allocator's transient-heap use case
+        // (see the file docs).
+        if (auto *arena = find_and_unlink_whole_arena(lists_, hdr); arena != nullptr) {
+          locked.unlock();
+
+          upstream_.deallocate(arena, arena->total_size);
+
+          return;
+        }
+
+        push_free(lists_, hdr);
+        locked.unlock();
+      }
     }
   }
 
@@ -328,46 +330,49 @@ public:
   [[nodiscard]] RELOCO_UNSAFE("callers pass a live block this context returned")
       result<std::size_t> try_expand_in_place(void *ptr, std::size_t /*old_size*/,
                                               std::size_t new_size) const noexcept {
-    auto *hdr = header_from_user_ptr(ptr);
-    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                  "the block's extent is read and grown under lock_") {
-      auto *user_ptr = static_cast<std::byte *>(ptr);
+    RELOCO_UNSAFE("callers pass a live block this context returned") {
+      auto *hdr = header_from_user_ptr(ptr);
+      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                    "the block's extent is read and grown under lock_") {
+        auto *user_ptr = static_cast<std::byte *>(ptr);
 
-      unique_lock<Lock> locked(lock_);
-      auto capacity_of = [&]() noexcept -> std::size_t {
-        return static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() - detail::malloc_footer_size -
-                                        user_ptr);
-      };
+        unique_lock<Lock> locked(lock_);
+        auto capacity_of = [&]() noexcept -> std::size_t {
+          return static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
+                                          detail::malloc_footer_size - user_ptr);
+        };
 
-      // First see whether the free neighbors give enough room, changing
-      // nothing: a block grown over a neighbor and then left as it was
-      // would keep the neighbor's footer inside it, and freeing the block
-      // after it would coalesce backward into memory this one still owns.
-      const std::size_t have = capacity_of();
+        // First see whether the free neighbors give enough room, changing
+        // nothing: a block grown over a neighbor and then left as it was
+        // would keep the neighbor's footer inside it, and freeing the block
+        // after it would coalesce backward into memory this one still owns.
+        const std::size_t have = capacity_of();
 
-      std::size_t grown = hdr->size();
-      while (have + (grown - hdr->size()) < new_size) {
+        std::size_t grown = hdr->size();
+        while (have + (grown - hdr->size()) < new_size) {
 
-        auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
-        if (next->in_use()) {
-          locked.unlock();
-          return reloco::unexpected(error::allocation_failed);
+          auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + grown);
+          if (next->in_use()) {
+            locked.unlock();
+            return reloco::unexpected(error::allocation_failed);
+          }
+          grown += next->size();
         }
-        grown += next->size();
-      }
-      // Absorb those neighbors entirely: extend hdr over them and drop them
-      // from the free list -- exactly the forward half of free()'s own coalescing.
-      while (hdr->size() < grown) {
+        // Absorb those neighbors entirely: extend hdr over them and drop them
+        // from the free list -- exactly the forward half of free()'s own coalescing.
+        while (hdr->size() < grown) {
 
-        auto *next = reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
-        remove_free(lists_, next);
-        hdr->set(hdr->size() + next->size(), true);
-      }
+          auto *next =
+              reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(hdr) + hdr->size());
+          remove_free(lists_, next);
+          hdr->set(hdr->size() + next->size(), true);
+        }
 
-      write_footer(hdr);
-      const std::size_t capacity = capacity_of();
-      locked.unlock();
-      return capacity;
+        write_footer(hdr);
+        const std::size_t capacity = capacity_of();
+        locked.unlock();
+        return capacity;
+      }
     }
   }
 
@@ -384,29 +389,31 @@ public:
       "callers pass null or a live block this context returned, and use only the result afterwards")
       result<mem_block> try_reallocate(void *ptr, std::size_t /*old_size*/, std::size_t new_size,
                                        std::size_t alignment) const noexcept {
-    if (ptr == nullptr)
-      return try_memalign(alignment, new_size);
+    RELOCO_UNSAFE("callers pass null or a live block this context returned, and use only the result afterwards") {
+      if (ptr == nullptr)
+        return try_memalign(alignment, new_size);
 
-    // In-place growth never moves the pointer, so it only helps if the
-    // existing pointer already satisfies the requested alignment.
-    if (reinterpret_cast<std::uintptr_t>(ptr) % alignment == 0) {
-      RELOCO_UNSAFE(
-          "ptr is a live block of this context (this function's contract) and already aligned (checked above)") {
-        if (auto grown = try_expand_in_place(ptr, 0, new_size); grown)
-          return mem_block{ptr, *grown};
+      // In-place growth never moves the pointer, so it only helps if the
+      // existing pointer already satisfies the requested alignment.
+      if (reinterpret_cast<std::uintptr_t>(ptr) % alignment == 0) {
+        RELOCO_UNSAFE(
+            "ptr is a live block of this context (this function's contract) and already aligned (checked above)") {
+          if (auto grown = try_expand_in_place(ptr, 0, new_size); grown)
+            return mem_block{ptr, *grown};
+        }
       }
-    }
 
-    const std::size_t old_capacity = capacity_of_locked(ptr);
-    auto new_block = try_memalign(alignment, new_size);
-    if (!new_block)
+      const std::size_t old_capacity = capacity_of_locked(ptr);
+      auto new_block = try_memalign(alignment, new_size);
+      if (!new_block)
+        return new_block;
+      RELOCO_UNSAFE("new_block holds at least new_size bytes, and ptr's block holds old_capacity: the copy covers the "
+                    "smaller of the two") {
+        std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size);
+      }
+      free(ptr);
       return new_block;
-    RELOCO_UNSAFE("new_block holds at least new_size bytes, and ptr's block holds old_capacity: the copy covers the "
-                  "smaller of the two") {
-      std::memcpy(new_block->ptr, ptr, old_capacity < new_size ? old_capacity : new_size);
     }
-    free(ptr);
-    return new_block;
   }
 
 private:
@@ -433,14 +440,17 @@ private:
 
   RELOCO_UNSAFE("callers pass a live block this context returned")
   [[nodiscard]] std::size_t capacity_of_locked(void *ptr) const noexcept {
-    unique_lock<Lock> locked(lock_);
-    auto *hdr = header_from_user_ptr(ptr);
-    RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
-                  "hdr is its header, read under lock_") {
-      const std::size_t capacity = static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() -
-                                                            detail::malloc_footer_size - static_cast<std::byte *>(ptr));
-      locked.unlock();
-      return capacity;
+    RELOCO_UNSAFE("callers pass a live block this context returned") {
+      unique_lock<Lock> locked(lock_);
+      auto *hdr = header_from_user_ptr(ptr);
+      RELOCO_UNSAFE("this function's contract: ptr is a live block this context returned, whose header sits before it; "
+                    "hdr is its header, read under lock_") {
+        const std::size_t capacity =
+            static_cast<std::size_t>(reinterpret_cast<std::byte *>(hdr) + hdr->size() - detail::malloc_footer_size -
+                                     static_cast<std::byte *>(ptr));
+        locked.unlock();
+        return capacity;
+      }
     }
   }
 
@@ -454,21 +464,25 @@ private:
 
   RELOCO_UNSAFE("callers pass a free block of this context that is in no free list")
   static void push_free(detail::malloc_lists &lists, detail::malloc_block_header *blk) noexcept {
-    blk->next_free = lists.free_list;
-    blk->prev_free = nullptr;
-    if (lists.free_list != nullptr)
-      lists.free_list->prev_free = blk;
-    lists.free_list = blk;
+    RELOCO_UNSAFE("callers pass a free block of this context that is in no free list") {
+      blk->next_free = lists.free_list;
+      blk->prev_free = nullptr;
+      if (lists.free_list != nullptr)
+        lists.free_list->prev_free = blk;
+      lists.free_list = blk;
+    }
   }
 
   RELOCO_UNSAFE("callers pass a block in this context's free list")
   static void remove_free(detail::malloc_lists &lists, detail::malloc_block_header *blk) noexcept {
-    if (blk->prev_free != nullptr)
-      blk->prev_free->next_free = blk->next_free;
-    else
-      lists.free_list = blk->next_free;
-    if (blk->next_free != nullptr)
-      blk->next_free->prev_free = blk->prev_free;
+    RELOCO_UNSAFE("callers pass a block in this context's free list") {
+      if (blk->prev_free != nullptr)
+        blk->prev_free->next_free = blk->next_free;
+      else
+        lists.free_list = blk->next_free;
+      if (blk->next_free != nullptr)
+        blk->next_free->prev_free = blk->prev_free;
+    }
   }
 
   // First-fit: a plain linear scan over the free list. Simple and
@@ -496,22 +510,24 @@ private:
   RELOCO_UNSAFE("callers pass a free block of this context of at least required_block_size bytes")
   static void carve(detail::malloc_lists &lists, detail::malloc_block_header *blk,
                     std::size_t required_block_size) noexcept {
-    remove_free(lists, blk);
-    const std::size_t total = blk->size();
-    const std::size_t remainder = total - required_block_size;
-    if (remainder >= detail::malloc_min_block_size) {
-      blk->set(required_block_size, true);
-      write_footer(blk);
+    RELOCO_UNSAFE("callers pass a free block of this context of at least required_block_size bytes") {
+      remove_free(lists, blk);
+      const std::size_t total = blk->size();
+      const std::size_t remainder = total - required_block_size;
+      if (remainder >= detail::malloc_min_block_size) {
+        blk->set(required_block_size, true);
+        write_footer(blk);
 
-      auto *rem =
-          reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(blk) + required_block_size);
-      rem->set(remainder, false);
-      write_footer(rem);
-      push_free(lists, rem);
+        auto *rem =
+            reinterpret_cast<detail::malloc_block_header *>(reinterpret_cast<std::byte *>(blk) + required_block_size);
+        rem->set(remainder, false);
+        write_footer(rem);
+        push_free(lists, rem);
 
-    } else {
-      blk->set(total, true);
-      write_footer(blk);
+      } else {
+        blk->set(total, true);
+        write_footer(blk);
+      }
     }
   }
 
@@ -551,24 +567,26 @@ private:
   RELOCO_UNSAFE("callers pass a free block header of this context")
   [[nodiscard]] static detail::malloc_arena_header *
   find_and_unlink_whole_arena(detail::malloc_lists &lists, detail::malloc_block_header *hdr) noexcept {
-    auto *block_addr = reinterpret_cast<std::byte *>(hdr);
-    detail::malloc_arena_header *prev = nullptr;
-    for (auto *arena = lists.arena_list; arena != nullptr; arena = arena->next) {
-      auto *arena_base = reinterpret_cast<std::byte *>(arena);
+    RELOCO_UNSAFE("callers pass a free block header of this context") {
+      auto *block_addr = reinterpret_cast<std::byte *>(hdr);
+      detail::malloc_arena_header *prev = nullptr;
+      for (auto *arena = lists.arena_list; arena != nullptr; arena = arena->next) {
+        auto *arena_base = reinterpret_cast<std::byte *>(arena);
 
-      const bool spans_whole_arena =
-          block_addr == arena_base + sizeof(detail::malloc_arena_header) + detail::malloc_min_block_size &&
-          hdr->size() == arena->total_size - sizeof(detail::malloc_arena_header) - 2 * detail::malloc_min_block_size;
-      if (spans_whole_arena) {
-        if (prev != nullptr)
-          prev->next = arena->next;
-        else
-          lists.arena_list = arena->next;
-        return arena;
+        const bool spans_whole_arena =
+            block_addr == arena_base + sizeof(detail::malloc_arena_header) + detail::malloc_min_block_size &&
+            hdr->size() == arena->total_size - sizeof(detail::malloc_arena_header) - 2 * detail::malloc_min_block_size;
+        if (spans_whole_arena) {
+          if (prev != nullptr)
+            prev->next = arena->next;
+          else
+            lists.arena_list = arena->next;
+          return arena;
+        }
+        prev = arena;
       }
-      prev = arena;
+      return nullptr;
     }
-    return nullptr;
   }
 
   // Obtains one new arena from upstream_, sized to comfortably fit

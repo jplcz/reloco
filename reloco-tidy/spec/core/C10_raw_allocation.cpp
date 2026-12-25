@@ -88,7 +88,9 @@ void bad_buffer_usage_region_is_not_unsafe_code() {
 // case: bad safe_code_calls_unsafe_tier
 namespace c10 {
 // An unsafe function: its callers take over the duty.
-RULES_UNSAFE("callers free the int once, with delete") inline int *unsafe_leak_int(int v) { return new int(v); }
+RULES_UNSAFE("callers free the int once, with delete") inline int *unsafe_leak_int(int v) {
+  RULES_UNSAFE("callers free the int once, with delete") { return new int(v); }
+}
 } // namespace c10
 void bad_safe_code_calls_unsafe_tier() {
   int *p = c10::unsafe_leak_int(5); // expect: reloco-unsafe
@@ -99,10 +101,10 @@ void bad_safe_code_calls_unsafe_tier() {
 namespace c10 {
 // Unsafe functions: their callers take over the duty.
 RULES_UNSAFE("callers free the int once, with unsafe_release_int") inline int *unsafe_make_int(int v) {
-  return new int(v);
+  RULES_UNSAFE("callers free the int once, with unsafe_release_int") { return new int(v); }
 }
 RULES_UNSAFE("callers pass an int from unsafe_make_int, not freed yet") inline void unsafe_release_int(int *p) {
-  delete p;
+  RULES_UNSAFE("callers pass an int from unsafe_make_int, not freed yet") { delete p; }
 }
 } // namespace c10
 void good_unsafe_tier_function() {

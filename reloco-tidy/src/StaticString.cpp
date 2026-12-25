@@ -41,13 +41,8 @@ void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
   regions_->collect(*result.Context);
   const SourceManager &sm = *result.SourceManager;
   const auto &n = result.Nodes;
-  // Unsafe code vouches for its own values; a template is checked in its instantiations.
-  auto trusted = [&](const DeclContext *dc) {
-    for (; dc; dc = dc->getParent())
-      if (const auto *d = llvm::dyn_cast<Decl>(dc); d && inUnsafeTier(d))
-        return true;
-    return false;
-  };
+  // Unsafe code vouches for its own values: a block, which require() honours (Rust 2024: an unsafe function's body is
+  // not unsafe code).
   auto enclosing = [&](const Stmt *s) -> const DeclContext * {
     for (DynTypedNodeList parents = result.Context->getParents(*s); !parents.empty();
          parents = result.Context->getParents(parents[0])) {
@@ -57,25 +52,23 @@ void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
     return nullptr;
   };
   if (const auto *vd = n.getNodeAs<VarDecl>("var")) {
-    if (!llvm::isa<ParmVarDecl>(vd) && !trusted(vd->getDeclContext()))
+    if (!llvm::isa<ParmVarDecl>(vd))
       require(n.getNodeAs<Expr>("value"), vd->getType(), sm);
   } else if (const auto *fd = n.getNodeAs<FieldDecl>("field")) {
-    if (!trusted(fd->getDeclContext()))
-      require(n.getNodeAs<Expr>("value"), fd->getType(), sm);
+    require(n.getNodeAs<Expr>("value"), fd->getType(), sm);
   } else if (const auto *init = n.getNodeAs<CXXCtorInitializer>("init")) {
-    if (const FieldDecl *f = init->getAnyMember(); f && !trusted(f->getDeclContext()) && init->isWritten())
+    if (const FieldDecl *f = init->getAnyMember(); f && init->isWritten())
       require(init->getInit(), f->getType(), sm);
   } else if (const auto *as = n.getNodeAs<BinaryOperator>("assign")) {
-    if (!trusted(enclosing(as)))
-      require(as->getRHS(), as->getLHS()->getType(), sm, staticElement(as->getLHS()));
+    require(as->getRHS(), as->getLHS()->getType(), sm, staticElement(as->getLHS()));
   } else if (const auto *ret = n.getNodeAs<ReturnStmt>("return")) {
     const DeclContext *dc = enclosing(ret);
     const auto *fn = llvm::dyn_cast_or_null<FunctionDecl>(dc);
-    if (fn && !trusted(fn))
+    if (fn)
       require(ret->getRetValue(), fn->getReturnType(), sm);
   } else if (const auto *call = n.getNodeAs<CallExpr>("call")) {
     const FunctionDecl *fd = call->getDirectCallee();
-    if (!fd || trusted(enclosing(call)))
+    if (!fd)
       return;
     llvm::ArrayRef<const Expr *> args(call->getArgs(), call->getNumArgs());
     if (llvm::isa<CXXOperatorCallExpr>(call) && llvm::isa<CXXMethodDecl>(fd))
@@ -88,8 +81,6 @@ void StaticStringCheck::check(const MatchFinder::MatchResult &result) {
     }
   } else if (const auto *ce = n.getNodeAs<CXXConstructExpr>("construct")) {
     const CXXConstructorDecl *ctor = ce->getConstructor();
-    if (trusted(enclosing(ce)))
-      return;
     for (unsigned i = 0; i < ce->getNumArgs() && i < ctor->getNumParams(); ++i)
       require(ce->getArg(i), ctor->getParamDecl(i)->getType(), sm);
   }

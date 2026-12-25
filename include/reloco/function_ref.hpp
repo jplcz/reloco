@@ -86,26 +86,29 @@ private:
 
   template <typename Callable>
   RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
-  static R object_trampoline(payload p, Args... args) {
+  static R object_trampoline(payload p, Args... args) { RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive") {
     // Cast the erased void* back to the exact reference type it was constructed with
     using T = std::remove_reference_t<Callable>;
     return std::invoke(*static_cast<T *>(p.obj), std::forward<Args>(args)...);
   }
+}
 
   template <typename FuncPtr>
   RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
-  static R func_ptr_trampoline(payload p, Args... args) {
+  static R func_ptr_trampoline(payload p, Args... args) { RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive") {
     // Cast the erased function pointer back to the exact signature
     return std::invoke(reinterpret_cast<FuncPtr>(p.func), std::forward<Args>(args)...);
   }
+}
 
   // `MemPtr` is baked into the trampoline's own type rather than stored in `payload`,
   // so only the bound object's address needs to be erased at runtime.
   template <auto MemPtr, typename T>
   RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive")
-  static R bound_member_trampoline(payload p, Args... args) {
+  static R bound_member_trampoline(payload p, Args... args) { RELOCO_UNSAFE("callers pass the payload this function_ref was built from, its callable still alive") {
     return std::invoke(MemPtr, *static_cast<T *>(p.obj), std::forward<Args>(args)...);
   }
+}
 
   template <typename Fn>
   static constexpr bool is_plain_function_pointer_v =

@@ -50,7 +50,8 @@ class lock_guard;
  * pthread mutex, never destroyed, so that static destructors running later may still detach. The state is reached
  * only through a `lock_guard`.
  */
-class registry_mutex {
+class RELOCO_SYNC RELOCO_UNSAFE("Rust's `unsafe impl Sync for Mutex<T>`: m_ is a pthread mutex, which synchronizes "
+                                "itself, and state_ changes only under it, through the lock_guard") registry_mutex {
   friend class lock_guard;
 
   void lock() const noexcept {
@@ -84,12 +85,9 @@ static_assert(std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std
 
 /** @brief The one registry of the process (shared by every translation unit). */
 RELOCO_API impl::registry &the_registry() noexcept {
-  // Every member is an atomic or is guarded by `lock`.
+  // Constant-initialized, alive until exit, and Sync: every member is an atomic or is guarded by `lock`.
   static impl::registry r;
-  RELOCO_UNSAFE("r is a function-local static: constant-initialized, alive until exit, and every member is an atomic "
-                "or guarded by its lock") {
-    return r;
-  }
+  return r;
 }
 
 namespace impl {

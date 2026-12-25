@@ -235,8 +235,10 @@ public:
   template <typename U>
   RELOCO_UNSAFE("callers pass null or a pointer into the object other owns")
   inline rc(const rc<U> &other, T *ptr) noexcept : ptr_(ptr), block_(other.block_) {
-    if (block_ != nullptr)
-      ++block_->shared_count_;
+    RELOCO_UNSAFE("callers pass null or a pointer into the object other owns") {
+      if (block_ != nullptr)
+        ++block_->shared_count_;
+    }
   }
 
   constexpr rc(rc &&other) noexcept : ptr_(other.ptr_), block_(other.block_) {
@@ -894,7 +896,9 @@ template <typename T, typename U> rc<T> dynamic_pointer_cast(const rc<U> &other)
 template <typename T, typename U>
 RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed")
 rc<T> const_pointer_cast(const rc<U> &other) noexcept {
-  return rc<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
+  RELOCO_UNSAFE("callers ensure the object was not created const and no one reads it as const while it is changed") {
+    return rc<T>(other, const_cast<T *>(static_cast<const T *>(other.get())));
+  }
 }
 
 template <typename T, typename U>
