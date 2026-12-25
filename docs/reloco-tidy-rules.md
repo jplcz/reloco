@@ -58,7 +58,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [F1](#core-f1-facts) | Code reloco-tidy does not check (a third-party header) is held to what its facts entries say, or, where it has none, to what its visible bodies do, as Rust holds callers to an extern block's signatures. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good | 7 of 7 |
 | [S1](#core-s1-std-model) | The standard library follows the same rules as user code, from stated facts instead of derived ones: its headers cannot carry reloco's tags, and their bodies differ between implementations. | borrow, send-sync, static-string, uninit, unsafe | 33 bad, 15 good | 48 of 48 |
 | [S2](#core-s2-std-unchecked) | The standard library's unchecked operations are unsafe functions, stated in reloco-tidy's std model as Rust's standard library declares its own (get_unchecked, from_raw_parts, Box::from_raw). | unsafe | 6 bad, 5 good | 11 of 11 |
-| [S3](#core-s3-std-optional-ref) | C++26 `std::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`) borrows that referent, not the optional. | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 2 good | 5 of 5 |
+| [S3](#core-s3-std-optional-ref) | C++26 `std::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`) borrows that referent, not the optional. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 2 good | 6 of 6 |
 | [T1](#core-t1-send-sync) | What moves to another thread is Send, and what threads share by reference is Sync. | borrow, send-sync, static-string, uninit, unsafe | 11 bad, 13 good | 24 of 24 |
 | [T2](#core-t2-thread-borrows) | A thread borrows only what outlives it. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 4 good | 9 of 9 |
 | [T3](#core-t3-atomic-context) | Nothing sleeps in atomic context, and what needs atomic context runs only in it. | atomic-context | 19 bad, 12 good | 31 of 31 |
@@ -75,6 +75,7 @@ Rules written against reloco's own headers (`spec/library`), carried over from r
 | [A3](#library-a3-borrowing-type) | A class with a field that refers to memory it does not own (a pointer, reference, view, or a class with such a field) is a borrower: its objects may not outlive what the field refers to, and copying one copies the borrow. | borrow, send-sync, static-string, uninit, unsafe, annotation | 4 bad, 3 good | 7 of 7 |
 | [A4](#library-a4-interior-mutability) | A class may change through a shared borrow (a const member) only through state that cannot invalidate a borrow anyone holds: atomics, locks, and cells that hand out no references (reloco::cell). | borrow, send-sync, static-string, uninit, unsafe | 16 bad, 13 good | 29 of 29 |
 | [A5](#library-a5-exclusive-members) | A member that destroys, replaces or moves out state that a const member hands out references into takes the object exclusively (non-const): no borrow of the object may be alive when it is called. | borrow, send-sync, static-string, uninit, unsafe | 2 bad, 2 good | 4 of 4 |
+| [A6](#library-a6-optional-ref) | `reloco::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`, `o->`) borrows that referent, not the optional. | borrow, send-sync, static-string, uninit, unsafe | 5 bad, 2 good | 7 of 7 |
 | [B1](#library-b1-conflicting-access) | While a borrow of an object is alive (a reference, pointer, iterator or view into it, or a value that carries one), the object may not be mutated, moved from or destroyed through any other path; while a mutable borrow is alive, the object may not be used through any other path. | borrow, send-sync, static-string, uninit, unsafe | 22 bad, 11 good | 33 of 33 |
 | [B2](#library-b2-aliased-arguments) | An argument passed for mutation may not alias another argument of the same call (including the object a member is called on). | borrow, send-sync, static-string, uninit, unsafe | 3 bad, 3 good | 6 of 6 |
 | [B3](#library-b3-outlives) | A borrow may not be used after the object it borrows is destroyed: at the end of its scope, at the end of the full expression for a temporary, or when its owner frees it. | borrow, send-sync, static-string, uninit, unsafe | 11 bad, 6 good | 17 of 17 |
@@ -1265,7 +1266,7 @@ All cases: bad: `unchecked_element_access`, `members_taking_an_iterator`, `nulla
 
 C++26 `std::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`) borrows that referent, not the optional. Assignment and `reset()` point it elsewhere.
 
-std: c++26
+std: c++26 requires: __cpp_lib_optional >= 202506L (std::optional<T&>)
 
 - **Rust:** Option<&'a T>, Option<&'a mut T>.
 - **Prevents:** an optional reference outliving its referent, and a write to the referent while it is viewed.
@@ -1299,7 +1300,7 @@ void good_value_borrows_the_referent() {
 }
 ```
 
-All cases: bad: `optional_ref_outlives_its_referent`, `referent_written_while_viewed`, `optional_ref_escapes`; good: `value_borrows_the_referent`, `copies_view_the_same_referent`.
+All cases: bad: `optional_ref_outlives_its_referent`, `referent_written_while_viewed`, `optional_ref_escapes`, `mutable_copy_reborrows_the_original`; good: `value_borrows_the_referent`, `shared_copies_view_the_same_referent`.
 
 ## Core rules: Threads and atomic context
 
@@ -1733,6 +1734,46 @@ void good_library_once_cell_take_after_use() {
 ```
 
 All cases: bad: `take_without_exclusive`, `library_once_cell_get_then_take`; good: `library_once_cell_take_after_use`, `library_once_cell_set_while_viewing`.
+
+<a id="library-a6-optional-ref"></a>
+
+### A6: Optional ref
+
+`reloco::optional<T&>` is a view of its referent, not an owner: it borrows what it refers to, and what it hands out (`value()`, `*o`, `o->`) borrows that referent, not the optional. Assignment and `reset()` point it elsewhere. The same cases as rule S3, for reloco's own optional reference.
+
+- **Rust:** Option<&'a T>, Option<&'a mut T>.
+- **Prevents:** an optional reference outliving its referent, and a write to the referent while it is viewed.
+- **Derived:** from reloco/optional_ref.hpp: a pointer class (RELOCO_POINTER) made from a reference it borrows.
+- **Checks:** `reloco-borrow`, `reloco-send-sync`, `reloco-static-string`, `reloco-uninit`, `reloco-unsafe`
+- **Spec:** `reloco-tidy/spec/library/A6_optional_ref.cpp`
+
+Reported (`optional_ref_outlives_its_referent`):
+
+```cpp
+void bad_optional_ref_outlives_its_referent() {
+  reloco::optional<const std::string &> o;
+  {
+    const std::string s(40, 'x');
+    o = s; // expect: reloco-borrow
+  }
+  sink(o.value().at(0));
+}
+```
+
+Accepted (`value_borrows_the_referent`): `o.value()` is the string itself: it outlives the optional it came through (Rust: `*o.as_ref().unwrap()`, a `&'a String`).
+
+```cpp
+void good_value_borrows_the_referent() {
+  const std::string s(40, 'x');
+  const std::string &r = [&]() -> const std::string & {
+    const reloco::optional<const std::string &> o(s);
+    return o.value();
+  }();
+  sink(r.at(0));
+}
+```
+
+All cases: bad: `optional_ref_outlives_its_referent`, `referent_written_while_viewed`, `view_through_the_optional_outlives_a_write`, `optional_ref_escapes`, `mutable_copy_reborrows_the_original`; good: `value_borrows_the_referent`, `shared_copies_view_the_same_referent`.
 
 ## Library rules: Borrow checking
 

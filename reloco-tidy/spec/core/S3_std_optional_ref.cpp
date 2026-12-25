@@ -11,6 +11,7 @@
 // Stated:    facts/std.rfacts (`class optional<&T>`, `class optional<&mut T>`).
 //
 // std: c++26
+// requires: __cpp_lib_optional >= 202506L (std::optional<T&>)
 
 #include "rules.hpp"
 
@@ -62,12 +63,24 @@ void good_value_borrows_the_referent() {
   sink(r.at(0));
 }
 
-// case: good copies_view_the_same_referent run
-void good_copies_view_the_same_referent() {
+// case: good shared_copies_view_the_same_referent run
+// `Option<&T>` is Copy: each copy views the referent on its own, so the original may be reset or dropped.
+void good_shared_copies_view_the_same_referent() {
+  const std::string s(40, 'x');
+  std::optional<const std::string &> o(s);
+  const std::optional<const std::string &> p = o;
+  o.reset();
+  sink(p.value().at(0));
+}
+
+// case: bad mutable_copy_reborrows_the_original
+// `Option<&mut T>` is not Copy: the copy is a reborrow of `o` (`o.as_deref_mut()`), so `o` may not be changed while
+// the copy is used (Rust: E0506).
+void bad_mutable_copy_reborrows_the_original() {
   std::string s(40, 'x');
   std::optional<std::string &> o(s);
   const std::optional<std::string &> p = o;
-  o.reset();
+  o.reset(); // expect: reloco-borrow
   p.value().push_back('y');
   sink(static_cast<long>(s.size()));
 }

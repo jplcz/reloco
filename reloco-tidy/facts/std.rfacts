@@ -59,6 +59,13 @@ kind viewing<'a>: view<'a> {
   fn (non_const)(&self, ..);
   fn (member) -> borrows *self;
 }
+// An exclusive view (`Option<&'a mut T>`): as `viewing`, but a copy reborrows the original, which is not Copy.
+kind viewing_mut<'a>: writer<'a> {
+  fn "operator="(&mut self, ..) -> &mut Self;
+  fn { "operator=", swap }(&mut self, ..);
+  fn (non_const)(&self, ..);
+  fn (member) -> borrows *self;
+}
 // A writer keeps what its setters are given (a stream's buffer and tied stream, a span buffer's memory), and every
 // other non-const member writes or reads on (a read advances the stream).
 kind writing<'a>: writer<'a> {
@@ -180,7 +187,7 @@ unsafe extern "C++" namespace std {
   // C++26 `optional<T&>` is Rust's `Option<&'a T>`: a view of its referent, which what it hands out borrows; `reset`
   // and assignment point it elsewhere.
   class optional<&T>: resettable, viewing, unchecked_deref;
-  class optional<&mut T>: resettable, viewing, unchecked_deref;
+  class optional<&mut T>: resettable, viewing_mut, unchecked_deref;
   class expected: owning, inline_values, unchecked_deref;
   class variant: owning, inline_values;
   class tuple: owning, inline_values;

@@ -127,7 +127,7 @@ applies to what its patterns match, before the plain entry of the same class:
 ```rust
 class optional: owning, inline_values, unchecked_deref, resettable;  // Option<T>
 class optional<&T>: resettable, viewing, unchecked_deref;           // Option<&'a T>
-class optional<&mut T>: resettable, viewing, unchecked_deref;       // Option<&'a mut T>
+class optional<&mut T>: resettable, viewing_mut, unchecked_deref;   // Option<&'a mut T>: a copy reborrows
 ```
 
 ### Signatures

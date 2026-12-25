@@ -99,6 +99,24 @@ def standard_of(path):
     return "-std=" + (m.group("std") if m else "c++20")
 
 
+REQUIRES = re.compile(r"^//\s*requires:\s*(?P<macro>__cpp_\w+)(?:\s*>=\s*(?P<value>\d+)L?)?", re.M)
+
+
+def missing_feature(path, args, tmp):
+    """The first library feature a spec file requires (`// requires: __cpp_lib_optional >= 202506L`) that the standard
+    library it is compiled against lacks, or None. Such a file is skipped: it states behaviour of a library this
+    toolchain does not have."""
+    for m in REQUIRES.finditer(path.read_text()):
+        probe = Path(tmp) / "feature_probe.cpp"
+        macro, value = m.group("macro"), m.group("value") or "1"
+        probe.write_text(f"#include <version>\n#if !defined({macro}) || {macro} < {value}L\n#error missing\n#endif\n")
+        r = subprocess.run([args.clang, standard_of(path), "-fsyntax-only", str(probe)], capture_output=True,
+                           text=True, timeout=120)
+        if r.returncode != 0:
+            return m.group(0).split(":", 1)[1].strip()
+    return None
+
+
 def include_flags(path, args):
     flags = [f"-I{Path(__file__).resolve().parent}", f"-I{path.parent}"]
     if args.include:
@@ -227,9 +245,15 @@ def main():
     lines = ["| rule | case | static | runtime | notes |", "|---|---|---|---|---|"]
     failed = 0
     total = 0
+    skipped = 0
     with tempfile.TemporaryDirectory() as tmp:
         for path in files:
             cases = parse(path)
+            if (feature := missing_feature(path, args, tmp)) is not None:
+                skipped += len(cases)
+                print(f"skip {path.stem}: the standard library lacks {feature} ({len(cases)} cases)")
+                lines.append(f"| {path.stem} | (file) | | | skipped: the standard library lacks {feature} |")
+                continue
             problems = static_check(path, cases, args) + runtime_check(path, cases, args, tmp)
             for p in problems:
                 failed += 1
@@ -245,6 +269,8 @@ def main():
                 lines.append(f"| {path.stem} | {c.kind} `{c.name}` | {c.static} | {c.runtime if c.run else '-'} | "
                              + "<br>".join(n.replace("|", "\\|") for n in c.notes) + " |")
     print(f"\n{total - failed} of {total} cases hold" if failed <= total else f"\n{failed} failures")
+    if skipped:
+        print(f"{skipped} cases skipped (library features this toolchain lacks)")
     if args.report:
         Path(args.report).write_text("\n".join(lines) + "\n")
     return 1 if failed else 0
