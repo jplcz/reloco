@@ -79,6 +79,7 @@ configure_file("${CMAKE_CURRENT_BINARY_DIR}/StdFacts.inc.tmp" "${CMAKE_CURRENT_B
 # so reloco-facts builds it too, to derive draft entries from the bodies it sees.
 set(RELOCO_TIDY_ANALYSIS_SOURCES
     src/BodyFacts.cpp
+    src/BoundedCalls.cpp
     src/Facts.cpp
     src/FactsDsl.cpp
     src/FactDb.cpp

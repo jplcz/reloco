@@ -4,6 +4,8 @@
 
 #include "UnsafeCheck.h"
 
+#include "BoundedCalls.h"
+
 #include "FactDb.h"
 
 #include "Facts.h"
@@ -1246,7 +1248,13 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     // wrote; the fields it copies are judged where they are declared.
     if (!fd || notRunAsWritten(c, *result.Context))
       return;
-    if (allocationFunction(fd))
+    // A facts entry declares it safe over raw pointers: safe where the arguments show what it promises.
+    const std::optional<std::string> bounded = boundedCall(c, fd, *result.Context);
+    if (bounded && bounded->empty())
+      return;
+    if (bounded)
+      what = reasons_.emplace_back(*bounded);
+    else if (allocationFunction(fd))
       what = "a raw allocation function";
     else if (rawMemoryFunction(fd))
       what = "a raw memory function";

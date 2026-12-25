@@ -4,6 +4,8 @@
 
 #include "UninitCheck.h"
 
+#include "FactDb.h"
+
 #include "clang/AST/ParentMapContext.h"
 #include "clang/AST/RecursiveASTVisitor.h"
 #include "clang/ASTMatchers/ASTMatchFinder.h"
@@ -26,6 +28,7 @@ enum class Use {
   read,   // its value is read: an error everywhere
   borrow, // it is handed out to be initialized: unsafe code only
   assign, // it is the target of an assignment as a whole: the assignment initializes it
+  out,    // it is handed to an `Out<T>` parameter (a facts entry): the call initializes it
 };
 
 const Stmt *parentStmt(ASTContext &ctx, const Stmt *s, const Decl **decl = nullptr) {
@@ -44,6 +47,26 @@ bool mutableRef(QualType t) { return t->isLValueReferenceType() && !t.getNonRefe
 bool unionField(const MemberExpr *me) {
   const auto *fd = llvm::dyn_cast<FieldDecl>(me->getMemberDecl());
   return fd && fd->getParent()->isUnion() && !me->isArrow();
+}
+
+// The call's parameter that argument `arg` binds is `Out<T>` in a facts entry: the call initializes what it names.
+bool outArgument(ASTContext &ctx, const Stmt *arg) {
+  const Stmt *child = arg;
+  for (const Stmt *p = parentStmt(ctx, child); p; child = p, p = parentStmt(ctx, child)) {
+    if (llvm::isa<ParenExpr>(p) || llvm::isa<ImplicitCastExpr>(p))
+      continue;
+    const auto *c = llvm::dyn_cast<CallExpr>(p);
+    const FunctionDecl *fd = c ? c->getDirectCallee() : nullptr;
+    if (!fd)
+      return false;
+    for (unsigned i = 0; i < c->getNumArgs() && i < fd->getNumParams(); ++i)
+      if (c->getArg(i) == child) {
+        const facts::Param *fp = FactDb::get().paramOf(fd, i);
+        return fp && fp->type && fp->type->kind == facts::Type::Kind::path && fp->type->path == "Out";
+      }
+    return false;
+  }
+  return false;
 }
 
 Use classify(ASTContext &ctx, const Expr *e) {
@@ -100,8 +123,8 @@ Use classify(ASTContext &ctx, const Expr *e) {
       return Use::read;
     }
     if (const auto *uo = llvm::dyn_cast<UnaryOperator>(p)) {
-      if (uo->getOpcode() == UO_AddrOf)
-        return Use::borrow;
+      if (uo->getOpcode() == UO_AddrOf) // `&x` for an `Out<T>` parameter: the call initializes x
+        return !member && outArgument(ctx, uo) ? Use::out : Use::borrow;
       return Use::read;
     }
     if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(p)) {
@@ -121,8 +144,11 @@ Use classify(ASTContext &ctx, const Expr *e) {
       const unsigned shift =
           llvm::isa<CXXOperatorCallExpr>(c) && llvm::isa_and_nonnull<CXXMethodDecl>(c->getDirectCallee()) ? 1 : 0;
       for (unsigned i = 0; i < c->getNumArgs(); ++i)
-        if (c->getArg(i)->IgnoreParens() == child)
+        if (c->getArg(i)->IgnoreParens() == child) {
+          if (i >= shift && !member && outArgument(ctx, c->getArg(i))) // `x` for an `Out<T>` reference
+            return Use::out;
           return i < shift ? Use::borrow : byParam(c->getDirectCallee(), i - shift);
+        }
       return Use::read;
     }
     if (const auto *ce = llvm::dyn_cast<CXXConstructExpr>(p)) {
@@ -420,6 +446,8 @@ void UninitCheck::check(const MatchFinder::MatchResult &result) {
     }
     auto use = [&](const VarDecl *vd, SourceLocation loc, Use how) {
       const unsigned i = index[vd];
+      if (how == Use::out)
+        maybe.reset(i); // initialized by the call
       if (!maybe.test(i) || how == Use::assign)
         return;
       maybe.reset(i); // one report per variable and path

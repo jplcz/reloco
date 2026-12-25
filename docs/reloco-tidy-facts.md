@@ -335,12 +335,32 @@ unsafe extern "C" {
 `buf: &[u8; len]` is what turns raw C APIs into safe ones. A call is safe when reloco-tidy can see that the pointer
 and the count come from one bounded object:
 
-- `s.data(), s.size()` of one span, array, string or vector;
-- a subspan of one (`s.subspan(o, n).data(), n`);
-- `std::size(a)` of a local C array, or a `sizeof` of the object the pointer points to.
+- `s.data(), s.size()` of one span, array, string or vector (std's or reloco's), or `s.size_bytes()` for bytes;
+- a subspan of one (`s.subspan(o, n).data(), n`, `s.first(n).data(), n`);
+- a C array with `std::size(a)` or a constant no greater than its length, or `&x` with `sizeof x` (or a smaller
+  constant) for bytes.
 
-Any other call is unsafe, with the reason from the entry. This is Rust's `slice::from_raw_parts` contract, checked at
-each call site instead of written once in a wrapper.
+The elements the argument points to must be the parameter's size: a `vector<int>` counted by its `size()` is not
+that many bytes. Any other call is unsafe, with what the arguments fail to show. This is Rust's
+`slice::from_raw_parts` contract, checked at each call site instead of written once in a wrapper.
+
+The other pointer forms of a `safe fn` entry are checked the same way, each argument against its parameter
+(`spec/library/F2_bounded_calls.cpp`):
+
+| Form | The argument shows it with |
+|---|---|
+| `&CStr` | a string literal, `__func__`, a std string's `c_str()` or `data()`, a static-string value |
+| `Option<&CStr>` | the same, or null |
+| `&T`, `&mut T` | `&x` of an object the code names, `std::addressof(x)`, `this`, or a handle |
+| `Option<&T>` | the same, or null, or a handle that may be null |
+| `Out<T>` | `&x` (or `x` for a reference): the uninit check counts `x` as initialized by the call |
+| `Owned<T>` | a handle, which the call takes: a later use or release is a use after move (reloco-borrow) |
+| `*const T`, `*mut T` | anything: the entry states that any pointer will do (Rust: a `safe fn` over a raw pointer) |
+
+A handle is a local pointer initialized from a call whose entry returns `Owned<T>` (never null) or
+`Option<Owned<T>>`, never assigned again nor having its address taken. One that may be null counts where the code
+tested it: inside `if (h)`, after `h &&`, in `h ? ... :`, or after `if (!h) return;` in the same block. A function
+with no `safe fn` entry is checked as without facts (a C function taking a raw pointer is unsafe to call).
 
 ## Validation
 
@@ -557,10 +577,13 @@ Every name list in the plugin today moves into `std.rfacts`:
    - `spec/library/F1_third_party.cpp` against a mock third-party header (a system header) with
      `F1_third_party.rfacts` next to it: good and bad cases for each kind, receiver, result form, stored parameter,
      unsafe member and function, `reinitializes`, `!Send`, `sync_primitive` and a refined std member, run under
-     ASan. The parameter forms with call-site checks (`&[T; n]`, `&CStr`, `Owned<T>`, `Out<T>`) come with phase 5.
-   - The C library stays as reloco-tidy treats it without facts (a C function taking a raw pointer is unsafe to
-     call) until phase 5 can check the arguments a `safe fn` over pointers is given.
-5. **Bounded pointers, `Owned<T>`, `Out<T>`.** The call-site checks and their spec cases.
+     ASan.
+5. **Bounded pointers, `Owned<T>`, `Out<T>`.** (Done.)
+   - `src/BoundedCalls.cpp` checks each pointer argument of a call to a `safe fn` entry against its form; the
+     unsafe check reports what fails to show it. The borrow check moves a handle into its release; the uninit check
+     counts an `Out<T>` argument as initialized.
+   - `spec/library/F2_bounded_calls.cpp` against a mock C library (`F2_clib.h`, a system header with bodies) and
+     `F2_bounded_calls.rfacts`: good and bad cases for each form, run under ASan.
 6. **`reloco-facts` suggestions and `update`.**
 
 ## Settled questions

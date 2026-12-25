@@ -1,0 +1,17 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// F2_clib.h made safe: each pointer is a bounded form, which each call site shows.
+unsafe extern "C" in "F2_clib.h" {
+  safe fn sum_bytes(buf: &[u8; len], len: usize) -> u32;
+  safe fn fill_bytes(dst: &mut [u8; n], n: usize, v: c_int);
+  safe fn name_len(s: &CStr) -> usize;
+  safe fn bump(p: &mut c_int);
+  safe fn value_or(p: Option<&c_int>, fallback: c_int) -> c_int;
+  safe fn get_answer(out: Out<c_int>);
+  type conn: owner;
+  safe fn conn_open(name: &CStr) -> Option<Owned<conn, free = conn_close>>;
+  safe fn conn_send(c: &mut conn, v: c_int) -> c_int;
+  safe fn conn_close(c: Owned<conn>);
+}

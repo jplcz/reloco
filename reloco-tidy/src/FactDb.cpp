@@ -905,6 +905,24 @@ bool FactDb::sharedParam(const FunctionDecl *fd, unsigned i) {
          !p->type->mut;
 }
 
+const facts::Param *FactDb::paramOf(const FunctionDecl *fd, unsigned i) {
+  const FnEntry *e = paramsRule(fd);
+  return e ? entryParam(*e->entry, fd, i) : nullptr;
+}
+
+FactDb::Ownership FactDb::resultOwnership(const FunctionDecl *fd) {
+  const FnEntry *e = resultRule(fd);
+  const facts::Type *t = e ? e->entry->result.get() : nullptr;
+  if (!t || t->kind != facts::Type::Kind::path)
+    return Ownership::none;
+  if (t->path == "Owned")
+    return Ownership::owned;
+  if (t->path == "Option" && !t->args.empty() && t->args.front().type &&
+      t->args.front().type->kind == facts::Type::Kind::path && t->args.front().type->path == "Owned")
+    return Ownership::maybeNull;
+  return Ownership::none;
+}
+
 bool FactDb::staticParam(const FunctionDecl *fd, unsigned i) {
   const FnEntry *e = paramsRule(fd);
   if (!e)

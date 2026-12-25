@@ -112,6 +112,11 @@ public:
   const FnEntry *receiverRule(const clang::FunctionDecl *fd);
   // The first rule that states the parameters.
   const FnEntry *paramsRule(const clang::FunctionDecl *fd);
+  // The parameter of the entry stating fd's parameters that C++ parameter i corresponds to, or null.
+  const facts::Param *paramOf(const clang::FunctionDecl *fd, unsigned i);
+  // The entry's result is an owned handle: `-> Owned<T>` (never null) or `-> Option<Owned<T>>` (null until tested).
+  enum class Ownership { none, owned, maybeNull };
+  Ownership resultOwnership(const clang::FunctionDecl *fd);
   // The first rule that states the result (`-> T`, `-> borrows x`).
   const FnEntry *resultRule(const clang::FunctionDecl *fd);
   // Whether a rule that applies has the modifier (`reinitializes`, `might_sleep`): modifiers add up.

@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 
 #include "Mir.h"
+#include "BoundedCalls.h"
+#include "FactDb.h"
 #include "ReceiverUse.h"
 #include "Unsafe.h"
 
@@ -1601,6 +1603,12 @@ private:
       if (p >= fd->getNumParams())
         continue;
       const QualType pt = fd->getParamDecl(p)->getType();
+      // A handle handed to what releases it (`fclose(f)`, an `Owned<T>` parameter): moved into the call, as Rust's
+      // `fn fclose(f: Owned<FILE>)` takes it by value; a later use is a use after release.
+      if (pt->isPointerType() && FactDb::get().releasesParam(fd, p) && ownedHandle(a, ctx_)) {
+        effects.push_back({a->IgnoreParenImpCasts(), AccessKind::move});
+        continue;
+      }
       if (pt->isRValueReferenceType()) {
         if (const Expr *src = movedFrom(a)) {
           // A Copy type is copied, not moved (Rust: a move of an i32 leaves it usable): only a read.
