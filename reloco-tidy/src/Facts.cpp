@@ -2758,11 +2758,12 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       return rootIs(e);
     }
     // A link of a pinned-link class (RELOCO_PIN_LINK): it unlinks itself as it goes, and what it links does too, so
-    // the store keeps no borrow (Rust's intrusive list nodes under Pin and Drop).
+    // the store keeps no borrow (Rust's intrusive list nodes under Pin and Drop). Only its raw links: any other member
+    // (a bound callable, an `Option<&T>`) keeps what is stored in it as any object does.
     static bool pinLinkPlace(const Expr *e) {
       const auto *me = llvm::dyn_cast<MemberExpr>(e->IgnoreParenImpCasts());
       const auto *f = me ? llvm::dyn_cast<FieldDecl>(me->getMemberDecl()) : nullptr;
-      return f && Facts::pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent()));
+      return f && Facts::rawPointerType(f->getType()) && Facts::pinLink(llvm::dyn_cast<CXXRecordDecl>(f->getParent()));
     }
     // A raw pointer to a pinned link or into one (`&(n.*hook)`, an intrusive container's link to its node's hook):
     // it unlinks itself as it goes, so the store keeps no borrow of it.

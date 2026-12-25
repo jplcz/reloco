@@ -653,6 +653,41 @@ private:
     return any;
   }
 
+  // `r` and `l` reborrowed parts of what one reference `c` refers to (Rust's `&mut (*e).st` and `&mut (*e).r`), the
+  // parts are apart, and `target` is a loan `c` holds: each inherited it from `c` and reaches it only through its own
+  // part, so a write through `r` leaves what `l` borrows alone (Rust checks `(*st).slot = 1` against loans of `st`'s
+  // own place, never against the sibling `&mut (*e).r`).
+  bool siblingsApart(unsigned r, unsigned l, LoanId target, const State &s) const {
+    for (unsigned c : s.from[r].set_bits()) {
+      if (!s.from[l].test(c))
+        continue;
+      bool inherited = false;
+      for (auto [id, slot] : s.holds[c])
+        inherited |= id == target;
+      if (!inherited)
+        continue;
+      bool mine = false;
+      bool theirs = false;
+      bool apart = true;
+      for (auto [a, sa] : s.holds[r]) {
+        const Place &pa = body_.loans[a].place;
+        if (pa.root != c || !pa.deref)
+          continue;
+        mine = true;
+        for (auto [b, sb] : s.holds[l]) {
+          const Place &pb = body_.loans[b].place;
+          if (pb.root != c || !pb.deref)
+            continue;
+          theirs = true;
+          apart &= !overlap(pa, pb);
+        }
+      }
+      if (mine && theirs && apart)
+        return true;
+    }
+    return false;
+  }
+
   // A write through `op.place.root`: everything it borrows is written.
   void conflictsThrough(const Op &op, const State &s, const llvm::BitVector &live) {
     const unsigned r = op.place.root;
@@ -665,6 +700,8 @@ private:
           continue; // the writer itself, a borrow it was derived from, its loop's end, a moved value, the closure
         if (s.from[l].test(r) && reborrowsApart(l, op.place, s))
           continue; // a part of what r refers to, reborrowed through r, apart from the place written
+        if (siblingsApart(r, l, target, s))
+          continue; // r and l reborrowed parts of one referent apart from each other
         for (auto [id, slot] : s.holds[l]) {
           const Loan &loan = body_.loans[id];
           if (loan.weak || (op.via && loan.closure == op.via) || !overlap(loan.place, t.place))

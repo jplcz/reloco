@@ -586,6 +586,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_function_ptr_adapter.cpp
         tests/test_cell.cpp
         tests/test_unsafe_cell.cpp
+        tests/test_volatile_cell.cpp
         tests/test_non_zero.cpp
         tests/test_wrapping.cpp
         tests/test_saturating.cpp

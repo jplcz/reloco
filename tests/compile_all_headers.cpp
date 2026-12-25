@@ -172,6 +172,7 @@
 #include <reloco/value_ref.hpp>
 #include <reloco/variant.hpp>
 #include <reloco/vector.hpp>
+#include <reloco/volatile_cell.hpp>
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
 #include <reloco/xxhash.hpp>

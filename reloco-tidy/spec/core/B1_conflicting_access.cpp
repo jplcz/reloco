@@ -842,3 +842,76 @@ void good_object_only_reading_through_its_borrow() {
   const int &first = v[0];
   sink(first + p.first());
 }
+
+// case: good sibling_reborrows_of_apart_parts run
+// Two reborrows of parts of `*e` are apart, as with `e` a parameter (Rust: `let e = &mut self.many[i]; let x =
+// e.at.get(); let st = &mut e.state; *st = 1;` compiles).
+namespace b1 {
+struct part_cursor {
+  int v = 0;
+  int &get() & [[clang::lifetimebound]] { return v; }
+};
+struct part_entry {
+  part_cursor at;
+  int state = 0;
+};
+struct part_holder {
+  part_entry one;
+  toy::vec<part_entry> many;
+
+  int sibling_parts(std::size_t i) {
+    part_entry &e = many[i];
+    int &x = e.at.get();
+    int &st = e.state;
+    st = 1;
+    return x + st;
+  }
+  int sibling_parts_of_a_field() {
+    part_entry &e = one;
+    int &x = e.at.get();
+    int &st = e.state;
+    st = 1;
+    return x + st;
+  }
+};
+} // namespace b1
+
+void good_sibling_reborrows_of_apart_parts() {
+  b1::part_holder h;
+  h.many.push(b1::part_entry{});
+  sink(h.sibling_parts(0) + h.sibling_parts_of_a_field());
+}
+
+// case: bad sibling_reborrows_of_one_part
+// Two reborrows of the same part conflict.
+namespace b1 {
+int sibling_same_part(part_holder &h) {
+  part_entry &e = h.one;
+  int &x = e.at.get();
+  part_cursor &c = e.at; // expect: reloco-borrow @same
+  c.v = 2; // expect: reloco-borrow @same
+  return x;
+}
+} // namespace b1
+
+void bad_sibling_reborrows_of_one_part() {
+  b1::part_holder h;
+  sink(b1::sibling_same_part(h));
+}
+
+// case: bad copy_of_the_whole_reference_reaches_the_borrowed_part
+// A copy of the whole reference reaches every part.
+namespace b1 {
+int copy_of_the_whole(part_holder &h) {
+  part_entry &e = h.one;
+  int &x = e.at.get();
+  part_entry &all = e; // expect: reloco-borrow @whole
+  all.at.v = 2; // expect: reloco-borrow @whole
+  return x;
+}
+} // namespace b1
+
+void bad_copy_of_the_whole_reference_reaches_the_borrowed_part() {
+  b1::part_holder h;
+  sink(b1::copy_of_the_whole(h));
+}

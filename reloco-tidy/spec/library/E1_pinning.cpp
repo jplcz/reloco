@@ -437,3 +437,49 @@ void bad_object_lent_safely_through_a_helper() {
   l.lend_to(h);
   sink(h.held_.get() ? 1 : 0);
 }
+
+// case: good pin_link_keeps_a_borrowed_callable_in_a_field run
+// Only a pinned link's links keep no borrow. Its other members are ordinary: a callable it is bound to stays borrowed
+// (tokio's waiter keeps its `Waker` the same way), so the binding says so.
+namespace e1_call {
+class RELOCO_PIN_LINK node {
+public:
+  node() noexcept = default;
+  node(const node &) = delete;
+  node &operator=(const node &) = delete;
+  ~node() { next_ = nullptr; }
+  void bind(const int &v RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { value_ = v; }
+  [[nodiscard]] int get() const noexcept { return value_ ? *value_ : 0; }
+
+private:
+  node *next_ = nullptr;
+  reloco::optional<const int &> value_{};
+};
+} // namespace e1_call
+void good_pin_link_keeps_a_borrowed_callable_in_a_field() {
+  const int v = 3;
+  e1_call::node n;
+  n.bind(v);
+  sink(n.get());
+}
+
+// case: bad pin_link_keeps_an_unannotated_borrow_in_a_field
+namespace e1_call {
+class RELOCO_PIN_LINK bare_node {
+public:
+  bare_node() noexcept = default;
+  bare_node(const bare_node &) = delete;
+  bare_node &operator=(const bare_node &) = delete;
+  ~bare_node() { next_ = nullptr; }
+  void bind(const int &v) noexcept { value_ = v; } // expect: reloco-annotation
+
+private:
+  bare_node *next_ = nullptr;
+  reloco::optional<const int &> value_{};
+};
+} // namespace e1_call
+void bad_pin_link_keeps_an_unannotated_borrow_in_a_field() {
+  const int v = 3;
+  e1_call::bare_node n;
+  n.bind(v);
+}
