@@ -1,0 +1,1 @@
+6:13: error: a class parameter is a name, a lifetime, or a reference pattern (`&T`, `&mut T`)

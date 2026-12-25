@@ -34,6 +34,9 @@ unsafe extern "C++" namespace tiny::xml {
   class small_vector<T, N>: owner<T>;
   class map<K, V, C, A>: owner<K, V, alloc = A>;
   class unique<T, D>: owner<Box<T>, D>;
+  class maybe<&T>: viewing;
+  class maybe<&mut T>: viewing;
+  class pair_of<K, &V>: owner<K>;
   class view<'a>: view<'a>;
   kind shaped {
     fn (returns(ref, ptr)) -> borrows self;

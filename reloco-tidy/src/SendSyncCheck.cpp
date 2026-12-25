@@ -145,7 +145,17 @@ void SendSyncCheck::argument(const FunctionDecl *fd, unsigned param, const Expr 
       why += "; an awaiter that sends its coroutine to another thread marks its handle parameter "
              "RELOCO_REQUIRE_SEND, so the coroutine is checked where it suspends";
     const bool closure = rd && rd->isLambda();
-    const std::string subject = closure ? std::string("the closure") : "'" + t.getUnqualifiedType().getAsString() + "'";
+    // A type trait's result (`std::remove_reference<T &>::type`, what `std::move` returns) is shown as what it names.
+    QualType shown = t.getUnqualifiedType();
+    for (int i = 0; i < 8; ++i) {
+      const auto *td = shown->getAs<TypedefType>();
+      if (!td || !td->getDecl()->getIdentifier() || td->getDecl()->getName() != "type")
+        break;
+      shown = td->desugar().getUnqualifiedType();
+    }
+    PrintingPolicy policy{LangOptions()};
+    policy.SuppressTagKeyword = true;
+    const std::string subject = closure ? std::string("the closure") : "'" + shown.getAsString(policy) + "'";
     diag(loc, k == SendSync::send ? "%0 is not Send, so it cannot move to another thread: %1"
                                   : "%0 is not Sync, so it cannot be shared with another thread: %1")
         << subject << why;

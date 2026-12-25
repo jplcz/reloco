@@ -120,6 +120,16 @@ Traits follow the kind:
 - `inline_values`: an owner that holds its values inline and owns no memory of its own (`Option<T>`, `(A, B)`: the
   standard `optional`, `pair`, `tuple`, `variant`, `expected`). It owns what its values own.
 
+A class entry may describe some specializations only, as a partial specialization does: a parameter written as a
+reference pattern matches a template argument that is a reference (`&T` to const, `&mut T` to non-const). The entry
+applies to what its patterns match, before the plain entry of the same class:
+
+```rust
+class optional: owning, inline_values, unchecked_deref, resettable;  // Option<T>
+class optional<&T>: resettable, viewing, unchecked_deref;           // Option<&'a T>
+class optional<&mut T>: resettable, viewing, unchecked_deref;       // Option<&'a mut T>
+```
+
 ### Signatures
 
 A member or function signature is written in Rust and maps onto the C++ declaration parameter by parameter.

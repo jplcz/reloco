@@ -177,6 +177,10 @@ unsafe extern "C++" namespace std {
 
   // single values; the wrappers hold their values inline, owning only what those own
   class optional: owning, inline_values, unchecked_deref, resettable;
+  // C++26 `optional<T&>` is Rust's `Option<&'a T>`: a view of its referent, which what it hands out borrows; `reset`
+  // and assignment point it elsewhere.
+  class optional<&T>: resettable, viewing, unchecked_deref;
+  class optional<&mut T>: resettable, viewing, unchecked_deref;
   class expected: owning, inline_values, unchecked_deref;
   class variant: owning, inline_values;
   class tuple: owning, inline_values;

@@ -150,6 +150,9 @@ struct Class {
   bool cType = false; // written `type` (a C struct or an opaque handle)
   Name name;
   std::vector<std::string> generics;
+  // By generic: the specialization it matches (`class optional<&T>`: a template argument `const T &`), or null for a
+  // plain parameter. An entry with a pattern applies to the specializations it matches, before the plain entry.
+  std::vector<TypePtr> pattern;
   std::vector<Bound> bounds;
   std::optional<std::vector<Member>> members;
   Pos pos;

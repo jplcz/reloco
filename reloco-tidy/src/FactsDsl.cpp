@@ -351,6 +351,35 @@ private:
     return out;
   }
 
+  // `<'a, T, &U, &mut V>` after a class name: parameters, or patterns of the specializations it describes.
+  void classGenerics(Class &k) {
+    if (!accept("<"))
+      return;
+    while (!isPunct(">")) {
+      if (peek().kind == Token::Kind::lifetime) {
+        k.generics.push_back("'" + take().text);
+        k.pattern.emplace_back();
+      } else {
+        TypePtr t = type();
+        if (t->kind == Type::Kind::path && t->args.empty() && !t->call && !t->constant) {
+          k.generics.push_back(t->path);
+          k.pattern.emplace_back();
+        } else if (t->kind == Type::Kind::ref && t->lifetime.empty() && t->inner &&
+                   t->inner->kind == Type::Kind::path && t->inner->args.empty() && !t->inner->call) {
+          k.generics.push_back(t->inner->path);
+          k.pattern.push_back(std::move(t));
+        } else {
+          failAt(t->pos, "a class parameter is a name, a lifetime, or a reference pattern (`&T`, `&mut T`)");
+        }
+      }
+      if (!accept(","))
+        break;
+    }
+    expect(">");
+    if (llvm::none_of(k.pattern, [](const TypePtr &p) { return p != nullptr; }))
+      k.pattern.clear();
+  }
+
   std::vector<Bound> bounds() {
     std::vector<Bound> out;
     if (!accept(":"))
@@ -385,7 +414,7 @@ private:
     k.pos = take().pos;
     k.name = name(cType ? "a type name" : "a class name");
     if (!cType)
-      k.generics = generics();
+      classGenerics(k);
     k.bounds = bounds();
     if (isPunct("{")) {
       if (cType)
@@ -1027,7 +1056,20 @@ private:
       indent(depth);
       os_ << (k->cType ? "type " : "class ");
       name(k->name);
-      generics(k->generics);
+      if (k->pattern.empty()) {
+        generics(k->generics);
+      } else {
+        os_ << "<";
+        for (size_t g = 0; g < k->generics.size(); ++g) {
+          if (g)
+            os_ << ", ";
+          if (k->pattern[g])
+            type(*k->pattern[g]);
+          else
+            os_ << k->generics[g];
+        }
+        os_ << ">";
+      }
       bounds(k->bounds);
       if (k->members)
         members(*k->members, depth);

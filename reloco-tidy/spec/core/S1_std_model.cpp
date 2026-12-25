@@ -30,6 +30,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <spanstream>
 #include <sstream>
@@ -357,6 +358,37 @@ void bad_initializer_list_elements_carry_their_borrows() {
     v = std::vector<std::string_view>{sv};
   }
   sink(static_cast<long>(v.at(0).at(0)));
+}
+
+// A range pipeline copies a view it is given (a string_view), and borrows a container it is given by reference:
+// `sv | views::split(',')` carries what sv borrows, `v | views::filter(p)` borrows v (Rust: an iterator adaptor
+// over `s.split(',')` or `v.iter()`).
+namespace s1 {
+inline auto fields_of_a_literal() {
+  return std::string_view("a,b,c,d") | std::views::split(',') | std::views::drop(1) | std::views::take(2) |
+         std::views::transform([](auto field) { return std::string_view(field); });
+}
+} // namespace s1
+
+// case: good pipeline_over_a_literal_copies_the_view run
+void good_pipeline_over_a_literal_copies_the_view() {
+  long n = 0;
+  for (const auto field : s1::fields_of_a_literal())
+    n += std::ranges::distance(field);
+  sink(n);
+}
+
+// case: bad pipeline_over_a_local_escapes run
+void bad_pipeline_over_a_local_escapes() {
+  const auto evens_of_a_local = [] {
+    std::vector<int> v{1, 2, 3, 4};
+    return v | std::views::filter([](int x) { return x % 2 == 0; }) | // expect: reloco-borrow
+           std::views::transform([](int x) { return x * 10; }) | std::views::take(2);
+  };
+  long n = 0;
+  for (const int x : evens_of_a_local())
+    n += x;
+  sink(n);
 }
 
 // case: bad adopted_pointer_carries_its_borrows run

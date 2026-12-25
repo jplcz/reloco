@@ -20,7 +20,10 @@ namespace reloco::tidy {
 
 namespace {
 
-constexpr int maxDepth = 6;
+// How deep a derivation follows calls before it answers from the signature alone (conservatively). A std range
+// pipeline reaches its view's constructor through `operator|`, the adaptor closure, its bound-arguments call,
+// `__invoke` and the adaptor: past 6 levels, `sv | views::split(',')` was taken to borrow the view itself.
+constexpr int maxDepth = 12;
 
 // The declaration a place expression is rooted at through `.` members: `v`, `v.inner.x`. Pointer dereferences and
 // `->` stop the chain (the place is then something the root points to, not part of the root).

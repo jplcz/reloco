@@ -872,9 +872,13 @@ bool FactDb::hasTrait(const CXXRecordDecl *rd, llvm::StringRef trait) { return t
 std::optional<bool> FactDb::typeTrait(QualType t, llvm::StringRef trait) {
   auto byName = [&](const std::string &name) -> std::optional<bool> {
     auto it = classes_.find(name);
-    if (name.empty() || it == classes_.end() || it->second.empty())
+    if (name.empty() || it == classes_.end())
       return std::nullopt;
-    return traitIn(*it->second.back().entry, trait, nullptr);
+    // By name (a C typedef): the plain entry, as no specialization is named.
+    for (auto e = it->second.rbegin(); e != it->second.rend(); ++e)
+      if (e->entry->pattern.empty())
+        return traitIn(*e->entry, trait, nullptr);
+    return std::nullopt;
   };
   // A C type is named by its typedef as often as by its tag (`pthread_mutex_t`, a typedef of an anonymous union).
   for (QualType cur = t; !cur.isNull();) {
@@ -991,6 +995,32 @@ llvm::StringRef FactDb::kindOf(const CXXRecordDecl *rd) {
   return {};
 }
 
+// The specialization's template arguments, lifetimes aside, match the entry's patterns: `&T` a reference to const,
+// `&mut T` a reference to non-const.
+static bool matchesClassPattern(const facts::Class &c, const CXXRecordDecl *rd) {
+  const auto *cs = llvm::dyn_cast<ClassTemplateSpecializationDecl>(rd);
+  if (!cs)
+    return false;
+  const llvm::ArrayRef<TemplateArgument> args = cs->getTemplateArgs().asArray();
+  unsigned at = 0;
+  for (size_t g = 0; g < c.generics.size(); ++g) {
+    if (c.generics[g].front() == '\'')
+      continue;
+    if (at >= args.size())
+      return false;
+    const TemplateArgument &arg = args[at++];
+    const facts::Type *p = g < c.pattern.size() ? c.pattern[g].get() : nullptr;
+    if (!p)
+      continue;
+    if (arg.getKind() != TemplateArgument::Type)
+      return false;
+    const QualType t = arg.getAsType().getCanonicalType();
+    if (!t->isLValueReferenceType() || t->getPointeeType().isConstQualified() == p->mut)
+      return false;
+  }
+  return true;
+}
+
 const ClassEntry *FactDb::classOf(const CXXRecordDecl *rd) {
   if (!rd)
     return nullptr;
@@ -1003,8 +1033,21 @@ const ClassEntry *FactDb::classOf(const CXXRecordDecl *rd) {
   const ClassEntry *found = nullptr;
   const std::string name = qualifiedName(rd);
   if (auto it = classes_.find(name); !name.empty() && it != classes_.end() && !it->second.empty()) {
-    classStore_.push_back(it->second.back()); // a later file's entry replaces an earlier one
-    found = &classStore_.back();
+    // An entry whose pattern the specialization matches (`class optional<&T>`), as a partial specialization is
+    // chosen over its template; else the plain entry. A later file's entry replaces an earlier one.
+    const ClassEntry *plain = nullptr, *special = nullptr;
+    for (auto e = it->second.rbegin(); e != it->second.rend(); ++e) {
+      if (e->entry->pattern.empty()) {
+        if (!plain)
+          plain = &*e;
+      } else if (!special && matchesClassPattern(*e->entry, rd)) {
+        special = &*e;
+      }
+    }
+    if (const ClassEntry *chosen = special ? special : plain) {
+      classStore_.push_back(*chosen);
+      found = &classStore_.back();
+    }
   }
   classCache_[key] = found;
   return found;
