@@ -316,7 +316,7 @@ public:
    * lookahead step.
    */
   RELOCO_UNSAFE("callers pass an iterator of this tree")
-  iterator erase(iterator pos RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
+  iterator erase(iterator pos RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -338,7 +338,8 @@ public:
    * because only the single erased node's links change.
    */
   RELOCO_UNSAFE("callers pass a range of this tree")
-  iterator erase(iterator first, iterator last RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
+  iterator erase(iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                 iterator last RELOCO_LIFETIMEBOUND) & noexcept RELOCO_LIFETIMEBOUND {
     while (first != last) {
       T &node = *first;
       ++first;
@@ -394,11 +395,13 @@ public:
    * (no re-walk needed to locate it). `RELOCO_ASSERT`s @p node is
    * currently linked.
    */
-  RELOCO_UNSAFE("callers pass a node linked into this tree") void remove(T &node) & noexcept { RELOCO_UNSAFE("callers pass a node linked into this tree") {
-    RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::remove: node is not linked");
-    derived().unlink(node);
+  RELOCO_UNSAFE("callers pass a node linked into this tree")
+  void remove(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS) & noexcept {
+    RELOCO_UNSAFE("callers pass a node linked into this tree") {
+      RELOCO_ASSERT(hook_of(node).is_linked(), "reloco::detail::intrusive_bst_base::remove: node is not linked");
+      derived().unlink(node);
+    }
   }
-}
   void remove(T &&node) & noexcept = delete;
 
   /** @brief Reference to the smallest element, without removing it. Fails with `error::container_empty`. */
@@ -547,7 +550,8 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass an iterator of this tree")
-  iterator erase_and_dispose(iterator pos RELOCO_LIFETIMEBOUND, Disposer disposer) & noexcept {
+  iterator erase_and_dispose(iterator pos RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                             Disposer disposer) & noexcept {
     RELOCO_ASSERT(pos != end(), "reloco::detail::intrusive_bst_base::erase_and_dispose: called with end() iterator");
     T &node = *pos;
     iterator next = pos;
@@ -568,7 +572,8 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of this tree")
-  iterator erase_and_dispose(iterator first, iterator last RELOCO_LIFETIMEBOUND, Disposer disposer) & noexcept {
+  iterator erase_and_dispose(iterator first RELOCO_LIFETIME_CAPTURE_BY_THIS, iterator last RELOCO_LIFETIMEBOUND,
+                             Disposer disposer) & noexcept {
     while (first != last) {
       T &node = *first;
       ++first;
@@ -588,7 +593,7 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a node linked into this tree")
-  void remove_and_dispose(T &node, Disposer disposer) & noexcept {
+  void remove_and_dispose(T &node RELOCO_LIFETIME_CAPTURE_BY_THIS, Disposer disposer) & noexcept {
     RELOCO_ASSERT(hook_of(node).is_linked(),
                   "reloco::detail::intrusive_bst_base::remove_and_dispose: node is not linked");
     derived().unlink(node);
@@ -683,7 +688,8 @@ public:
    * can detect that misuse, so get it right.
    */
   RELOCO_UNSAFE("callers pass a range of source")
-  size_type splice(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last) & noexcept {
+  size_type splice(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source) RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                   iterator last) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice: source is the same tree as the splice target");
     const KeyOf keyOf{};
@@ -725,8 +731,9 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of source")
-  size_type splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last,
-                           Disposer disposer) & noexcept {
+  size_type
+      splice_replace(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source) RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                     iterator last, Disposer disposer) & noexcept {
     RELOCO_UNSAFE("callers pass a range of source") {
       RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                     "reloco::detail::intrusive_bst_base::splice_replace: source is the same tree as the splice target");
@@ -769,8 +776,9 @@ public:
    */
   template <typename Disposer>
   RELOCO_UNSAFE("callers pass a range of source")
-  size_type splice_discard(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source), iterator last,
-                           Disposer disposer) & noexcept {
+  size_type
+      splice_discard(Derived &source, iterator first RELOCO_LIFETIME_CAPTURE_BY(source) RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                     iterator last, Disposer disposer) & noexcept {
     RELOCO_ASSERT(&source != static_cast<Derived *>(this),
                   "reloco::detail::intrusive_bst_base::splice_discard: source is the same tree as the splice target");
     const KeyOf keyOf{};

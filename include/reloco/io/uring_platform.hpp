@@ -283,7 +283,8 @@ template <unsigned Entries = RELOCO_IO_URING_ENTRIES> struct basic_uring_platfor
   static reloco::instant now(backend_type &) noexcept { return reloco::instant::now(); }
 
   template <typename Watch>
-  static result<void> attach(backend_type &b, Watch &w, source_type source, interest what, trigger how) noexcept {
+  static result<void> attach(backend_type &b, Watch &w, source_type source RELOCO_LIFETIME_CAPTURE_BY(w), interest what,
+                             trigger how) noexcept {
     if (!source.request().has_value() && source.fd() < 0) {
       return reloco::unexpected(error::bad_file_descriptor);
     }

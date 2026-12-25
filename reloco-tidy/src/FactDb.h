@@ -117,7 +117,9 @@ public:
   // The parameter of the entry stating fd's parameters that C++ parameter i corresponds to, or null.
   const facts::Param *paramOf(const clang::FunctionDecl *fd, unsigned i);
   // The entry's result is an owned handle: `-> Owned<T>` (never null) or `-> Option<Owned<T>>` (null until tested).
-  enum class Ownership { none, owned, maybeNull };
+  // What a function's result is as a handle: `Owned<T>` (never null), `Option<Owned<T>>`, a borrow of a live object
+  // the library lends (`&T`: never null), or one that may be null (`Option<&T>`). Only owned handles may be released.
+  enum class Ownership { none, owned, maybeNull, borrowed, maybeBorrowed };
   Ownership resultOwnership(const clang::FunctionDecl *fd);
   // The first rule that states the result (`-> T`, `-> borrows x`).
   const FnEntry *resultRule(const clang::FunctionDecl *fd);

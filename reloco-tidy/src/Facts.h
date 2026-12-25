@@ -204,6 +204,12 @@ public:
   static bool paramBound(const clang::FunctionDecl *fd, unsigned i);
   static bool paramCapturedByThis(const clang::FunctionDecl *fd, unsigned i);
   static bool paramCapturedByParam(const clang::FunctionDecl *fd, unsigned i, unsigned j);
+  // The parameters a call through a function pointer declares (`result<void> (*setup)(src_t &src, fn h
+  // [[clang::lifetime_capture_by(src)]])`, a vtable's entry): its signature, as a Rust `fn(..)` pointer type carries
+  // its lifetimes. Empty when the callee is no declared pointer.
+  static llvm::SmallVector<const clang::ParmVarDecl *, 8> indirectParams(const clang::CallExpr *c);
+  // Parameter @p i of such a declarator is marked lifetime_capture_by(parameter @p j).
+  static bool declaratorCapturedByParam(llvm::ArrayRef<const clang::ParmVarDecl *> ps, unsigned i, unsigned j);
   static bool thisCapturedByParam(const clang::FunctionDecl *fd, unsigned j); // capture_by(j) after the parameters
   static bool thisBound(const clang::FunctionDecl *fd); // [[clang::lifetimebound]] after the parameter list
   static bool hinted(const clang::FunctionDecl *fd);    // any of the three

@@ -93,6 +93,25 @@ template <typename Policy> struct event_loop {
   static constexpr bool multi = std::is_same_v<Policy, multi_policy>;
   template <typename F> void on_event(F &&f [[clang::annotate("reloco_require_send", multi)]]) { std::forward<F>(f)(); }
 };
+// A domain whose writer lock its traits name (`typename Traits::lock_type`): Sync when that lock is, as Rust's
+// `unsafe impl<T: Tr> Sync for Domain<T> where T::Lock: Sync` states it of the associated type.
+struct unsync_cell {
+  int v = 0;
+};
+struct real_lock {};
+struct no_lock {};
+struct locked_traits {
+  using lock_type = real_lock;
+};
+struct unlocked_traits {
+  using lock_type = no_lock;
+};
+template <typename Traits> struct domain {
+  unsync_cell state{};
+  typename Traits::lock_type lock{};
+  void read() const { sink(state.v); }
+};
+
 template <typename Policy, typename F>
 void async_wait(event_loop<Policy> &loop, F &&f [[clang::annotate("reloco_require_send", event_loop<Policy>::multi)]]) {
   loop.on_event(std::forward<F>(f));
@@ -109,6 +128,12 @@ template <>
 struct RULES_UNSAFE("only the thread that holds it pushes, and the counter is not shared")
     is_send<t1::pusher> : std::true_type {};
 template <> struct is_sync<t1::pusher> : std::false_type {};
+template <typename T> inline constexpr bool is_sync_v = is_sync<T>::value;
+template <> struct is_sync<t1::unsync_cell> : std::false_type {};
+template <> struct is_sync<t1::no_lock> : std::false_type {};
+template <typename Traits>
+struct RULES_UNSAFE("every change to its state happens under its writer lock")
+    is_sync<t1::domain<Traits>> : std::bool_constant<is_sync_v<typename Traits::lock_type>> {};
 } // namespace reloco
 
 // case: bad raw_pointer_to_thread run tsan
@@ -210,6 +235,20 @@ void good_string_moved_to_thread() {
   std::string s(40, 'x');
   std::thread t([s = std::move(s)]() { sink(static_cast<long>(s.size())); });
   t.join();
+}
+
+// case: good declared_impl_over_an_associated_type
+void good_declared_impl_over_an_associated_type() {
+  const t1::domain<t1::locked_traits> d{};
+  toy::thread_scope([&d](const toy::scope &sc) { sc.spawn([&d]() { d.read(); }); });
+}
+
+// case: bad declared_impl_over_an_associated_type_that_is_not_sync
+void bad_declared_impl_over_an_associated_type_that_is_not_sync() {
+  const t1::domain<t1::unlocked_traits> d{};
+  toy::thread_scope([&d](const toy::scope &sc) {
+    sc.spawn([&d]() { d.read(); }); // expect: reloco-send-sync
+  });
 }
 
 // case: good declared_impl_for_one_instantiation

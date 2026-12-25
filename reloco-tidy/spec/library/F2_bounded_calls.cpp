@@ -178,3 +178,33 @@ void bad_handle_reassigned() {
     conn_close(d);
   }
 }
+
+// --- &T and Option<&T>: an object the library lends, which only the library frees ---
+
+// case: good lent_handle_tested_and_used run
+// Rust: `let c = conn_shared(c"db")?; conn_send(c, 2);`, and `conn_send(conn_default(), 1)` through a local.
+void good_lent_handle_tested_and_used() {
+  conn *c = conn_shared("db");
+  if (c == nullptr)
+    return;
+  sink(conn_send(c, 2));
+  conn *d = conn_default();
+  sink(conn_send(d, 1));
+}
+
+// case: bad lent_handle_used_untested
+void bad_lent_handle_used_untested() {
+  conn *c = conn_shared("");
+  if (c != nullptr)
+    sink(conn_send(c, 1));
+  sink(value_or(nullptr, 0));
+  conn *e = conn_shared("x");
+  sink(conn_send(e, 2)); // expect: reloco-unsafe
+}
+
+// case: bad lent_handle_released
+// What the library lends is not the caller's to release (`Owned<T>` takes only an owned handle).
+void bad_lent_handle_released() {
+  conn *d = conn_default();
+  conn_close(d); // expect: reloco-unsafe
+}

@@ -541,6 +541,21 @@ std::optional<QualType> SendSync::subst(QualType t, const Bindings &bind) {
       return std::nullopt;
     return it->second;
   }
+  // `typename Traits::mutex_type`: the member type of the class its qualifier names, once that is known (Rust's
+  // associated type `<Traits as Lock>::Mutex`).
+  if (const auto *dn = c->getAs<DependentNameType>()) {
+    const NestedNameSpecifier q = dn->getQualifier();
+    if (q.getKind() != NestedNameSpecifier::Kind::Type)
+      return std::nullopt;
+    auto owner = subst(QualType(q.getAsType(), 0), bind);
+    const CXXRecordDecl *rd = owner ? (*owner)->getAsCXXRecordDecl() : nullptr;
+    if (!rd || !rd->hasDefinition())
+      return std::nullopt;
+    for (const Decl *d : rd->getDefinition()->lookup(dn->getIdentifier()))
+      if (const auto *td = llvm::dyn_cast<TypedefNameDecl>(d); td && !td->getUnderlyingType()->isDependentType())
+        return td->getUnderlyingType().getCanonicalType();
+    return std::nullopt;
+  }
   return std::nullopt;
 }
 

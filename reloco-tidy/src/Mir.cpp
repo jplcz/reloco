@@ -1979,6 +1979,14 @@ private:
     if (!md || !obj || obj->getType()->isPointerType() ||
         !(static_cast<int>(facts_.memberResult(md)) & static_cast<int>(Facts::ResultFrom::object)))
       return std::nullopt;
+    // A mutable place an unsafe accessor hands out through shared access (`cell.get()`, Rust's
+    // `UnsafeCell::get(&self) -> *mut T`): writing it changes the cell's interior, not the owner, so it conflicts
+    // with no shared borrow of the owner; the unsafe call vouches for the rest.
+    if (md->isConst() && inUnsafeTier(md)) {
+      const QualType rt = md->getReturnType();
+      if ((rt->isReferenceType() || rt->isPointerType()) && !rt->getPointeeType().isConstQualified())
+        return std::nullopt;
+    }
     if (auto p = placeOf(obj))
       return p;
     return ownerOfElement(obj, depth + 1);
@@ -2406,7 +2414,10 @@ private:
     }
     if (const auto *c = llvm::dyn_cast<CallExpr>(s)) {
       call(c->getDirectCallee(), c->arguments(), 0, c->getExprLoc());
-      storesInto(c->getDirectCallee(), {c->getArgs(), c->getNumArgs()});
+      if (c->getDirectCallee())
+        storesInto(c->getDirectCallee(), {c->getArgs(), c->getNumArgs()});
+      else
+        storesIntoThroughPointer(c);
       return;
     }
     // `return e`: the result carries what e borrows (a reference result borrows e itself).
@@ -2492,6 +2503,38 @@ private:
         target = p->root;
       else
         target = escapeTarget(at, p);
+      if (!target)
+        continue;
+      Op op{Op::assignPartial};
+      op.local = *target;
+      op.sources = std::move(src);
+      op.strong = true;
+      op.loc = at->getBeginLoc();
+      emit(std::move(op));
+    }
+  }
+
+  // A call through a function pointer whose declarator marks argument i lifetime_capture_by(j) (a vtable's
+  // `setup(ctx, src, handler)`): what argument j refers to holds argument i's borrow, as a Rust `fn(&mut Src<'a>,
+  // Handler<'a>)` pointer's signature says. A reference parameter keeps the reference, a value what it carries.
+  void storesIntoThroughPointer(const CallExpr *c) {
+    const llvm::SmallVector<const ParmVarDecl *, 8> ps = Facts::indirectParams(c);
+    const unsigned n = std::min<unsigned>(c->getNumArgs(), ps.size());
+    for (unsigned j = 0; j < n; ++j) {
+      const QualType jt = ps[j] ? ps[j]->getType() : QualType();
+      if (jt.isNull() || (!jt->isReferenceType() && !jt->isPointerType()))
+        continue;
+      Sources src;
+      for (unsigned i = 0; i < n; ++i)
+        if (i != j && Facts::declaratorCapturedByParam(ps, i, j))
+          argument(ps[i]->getType(), c->getArg(i), ps[i]->getType()->isReferenceType(), src);
+      if (src.empty())
+        continue;
+      const Expr *at = c->getArg(j);
+      std::optional<Place> p = jt->isPointerType() ? derefPlace(at) : placeOf(at);
+      if (!p)
+        p = lentFrom(at);
+      std::optional<LocalId> target = p && !p->deref ? std::optional<LocalId>(p->root) : escapeTarget(at, p);
       if (!target)
         continue;
       Op op{Op::assignPartial};

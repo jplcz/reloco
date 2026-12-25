@@ -214,7 +214,7 @@ private:
   }
 
   RELOCO_UNSAFE("callers pass an epoch_node from alloc_ that no thread can reach any more, except those pinned now")
-  void retire(detail::epoch_retired &node) const noexcept {
+  void retire(detail::epoch_retired &node RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept {
     detail::epoch_retired *expired = nullptr;
     {
       const auto s = state_.lock();

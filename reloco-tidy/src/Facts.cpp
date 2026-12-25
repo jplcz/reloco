@@ -479,6 +479,61 @@ bool Facts::paramCapturedByParam(const FunctionDecl *fd, unsigned i, unsigned j)
   return false;
 }
 
+llvm::SmallVector<const ParmVarDecl *, 8> Facts::indirectParams(const CallExpr *c) {
+  llvm::SmallVector<const ParmVarDecl *, 8> out;
+  if (!c || c->getDirectCallee())
+    return out;
+  const Expr *callee = c->getCallee()->IgnoreParenImpCasts();
+  if (const auto *u = llvm::dyn_cast<UnaryOperator>(callee); u && u->getOpcode() == UO_Deref)
+    callee = u->getSubExpr()->IgnoreParenImpCasts();
+  const DeclaratorDecl *d = nullptr;
+  if (const auto *me = llvm::dyn_cast<MemberExpr>(callee))
+    d = llvm::dyn_cast<DeclaratorDecl>(me->getMemberDecl());
+  else if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(callee))
+    d = llvm::dyn_cast<DeclaratorDecl>(dre->getDecl());
+  const TypeSourceInfo *tsi = d ? d->getTypeSourceInfo() : nullptr;
+  if (!tsi)
+    return out;
+  // Through the declarator's pointer, parentheses and attributes to the function type it names.
+  for (TypeLoc tl = tsi->getTypeLoc(); !tl.isNull();) {
+    if (auto fp = tl.getAs<FunctionProtoTypeLoc>()) {
+      for (const ParmVarDecl *p : fp.getParams())
+        out.push_back(p);
+      return out;
+    }
+    if (auto p = tl.getAs<PointerTypeLoc>())
+      tl = p.getPointeeLoc();
+    else if (auto r = tl.getAs<ReferenceTypeLoc>())
+      tl = r.getPointeeLoc();
+    else if (auto pa = tl.getAs<ParenTypeLoc>())
+      tl = pa.getInnerLoc();
+    else if (auto at = tl.getAs<AttributedTypeLoc>())
+      tl = at.getModifiedLoc();
+    else if (auto mq = tl.getAs<MacroQualifiedTypeLoc>())
+      tl = mq.getInnerLoc();
+    else if (auto q = tl.getAs<QualifiedTypeLoc>())
+      tl = q.getUnqualifiedLoc();
+    else
+      break;
+  }
+  return out;
+}
+
+bool Facts::declaratorCapturedByParam(llvm::ArrayRef<const ParmVarDecl *> ps, unsigned i, unsigned j) {
+  if (i >= ps.size() || j >= ps.size() || !ps[i])
+    return false;
+  // Clang resolves the names only for a function's own parameters; in a declarator they stay as written.
+  for (const auto *a : ps[i]->specific_attrs<LifetimeCaptureByAttr>()) {
+    for (int p : a->params())
+      if (p >= 0 && static_cast<unsigned>(p) == j) // no implicit object: parameter k is k
+        return true;
+    for (const IdentifierInfo *id : a->getArgIdents())
+      if (id && ps[j] && ps[j]->getIdentifier() == id)
+        return true;
+  }
+  return false;
+}
+
 // `[[clang::lifetime_capture_by(j)]]` after the parameter list: an attribute on the function's type.
 bool Facts::thisCapturedByParam(const FunctionDecl *fd, unsigned j) {
   const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
@@ -2596,6 +2651,14 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       return llvm::isa<CXXThisExpr>(strip(e)) || rootedAtThis(e);
     }
     bool TraverseLambdaExpr(LambdaExpr *) { return true; }
+    // A range-for's element variable and the range it walks (`for (auto &e : eps_)`): the element is a place of the
+    // range, as Rust's `for e in &mut self.eps` lends `e` from `self.eps`.
+    llvm::DenseMap<const VarDecl *, const Expr *> ranges;
+    bool TraverseCXXForRangeStmt(CXXForRangeStmt *f) {
+      if (const VarDecl *lv = f->getLoopVariable(); lv && f->getRangeInit())
+        ranges[lv] = f->getRangeInit();
+      return RecursiveASTVisitor::TraverseCXXForRangeStmt(f);
+    }
     bool atThis(const Expr *e) const {
       e = strip(e);
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) // `*this = ...`
@@ -2643,7 +2706,8 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
           md = mc->getMethodDecl();
           obj = mc->getImplicitObjectArgument();
         }
-        if (!md || !obj || obj->getType()->isPointerType())
+        // Through a pointer only the object's own `this` is followed (`borrow_mut()` in a member of the cell).
+        if (!md || !obj || (obj->getType()->isPointerType() && !llvm::isa<CXXThisExpr>(strip(obj))))
           return false;
         const QualType rt = md->getReturnType();
         // A reference into the object; a pointer into it (a guard's `operator->`, an array's `begin()`); or a
@@ -2678,6 +2742,9 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
         }
         e = strip(me->getBase());
       }
+      // A part of a local that refers to one of the object's places (`auto &s = slots_[i]; s.fn = f`).
+      if (llvm::isa<DeclRefExpr>(e))
+        return depth < 8 && localPlace(e, depth + 1);
       const Expr *obj = nullptr;
       const CXXMethodDecl *md = nullptr;
       bool arrow = false;
@@ -2693,7 +2760,18 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
           !(md->getReturnType()->isReferenceType() || (arrow && md->getReturnType()->isPointerType())) ||
           facts->memberResult(md) == Facts::ResultFrom::nothing)
         return false;
-      return rootIs(obj) || memberElement(obj, depth + 1) || (depth < 8 && memberHandle(obj));
+      return rootIs(obj) || memberElement(obj, depth + 1) || (depth < 8 && memberHandle(obj)) ||
+             (depth < 8 && handleLocal(obj));
+    }
+    // A local holding a borrowing value an accessor of the object gave (`auto it = slots_.begin(); it->fn = f`), as
+    // Rust's `let e = self.slots.iter_mut().next().unwrap(); e.fn = f` lends `e` from `self.slots`.
+    bool handleLocal(const Expr *e) const {
+      const auto *dre = llvm::dyn_cast<DeclRefExpr>(strip(e));
+      const auto *vd = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
+      if (!vd || !vd->isLocalVarDecl() || !vd->getInit() || vd->getType()->isReferenceType() ||
+          vd->getType()->isPointerType())
+        return false;
+      return memberHandle(vd->getInit());
     }
     // A borrowing value an accessor of the object hands out (`map_.try_at(k)`, a `result<T &>`): a handle on one of
     // its places.
@@ -2714,7 +2792,7 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
     // A place reached through a local: a reference bound to one of the object's places (`auto &s = slots_[i]`), or
     // a handle an accessor gave, dereferenced (`if (auto x = map_.try_at(k)) *x = v`), as Rust's
     // `if let Some(x) = self.map.get_mut(k) { *x = v }` needs `v` to outlive the object's lifetime parameter.
-    bool localPlace(const Expr *e) const {
+    bool localPlace(const Expr *e, int depth = 0) const {
       e = strip(e);
       bool deref = false;
       if (const auto *u = llvm::dyn_cast<UnaryOperator>(e); u && u->getOpcode() == UO_Deref) {
@@ -2732,9 +2810,21 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       const QualType t = vd->getType();
       if (t->isPointerType())
         return false; // raw pointers: what they reach is not the object's, as with a raw member
+      // A range-for's element: a place of its range when the range is one of the object's (an element of an owner
+      // or of a view the object holds), never of a raw pointer's target.
+      if (auto r = ranges.find(vd); r != ranges.end())
+        return !deref && t->isReferenceType() && depth < 8 && rangePlace(r->second, depth + 1);
       if (t->isReferenceType())
-        return !deref && memberElement(vd->getInit());
+        return !deref && depth < 8 && rangePlace(vd->getInit(), depth + 1);
       return deref && memberHandle(vd->getInit());
+    }
+    // One of the object's places, or a range whose elements are: a member (`eps_`, `slots_[i]`), an element an
+    // accessor hands out, or a local referring to one.
+    bool rangePlace(const Expr *range, int depth) const {
+      range = strip(range);
+      if (range->getType()->isPointerType())
+        return false;
+      return rootIs(range) || memberElement(range, depth) || localPlace(range, depth);
     }
     // The object's own memory: its members, and what an owned pointer member points to (a Vec's buffer).
     bool ownPlace(const Expr *e) const {
@@ -2912,6 +3002,19 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
         }
       }
     }
+    // A call through a function pointer whose declarator marks argument i lifetime_capture_by(j), j the object or
+    // the place `into` (a vtable's `setup(ctx, src, handler)`): its declared signature is all there is, as a Rust
+    // `fn(&mut Src<'a>, Handler<'a>)` pointer's.
+    void intoThisThroughPointer(const CallExpr *c) {
+      const llvm::SmallVector<const ParmVarDecl *, 8> ps = Facts::indirectParams(c);
+      const unsigned n = std::min<unsigned>(c->getNumArgs(), ps.size());
+      for (unsigned j = 0; j < n && !found; ++j) {
+        if (!ps[j] || !ps[j]->getType()->isReferenceType() || !atThis(c->getArg(j)))
+          continue;
+        for (unsigned i = 0; i < n && !found; ++i)
+          found = i != j && Facts::declaratorCapturedByParam(ps, i, j) && facts->flowsFrom(c->getArg(i), *o);
+      }
+    }
     // The object lent onward by a call on it (`add_functions(sh)` with `add_functions` lending `*this` to what `sh`
     // refers to): what `into` refers to keeps the object, as Rust's `self.lend_to(holder)` with
     // `fn lend_to(&'a self, holder: &mut H<'a>)` does.
@@ -2935,8 +3038,10 @@ bool Facts::storesInto(const Stmt *body, const Origin &o, int, const ParmVarDecl
       if (llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
         return !found;
       const FunctionDecl *fd = c->getDirectCallee();
-      if (!fd)
-        return true;
+      if (!fd) {
+        intoThisThroughPointer(c);
+        return !found;
+      }
       intoThisArgument(fd, {c->getArgs(), c->getNumArgs()});
       if (found)
         return false;

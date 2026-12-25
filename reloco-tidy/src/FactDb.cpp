@@ -942,6 +942,8 @@ const facts::Param *FactDb::paramOf(const FunctionDecl *fd, unsigned i) {
 FactDb::Ownership FactDb::resultOwnership(const FunctionDecl *fd) {
   const FnEntry *e = resultRule(fd);
   const facts::Type *t = e ? e->entry->result.get() : nullptr;
+  if (t && t->kind == facts::Type::Kind::ref)
+    return Ownership::borrowed; // `-> &T`: a live object the library lends
   if (!t || t->kind != facts::Type::Kind::path)
     return Ownership::none;
   if (t->path == "Owned")
@@ -949,6 +951,10 @@ FactDb::Ownership FactDb::resultOwnership(const FunctionDecl *fd) {
   if (t->path == "Option" && !t->args.empty() && t->args.front().type &&
       t->args.front().type->kind == facts::Type::Kind::path && t->args.front().type->path == "Owned")
     return Ownership::maybeNull;
+  // `Option<&T>`: a live object or null (Rust's `let info = md_info_from_type(t)?;`).
+  if (t->path == "Option" && !t->args.empty() && t->args.front().type &&
+      t->args.front().type->kind == facts::Type::Kind::ref)
+    return Ownership::maybeBorrowed;
   return Ownership::none;
 }
 

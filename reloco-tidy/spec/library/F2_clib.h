@@ -51,4 +51,14 @@ inline conn *conn_open(const char *name) { return name[0] != '\0' ? new conn{0} 
 inline int conn_send(conn *c, int v) { return c->sent += v; }
 inline void conn_close(conn *c) { delete c; }
 
+// The library's own static objects, lent out: a connection by name (null for an unknown one), and a default one.
+inline conn *conn_shared(const char *name) {
+  static conn shared{0};
+  return name[0] != '\0' ? &shared : nullptr;
+}
+inline conn *conn_default() {
+  static conn fallback{0};
+  return &fallback;
+}
+
 } // extern "C"

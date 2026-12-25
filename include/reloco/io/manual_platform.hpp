@@ -100,7 +100,8 @@ struct manual_platform {
   static reloco::instant now(backend_type &b) noexcept { return b.clock; }
 
   template <typename Watch>
-  static result<void> attach(backend_type &, Watch &w, source_type source, interest what, trigger how) noexcept;
+  static result<void> attach(backend_type &, Watch &w, source_type source RELOCO_LIFETIME_CAPTURE_BY(w), interest what,
+                             trigger how) noexcept;
   template <typename Watch> static result<void> modify(backend_type &, Watch &w, interest what, trigger) noexcept;
   template <typename Watch> static void detach(backend_type &, Watch &w) noexcept;
   template <typename Watch> static void repoll(backend_type &, Watch &w) noexcept;
@@ -210,7 +211,8 @@ private:
 };
 
 template <typename Watch>
-result<void> manual_platform::attach(backend_type &, Watch &w, source_type source, interest what, trigger) noexcept {
+result<void> manual_platform::attach(backend_type &, Watch &w, source_type source RELOCO_LIFETIME_CAPTURE_BY(w),
+                                     interest what, trigger) noexcept {
   if (!source) {
     return reloco::unexpected(error::invalid_argument);
   }

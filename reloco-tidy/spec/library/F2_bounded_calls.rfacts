@@ -14,4 +14,6 @@ unsafe extern "C" in "F2_clib.h" {
   safe fn conn_open(name: &CStr) -> Option<Owned<conn, free = conn_close>>;
   safe fn conn_send(c: &mut conn, v: c_int) -> c_int;
   safe fn conn_close(c: Owned<conn>);
+  safe fn conn_shared(name: &CStr) -> Option<&'static mut conn>;
+  safe fn conn_default() -> &'static mut conn;
 }

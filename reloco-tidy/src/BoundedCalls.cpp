@@ -276,9 +276,14 @@ std::optional<std::string> boundedCall(const CallExpr *call, const FunctionDecl 
     const facts::Type *t = p ? p->type.get() : nullptr;
     if (!t)
       return fail("has no form its entry states");
-    auto handleOk = [&](bool nullOk) {
+    // A handle the code holds: a local initialized from a call whose entry returns one, tested for null where it may
+    // be null. A release takes only an owned one.
+    auto handleOk = [&](bool nullOk, bool owning = false) {
       auto [v, o] = handles.handle(arg);
-      return v && (nullOk || o == FactDb::Ownership::owned || handles.tested(arg, v));
+      if (owning && o != FactDb::Ownership::owned && o != FactDb::Ownership::maybeNull)
+        return false;
+      const bool nonNull = o == FactDb::Ownership::owned || o == FactDb::Ownership::borrowed;
+      return v && (nullOk || nonNull || handles.tested(arg, v));
     };
     auto object = [&] { return addressed(arg) || llvm::isa<CXXThisExpr>(bare(arg)) || handleOk(false); };
     const bool isNull = arg->isNullPointerConstant(ctx, Expr::NPC_ValueDependentIsNotNull);
@@ -398,7 +403,7 @@ std::optional<std::string> boundedCall(const CallExpr *call, const FunctionDecl 
       continue;
     }
     if (t->kind == facts::Type::Kind::path && t->path == "Owned") {
-      if (!handleOk(false))
+      if (!handleOk(false, true))
         return fail("takes ownership of what is not a handle the code holds (a local initialized from a call whose "
                     "entry returns `Owned`, tested for null if it may be null)");
       continue;

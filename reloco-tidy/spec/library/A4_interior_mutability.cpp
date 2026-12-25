@@ -25,6 +25,7 @@
 #include <reloco/string_view.hpp>
 #include <reloco/typed_arena.hpp>
 #include <reloco/unique_lock.hpp>
+#include <reloco/unsafe_cell.hpp>
 
 #include <atomic>
 #include <string>
@@ -547,4 +548,49 @@ void good_global_lock_is_sync() {
   RULES_UNSAFE("this thread locked spin above") { a4_locks::spin.unlock(); }
   a4_locks::blocking.lock();
   RULES_UNSAFE("this thread locked blocking above") { a4_locks::blocking.unlock(); }
+}
+
+// A write through an unsafe_cell's get() changes the cell's interior under shared access (Rust's
+// `*self.slot.get() = v` in `&self`): a shared borrow of the owner held meanwhile does not conflict with it. A
+// write through a safe accessor that hands out the owner's element mutably still does (Rust's IndexMut).
+namespace a4_cell {
+class RELOCO_POINTER reader {
+public:
+  explicit reader(const class holder &h RELOCO_LIFETIMEBOUND) noexcept : h_(h) {}
+  [[nodiscard]] const class holder &held() const noexcept RELOCO_LIFETIMEBOUND { return h_; }
+
+private:
+  const class holder &h_;
+};
+class holder {
+public:
+  void set(int v) const noexcept {
+    const reader r(*this);
+    RULES_UNSAFE("only this thread reaches the slot, and no reference to it is live") { slot_.get() = v; }
+    (void)r.held();
+  }
+  [[nodiscard]] int value() const noexcept {
+    RULES_UNSAFE("only this thread reaches the slot, and nothing changes it meanwhile") { return slot_.get(); }
+  }
+  int &element() & noexcept RELOCO_LIFETIMEBOUND { return plain_; }
+
+private:
+  reloco::unsafe_cell<int> slot_{};
+  int plain_ = 0;
+};
+} // namespace a4_cell
+
+// case: good unsafe_cell_write_under_a_shared_borrow run
+void good_unsafe_cell_write_under_a_shared_borrow() {
+  const a4_cell::holder h;
+  h.set(2);
+  sink(h.value());
+}
+
+// case: bad accessor_write_under_a_shared_borrow
+void bad_accessor_write_under_a_shared_borrow() {
+  a4_cell::holder h;
+  const a4_cell::reader r(h);
+  h.element() = 1; // expect: reloco-borrow
+  (void)r.held();
 }

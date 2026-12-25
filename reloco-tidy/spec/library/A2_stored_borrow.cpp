@@ -24,6 +24,7 @@
 
 #include <reloco/any.hpp>
 #include <reloco/arena_allocator.hpp>
+#include <reloco/array.hpp>
 #include <reloco/cell.hpp>
 #include <reloco/coroutine.hpp>
 #include <reloco/flat_map.hpp>
@@ -36,7 +37,6 @@
 #include <reloco/optional_ref.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/value_ptr.hpp>
-#include <reloco/vector.hpp>
 #include <reloco/vector.hpp>
 
 #include <memory>
@@ -309,6 +309,8 @@ public:
     *g = x;
   }
   void set_field(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { box_.borrow_mut()->slot = x; }
+  // `RefCell::replace(&self, v)` keeps v: its body stores through a guard it takes from its own `this`.
+  void set_replacing(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) const noexcept { (void)slot_.replace(x); }
 
 private:
   reloco::ref_cell<reloco::optional<const item &>> slot_{};
@@ -322,6 +324,7 @@ void good_store_through_cell_guard() {
   r.set(a);
   r.set_held(a);
   r.set_field(a);
+  r.set_replacing(a);
 }
 
 // case: bad store_through_cell_guard_unmarked
@@ -330,6 +333,7 @@ class unmarked {
 public:
   void set(const item &x) const noexcept { *slot_.borrow_mut() = x; }           // expect: reloco-annotation
   void set_field(const item &x) const noexcept { box_.borrow_mut()->slot = x; } // expect: reloco-annotation
+  void set_replacing(const item &x) const noexcept { (void)slot_.replace(x); }  // expect: reloco-annotation
 
 private:
   reloco::ref_cell<reloco::optional<const item &>> slot_{};
@@ -344,6 +348,17 @@ void bad_store_through_cell_guard_outlives() {
   {
     a2_cell::item a;
     r.set(a); // expect: reloco-borrow @dies
+  }
+  r.set_held(kept); // the registry is used after a died
+}
+
+// case: bad store_through_cell_replace_outlives
+void bad_store_through_cell_replace_outlives() {
+  const a2_cell::registry r;
+  a2_cell::item kept;
+  {
+    a2_cell::item a;
+    r.set_replacing(a); // expect: reloco-borrow
   }
   r.set_held(kept); // the registry is used after a died
 }
@@ -401,6 +416,46 @@ void bad_holder_outlives_owner_stored_through_guard() {
     g.lock()->set(o); // expect: reloco-borrow
   }
   sink(a2_param::parent_id(*g.lock()));
+}
+
+// Through a function pointer (a vtable's entry): its declarator's parameters carry the capture, as a Rust
+// `fn(&O, &mut H<'a>)` pointer type carries its lifetimes. A wrapper forwarding to it is justified by it, and a call
+// through it makes the holder borrow the owner.
+namespace a2_param {
+inline void attach_entry(owner &o RELOCO_LIFETIME_CAPTURE_BY(h), holder &h) noexcept { h.set(o); }
+struct attach_table {
+  void (*attach)(owner &o RELOCO_LIFETIME_CAPTURE_BY(h), holder &h) noexcept = attach_entry;
+};
+void attach_through(const attach_table &t, owner &o RELOCO_LIFETIME_CAPTURE_BY(h), holder &h) noexcept {
+  t.attach(o, h);
+}
+} // namespace a2_param
+
+// case: good stored_through_a_function_pointer run
+void good_stored_through_a_function_pointer() {
+  const a2_param::attach_table t;
+  a2_param::owner o;
+  a2_param::holder h;
+  a2_param::attach_through(t, o, h);
+  sink(a2_param::parent_id(h));
+}
+
+// case: bad stored_through_a_function_pointer_unmarked
+namespace a2_param {
+void attach_through_unmarked(const attach_table &t, owner &o, holder &h) noexcept { // expect: reloco-annotation
+  t.attach(o, h);
+}
+} // namespace a2_param
+
+// case: bad holder_outlives_owner_stored_through_a_function_pointer
+void bad_holder_outlives_owner_stored_through_a_function_pointer() {
+  const a2_param::attach_table t;
+  a2_param::holder h;
+  {
+    a2_param::owner o;
+    t.attach(o, h); // expect: reloco-borrow
+  }
+  sink(a2_param::parent_id(h));
 }
 
 // case: good value_ptr_link_does_not_lock
@@ -809,4 +864,97 @@ void good_pmr_container_used_with_its_resource() {
   std::pmr::vector<int> v(&r);
   v.push_back(1);
   sink(static_cast<long>(v.size()));
+}
+
+// Stored through a range-for element or a local reference into a member (`for (auto &e : eps_) e.fn = f`): the
+// element is a place of the member, as Rust's `for e in &mut self.eps { e.fn = Some(f) }` needs `f` to outlive the
+// object's lifetime parameter.
+namespace a2_table {
+struct item {
+  long v = 0;
+};
+struct entry {
+  int key = 0;
+  reloco::optional<const item &> at{};
+};
+class RELOCO_POINTER table {
+public:
+  bool bind(int k, const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    for (auto &e : es_)
+      if (!e.at) {
+        e = entry{k, x};
+        return true;
+      }
+    return false;
+  }
+  void bind_field(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    for (auto &e : es_) {
+      e.at = x;
+      return;
+    }
+  }
+  void bind_first(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    entry &e = es_[0];
+    e.at = x;
+  }
+  void bind_at_begin(const item &x RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+    auto it = es_.begin();
+    it->at = x;
+  }
+  [[nodiscard]] long sum() const noexcept {
+    long s = 0;
+    for (const auto &e : es_)
+      if (e.at)
+        s += e.at->v;
+    return s;
+  }
+
+private:
+  reloco::array<entry, 2> es_{};
+};
+} // namespace a2_table
+
+// case: good bind_through_range_for_element run
+void good_bind_through_range_for_element() {
+  const a2_table::item a{1}, b{2};
+  a2_table::table t;
+  (void)t.bind(1, a);
+  t.bind_field(b);
+  t.bind_first(a);
+  t.bind_at_begin(b);
+  sink(t.sum());
+}
+
+// case: bad bind_through_range_for_element_unmarked
+namespace a2_table_unmarked {
+class RELOCO_POINTER table {
+public:
+  void bind(const a2_table::item &x) noexcept { // expect: reloco-annotation
+    for (auto &e : es_) {
+      e.at = x;
+      return;
+    }
+  }
+  void bind_first(const a2_table::item &x) noexcept { // expect: reloco-annotation
+    a2_table::entry &e = es_[0];
+    e.at = x;
+  }
+  void bind_at_begin(const a2_table::item &x) noexcept { // expect: reloco-annotation
+    auto it = es_.begin();
+    it->at = x;
+  }
+
+private:
+  reloco::array<a2_table::entry, 2> es_{};
+};
+} // namespace a2_table_unmarked
+
+// case: bad bind_through_range_for_element_outlives
+void bad_bind_through_range_for_element_outlives() {
+  a2_table::table t;
+  {
+    const a2_table::item a{1};
+    t.bind_field(a); // expect: reloco-borrow
+  }
+  sink(t.sum());
 }
