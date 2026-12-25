@@ -107,12 +107,13 @@ target_compile_definitions(reloco-tidy PRIVATE RELOCO_TIDY_LLVM_MAJOR=${LLVM_VER
 
 # reloco-facts: the facts-file tool (docs/reloco-tidy-facts.md). It shares the facts-file sources with the plugin and
 # links LLVM itself, as it runs on its own rather than inside clang-tidy.
-add_executable(reloco-facts tools/reloco-facts.cpp src/FactsDsl.cpp)
+# `dump` and `check` read compile_commands.json and parse the sources with clang's tooling library.
+add_executable(reloco-facts tools/reloco-facts.cpp tools/FactsDump.cpp src/FactsDsl.cpp src/FactDb.cpp)
 set_target_properties(reloco-facts PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
-target_include_directories(reloco-facts SYSTEM PRIVATE "${LLVM_INCLUDE_DIRS}")
-target_include_directories(reloco-facts PRIVATE src)
+target_include_directories(reloco-facts SYSTEM PRIVATE "${LLVM_INCLUDE_DIRS}" "${CLANG_INCLUDE_DIRS}")
+target_include_directories(reloco-facts PRIVATE src tools "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_options(reloco-facts PRIVATE -fno-rtti -Wall -Wextra -Wno-missing-field-initializers)
-target_link_libraries(reloco-facts PRIVATE LLVM)
+target_link_libraries(reloco-facts PRIVATE clang-cpp LLVM)
 
 enable_testing()
 find_program(_reloco_tidy_bin NAMES clang-tidy-${RELOCO_TIDY_LLVM_VERSION} clang-tidy

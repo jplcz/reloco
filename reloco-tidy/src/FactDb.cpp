@@ -66,7 +66,17 @@ std::string squeeze(llvm::StringRef s) {
 }
 
 // The parameter types of an overload pattern, `"find(const char*, size_t)"`, squeezed; nullopt without parentheses.
+// An overload pattern may end in `const`: `"first_child() const"` names only the const overload.
+llvm::StringRef withoutConst(llvm::StringRef text) {
+  llvm::StringRef t = text.rtrim();
+  if (t.consume_back("const") && t.rtrim().ends_with(")"))
+    return t.rtrim();
+  return text;
+}
+bool patternConst(llvm::StringRef text) { return withoutConst(text).size() != text.size(); }
+
 std::optional<std::vector<std::string>> patternParams(llvm::StringRef text) {
+  text = withoutConst(text);
   const size_t open = patternStart(text);
   if (open == llvm::StringRef::npos || !text.ends_with(")"))
     return std::nullopt;
@@ -116,7 +126,12 @@ std::string typeText(QualType t, const ASTContext &ctx, bool unscoped) {
 }
 
 // Whether the declaration's parameters match an overload pattern (`_` any one type, `..` any rest).
-bool matchesPattern(const FunctionDecl *fd, const std::vector<std::string> &pattern) {
+bool matchesPattern(const FunctionDecl *fd, const std::vector<std::string> &pattern, bool constOnly) {
+  if (constOnly) {
+    const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
+    if (!md || !md->isConst())
+      return false;
+  }
   const ASTContext &ctx = fd->getASTContext();
   const unsigned n = fd->getNumParams();
   for (unsigned i = 0; i < pattern.size(); ++i) {
@@ -133,6 +148,25 @@ bool matchesPattern(const FunctionDecl *fd, const std::vector<std::string> &patt
   }
   return pattern.size() == n;
 }
+
+} // namespace
+
+std::string FactDb::patternText(const FunctionDecl *fd, llvm::StringRef name) {
+  const ASTContext &ctx = fd->getASTContext();
+  PrintingPolicy pp(ctx.getLangOpts());
+  pp.SuppressTagKeyword = true;
+  std::string out = name.str() + "("; // spaced for reading: the resolver compares patterns squeezed
+  for (unsigned i = 0; i < fd->getNumParams(); ++i)
+    out += (i ? ", " : "") + fd->getParamDecl(i)->getOriginalType().getAsString(pp);
+  if (fd->isVariadic())
+    out += fd->getNumParams() ? ", .." : "..";
+  out += ")";
+  if (const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd); md && md->isConst())
+    out += " const";
+  return out;
+}
+
+namespace {
 
 // What a member is called in facts files: `operator*`, `~T` for a destructor, the class name for a constructor. (A
 // class template's pattern names its constructors with the injected type, `span<_Type, _Extent>`.)
@@ -260,7 +294,7 @@ public:
     if (baseName(n.text) != name)
       return false;
     if (auto pattern = patternParams(n.text))
-      return matchesPattern(fd, *pattern);
+      return matchesPattern(fd, *pattern, patternConst(n.text));
     return true;
   }
 
@@ -1350,7 +1384,7 @@ private:
       std::optional<std::vector<std::string>> pattern = patternParams(n.text);
       std::vector<const FunctionDecl *> chosen;
       for (const FunctionDecl *fd : fds)
-        if ((!pattern || matchesPattern(fd, *pattern)) && arityFits(f, fd))
+        if ((!pattern || matchesPattern(fd, *pattern, patternConst(n.text))) && arityFits(f, fd))
           chosen.push_back(fd);
       if (chosen.empty()) {
         problem(n.pos, pattern ? "no overload of `" + cls + "::" + base + "` has the parameter types the pattern names"
@@ -1381,7 +1415,7 @@ private:
       std::optional<std::vector<std::string>> pattern = patternParams(n.text);
       std::vector<const FunctionDecl *> chosen;
       for (const FunctionDecl *fd : it->second)
-        if ((!pattern || matchesPattern(fd, *pattern)) && arityFits(f, fd))
+        if ((!pattern || matchesPattern(fd, *pattern, patternConst(n.text))) && arityFits(f, fd))
           chosen.push_back(fd);
       if (chosen.empty()) {
         problem(n.pos, pattern ? "no overload of `" + name + "` has the parameter types the pattern names"

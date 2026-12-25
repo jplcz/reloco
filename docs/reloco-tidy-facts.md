@@ -187,7 +187,8 @@ unsafe extern "C++" namespace std {
 ```
 
 - A pattern in quotes picks overloads by C++ parameter types, as printed by clang, with `_` matching any one type and
-  `..` any rest.
+  `..` any rest. A trailing `const` picks only the const overload: `"first_child() const"`. A pattern without it
+  matches const overloads too, so a const overload's entry comes first (the first entry that fits applies).
 - An entry for a class template applies to every specialization, through the template's pattern; a partial
   specialization can have its own entry.
 - A class entry need not list the template's parameters when no kind argument names them (`class vector: owning;`).
@@ -404,7 +405,12 @@ reloco-facts update -p build facts/zlib.rfacts src/*.cpp
 reloco-facts check -p build facts/zlib.rfacts src/*.cpp
 ```
 
-`--all` dumps every declaration in the selected headers, including ones the given sources never reach.
+`--all` dumps every declaration in the selected headers, including ones the given sources never reach. `check`
+reports what the plugin's `reloco-facts` check reports for each source, each problem once; `--header-filter` says
+which headers are checked code, as clang-tidy's option does. `update` is still to come.
+
+The tests run every drafted file through `check`, and the draft with every suggestion taken: both must fit the
+library they were drafted from.
 
 ### What a draft contains
 
@@ -412,16 +418,23 @@ Each entry in the draft is exactly as strict as reloco-tidy's defaults would be 
 nobody has reviewed therefore changes nothing: no call becomes safe and no borrow disappears until a person edits
 an entry.
 
-- A function that trusts a raw pointer is written `unsafe("review: ...")`, naming the pointer parameters.
-- Where a body is visible, the entry holds what reloco-tidy derives from it: receiver, parameter modes, what the
-  result borrows, what is stored. A fact it cannot derive is written `_`.
-- A class gets the kind its fields imply:
-  - owner, when it owns its storage (a `std::unique_ptr` or a container field, or a destructor that frees);
-  - view or writer, when it holds a reference or a pointer it never frees;
-  - `sync_primitive`, when it holds a mutex or atomics behind const members;
-  - `_`, when it holds nothing reloco-tidy can classify.
-- A comment above each entry gives the declaration's location (`// zlib.h:1234`). An entry whose facts were derived
-  says which body they came from.
+- A function that trusts a raw pointer, or takes C variadic arguments, is written `unsafe("review: ...")`, naming
+  the pointer parameters; any other is `safe`. Types are the declared ones (`*const c_char`, `&mut element`), and
+  `_` where no DSL type says it (a function pointer, an rvalue reference, a template specialization).
+- A member's receiver is what reloco-tidy derives without an entry: `&self` for a const member, `&mut self` for any
+  other, `self` for an rvalue-qualified one.
+- A name with overloads (implicit constructors count) is written as an overload pattern, const overloads first.
+- A class's entry has no kind: a kind is a trusted fact, and would change what reloco-tidy does. The kind its
+  fields imply is a suggestion:
+  - owner, when it owns its storage (a `std::unique_ptr` or a container field, or a user-provided destructor);
+  - `sync_primitive`, when it holds a mutex or an atomic;
+  - writer or view, when it holds a pointer or a reference (to const for view).
+- A comment above each entry gives the declaration's location (`// zlib.h:1234`).
+- Without `--all`, the draft has what the sources reach: the functions they call, the members they use, the
+  classes they name, and the types those functions take and return.
+
+Still to come: facts derived from visible bodies (parameter modes, what a result borrows, what is stored), and the
+suggestions that need them (the last four rows below).
 
 ### Suggestions
 
@@ -438,9 +451,10 @@ unsafe extern "C" {
 
 | Pattern | Suggestion |
 |---|---|
-| a pointer next to an integer named `len`, `size`, `n`, `count` or `*_len` | `&[T; n]` / `&mut [T; n]` |
+| a pointer followed by an integer named `len`, `size`, `n`, `count` or `*_len`; or the only pointer to plain data with such an integer elsewhere | `&[T; n]` / `&mut [T; n]` |
 | `const char *` with no length | `&CStr` |
-| `T *create(...)` / `T *open(...)` paired with `void destroy(T *)` / `close(T *)` / `free(T *)` | `-> Owned<T, free = destroy>`, `x: Owned<T>` |
+| `T *create(...)` / `T *open(...)` paired with `void destroy(T *)` / `close(T *)` / `free(T *)` | `-> Option<Owned<T, free = destroy>>`, `x: Owned<T>` |
+| a `T *` of such a pair passed to any other function | `&mut T` / `&T`: the handle is borrowed |
 | a `T **` or a non-const `T &` that the body only writes | `Out<T>` |
 | a pointer the body tests for null before using | `Option<&T>` |
 | a getter on a class that returns a pointer to one of its own fields | `-> &T` from `&self` |

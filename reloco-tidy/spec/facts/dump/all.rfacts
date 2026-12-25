@@ -1,0 +1,37 @@
+// Drafted by `reloco-facts dump` for namespace net.
+// Until a person reviews an entry it is as strict as reloco-tidy is without it: a `// suggest:` line under
+// an entry is what the declaration suggests, for that review to take or leave.
+
+unsafe extern "C++" namespace net in "handles.h" {
+  // handles.h:27
+  class session {
+    // handles.h:29
+    unsafe("review: trusts host") fn "session(const char *)"(host: *const c_char);
+    // suggest: safe fn "session(const char *)"(host: &CStr);
+    // handles.h:30
+    unsafe("review: trusts text") fn send(&mut self, text: *const c_char) -> c_int;
+    // suggest: safe fn send(&mut self, text: &CStr) -> c_int;
+    // handles.h:31
+    safe fn open(&self) -> bool;
+    // handles.h:32
+    safe fn last_error(&self) -> c_int;
+  }
+  // suggest: writer (it holds a pointer or reference it does not free)
+
+  // handles.h:38
+  class registry {
+    // handles.h:40
+    safe fn add(&mut self, s: &mut session);
+    // handles.h:41
+    safe fn "count() const"(&self) -> usize;
+    // handles.h:42
+    unsafe("review: trusts host") fn "count(const char *) const"(&self, host: *const c_char) -> usize;
+    // suggest: safe fn "count(const char *) const"(&self, host: &CStr) -> usize;
+  }
+  // suggest: sync_primitive (it holds a synchronization primitive)
+}
+
+unsafe extern "C++" namespace net::detail in "handles.h" {
+  // handles.h:49
+  safe fn unused_helper(x: c_int) -> c_int;
+}

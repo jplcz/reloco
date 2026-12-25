@@ -74,6 +74,9 @@ public:
   using TypeNamer = llvm::function_ref<std::string(clang::QualType)>;
   std::optional<bool> implTrait(const clang::CXXRecordDecl *rd, llvm::StringRef trait, TraitBound bound, TypeNamer name,
                                 std::string *why);
+  // The overload pattern that names exactly this declaration's parameters, as the resolver matches it:
+  // `find(const char*, size_t)`, `first_child() const`.
+  static std::string patternText(const clang::FunctionDecl *fd, llvm::StringRef name);
   // The template parameter a class's entry names as its allocator (`owner<T, alloc = A>`), by position.
   std::optional<unsigned> allocatorParam(const clang::CXXRecordDecl *rd);
   // What a class's entry, or a kind it names, says of a trait (`Send`, `sync_primitive`, ...): true for `Send`,
