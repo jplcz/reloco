@@ -49,6 +49,9 @@ inline result<void> unlink_shared_memory(const string &name) noexcept {
 /**
  * @brief Creates @p size zeroed bytes of shared memory called @p name, a `/` and then no other;
  * `error::already_exists` if the name is taken. It lasts until `unlink_shared_memory`, even after the process ends.
+ *
+ * macOS rounds the size up to whole pages, and `map_file(fd)` then maps all of them; `map_file(fd, 0, size)` maps
+ * @p size bytes everywhere.
  */
 [[nodiscard]] inline result<owned_c_fd> create_shared_memory(const string &name, std::uint64_t size,
                                                              unsigned permissions = 0600) noexcept {

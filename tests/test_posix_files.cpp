@@ -232,7 +232,14 @@ TEST(PosixSharedMemory, IsSharedByName) {
   auto reader = reloco::shared_memory_map::map_file(opened->borrow());
   ASSERT_TRUE(writer);
   ASSERT_TRUE(reader);
+#if defined(__APPLE__)
+  EXPECT_EQ(reader->size(), reloco::posix_map_system::page_size()); // rounded up to whole pages
+#else
   EXPECT_EQ(reader->size(), 100U);
+#endif
+  auto exact = reloco::shared_memory_map::map_file(opened->borrow(), 0, 100);
+  ASSERT_TRUE(exact);
+  EXPECT_EQ(exact->size(), 100U);
   ASSERT_TRUE(writer->write(98, bytes_of("hi")));
   reloco::array<std::byte, 2> got{};
   ASSERT_TRUE(reader->read(98, got.as_span()));

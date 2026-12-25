@@ -611,7 +611,14 @@ struct posix_map_system {
         return reloco::unexpected(from_errno(errno));
       }
     }
-    if ((info.st_mode & S_IFMT) != S_IFREG) {
+    const auto type = info.st_mode & S_IFMT;
+#if defined(__APPLE__)
+    // macOS gives shared memory objects no file type at all; mmap refuses anything else that has none.
+    const bool mappable = type == S_IFREG || type == 0;
+#else
+    const bool mappable = type == S_IFREG;
+#endif
+    if (!mappable) {
       return reloco::unexpected(error::unsupported_operation);
     }
     return static_cast<std::uint64_t>(info.st_size);
