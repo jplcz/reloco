@@ -17,7 +17,7 @@
 //    range-for): references to it would alias every other use of it (Rust 2024: static_mut_refs, denied by
 //    default even inside `unsafe`). Its address, a raw pointer, reaches it instead. A `const T &` argument of a
 //    trivially copyable type, to a call returning a value, counts as a read (C++ operators take their operands so,
-//    where Rust's copy a `Copy` value). A lock is Sync: a global one needs no unsafe code.
+//    where Rust's copy a `Copy` value).
 //
 // Rust:      transmute and pointer-to-reference casts are unsafe; reading a union field is unsafe; using a
 //            `static mut` is unsafe, and edition 2024 denies `&X`/`&mut X` of one (`&raw mut X` instead); a `static`
@@ -28,9 +28,6 @@
 // checks: reloco-unsafe
 
 #include "rules.hpp"
-
-#include <reloco/mutex.hpp>
-#include <reloco/spin_lock.hpp>
 
 #include <atomic>
 #include <bit>
@@ -355,18 +352,4 @@ void bad_mutable_global_reference_returned_through_a_call() {
     const c14_reads::ticks &l = c14_reads::later_of(c14_reads::now, c14_reads::ticks{3}); // expect: reloco-unsafe
     sink(static_cast<int>(l.v));
   }
-}
-
-// case: good global_lock_is_sync run
-// `static L: Mutex<()>`, `static S: SpinLock`: a lock synchronizes itself, so a global one is a Rust `static`, used
-// from safe code (a mutable atomic inside it is Rust's `AtomicBool` field).
-namespace c14_locks {
-inline reloco::spin_lock spin{};
-inline reloco::mutex blocking;
-} // namespace c14_locks
-void good_global_lock_is_sync() {
-  c14_locks::spin.lock();
-  RULES_UNSAFE("this thread locked spin above") { c14_locks::spin.unlock(); }
-  c14_locks::blocking.lock();
-  RULES_UNSAFE("this thread locked blocking above") { c14_locks::blocking.unlock(); }
 }

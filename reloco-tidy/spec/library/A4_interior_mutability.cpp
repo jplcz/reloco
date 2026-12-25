@@ -21,6 +21,7 @@
 #include <reloco/lifetime.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/optional_ref.hpp>
+#include <reloco/spin_lock.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/typed_arena.hpp>
 #include <reloco/unique_lock.hpp>
@@ -532,4 +533,18 @@ void bad_reference_into_a_temporary_lock_guard_outlives_it() {
   const reloco::guarded_mutex<std::vector<int>> m{std::vector<int>{5}};
   const std::vector<int> &r = *m.lock(); // expect: reloco-borrow
   sink(r.at(0));
+}
+
+// case: good global_lock_is_sync run
+// `static L: Mutex<()>`, `static S: SpinLock`: a lock synchronizes itself, so a global one is a Rust `static`, used
+// from safe code (a mutable atomic inside it is Rust's `AtomicBool` field).
+namespace a4_locks {
+inline reloco::spin_lock spin{};
+inline reloco::mutex blocking;
+} // namespace a4_locks
+void good_global_lock_is_sync() {
+  a4_locks::spin.lock();
+  RULES_UNSAFE("this thread locked spin above") { a4_locks::spin.unlock(); }
+  a4_locks::blocking.lock();
+  RULES_UNSAFE("this thread locked blocking above") { a4_locks::blocking.unlock(); }
 }
