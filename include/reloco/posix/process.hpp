@@ -40,6 +40,7 @@
 #include <sys/wait.h>
 #include <utility>
 #if defined(__APPLE__)
+#include <Availability.h>
 #include <crt_externs.h>
 #else
 extern "C" char **environ; // POSIX leaves declaring it to the program
@@ -67,15 +68,20 @@ namespace reloco::posix {
 class exit_status {
 public:
   /** @brief Whether it exited with code 0. */
-  [[nodiscard]] bool success() const noexcept { return WIFEXITED(raw_) && WEXITSTATUS(raw_) == 0; }
+  [[nodiscard]] bool success() const noexcept {
+    int raw = raw_; // a copy: macOS's macros cast away const
+    return WIFEXITED(raw) && WEXITSTATUS(raw) == 0;
+  }
   /** @brief The exit code (0 to 255), unless a signal ended it. 127 also means the program could not be started, on
    * systems where `spawn` cannot tell. */
   [[nodiscard]] optional<int> code() const noexcept {
-    return WIFEXITED(raw_) ? optional<int>(WEXITSTATUS(raw_)) : optional<int>();
+    int raw = raw_;
+    return WIFEXITED(raw) ? optional<int>(WEXITSTATUS(raw)) : optional<int>();
   }
   /** @brief The signal that ended it, if one did. */
   [[nodiscard]] optional<int> signal() const noexcept {
-    return WIFSIGNALED(raw_) ? optional<int>(WTERMSIG(raw_)) : optional<int>();
+    int raw = raw_;
+    return WIFSIGNALED(raw) ? optional<int>(WTERMSIG(raw)) : optional<int>();
   }
 
 private:
@@ -372,27 +378,27 @@ public:
    * `setenv` or the like meanwhile.
    */
   [[nodiscard]] result<child> spawn() const noexcept {
-    result<stdio_ends> input = open_ends(input_, true);
-    if (!input) {
-      return reloco::unexpected(input.error());
+    stdio_ends input;
+    if (const result<void> r = open_ends(input_, true, input); !r) {
+      return reloco::unexpected(r.error());
     }
-    result<stdio_ends> output = open_ends(output_, false);
-    if (!output) {
-      return reloco::unexpected(output.error());
+    stdio_ends output;
+    if (const result<void> r = open_ends(output_, false, output); !r) {
+      return reloco::unexpected(r.error());
     }
-    result<stdio_ends> error_output = open_ends(error_output_, false);
-    if (!error_output) {
-      return reloco::unexpected(error_output.error());
+    stdio_ends error_output;
+    if (const result<void> r = open_ends(error_output_, false, error_output); !r) {
+      return reloco::unexpected(r.error());
     }
 
     file_actions actions;
-    if (const result<void> r = actions.assign(0, input->childs); !r) {
+    if (const result<void> r = actions.assign(0, input.childs); !r) {
       return reloco::unexpected(r.error());
     }
-    if (const result<void> r = actions.assign(1, output->childs); !r) {
+    if (const result<void> r = actions.assign(1, output.childs); !r) {
       return reloco::unexpected(r.error());
     }
-    if (const result<void> r = actions.assign(2, error_output->childs); !r) {
+    if (const result<void> r = actions.assign(2, error_output.childs); !r) {
       return reloco::unexpected(r.error());
     }
 
@@ -441,7 +447,7 @@ public:
         return reloco::unexpected(from_errno(e));
       }
     }
-    return child(pid, kill_on_drop_, std::move(input->ours), std::move(output->ours), std::move(error_output->ours));
+    return child(pid, kill_on_drop_, std::move(input.ours), std::move(output.ours), std::move(error_output.ours));
   }
 
 private:
@@ -486,7 +492,11 @@ private:
     result<void> change_directory(const string &path) noexcept {
       int e = 0;
       RELOCO_UNSAFE("init succeeded, and the path is NUL-terminated; it is copied") {
+#if defined(__MAC_OS_X_VERSION_MIN_REQUIRED) && __MAC_OS_X_VERSION_MIN_REQUIRED >= 260000
+        e = ::posix_spawn_file_actions_addchdir(&actions_, path.unsafe_c_str());
+#else
         e = ::posix_spawn_file_actions_addchdir_np(&actions_, path.unsafe_c_str());
+#endif
       }
       if (e != 0) {
         return reloco::unexpected(from_errno(e));
@@ -541,8 +551,7 @@ private:
   }
 
   // The child's end is always 3 or higher: were it 0, 1 or 2, setting up another standard descriptor could replace it.
-  static result<stdio_ends> open_ends(const child_stdio &stdio, bool is_input) noexcept {
-    stdio_ends ends;
+  static result<void> open_ends(const child_stdio &stdio, bool is_input, stdio_ends &ends) noexcept {
     switch (stdio.from_) {
     case child_stdio::source::inherit:
       break;
@@ -580,7 +589,7 @@ private:
       }
       break;
     }
-    return ends;
+    return {};
   }
 
   static result<void> lend(optional<owned_c_fd> &to, const owned_c_fd &file) noexcept {

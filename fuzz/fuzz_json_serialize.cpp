@@ -17,7 +17,8 @@
 //   NaN and infinities are written as `null`; and without RELOCO_ENABLE_FLOAT a float held in a `json` member is
 //   written as text only within 2^-70 <= |x| <= 2^64, and such text does not read back into a `json` value
 //   (unsupported_operation both ways).
-// - JSON text read through `json::parse` + `get_to` gives what read_json gives.
+// - JSON text read through `json::parse` + `get_to` gives what read_json gives, except that a `fixed_point` read from
+//   a fraction may be rounded twice, as a `json` value keeps fractions as `double`.
 // - Everything the reads allocated is freed when the values are destroyed.
 
 #include "fuzz_alloc.hpp"
@@ -30,6 +31,9 @@
 #include <reloco/json.hpp>
 
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <type_traits>
 #include <vector>
 
 namespace fz {
@@ -150,6 +154,52 @@ bool json_text_is_exact(const fz::sensor &v) {
 }
 #endif
 
+/** @brief Whether @p a is as close to @p b as a `json` value can keep it. */
+template <typename Rep, unsigned F> bool near(reloco::fixed_point<Rep, F> a, reloco::fixed_point<Rep, F> b) {
+  using wide = std::conditional_t<std::is_signed_v<Rep>, std::int64_t, std::uint64_t>;
+  const auto x = static_cast<wide>(a.raw());
+  const auto y = static_cast<wide>(b.raw());
+  const std::uint64_t apart = x > y ? static_cast<std::uint64_t>(x) - static_cast<std::uint64_t>(y)
+                                    : static_cast<std::uint64_t>(y) - static_cast<std::uint64_t>(x);
+  const std::uint64_t size = y < 0 ? 0U - static_cast<std::uint64_t>(y) : static_cast<std::uint64_t>(y);
+  return apart <= 1 + (size >> 53U);
+}
+
+/** @brief Whether reading @p direct from the text and @p via from the text's `json` value gave the same value. */
+template <typename T> bool same_value(const T &direct, const T &via) { return cbor_of(via) == cbor_of(direct); }
+/** @brief Whether the `json` value of a text that reads as @p v may not fit its type. */
+template <typename T> bool may_leave_range(const T &) { return false; }
+#if defined(RELOCO_ENABLE_FLOAT)
+// Text reads into a `fixed_point` exactly, but a `json` value holds a fraction as a `double`, so that way it is
+// rounded twice: to a neighbouring value, or past the largest one (documented).
+bool same_value(const fz::sensor &direct, const fz::sensor &via) {
+  if (!near(via.gain, direct.gain) || !near(via.load, direct.load) ||
+      via.offset.has_value() != direct.offset.has_value() ||
+      (direct.offset.has_value() && !near(*via.offset, *direct.offset)) || via.curve.size() != direct.curve.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < direct.curve.size(); ++i) {
+    if (!near(via.curve[i], direct.curve[i])) {
+      return false;
+    }
+  }
+  const auto same_bits = [](auto a, auto b) { return std::memcmp(&a, &b, sizeof a) == 0; };
+  return same_bits(via.scale, direct.scale) && via.trim.has_value() == direct.trim.has_value() &&
+         (!direct.trim.has_value() || same_bits(*via.trim, *direct.trim));
+}
+template <typename Rep, unsigned F> bool at_limit(reloco::fixed_point<Rep, F> v) {
+  return near(v, reloco::fixed_point<Rep, F>::from_raw(std::numeric_limits<Rep>::max())) ||
+         near(v, reloco::fixed_point<Rep, F>::from_raw(std::numeric_limits<Rep>::min()));
+}
+bool may_leave_range(const fz::sensor &v) {
+  bool at = at_limit(v.gain) || at_limit(v.load) || (v.offset.has_value() && at_limit(*v.offset));
+  for (const fz::q16 &c : v.curve) {
+    at = at || at_limit(c);
+  }
+  return at;
+}
+#endif
+
 void check_path(const reloco::data_path &where) {
   const reloco::string_view p = where.view();
   RELOCO_FUZZ_CHECK(p.size() <= reloco::data_path::capacity);
@@ -202,8 +252,11 @@ template <typename T> void run(bool cbor, long budget, reloco::span<const std::b
     auto parsed = reloco::json::parse(text, tracked_heap.ref());
     if (parsed) {
       T via_value;
-      RELOCO_FUZZ_CHECK_OK(parsed->get_to(via_value, tracked_heap.ref()));
-      RELOCO_FUZZ_CHECK(cbor_of(via_value) == encoded);
+      if (parsed->get_to(via_value, tracked_heap.ref())) {
+        RELOCO_FUZZ_CHECK(same_value(v, via_value));
+      } else {
+        RELOCO_FUZZ_CHECK(may_leave_range(v));
+      }
     }
   }
 }

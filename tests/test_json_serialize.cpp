@@ -886,7 +886,35 @@ TEST_F(JsonSerializeTest, FloatsWithoutFloatingPointAreWrittenInIntegerArithmeti
   EXPECT_EQ(str(tiny.value().dump().value().view()), "0.00000000000000000010842021724855044");
   auto huge = json::try_from(u0::from_raw(~std::uint64_t{0}));
   ASSERT_TRUE(huge);
-  EXPECT_EQ(str(huge.value().dump().value().view()), "18446744073709551616.0"); // rounded to a double: 2^64
+  EXPECT_EQ(str(huge.value().dump().value().view()), "18446744073709549568.0"); // the largest double below 2^64
+}
+
+template <typename T> void limits_survive_a_double() {
+  using rep = typename T::rep_type;
+  for (const rep raw : {std::numeric_limits<rep>::max(), std::numeric_limits<rep>::min()}) {
+    const T v = T::from_raw(raw);
+    reloco::array<std::byte, 16> buf{};
+    const auto n = reloco::write_cbor(v, buf.as_span());
+    ASSERT_TRUE(n);
+    T back = T::from_raw(1);
+    ASSERT_TRUE(reloco::read_cbor(reloco::span<const std::byte>(buf.data(), *n), back)); // not rounded out of range
+    const auto j = json::try_from(back);
+    ASSERT_TRUE(j);
+    const auto again = j->template get<T>();
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again->raw(), back.raw());
+    if (raw == std::numeric_limits<rep>::min() || std::numeric_limits<rep>::digits <= 53) {
+      EXPECT_EQ(back.raw(), raw); // exact in a double
+    }
+  }
+}
+
+TEST_F(JsonSerializeTest, FixedPointLimitsReadBack) {
+  limits_survive_a_double<reloco::fixed_point<std::int64_t, 32>>();
+  limits_survive_a_double<reloco::fixed_point<std::int64_t, 62>>();
+  limits_survive_a_double<reloco::fixed_point<std::uint64_t, 0>>();
+  limits_survive_a_double<reloco::fixed_point<std::uint64_t, 11>>();
+  limits_survive_a_double<reloco::fixed_point<std::int32_t, 16>>();
 }
 
 TEST_F(JsonSerializeTest, AllocationFailuresLeakNothing) {

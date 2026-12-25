@@ -25,7 +25,8 @@
  * empty), sequences with `try_push_back` (`vector`, `inline_vector<T, N>`, ...), `array<T, N>` (exactly N),
  * `span<const T>` (writing), string-keyed maps with `try_insert` (`flat_map`, `tree_map`, `btree_map`, ...), byte
  * sequences (CBOR byte strings, base64url text in JSON), `json` itself, `fixed_point<Rep, F>` (always: exact
- * conversions in integer arithmetic, so it suits code without an FPU), and with `RELOCO_ENABLE_FLOAT` `float` and
+ * conversions in integer arithmetic, so it suits code without an FPU; from JSON text that went through a `json`
+ * value, which keeps fractions as `double`, it may be rounded twice), and with `RELOCO_ENABLE_FLOAT` `float` and
  * `double`.
  *
  * **Converting.**
@@ -889,7 +890,8 @@ template <typename Rep, unsigned F> [[nodiscard]] result<Rep> fx_from_double_bit
   return fx_from_magnitude<Rep>(mag, negative);
 }
 
-/** @brief The `double` bits nearest to @p raw with `F` fraction bits (exact up to 53 significant bits). */
+/** @brief The bits of the `double` nearest to @p raw with `F` fraction bits (exact up to 53 significant bits) that is
+ * in the range of `Rep`. */
 template <typename Rep, unsigned F> [[nodiscard]] std::uint64_t fx_to_double_bits(Rep raw) noexcept {
   bool negative = false;
   std::uint64_t mag = fx_magnitude(raw, negative);
@@ -910,8 +912,12 @@ template <typename Rep, unsigned F> [[nodiscard]] std::uint64_t fx_to_double_bit
       ++mag;
     }
     if ((mag >> 53U) != 0) {
-      mag >>= 1U;
-      ++top;
+      if (!negative && top + 1 == std::numeric_limits<Rep>::digits) {
+        --mag; // rounded up it would be past the largest value, and not read back
+      } else {
+        mag >>= 1U;
+        ++top;
+      }
     }
   } else {
     mag <<= static_cast<unsigned>(52 - top);

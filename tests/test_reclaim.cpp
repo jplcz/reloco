@@ -82,8 +82,8 @@ TEST(ArcSwap, ReplacesAndKeepsWhatIsHeld) {
 }
 
 TEST(ArcSwap, ReadersAndWritersRace) {
-  constexpr int writers = 2;
-  constexpr int rounds = 3000;
+  static constexpr int writers = 2;
+  static constexpr int rounds = 3000;
   {
     const arc_swap<pair_value> current(shared(0));
     std::atomic<int> writing{writers};
@@ -188,8 +188,8 @@ TEST(EpochReclaimDeathTest, RejectsAGuardOfAnotherCollector) {
 #endif
 
 TEST(EpochReclaim, ReadersAndWritersRace) {
-  constexpr int writers = 2;
-  constexpr int rounds = 5000;
+  static constexpr int writers = 2;
+  static constexpr int rounds = 5000;
   {
     const epoch_collector collector;
     const auto made = epoch_ptr<pair_value>::try_create(collector, pair_value(0));
