@@ -43,6 +43,13 @@ jobs:
           fi
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
 
+      # Before the tag is made, so that a version without a changelog section
+      # stops here and leaves nothing behind.
+      - name: Take the release notes from CHANGELOG.md
+        env:
+          TAG: ${{ steps.resolve.outputs.tag }}
+        run: python3 scripts/changelog-section.py "$TAG" > "$RUNNER_TEMP/release-notes.md"
+
       - name: Ensure tag exists
         run: |
           if ! git rev-parse "${{ steps.resolve.outputs.tag }}" >/dev/null 2>&1; then
@@ -56,4 +63,6 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.resolve.outputs.tag }}
+          # GitHub's own list of pull requests goes below the changelog.
+          body_path: ${{ runner.temp }}/release-notes.md
           generate_release_notes: true
