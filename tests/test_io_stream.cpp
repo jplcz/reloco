@@ -274,15 +274,21 @@ TEST_F(IoStreamTest, SocketsAndStreams) {
 #endif
 
 #if RELOCO_HAS_COROUTINES
-// The same function for a stream and for a socket.
-template <typename Reactor, typename Stream> reloco::task<void> echo_lines(const Reactor &r, const Stream &peer) {
+// The same function for a stream and for a socket, with a cancel signal or without.
+template <typename Reactor, typename Stream>
+reloco::task<void> echo_lines(const Reactor &r, const Stream &peer,
+                              reloco::optional<const typename Reactor::cancel_signal &> cancel) {
   auto in = io::read_buffer::try_create(4096);
   auto out = io::write_buffer::try_create(4096);
   EXPECT_TRUE(in && out);
   for (;;) {
-    auto line = co_await io::async_read_line(r, peer, *in);
-    EXPECT_TRUE(line);
-    if (!line || !line->has_value()) {
+    auto line = co_await io::async_read_line(r, peer, *in, cancel);
+    if (!line) {
+      EXPECT_TRUE(cancel.has_value());
+      EXPECT_EQ(error_of(line), error::operation_canceled);
+      co_return;
+    }
+    if (!line->has_value()) {
       break;
     }
     (void)co_await io::async_write_buffered(r, peer, *out, (**line).as_bytes());
@@ -311,17 +317,22 @@ TEST_F(IoStreamTest, OneFunctionForBoth) {
   const stream a = pair.first();
   const stream b = pair.second();
   std::string got;
-  ASSERT_TRUE(io::spawn(r, echo_lines(r, a)));
+  ASSERT_TRUE(io::spawn(r, echo_lines(r, a, reloco::nullopt)));
   ASSERT_TRUE(io::spawn(r, ask(r, b, got)));
   ASSERT_TRUE(r.run());
   EXPECT_EQ(got, "ab;cde;f;");
 #if RELOCO_IO_HAS_SOCKETS
   got.clear();
   const auto ends = connected();
-  ASSERT_TRUE(io::spawn(r, echo_lines(r, ends.first)));
+  ASSERT_TRUE(io::spawn(r, echo_lines(r, ends.first, reloco::nullopt)));
   ASSERT_TRUE(io::spawn(r, ask(r, ends.second, got)));
   ASSERT_TRUE(r.run());
   EXPECT_EQ(got, "ab;cde;f;");
+  const reactor::cancel_signal stop(r);
+  stop.emit();
+  ASSERT_TRUE(io::spawn(r, echo_lines(r, a, stop)));
+  ASSERT_TRUE(io::spawn(r, echo_lines(r, ends.first, stop)));
+  ASSERT_TRUE(r.run());
 #endif
 }
 

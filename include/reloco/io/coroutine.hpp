@@ -172,16 +172,10 @@ private:
 /** @brief `co_await`: waits until @p source has one of @p what (or `error`/`hangup`). Yields the events, or
  * `operation_canceled`, or the platform's error from arming the watch. */
 template <typename Reactor>
-ready_awaiter<Reactor> wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                  typename Reactor::platform_type::source_type source, interest what) noexcept {
-  return ready_awaiter<Reactor>(r, source, what, nullptr);
-}
-/** @brief `wait_ready` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor>
-ready_awaiter<Reactor> wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                  typename Reactor::platform_type::source_type source, interest what,
-                                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return ready_awaiter<Reactor>(r, source, what, std::addressof(cancel));
+ready_awaiter<Reactor>
+wait_ready(const Reactor &r RELOCO_LIFETIMEBOUND, typename Reactor::platform_type::source_type source, interest what,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return ready_awaiter<Reactor>(r, source, what, cancel.as_ptr());
 }
 
 // ---- time -------------------------------------------------------------------------------------------------------
@@ -254,23 +248,17 @@ private:
 
 /** @brief `co_await`: resumes at @p deadline on the reactor's clock. Yields success or `operation_canceled`. */
 template <typename Reactor>
-sleep_awaiter<Reactor> sleep_until(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline) noexcept {
-  return sleep_awaiter<Reactor>(r, deadline, nullptr);
-}
-template <typename Reactor>
-sleep_awaiter<Reactor> sleep_until(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
-                                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return sleep_awaiter<Reactor>(r, deadline, std::addressof(cancel));
+sleep_awaiter<Reactor>
+sleep_until(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline,
+            optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return sleep_awaiter<Reactor>(r, deadline, cancel.as_ptr());
 }
 /** @brief `co_await`: resumes after @p d. */
 template <typename Reactor>
-sleep_awaiter<Reactor> sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration d) noexcept {
-  return sleep_awaiter<Reactor>(r, r.now() + d, nullptr);
-}
-template <typename Reactor>
-sleep_awaiter<Reactor> sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration d,
-                                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return sleep_awaiter<Reactor>(r, r.now() + d, std::addressof(cancel));
+sleep_awaiter<Reactor>
+sleep_for(const Reactor &r RELOCO_LIFETIMEBOUND, duration d,
+          optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return sleep_awaiter<Reactor>(r, r.now() + d, cancel.as_ptr());
 }
 
 // ---- event ------------------------------------------------------------------------------------------------------
@@ -346,16 +334,10 @@ private:
 /** @brief `co_await`: resumes once @p ev is set (at once if it already is). Yields success or
  * `operation_canceled`. For a time limit: `with_timeout(r, d, [&](auto &sig) { return wait_event(r, ev, sig); })`. */
 template <typename Reactor>
-event_awaiter<Reactor> wait_event(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                  const typename Reactor::event &ev RELOCO_LIFETIMEBOUND) noexcept {
-  return event_awaiter<Reactor>(r, ev, nullptr);
-}
-/** @brief `wait_event` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor>
-event_awaiter<Reactor> wait_event(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                  const typename Reactor::event &ev RELOCO_LIFETIMEBOUND,
-                                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return event_awaiter<Reactor>(r, ev, std::addressof(cancel));
+event_awaiter<Reactor>
+wait_event(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::event &ev RELOCO_LIFETIMEBOUND,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return event_awaiter<Reactor>(r, ev, cancel.as_ptr());
 }
 
 // ---- schedule ---------------------------------------------------------------------------------------------------
@@ -487,30 +469,19 @@ using timeout_inner_t = std::invoke_result_t<Make &, const typename Reactor::can
  * @endcode
  *
  * @p make is called once, at once, with the signal; the wrapped wait must take it (every reactor wait does).
- */
-template <typename Reactor, typename Make>
-timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
-with_deadline(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make) noexcept {
-  return {r, deadline, make, nullptr};
-}
-/** @brief `with_deadline` that also ends, with `operation_canceled`, when @p cancel is emitted. */
+ * Ends with `operation_canceled` when @p cancel is emitted. */
 template <typename Reactor, typename Make>
 timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
 with_deadline(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::instant deadline, Make make,
-              const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, deadline, make, std::addressof(cancel)};
+              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, deadline, make, cancel.as_ptr()};
 }
 /** @brief `with_deadline(r, r.now() + d, make)`. */
 template <typename Reactor, typename Make>
-timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>> with_timeout(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                                                              duration d, Make make) noexcept {
-  return {r, r.now() + d, make, nullptr};
-}
-template <typename Reactor, typename Make>
 timeout_awaiter<Reactor, detail::timeout_inner_t<Reactor, Make>>
 with_timeout(const Reactor &r RELOCO_LIFETIMEBOUND, duration d, Make make,
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, r.now() + d, make, std::addressof(cancel)};
+             optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, r.now() + d, make, cancel.as_ptr()};
 }
 
 // ---- spawn ------------------------------------------------------------------------------------------------------

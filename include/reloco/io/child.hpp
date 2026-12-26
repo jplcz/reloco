@@ -114,17 +114,12 @@ template <typename Reactor> using wait_child_operation = fd_operation<Reactor, d
 
 /** @brief Waits until @p c ends; the handler gets its `posix::exit_status`, on the reactor. */
 template <typename Reactor, typename Handler>
-void async_wait_child(wait_child_operation<Reactor> &op, reloco::posix::child &c RELOCO_LIFETIME_CAPTURE_BY(op),
-                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+void async_wait_child(
+    wait_child_operation<Reactor> &op, reloco::posix::child &c RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::wait_child_op(c), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_wait_child(wait_child_operation<Reactor> &op, reloco::posix::child &c RELOCO_LIFETIME_CAPTURE_BY(op),
-                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                      const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::wait_child_op(c), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::wait_child_op(c), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 } // namespace reloco::io
@@ -137,17 +132,11 @@ namespace reloco::io {
 
 /** @brief `co_await`: waits until @p c ends. Yields its `posix::exit_status`. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::wait_child_op> async_wait_child(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                                                reloco::posix::child &c RELOCO_LIFETIMEBOUND) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::wait_child_op(c), nullptr};
-}
-template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::wait_child_op>
 async_wait_child(const Reactor &r RELOCO_LIFETIMEBOUND, reloco::posix::child &c RELOCO_LIFETIMEBOUND,
-                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+                 optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::wait_child_op(c), std::addressof(cancel)};
+  return {r, detail::fd::wait_child_op(c), cancel.as_ptr()};
 }
 
 } // namespace reloco::io

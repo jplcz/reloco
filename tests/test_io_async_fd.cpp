@@ -18,6 +18,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -173,7 +174,7 @@ template <typename R> task<std::size_t> read_with_timeout(R &r, int fd, std::str
   co_return co_await std::move(n);
 }
 
-template <typename R> task<int> accept_one(R &r, int listener) {
+template <typename R> task<reloco::owned_c_fd> accept_one(R &r, int listener) {
   auto c = co_await io::async_accept(r, listener);
   co_return co_await std::move(c);
 }
@@ -342,26 +343,29 @@ TYPED_TEST(IoAsyncFdTest, AcceptAndConnect) {
     ASSERT_GE(listener, 0);
     const int client = nonblocking_tcp_socket();
     ASSERT_GE(client, 0);
-    int accepted = -1;
+    std::optional<reloco::owned_c_fd> accepted;
     error connected = error::invalid_state;
-    ASSERT_TRUE(io::spawn(this->r, accept_one(this->r, listener),
-                          [&accepted](result<int> &&v) noexcept { accepted = v ? v.value() : -1; }));
+    ASSERT_TRUE(io::spawn(this->r, accept_one(this->r, listener), [&accepted](result<reloco::owned_c_fd> &&v) noexcept {
+      if (v) {
+        accepted.emplace(std::move(*v));
+      }
+    }));
     ASSERT_TRUE(io::spawn(this->r, connect_to(this->r, client, addr),
                           [&connected](result<void> &&v) noexcept { connected = error_of(v); }));
     EXPECT_TRUE(this->r.run());
     EXPECT_EQ(connected, error{});
-    ASSERT_GE(accepted, 0);
-    EXPECT_NE(::fcntl(accepted, F_GETFL) & O_NONBLOCK, 0);
-    EXPECT_NE(::fcntl(accepted, F_GETFD) & FD_CLOEXEC, 0);
+    ASSERT_TRUE(accepted.has_value());
+    const int fd = accepted->borrow().as_raw();
+    EXPECT_NE(::fcntl(fd, F_GETFL) & O_NONBLOCK, 0);
+    EXPECT_NE(::fcntl(fd, F_GETFD) & FD_CLOEXEC, 0);
     // The two ends talk.
     ASSERT_EQ(::write(client, "ping", 4), 4);
     std::string buf(8, '\0');
     std::size_t n = 0;
-    ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, accepted, buf),
+    ASSERT_TRUE(io::spawn(this->r, read_some_into(this->r, fd, buf),
                           [&n](result<std::size_t> &&v) noexcept { n = v ? v.value() : 0; }));
     EXPECT_TRUE(this->r.run());
     EXPECT_EQ(buf.substr(0, n), "ping");
-    ::close(accepted);
     ::close(client);
     ::close(listener);
   }

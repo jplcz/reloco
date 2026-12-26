@@ -19,7 +19,8 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `mpmc_queue`, TLSF and arena contexts, io objects, `ref_cell::borrow_mut()`.
 - io: callbacks receive their own handle; on a `multi_threaded` reactor they must be Send. `work_guard` is
   `io_work_guard<Reactor>`. Tasks read their waker with `current_waker(handle)`; `sleep_until` takes no waker.
-  `manual_platform`'s idle hook is lent per call (`with_idle`).
+  `manual_platform`'s idle hook is lent per call (`with_idle`). `async_accept` on a descriptor gives an `owned_c_fd`
+  instead of an `int`.
 - Reference results are `result<T &>`/`optional<T &>` instead of `reference_wrapper` or raw pointers
   (`any::downcast_ref`, `optional::as_deref`, `variant::as<T>`, ...): drop `.get()` after `value()` and `->`.
   `as_deref` works on smart pointers only, not on raw pointers.
@@ -74,8 +75,8 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - io: `buffered.hpp` (lines, delimiters, length-prefixed frames, exact reads and buffered writes) and `sockets.hpp`
   (accept, connect, UDP, name lookup, and `tcp_connector`, which races a server's addresses).
 - io on Windows: `fd_ops.hpp`, `async_fd.hpp`, `buffered.hpp` and `sockets.hpp` work on sockets with `iocp_platform`.
-- io: `serve` and `accept_loop` (servers with a connection limit and an orderly end), `copy`, `copy_both` and
-  `send_file` (with `splice` and `sendfile`), and `interval` (periodic ticks, and what to do about missed ones).
+- io: `serve` and `accept_loop` (servers with a connection limit and an orderly end), `async_copy`, `async_copy_both`
+  and `async_send_file` (with `splice` and `sendfile`), and `interval` (periodic ticks, and what to do about missed ones).
 - io: `unix_sockets.hpp` (connecting, datagrams, passing descriptors), `file.hpp` (files, through `io_uring`, IOCP or a
   `blocking_pool`), and `stream.hpp`: reads, writes, messages and copies on any stream, with `memory_stream_pair` for
   tests.
@@ -84,6 +85,7 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `posix::unix_datagram`, and abstract socket names written `@name` (Linux).
 - `reloco::net`: addresses, and blocking TCP and UDP sockets that are the same on POSIX and Windows.
 - `toml.hpp`: reads TOML 1.1 into `json` values or your own types.
+- io: a cancel signal may be an `optional<const cancel_signal &>`, so generic code can pass one on.
 - io: the descriptor operations take sockets and `owned_c_fd` directly, not only numbers.
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
 - `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare

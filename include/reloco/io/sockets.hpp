@@ -392,89 +392,58 @@ template <typename Reactor> using send_to_operation = fd_operation<Reactor, deta
 
 /** @brief Accepts a connection: a `net::tcp_connection`, the stream and where it came from. */
 template <typename Reactor, typename Handler>
-void async_accept(tcp_accept_operation<Reactor> &op, const reloco::net::tcp_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
-                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::accept_socket_op<reloco::net::tcp_listener>(on), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_accept(tcp_accept_operation<Reactor> &op, const reloco::net::tcp_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
-                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
+void async_accept(
+    tcp_accept_operation<Reactor> &op, const reloco::net::tcp_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::accept_socket_op<reloco::net::tcp_listener>(on), std::forward<Handler>(handler),
-           std::addressof(cancel));
+           cancel.as_ptr());
 }
 
 #if RELOCO_IO_HAS_POSIX
 /** @brief Accepts a connection of this machine: a `posix::unix_stream`. */
 template <typename Reactor, typename Handler>
-void async_accept(unix_accept_operation<Reactor> &op,
-                  const reloco::posix::unix_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
-                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::accept_socket_op<reloco::posix::unix_listener>(on), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_accept(unix_accept_operation<Reactor> &op,
-                  const reloco::posix::unix_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
-                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
+void async_accept(
+    unix_accept_operation<Reactor> &op, const reloco::posix::unix_listener &on RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::accept_socket_op<reloco::posix::unix_listener>(on), std::forward<Handler>(handler),
-           std::addressof(cancel));
+           cancel.as_ptr());
 }
 
 #endif
 /** @brief Connects to one address: a `net::tcp_stream`. For all addresses of a name, see `tcp_connector`. */
 template <typename Reactor, typename Handler>
-void async_tcp_connect(tcp_connect_operation<Reactor> &op, const reloco::net::socket_address &to,
-                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+void async_tcp_connect(
+    tcp_connect_operation<Reactor> &op, const reloco::net::socket_address &to,
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::tcp_connect_op(to), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_tcp_connect(tcp_connect_operation<Reactor> &op, const reloco::net::socket_address &to,
-                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                       const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::tcp_connect_op(to), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::tcp_connect_op(to), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Receives one datagram into @p buf: its size and sender. What does not fit is lost. */
 template <typename Reactor, typename Handler>
-void async_receive_from(receive_from_operation<Reactor> &op,
-                        const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
-                        span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                        Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+void async_receive_from(
+    receive_from_operation<Reactor> &op, const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::receive_from_op(s, buf), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_receive_from(receive_from_operation<Reactor> &op,
-                        const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
-                        span<std::byte> buf RELOCO_LIFETIME_CAPTURE_BY(op),
-                        Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                        const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::receive_from_op(s, buf), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::receive_from_op(s, buf), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Sends @p data as one datagram: its size. */
 template <typename Reactor, typename Handler>
-void async_send_to(send_to_operation<Reactor> &op, const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
-                   span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op), const reloco::net::socket_address &to,
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+void async_send_to(
+    send_to_operation<Reactor> &op, const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op), const reloco::net::socket_address &to,
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::send_to_op(s, data, to), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_send_to(send_to_operation<Reactor> &op, const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
-                   span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op), const reloco::net::socket_address &to,
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::send_to_op(s, data, to), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::send_to_op(s, data, to), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 namespace detail {
@@ -502,18 +471,13 @@ public:
   ~resolve_operation() = default;
 
   /** @brief Looks up @p host (see `net::resolve`); @p handler gets a `result<vector<socket_address>>`, best first, on
-   * the reactor. Not while `busy()`. */
-  template <typename Handler>
-  void start(string host RELOCO_LIFETIME_CAPTURE_BY_THIS, std::uint16_t port,
-             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    begin(std::move(host), port, std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `start` that also ends, with `operation_canceled`, if @p cancel is emitted before the lookup begins. */
+   * the reactor. Not while `busy()`. Ends with `operation_canceled` if @p cancel is emitted before the lookup begins.
+   */
   template <typename Handler>
   void start(string host RELOCO_LIFETIME_CAPTURE_BY_THIS, std::uint16_t port,
              Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    begin(std::move(host), port, std::forward<Handler>(handler), std::addressof(cancel));
+             optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::move(host), port, std::forward<Handler>(handler), cancel.as_ptr());
   }
   /** @brief Takes the lookup back if it has not begun. @return Whether it had not. */
   bool cancel() noexcept { return op_.cancel(); }
@@ -580,18 +544,12 @@ public:
   ~tcp_connector() = default;
 
   /** @brief Connects to one of @p to; @p handler gets the `result<tcp_stream>` on the reactor. `invalid_argument` if
-   * there are none. Not while `busy()`. */
-  template <typename Handler>
-  void start(addresses to RELOCO_LIFETIME_CAPTURE_BY_THIS,
-             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    begin(std::move(to), std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `start` that also ends, with `operation_canceled`, when @p cancel is emitted. */
+   * there are none. Not while `busy()`. Ends with `operation_canceled` when @p cancel is emitted. */
   template <typename Handler>
   void start(addresses to RELOCO_LIFETIME_CAPTURE_BY_THIS,
              Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    begin(std::move(to), std::forward<Handler>(handler), std::addressof(cancel));
+             optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::move(to), std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends it with `operation_canceled`, unless there is a connection already. Any thread. */
@@ -783,100 +741,62 @@ namespace reloco::io {
 /** @brief Accepts a connection: a `net::tcp_connection`, the stream and where it came from. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::accept_socket_op<reloco::net::tcp_listener>>
-async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::tcp_listener &on RELOCO_LIFETIMEBOUND) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::accept_socket_op<reloco::net::tcp_listener>(on), nullptr};
-}
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::accept_socket_op<reloco::net::tcp_listener>>
 async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::tcp_listener &on RELOCO_LIFETIMEBOUND,
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+             optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::accept_socket_op<reloco::net::tcp_listener>(on), std::addressof(cancel)};
+  return {r, detail::fd::accept_socket_op<reloco::net::tcp_listener>(on), cancel.as_ptr()};
 }
 
 #if RELOCO_IO_HAS_POSIX
 /** @brief Accepts a connection of this machine: a `posix::unix_stream`. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::accept_socket_op<reloco::posix::unix_listener>>
-async_accept(const Reactor &r RELOCO_LIFETIMEBOUND,
-             const reloco::posix::unix_listener &on RELOCO_LIFETIMEBOUND) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::accept_socket_op<reloco::posix::unix_listener>(on), nullptr};
-}
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::accept_socket_op<reloco::posix::unix_listener>>
 async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::posix::unix_listener &on RELOCO_LIFETIMEBOUND,
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+             optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::accept_socket_op<reloco::posix::unix_listener>(on), std::addressof(cancel)};
+  return {r, detail::fd::accept_socket_op<reloco::posix::unix_listener>(on), cancel.as_ptr()};
 }
 
 #endif
 /** @brief Connects to one address: a `net::tcp_stream`. For all addresses of a name, see `tcp_connector`. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::tcp_connect_op> async_tcp_connect(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                                                  const reloco::net::socket_address &to) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::tcp_connect_op(to), nullptr};
-}
-template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::tcp_connect_op>
 async_tcp_connect(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::socket_address &to,
-                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+                  optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::tcp_connect_op(to), std::addressof(cancel)};
+  return {r, detail::fd::tcp_connect_op(to), cancel.as_ptr()};
 }
 
 /** @brief Receives one datagram into @p buf: its size and sender. What does not fit is lost. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::receive_from_op>
 async_receive_from(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND,
-                   span<std::byte> buf RELOCO_LIFETIMEBOUND) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::receive_from_op(s, buf), nullptr};
-}
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::receive_from_op>
-async_receive_from(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND,
                    span<std::byte> buf RELOCO_LIFETIMEBOUND,
-                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+                   optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::receive_from_op(s, buf), std::addressof(cancel)};
+  return {r, detail::fd::receive_from_op(s, buf), cancel.as_ptr()};
 }
 
 /** @brief Sends @p data as one datagram: its size. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::send_to_op>
 async_send_to(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND,
-              span<const std::byte> data RELOCO_LIFETIMEBOUND, const reloco::net::socket_address &to) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::send_to_op(s, data, to), nullptr};
-}
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::send_to_op>
-async_send_to(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND,
               span<const std::byte> data RELOCO_LIFETIMEBOUND, const reloco::net::socket_address &to,
-              const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::send_to_op(s, data, to), std::addressof(cancel)};
+  return {r, detail::fd::send_to_op(s, data, to), cancel.as_ptr()};
 }
 
 /** @brief `co_await`: looks up @p host on a thread of @p pool (see `net::resolve`). Yields a
- * `vector<socket_address>`, best first. */
-template <typename Reactor>
-blocking_awaiter<Reactor, detail::resolve_work> resolve(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                                        const blocking_pool &pool RELOCO_LIFETIMEBOUND, string host,
-                                                        std::uint16_t port) noexcept {
-  return blocking_awaiter<Reactor, detail::resolve_work>(r, pool, detail::resolve_work{std::move(host), port}, nullptr);
-}
-/** @brief `resolve`, ending with `operation_canceled` if @p cancel is emitted before the lookup begins. */
+ * `vector<socket_address>`, best first. Ends with `operation_canceled` if @p cancel is emitted before the lookup
+ * begins. */
 template <typename Reactor>
 blocking_awaiter<Reactor, detail::resolve_work>
 resolve(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND, string host,
-        std::uint16_t port, const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+        std::uint16_t port,
+        optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   return blocking_awaiter<Reactor, detail::resolve_work>(r, pool, detail::resolve_work{std::move(host), port},
-                                                         std::addressof(cancel));
+                                                         cancel.as_ptr());
 }
 
 /** @brief Awaitable of `connect_any`: one run of a `tcp_connector`. */
@@ -928,17 +848,13 @@ private:
   tcp_connector<Reactor> connector_; // destroyed first
 };
 
-/** @brief `co_await`: connects to whichever of @p to answers first (see `tcp_connector`). Yields a `tcp_stream`. */
+/** @brief `co_await`: connects to whichever of @p to answers first (see `tcp_connector`). Yields a `tcp_stream`. Ends
+ * with `operation_canceled` when @p cancel is emitted. */
 template <typename Reactor>
-connect_any_awaiter<Reactor> connect_any(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                         vector<reloco::net::socket_address> to) noexcept {
-  return connect_any_awaiter<Reactor>(r, std::move(to), nullptr);
-}
-/** @brief `connect_any` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor>
-connect_any_awaiter<Reactor> connect_any(const Reactor &r RELOCO_LIFETIMEBOUND, vector<reloco::net::socket_address> to,
-                                         const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return connect_any_awaiter<Reactor>(r, std::move(to), std::addressof(cancel));
+connect_any_awaiter<Reactor>
+connect_any(const Reactor &r RELOCO_LIFETIMEBOUND, vector<reloco::net::socket_address> to,
+            optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return connect_any_awaiter<Reactor>(r, std::move(to), cancel.as_ptr());
 }
 
 } // namespace reloco::io

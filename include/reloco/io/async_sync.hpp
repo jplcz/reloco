@@ -475,16 +475,13 @@ private:
   typename Reactor::cancel_slot slot_{};
 };
 
-/** @brief `co_await`: waits for @p count permits. Yields a `semaphore_permit`. */
+/** @brief `co_await`: waits for @p count permits. Yields a `semaphore_permit`. Ends with `operation_canceled` when @p
+ * cancel is emitted. */
 template <typename Reactor>
-acquire_awaiter<Reactor> acquire(const semaphore<Reactor> &from RELOCO_LIFETIMEBOUND, std::size_t count = 1) noexcept {
-  return acquire_awaiter<Reactor>(from, count, nullptr);
-}
-/** @brief `acquire` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor>
-acquire_awaiter<Reactor> acquire(const semaphore<Reactor> &from RELOCO_LIFETIMEBOUND, std::size_t count,
-                                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return acquire_awaiter<Reactor>(from, count, std::addressof(cancel));
+acquire_awaiter<Reactor>
+acquire(const semaphore<Reactor> &from RELOCO_LIFETIMEBOUND, std::size_t count = 1,
+        optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return acquire_awaiter<Reactor>(from, count, cancel.as_ptr());
 }
 
 /** @brief Awaitable of `lock`: `acquire` of the mutex's one permit. */
@@ -516,16 +513,13 @@ private:
   acquire_awaiter<Reactor> inner_;
 };
 
-/** @brief `co_await`: locks @p of. Yields an `async_mutex_guard`. */
+/** @brief `co_await`: locks @p of. Yields an `async_mutex_guard`. Ends with `operation_canceled` when @p cancel is
+ * emitted. */
 template <typename Reactor, typename T>
-lock_awaiter<Reactor, T> lock(const async_mutex<Reactor, T> &of RELOCO_LIFETIMEBOUND) noexcept {
-  return lock_awaiter<Reactor, T>(of, nullptr);
-}
-/** @brief `lock` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor, typename T>
-lock_awaiter<Reactor, T> lock(const async_mutex<Reactor, T> &of RELOCO_LIFETIMEBOUND,
-                              const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return lock_awaiter<Reactor, T>(of, std::addressof(cancel));
+lock_awaiter<Reactor, T>
+lock(const async_mutex<Reactor, T> &of RELOCO_LIFETIMEBOUND,
+     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return lock_awaiter<Reactor, T>(of, cancel.as_ptr());
 }
 
 } // namespace reloco::io

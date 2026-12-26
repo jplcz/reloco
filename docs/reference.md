@@ -200,7 +200,7 @@ where, not a tutorial.
 | `io/iocp_platform.hpp` | `io::iocp_platform`, `io::iocp_request`, `io::windows_sync` | Windows completion port reactor platform: whole operations only |
 | `io/op.hpp` | `io::io_op`, `io::submit` | Runs a request of `uring_platform` or `iocp_platform`, with a handler or as a C++20 awaitable |
 | `io/async_sync.hpp` | `io::semaphore`, `semaphore_permit`, `semaphore_waiter`, `io::async_mutex`, `async_mutex_guard`, `async_mutex_waiter`, `io::acquire`, `io::lock` | Semaphore and mutex that callbacks and coroutines wait for (tokio's `Semaphore` and `Mutex`) |
-| `io/async_channel.hpp` | `io::async_channel`, `async_watch`, `async_broadcast`, `io::send`, `receive`, `changed`, `async_send`, `async_receive`, `async_changed` | Channels that callbacks and coroutines wait on (tokio's `mpsc`, `watch` and `broadcast`) |
+| `io/async_channel.hpp` | `io::async_channel`, `async_watch`, `async_broadcast`, `io::async_send`, `async_receive`, `async_changed` | Channels that callbacks and coroutines wait on (tokio's `mpsc`, `watch` and `broadcast`) |
 | `io/blocking_channel.hpp` | `io::blocking_send`, `io::blocking_receive` | The same `async_channel` from a thread that runs no reactor |
 | `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor or a stream, and messages split by a delimiter or a length |
 | `io/stream.hpp` | `io::is_async_reader_v`, `is_async_writer_v`, `stream_operation`, `socket_stream`, `async_finish` | What a type needs so that reads, writes, messages and copies work on it as on a descriptor |
@@ -211,7 +211,7 @@ where, not a tutorial.
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
 | `io/file.hpp` | `io::file`, `async_open`, `async_read_at`, `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size`, `async_set_file_size`, `async_read_file` | Files on a reactor: requests on `io_uring` and IOCP, a `blocking_pool` elsewhere |
 | `io/server.hpp` | `io::serve`, `server_options`, `server_signals`, `accept_loop` | Accepts connections up to a limit, pauses when descriptors run out, and lets open connections finish at the end |
-| `io/copy.hpp` | `io::copy`, `copy_both`, `send_file`, `splice_pipe`, `async_copy`, `async_copy_both`, `async_send_file` | Copies between streams, one or both ways, and sends files |
+| `io/copy.hpp` | `io::async_copy`, `async_copy_both`, `async_send_file`, `splice_pipe` | Copies between streams, one or both ways, and sends files |
 | `io/interval.hpp` | `io::interval`, `tick`, `missed_ticks`, `interval_schedule` | Ticks at a steady rate, and what to do about missed ones (tokio's `interval`) |
 | `io/task_group.hpp` | `io::task_group`, `io::try_when_all` | C++20 structured concurrency: tasks that stop at the first error and all end before the group does |
 | `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |
@@ -4586,7 +4586,7 @@ the others.
 `include/reloco/io/fd_ops.hpp` (C++17), `include/reloco/io/async_fd.hpp` (C++20)
 
 Non-blocking descriptor operations: `async_read_some`, `async_read` (until full or end of file),
-`async_write_some`, `async_write` (all), `async_accept` (non-blocking, close-on-exec result) and `async_connect`.
+`async_write_some`, `async_write` (all), `async_accept` (a non-blocking, close-on-exec `owned_c_fd`) and `async_connect`.
 In C++17 each runs on an operation object (`read_some_operation<R> op(r[, strand])`, ...) and ends with a call to
 a `void(result<T>) noexcept` handler: exactly once, always from the reactor, never inside the starting call.
 `op.cancel()`, `op.busy()`. In C++20 the same names take the reactor and are awaited. Both try the system call first,

@@ -256,19 +256,13 @@ public:
     return reloco::unexpected(error::not_found);
   }
 
-  /** @brief Waits for the next change: @p handler gets it, on the reactor. One wait at a time. */
-  template <typename Handler>
-  void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    prepare();
-    wait_.start(std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `async_next` that ends with `operation_canceled` when @p cancel is emitted. No change is lost: the next
-   * wait gets it. */
+  /** @brief Waits for the next change: @p handler gets it, on the reactor. One wait at a time. Ends with
+   * `operation_canceled` when @p cancel is emitted: no change is lost, the next wait gets it. */
   template <typename Handler>
   void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+                  optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
     prepare();
-    wait_.start(std::forward<Handler>(handler), std::addressof(cancel));
+    wait_.start(std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends a pending wait with `operation_canceled`, unless a change is there. Any thread. */
@@ -491,17 +485,12 @@ public:
    * before may still come. */
   result<void> remove(file_watch_id id) noexcept { return queue_.remove(id); }
 
-  /** @brief Waits for the next change: @p handler gets it, on the reactor. One wait at a time. */
-  template <typename Handler>
-  void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    begin(std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `async_next` that ends with `operation_canceled` when @p cancel is emitted. No change is lost: the next
-   * wait gets it. */
+  /** @brief Waits for the next change: @p handler gets it, on the reactor. One wait at a time. Ends with
+   * `operation_canceled` when @p cancel is emitted: no change is lost, the next wait gets it. */
   template <typename Handler>
   void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    begin(std::forward<Handler>(handler), std::addressof(cancel));
+                  optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends a pending wait with `operation_canceled`, unless a change is there. Any thread. */
@@ -562,17 +551,12 @@ template <typename Reactor> struct watcher_access {
 };
 } // namespace detail::fd
 
-/** @brief `co_await`: the next change @p w sees. */
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::next_change_op> next(file_watcher<Reactor> &w RELOCO_LIFETIMEBOUND) noexcept {
-  return detail::fd::watcher_access<Reactor>::next(w, nullptr);
-}
-/** @brief `next` that also ends, with `operation_canceled`, when @p cancel is emitted. */
+/** @brief `co_await`: the next change @p w sees. Ends with `operation_canceled` when @p cancel is emitted. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::next_change_op>
 next(file_watcher<Reactor> &w RELOCO_LIFETIMEBOUND,
-     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return detail::fd::watcher_access<Reactor>::next(w, std::addressof(cancel));
+     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return detail::fd::watcher_access<Reactor>::next(w, cancel.as_ptr());
 }
 
 } // namespace reloco::io

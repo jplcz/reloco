@@ -87,18 +87,13 @@ public:
   handle_waiter(const handle_waiter &) = delete;
   handle_waiter &operator=(const handle_waiter &) = delete;
 
-  /** @brief Waits for @p h; @p handler runs once it is signaled, or with the error that kept it from waiting. */
-  template <typename Handler>
-  void start(HANDLE h, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    register_for(h);
-    wait_.start(std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `start`, ending with `operation_canceled` when @p cancel is emitted. */
+  /** @brief Waits for @p h; @p handler runs once it is signaled, or with the error that kept it from waiting. Ends with
+   * `operation_canceled` when @p cancel is emitted. */
   template <typename Handler>
   void start(HANDLE h, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+             optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
     register_for(h);
-    wait_.start(std::forward<Handler>(handler), std::addressof(cancel));
+    wait_.start(std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends the wait with `operation_canceled`, unless the handle was signaled. */
@@ -204,16 +199,12 @@ private:
   handle_waiter<Reactor> waiter_;
 };
 
-/** @brief `co_await`: waits until @p h is signaled. */
+/** @brief `co_await`: waits until @p h is signaled. Ends with `operation_canceled` when @p cancel is emitted. */
 template <typename Reactor>
-handle_awaiter<Reactor> wait_handle(const Reactor &r RELOCO_LIFETIMEBOUND, HANDLE h RELOCO_LIFETIMEBOUND) noexcept {
-  return handle_awaiter<Reactor>(r, h, nullptr);
-}
-/** @brief `wait_handle` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor>
-handle_awaiter<Reactor> wait_handle(const Reactor &r RELOCO_LIFETIMEBOUND, HANDLE h RELOCO_LIFETIMEBOUND,
-                                    const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return handle_awaiter<Reactor>(r, h, std::addressof(cancel));
+handle_awaiter<Reactor>
+wait_handle(const Reactor &r RELOCO_LIFETIMEBOUND, HANDLE h RELOCO_LIFETIMEBOUND,
+            optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return handle_awaiter<Reactor>(r, h, cancel.as_ptr());
 }
 
 } // namespace reloco::io

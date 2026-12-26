@@ -344,16 +344,20 @@ TYPED_TEST(IoFdOpsTest, AcceptAndConnect) {
   ASSERT_GE(client, 0);
   io::accept_operation<reactor_type> acc(this->r);
   io::connect_operation<reactor_type> con(this->r);
-  int accepted = -1;
+  std::optional<reloco::owned_c_fd> accepted;
   error connected = error::invalid_state;
-  io::async_accept(acc, listener, [&accepted](result<int> c) noexcept { accepted = c.value_or(-1); });
+  io::async_accept(acc, listener, [&accepted](result<reloco::owned_c_fd> c) noexcept {
+    if (c) {
+      accepted.emplace(std::move(*c));
+    }
+  });
   io::async_connect(con, client, addr, [&connected](result<void> c) noexcept { connected = error_of(c); });
   EXPECT_TRUE(this->r.run());
   EXPECT_EQ(connected, error{});
-  ASSERT_GE(accepted, 0);
-  EXPECT_NE(::fcntl(accepted, F_GETFL) & O_NONBLOCK, 0);
-  EXPECT_NE(::fcntl(accepted, F_GETFD) & FD_CLOEXEC, 0);
-  ::close(accepted);
+  ASSERT_TRUE(accepted.has_value());
+  const int fd = accepted->borrow().as_raw();
+  EXPECT_NE(::fcntl(fd, F_GETFL) & O_NONBLOCK, 0);
+  EXPECT_NE(::fcntl(fd, F_GETFD) & FD_CLOEXEC, 0);
   ::close(client);
   ::close(listener);
 }

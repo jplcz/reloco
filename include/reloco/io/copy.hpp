@@ -9,9 +9,10 @@
  * `copy_bidirectional`), and sending a file.
  *
  * @code
- * auto n = co_await io::copy(r, from, to, buffer);                    // to the end of `from`: result<std::uint64_t>
- * auto both = co_await io::copy_both(r, client, server, up, down);    // result<copy_totals>
- * auto sent = co_await io::send_file(r, peer, file, 0, size);         // the kernel reads the file itself
+ * auto n = co_await io::async_copy(r, from, to, buffer);                    // to the end of `from`:
+ * result<std::uint64_t> auto both = co_await io::async_copy_both(r, client, server, up, down);    //
+ * result<copy_totals> auto sent = co_await io::async_send_file(r, peer, file, 0, size);         // the kernel reads the
+ * file itself
  * @endcode
  *
  * In C++17: `async_copy`, `async_copy_both` and `async_send_file`, each run by an operation object.
@@ -19,8 +20,8 @@
  * The buffer is the caller's; its size is the most that is moved at a time. On Linux a `splice_pipe` can stand in for
  * it: the bytes then stay in the kernel, which pays off for large streams.
  *
- * Splicing, and `send_file` on systems other than Windows, cannot turn off `SIGPIPE`: ignore it in a program that uses
- * them, or a peer that closes its connection ends the program.
+ * Splicing, and `async_send_file` on systems other than Windows, cannot turn off `SIGPIPE`: ignore it in a program that
+ * uses them, or a peer that closes its connection ends the program.
  *
  * Empty unless `RELOCO_IO_HAS_FD_OPS`.
  */
@@ -102,7 +103,8 @@ private:
 
 #if RELOCO_IO_HAS_SPLICE
 
-/** @brief A pipe inside the kernel that `copy` moves bytes through without reading them. For one copy at a time. */
+/** @brief A pipe inside the kernel that `async_copy` moves bytes through without reading them. For one copy at a time.
+ */
 class splice_pipe {
 public:
   [[nodiscard]] static result<splice_pipe> create() noexcept {
@@ -131,7 +133,7 @@ private:
   std::size_t held_{0};
 };
 
-/** @brief Copies through a `splice_pipe`; `copy` makes it. */
+/** @brief Copies through a `splice_pipe`; `async_copy` makes it. */
 class RELOCO_POINTER pipe_relay {
   /** @brief Moves bytes until the pipe has some, or until it has none. */
   class RELOCO_POINTER splice_op {
@@ -433,33 +435,23 @@ private:
 /** @brief Copies @p from to @p to through @p buffer until the end of @p from; the handler gets the number of bytes. It
  * closes and shuts down nothing. */
 template <typename Reactor, typename Handler>
-void async_copy(copy_operation<Reactor> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op),
-                fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op), span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(from, to, detail::buffer_relay(buffer), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_copy(copy_operation<Reactor> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op),
-                fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op), span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(from, to, detail::buffer_relay(buffer), std::forward<Handler>(handler), std::addressof(cancel));
+void async_copy(
+    copy_operation<Reactor> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op), fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(from, to, detail::buffer_relay(buffer), std::forward<Handler>(handler), cancel.as_ptr());
 }
 #if RELOCO_IO_HAS_SPLICE
 /** @brief `async_copy` through @p pipe, inside the kernel. One of the two must be a socket or a pipe that supports it;
  * `invalid_argument` if they do not. */
 template <typename Reactor, typename Handler>
-void async_copy(copy_operation<Reactor, pipe_relay> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op),
-                fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op), splice_pipe &pipe RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(from, to, pipe_relay(pipe), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_copy(copy_operation<Reactor, pipe_relay> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op),
-                fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op), splice_pipe &pipe RELOCO_LIFETIME_CAPTURE_BY(op),
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(from, to, pipe_relay(pipe), std::forward<Handler>(handler), std::addressof(cancel));
+void async_copy(
+    copy_operation<Reactor, pipe_relay> &op, fd_arg from RELOCO_LIFETIME_CAPTURE_BY(op),
+    fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op), splice_pipe &pipe RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(from, to, pipe_relay(pipe), std::forward<Handler>(handler), cancel.as_ptr());
 }
 #endif
 
@@ -481,7 +473,7 @@ template <typename Reactor, typename From, typename To>
 using stream_copy_operation =
     copy_operation<Reactor, detail::buffer_relay, detail::copy_side<From>, detail::copy_side<To>>;
 
-/** @brief What `copy_both` moved in each direction. */
+/** @brief What `async_copy_both` moved in each direction. */
 struct copy_totals {
   std::uint64_t a_to_b;
   std::uint64_t b_to_a;
@@ -611,31 +603,23 @@ private:
 
 /** @brief Copies @p a and @p b to each other through a buffer for each direction; the handler gets `copy_totals`. */
 template <typename Reactor, typename StreamA, typename StreamB, typename Handler>
-void async_copy_both(copy_both_operation<Reactor, StreamA, StreamB> &op,
-                     const StreamA &a RELOCO_LIFETIME_CAPTURE_BY(op), const StreamB &b RELOCO_LIFETIME_CAPTURE_BY(op),
-                     span<std::byte> a_to_b RELOCO_LIFETIME_CAPTURE_BY(op),
-                     span<std::byte> b_to_a RELOCO_LIFETIME_CAPTURE_BY(op),
-                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(a, b, detail::buffer_relay(a_to_b), detail::buffer_relay(b_to_a), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename StreamA, typename StreamB, typename Handler>
-void async_copy_both(copy_both_operation<Reactor, StreamA, StreamB> &op,
-                     const StreamA &a RELOCO_LIFETIME_CAPTURE_BY(op), const StreamB &b RELOCO_LIFETIME_CAPTURE_BY(op),
-                     span<std::byte> a_to_b RELOCO_LIFETIME_CAPTURE_BY(op),
-                     span<std::byte> b_to_a RELOCO_LIFETIME_CAPTURE_BY(op),
-                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
+void async_copy_both(
+    copy_both_operation<Reactor, StreamA, StreamB> &op, const StreamA &a RELOCO_LIFETIME_CAPTURE_BY(op),
+    const StreamB &b RELOCO_LIFETIME_CAPTURE_BY(op), span<std::byte> a_to_b RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<std::byte> b_to_a RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   op.start(a, b, detail::buffer_relay(a_to_b), detail::buffer_relay(b_to_a), std::forward<Handler>(handler),
-           std::addressof(cancel));
+           cancel.as_ptr());
 }
 
 // ---- files ------------------------------------------------------------------------------------------------------
 
 #if RELOCO_IO_HAS_POSIX
-/** @brief What `send_file` takes: a descriptor or anything that has one, such as an `owned_c_fd`. */
+/** @brief What `async_send_file` takes: a descriptor or anything that has one, such as an `owned_c_fd`. */
 using file_arg = fd_arg;
 #else
-/** @brief What `send_file` takes: the handle of a file. */
+/** @brief What `async_send_file` takes: the handle of a file. */
 using file_arg = HANDLE;
 #endif
 
@@ -756,19 +740,13 @@ template <typename Reactor> using send_file_operation = fd_operation<Reactor, de
  * `FILE_FLAG_OVERLAPPED`: nothing else may use such a handle until the operation ends.
  */
 template <typename Reactor, typename Handler>
-void async_send_file(send_file_operation<Reactor> &op, fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op),
-                     file_arg file RELOCO_LIFETIME_CAPTURE_BY(op), std::uint64_t offset, std::uint64_t length,
-                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+void async_send_file(
+    send_file_operation<Reactor> &op, fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op),
+    file_arg file RELOCO_LIFETIME_CAPTURE_BY(op), std::uint64_t offset, std::uint64_t length,
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::send_file_op(to, file, offset, length), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename Handler>
-void async_send_file(send_file_operation<Reactor> &op, fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op),
-                     file_arg file RELOCO_LIFETIME_CAPTURE_BY(op), std::uint64_t offset, std::uint64_t length,
-                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::send_file_op(to, file, offset, length), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::send_file_op(to, file, offset, length), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 } // namespace reloco::io
@@ -844,77 +822,50 @@ using copy_both_awaiter = operation_awaiter<Reactor, copy_both_operation<Reactor
  */
 template <typename Reactor>
 detail::copy_awaiter<Reactor, detail::buffer_relay>
-copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
-     span<std::byte> buffer RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, {from, to, detail::buffer_relay(buffer)}, nullptr};
+async_copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
+           span<std::byte> buffer RELOCO_LIFETIMEBOUND,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {from, to, detail::buffer_relay(buffer)}, cancel.as_ptr()};
 }
-template <typename Reactor>
-detail::copy_awaiter<Reactor, detail::buffer_relay>
-copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
-     span<std::byte> buffer RELOCO_LIFETIMEBOUND,
-     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, {from, to, detail::buffer_relay(buffer)}, std::addressof(cancel)};
-}
-/** @brief `copy` from or to a stream (`stream.hpp`); the other side may be a descriptor. */
+/** @brief `async_copy` from or to a stream (`stream.hpp`); the other side may be a descriptor. */
 template <typename Reactor, typename From, typename To, std::enable_if_t<detail::any_stream<From, To>, int> = 0>
 detail::operation_awaiter<Reactor, stream_copy_operation<Reactor, From, To>, detail::start_stream_copy<From, To>>
-copy(const Reactor &r RELOCO_LIFETIMEBOUND, const From &from RELOCO_LIFETIMEBOUND, const To &to RELOCO_LIFETIMEBOUND,
-     span<std::byte> buffer RELOCO_LIFETIMEBOUND,
-     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+async_copy(const Reactor &r RELOCO_LIFETIMEBOUND, const From &from RELOCO_LIFETIMEBOUND,
+           const To &to RELOCO_LIFETIMEBOUND, span<std::byte> buffer RELOCO_LIFETIMEBOUND,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   return {r, {std::addressof(from), std::addressof(to), detail::buffer_relay(buffer)}, cancel.as_ptr()};
 }
 #if RELOCO_IO_HAS_SPLICE
-/** @brief `copy` through @p pipe, inside the kernel. */
-template <typename Reactor>
-detail::copy_awaiter<Reactor, pipe_relay> copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND,
-                                               fd_arg to RELOCO_LIFETIMEBOUND,
-                                               splice_pipe &pipe RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, {from, to, pipe_relay(pipe)}, nullptr};
-}
+/** @brief `async_copy` through @p pipe, inside the kernel. */
 template <typename Reactor>
 detail::copy_awaiter<Reactor, pipe_relay>
-copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
-     splice_pipe &pipe RELOCO_LIFETIMEBOUND,
-     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, {from, to, pipe_relay(pipe)}, std::addressof(cancel)};
+async_copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
+           splice_pipe &pipe RELOCO_LIFETIMEBOUND,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {from, to, pipe_relay(pipe)}, cancel.as_ptr()};
 }
 #endif
 
 /** @brief `co_await`: copies @p a and @p b to each other (see `copy_both_operation`). Yields `copy_totals`. */
 template <typename Reactor, typename StreamA, typename StreamB>
 detail::copy_both_awaiter<Reactor, StreamA, StreamB>
-copy_both(const Reactor &r RELOCO_LIFETIMEBOUND, const StreamA &a RELOCO_LIFETIMEBOUND,
-          const StreamB &b RELOCO_LIFETIMEBOUND, span<std::byte> a_to_b RELOCO_LIFETIMEBOUND,
-          span<std::byte> b_to_a RELOCO_LIFETIMEBOUND) noexcept {
-  return {
-      r, {std::addressof(a), std::addressof(b), detail::buffer_relay(a_to_b), detail::buffer_relay(b_to_a)}, nullptr};
-}
-template <typename Reactor, typename StreamA, typename StreamB>
-detail::copy_both_awaiter<Reactor, StreamA, StreamB>
-copy_both(const Reactor &r RELOCO_LIFETIMEBOUND, const StreamA &a RELOCO_LIFETIMEBOUND,
-          const StreamB &b RELOCO_LIFETIMEBOUND, span<std::byte> a_to_b RELOCO_LIFETIMEBOUND,
-          span<std::byte> b_to_a RELOCO_LIFETIMEBOUND,
-          const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+async_copy_both(const Reactor &r RELOCO_LIFETIMEBOUND, const StreamA &a RELOCO_LIFETIMEBOUND,
+                const StreamB &b RELOCO_LIFETIMEBOUND, span<std::byte> a_to_b RELOCO_LIFETIMEBOUND,
+                span<std::byte> b_to_a RELOCO_LIFETIMEBOUND,
+                optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   return {r,
           {std::addressof(a), std::addressof(b), detail::buffer_relay(a_to_b), detail::buffer_relay(b_to_a)},
-          std::addressof(cancel)};
+          cancel.as_ptr()};
 }
 
 /** @brief `co_await`: sends part of a file (see `async_send_file`). Yields the number of bytes. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::send_file_op>
-send_file(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND, file_arg file RELOCO_LIFETIMEBOUND,
-          std::uint64_t offset, std::uint64_t length) noexcept {
+async_send_file(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND,
+                file_arg file RELOCO_LIFETIMEBOUND, std::uint64_t offset, std::uint64_t length,
+                optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::send_file_op(to, file, offset, length), nullptr};
-}
-template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::send_file_op>
-send_file(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg to RELOCO_LIFETIMEBOUND, file_arg file RELOCO_LIFETIMEBOUND,
-          std::uint64_t offset, std::uint64_t length,
-          const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::send_file_op(to, file, offset, length), std::addressof(cancel)};
+  return {r, detail::fd::send_file_op(to, file, offset, length), cancel.as_ptr()};
 }
 
 } // namespace reloco::io

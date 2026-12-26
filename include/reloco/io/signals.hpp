@@ -174,16 +174,12 @@ public:
   }
 
   /** @brief Waits for the next signal: @p handler gets its number, on the reactor. Add a signal first
-   * (`invalid_state` otherwise). */
+   * (`invalid_state` otherwise). Ends with `operation_canceled` when @p cancel is emitted. */
   template <typename Handler>
-  void async_wait(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    start(std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `async_wait` that ends with `operation_canceled` when @p cancel is emitted. */
-  template <typename Handler>
-  void async_wait(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    start(std::forward<Handler>(handler), std::addressof(cancel));
+  void async_wait(
+      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+      optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    start(std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends a pending wait with `operation_canceled`. Any thread. */
@@ -266,14 +262,10 @@ namespace reloco::io {
 /** @brief `co_await`: the next signal of @p set (C++20). Yields its number, or `operation_canceled`. One wait at a
  * time per set; add a signal first. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::sig::wait_op> wait_signal(signal_set<Reactor> &set RELOCO_LIFETIMEBOUND) noexcept {
-  return detail::sig_access<Reactor>::wait(set, nullptr);
-}
-template <typename Reactor>
 fd_awaiter<Reactor, detail::sig::wait_op>
 wait_signal(signal_set<Reactor> &set RELOCO_LIFETIMEBOUND,
-            const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return detail::sig_access<Reactor>::wait(set, std::addressof(cancel));
+            optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return detail::sig_access<Reactor>::wait(set, cancel.as_ptr());
 }
 
 } // namespace reloco::io

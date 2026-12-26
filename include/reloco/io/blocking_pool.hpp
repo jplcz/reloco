@@ -301,17 +301,12 @@ public:
   blocking_op(const blocking_op &) = delete;
   blocking_op &operator=(const blocking_op &) = delete;
 
-  /** @brief Runs @p work on the pool, then @p handler with its result on the reactor. Not while `busy()`. */
-  template <typename Work, typename Handler>
-  void start(Work &&work RELOCO_REQUIRE_SEND,
-             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    begin(std::forward<Work>(work), std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `start`, taken back when @p cancel is emitted before the work begins. */
+  /** @brief Runs @p work on the pool, then @p handler with its result on the reactor. Not while `busy()`. Ends with
+   * `operation_canceled` if @p cancel is emitted before the work begins. */
   template <typename Work, typename Handler>
   void start(Work &&work RELOCO_REQUIRE_SEND, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    begin(std::forward<Work>(work), std::forward<Handler>(handler), std::addressof(cancel));
+             optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::forward<Work>(work), std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Takes the work back if it has not begun: the handler then gets `operation_canceled`. @return Whether it
@@ -484,20 +479,13 @@ private:
 /**
  * @brief `co_await`: runs @p work on a thread of @p pool. Yields its result; a `result<T>` is not nested. What the work
  * borrows must outlive the `co_await`, no more.
- */
-template <typename Reactor, typename Work>
-blocking_awaiter<Reactor, std::decay_t<Work>>
-run_blocking(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND,
-             Work &&work RELOCO_REQUIRE_SEND RELOCO_LIFETIMEBOUND) noexcept {
-  return blocking_awaiter<Reactor, std::decay_t<Work>>(r, pool, std::forward<Work>(work), nullptr);
-}
-/** @brief `run_blocking`, ending with `operation_canceled` if @p cancel is emitted before the work begins. */
+ * Ends with `operation_canceled` if @p cancel is emitted before the work begins. */
 template <typename Reactor, typename Work>
 blocking_awaiter<Reactor, std::decay_t<Work>>
 run_blocking(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND,
              Work &&work RELOCO_REQUIRE_SEND RELOCO_LIFETIMEBOUND,
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return blocking_awaiter<Reactor, std::decay_t<Work>>(r, pool, std::forward<Work>(work), std::addressof(cancel));
+             optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return blocking_awaiter<Reactor, std::decay_t<Work>>(r, pool, std::forward<Work>(work), cancel.as_ptr());
 }
 
 } // namespace reloco::io

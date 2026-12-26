@@ -282,7 +282,7 @@ struct session {
 | `read_operation<R>` | `async_read(op, fd, buf, h[, cancel])` | bytes read: `buf.size()`, or fewer at end of file |
 | `write_some_operation<R>` | `async_write_some(op, fd, data, h[, cancel])` | bytes written |
 | `write_operation<R>` | `async_write(op, fd, data, h[, cancel])` | `data.size()` |
-| `accept_operation<R>` | `async_accept(op, listen_fd, h[, cancel])` | a new non-blocking, close-on-exec descriptor |
+| `accept_operation<R>` | `async_accept(op, listen_fd, h[, cancel])` | a new `owned_c_fd`, non-blocking and close-on-exec |
 | `connect_operation<R>` | `async_connect(op, fd, sockaddr, h[, cancel])` | success once connected, or the error |
 
 How they behave:
@@ -434,7 +434,7 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `schedule(r)` | nothing | the reactor gets to it: moves onto the reactor, or lets queued work run first |
 | `schedule(r, strand)` | nothing | as `schedule(r)`, and the code up to the next suspension runs on the strand |
 | `async_read_some(r, fd, buf[, cancel])`, `async_read`, `async_write_some`, `async_write` | `result<std::size_t>` | as in [Reading and writing descriptors](#reading-and-writing-descriptors) (`<reloco/io/async_fd.hpp>`) |
-| `async_accept(r, fd[, cancel])` | `result<int>` | a connection is accepted |
+| `async_accept(r, fd[, cancel])` | `result<owned_c_fd>` | a connection is accepted |
 | `async_connect(r, fd, sockaddr[, cancel])` | `result<void>` | the connection is established |
 | `wait_signal(set[, cancel])` | `result<int>` | a signal of the `signal_set` arrives (`<reloco/io/signals.hpp>`) |
 | `async_wait_child(r, child[, cancel])` | `result<posix::exit_status>` | the [child process](#child-processes) has ended (`<reloco/io/child.hpp>`) |
@@ -562,11 +562,11 @@ reactor.
 io::async_channel<reactor, job> jobs(r);
 if (!jobs.open(64)) return;
 
-auto sent = co_await io::send(jobs, std::move(j));  // invalid_state once it is closed
-auto next = co_await io::receive(jobs);             // container_empty once it is closed and empty
+auto sent = co_await io::async_send(jobs, std::move(j));  // invalid_state once it is closed
+auto next = co_await io::async_receive(jobs);             // container_empty once it is closed and empty
 ```
 
-A cancelled `receive` takes no value. In C++17, `async_send`, `async_receive` and `async_changed` do the same with a
+A cancelled `async_receive` takes no value. In C++17, `async_send`, `async_receive` and `async_changed` do the same with a
 handler, run by a `send_operation`, `receive_operation`, `changed_operation` or `broadcast_operation`. With a
 `multi_threaded` reactor, a thread that runs no reactor uses `blocking_send` and `blocking_receive`
 (`<reloco/io/blocking_channel.hpp>`). A wait on a channel does not keep `run()` going.
@@ -634,10 +634,10 @@ auto ended = co_await io::serve(r, listener, options, session, shutdown);
 
 ### Copying
 
-`<reloco/io/copy.hpp>` moves bytes between streams through a buffer of yours: `copy` one way, `copy_both` both ways, as
-a proxy does. When one side of `copy_both` stops writing, it tells the other (`shutdown`) and goes on with the opposite
-direction. On Linux `copy` also takes a `splice_pipe` instead of the buffer, and the bytes never leave the kernel.
-`send_file` has the kernel read the file (`sendfile`, `TransmitFile`). In C++17: `async_copy`, `async_copy_both`,
+`<reloco/io/copy.hpp>` moves bytes between streams through a buffer of yours: `async_copy` one way, `async_copy_both` both ways, as
+a proxy does. When one side of `async_copy_both` stops writing, it tells the other (`shutdown`) and goes on with the opposite
+direction. On Linux `async_copy` also takes a `splice_pipe` instead of the buffer, and the bytes never leave the kernel.
+`async_send_file` has the kernel read the file (`sendfile`, `TransmitFile`). In C++17: `async_copy`, `async_copy_both`,
 `async_send_file`.
 
 `splice` and `sendfile` raise `SIGPIPE` when the peer is gone: ignore it in a program that uses them.

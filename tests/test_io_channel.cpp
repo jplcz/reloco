@@ -336,14 +336,14 @@ TEST(IoChannelThreadsTest, WorkersAndHandlers) {
 
 reloco::task<void> produce(const io::async_channel<reactor, int> &c, int from, int n) {
   for (int i = from; i < from + n; ++i) {
-    auto sent = co_await io::send(c, i);
+    auto sent = co_await io::async_send(c, i);
     EXPECT_TRUE(sent);
   }
   co_return;
 }
 reloco::task<void> consume(const io::async_channel<reactor, int> &c, int &sum, error &end) {
   for (;;) {
-    auto v = co_await io::receive(c);
+    auto v = co_await io::async_receive(c);
     if (!v) {
       end = v.error();
       co_return;
@@ -377,12 +377,12 @@ reloco::task<void> wait_for_all(const reactor &r, const io::async_channel<reacto
                                 io::async_watch_receiver<reactor, int> &w,
                                 io::async_broadcast_receiver<reactor, int> &b, const reactor::cancel_signal &stop,
                                 std::vector<error> &got) {
-  got.push_back(error_of(co_await io::receive(c, stop)));
-  got.push_back(error_of(co_await io::changed(r, w)));
-  got.push_back(error_of(co_await io::receive(r, b)));
-  got.push_back(error_of(co_await io::changed(r, w, stop))); // emitted before
-  got.push_back(error_of(co_await io::receive(r, b, stop)));
-  got.push_back(error_of(co_await io::send(c, 1, stop)));
+  got.push_back(error_of(co_await io::async_receive(c, stop)));
+  got.push_back(error_of(co_await io::async_changed(r, w)));
+  got.push_back(error_of(co_await io::async_receive(r, b)));
+  got.push_back(error_of(co_await io::async_changed(r, w, stop))); // emitted before
+  got.push_back(error_of(co_await io::async_receive(r, b, stop)));
+  got.push_back(error_of(co_await io::async_send(c, 1, stop)));
   co_return;
 }
 

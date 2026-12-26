@@ -12,11 +12,11 @@
  * io::async_channel<reactor, job> jobs(r);
  * RELOCO_TRY(jobs.open(16));                               // room for 16; the only allocation
  *
- * auto sent = co_await io::send(jobs, job{...});           // waits while it is full; result<void>
+ * auto sent = co_await io::async_send(jobs, job{...});           // waits while it is full; result<void>
  * jobs.close();                                            // no more
  *
  * for (;;) {
- *   auto j = co_await io::receive(jobs);                   // result<job>
+ *   auto j = co_await io::async_receive(jobs);                   // result<job>
  *   if (!j) break;                                         // container_empty: closed, and everything received
  *   run(*j);
  * }
@@ -31,7 +31,7 @@
  *
  * - `async_channel<Reactor, T>`: every value goes to one receiver. Any number may send and receive. A channel of
  *   capacity 1, closed after the first value, is a oneshot.
- * - `async_watch<Reactor, T>`: keeps the latest value; `changed` waits for one newer than its receiver last saw.
+ * - `async_watch<Reactor, T>`: keeps the latest value; `async_changed` waits for one newer than its receiver last saw.
  * - `async_broadcast<Reactor, T>`: every receiver gets every value, unless it falls more than the capacity behind.
  *
  * The channel is an object of its own that both ends borrow. It must outlive them, and is closed by calling `close`,
@@ -398,7 +398,7 @@ template <typename Reactor, typename T> class RELOCO_POINTER async_broadcast_rec
 public:
   using reactor_type = Reactor;
 
-  /** @brief The next value: `try_again` if there is none yet, otherwise as `receive`. */
+  /** @brief The next value: `try_again` if there is none yet, otherwise as `async_receive`. */
   [[nodiscard]] result<T> try_receive() noexcept {
     RELOCO_UNSAFE("of_ is the channel that made this receiver, which it borrows") { return of_->read(*this); }
   }
@@ -770,63 +770,39 @@ using broadcast_operation = channel_operation<Reactor, detail::broadcast_step<Re
 
 /** @brief Sends @p value when there is room; @p handler gets a `result<void>`: `invalid_state` if @p to is closed. */
 template <typename Reactor, typename T, typename Handler>
-void async_send(send_operation<Reactor, T> &op, const async_channel<Reactor, T> &to RELOCO_LIFETIME_CAPTURE_BY(op),
-                std::enable_if_t<true, T> value,
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(detail::send_step<Reactor, T>(to, std::move(value)), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename T, typename Handler>
-void async_send(send_operation<Reactor, T> &op, const async_channel<Reactor, T> &to RELOCO_LIFETIME_CAPTURE_BY(op),
-                std::enable_if_t<true, T> value,
-                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(detail::send_step<Reactor, T>(to, std::move(value)), std::forward<Handler>(handler), std::addressof(cancel));
+void async_send(
+    send_operation<Reactor, T> &op, const async_channel<Reactor, T> &to RELOCO_LIFETIME_CAPTURE_BY(op),
+    std::enable_if_t<true, T> value, Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(detail::send_step<Reactor, T>(to, std::move(value)), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Receives the next value; `container_empty` once @p from is closed and empty. */
 template <typename Reactor, typename T, typename Handler>
-void async_receive(receive_operation<Reactor, T> &op,
-                   const async_channel<Reactor, T> &from RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(detail::receive_step<Reactor, T>(from), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename T, typename Handler>
-void async_receive(receive_operation<Reactor, T> &op,
-                   const async_channel<Reactor, T> &from RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(detail::receive_step<Reactor, T>(from), std::forward<Handler>(handler), std::addressof(cancel));
+void async_receive(
+    receive_operation<Reactor, T> &op, const async_channel<Reactor, T> &from RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(detail::receive_step<Reactor, T>(from), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Waits for a value newer than @p by has seen; `container_empty` if the watch is closed and there is none. */
 template <typename Reactor, typename T, typename Handler>
-void async_changed(changed_operation<Reactor, T> &op,
-                   async_watch_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(detail::changed_step<Reactor, T>(by), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename T, typename Handler>
-void async_changed(changed_operation<Reactor, T> &op,
-                   async_watch_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(detail::changed_step<Reactor, T>(by), std::forward<Handler>(handler), std::addressof(cancel));
+void async_changed(
+    changed_operation<Reactor, T> &op, async_watch_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(detail::changed_step<Reactor, T>(by), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Receives the next value for @p by; `capacity_exceeded` if some were lost before it (`take_missed`), and
  * `container_empty` once the channel is closed and everything was received. */
 template <typename Reactor, typename T, typename Handler>
-void async_receive(broadcast_operation<Reactor, T> &op,
-                   async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-  op.start(detail::broadcast_step<Reactor, T>(by), std::forward<Handler>(handler), nullptr);
-}
-template <typename Reactor, typename T, typename Handler>
-void async_receive(broadcast_operation<Reactor, T> &op,
-                   async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
-                   Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                   const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
-  op.start(detail::broadcast_step<Reactor, T>(by), std::forward<Handler>(handler), std::addressof(cancel));
+void async_receive(
+    broadcast_operation<Reactor, T> &op, async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(detail::broadcast_step<Reactor, T>(by), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 } // namespace reloco::io
@@ -945,61 +921,41 @@ private:
   channel_operation<Reactor, Step> op_; // destroyed first
 };
 
-/** @brief `co_await`: sends @p value, waiting while @p to is full. `invalid_state` if it is closed. */
-template <typename Reactor, typename T>
-channel_awaiter<Reactor, detail::send_step<Reactor, T>> send(const async_channel<Reactor, T> &to RELOCO_LIFETIMEBOUND,
-                                                             std::enable_if_t<true, T> value) noexcept {
-  return {to.get_reactor(), detail::send_step<Reactor, T>(to, std::move(value)), nullptr};
-}
-/** @brief `send` that also ends, with `operation_canceled`, when @p cancel is emitted. The value is then dropped. */
+/** @brief `co_await`: sends @p value, waiting while @p to is full. `invalid_state` if it is closed. Ends with
+ * `operation_canceled` when @p cancel is emitted: the value is then dropped. */
 template <typename Reactor, typename T>
 channel_awaiter<Reactor, detail::send_step<Reactor, T>>
-send(const async_channel<Reactor, T> &to RELOCO_LIFETIMEBOUND, std::enable_if_t<true, T> value,
-     const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {to.get_reactor(), detail::send_step<Reactor, T>(to, std::move(value)), std::addressof(cancel)};
+async_send(const async_channel<Reactor, T> &to RELOCO_LIFETIMEBOUND, std::enable_if_t<true, T> value,
+           optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {to.get_reactor(), detail::send_step<Reactor, T>(to, std::move(value)), cancel.as_ptr()};
 }
 
-/** @brief `co_await`: the next value of @p from; `container_empty` once it is closed and empty. */
+/** @brief `co_await`: the next value of @p from; `container_empty` once it is closed and empty. Ends with
+ * `operation_canceled` when @p cancel is emitted: no value is lost. */
 template <typename Reactor, typename T>
 channel_awaiter<Reactor, detail::receive_step<Reactor, T>>
-receive(const async_channel<Reactor, T> &from RELOCO_LIFETIMEBOUND) noexcept {
-  return {from.get_reactor(), detail::receive_step<Reactor, T>(from), nullptr};
-}
-/** @brief `receive` that also ends, with `operation_canceled`, when @p cancel is emitted. No value is lost. */
-template <typename Reactor, typename T>
-channel_awaiter<Reactor, detail::receive_step<Reactor, T>>
-receive(const async_channel<Reactor, T> &from RELOCO_LIFETIMEBOUND,
-        const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {from.get_reactor(), detail::receive_step<Reactor, T>(from), std::addressof(cancel)};
+async_receive(const async_channel<Reactor, T> &from RELOCO_LIFETIMEBOUND,
+              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {from.get_reactor(), detail::receive_step<Reactor, T>(from), cancel.as_ptr()};
 }
 
-/** @brief `co_await`: a value newer than @p by has seen; `container_empty` if the watch is closed and has none. */
+/** @brief `co_await`: a value newer than @p by has seen; `container_empty` if the watch is closed and has none. Ends
+ * with `operation_canceled` when @p cancel is emitted. */
 template <typename Reactor, typename T>
 channel_awaiter<Reactor, detail::changed_step<Reactor, T>>
-changed(const Reactor &r RELOCO_LIFETIMEBOUND, async_watch_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, detail::changed_step<Reactor, T>(by), nullptr};
-}
-/** @brief `changed` that also ends, with `operation_canceled`, when @p cancel is emitted. */
-template <typename Reactor, typename T>
-channel_awaiter<Reactor, detail::changed_step<Reactor, T>>
-changed(const Reactor &r RELOCO_LIFETIMEBOUND, async_watch_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND,
-        const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, detail::changed_step<Reactor, T>(by), std::addressof(cancel)};
+async_changed(const Reactor &r RELOCO_LIFETIMEBOUND, async_watch_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND,
+              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, detail::changed_step<Reactor, T>(by), cancel.as_ptr()};
 }
 
 /** @brief `co_await`: the next value for @p by; `capacity_exceeded` if some were lost before it (`take_missed`), and
- * `container_empty` once the channel is closed and everything was received. */
+ * `container_empty` once the channel is closed and everything was received. Ends with `operation_canceled` when @p
+ * cancel is emitted: no value is lost. */
 template <typename Reactor, typename T>
 channel_awaiter<Reactor, detail::broadcast_step<Reactor, T>>
-receive(const Reactor &r RELOCO_LIFETIMEBOUND, async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, detail::broadcast_step<Reactor, T>(by), nullptr};
-}
-/** @brief `receive` that also ends, with `operation_canceled`, when @p cancel is emitted. No value is lost. */
-template <typename Reactor, typename T>
-channel_awaiter<Reactor, detail::broadcast_step<Reactor, T>>
-receive(const Reactor &r RELOCO_LIFETIMEBOUND, async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND,
-        const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return {r, detail::broadcast_step<Reactor, T>(by), std::addressof(cancel)};
+async_receive(const Reactor &r RELOCO_LIFETIMEBOUND, async_broadcast_receiver<Reactor, T> &by RELOCO_LIFETIMEBOUND,
+              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, detail::broadcast_step<Reactor, T>(by), cancel.as_ptr()};
 }
 
 } // namespace reloco::io

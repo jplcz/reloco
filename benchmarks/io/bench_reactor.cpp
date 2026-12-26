@@ -108,14 +108,14 @@ template <typename Reactor> reloco::task<void> reschedules(const Reactor &r, std
 template <typename Reactor>
 reloco::task<void> send_all(const Reactor &, const io::async_channel<Reactor, std::uint64_t> &to, std::uint64_t n) {
   for (std::uint64_t i = 0; i < n; ++i) {
-    must((co_await io::send(to, i)).has_value(), "send");
+    must((co_await io::async_send(to, i)).has_value(), "send");
   }
 }
 template <typename Reactor>
 reloco::task<void> receive_all(const Reactor &, const io::async_channel<Reactor, std::uint64_t> &from,
                                std::uint64_t n) {
   for (std::uint64_t i = 0; i < n; ++i) {
-    must((co_await io::receive(from)).has_value(), "receive");
+    must((co_await io::async_receive(from)).has_value(), "receive");
   }
 }
 

@@ -156,10 +156,8 @@ namespace reloco::io {
 /** @brief Awaitable of `tick`. */
 template <typename Reactor> class [[nodiscard]] RELOCO_POINTER tick_awaiter {
 public:
-  tick_awaiter(interval<Reactor> &of RELOCO_LIFETIMEBOUND) noexcept
-      : of_(std::addressof(of)), sleep_(sleep_until(of.get_reactor(), of.next_due())) {}
   tick_awaiter(interval<Reactor> &of RELOCO_LIFETIMEBOUND,
-               const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept
+               optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND) noexcept
       : of_(std::addressof(of)), sleep_(sleep_until(of.get_reactor(), of.next_due(), cancel)) {}
   tick_awaiter(const tick_awaiter &) = delete;
   tick_awaiter &operator=(const tick_awaiter &) = delete;
@@ -183,14 +181,12 @@ private:
   sleep_awaiter<Reactor> sleep_;
 };
 
-/** @brief `co_await`: waits for the next tick of @p of. */
-template <typename Reactor> tick_awaiter<Reactor> tick(interval<Reactor> &of RELOCO_LIFETIMEBOUND) noexcept {
-  return tick_awaiter<Reactor>(of);
-}
-/** @brief `tick`, ending with `operation_canceled` when @p cancel is emitted; the tick is then still to come. */
+/** @brief `co_await`: waits for the next tick of @p of. Ends with `operation_canceled` when @p cancel is emitted: the
+ * tick is then still to come. */
 template <typename Reactor>
-tick_awaiter<Reactor> tick(interval<Reactor> &of RELOCO_LIFETIMEBOUND,
-                           const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
+tick_awaiter<Reactor>
+tick(interval<Reactor> &of RELOCO_LIFETIMEBOUND,
+     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   return tick_awaiter<Reactor>(of, cancel);
 }
 

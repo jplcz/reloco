@@ -9,12 +9,12 @@
  * and `try_when_all` for a fixed list whose values you want.
  *
  * @code
- * reloco::task<void> serve(const reactor &r, int listener, const reactor::cancel_signal &shutdown) {
+ * reloco::task<void> serve(const reactor &r, reloco::c_fd listener, const reactor::cancel_signal &shutdown) {
  *   io::task_group<reactor> connections(r, shutdown);
  *   for (;;) {
- *     auto fd = co_await io::async_accept(r, listener, connections.stop_signal());
+ *     auto fd = co_await io::async_accept(r, listener, connections.stop_signal());   // result<owned_c_fd>
  *     if (!fd) break;
- *     if (!connections.spawn(handle(r, *fd, connections.stop_signal()))) break;
+ *     if (!connections.spawn(handle(r, std::move(*fd), connections.stop_signal()))) break;
  *   }
  *   connections.stop();
  *   auto ended = co_await connections.join(); // every connection has ended here
@@ -106,17 +106,19 @@ private:
  */
 template <typename Reactor> class RELOCO_POINTER task_group {
 public:
-  explicit task_group(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), stop_(r) {}
-  /** @brief A group that also stops, and fails with `operation_canceled`, when @p cancel is emitted. */
-  task_group(const Reactor &r RELOCO_LIFETIMEBOUND,
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept
-      : task_group(r) {
+  /** @brief The group stops, and fails with `operation_canceled`, when @p cancel is emitted. */
+  explicit task_group(const Reactor &r RELOCO_LIFETIMEBOUND,
+                      optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept
+      : reactor_(std::addressof(r)), stop_(r) {
+    if (!cancel.has_value()) {
+      return;
+    }
     // The handler reaches this group through a raw pointer, as its member holds it (Rust: Pin + Drop).
     RELOCO_UNSAFE("a task_group does not move, and outer_ dies with it, so its handler never runs on a dead group") {
       const detail::pinned_self<task_group> self(this);
       outer_.on_cancel([self]() noexcept { self->fail(error::operation_canceled); });
     }
-    outer_.connect(cancel);
+    outer_.connect(*cancel);
   }
   ~task_group() {
     RELOCO_ASSERT(pending_.load(std::memory_order_acquire) == 1, "io: task_group destroyed before its tasks ended");

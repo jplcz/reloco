@@ -76,18 +76,14 @@ public:
   io_op(const io_op &) = delete;
   io_op &operator=(const io_op &) = delete;
 
-  /** @brief Hands @p request to the kernel. Not while the previous one is `busy()`. */
+  /** @brief Hands @p request to the kernel. Not while the previous one is `busy()`. Ends with `operation_canceled` when
+   * @p cancel is emitted. */
   template <typename Handler>
-  void start(request_type request RELOCO_LIFETIME_CAPTURE_BY_THIS,
-             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    begin(std::move(request), std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `start`, cancelled when @p cancel is emitted. */
-  template <typename Handler>
-  void start(request_type request RELOCO_LIFETIME_CAPTURE_BY_THIS,
-             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
-    begin(std::move(request), std::forward<Handler>(handler), std::addressof(cancel));
+  void
+  start(request_type request RELOCO_LIFETIME_CAPTURE_BY_THIS,
+        Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+        optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::move(request), std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Asks the request to stop; the handler still runs. When this returns the kernel no longer uses the
@@ -294,18 +290,14 @@ private:
   typename Reactor::cancel_slot slot_{};
 };
 
-/** @brief `co_await`: has the kernel carry out @p request, and yields its outcome. */
+/** @brief `co_await`: has the kernel carry out @p request, and yields its outcome. Ends with `operation_canceled` when
+ * @p cancel is emitted. */
 template <typename Reactor>
-submit_awaiter<Reactor> submit(const Reactor &r RELOCO_LIFETIMEBOUND,
-                               typename Reactor::platform_type::request_type request RELOCO_LIFETIMEBOUND) noexcept {
-  return submit_awaiter<Reactor>(r, std::move(request), nullptr);
-}
-/** @brief `submit`, cancelled when @p cancel is emitted. */
-template <typename Reactor>
-submit_awaiter<Reactor> submit(const Reactor &r RELOCO_LIFETIMEBOUND,
-                               typename Reactor::platform_type::request_type request RELOCO_LIFETIMEBOUND,
-                               const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
-  return submit_awaiter<Reactor>(r, std::move(request), std::addressof(cancel));
+submit_awaiter<Reactor>
+submit(const Reactor &r RELOCO_LIFETIMEBOUND,
+       typename Reactor::platform_type::request_type request RELOCO_LIFETIMEBOUND,
+       optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return submit_awaiter<Reactor>(r, std::move(request), cancel.as_ptr());
 }
 
 } // namespace reloco::io

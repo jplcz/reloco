@@ -334,14 +334,14 @@ TEST_F(IoCopyTest, SendsPartOfAFile) {
 reloco::task<void> relay(const reactor &r, const link &a, const link &b, io::file_arg f, std::uint64_t size) {
   reloco::array<std::byte, 512> one{};
   reloco::array<std::byte, 512> two{};
-  auto sent = co_await io::send_file(r, a.inside, f, 0, size);
+  auto sent = co_await io::async_send_file(r, a.inside, f, 0, size);
   EXPECT_TRUE(sent);
   EXPECT_EQ(*sent, size);
-  auto totals = co_await io::copy_both(r, a.inside, b.inside, one.as_span(), two.as_span());
+  auto totals = co_await io::async_copy_both(r, a.inside, b.inside, one.as_span(), two.as_span());
   EXPECT_TRUE(totals);
   EXPECT_EQ(totals->a_to_b, 5U);
   EXPECT_EQ(totals->b_to_a, 3U);
-  auto rest = co_await io::copy(r, a.inside, b.inside, one.as_span()); // both have ended already
+  auto rest = co_await io::async_copy(r, a.inside, b.inside, one.as_span()); // both have ended already
   EXPECT_TRUE(rest);
   EXPECT_EQ(*rest, 0U);
 }

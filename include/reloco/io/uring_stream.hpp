@@ -204,21 +204,14 @@ public:
   uring_stream(const uring_stream &) = delete;
   uring_stream &operator=(const uring_stream &) = delete;
 
-  /** @brief Waits for the next item: @p handler gets it, on the reactor. One wait at a time. */
-  template <typename Handler>
-  void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
-    RELOCO_ASSERT(!busy(), "io: a wait started while the previous one is still running");
-    run();
-    wait_.start(std::forward<Handler>(handler), nullptr);
-  }
-  /** @brief `async_next` that ends with `operation_canceled` when @p cancel is emitted. Nothing that arrived is lost:
-   * the next wait gets it. */
+  /** @brief Waits for the next item: @p handler gets it, on the reactor. One wait at a time. Ends with
+   * `operation_canceled` when @p cancel is emitted: nothing that arrived is lost, the next wait gets it. */
   template <typename Handler>
   void async_next(Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
-                  const cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
+                  optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
     RELOCO_ASSERT(!busy(), "io: a wait started while the previous one is still running");
     run();
-    wait_.start(std::forward<Handler>(handler), std::addressof(cancel));
+    wait_.start(std::forward<Handler>(handler), cancel.as_ptr());
   }
 
   /** @brief Ends a pending wait with `operation_canceled`, unless an item is there. */
