@@ -365,6 +365,9 @@ private:
       }
       if (s != SEC_E_OK && s != SEC_I_CONTINUE_NEEDED) {
         const error e = error_of(s);
+        if (first && server && token_.pvBuffer == nullptr) {
+          refuse(s);
+        }
         (void)drain(); // tells the peer
         return reloco::unexpected(e);
       }
@@ -378,6 +381,17 @@ private:
       agreed_ = agreed_ || s == SEC_E_OK;
       return {};
     }
+  }
+  /** @brief Tells a client whose greeting Windows refused with @p s, for which it makes no alert. There are no keys
+   * yet, so it is sent as it is. */
+  void refuse(SECURITY_STATUS s) noexcept {
+    constexpr std::byte handshake_failure{40};
+    constexpr std::byte no_application_protocol{120};
+    const array<std::byte, 7> alert{
+        {std::byte{21}, std::byte{3}, std::byte{3}, std::byte{0}, std::byte{2}, // the record
+         std::byte{2},                                                          // fatal
+         s == SEC_E_APPLICATION_PROTOCOL_MISMATCH ? no_application_protocol : handshake_failure}};
+    RELOCO_UNSAFE("the wire is attach()'s") { (void)wire_->put(alert.as_span()); }
   }
   RELOCO_UNSAFE("input is null or describes valid buffers")
   [[nodiscard]] SECURITY_STATUS call(SecBufferDesc *input) noexcept {

@@ -12,6 +12,7 @@
  * |---------------------|-----------------------------------------------------|
  * | `tls_openssl.hpp`   | OpenSSL 1.1.1 or later, wolfSSL: `openssl_tls`      |
  * | `tls_mbedtls.hpp`   | Mbed TLS 3.6 or later: `mbedtls_tls`                |
+ * | `tls_botan.hpp`     | Botan 3, in C++20: `botan_tls`                      |
  * | `tls_schannel.hpp`  | Windows itself: `schannel_tls`                      |
  *
  * reloco includes none by itself; link the library yourself. `https.hpp` has HTTPS servers and clients.

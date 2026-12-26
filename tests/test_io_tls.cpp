@@ -21,6 +21,9 @@
 #if defined(RELOCO_TEST_TLS_MBEDTLS)
 #include <reloco/io/tls_mbedtls.hpp>
 #endif
+#if defined(RELOCO_TEST_TLS_BOTAN)
+#include <reloco/io/tls_botan.hpp>
+#endif
 #if defined(RELOCO_TEST_TLS_SCHANNEL)
 #include <reloco/io/tls_schannel.hpp>
 #endif
@@ -312,6 +315,10 @@ using all_sides = typename libraries<void
                                      ,
                                      io::mbedtls_tls
 #endif
+#if defined(RELOCO_TEST_TLS_BOTAN)
+                                     ,
+                                     io::botan_tls
+#endif
 #if defined(RELOCO_TEST_TLS_SCHANNEL)
                                      ,
                                      io::schannel_tls
@@ -325,6 +332,11 @@ struct side_names {
 #if defined(RELOCO_TEST_TLS_OPENSSL)
     if (std::is_same_v<Tls, io::openssl_tls>) {
       return "OpenSsl";
+    }
+#endif
+#if defined(RELOCO_TEST_TLS_BOTAN)
+    if (std::is_same_v<Tls, io::botan_tls>) {
+      return "Botan";
     }
 #endif
 #if defined(RELOCO_TEST_TLS_SCHANNEL)
@@ -498,6 +510,23 @@ TYPED_TEST(IoTlsTest, CutAndGarbage) {
         reloco::nullopt);
     EXPECT_EQ(this->read_some(s).error(), error::protocol_error);
     EXPECT_NE(str(s.failure()), "");
+  }
+  ASSERT_TRUE(this->pair.open(1000));
+  {
+    const auto s = this->accept();
+    // A record like that of a client's greeting, with nothing sensible in it. The client is told so.
+    const string_view hello("\x16\x03\x01\x00\x08\x01\x00\x00\x04\x09\x09\x09\x09", 13);
+    typename pipe_end::write_operation write(this->r);
+    this->pair.first().start_write(
+        write, hello.as_bytes(), [](result<std::size_t> n) noexcept { EXPECT_TRUE(n); }, reloco::nullopt);
+    EXPECT_EQ(this->read_some(s).error(), error::protocol_error);
+    typename pipe_end::read_operation read(this->r);
+    reloco::array<std::byte, 100> buf{};
+    std::size_t n = 0;
+    this->pair.first().start_read(read, buf, [&n](result<std::size_t> g) noexcept { n = g ? *g : 0; }, reloco::nullopt);
+    EXPECT_TRUE(this->r.run());
+    EXPECT_EQ(n, 7U);
+    EXPECT_EQ(buf[0], std::byte{21}); // an alert
   }
 }
 

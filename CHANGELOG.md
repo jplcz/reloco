@@ -6,8 +6,8 @@
 
 - HTTP servers and clients: `serve_http` with routes, limits and a clean shutdown; `http_client` with connection reuse,
   redirects and a time limit. Both work on any stream.
-- TLS: `tls_stream`, by OpenSSL, wolfSSL, Mbed TLS, Windows or your own library; `https` for the HTTP client and
-  `serve_https`.
+- TLS: `tls_stream`, by OpenSSL, wolfSSL, Mbed TLS, Botan, Windows or your own library; `https` for the HTTP
+  client and `serve_https`.
 - `connect_host` connects by name. UDP multicast, and many datagrams per call.
 - `stall_detector` finds slow handlers and stuck operations of a reactor.
 - `deflate.hpp`: DEFLATE, zlib and gzip compression.

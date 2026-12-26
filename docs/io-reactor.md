@@ -748,6 +748,7 @@ it and link the library yourself. reloco never looks for one.
 |---|---|
 | `io/tls_openssl.hpp` | OpenSSL 1.1.1 or later, LibreSSL; wolfSSL through its OpenSSL functions |
 | `io/tls_mbedtls.hpp` | Mbed TLS 3.6 or later |
+| `io/tls_botan.hpp` | Botan 3; needs C++20 and exceptions, and uses the global heap |
 | `io/tls_schannel.hpp` | Windows itself (SChannel); link `secur32` and `crypt32` |
 | your own | anything that can work on memory; the comment in `tls.hpp` lists the few functions a session needs |
 
