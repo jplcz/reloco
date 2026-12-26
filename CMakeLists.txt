@@ -510,6 +510,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_c_file.cpp
         tests/test_memory_map.cpp
         tests/test_posix_files.cpp
+        tests/test_posix_atomic_file.cpp
+        tests/test_path.cpp
+        tests/test_histogram.cpp
         tests/test_posix_confined.cpp
         tests/test_buf_io.cpp
         tests/test_untrusted.cpp
@@ -608,6 +611,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_threads.cpp
         tests/test_io_fd_ops.cpp
         tests/test_io_signals.cpp
+        tests/test_io_channel.cpp
+        tests/test_io_buffered.cpp
+        tests/test_io_sockets.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp
@@ -698,6 +704,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_structured.cpp
         tests/test_io_uring.cpp
         tests/test_io_iocp.cpp
+        tests/test_io_channel.cpp
+        tests/test_io_buffered.cpp
+        tests/test_io_sockets.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp

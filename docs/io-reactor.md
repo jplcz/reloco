@@ -424,6 +424,15 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `group.join()` | `result<void>` | every task of the `task_group` has ended |
 | `acquire(semaphore, n[, cancel])` | `result<semaphore_permit>` | `n` permits are free (`<reloco/io/async_sync.hpp>`) |
 | `lock(async_mutex[, cancel])` | `result<async_mutex_guard>` | the mutex is free |
+| `send(channel, value[, cancel])` | `result<void>` | the [channel](#channels) has room (`<reloco/io/async_channel.hpp>`) |
+| `receive(channel[, cancel])`, `receive(r, broadcast_receiver[, cancel])` | `result<T>` | there is a value |
+| `changed(r, watch_receiver[, cancel])` | `result<void>` | the `async_watch` has a value not seen yet |
+| `async_read_line(r, fd, in[, cancel])`, `async_read_until`, `async_read_frame` | `result<optional<...>>` | a [whole message](#buffered-messages) is there; empty at the end (`<reloco/io/buffered.hpp>`) |
+| `async_read_exact(r, fd, in, buf[, cancel])`, `async_write_buffered(r, fd, out, data[, cancel])`, `async_flush(r, fd, out[, cancel])` | `result<void>` | everything is read, taken or written |
+| `async_accept(r, listener[, cancel])`, `async_tcp_connect(r, address[, cancel])` | `result<tcp_connection>`, `result<tcp_stream>` | there is a [connection](#sockets) (`<reloco/io/sockets.hpp>`) |
+| `async_receive_from(r, socket, buf[, cancel])`, `async_send_to(r, socket, data, to[, cancel])` | `result<datagram>`, `result<std::size_t>` | a datagram has arrived, or is sent |
+| `resolve(r, pool, host, port[, cancel])` | `result<vector<socket_address>>` | the name is looked up |
+| `connect_any(r, addresses[, cancel])` | `result<tcp_stream>` | one of the addresses has answered |
 | `submit(r, request[, cancel])` | `result<std::size_t>` | the kernel has carried out the request (`<reloco/io/op.hpp>`, [io_uring and IOCP](#whole-operations-io_uring-and-iocp) only) |
 
 With a `cancel_signal`, a wait also ends when the signal is emitted, before or during the wait, with
@@ -508,6 +517,59 @@ auto held = co_await io::lock(shared, stop);   // unlocked when it is destroyed
 Waiters are served in order, and one that wants many permits is not overtaken. Cancelling a wait loses no permit. In
 C++17, `semaphore_waiter` and `async_mutex_waiter` give the permit or guard to a handler, which always runs from the
 reactor.
+
+### Channels
+
+`<reloco/io/async_channel.hpp>` has three channels, for one reactor's callbacks and coroutines:
+
+- `async_channel<Reactor, T>` queues values for one receiver each, up to the capacity given to `open`. Senders wait
+  while it is full. With a capacity of one it serves as a oneshot.
+- `async_watch<Reactor, T>` keeps only the latest value, which every receiver sees.
+- `async_broadcast<Reactor, T>` gives every value to every receiver. A receiver that falls too far behind gets
+  `capacity_exceeded` once and goes on with the oldest value kept; `take_missed()` tells how many it lost.
+
+```cpp
+io::async_channel<reactor, job> jobs(r);
+if (!jobs.open(64)) return;
+
+auto sent = co_await io::send(jobs, std::move(j));  // invalid_state once it is closed
+auto next = co_await io::receive(jobs);             // container_empty once it is closed and empty
+```
+
+A cancelled `receive` takes no value. In C++17, `async_send`, `async_receive` and `async_changed` do the same with a
+handler, run by a `send_operation`, `receive_operation`, `changed_operation` or `broadcast_operation`. With a
+`multi_threaded` reactor, a thread that runs no reactor uses `blocking_send` and `blocking_receive`
+(`<reloco/io/blocking_channel.hpp>`). A wait on a channel does not keep `run()` going.
+
+### Buffered messages
+
+`<reloco/io/buffered.hpp>` reads whole messages from a descriptor through a `read_buffer`, whose size, chosen when it
+is made, is also the longest message:
+
+```cpp
+auto line = co_await io::async_read_line(r, peer, in);   // result<optional<string_view>>: empty at the end
+auto frame = co_await io::async_read_frame(r, peer, in, io::length_prefix(4));
+```
+
+- What a read gives refers to the buffer, and is valid until the next read with it.
+- A message that cannot fit fails with `capacity_exceeded` (lines) or `message_too_large` (frames), and one cut off by
+  the end of the stream with `out_of_bounds`, except that a last line needs no newline.
+- Cancelling a read loses nothing: what has arrived stays in the buffer for the next one.
+- `write_buffer` collects small writes. Nothing flushes it by itself: end with `async_flush`.
+
+### Sockets
+
+`<reloco/io/sockets.hpp>` runs the sockets of `posix/socket.hpp` on a reactor:
+
+```cpp
+auto addresses = co_await io::resolve(r, pool, std::move(host), 443);   // on a thread of a blocking_pool
+auto all = co_await std::move(addresses);
+auto server = co_await io::connect_any(r, std::move(all));              // result<posix::tcp_stream>
+```
+
+`connect_any` (in C++17, `tcp_connector`) tries the addresses in turn, alternating between IPv6 and IPv4. It starts the
+next one when one fails or has not answered for 250 ms, up to four at a time. The first connection wins and the others
+are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need.
 
 ### Things to know
 

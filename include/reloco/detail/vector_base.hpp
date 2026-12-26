@@ -2023,6 +2023,18 @@ public:
     return {};
   }
 
+  /** @brief Rust `VecDeque::pop_front`: takes out the first element, or nothing if there is none. */
+  [[nodiscard]] optional<T> pop_front() & noexcept {
+    static_assert(std::is_nothrow_move_constructible_v<T>, "pop_front requires a nothrow move-constructible type");
+    if (this->len_ == 0)
+      return nullopt;
+    RELOCO_UNSAFE("the deque is not empty, checked above: the element at head_ is live, and removed right after") {
+      optional<T> out(std::move(static_cast<T *>(this->data_)[this->head_]));
+      (void)try_pop_front();
+      return out;
+    }
+  }
+
   template <typename... Args>
   [[nodiscard]] result<T &> try_emplace_back(Args &&...args) & noexcept RELOCO_LIFETIMEBOUND {
     // INLINED FAST PATH
@@ -2054,6 +2066,21 @@ public:
   [[nodiscard]] result<void> try_push_back(T &&value) & noexcept {
     auto res = try_emplace_back(std::move(value));
     return res ? result<void>{} : reloco::unexpected(res.error());
+  }
+
+  /** @brief Rust `VecDeque::pop_back`: takes out the last element, or nothing if there is none. */
+  [[nodiscard]] optional<T> pop_back() & noexcept {
+    static_assert(std::is_nothrow_move_constructible_v<T>, "pop_back requires a nothrow move-constructible type");
+    if (this->len_ == 0)
+      return nullopt;
+    std::size_t last = this->head_ + this->len_ - 1;
+    if (last >= this->cap_)
+      last -= this->cap_;
+    RELOCO_UNSAFE("the deque is not empty, checked above: the element at last is live, and removed right after") {
+      optional<T> out(std::move(static_cast<T *>(this->data_)[last]));
+      (void)try_pop_back();
+      return out;
+    }
   }
 
   [[nodiscard]] result<void> try_pop_back() & noexcept {

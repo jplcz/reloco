@@ -93,12 +93,12 @@ public:
     RELOCO_UNSAFE("cancel_ is null or the signal the async_* function took by lifetimebound reference, which outlives "
                   "this awaiter") {
       if (cancel_ && cancel_->emitted()) {
-        outcome_ = reloco::unexpected(error::operation_canceled);
+        outcome_.emplace(reloco::unexpected(error::operation_canceled));
         return true;
       }
     }
     if (auto r = op_.attempt(); r.has_value()) {
-      outcome_ = std::move(*r);
+      outcome_.emplace(std::move(*r));
       return true;
     }
     return false;
@@ -125,7 +125,7 @@ public:
     }
     RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to this awaiter") {
       if (auto armed = watch_.arm(*reactor_, op_.fd(), Op::wanted, trigger::oneshot); !armed && decide()) {
-        outcome_ = reloco::unexpected(armed.error());
+        outcome_.emplace(reloco::unexpected(armed.error()));
         (void)slot_.disconnect();
         return false; // never suspended, and nobody else will complete
       }
@@ -134,7 +134,9 @@ public:
   }
 
   [[nodiscard]] result<value_type> await_resume() noexcept {
-    return std::exchange(outcome_, reloco::unexpected(error::invalid_state));
+    RELOCO_ASSERT(outcome_.has_value(), "io: descriptor operation resumed without an outcome");
+    optional<result<value_type>> outcome = std::exchange(outcome_, nullopt);
+    return std::move(*outcome);
   }
 
 private:
@@ -147,7 +149,7 @@ private:
   }
 
   void finish(result<value_type> &&outcome) noexcept {
-    outcome_ = std::move(outcome);
+    outcome_.emplace(std::move(outcome));
     sync_.complete(); // may resume, and so destroy, *this
   }
 
@@ -194,7 +196,7 @@ private:
   value_ptr<const Reactor> reactor_;
   Op op_;
   value_ptr<const typename Reactor::cancel_signal> cancel_;
-  result<value_type> outcome_{reloco::unexpected(error::invalid_state)};
+  optional<result<value_type>> outcome_{};
   detail::wait_sync sync_{};
   std::atomic<int> state_{idle};
   std::atomic<bool> cancel_requested_{false};
@@ -208,14 +210,14 @@ private:
 /** @brief Reads what is available, at most `buf.size()` bytes, waiting until something is. Yields the count; 0 means
  * end of file (or an empty @p buf). */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_some_op> async_read_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+fd_awaiter<Reactor, detail::fd::read_some_op> async_read_some(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
                                                               span<std::byte> buf RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::read_some_op(fd, buf), nullptr};
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::read_some_op>
-async_read_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+async_read_some(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::read_some_op(fd, buf), std::addressof(cancel)};
@@ -224,14 +226,14 @@ async_read_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> b
 /** @brief Reads until @p buf is full or the end of file. Yields the count: less than `buf.size()` only at the end
  * of file. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_all_op> async_read(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+fd_awaiter<Reactor, detail::fd::read_all_op> async_read(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
                                                         span<std::byte> buf RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::read_all_op(fd, buf), nullptr};
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::read_all_op>
-async_read(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+async_read(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
            const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::read_all_op(fd, buf), std::addressof(cancel)};
@@ -240,14 +242,14 @@ async_read(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<std::byte> buf RE
 /** @brief Writes as much of @p data as fits now, waiting until something does. Yields the count. */
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::write_some_op>
-async_write_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+async_write_some(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
                  span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::write_some_op(fd, data), nullptr};
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::write_some_op>
-async_write_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
+async_write_some(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::write_some_op(fd, data), std::addressof(cancel)};
@@ -255,14 +257,14 @@ async_write_some(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::
 
 /** @brief Writes all of @p data. Yields `data.size()`. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::write_all_op> async_write(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+fd_awaiter<Reactor, detail::fd::write_all_op> async_write(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
                                                           span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::write_all_op(fd, data), nullptr};
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::write_all_op>
-async_write(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
+async_write(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, span<const std::byte> data RELOCO_LIFETIMEBOUND,
             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::write_all_op(fd, data), std::addressof(cancel)};
@@ -271,13 +273,13 @@ async_write(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, span<const std::byte>
 /** @brief Accepts a connection on the listening socket @p fd. Yields the new descriptor (non-blocking,
  * close-on-exec), which the caller closes. Use `getpeername` for the peer's address. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::accept_op> async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, int fd) noexcept {
+fd_awaiter<Reactor, detail::fd::accept_op> async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::accept_op(fd), nullptr};
 }
 template <typename Reactor>
 fd_awaiter<Reactor, detail::fd::accept_op>
-async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
              const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::accept_op(fd), std::addressof(cancel)};
@@ -286,14 +288,14 @@ async_accept(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
 /** @brief Connects the non-blocking socket @p fd to @p addr (a `sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, ...;
  * copied, so it may be a temporary). Ends when the connection is established, or with its error. */
 template <typename Reactor, typename SockAddr>
-fd_awaiter<Reactor, detail::fd::connect_op> async_connect(const Reactor &r RELOCO_LIFETIMEBOUND, int fd,
+fd_awaiter<Reactor, detail::fd::connect_op> async_connect(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
                                                           const SockAddr &addr) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), nullptr};
 }
 template <typename Reactor, typename SockAddr>
 fd_awaiter<Reactor, detail::fd::connect_op>
-async_connect(const Reactor &r RELOCO_LIFETIMEBOUND, int fd, const SockAddr &addr,
+async_connect(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, const SockAddr &addr,
               const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::connect_op(fd, detail::fd::to_storage(addr), sizeof(SockAddr)), std::addressof(cancel)};

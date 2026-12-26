@@ -101,6 +101,7 @@ where, not a tutorial.
 | `memory_map.hpp` | `memory_map`, `memory_map_mut`, `shared_memory_map`, `shared_memory_map_mut`, `basic_*<System>`, `posix_map_system` | Memory mappings over a system traits struct, after Rust's `memmap2`. The first two lend spans, so mapping a file with them is unsafe (another process may write to it); the shared ones copy bytes in and out atomically and are safe. The POSIX aliases need `RELOCO_HAS_POSIX_MMAP` |
 | `buf_io.hpp` | `buf_reader<Source>`, `buf_writer<Sink>` | Buffered reads (lines, up to a delimiter, exact sizes) and writes over `c_fd`, streams or anything alike, after Rust's `BufReader`/`BufWriter` |
 | `posix/entropy.hpp` | `posix::fill_random`, `random_value<T>` | Random bytes from the system, fit for keys. This and the other `posix/` headers need `RELOCO_HAS_POSIX_OS` |
+| `posix/atomic_file.hpp` | `posix::atomic_file`, `temporary_file`, `replace_file` | Replaces a file whole: readers see the old contents or the new, also after a crash. `temporary_file` is removed at the end unless it is kept (Rust's `tempfile`) |
 | `posix/confined_directory.hpp` | `posix::confined_directory` | Opens, lists, creates, renames and removes files below one directory only: a path or symbolic link that leads out is `error::security_violation` (Rust's `cap_std::fs::Dir`) |
 | `posix/dynamic_library.hpp` | `posix::dynamic_library`, `library_symbol<R(Args...)>` | A library opened at run time, whose symbols borrow it (Rust's `libloading`). Needs `RELOCO_HAS_DYNAMIC_LIBRARY` |
 | `posix/file_lock.hpp` | `posix::file_lock` | Advisory whole-file lock (`flock`) held while the object lives |
@@ -111,6 +112,7 @@ where, not a tutorial.
 | `posix/shared_memory.hpp` | `posix::create_shared_memory`, `open_shared_memory`, `unlink_shared_memory`, `create_memory_file`, `sealed_memory` | Memory shared by name or descriptor. `sealed_memory` (Linux, FreeBSD) cannot change any more, so it maps as spans in safe code |
 | `posix/socket.hpp` | `posix::tcp_listener`, `tcp_stream`, `udp_socket`, `unix_listener`, `unix_stream`, `socket_address`, `ipv4_address`, `ipv6_address`, `resolve` | Blocking sockets, typed addresses and host name lookup, after Rust's `std::net`. `unix_stream` also passes descriptors between processes |
 | `posix/terminal.hpp` | `posix::terminal_mode`, `is_terminal`, `get_terminal_size` | Raw or no-echo mode, undone by the destructor |
+| `path.hpp` | `path_view`, `path_buf`, `path_components` | Paths as text, after Rust's `Path` and `PathBuf`: parent, file name, extension, joining, components. Never touches the disk |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
 | `c_file.hpp` | `c_file`, `owned_c_file`, `c_file_mode` | C stdio streams with checked reads and writes, only with `RELOCO_HAS_STDIO`: `c_file` borrows one (`out()`/`err()` safe, `from_raw(FILE *)` unsafe, as Rust's `stdout()` and `FromRawFd`), `owned_c_file` opens and closes one (Rust's `File`) |
 | `value_ptr.hpp` | `value_ptr<T>` | Nullable, non-owning pointer that rejects binding to prvalue temporaries |
@@ -192,6 +194,10 @@ where, not a tutorial.
 | `io/iocp_platform.hpp` | `io::iocp_platform`, `io::iocp_request`, `io::windows_sync` | Windows completion port reactor platform: whole operations only |
 | `io/op.hpp` | `io::io_op`, `io::submit` | Runs a request of `uring_platform` or `iocp_platform`, with a handler or as a C++20 awaitable |
 | `io/async_sync.hpp` | `io::semaphore`, `semaphore_permit`, `semaphore_waiter`, `io::async_mutex`, `async_mutex_guard`, `async_mutex_waiter`, `io::acquire`, `io::lock` | Semaphore and mutex that callbacks and coroutines wait for (tokio's `Semaphore` and `Mutex`) |
+| `io/async_channel.hpp` | `io::async_channel`, `async_watch`, `async_broadcast`, `io::send`, `receive`, `changed`, `async_send`, `async_receive`, `async_changed` | Channels that callbacks and coroutines wait on (tokio's `mpsc`, `watch` and `broadcast`) |
+| `io/blocking_channel.hpp` | `io::blocking_send`, `io::blocking_receive` | The same `async_channel` from a thread that runs no reactor |
+| `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor, and messages split by a delimiter or a length |
+| `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `posix/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/task_group.hpp` | `io::task_group`, `io::try_when_all` | C++20 structured concurrency: tasks that stop at the first error and all end before the group does |
 | `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |
 | `io/manual_platform.hpp` | `io::manual_platform`, `io::manual_source` | Simulated-time platform with software wait objects, for testing reactor code |
@@ -211,6 +217,7 @@ where, not a tutorial.
 | `cancellation.hpp` | `cancellation_source`, `cancellation_token` | Cooperative cancellation: `is_cancelled`/`check()` and an interruptible `wait_for` |
 | `backoff.hpp` | `backoff`, `retry_backoff` | Exponential spin-wait backoff, and capped, optionally jittered delays between retries |
 | `token_bucket.hpp` | `token_bucket` | Rate limiter allowing bursts; exact integer refill, caller-supplied clock |
+| `histogram.hpp` | `histogram<Precision, Bits, Count>` | Counts values, such as latencies, in fixed memory without locks, and gives percentiles within a known relative error (HdrHistogram) |
 | `scope.hpp` | `scope`, `thread_scope`, `scoped_join_handle<R>` | Matches Rust's `std::thread::scope`: spawns threads guaranteed to finish before `scope()` returns, so they may safely borrow references to the caller's stack frame |
 | `scope_guard.hpp` | `scope_guard<Callable>`, `RELOCO_DEFER(fn)` | Zero-allocation RAII scope-exit guard matching Rust's `scopeguard`/Go's `defer`; runs a captured callable exactly once on destruction unless `cancel()`ed |
 | `commit.hpp` | `tx_guard<T, RollbackFn>`, `shadow_tx<T>`, `checkpoint_guard<T>` | Zero-allocation transactional RAII guards: rollback-on-drop (`tx_guard`), deferred shadow-copy write-back (`shadow_tx`), and live-value checkpoint/restore (`checkpoint_guard`) |

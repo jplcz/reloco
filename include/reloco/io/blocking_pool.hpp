@@ -99,6 +99,17 @@ template <typename T, typename F> [[nodiscard]] result<T> run_work(F &f) noexcep
   }
 }
 
+/** @brief Work that stays where it is, in an awaiter or an operation, for the pool's thread. */
+template <typename Work> struct awaited_work {
+  value_ptr<Work> work;
+  result<work_result_t<Work>> operator()() const noexcept {
+    RELOCO_UNSAFE("work is a member of what holds the operation, which takes this back, or waits for it, before "
+                  "the work dies; nothing else uses it meanwhile") {
+      return run_work<work_result_t<Work>>(*work);
+    }
+  }
+};
+
 } // namespace detail
 
 /** @brief A fixed set of threads that run blocking work. See the file comment. */
@@ -407,6 +418,10 @@ template <typename Platform, typename T>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
     is_sync<io::blocking_op<io::basic_reactor<Platform, io::multi_threaded>, T>> : is_send<T> {};
 
+template <typename Work>
+struct RELOCO_UNSAFE("exclusive use of the work, as a &mut is")
+    is_send<io::detail::awaited_work<Work>> : is_send<Work> {};
+
 } // namespace reloco
 
 #include "coroutine.hpp"
@@ -415,21 +430,8 @@ struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
 
 namespace reloco::io {
 
-namespace detail {
-/** @brief The work in a suspended awaiter, for the pool's thread. */
-template <typename Work> struct awaited_work {
-  value_ptr<Work> work;
-  result<work_result_t<Work>> operator()() const noexcept {
-    RELOCO_UNSAFE("work is a member of the awaiter, whose operation takes this back, or waits for it, before the "
-                  "awaiter dies; nothing else uses it meanwhile") {
-      return run_work<work_result_t<Work>>(*work);
-    }
-  }
-};
-} // namespace detail
-
 /** @brief Awaitable of `run_blocking`: the work, and the operation that runs it. */
-template <typename Reactor, typename Work> class [[nodiscard]] RELOCO_POINTER blocking_awaiter {
+template <typename Reactor, typename Work> class [[nodiscard]] RELOCO_OWNER blocking_awaiter {
 public:
   using value_type = detail::work_result_t<Work>;
 
@@ -501,10 +503,6 @@ run_blocking(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RE
 } // namespace reloco::io
 
 namespace reloco {
-
-template <typename Work>
-struct RELOCO_UNSAFE("exclusive use of the work, as a &mut is")
-    is_send<io::detail::awaited_work<Work>> : is_send<Work> {};
 
 template <typename Platform, typename Work>
 struct RELOCO_UNSAFE(

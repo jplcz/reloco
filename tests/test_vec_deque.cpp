@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <reloco/vec_deque.hpp>
 
+#include <memory>
+
 using namespace reloco;
 
 TEST(VecDequeTest, SpanFactoriesAppendAssignAndRejectAliasing) {
@@ -428,4 +430,27 @@ TEST(VecDequeTest, Contains) {
   EXPECT_TRUE(d.contains(6));
   EXPECT_FALSE(d.contains(1));
   EXPECT_FALSE(d.contains(42));
+}
+
+TEST(VecDequeTest, PopGivesTheElement) {
+  reloco::vec_deque<std::unique_ptr<int>> d;
+  EXPECT_FALSE(d.pop_front().has_value());
+  EXPECT_FALSE(d.pop_back().has_value());
+  // Popping while pushing goes around the end of the buffer.
+  int next = 0;
+  for (int i = 0; i < 40; ++i) {
+    for (int k = 0; k < 2; ++k) {
+      ASSERT_TRUE(d.try_push_back(std::make_unique<int>(i * 2 + k)));
+    }
+    if (i % 4 != 0) {
+      auto front = d.pop_front();
+      ASSERT_TRUE(front.has_value());
+      EXPECT_EQ(**front, next++);
+    }
+  }
+  int last = 79;
+  while (auto back = d.pop_back()) {
+    EXPECT_EQ(**back, last--);
+  }
+  EXPECT_EQ(last, next - 1);
 }

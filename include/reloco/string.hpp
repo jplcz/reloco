@@ -553,6 +553,14 @@ public:
     return {};
   }
 
+  /** @brief Rust `String::truncate`: keeps the first @p new_size characters; does nothing if there are no more. */
+  void truncate(size_type new_size) & noexcept {
+    if (new_size < size_) {
+      size_ = new_size;
+      RELOCO_UNSAFE("the string was longer, so the buffer exists and size_ is below cap_") { data_[size_] = CharT(); }
+    }
+  }
+
   void clear() & noexcept {
     size_ = 0;
     RELOCO_UNSAFE("data_ points to a buffer of cap_ + 1 characters whenever cap_ > 0") {

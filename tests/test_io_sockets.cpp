@@ -1,0 +1,322 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// sockets.hpp, on the platform's default reactor. Built as C++17 and as C++20.
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/buffered.hpp>
+#include <reloco/io/coroutine.hpp>
+#include <reloco/io/platform.hpp>
+#include <reloco/io/sockets.hpp>
+
+#if RELOCO_IO_HAS_POSIX && RELOCO_HAS_POSIX_OS
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+#include <poll.h>
+
+namespace {
+
+using reloco::error;
+using reloco::result;
+using reloco::span;
+using reloco::string_view;
+namespace io = reloco::io;
+namespace posix = reloco::posix;
+using posix::socket_address;
+using reactor = io::reactor;
+using shared_reactor = io::basic_reactor<io::default_platform, io::multi_threaded>;
+
+template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
+
+socket_address loopback(std::uint16_t port = 0) { return socket_address(posix::ipv4_address::loopback(), port); }
+
+template <typename Socket> socket_address where(const Socket &s) {
+  auto a = s.local_address();
+  EXPECT_TRUE(a);
+  return *a;
+}
+socket_address peer_of(const posix::tcp_stream &s) {
+  auto a = s.peer_address();
+  EXPECT_TRUE(a);
+  return *a;
+}
+posix::tcp_listener listener(int backlog = 128) {
+  auto l = io::tcp_listen(loopback(), backlog);
+  EXPECT_TRUE(l);
+  return std::move(*l);
+}
+/** An address of this machine where nothing listens. */
+socket_address refusing() { return where(listener()); }
+
+template <typename... A> reloco::vector<socket_address> list(const A &...a) {
+  reloco::vector<socket_address> v;
+  EXPECT_TRUE((v.try_push_back(a).has_value() && ...));
+  return v;
+}
+
+class IoSocketsTest : public ::testing::Test {
+protected:
+  void SetUp() override { ASSERT_TRUE(r.open()); }
+  reactor r;
+};
+
+TEST_F(IoSocketsTest, AcceptAndConnect) {
+  const auto l = listener();
+  io::tcp_accept_operation<reactor> accept(r);
+  io::tcp_connect_operation<reactor> connect(r);
+  reloco::optional<posix::tcp_connection> in;
+  reloco::optional<posix::tcp_stream> out;
+  io::async_accept(accept, l, [&in](result<posix::tcp_connection> c) noexcept {
+    ASSERT_TRUE(c);
+    in.emplace(std::move(*c));
+  });
+  io::async_tcp_connect(connect, where(l), [&out](result<posix::tcp_stream> s) noexcept {
+    ASSERT_TRUE(s);
+    out.emplace(std::move(*s));
+  });
+  ASSERT_TRUE(r.run());
+  ASSERT_TRUE(in.has_value() && out.has_value());
+  EXPECT_EQ(in->peer, where(*out));
+
+  // Both are ready for more operations on the same reactor, whatever used their descriptors before.
+  reloco::array<std::byte, 4> buf{};
+  EXPECT_EQ(error_of(in->stream.read(buf)), error::try_again);
+  io::write_operation<reactor> write(r);
+  io::read_operation<reactor> read(r);
+  std::size_t got = 0;
+  io::async_read(read, in->stream, buf, [&got](result<std::size_t> n) noexcept { got = n ? *n : 99; });
+  io::async_write(write, *out, string_view("ping").as_bytes(), [](result<std::size_t> n) noexcept { EXPECT_TRUE(n); });
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(got, 4U);
+}
+
+TEST_F(IoSocketsTest, ConnectIsRefusedOrCancelled) {
+  io::tcp_connect_operation<reactor> connect(r);
+  error e{};
+  auto on_end = [&e](result<posix::tcp_stream> s) noexcept { e = error_of(s); };
+  io::async_tcp_connect(connect, refusing(), on_end);
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::connection_refused);
+  const auto l = listener();
+  io::tcp_accept_operation<reactor> accept(r);
+  reactor::cancel_signal stop(r);
+  io::async_accept(accept, l, [&e](result<posix::tcp_connection> c) noexcept { e = error_of(c); }, stop);
+  stop.emit();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+}
+
+TEST_F(IoSocketsTest, Datagrams) {
+  const auto a = io::udp_bind(loopback());
+  const auto b = io::udp_bind(loopback());
+  ASSERT_TRUE(a && b);
+  io::receive_from_operation<reactor> receive(r);
+  io::send_to_operation<reactor> send(r);
+  reloco::array<std::byte, 16> buf{};
+  std::size_t size = 0;
+  reloco::optional<socket_address> from;
+  io::async_receive_from(receive, *b, buf, [&](result<posix::udp_socket::datagram> d) noexcept {
+    ASSERT_TRUE(d);
+    size = d->size;
+    from = d->sender;
+  });
+  ASSERT_TRUE(r.poll());
+  io::async_send_to(send, *a, string_view("hello").as_bytes(), where(*b),
+                    [](result<std::size_t> n) noexcept { EXPECT_TRUE(n); });
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(size, 5U);
+  EXPECT_EQ(from, where(*a));
+}
+
+TEST_F(IoSocketsTest, Resolves) {
+  io::blocking_pool pool;
+  ASSERT_TRUE(pool.start(1));
+  io::resolve_operation<reactor> op(r, pool);
+  auto host = reloco::string::try_create("127.0.0.1");
+  auto bad = reloco::string::try_create("");
+  ASSERT_TRUE(host && bad);
+  std::vector<socket_address> got;
+  error e{};
+  op.start(std::move(*host), 80, [&](result<reloco::vector<socket_address>> v) noexcept {
+    ASSERT_TRUE(v);
+    got.assign(v->begin(), v->end());
+    op.start(std::move(*bad), 80, [&e](result<reloco::vector<socket_address>> w) noexcept { e = error_of(w); });
+  });
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(got, (std::vector<socket_address>{loopback(80)}));
+  EXPECT_EQ(e, error::invalid_argument);
+}
+
+TEST_F(IoSocketsTest, ConnectorGoesOnToAnAddressThatWorks) {
+  const auto l = listener();
+  io::tcp_connector<reactor> connector(r);
+  reloco::optional<socket_address> peer;
+  connector.start(list(refusing(), refusing(), where(l)), [&](result<posix::tcp_stream> s) noexcept {
+    ASSERT_TRUE(s);
+    peer = peer_of(*s);
+  });
+  EXPECT_TRUE(connector.busy());
+  ASSERT_TRUE(r.run());
+  EXPECT_FALSE(connector.busy());
+  EXPECT_EQ(peer, where(l));
+
+  std::vector<error> ends;
+  auto on_end = [&ends](result<posix::tcp_stream> s) noexcept { ends.push_back(error_of(s)); };
+  connector.start(list(refusing(), refusing()), on_end);
+  ASSERT_TRUE(r.run());
+  connector.start(list(), on_end);
+  ASSERT_TRUE(r.run());
+  connector.start(list(where(l)), on_end);
+  connector.cancel();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(ends, (std::vector<error>{error::connection_refused, error::invalid_argument, error::operation_canceled}));
+}
+
+/** A server whose queue is full, so that connecting to it gets no answer. */
+class silent_server {
+public:
+  silent_server() : listener_(listener(0)) {
+    for (int i = 0; i < 8; ++i) {
+      auto s = posix::tcp_stream::start_connect(where(listener_));
+      if (!s) {
+        return;
+      }
+      pollfd p{s->borrow().as_raw(), POLLOUT, 0};
+      waiting_.push_back(std::move(*s));
+      RELOCO_UNSAFE("test code: one pollfd") {
+        if (::poll(&p, 1, 100) == 0) {
+          silent_ = true;
+          return;
+        }
+      }
+    }
+  }
+  [[nodiscard]] bool silent() const { return silent_; }
+  [[nodiscard]] socket_address address() const { return where(listener_); }
+
+private:
+  posix::tcp_listener listener_;
+  std::vector<posix::tcp_stream> waiting_;
+  bool silent_{false};
+};
+
+TEST_F(IoSocketsTest, ConnectorDoesNotWaitForASilentAddress) {
+  const silent_server mute;
+  if (!mute.silent()) {
+    GTEST_SKIP() << "this system answers although the queue is full";
+  }
+  const auto l = listener();
+  io::tcp_connector<reactor> connector(r);
+  reloco::optional<socket_address> peer;
+  const auto began = std::chrono::steady_clock::now();
+  connector.start(list(mute.address(), where(l)), [&](result<posix::tcp_stream> s) noexcept {
+    ASSERT_TRUE(s);
+    peer = peer_of(*s);
+  });
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(peer, where(l));
+  EXPECT_GE(std::chrono::steady_clock::now() - began, std::chrono::milliseconds(240));
+
+  error e{};
+  reactor::cancel_signal stop(r);
+  connector.start(list(mute.address()), [&e](result<posix::tcp_stream> s) noexcept { e = error_of(s); }, stop);
+  ASSERT_TRUE(r.poll());
+  stop.emit();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+
+  { // destroyed while it connects
+    io::tcp_connector<reactor> dropped(r);
+    dropped.start(list(mute.address()), [](result<posix::tcp_stream>) noexcept { ADD_FAILURE(); });
+    ASSERT_TRUE(r.poll());
+  }
+  ASSERT_TRUE(r.run());
+}
+
+// The handler destroys its connector, while other threads run the reactor.
+TEST(IoSocketsThreadsTest, ConnectorsOnManyThreads) {
+  shared_reactor r;
+  ASSERT_TRUE(r.open());
+  const auto l = listener();
+  constexpr int count = 60;
+  std::vector<std::unique_ptr<io::tcp_connector<shared_reactor>>> all;
+  std::atomic<int> connected{0};
+  std::atomic<int> failed{0};
+  for (int i = 0; i < count; ++i) {
+    all.push_back(std::make_unique<io::tcp_connector<shared_reactor>>(r));
+  }
+  for (std::size_t i = 0; i < count; ++i) {
+    auto &slot = all[i];
+    auto to = i % 3 == 0 ? list(refusing(), refusing()) : list(refusing(), where(l), where(l));
+    slot->start(std::move(to), [&slot, &connected, &failed](result<posix::tcp_stream> s) noexcept {
+      ++(s ? connected : failed);
+      auto last = std::move(slot);
+    });
+    if (i % 7 == 0) {
+      slot->cancel();
+    }
+  }
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; ++i) {
+    threads.emplace_back([&r] { EXPECT_TRUE(r.run()); });
+  }
+  for (auto &t : threads) {
+    t.join();
+  }
+  EXPECT_EQ(connected + failed, count);
+  EXPECT_GE(connected.load(), 30);
+}
+
+#if RELOCO_HAS_COROUTINES
+
+reloco::task<void> serve_one(const reactor &r, const posix::tcp_listener &l) {
+  auto peer = co_await io::async_accept(r, l);
+  EXPECT_TRUE(peer);
+  auto in = io::read_buffer::try_create(64);
+  EXPECT_TRUE(in);
+  auto line = co_await io::async_read_line(r, peer->stream, *in);
+  EXPECT_TRUE(line && line->has_value());
+  EXPECT_TRUE(co_await io::async_write(r, peer->stream, (**line).as_bytes()));
+}
+
+reloco::task<void> ask(const reactor &r, const io::blocking_pool &pool, reloco::string host, std::uint16_t port,
+                       std::string &answer) {
+  auto addresses = co_await io::resolve(r, pool, std::move(host), port);
+  EXPECT_TRUE(addresses);
+  auto server = co_await io::connect_any(r, std::move(*addresses));
+  EXPECT_TRUE(server);
+  EXPECT_TRUE(co_await io::async_write(r, *server, string_view("question\n").as_bytes()));
+  reloco::array<std::byte, 32> buf{};
+  auto n = co_await io::async_read(r, *server, buf);
+  EXPECT_TRUE(n);
+  const auto text = string_view::from_bytes(span<const std::byte>(buf).first(*n));
+  answer.assign(text.begin(), text.end());
+}
+
+TEST_F(IoSocketsTest, Coroutines) {
+  io::blocking_pool pool;
+  ASSERT_TRUE(pool.start(1));
+  const auto l = listener();
+  auto host = reloco::string::try_create("127.0.0.1");
+  ASSERT_TRUE(host);
+  std::string answer;
+  ASSERT_TRUE(io::spawn(r, serve_one(r, l)));
+  ASSERT_TRUE(io::spawn(r, ask(r, pool, std::move(*host), where(l).port(), answer)));
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(answer, "question");
+}
+
+#endif // RELOCO_HAS_COROUTINES
+
+} // namespace
+
+#endif // RELOCO_IO_HAS_POSIX && RELOCO_HAS_POSIX_OS

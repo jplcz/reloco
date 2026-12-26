@@ -251,6 +251,20 @@ TEST(PosixUnix, WritingToAClosedPeerIsAnError) {
   EXPECT_EQ(pair->first.write(bytes_of("x")).error(), error::broken_pipe); // and no SIGPIPE
 }
 
+TEST(PosixSocketTest, ConnectsWithoutWaiting) {
+  auto listener = tcp_listener::bind(socket_address(ipv4_address::loopback(), 0));
+  ASSERT_TRUE(listener);
+  const auto at = listener->local_address();
+  ASSERT_TRUE(at);
+  auto stream = tcp_stream::start_connect(*at);
+  ASSERT_TRUE(stream);
+  ASSERT_TRUE(listener->accept());
+  EXPECT_TRUE(stream->take_error());
+  reloco::array<std::byte, 1> buf{};
+  auto n = stream->read(buf); // closed by the listener's side, or not seen yet: it does not block either way
+  EXPECT_TRUE(n ? *n == 0 : n.error() == error::try_again);
+}
+
 } // namespace
 
 #endif // RELOCO_HAS_POSIX_OS

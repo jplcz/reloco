@@ -402,3 +402,18 @@ TEST(StringRustTest, FromUtf8) {
   EXPECT_EQ(reloco::string::try_from_utf8(reloco::span<const unsigned char>(bad)).error(),
             reloco::error::invalid_argument);
 }
+
+TEST(StringTest, Truncate) {
+  for (const char *text : {"short", "long enough not to fit in the string object itself, whatever its layout"}) {
+    auto s = reloco::string::try_create(text);
+    ASSERT_TRUE(s);
+    s->truncate(1000);
+    EXPECT_EQ(s->view(), text);
+    s->truncate(3);
+    EXPECT_EQ(s->view(), reloco::string_view(text).substr(0, 3));
+    ASSERT_TRUE(s->try_append("!"));
+    EXPECT_EQ(s->size(), 4u);
+    s->truncate(0);
+    EXPECT_TRUE(s->empty());
+  }
+}

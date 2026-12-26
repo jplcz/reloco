@@ -66,6 +66,7 @@
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/heap_allocator.hpp>
 #include <reloco/hint.hpp>
+#include <reloco/histogram.hpp>
 #include <reloco/inline_flat_map.hpp>
 #include <reloco/inline_flat_set.hpp>
 #include <reloco/inline_string.hpp>
@@ -80,8 +81,11 @@
 #include <reloco/intrusive_c_tailq.hpp>
 #include <reloco/intrusive_hash_table.hpp>
 #include <reloco/intrusive_iteration.hpp>
+#include <reloco/io/async_channel.hpp>
 #include <reloco/io/async_fd.hpp>
 #include <reloco/io/async_sync.hpp>
+#include <reloco/io/blocking_channel.hpp>
+#include <reloco/io/buffered.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/detail/fd_table.hpp>
 #include <reloco/io/epoll_platform.hpp>
@@ -97,6 +101,7 @@
 #include <reloco/io/reactor.hpp>
 #include <reloco/io/select_platform.hpp>
 #include <reloco/io/signals.hpp>
+#include <reloco/io/sockets.hpp>
 #include <reloco/io/task_group.hpp>
 #include <reloco/io/uring_platform.hpp>
 #include <reloco/iterator.hpp>
@@ -122,6 +127,7 @@
 #include <reloco/optional_ref.hpp>
 #include <reloco/packed_bits.hpp>
 #include <reloco/park.hpp>
+#include <reloco/path.hpp>
 #include <reloco/per_cpu_provider.hpp>
 #include <reloco/per_cpu_slot.hpp>
 #include <reloco/phantom_borrow.hpp>

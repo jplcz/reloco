@@ -481,6 +481,21 @@ public:
     return check(::fcntl(fd, F_SETFL, nonblocking ? flags | O_NONBLOCK : flags & ~O_NONBLOCK));
   }
 
+  /** @brief The error the socket holds, such as why a connection begun with `start_connect` failed; clears it. */
+  result<void> take_error() const noexcept {
+    int failure = 0;
+    socklen_t length = sizeof(failure);
+    RELOCO_UNSAFE("getsockopt writes the int it is given the size of") {
+      if (::getsockopt(fd_.borrow().as_raw(), SOL_SOCKET, SO_ERROR, &failure, &length) != 0) {
+        return reloco::unexpected(from_errno(errno));
+      }
+    }
+    if (failure != 0) {
+      return reloco::unexpected(from_errno(failure));
+    }
+    return {};
+  }
+
   /** @brief How long receiving waits before failing with `error::try_again`; nothing means forever, 0 is an error. */
   result<void> set_read_timeout(const optional<duration> &timeout) const noexcept {
     return set_timeout(SO_RCVTIMEO, timeout);
@@ -641,6 +656,29 @@ public:
       return reloco::unexpected(r.error());
     }
     return tcp_stream(std::move(*fd));
+  }
+
+  /**
+   * @brief Begins to connect to @p address without waiting, on a non-blocking socket. The connection is made, or has
+   * failed, once the socket is ready for writing; `take_error` then says which.
+   */
+  [[nodiscard]] static result<tcp_stream> start_connect(const socket_address &address) noexcept {
+    const detail::raw_address raw(address);
+    result<owned_c_fd> fd = detail::make_socket(raw.family(), SOCK_STREAM);
+    if (!fd) {
+      return reloco::unexpected(fd.error());
+    }
+    tcp_stream stream(std::move(*fd));
+    if (const result<void> r = stream.set_nonblocking(true); !r) {
+      return reloco::unexpected(r.error());
+    }
+    const int r = raw.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
+      RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(stream.borrow().as_raw(), to, length); }
+    });
+    if (r != 0 && errno != EINPROGRESS && errno != EINTR) { // interrupted, it goes on in the background
+      return reloco::unexpected(from_errno(errno));
+    }
+    return stream;
   }
 
   [[nodiscard]] result<socket_address> local_address() const noexcept { return detail::local_address_of(borrow()); }
