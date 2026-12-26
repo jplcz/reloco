@@ -748,6 +748,7 @@ it and link the library yourself. reloco never looks for one.
 |---|---|
 | `io/tls_openssl.hpp` | OpenSSL 1.1.1 or later, LibreSSL; wolfSSL through its OpenSSL functions |
 | `io/tls_mbedtls.hpp` | Mbed TLS 3.6 or later |
+| `io/tls_schannel.hpp` | Windows itself (SChannel); link `secur32` and `crypt32` |
 | your own | anything that can work on memory; the comment in `tls.hpp` lists the few functions a session needs |
 
 ```cpp
@@ -764,6 +765,9 @@ auto ended = co_await io::serve_https(r, listener, *server, {}, routes, shutdown
 - A client always checks the server's certificate and name; a wrong one is `security_violation`. `failure()` of the stream
   says what was wrong. Only TLS 1.2 and later are allowed.
 - Mbed TLS does not know the system's certificates: give its `client` the ones to trust.
+- On macOS and iOS, `io::keychain_client()` (`<reloco/io/tls_keychain.hpp>`) makes OpenSSL settings that trust what the
+  system does.
+- `schannel_tls::server` takes a `PCCERT_CONTEXT` from a Windows certificate store or PFX file, not PEM.
 - The end of a stream is real: a connection cut without TLS's goodbye gives `connection_reset`, not the end.
 - Settings: `trust`, `set_certificate` (also for clients), `require_client_certificate`, `set_protocols` (ALPN), and
   `native()` for the library's own functions. Set them before the first connection. The settings must outlive the streams.

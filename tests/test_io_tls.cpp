@@ -13,9 +13,16 @@
 #include <reloco/io/tls.hpp>
 #if defined(RELOCO_TEST_TLS_OPENSSL)
 #include <reloco/io/tls_openssl.hpp>
+#if defined(__APPLE__) && defined(OPENSSL_VERSION_MAJOR)
+#include <reloco/io/tls_keychain.hpp>
+#define RELOCO_TEST_TLS_KEYCHAIN 1
+#endif
 #endif
 #if defined(RELOCO_TEST_TLS_MBEDTLS)
 #include <reloco/io/tls_mbedtls.hpp>
+#endif
+#if defined(RELOCO_TEST_TLS_SCHANNEL)
+#include <reloco/io/tls_schannel.hpp>
 #endif
 
 #if RELOCO_IO_HAS_DEFAULT_PLATFORM
@@ -64,23 +71,99 @@ zgIgZ32B+tTcteyzRK2o6mKY7BowhPSMpdAq5v1s9tpBLCk=
 -----END CERTIFICATE-----
 )";
 constexpr const char *server_pem = R"(-----BEGIN CERTIFICATE-----
-MIIBpzCCAU2gAwIBAgIUa3b0eMcpSmt40GGHTaO3r9GEEKswCgYIKoZIzj0EAwIw
-GTEXMBUGA1UEAwwOcmVsb2NvIHRlc3QgQ0EwIBcNMjYxMjI2MTgzNjE3WhgPMjEy
-NjEyMDIxODM2MTdaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDBZMBMGByqGSM49AgEG
-CCqGSM49AwEHA0IABMfe6bBelDfMqkPHILJgL+IuV6BP4alP3C+rsDxux1p9KbbH
-roZmAqs7pNcOqS1ve2KIsXIsXj311BmaZOuUnEujdjB0MBoGA1UdEQQTMBGCCWxv
-Y2FsaG9zdIcEfwAAATAJBgNVHRMEAjAAMAsGA1UdDwQEAwIHgDAdBgNVHSUEFjAU
-BggrBgEFBQcDAQYIKwYBBQUHAwIwHwYDVR0jBBgwFoAU3ZtGwxNO1tSMWC139Eie
-kdiodgwwCgYIKoZIzj0EAwIDSAAwRQIhANmslXB8oqrHcolfDgemw6vWhZzPuCYb
-/nwofVkBd54SAiBO6RwOt+BWIpDheLJEHxFrrvFjyqUP8fpZrvRDrrlr3g==
+MIICcjCCAhigAwIBAgIUa3b0eMcpSmt40GGHTaO3r9GEEKwwCgYIKoZIzj0EAwIw
+GTEXMBUGA1UEAwwOcmVsb2NvIHRlc3QgQ0EwIBcNMjYxMjI2MTkyOTE3WhgPMjEy
+NjEyMDIxOTI5MTdaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDCCASIwDQYJKoZIhvcN
+AQEBBQADggEPADCCAQoCggEBAJIddlWq0r1OiD8zCkB4NOom3P6t3jWS3lQMCX2P
+vIGSR1VxnpAiIeh8ZqxFljSMUXpmGQvxkLXDIQ3L8QDv6Kx82ZNTjCcJQ3eu06rz
+9qY0gAl+h3+e9g0Vh9AQitUPzmZhHZHtabdi9EvLja8x4eYlD4RDEZ0LfzS9YrIi
+6g984pDXjzI1l0hwb1B7WuJgzXdCK484vTVaFdaq5CNrDIAwRaczvlaGIRKMpEQg
+tBBzBhfGnDpovMVdeMSFu/R68ZfVMUyVsekv1vw4FRfRmqsLb30AxQGQ/WVDlhsu
+ueh7OpRHDZkKbn87c5/kxfydNpO77JTbQIQMpgB9BD9EfhkCAwEAAaN2MHQwGgYD
+VR0RBBMwEYIJbG9jYWxob3N0hwR/AAABMAkGA1UdEwQCMAAwCwYDVR0PBAQDAgeA
+MB0GA1UdJQQWMBQGCCsGAQUFBwMBBggrBgEFBQcDAjAfBgNVHSMEGDAWgBTdm0bD
+E07W1IxYLXf0SJ6R2Kh2DDAKBggqhkjOPQQDAgNIADBFAiEAg5hIKi7rPQr53nCR
+vMXMHvnCY9x0xSUVBJNdW9gzI4sCIAF5hpLFCWNJOuv695rxaZnIE6FhqtErgjd0
+NG8f2Npg
 -----END CERTIFICATE-----
 )";
 constexpr const char *server_key = R"(-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg402kI+PL0NpLrObg
-tqW9FX+kEf5oM1dX6KbhQ8dhPlWhRANCAATH3umwXpQ3zKpDxyCyYC/iLlegT+Gp
-T9wvq7A8bsdafSm2x66GZgKrO6TXDqktb3tiiLFyLF499dQZmmTrlJxL
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCSHXZVqtK9Tog/
+MwpAeDTqJtz+rd41kt5UDAl9j7yBkkdVcZ6QIiHofGasRZY0jFF6ZhkL8ZC1wyEN
+y/EA7+isfNmTU4wnCUN3rtOq8/amNIAJfod/nvYNFYfQEIrVD85mYR2R7Wm3YvRL
+y42vMeHmJQ+EQxGdC380vWKyIuoPfOKQ148yNZdIcG9Qe1riYM13QiuPOL01WhXW
+quQjawyAMEWnM75WhiESjKREILQQcwYXxpw6aLzFXXjEhbv0evGX1TFMlbHpL9b8
+OBUX0ZqrC299AMUBkP1lQ5YbLrnoezqURw2ZCm5/O3Of5MX8nTaTu+yU20CEDKYA
+fQQ/RH4ZAgMBAAECggEAC1Qj9OPr93gDicziBlobli0BtPBTmnlC6ibNxJG0pqIq
+DDalOd0fnmgoyMITcYsQlSod1oZ59xHEOg7eJnmzY05By1Guu+cUt06ThD1qmfvX
+koTgKhWv05dgApKJxRe248qzUXlkGS8frFHBsDvwnRiyAYn2r2OxDuyBHrkkxyME
+YAC3DWjkm86tTlMPhpgifAv0ks1M7y3ZoKDbCnbaVEnONut/k/xC6Y1K5XZx+zLR
+lyAYTUM8+zWXqfGXSFhTIhxRuDCXBaNLnAot2ivtDyblcXwW5YGFV/rcNHBLRRoy
+nbp6nUJfvzoCmMFr8uuJvl1uiQhCjw5tYZnuIgZdBQKBgQDMNqb4fJHwzIA6hykK
+uQidXZx854NawOKrMWa+kXwplCULpROPlzEbzwD9AspC8NnwsSIIflX2Ji1bB0Rz
+FP/ZuOhTP+yUV9P6kcOBmhIF9QVIEqDlKbebO7ENdWD5TpIV4VR7y50ctDpUYhFv
++ubnTyPAm1Exe0dNIb2a5sB7fQKBgQC3Kx3U3HX3VgZK7c3n8KHanoF28hPjVNNF
+fY3SJc7A6FWDgNYo9FDupuzHTCcF975tQZP+InI2AUOYTXVq+/3CHMvADz1aEHRy
+fB/qcbsivp3FjktzZIFcvxGS0n3zULIadnXB/iV2fZ5LoGu6pryclTvD0C/CHHu3
+z+64aKz3zQKBgQCxXBoCIHbD82i+7FqZ5IB15DKgTJZJwNJcqqg4hLSYjADsry9g
++4f8RfnuxHiUUQiHwd/0Dn1sLlYgBBzP8oIPP0gP3aoEYI9LxUNOkVhr8hTnNr6k
+qWm8mcg5DyPtAu9fr3cnmXzXzDQIy6+nWPsoFBTSGFMZLZ+Mfuxk11p/JQKBgHxw
+gnfWvx4mB2hoXvcweAV6oiIZHIHZYx9WyT74CJruPQp2QQjZ0xIPvdU4W1qmkWzQ
+nKaO6GDgQvf5x8fDIwb5YUM+F0RU4YfV5Cj201grgCxzG7dtlKVZ+apx7rebHyTz
+TdVZwEHb3esrNYU9Oe53RH8ntQp/J14dmeUW2EwRAoGBAIyGWm0XJI7OoG3N1ao0
+8vntD2t24pl7m5IzXnMpvxzzKs9GeQv3corMnNpez5zNYp3F+DotK5LKAVTOp7KU
+QavYiT/+vRRbg3agrj8kDC7oNnyLVCixUoXpt10qdz7bzVIObLfN0p+tLlucg9lj
+ymm4E5IDqvnQANenVxsk4KtN
 -----END PRIVATE KEY-----
 )";
+
+#if defined(RELOCO_TEST_TLS_SCHANNEL)
+// The same pair as PKCS #12, with the password "reloco".
+constexpr const char *server_pfx = R"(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
+AA==
+)";
+#endif
 
 std::string str(string_view v) { return {v.begin(), v.end()}; }
 std::string str(const io::tls_text &t) { return str(t.view()); }
@@ -99,6 +182,43 @@ template <typename T> T get(result<T> r) {
   T value = std::move(*r);
   return value;
 }
+
+template <typename Tls> Tls make_server() { return get(Tls::server(server_pem, server_key)); }
+template <typename Tls> result<void> certify(Tls &tls) { return tls.set_certificate(server_pem, server_key); }
+#if defined(RELOCO_TEST_TLS_SCHANNEL)
+/** Its private key is kept by Windows. */
+PCCERT_CONTEXT server_certificate() {
+  static const PCCERT_CONTEXT cert = []() -> PCCERT_CONTEXT {
+    std::vector<BYTE> der(8192);
+    auto size = static_cast<DWORD>(der.size());
+    EXPECT_TRUE(::CryptStringToBinaryA(server_pfx, 0, CRYPT_STRING_BASE64, der.data(), &size, nullptr, nullptr));
+    CRYPT_DATA_BLOB blob{size, der.data()};
+    const HCERTSTORE store = ::PFXImportCertStore(&blob, L"reloco", 0);
+    EXPECT_NE(store, nullptr) << ::GetLastError();
+    const PCCERT_CONTEXT found = store == nullptr ? nullptr : ::CertEnumCertificatesInStore(store, nullptr);
+    EXPECT_NE(found, nullptr);
+    return found;
+  }();
+  return cert;
+}
+template <> io::schannel_tls make_server<io::schannel_tls>() {
+  return get(io::schannel_tls::server(server_certificate()));
+}
+template <> result<void> certify<io::schannel_tls>(io::schannel_tls &tls) {
+  return tls.set_certificate(server_certificate());
+}
+template <typename Tls> constexpr bool takes_pem = !std::is_same_v<Tls, io::schannel_tls>;
+/** Wine's SChannel does not tell of the peer's goodbye. As a server it asks for no certificate, and takes a client that
+ * speaks no protocol it does. */
+template <typename Tls> bool is_wine() {
+  const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+  return std::is_same_v<Tls, io::schannel_tls> && ntdll != nullptr &&
+         ::GetProcAddress(ntdll, "wine_get_version") != nullptr;
+}
+#else
+template <typename> bool is_wine() { return false; }
+template <typename> constexpr bool takes_pem = true;
+#endif
 
 template <typename Client, typename Server> struct sides {
   using client = Client;
@@ -165,23 +285,38 @@ protected:
   }
 
   client_tls ct = get(client_tls::client(ca_pem));
-  server_tls st = get(server_tls::server(server_pem, server_key));
+  server_tls st = make_server<server_tls>();
   reactor r;
   io::memory_stream_pair<reactor> pair{r};
 };
 
-using all_sides = ::testing::Types<
+template <typename... Lists> struct join;
+template <typename... T> struct join<::testing::Types<T...>> {
+  using type = ::testing::Types<T...>;
+};
+template <typename... A, typename... B, typename... Rest>
+struct join<::testing::Types<A...>, ::testing::Types<B...>, Rest...> : join<::testing::Types<A..., B...>, Rest...> {};
+
+/** Every library with itself and with every other. */
+template <typename... Tls> struct pairs {
+  template <typename One> using with = ::testing::Types<sides<One, Tls>...>;
+  using type = typename join<with<Tls>...>::type;
+};
+template <typename First, typename... Tls> struct libraries : pairs<Tls...> {}; // First: for the comma
+using all_sides = typename libraries<void
 #if defined(RELOCO_TEST_TLS_OPENSSL)
-    sides<io::openssl_tls, io::openssl_tls>
-#if defined(RELOCO_TEST_TLS_MBEDTLS)
-    ,
-    sides<io::openssl_tls, io::mbedtls_tls>, sides<io::mbedtls_tls, io::openssl_tls>,
-#endif
+                                     ,
+                                     io::openssl_tls
 #endif
 #if defined(RELOCO_TEST_TLS_MBEDTLS)
-    sides<io::mbedtls_tls, io::mbedtls_tls>
+                                     ,
+                                     io::mbedtls_tls
 #endif
-    >;
+#if defined(RELOCO_TEST_TLS_SCHANNEL)
+                                     ,
+                                     io::schannel_tls
+#endif
+                                     >::type;
 struct side_names {
   template <typename Sides> static std::string GetName(int) {
     return name<typename Sides::client>() + name<typename Sides::server>();
@@ -190,6 +325,11 @@ struct side_names {
 #if defined(RELOCO_TEST_TLS_OPENSSL)
     if (std::is_same_v<Tls, io::openssl_tls>) {
       return "OpenSsl";
+    }
+#endif
+#if defined(RELOCO_TEST_TLS_SCHANNEL)
+    if (std::is_same_v<Tls, io::schannel_tls>) {
+      return "SChannel";
     }
 #endif
     return "MbedTls";
@@ -210,6 +350,9 @@ TYPED_TEST(IoTlsTest, CarriesBothWays) {
     this->carry(c, s, pattern(1, 3));
     EXPECT_EQ(str(c.version()).rfind("TLSv1.", 0), 0U) << str(c.version());
     EXPECT_EQ(str(c.application_protocol()), "");
+    if (is_wine<typename TypeParam::client>() || is_wine<typename TypeParam::server>()) {
+      continue;
+    }
     // One side ends; the other can still write.
     EXPECT_EQ(this->finish(c, s), error{});
     const auto end = this->read_some(s);
@@ -283,16 +426,21 @@ TYPED_TEST(IoTlsTest, RefusesAnUnknownAuthority) {
 }
 
 TYPED_TEST(IoTlsTest, ClientCertificates) {
+  if (is_wine<typename TypeParam::server>()) {
+    GTEST_SKIP();
+  }
   ASSERT_TRUE(this->st.require_client_certificate(ca_pem));
   {
     const auto c = this->connect();
     const auto s = this->accept();
     const auto [ce, se] = this->agree(c, s);
     EXPECT_NE(se, error{});
-    EXPECT_EQ(ce == error{} ? this->read_some(c).error() : ce, error::protocol_error);
+    this->pair.second().close(); // in TLS 1.2, Mbed TLS says nothing
+    const error e = ce == error{} || ce == error::busy ? this->read_some(c).error() : ce;
+    EXPECT_TRUE(e == error::protocol_error || e == error::connection_reset) << reloco::error_name(e);
   }
   ASSERT_TRUE(this->pair.open(1000));
-  ASSERT_TRUE(this->ct.set_certificate(server_pem, server_key));
+  ASSERT_TRUE(certify(this->ct));
   const auto c = this->connect();
   const auto s = this->accept();
   const auto [ce, se] = this->agree(c, s);
@@ -312,8 +460,11 @@ TYPED_TEST(IoTlsTest, Protocols) {
     EXPECT_EQ(str(c.application_protocol()), "http/1.1");
     EXPECT_EQ(str(s.application_protocol()), "http/1.1");
   }
+  if (is_wine<typename TypeParam::server>()) {
+    return;
+  }
   ASSERT_TRUE(this->pair.open(1000));
-  auto other = get(TypeParam::server::server(server_pem, server_key));
+  auto other = make_server<typename TypeParam::server>();
   const reloco::array<string_view, 1> none{{"smtp"}};
   ASSERT_TRUE(other.set_protocols(none.as_span()));
   using server_stream = typename TestFixture::server_stream;
@@ -390,10 +541,12 @@ TYPED_TEST(IoTlsTest, Settings) {
   using server = typename TypeParam::server;
   EXPECT_EQ(error_of(client::client("nonsense")), error::invalid_argument);
   EXPECT_EQ(error_of(client::client("")), error::invalid_argument);
+  if constexpr (takes_pem<server>) {
 #if !defined(LIBWOLFSSL_VERSION_HEX) // it finds that out in the first handshake
-  EXPECT_EQ(error_of(server::server(ca_pem, server_key)), error::invalid_argument); // not a pair
+    EXPECT_EQ(error_of(server::server(ca_pem, server_key)), error::invalid_argument); // not a pair
 #endif
-  EXPECT_EQ(error_of(server::server(server_pem, "")), error::invalid_argument);
+    EXPECT_EQ(error_of(server::server(server_pem, "")), error::invalid_argument);
+  }
   EXPECT_EQ(error_of(this->ct.client_session("")), error::invalid_argument);
   EXPECT_EQ(error_of(this->ct.client_session(".")), error::invalid_argument);
   EXPECT_EQ(error_of(this->ct.server_session()), error::invalid_argument);
@@ -434,6 +587,25 @@ TEST_F(IoTlsOpenSslTest, NewKeysAndOldVersions) {
 }
 #endif
 
+#if defined(RELOCO_TEST_TLS_KEYCHAIN)
+using IoTlsKeychainTest = IoTlsTest<sides<io::openssl_tls, io::openssl_tls>>;
+TEST_F(IoTlsKeychainTest, TrustsWhatTheSystemDoes) {
+  ct = get(io::keychain_client());
+  {
+    const auto c = connect();
+    const auto s = accept();
+    EXPECT_EQ(agree(c, s).first, error::security_violation); // no system knows the CA of these tests
+  }
+  ASSERT_TRUE(ct.trust(ca_pem));
+  for (const char *host : {"localhost", "127.0.0.1", "example.org"}) {
+    ASSERT_TRUE(pair.open(1000));
+    const auto c = connect(host);
+    const auto s = accept();
+    EXPECT_EQ(agree(c, s).first, string_view(host) == "example.org" ? error::security_violation : error{}) << host;
+  }
+}
+#endif
+
 #if RELOCO_IO_HAS_SOCKETS && RELOCO_HAS_COROUTINES
 
 template <typename Reactor, typename Sides> void fetch_many(int threads) {
@@ -446,7 +618,7 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
   io::blocking_pool pool;
   ASSERT_TRUE(pool.start(1));
   const auto ct = get(client_tls::client(ca_pem));
-  const auto st = get(server_tls::server(server_pem, server_key));
+  const auto st = make_server<server_tls>();
   const auto any = net::socket_address(net::ipv4_address::loopback(), 0);
   const auto secure = get(io::tcp_listen(any));
   const auto open = get(io::tcp_listen(any));
@@ -524,7 +696,13 @@ template <typename Reactor, typename Sides> void fetch_many(int threads) {
 }
 
 TYPED_TEST(IoTlsTest, Https) { fetch_many<reactor, TypeParam>(1); }
-TYPED_TEST(IoTlsTest, HttpsOnManyThreads) { fetch_many<shared_reactor, TypeParam>(4); }
+TYPED_TEST(IoTlsTest, HttpsOnManyThreads) {
+  if constexpr (TypeParam::client::session_type::thread_safe && TypeParam::server::session_type::thread_safe) {
+    fetch_many<shared_reactor, TypeParam>(4);
+  } else {
+    GTEST_SKIP() << "the library was built without thread support";
+  }
+}
 
 TYPED_TEST(IoTlsTest, HttpsFailures) {
   io::blocking_pool pool;

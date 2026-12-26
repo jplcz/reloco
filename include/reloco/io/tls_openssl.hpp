@@ -282,6 +282,11 @@ public:
     }
     return made;
   }
+  /** @brief For a client that trusts no certificate yet: use `trust`, or a check of your own on `native()`. */
+  [[nodiscard]] static result<openssl_tls>
+  client_without_trust(allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator()) noexcept {
+    return make(false, alloc);
+  }
   /** @brief For a server with the certificate that is first in @p chain_pem, followed by those that vouch for it. */
   [[nodiscard]] static result<openssl_tls>
   server(string_view chain_pem, string_view key_pem,

@@ -12,8 +12,9 @@
  * |---------------------|-----------------------------------------------------|
  * | `tls_openssl.hpp`   | OpenSSL 1.1.1 or later, wolfSSL: `openssl_tls`      |
  * | `tls_mbedtls.hpp`   | Mbed TLS 3.6 or later: `mbedtls_tls`                |
+ * | `tls_schannel.hpp`  | Windows itself: `schannel_tls`                      |
  *
- * reloco includes neither by itself; link the library yourself. `https.hpp` has HTTPS servers and clients.
+ * reloco includes none by itself; link the library yourself. `https.hpp` has HTTPS servers and clients.
  *
  * @code
  * auto tls = io::openssl_tls::client();                                  // trusts what the system trusts
