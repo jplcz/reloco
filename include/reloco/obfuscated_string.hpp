@@ -92,10 +92,12 @@
 
 #include "detail/assert.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "string_view.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 namespace reloco {
@@ -347,6 +349,15 @@ inline obfuscated_decrypted_view<N>::obfuscated_decrypted_view(const obfuscated_
 }
 
 template <size_t N> obfuscated_string(const char (&)[N], uint64_t) -> obfuscated_string<N>;
+
+/** @brief It borrows encoded bytes it never changes, as Rust's `&[u8]`, which is Send and Sync. */
+template <>
+struct RELOCO_UNSAFE("it only reads the bytes it borrows, which nothing changes while it does (as &[u8])")
+    is_send<obfuscated_string_ref> : std::true_type {};
+/** @copydoc is_send<obfuscated_string_ref> */
+template <>
+struct RELOCO_UNSAFE("it only reads the bytes it borrows, which nothing changes while it does (as &[u8])")
+    is_sync<obfuscated_string_ref> : std::true_type {};
 
 } // namespace reloco
 
