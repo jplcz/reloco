@@ -20,12 +20,19 @@ namespace reloco::io {
 
 // ---- uring_request ----
 
-RELOCO_API uring_request uring_request::send(int fd, span<const std::byte> buf, int flags) noexcept {
+RELOCO_API uring_request uring_request::send(uring_fd fd, span<const std::byte> buf, int flags) noexcept {
   return uring_request(IORING_OP_SEND, fd, buf.data(), clamp(buf.size()), 0,
                        static_cast<std::uint32_t>(flags | MSG_NOSIGNAL));
 }
 
-RELOCO_API uring_request uring_request::accept(int fd) noexcept {
+#if RELOCO_IO_HAS_URING_STREAMS
+RELOCO_API uring_request uring_request::send_zero_copy(uring_fd fd, span<const std::byte> buf, int flags) noexcept {
+  return uring_request(IORING_OP_SEND_ZC, fd, buf.data(), clamp(buf.size()), 0,
+                       static_cast<std::uint32_t>(flags | MSG_NOSIGNAL));
+}
+#endif
+
+RELOCO_API uring_request uring_request::accept(uring_fd fd) noexcept {
   return uring_request(IORING_OP_ACCEPT, fd, nullptr, 0, 0, static_cast<std::uint32_t>(SOCK_NONBLOCK | SOCK_CLOEXEC));
 }
 
@@ -49,8 +56,11 @@ RELOCO_API result<std::size_t> uring_request::take_outcome() noexcept {
 
 RELOCO_API void uring_request::prepare(io_uring_sqe &sqe) noexcept {
   stage_ = stage::started;
+  paused_ = false;
   sqe.opcode = op_;
-  sqe.fd = fd_;
+  sqe.fd = fd_.number();
+  sqe.flags = static_cast<decltype(sqe.flags)>(extras_.entry_flags | (fd_.is_registered() ? IOSQE_FIXED_FILE : 0U));
+  sqe.ioprio = extras_.priority;
   sqe.len = length_;
   RELOCO_UNSAFE(
       "off, addr and the 32-bit flags are the union members these operations read; the flags of each of them "
@@ -58,6 +68,7 @@ RELOCO_API void uring_request::prepare(io_uring_sqe &sqe) noexcept {
     sqe.off = offset_;
     sqe.addr = reinterpret_cast<std::uintptr_t>(data_.get());
     sqe.msg_flags = flags_;
+    sqe.buf_group = extras_.buffer_group; // 0 for a request without registered buffers
   }
 }
 
@@ -179,6 +190,17 @@ RELOCO_API result<void> uring_ring::enter(unsigned count, unsigned min_complete,
                    sizeof(arg));
   }
   if (rc < 0 && errno != ETIME && errno != EINTR && errno != EAGAIN && errno != EBUSY) {
+    return reloco::unexpected(posix::last_error());
+  }
+  return {};
+}
+
+RELOCO_API result<void> uring_ring::enroll(unsigned what, const void *arg, unsigned count) const noexcept {
+  long rc = 0;
+  RELOCO_UNSAFE("arg is what the operation reads (the function's contract), which outlives the call") {
+    rc = ::syscall(__NR_io_uring_register, fd_, what, arg, count);
+  }
+  if (rc < 0) {
     return reloco::unexpected(posix::last_error());
   }
   return {};

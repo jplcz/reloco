@@ -187,6 +187,8 @@ where, not a tutorial.
 | `io/platform.hpp` | `io::reactor`, `RELOCO_IO_PLATFORM`, `RELOCO_IO_BACKEND_*` | The default platform for this build (epoll, kqueue, poll, select, `io_uring` or IOCP) and `io::reactor` on it |
 | `io/epoll_platform.hpp`, `io/kqueue_platform.hpp`, `io/poll_platform.hpp`, `io/select_platform.hpp` | `io::epoll_platform`, `io::kqueue_platform`, `io::basic_poll_platform<N>`, `io::basic_select_platform<N>` | User-space reactor platforms; each needs only its own system header |
 | `io/uring_platform.hpp` | `io::uring_platform`, `io::uring_request`, `io::uring_source` | Linux `io_uring` reactor platform: descriptor readiness, and whole operations |
+| `io/uring_stream.hpp` | `io::uring_acceptor`, `io::uring_receiver`, `io::uring_buffer_pool`, `io::uring_buffer` | `io_uring` requests that go on by themselves: accepting, and receiving into buffers the kernel picks |
+| `io/uring_files.hpp` | `io::uring_file_table`, `io::uring_file` | Files registered with an `io_uring` reactor |
 | `io/iocp_platform.hpp` | `io::iocp_platform`, `io::iocp_request`, `io::windows_sync` | Windows completion port reactor platform: whole operations only |
 | `io/op.hpp` | `io::io_op`, `io::submit` | Runs a request of `uring_platform` or `iocp_platform`, with a handler or as a C++20 awaitable |
 | `io/async_sync.hpp` | `io::semaphore`, `semaphore_permit`, `semaphore_waiter`, `io::async_mutex`, `async_mutex_guard`, `async_mutex_waiter`, `io::acquire`, `io::lock` | Semaphore and mutex that callbacks and coroutines wait for (tokio's `Semaphore` and `Mutex`) |
@@ -196,6 +198,10 @@ where, not a tutorial.
 | `io/fd_ops.hpp` | `io::read_some_operation`, `read_operation`, `write_some_operation`, `write_operation`, `accept_operation`, `connect_operation`, `io::async_read_some`, ... | C++17 descriptor and socket operations with completion handlers, run by caller-owned operation objects; nothing allocated |
 | `io/async_fd.hpp` | `io::async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept`, `async_connect` | The same operations as C++20 awaitables |
 | `io/signals.hpp` | `io::signal_set<Reactor>`, `io::wait_signal` | POSIX signals delivered on the reactor through a handler (C++17) or `co_await` (C++20); changes a signal's action only for signals you add |
+| `io/blocking_pool.hpp` | `io::blocking_pool`, `io::blocking_op`, `io::run_blocking` | A fixed set of threads for work that blocks; its result comes back through the reactor |
+| `io/child.hpp` | `io::wait_child_operation`, `io::async_wait_child` | Waits for a `posix::child` to end, through a pidfd or a kqueue |
+| `io/handle_wait.hpp` | `io::handle_waiter`, `io::wait_handle` | Waits on a reactor for a Windows handle to be signaled |
+| `io/file_watch.hpp` | `io::file_watcher`, `io::file_change`, `io::file_events` | Changes of files and directories (inotify, kqueue, `ReadDirectoryChangesW`) |
 | `io/coroutine.hpp` | `io::wait_ready`, `io::sleep_until`, `io::sleep_for`, `io::schedule`, `io::with_timeout`, `io::with_deadline`, `io::when_all`, `io::when_any`, `io::spawn` | C++20 awaitables that let a `task<T>` wait on a reactor, each with an optional `cancel_signal`, plus timeouts and combinators |
 | `hint.hpp` | `hint::spin_loop()` | Architecture spin-wait hint (`pause`/`yield`/...) for busy-wait loops, matching Rust's `std::hint::spin_loop()`; no OS dependency, usable in a freestanding/bare-kernel build |
 | `wait_group.hpp` | `wait_group` | Waits for an unknown-in-advance number of cloned handles to all be dropped, matching crossbeam-utils's `WaitGroup`; built on `shared_ptr` + `futex.hpp` |

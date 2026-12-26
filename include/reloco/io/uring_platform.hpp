@@ -54,6 +54,12 @@
 // The macros, not the kernel version: the headers may be older than the kernel.
 #if defined(IORING_POLL_ADD_MULTI) && defined(IORING_ENTER_EXT_ARG) && defined(__NR_io_uring_setup)
 #define RELOCO_IO_HAS_URING 1
+// Zero-copy send, multishot receive and registered buffer rings came with the headers of 6.0 at the latest.
+#if defined(IORING_CQE_F_NOTIF) && defined(IORING_RECV_MULTISHOT) && defined(IORING_ACCEPT_MULTISHOT)
+#define RELOCO_IO_HAS_URING_STREAMS 1
+#else
+#define RELOCO_IO_HAS_URING_STREAMS 0
+#endif
 
 #include <atomic>
 #include <cerrno>
@@ -70,6 +76,67 @@
 namespace reloco::io {
 
 template <unsigned Entries> struct basic_uring_platform;
+class uring_request;
+
+namespace detail {
+
+template <typename Reactor, typename Queue> class uring_stream;
+
+/** @brief What the ring says of a finished operation (`io_uring_cqe` without its optional tail). */
+struct uring_completion {
+  std::uint64_t user_data;
+  std::int32_t res;
+  std::uint32_t flags;
+};
+
+/**
+ * @brief Takes the completions of a request that has many (a multishot one, `uring_stream.hpp`): called for each, on
+ * the thread that collects them, @p last with the one after which the kernel has let go of the request. Returns
+ * whether it wants more: false makes the platform cancel the request, and true for the last one makes it start the
+ * request again.
+ */
+class uring_sink {
+public:
+  uring_sink(const uring_sink &) = delete;
+  uring_sink &operator=(const uring_sink &) = delete;
+
+protected:
+  using take_fn = bool (*)(uring_sink &, const uring_completion &, bool last) noexcept;
+  explicit uring_sink(take_fn take) noexcept : take_(take) {}
+  ~uring_sink() = default;
+
+private:
+  template <unsigned> friend struct reloco::io::basic_uring_platform;
+  take_fn take_;
+};
+
+/** @brief The parts of a submission that only some requests set. */
+struct uring_extras {
+  value_ptr<uring_sink> sink{};
+  std::uint16_t priority{0};     // ioprio, which holds the flags of accept, recv and send
+  std::uint16_t buffer_group{0}; // with IOSQE_BUFFER_SELECT
+  std::uint8_t entry_flags{0};   // IOSQE_*
+};
+
+} // namespace detail
+
+/** @brief The descriptor of a request: an open one, or a file registered with the ring (`uring_files.hpp`). */
+class uring_fd {
+public:
+  // Implicit, so that requests take a plain descriptor.
+  uring_fd(int fd) noexcept : number_(fd) {} // NOLINT(google-explicit-constructor)
+  /** @brief Slot @p index of the ring's table of registered files. */
+  [[nodiscard]] static uring_fd registered(unsigned index) noexcept { return uring_fd(static_cast<int>(index), true); }
+
+  /** @brief The descriptor, or the slot of a registered file. */
+  [[nodiscard]] int number() const noexcept { return number_; }
+  [[nodiscard]] bool is_registered() const noexcept { return registered_; }
+
+private:
+  uring_fd(int number, bool registered) noexcept : number_(number), registered_(registered) {}
+  int number_;
+  bool registered_{false};
+};
 
 /**
  * @brief One operation for the kernel to carry out, and its outcome. Make one with the named functions, then hand it
@@ -78,32 +145,44 @@ template <unsigned Entries> struct basic_uring_platform;
 class RELOCO_POINTER uring_request {
 public:
   /** @brief Reads up to `buf.size()` bytes at @p offset, or at the descriptor's own position (sockets, pipes). */
-  [[nodiscard]] static uring_request read(int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+  [[nodiscard]] static uring_request read(uring_fd fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
                                           optional<std::uint64_t> offset = nullopt) noexcept {
     return uring_request(IORING_OP_READ, fd, buf.data(), clamp(buf.size()), position(offset), 0);
   }
   /** @brief Writes up to `buf.size()` bytes at @p offset, or at the descriptor's own position. */
-  [[nodiscard]] static uring_request write(int fd, span<const std::byte> buf RELOCO_LIFETIMEBOUND,
+  [[nodiscard]] static uring_request write(uring_fd fd, span<const std::byte> buf RELOCO_LIFETIMEBOUND,
                                            optional<std::uint64_t> offset = nullopt) noexcept {
     return uring_request(IORING_OP_WRITE, fd, buf.data(), clamp(buf.size()), position(offset), 0);
   }
   /** @brief Receives up to `buf.size()` bytes from a socket; @p flags as for `recv(2)`. */
-  [[nodiscard]] static uring_request recv(int fd, span<std::byte> buf RELOCO_LIFETIMEBOUND, int flags = 0) noexcept {
+  [[nodiscard]] static uring_request recv(uring_fd fd, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+                                          int flags = 0) noexcept {
     return uring_request(IORING_OP_RECV, fd, buf.data(), clamp(buf.size()), 0, static_cast<std::uint32_t>(flags));
   }
   /** @brief Sends up to `buf.size()` bytes on a socket. `MSG_NOSIGNAL` is always added: a closed peer gives
    * `broken_pipe`, never `SIGPIPE`. */
-  [[nodiscard]] RELOCO_API static uring_request send(int fd, span<const std::byte> buf RELOCO_LIFETIMEBOUND,
+  [[nodiscard]] RELOCO_API static uring_request send(uring_fd fd, span<const std::byte> buf RELOCO_LIFETIMEBOUND,
                                                      int flags = 0) noexcept;
+#if RELOCO_IO_HAS_URING_STREAMS
+  /**
+   * @brief `send` without copying the data into the kernel (Linux 6.0, TCP and UDP). Worth it from some 10 kB on.
+   *
+   * It finishes once the network no longer needs the buffer: for TCP, when the peer has acknowledged the data.
+   * Cancelling it, or destroying its owner, before that waits for the same thing and blocks the caller. `shutdown` or
+   * a reset of the connection ends the wait.
+   */
+  [[nodiscard]] RELOCO_API static uring_request
+  send_zero_copy(uring_fd fd, span<const std::byte> buf RELOCO_LIFETIMEBOUND, int flags = 0) noexcept;
+#endif
   /** @brief Accepts a connection. The outcome is its descriptor: non-blocking, close-on-exec, and the caller's to
    * close. One that nobody takes is closed with the request. */
-  [[nodiscard]] RELOCO_API static uring_request accept(int fd) noexcept;
+  [[nodiscard]] RELOCO_API static uring_request accept(uring_fd fd) noexcept;
   /** @brief Writes the file's data and metadata to the disk (`fsync`). */
-  [[nodiscard]] static uring_request sync_all(int fd) noexcept {
+  [[nodiscard]] static uring_request sync_all(uring_fd fd) noexcept {
     return uring_request(IORING_OP_FSYNC, fd, nullptr, 0, 0, 0);
   }
   /** @brief Writes the file's data to the disk (`fdatasync`). */
-  [[nodiscard]] static uring_request sync_data(int fd) noexcept {
+  [[nodiscard]] static uring_request sync_data(uring_fd fd) noexcept {
     return uring_request(IORING_OP_FSYNC, fd, nullptr, 0, 0, IORING_FSYNC_DATASYNC);
   }
 
@@ -112,8 +191,8 @@ public:
   uring_request &operator=(uring_request &&) = delete;
   /** @brief Only before it is started: the kernel keeps its address. */
   uring_request(uring_request &&other) noexcept
-      : data_(other.data_), offset_(other.offset_), fd_(other.fd_), length_(other.length_), flags_(other.flags_),
-        result_(other.result_), op_(other.op_), stage_(other.stage_) {
+      : data_(other.data_), offset_(other.offset_), extras_(other.extras_), fd_(other.fd_), length_(other.length_),
+        flags_(other.flags_), result_(other.result_), op_(other.op_), stage_(other.stage_) {
     RELOCO_ASSERT(stage_ != stage::started, "io: uring_request moved while the kernel uses it");
     other.stage_ = stage::taken;
   }
@@ -127,11 +206,13 @@ public:
 
 private:
   template <unsigned> friend struct basic_uring_platform;
+  template <typename, typename> friend class detail::uring_stream;
   enum class stage : std::uint8_t { fresh, started, finished, taken };
 
-  uring_request(std::uint8_t op, int fd, const std::byte *data RELOCO_LIFETIMEBOUND, std::uint32_t length,
-                std::uint64_t offset, std::uint32_t flags) noexcept
-      : data_(data), offset_(offset), fd_(fd), length_(length), flags_(flags), op_(op) {}
+  uring_request(std::uint8_t op, uring_fd fd, const std::byte *data RELOCO_LIFETIMEBOUND, std::uint32_t length,
+                std::uint64_t offset, std::uint32_t flags,
+                const detail::uring_extras &extras = detail::uring_extras()) noexcept
+      : data_(data), offset_(offset), extras_(extras), fd_(fd), length_(length), flags_(flags), op_(op) {}
 
   // The kernel moves at most this much in one call; more would not fit the 32-bit length.
   [[nodiscard]] static constexpr std::uint32_t clamp(std::size_t n) noexcept {
@@ -149,12 +230,14 @@ private:
 
   value_ptr<const std::byte> data_; // the kernel writes through it for a read, whose span is mutable
   std::uint64_t offset_;
-  int fd_;
+  detail::uring_extras extras_;
+  uring_fd fd_;
   std::uint32_t length_;
   std::uint32_t flags_;
   std::int32_t result_{0};
   std::uint8_t op_;
   stage stage_{stage::fresh};
+  bool paused_{false}; // the sink wants no more: do not resume it
 };
 
 /** @brief What a watch on `uring_platform` watches: a descriptor's readiness, or a request. */
@@ -174,13 +257,6 @@ private:
 };
 
 namespace detail {
-
-/** @brief What the ring says of a finished operation (`io_uring_cqe` without its optional tail). */
-struct uring_completion {
-  std::uint64_t user_data;
-  std::int32_t res;
-  std::uint32_t flags;
-};
 
 /**
  * @brief The rings shared with the kernel. `push`, `unsubmitted` and `submit` belong to whoever may submit (the
@@ -207,6 +283,10 @@ public:
   /** @brief The oldest completion not yet collected, if any. */
   [[nodiscard]] RELOCO_API optional<uring_completion> pop() noexcept;
   [[nodiscard]] RELOCO_API bool has_completions() const noexcept;
+  /** @brief `io_uring_register` on this ring. `invalid_argument` also means a kernel that does not know @p what. */
+  RELOCO_UNSAFE("arg points at the count things that operation what reads")
+  RELOCO_API result<void> enroll(unsigned what, const void *arg, unsigned count) const noexcept;
+  [[nodiscard]] bool is_open() const noexcept { return fd_ >= 0; }
 
 private:
   // Pointers into the mapping, valid while map_ is set.
@@ -239,6 +319,8 @@ template <unsigned Entries = RELOCO_IO_URING_ENTRIES> struct basic_uring_platfor
   using request_type = uring_request;
   /** @brief Locks for `basic_reactor<..., multi_threaded>`. */
   using sync = posix_sync;
+  /** @brief Completions the ring holds before the kernel has to set more aside. */
+  static constexpr std::size_t completion_entries = std::size_t{2} * Entries;
   /** @brief `wait` delivers readiness itself (so `cancel` lets a wait in progress finish first). */
   static constexpr bool delivers_in_wait = true;
   /** @brief One thread at a time collects completions, and `detach` has to collect them. */
@@ -251,6 +333,7 @@ template <unsigned Entries = RELOCO_IO_URING_ENTRIES> struct basic_uring_platfor
     posix_sync::mutex submit_lock{};
     bool sleeping{false}; // under submit_lock: a thread is in the kernel, so submit at once
     bool woken{false};    // detach() collected the wakeup: the next wait must not sleep
+    std::atomic<std::uint16_t> next_buffer_group{0};
   };
 
   struct watch_data {
@@ -426,6 +509,15 @@ private:
     return {};
   }
 
+  static result<void> push_cancel(backend_type &b, watch_data &d) noexcept {
+    io_uring_sqe sqe{};
+    sqe.opcode = IORING_OP_ASYNC_CANCEL;
+    sqe.fd = -1;
+    RELOCO_UNSAFE("addr is the union member IORING_OP_ASYNC_CANCEL reads") { sqe.addr = tag_of(d); }
+    sqe.user_data = ignored_tag;
+    return push(b, sqe);
+  }
+
   // Takes a poll or a request back from the kernel: once it returns, the kernel uses neither d nor the buffer. No
   // other thread is in wait() (concurrent_control is false), so this one may collect completions.
   static void withdraw(backend_type &b, watch_data &d) noexcept {
@@ -433,15 +525,10 @@ private:
       return;
     }
     d.cancelling = true;
-    io_uring_sqe sqe{};
-    sqe.opcode = IORING_OP_ASYNC_CANCEL;
-    sqe.fd = -1;
-    RELOCO_UNSAFE("addr is the union member IORING_OP_ASYNC_CANCEL reads") { sqe.addr = tag_of(d); }
-    sqe.user_data = ignored_tag;
-    auto queued = push(b, sqe);
+    auto queued = push_cancel(b, d);
     while (!queued && queued.error() == error::try_again) {
       collect(b, false); // makes room for the kernel to take what is queued
-      queued = push(b, sqe);
+      queued = push_cancel(b, d);
     }
     RELOCO_ASSERT(queued.has_value(), "io: io_uring refused to cancel an operation whose memory it holds");
     while (d.in_kernel) {
@@ -484,6 +571,23 @@ private:
     if (last) {
       d.in_kernel = false;
     }
+#if RELOCO_IO_HAS_URING_STREAMS
+    if (d.request.has_value() && d.request->op_ == IORING_OP_SEND_ZC) {
+      if (!last) {
+        d.request->result_ = cqe.res; // the outcome; a second completion says that the buffer is free
+        return;
+      }
+      if ((cqe.flags & IORING_CQE_F_NOTIF) != 0U) {
+        d.request->finish(d.request->result_);
+        tell(d, io_events::readable(), in_wait);
+        return;
+      }
+    }
+#endif
+    if (d.request.has_value() && d.request->extras_.sink) {
+      feed(b, d, cqe, last, in_wait);
+      return;
+    }
     // Ended without withdraw() asking: a thread that submitted it has exited (the kernel drops a thread's requests
     // with it), or the completion queue was full (a multishot poll stops). Nothing was done, so start it again.
     const bool dropped = cqe.res == -ECANCELED || (cqe.res == -EINTR && d.request.has_value());
@@ -507,6 +611,39 @@ private:
         events |= io_events::error();
       }
     }
+    tell(d, events, in_wait);
+  }
+
+  // A completion of a request that has many: its sink keeps them, and the watch hears only of the last.
+  static void feed(backend_type &b, watch_data &d, const detail::uring_completion &cqe, bool last,
+                   bool in_wait) noexcept {
+    uring_request &q = *d.request;
+    if (last) {
+      q.stage_ = uring_request::stage::taken; // the sink gets the outcome. Before it: it lets its owner start again
+    }
+    RELOCO_UNSAFE("the sink is the object that owns the request; its destructor cancels the watch, and so waits for "
+                  "the request's last completion, before it goes away") {
+      detail::uring_sink &sink = *q.extras_.sink;
+      const bool more = sink.take_(sink, cqe, last);
+      if (!last) {
+        if (!more && !d.cancelling && !q.paused_) {
+          q.paused_ = push_cancel(b, d).has_value(); // if refused for now, the next completion tries again
+        }
+        return;
+      }
+      if (more && !d.cancelling) {
+        q.stage_ = uring_request::stage::fresh;
+        if (start(b, d, d.wanted, d.how)) {
+          return;
+        }
+        q.stage_ = uring_request::stage::taken;
+        (void)sink.take_(sink, detail::uring_completion{cqe.user_data, -EAGAIN, 0}, true);
+      }
+    }
+    tell(d, io_events::readable(), in_wait);
+  }
+
+  static void tell(watch_data &d, io_events events, bool in_wait) noexcept {
     if (d.cancelling) {
       return;
     }
@@ -531,4 +668,5 @@ using uring_platform = basic_uring_platform<>;
 
 #else
 #define RELOCO_IO_HAS_URING 0
+#define RELOCO_IO_HAS_URING_STREAMS 0
 #endif

@@ -234,7 +234,7 @@ template <typename Reactor> struct sig_access {
        const typename Reactor::cancel_signal *cancel RELOCO_LIFETIMEBOUND) noexcept {
     posix_wakeup &wake = s.wake_;
     RELOCO_UNSAFE("reactor_ was taken from the constructor's reactor, which is lifetimebound to the set") {
-      return {*s.reactor_, wake.fd(), sig::wait_op(wake, s.slot_), cancel};
+      return {*s.reactor_, sig::wait_op(wake, s.slot_), cancel};
     }
   }
 #endif

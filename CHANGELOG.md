@@ -57,6 +57,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - io: `task_group`, `try_when_all` (stop at the first error), `semaphore`, `async_mutex`.
 - io: `uring_platform` (Linux `io_uring`) and `iocp_platform` (Windows, the default there). `io_op` and `submit` run
   whole operations on them, regular files included.
+- io: `blocking_pool` and `run_blocking` (work that blocks), `async_wait_child` (child processes) and `wait_handle`
+  (Windows handles), `file_watcher` (inotify, kqueue, `ReadDirectoryChangesW`).
+- io, on `io_uring`: `uring_acceptor` and `uring_receiver` (multishot, with a `uring_buffer_pool`), registered files
+  (`uring_file_table`), and `uring_request::send_zero_copy`.
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
 - `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
   capacity.
@@ -119,7 +123,7 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 - MinGW: the POSIX parts (`c_fd`, io platforms) are no longer selected, and a `tls_provider` slot whose type needs a
   constructor links when several files use it. Timed waits no longer expire at once, and `available_parallelism()`
-  works.
+  works. `shared_mutex` no longer fails when several threads use it for the first time at once.
 - A destroyed `optional` left its storage poisoned for ASan, so reusing it (as coroutine frames do) was reported.
 - Memory errors: `join_handle::detach()`, `thread_scope` closures outliving `scope()`, moved-from `bytes`,
   failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,

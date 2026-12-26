@@ -372,6 +372,11 @@ private:
   bool started_{false};
 };
 
+/** @brief Whether @p Op owns the descriptor it waits on (`static constexpr bool owns_fd = true`), and so closes it when
+ * the next operation replaces it. */
+template <typename Op, typename = void> struct owns_fd : std::false_type {};
+template <typename Op> struct owns_fd<Op, std::void_t<decltype(Op::owns_fd)>> : std::bool_constant<Op::owns_fd> {};
+
 template <typename Reactor> constexpr void check_reactor() noexcept {
   static_assert(std::is_convertible_v<int, typename Reactor::platform_type::source_type>,
                 "io: async_fd operations need a platform whose sources are file descriptors");
@@ -437,6 +442,9 @@ public:
     RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
     busy_.store(true, std::memory_order_release);
     handler_ = std::forward<Handler>(handler);
+    if constexpr (detail::fd::owns_fd<Op>::value) {
+      (void)watch_.cancel(); // before the previous operation closes the descriptor
+    }
     op_.emplace(std::move(op));
     cancel_requested_.store(false, std::memory_order_relaxed);
     state_.store(attempting, std::memory_order_release); // the caller tries first

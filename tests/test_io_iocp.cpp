@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/io/handle_wait.hpp>
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/op.hpp>
 
@@ -277,6 +278,136 @@ TEST(IoIocpThreads, StartAndCancelFromManyThreads) {
     }
     EXPECT_EQ(ended, 3 * rounds);
   }
+}
+
+namespace {
+
+struct event_handle {
+  HANDLE h{nullptr};
+  event_handle() {
+    RELOCO_UNSAFE("makes an auto-reset event of its own") { h = ::CreateEventW(nullptr, FALSE, FALSE, nullptr); }
+    EXPECT_NE(h, nullptr);
+  }
+  ~event_handle() {
+    RELOCO_UNSAFE("h is this object's, closed once") { (void)::CloseHandle(h); }
+  }
+  event_handle(const event_handle &) = delete;
+  event_handle &operator=(const event_handle &) = delete;
+  void set() const {
+    RELOCO_UNSAFE("h is open") { EXPECT_NE(::SetEvent(h), FALSE); }
+  }
+  [[nodiscard]] bool take() const {
+    RELOCO_UNSAFE("h is open") { return ::WaitForSingleObject(h, 0) == WAIT_OBJECT_0; }
+  }
+};
+
+/** Wine's thread pool can take a signal and then forget the wait. */
+bool on_wine() {
+  RELOCO_UNSAFE("ntdll is always loaded, and the names are literals") {
+    const HMODULE ntdll = ::GetModuleHandleW(L"ntdll.dll");
+    return ntdll != nullptr && ::GetProcAddress(ntdll, "wine_get_version") != nullptr;
+  }
+}
+
+task<void> wait_twice(const reactor &r, HANDLE h, const reactor::cancel_signal &stop, std::vector<error> &got) {
+  auto a = co_await io::wait_handle(r, h);
+  got.push_back(error_of(a));
+  auto b = co_await io::wait_handle(r, h, stop);
+  got.push_back(error_of(b));
+}
+
+} // namespace
+
+TEST(IoHandleWaitTest, SignaledBeforeAndDuringTheWait) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  const event_handle e;
+  io::handle_waiter<reactor> w(r);
+  int signaled = 0;
+  const auto count = [&signaled](result<void> v) noexcept { signaled += v ? 1 : 100; };
+  e.set();
+  w.start(e.h, count);
+  EXPECT_TRUE(w.busy());
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(signaled, 1);
+  EXPECT_FALSE(w.busy());
+  w.start(e.h, count);
+  std::thread t([&e] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    e.set();
+  });
+  ASSERT_TRUE(r.run());
+  t.join();
+  EXPECT_EQ(signaled, 2);
+  EXPECT_FALSE(e.take()); // the wait took the signal
+}
+
+TEST(IoHandleWaitTest, CancelLeavesTheSignal) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  const event_handle e;
+  io::handle_waiter<reactor> w(r);
+  error got{};
+  w.start(e.h, [&got](result<void> v) noexcept { got = error_of(v); });
+  w.cancel();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(got, error::operation_canceled);
+  e.set();
+  EXPECT_TRUE(e.take());
+}
+
+TEST(IoHandleWaitTest, CancelledWhileItIsSignaled) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  const event_handle e;
+  for (int i = 0; i < 200; ++i) {
+    io::handle_waiter<reactor> w(r);
+    std::optional<error> got;
+    w.start(e.h, [&got](result<void> v) noexcept { got = error_of(v); });
+    std::thread t([&e] { e.set(); });
+    w.cancel();
+    ASSERT_TRUE(r.run());
+    t.join();
+    ASSERT_TRUE(got.has_value());
+    const bool left = e.take();
+    if (*got == error{}) {
+      EXPECT_FALSE(left) << i; // the wait took it
+    } else {
+      EXPECT_EQ(*got, error::operation_canceled) << i;
+      EXPECT_TRUE(left || on_wine()) << i;
+    }
+  }
+}
+
+TEST(IoHandleWaitTest, DestroyedWhileWaiting) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  const event_handle e;
+  bool handled = false;
+  {
+    io::handle_waiter<reactor> w(r);
+    w.start(e.h, [&handled](result<void>) noexcept { handled = true; });
+    e.set();
+  }
+  ASSERT_TRUE(r.run());
+  EXPECT_FALSE(handled);
+}
+
+TEST(IoHandleWaitTest, Coroutine) {
+  reactor r;
+  ASSERT_TRUE(r.open());
+  const event_handle e;
+  reactor::cancel_signal stop(r);
+  std::vector<error> got;
+  e.set();
+  ASSERT_TRUE(io::spawn(r, wait_twice(r, e.h, stop, got)));
+  std::thread t([&stop] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    (void)stop.emit();
+  });
+  ASSERT_TRUE(r.run());
+  t.join();
+  EXPECT_EQ(got, (std::vector<error>{error{}, error::operation_canceled}));
 }
 
 #endif // RELOCO_IO_HAS_IOCP && RELOCO_HAS_COROUTINES

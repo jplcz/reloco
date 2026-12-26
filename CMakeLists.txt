@@ -608,6 +608,10 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_threads.cpp
         tests/test_io_fd_ops.cpp
         tests/test_io_signals.cpp
+        tests/test_io_blocking.cpp
+        tests/test_io_child.cpp
+        tests/test_io_file_watch.cpp
+        tests/test_io_uring_stream.cpp
         tests/test_codecs.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp
@@ -693,7 +697,11 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_async_fd.cpp
         tests/test_io_structured.cpp
         tests/test_io_uring.cpp
-        tests/test_io_iocp.cpp)
+        tests/test_io_iocp.cpp
+        tests/test_io_blocking.cpp
+        tests/test_io_child.cpp
+        tests/test_io_file_watch.cpp
+        tests/test_io_uring_stream.cpp)
     target_link_libraries(jplcz_reloco_io_coroutine_tests PRIVATE
         jplcz_reloco GTest::gtest_main)
     jplcz_reloco_enable_warnings(jplcz_reloco_io_coroutine_tests)

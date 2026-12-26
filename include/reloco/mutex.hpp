@@ -137,6 +137,9 @@
 #if defined(RELOCO_MUTEX_BACKEND_PTHREAD)
 
 #include <pthread.h>
+#if defined(__MINGW32__)
+#include <sched.h>
+#endif
 #include <time.h>
 #include <unistd.h>
 

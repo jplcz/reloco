@@ -325,6 +325,76 @@ sigs.async_wait([&r](reloco::result<int> signo) noexcept {
   cannot be caught.
 - Threads should not block a signal a set waits for, or no thread receives it.
 
+## Blocking work
+
+`<reloco/io/blocking_pool.hpp>` (C++17, hosted) runs work that cannot help blocking on threads of its own: name
+lookup, a library without an asynchronous interface, a long computation. The outcome comes back through the reactor.
+
+```cpp
+io::blocking_pool pool;
+(void)pool.start(4);                                   // four threads, for any number of reactors
+
+io::blocking_op<reactor, int> op(r, pool);
+op.start([]() noexcept { return slow(); }, [](reloco::result<int> v) noexcept { /* ... */ });
+
+auto v = co_await io::run_blocking(r, pool, [&]() noexcept { return slow(); }, stop);      // C++20
+```
+
+- The pool never grows: work beyond its threads waits in a queue. `start` is the only call that allocates; the work
+  is kept in the operation. `pool.serve()` lends it a thread the program made itself.
+- The work must be Send and `noexcept`. If it returns a `result<T>`, the handler gets that, not a nested one.
+- **Work that has begun cannot be stopped.** Cancelling takes back only work still in the queue, and destroying the
+  operation or the coroutine waits for work that runs. So the work may borrow from the coroutine that awaits it.
+- `pool.stop()`, which the destructor calls, runs what is queued and ends the threads.
+
+## Child processes
+
+`<reloco/io/child.hpp>` (C++17, POSIX) waits for a `posix::child` to end.
+
+```cpp
+io::wait_child_operation<reactor> op(r);
+io::async_wait_child(op, child, [](reloco::result<reloco::posix::exit_status> s) noexcept { /* ... */ });
+
+auto status = co_await io::async_wait_child(r, child, stop);                               // C++20
+```
+
+- It watches a descriptor for that one process (a pidfd on Linux 5.3 or later, a kqueue on the BSDs and macOS), so
+  it works on every platform that watches descriptors and needs no `SIGCHLD` handler. Elsewhere it ends with
+  `unsupported_operation`; run `child.wait()` on a `blocking_pool` instead.
+- Cancelling ends the wait, not the child.
+- Unlike `child::wait`, it leaves the input pipe alone. Close it (`take_input()`) if the child reads to its end.
+
+On Windows, `<reloco/io/handle_wait.hpp>` waits for any handle that gets signaled, a process among them:
+`handle_waiter<reactor>`, and `co_await io::wait_handle(r, process[, cancel])`.
+
+## File changes
+
+`<reloco/io/file_watch.hpp>` (C++17) tells when files and directories change, through inotify, `EVFILT_VNODE` or
+`ReadDirectoryChangesW`.
+
+```cpp
+io::file_watcher<reactor> w(r);
+(void)w.open();
+auto id = w.add(path, io::file_events::created() | io::file_events::removed());
+w.async_next([](reloco::result<io::file_change> c) noexcept { /* c->watch, c->kinds, c->name */ });
+
+auto c = co_await io::next(w, stop);                                                       // C++20
+```
+
+| | Linux | BSDs, macOS | Windows |
+|---|---|---|---|
+| Can watch | anything | anything that opens for reading | directories |
+| An entry of a directory comes or goes | its name | the directory is `modified`, no name | its name |
+| A file in a directory is written | `modified` | not told: watch the file | `modified` |
+| Each watch holds | nothing | an open file | a handle and 4 KiB |
+
+- **Take a change as a hint and look at what is there now.** Changes may be merged or split, and `overflow` says that
+  some were lost.
+- Directories below a watched one are not included.
+- Many programs save a file by renaming a new one over it. A watch on the file then follows the old one, so watch the
+  directory.
+- `c->name` is valid until the next wait starts.
+
 ## Coroutines
 
 `<reloco/io/coroutine.hpp>` (C++20) lets a `reloco::task` wait on the reactor. Each awaitable keeps the watch,
@@ -341,6 +411,11 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `async_accept(r, fd[, cancel])` | `result<int>` | a connection is accepted |
 | `async_connect(r, fd, sockaddr[, cancel])` | `result<void>` | the connection is established |
 | `wait_signal(set[, cancel])` | `result<int>` | a signal of the `signal_set` arrives (`<reloco/io/signals.hpp>`) |
+| `async_wait_child(r, child[, cancel])` | `result<posix::exit_status>` | the [child process](#child-processes) has ended (`<reloco/io/child.hpp>`) |
+| `wait_handle(r, handle[, cancel])` | `result<void>` | the Windows handle is signaled (`<reloco/io/handle_wait.hpp>`) |
+| `next(watcher[, cancel])` | `result<file_change>` | [something changed](#file-changes) (`<reloco/io/file_watch.hpp>`) |
+| `next(acceptor[, cancel])`, `next(receiver[, cancel])` | `result<owned_c_fd>`, `result<uring_buffer>` | a connection or data has arrived ([io_uring streams](#io_uring-streams-and-registered-memory) only) |
+| `run_blocking(r, pool, work[, cancel])` | `result<T>` | the [blocking work](#blocking-work) has returned (`<reloco/io/blocking_pool.hpp>`) |
 | `wait_event(r, ev[, cancel])` | `result<void>` | the event is set (at once if it already is) |
 | `with_timeout(r, d, make[, cancel])`, `with_deadline(r, at, make[, cancel])` | what the wrapped wait yields | the wrapped wait ends, or the time is up: `timed_out` |
 | `when_all(tasks...)` | `tuple<result<T>...>` | every task has finished |
@@ -474,8 +549,8 @@ live inside the reactor, never on the stack. A failed system call is reported as
 ### Whole operations: `io_uring` and IOCP
 
 On these two platforms a watch's source can be a request that the kernel carries out: `uring_request` (`read`,
-`write`, `recv`, `send`, `accept`, `sync_all`, `sync_data`) or `iocp_request` (`read`, `write`, `recv`, `send`,
-`accept`, `connect`). `<reloco/io/op.hpp>` runs them:
+`write`, `recv`, `send`, `send_zero_copy`, `accept`, `sync_all`, `sync_data`) or `iocp_request` (`read`, `write`,
+`recv`, `send`, `accept`, `connect`, `watch_directory`). `<reloco/io/op.hpp>` runs them:
 
 ```cpp
 using request = reactor::platform_type::request_type;
@@ -496,6 +571,37 @@ This is how to read regular files without blocking the loop, which readiness can
 - On `iocp_platform` those three do not compile. Open handles for overlapped I/O, and use each with one reactor only.
 - With `multi_threaded`, starting and cancelling wake the waiting thread first, as on poll. One single-threaded
   reactor per thread scales better.
+
+### `io_uring` streams and registered memory
+
+These need `uring_platform` and a newer kernel, and save system calls and memory when there are many connections.
+
+```cpp
+io::uring_buffer_pool pool;
+(void)pool.open(r, 256, 4096);                       // buffers the kernel picks from, for all receivers
+
+io::uring_acceptor<reactor> clients(r, listen_fd);   // one request, any number of connections
+clients.async_next([](reloco::result<reloco::owned_c_fd> c) noexcept { /* ... */ });
+
+io::uring_receiver<reactor> in(r, fd, pool);         // one request, any amount of data
+auto got = co_await io::next(in, stop);              // result<uring_buffer>; empty at the end
+```
+
+| | Header | Linux |
+|---|---|---|
+| `uring_acceptor`, `uring_receiver`, `uring_buffer_pool` | `uring_stream.hpp` | 5.19 to accept, 6.0 to receive |
+| `uring_file_table`, `uring_file`: requests that skip the descriptor lookup | `uring_files.hpp` | 5.19 |
+| `request::send_zero_copy` | `uring_platform.hpp` | 6.0 |
+
+- An acceptor or receiver keeps going between the waits: what arrives is kept and handed out in order. While it
+  runs, `run()` does not return; `stop()` ends it, and the next wait starts it again.
+- A receiver holds no buffer while nothing arrives, so the pool can be much smaller than one buffer per connection.
+  `uring_buffer` gives its buffer back when it dies. While all of them are held, a wait ends with `capacity_exceeded` and the
+  data stays in the socket.
+- An acceptor with `Backlog` (64) connections waiting stops accepting; the rest wait in the listener's backlog.
+- `send_zero_copy` finishes once the network no longer needs the buffer: for TCP, when the peer has acknowledged the
+  data. Cancelling it, or destroying its owner, waits for that too.
+- A pool, a table and everything using them must be gone before the reactor is closed.
 
 ### Choosing the platform
 

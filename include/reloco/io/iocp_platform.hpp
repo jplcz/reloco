@@ -177,6 +177,16 @@ public:
     return r;
   }
 
+  /**
+   * @brief Waits until something changes in directory @p dir (opened overlapped, with `FILE_LIST_DIRECTORY`): fills
+   * @p buf, aligned for a `DWORD`, with `FILE_NOTIFY_INFORMATION` records. @p filter as for `ReadDirectoryChangesW`.
+   * The outcome is the bytes filled; 0 if there were more changes than fit. `file_watch.hpp` builds on it.
+   */
+  [[nodiscard]] static iocp_request watch_directory(HANDLE dir RELOCO_LIFETIMEBOUND,
+                                                    span<std::byte> buf RELOCO_LIFETIMEBOUND, DWORD filter) noexcept {
+    return iocp_request(op::watch, dir, buf.data(), clamp(buf.size()), 0, filter);
+  }
+
   iocp_request(const iocp_request &) = delete;
   iocp_request &operator=(const iocp_request &) = delete;
   iocp_request &operator=(iocp_request &&) = delete;
@@ -192,7 +202,7 @@ public:
 
 private:
   friend struct iocp_platform;
-  enum class op : std::uint8_t { read, write, recv, send, accept, connect };
+  enum class op : std::uint8_t { read, write, recv, send, accept, connect, watch };
   enum class stage : std::uint8_t { fresh, started, finished, taken };
 
   iocp_request(op what, HANDLE h RELOCO_LIFETIMEBOUND, std::byte *data RELOCO_LIFETIMEBOUND, DWORD length,
@@ -210,7 +220,7 @@ private:
   [[nodiscard]] static DWORD clamp(std::size_t n) noexcept {
     return n > 0x7FFFF000U ? 0x7FFFF000U : static_cast<DWORD>(n);
   }
-  [[nodiscard]] bool on_socket() const noexcept { return op_ != op::read && op_ != op::write; }
+  [[nodiscard]] bool on_socket() const noexcept { return op_ != op::read && op_ != op::write && op_ != op::watch; }
 
   /** @brief Hands it to Windows. @return 0 if a completion will come, otherwise why it failed at once. */
   RELOCO_API DWORD begin() noexcept;
@@ -271,7 +281,8 @@ struct iocp_platform {
   static reloco::instant now(backend_type &) noexcept { return reloco::instant::now(); }
 
   template <typename Watch>
-  static result<void> attach(backend_type &b, Watch &w, source_type source, interest, trigger how) noexcept {
+  static result<void> attach(backend_type &b, Watch &w, source_type source RELOCO_LIFETIME_CAPTURE_BY(w), interest,
+                             trigger how) noexcept {
     if (how != trigger::oneshot) {
       return reloco::unexpected(error::unsupported_operation); // a request finishes once
     }

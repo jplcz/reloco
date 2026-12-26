@@ -46,6 +46,11 @@ RELOCO_API error from_code(DWORD code) noexcept {
   case ERROR_WORKING_SET_QUOTA:
   case WSAENOBUFS:
     return error::resource_exhausted;
+  case ERROR_FILE_NOT_FOUND:
+  case ERROR_PATH_NOT_FOUND:
+    return error::not_found;
+  case ERROR_DIRECTORY:
+    return error::not_a_directory;
   case ERROR_ACCESS_DENIED:
   case WSAEACCES:
     return error::permission_denied;
@@ -162,6 +167,10 @@ RELOCO_API void iocp_request::finish(DWORD code, DWORD bytes) noexcept {
     outcome_ = std::size_t{0}; // the end, as read() says it elsewhere
     return;
   }
+  if (op_ == op::watch && code == ERROR_NOTIFY_ENUM_DIR) {
+    outcome_ = std::size_t{0}; // more changes than fit
+    return;
+  }
   outcome_ = reloco::unexpected(detail::windows::from_code(code));
 }
 
@@ -223,6 +232,11 @@ RELOCO_API DWORD iocp_request::begin() noexcept {
       return begin_accept();
     case op::connect:
       return begin_connect();
+    case op::watch:
+      return ::ReadDirectoryChangesW(handle_, data_, length_, FALSE, flags, nullptr, &block_.overlapped, nullptr) !=
+                     FALSE
+                 ? 0
+                 : ::GetLastError();
     }
   }
   return ERROR_INVALID_FUNCTION;

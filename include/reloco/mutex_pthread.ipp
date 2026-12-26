@@ -76,6 +76,25 @@ RELOCO_API bool recursive_mutex::try_lock() const & noexcept {
   }
 }
 
+namespace detail {
+/**
+ * @brief Runs @p lock, which locks a `pthread_rwlock_t`, and returns what it returned.
+ *
+ * MinGW's winpthreads creates a statically initialized rwlock on first use, and until it has, other threads get
+ * `EINVAL` for the lock: they try again. No other `EINVAL` can come from a live lock.
+ */
+template <typename Lock> int rwlock_acquire(Lock &&lock) noexcept {
+  int r = lock();
+#if defined(__MINGW32__)
+  while (r == EINVAL) {
+    (void)sched_yield();
+    r = lock();
+  }
+#endif
+  return r;
+}
+} // namespace detail
+
 RELOCO_API shared_mutex::~shared_mutex() noexcept {
   RELOCO_UNSAFE("handle_ is this object's own pthread object, initialized with the object; nothing holds it any "
                 "more (a destroyed lock has no guard left: guards borrow it)") {
@@ -85,7 +104,7 @@ RELOCO_API shared_mutex::~shared_mutex() noexcept {
 
 RELOCO_API void shared_mutex::lock() const & noexcept {
   RELOCO_UNSAFE("handle_ is this object's own pthread object, initialized with the object") {
-    const int r = pthread_rwlock_wrlock(&handle_);
+    const int r = detail::rwlock_acquire([this]() noexcept { return pthread_rwlock_wrlock(&handle_); });
     RELOCO_ASSERT(r == 0, "pthread_rwlock_wrlock failed");
   }
 }
@@ -100,13 +119,13 @@ RELOCO_API void shared_mutex::unlock() const & noexcept {
 
 RELOCO_API bool shared_mutex::try_lock() const & noexcept {
   RELOCO_UNSAFE("handle_ is this object's own pthread object, initialized with the object") {
-    return pthread_rwlock_trywrlock(&handle_) == 0;
+    return detail::rwlock_acquire([this]() noexcept { return pthread_rwlock_trywrlock(&handle_); }) == 0;
   }
 }
 
 RELOCO_API void shared_mutex::lock_shared() const & noexcept {
   RELOCO_UNSAFE("handle_ is this object's own pthread object, initialized with the object") {
-    const int r = pthread_rwlock_rdlock(&handle_);
+    const int r = detail::rwlock_acquire([this]() noexcept { return pthread_rwlock_rdlock(&handle_); });
     RELOCO_ASSERT(r == 0, "pthread_rwlock_rdlock failed");
   }
 }
@@ -121,7 +140,7 @@ RELOCO_API void shared_mutex::unlock_shared() const & noexcept {
 
 RELOCO_API bool shared_mutex::try_lock_shared() const & noexcept {
   RELOCO_UNSAFE("handle_ is this object's own pthread object, initialized with the object") {
-    return pthread_rwlock_tryrdlock(&handle_) == 0;
+    return detail::rwlock_acquire([this]() noexcept { return pthread_rwlock_tryrdlock(&handle_); }) == 0;
   }
 }
 
