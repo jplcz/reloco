@@ -39,10 +39,10 @@
  *   (park.ipp) are `RELOCO_API`-guarded the same way; the latter keeps the
  *   per-thread parker slot here, so every module parks and unparks through
  *   one parker per thread.
- * - The codecs' bodies (`base64.ipp`, `inflate.ipp`, `lz4.ipp`) are `RELOCO_API` functions too: including
- *   base64.hpp, inflate.hpp and lz4.hpp here emits them once, into the library. So are the CBOR/JSON
- *   readers, writers and `json` value (`cbor.ipp`, `json_stream.ipp`, `json.ipp`); their float conversions stay
- *   inline in the headers, so `RELOCO_ENABLE_FLOAT` is chosen by each consumer, not by the library build.
+ * - The codecs' bodies (`base64.ipp`, `deflate.ipp`, `inflate.ipp`, `lz4.ipp`) are `RELOCO_API` functions too:
+ * including base64.hpp, inflate.hpp and lz4.hpp here emits them once, into the library. So are the CBOR/JSON readers,
+ * writers and `json` value (`cbor.ipp`, `json_stream.ipp`, `json.ipp`); their float conversions stay inline in the
+ * headers, so `RELOCO_ENABLE_FLOAT` is chosen by each consumer, not by the library build.
  * - When `RELOCO_ENABLE_FAULT_INJECTION` is defined, fault_injection.hpp's
  *   shared-stack root accessors (`detail::fault_root_head()`/
  *   `detail::fault_root_set_head()`, see fault_injection.ipp) are emitted
@@ -141,7 +141,9 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "arena_allocator.hpp"
 #include "base64.hpp"
 #include "cbor.hpp"
+#include "civil_time.hpp"
 #include "default_allocator.hpp"
+#include "deflate.hpp"
 #include "error.hpp"
 #include "fault_injection.hpp"
 #include "heap_allocator.hpp"
@@ -167,3 +169,4 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "thread.hpp"
 #include "tls_slot_vector.hpp"
 #include "tlsf_allocator.hpp"
+#include "url.hpp"

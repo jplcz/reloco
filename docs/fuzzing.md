@@ -15,11 +15,13 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | Harness | Covers | Checks beyond "no crash" |
 |---|---|---|
 | `fuzz_inflate` | `inflate`, `zlib_decompress`, `gzip_decompress`, `gzip_uncompressed_size` | A successful decode needs exactly `produced` bytes of output; **differential against zlib** (same result, same bytes); zlib-compressed payloads (every level, strategy, window and container) decode back exactly |
+| `fuzz_deflate` | `deflate`, `zlib_compress`, `gzip_compress` | `deflate_bound` is enough; `inflate.hpp` **and zlib** read the same bytes back; less room is `capacity_exceeded` |
 | `fuzz_lz4` | LZ4 blocks, frames, legacy streams, compression | Exact output sizing; **differential against liblz4** for blocks; reloco's blocks and frames decode with liblz4 and liblz4's blocks with reloco |
 | `fuzz_data_stream` | `json_reader`, `cbor_reader`, `json_writer`, `cbor_writer` | Decoded strings never exceed the input; reader errors are final; `skip()` leaves the container; the events read, written back and read again are the same |
 | `fuzz_json_value`, `fuzz_json_value_float` | `json::parse`, `json::from_cbor`, `dump`, `to_cbor`, `try_clone` (without and with `RELOCO_ENABLE_FLOAT`) | Allocation failures injected at any point; nothing leaks; each conversion fails only in the ways it may; values read back equal |
 | `fuzz_toml` | `toml_document`, `parse_toml`, `read_toml` | Only documented errors, at a place inside the text; no key twice; written back as TOML the document reads the same; allocation failures injected |
 | `fuzz_net_address` | `ipv4_address`, `ipv6_address`, `socket_address` | Text round-trips; **differential against `inet_pton` and `inet_ntop`** |
+| `fuzz_url` | `url_view`, `resolve_url`, percent escapes, `civil_time` | The parts put together are the URL; what resolves is a URL, and is stable when resolved again; escapes and dates round-trip |
 | `fuzz_path` | `path_view`, `path_buf` | Against a model that splits at `/`: components from both ends, parents, names, extensions, prefixes, joining, normalizing |
 | `fuzz_framing` | the formats of `io/buffered.hpp` (lines, delimiters, length prefixes), `append_frame` | However the stream is cut, the messages and the final error are those of a model that sees it whole |
 | `fuzz_http` | `http.hpp`: heads, body framing, `body_decoder`, `head_writer`, `chunk_header` | However the stream is cut, the messages and the final error are the same; a parsed head is written and parsed back; a body sent in chunks is read back |

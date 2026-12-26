@@ -8,6 +8,7 @@
 #include "reloco/lifetime.hpp"
 #include <array>
 #include <gtest/gtest.h>
+#include <reloco/deflate.hpp>
 #include <reloco/inflate.hpp>
 #include <reloco/lz4.hpp>
 
@@ -114,6 +115,46 @@ TEST_F(CodecInteropTest, InflateReadsEverythingZlibWrites) {
             ASSERT_EQ(r.value().consumed, packed.size());
             ASSERT_TRUE(same(out, data, n));
           }
+        }
+      }
+    }
+  }
+}
+
+TEST_F(CodecInteropTest, ZlibReadsEverythingDeflateWrites) {
+  RELOCO_UNSAFE("test code: buffers passed to C functions are live and sized for the call; the workspaces are used by "
+                "this test's one thread") {
+    static reloco::deflate_workspace large;
+    static reloco::basic_deflate_workspace<9> small;
+    std::mt19937 rng(2);
+    for (int t = 0; t < 200; ++t) {
+      const std::size_t n = t % 7 == 0 ? rng() % 200000 : rng() % 5000;
+      const buffer data = sample(rng, t, n);
+      for (const auto level :
+           {reloco::deflate_level::fastest, reloco::deflate_level::balanced, reloco::deflate_level::smallest}) {
+        for (const int kind : {0, 1, 2, 3}) {
+          buffer packed(reloco::deflate_bound(n) + 1);
+          const auto in = in_span(data, n);
+          const auto size = kind == 0   ? reloco::deflate(in, out_span(packed), large, level)
+                            : kind == 1 ? reloco::zlib_compress(in, out_span(packed), large, level)
+                            : kind == 2 ? reloco::gzip_compress(in, out_span(packed), large, level)
+                                        : reloco::zlib_compress(in, out_span(packed), small, level);
+          ASSERT_TRUE(size);
+          buffer out(n + 1);
+          z_stream z{};
+          ASSERT_EQ(inflateInit2(&z, kind == 0 ? -15 : kind == 1 ? 15 : kind == 2 ? 31 : 9), Z_OK);
+          z.next_in = packed.data();
+          z.avail_in = static_cast<uInt>(*size);
+          z.next_out = out.data();
+          z.avail_out = static_cast<uInt>(out.size());
+          const int r = inflate(&z, Z_FINISH);
+          const uLong written = z.total_out;
+          const uInt left = z.avail_in;
+          inflateEnd(&z);
+          ASSERT_EQ(r, Z_STREAM_END) << "t=" << t << " kind=" << kind;
+          ASSERT_EQ(written, n);
+          ASSERT_EQ(left, 0U);
+          ASSERT_TRUE(same(out, data, n));
         }
       }
     }

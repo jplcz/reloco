@@ -22,7 +22,16 @@ RELOCO_API array<char, 28> accept_for(string_view key) noexcept {
   const span<std::byte> all = text.as_span();
   all.first(used.size()).copy_from(used.as_bytes());
   all.subspan(used.size(), suffix.size()).copy_from(suffix.as_bytes());
-  const array<std::byte, 20> hash = reloco::detail::sha1(span<const std::byte>(all).first(used.size() + suffix.size()));
+  const span<const std::byte> input = span<const std::byte>(all).first(used.size() + suffix.size());
+  sha1_digest hash{};
+  if (const result<sha1_digest> made = sha1(input)) {
+    hash = *made;
+  } else { // a library may refuse SHA-1, but the handshake is no secret and asks for nothing else
+    reloco::detail::soft_hash own;
+    own.begin(reloco::detail::hash_kind::sha1);
+    own.update(input);
+    own.finish(hash.as_span());
+  }
   array<char, 28> out{};
   (void)base64_encode(hash.as_span(), out.as_span());
   return out;

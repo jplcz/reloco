@@ -1,0 +1,462 @@
+// SPDX-FileCopyrightText: 2026 Jarosław Pelczar
+//
+// SPDX-License-Identifier: BSD-2-Clause
+
+// io/http_client.hpp, against servers on threads of their own. Built as C++17 and as C++20.
+
+#include <gtest/gtest.h>
+
+#include <reloco/io/coroutine.hpp>
+#include <reloco/io/http_client.hpp>
+#include <reloco/io/platform.hpp>
+
+#if RELOCO_IO_HAS_DEFAULT_PLATFORM && RELOCO_IO_HAS_SOCKETS
+
+#include <atomic>
+#include <functional>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+namespace {
+
+namespace http = reloco::http;
+namespace io = reloco::io;
+namespace net = reloco::net;
+using reloco::duration;
+using reloco::error;
+using reloco::result;
+using reloco::span;
+using reloco::string_view;
+using reactor = io::reactor;
+using shared_reactor = io::basic_reactor<io::default_platform, io::multi_threaded>;
+
+std::string str(string_view s) { return {s.begin(), s.end()}; }
+string_view sv(const std::string &s) { return {s.data(), s.size()}; }
+
+struct answer {
+  std::string text;
+  bool close{false};
+};
+
+/** Answers every request with what @p respond gives for it: head and body as one text. */
+class server {
+public:
+  explicit server(std::function<answer(const std::string &)> respond) : respond_(std::move(respond)) {
+    auto l = net::tcp_listener::bind(net::socket_address(net::ipv4_address::loopback(), 0));
+    EXPECT_TRUE(l);
+    const auto at = l->local_address();
+    EXPECT_TRUE(at);
+    port = at->port();
+    accepts_ = std::thread([this, on = std::move(*l)]() {
+      for (;;) {
+        auto c = on.accept();
+        if (!c || ending_) {
+          break;
+        }
+        ++connections;
+        const std::lock_guard<std::mutex> g(lock_);
+        talks_.emplace_back([this, s = std::move(c->stream)]() { talk(s); });
+      }
+    });
+  }
+  ~server() {
+    ending_ = true;
+    (void)net::tcp_stream::connect(net::socket_address(net::ipv4_address::loopback(), port));
+    accepts_.join();
+    for (auto &t : talks_) {
+      t.join();
+    }
+  }
+  server(const server &) = delete;
+  server &operator=(const server &) = delete;
+  [[nodiscard]] std::string url(const std::string &path) const {
+    return "http://127.0.0.1:" + std::to_string(port) + path;
+  }
+
+  std::uint16_t port{0};
+  std::atomic<int> connections{0};
+
+private:
+  void talk(const net::tcp_stream &s) {
+    EXPECT_TRUE(s.set_read_timeout(duration::from_millis(100)));
+    std::string in;
+    reloco::array<std::byte, 4096> buf{};
+    while (!ending_) {
+      std::size_t end = in.find("\r\n\r\n");
+      if (end != std::string::npos) {
+        end += 4;
+        const std::size_t length = in.find("Content-Length: ");
+        end += length < end ? std::stoul(in.substr(length + 16)) : 0;
+      }
+      if (end != std::string::npos && in.size() >= end) {
+        const answer a = respond_(in.substr(0, end));
+        in.erase(0, end);
+        if (!s.write_all(sv(a.text).as_bytes()) || a.close) {
+          return;
+        }
+        continue;
+      }
+      const auto n = s.read(buf);
+      if (n && *n == 0) {
+        return;
+      }
+      if (!n && n.error() != error::try_again && n.error() != error::timed_out) {
+        return;
+      }
+      in += n ? str(string_view::from_bytes(buf.as_span().first(*n))) : std::string();
+    }
+  }
+
+  std::function<answer(const std::string &)> respond_;
+  std::atomic<bool> ending_{false};
+  std::mutex lock_{};
+  std::vector<std::thread> talks_{};
+  std::thread accepts_{};
+};
+
+answer ok(const std::string &body, const std::string &headers = "") {
+  return {"HTTP/1.1 200 OK\r\n" + headers + "Content-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body};
+}
+answer redirect(int status, const std::string &to) {
+  return {"HTTP/1.1 " + std::to_string(status) + " Go\r\nLocation: " + to + "\r\nContent-Length: 4\r\n\r\ngone"};
+}
+
+class IoHttpClientTest : public ::testing::Test {
+protected:
+  using dialer_type = io::tcp_dialer<reactor>;
+  void SetUp() override {
+    ASSERT_TRUE(r.open());
+    ASSERT_TRUE(pool.start(1));
+    options.timeout = duration::from_secs(20);
+  }
+  result<io::http_response> fetch(const io::http_client<dialer_type> &client, const io::http_request &request) const {
+    io::http_fetch<dialer_type> op(client);
+    reloco::optional<result<io::http_response>> out;
+    op.start(request, [&out](result<io::http_response> got) noexcept { out.emplace(std::move(got)); });
+    EXPECT_TRUE(op.busy());
+    EXPECT_TRUE(r.run());
+    EXPECT_FALSE(op.busy());
+    return std::move(*out);
+  }
+  result<io::http_response> get(const io::http_client<dialer_type> &client, const std::string &url) const {
+    io::http_request request;
+    request.url = sv(url);
+    return fetch(client, request);
+  }
+  /** The body, or the error's name. */
+  static std::string text(const result<io::http_response> &got) {
+    return got ? str(got->text()) : std::string(reloco::error_name(got.error()));
+  }
+
+  reactor r;
+  io::blocking_pool pool;
+  dialer_type dialer{r, pool};
+  io::http_client_options options{};
+};
+
+TEST_F(IoHttpClientTest, FetchesAndReuses) {
+  const server s([](const std::string &q) { return ok(q, "X-Answer: 42\r\n"); });
+  const io::http_client<dialer_type> client(r, dialer, options);
+  const reloco::array<http::header, 1> headers{{{"Accept", "text/plain"}}};
+  const std::string url = s.url("?a=b#part");
+  io::http_request request;
+  request.url = sv(url);
+  request.headers = headers.as_span();
+  const auto got = fetch(client, request);
+  ASSERT_TRUE(got);
+  EXPECT_EQ(got->status(), 200U);
+  EXPECT_TRUE(got->ok());
+  EXPECT_EQ(got->headers().find("x-answer"), string_view("42"));
+  EXPECT_EQ(str(got->url()), url);
+  EXPECT_EQ(text(got), "GET /?a=b HTTP/1.1\r\nHost: 127.0.0.1:" + std::to_string(s.port) +
+                           "\r\nUser-Agent: reloco\r\nAccept: text/plain\r\n\r\n");
+  EXPECT_EQ(client.idle_connections(), 1U);
+  EXPECT_TRUE(get(client, s.url("/2")));
+  EXPECT_TRUE(get(client, s.url("/3")));
+  EXPECT_EQ(s.connections, 1);
+
+  request.method = "POST";
+  request.body = string_view("some data").as_bytes();
+  EXPECT_NE(text(fetch(client, request)).find("Content-Length: 9\r\n\r\nsome data"), std::string::npos);
+  EXPECT_EQ(s.connections, 2); // not on one that may just be closing
+  EXPECT_EQ(client.idle_connections(), 2U);
+  request.repeatable = true;
+  EXPECT_TRUE(fetch(client, request));
+  EXPECT_EQ(s.connections, 2);
+  client.close_idle();
+  EXPECT_EQ(client.idle_connections(), 0U);
+}
+
+TEST_F(IoHttpClientTest, ServersThatClose) {
+  int n = 0;
+  const server s([&n](const std::string &) {
+    ++n;
+    answer a = ok(std::to_string(n));
+    a.close = true; // without having said so
+    return a;
+  });
+  const io::http_client<dialer_type> client(r, dialer, options);
+  EXPECT_EQ(text(get(client, s.url("/"))), "1");
+  EXPECT_EQ(text(get(client, s.url("/"))), "2"); // on a new connection, after the old one failed
+  EXPECT_EQ(s.connections, 2);
+
+  const server silent([](const std::string &) { return answer{"", true}; });
+  EXPECT_EQ(get(client, silent.url("/")).error(), error::connection_reset);
+  EXPECT_EQ(silent.connections, 1); // no second try on a new one
+}
+
+TEST_F(IoHttpClientTest, KindsOfResponses) {
+  const server s([](const std::string &q) -> answer {
+    if (q.find("/chunked") != std::string::npos) {
+      return {"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"};
+    }
+    if (q.find("/until-closed") != std::string::npos) {
+      return {"HTTP/1.1 200 OK\r\n\r\nall of it", true};
+    }
+    if (q.find("/announced") != std::string::npos) {
+      return {"HTTP/1.1 103 Early Hints\r\nLink: x\r\n\r\nHTTP/1.1 204 No Content\r\n\r\n"};
+    }
+    if (q.find("/cut") != std::string::npos) {
+      return {"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc", true};
+    }
+    if (q.find("/nonsense") != std::string::npos) {
+      return {"what?\r\n\r\n", true};
+    }
+    if (q.find("HEAD") == 0) {
+      return {"HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n"};
+    }
+    return {"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nno"};
+  });
+  options.connection.max_body = 9;
+  const io::http_client<dialer_type> client(r, dialer, options);
+  EXPECT_EQ(text(get(client, s.url("/chunked"))), "abcde");
+  EXPECT_EQ(text(get(client, s.url("/until-closed"))), "all of it");
+  const auto announced = get(client, s.url("/announced"));
+  ASSERT_TRUE(announced);
+  EXPECT_EQ(announced->status(), 204U);
+  EXPECT_EQ(get(client, s.url("/cut")).error(), error::message_too_large); // 10 are more than 9
+  EXPECT_EQ(get(client, s.url("/nonsense")).error(), error::bad_message);
+  const auto missing = get(client, s.url("/x"));
+  ASSERT_TRUE(missing);
+  EXPECT_EQ(missing->status(), 404U);
+  EXPECT_FALSE(missing->ok());
+  io::http_request head;
+  const std::string url = s.url("/y");
+  head.method = "HEAD";
+  head.url = sv(url);
+  EXPECT_EQ(text(fetch(client, head)), "");
+  options.connection.max_body = 10;
+  const io::http_client<dialer_type> larger(r, dialer, options);
+  EXPECT_EQ(get(larger, s.url("/cut")).error(), error::out_of_bounds);
+}
+
+TEST_F(IoHttpClientTest, Redirects) {
+  const server other([](const std::string &q) { return ok(q); });
+  const server s([&other](const std::string &q) -> answer {
+    const std::string path = q.substr(q.find(' ') + 1, q.find(" HTTP") - q.find(' ') - 1);
+    if (path == "/a/1") {
+      return redirect(302, "../b?x");
+    }
+    if (path == "/307") {
+      return redirect(307, "/end");
+    }
+    if (path == "/other") {
+      return redirect(301, other.url("/there"));
+    }
+    if (path == "/loop") {
+      return redirect(302, "/loop");
+    }
+    if (path == "/bad") {
+      return redirect(302, "mailto:x");
+    }
+    return ok(q);
+  });
+  const io::http_client<dialer_type> client(r, dialer, options);
+  const auto first = get(client, s.url("/a/1"));
+  EXPECT_EQ(text(first).rfind("GET /b?x HTTP", 0), 0U) << text(first);
+  EXPECT_EQ(str(first->url()), s.url("/b?x"));
+  EXPECT_EQ(s.connections, 1);
+  EXPECT_EQ(get(client, s.url("/loop")).error(), error::symlink_loop);
+  EXPECT_EQ(get(client, s.url("/bad")).error(), error::invalid_argument);
+
+  const reloco::array<http::header, 3> headers{
+      {{"Authorization", "secret"}, {"Content-Type", "text/plain"}, {"X-Other", "1"}}};
+  std::string url = s.url("/307");
+  io::http_request post;
+  post.method = "POST";
+  post.url = sv(url);
+  post.headers = headers.as_span();
+  post.body = string_view("data").as_bytes();
+  const std::string kept = text(fetch(client, post));
+  EXPECT_EQ(kept.rfind("POST /end HTTP", 0), 0U) << kept;
+  EXPECT_NE(kept.find("Authorization: secret"), std::string::npos);
+  EXPECT_NE(kept.find("\r\n\r\ndata"), std::string::npos);
+  url = s.url("/other");
+  post.url = sv(url);
+  const std::string moved = text(fetch(client, post));
+  EXPECT_EQ(moved.rfind("GET /there HTTP", 0), 0U) << moved;
+  EXPECT_EQ(moved.find("Authorization"), std::string::npos);
+  EXPECT_EQ(moved.find("Content-Type"), std::string::npos);
+  EXPECT_EQ(moved.find("data"), std::string::npos);
+  EXPECT_NE(moved.find("X-Other: 1"), std::string::npos);
+
+  options.max_redirects = 0;
+  const io::http_client<dialer_type> stays(r, dialer, options);
+  const auto itself = get(stays, s.url("/loop"));
+  ASSERT_TRUE(itself);
+  EXPECT_EQ(itself->status(), 302U);
+  EXPECT_EQ(text(itself), "gone");
+}
+
+TEST_F(IoHttpClientTest, WhatCannotBeFetched) {
+  const io::http_client<dialer_type> client(r, dialer, options);
+  EXPECT_EQ(get(client, "not a url").error(), error::invalid_argument);
+  EXPECT_EQ(get(client, "https://127.0.0.1/").error(), error::protocol_not_supported);
+  EXPECT_EQ(get(client, "ftp://127.0.0.1/").error(), error::protocol_not_supported);
+  std::uint16_t closed = 0;
+  {
+    closed = server([](const std::string &) { return answer{}; }).port;
+  }
+  EXPECT_EQ(get(client, "http://127.0.0.1:" + std::to_string(closed) + "/").error(), error::connection_refused);
+
+  const server s([](const std::string &q) { return ok(q); });
+  const std::string url = s.url("/");
+  io::http_request request;
+  request.url = sv(url);
+  const reloco::array<http::header, 1> own_length{{{"Content-Length", "5"}}};
+  const reloco::array<http::header, 1> split{{{"X", "a\r\nY: b"}}};
+  for (const auto &headers : {own_length, split}) {
+    request.headers = headers.as_span();
+    EXPECT_EQ(fetch(client, request).error(), error::invalid_argument);
+  }
+}
+
+TEST_F(IoHttpClientTest, TimeLimitAndCancel) {
+  const server s([](const std::string &) { return answer{"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhel"}; });
+  options.timeout = duration::from_millis(80);
+  const io::http_client<dialer_type> client(r, dialer, options);
+  EXPECT_EQ(get(client, s.url("/")).error(), error::timed_out);
+
+  options.timeout = reloco::nullopt;
+  const io::http_client<dialer_type> patient(r, dialer, options);
+  io::http_fetch<dialer_type> op(patient);
+  reactor::cancel_signal stop(r);
+  const std::string url = s.url("/");
+  io::http_request request;
+  request.url = sv(url);
+  error e{};
+  const auto note = [&e](result<io::http_response> got) noexcept { e = got ? error{} : got.error(); };
+  op.start(request, note, stop);
+  EXPECT_TRUE(r.run_for(duration::from_millis(50)));
+  EXPECT_TRUE(op.busy());
+  stop.emit();
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+  e = error{};
+  op.start(request, note, stop); // emitted before
+  EXPECT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+  {
+    io::http_fetch<dialer_type> dropped(patient);
+    dropped.start(request, [](result<io::http_response>) noexcept { ADD_FAILURE(); });
+    EXPECT_TRUE(r.run_for(duration::from_millis(30)));
+  }
+  EXPECT_TRUE(r.run());
+}
+
+TEST_F(IoHttpClientTest, KeepsOnlySoMany) {
+  const server a([](const std::string &q) { return ok(q); });
+  const server b([](const std::string &q) { return ok(q); });
+  options.max_idle = 1;
+  options.idle = duration::from_millis(60);
+  const io::http_client<dialer_type> client(r, dialer, options);
+  EXPECT_TRUE(get(client, a.url("/")));
+  EXPECT_TRUE(get(client, b.url("/")));
+  EXPECT_EQ(client.idle_connections(), 1U);
+  EXPECT_TRUE(get(client, b.url("/")));
+  EXPECT_EQ(b.connections, 1);
+  std::this_thread::sleep_for(std::chrono::milliseconds(80));
+  EXPECT_TRUE(get(client, b.url("/")));
+  EXPECT_EQ(b.connections, 2);
+}
+
+#if RELOCO_HAS_COROUTINES
+
+TEST_F(IoHttpClientTest, OneConnectionInPieces) {
+  const server s([](const std::string &q) { return ok(q); });
+  const auto to = net::socket_address(net::ipv4_address::loopback(), s.port);
+  const auto run = [](const reactor &on, net::socket_address at) -> reloco::local_task<void> {
+    auto socket = co_await io::async_tcp_connect(on, at);
+    EXPECT_TRUE(socket);
+    const io::tcp_transport<reactor> stream(std::move(*socket));
+    io::http_client_connection<io::tcp_transport<reactor>> c{io::http_connection_options{}};
+    EXPECT_TRUE(c.open(on, stream));
+    for (int i = 0; i < 2; ++i) {
+      EXPECT_TRUE(co_await c.begin_request("PUT", "a", "/x", {}, 6));
+      EXPECT_TRUE(co_await c.write(string_view("abc").as_bytes()));
+      EXPECT_TRUE(co_await c.write(string_view("def").as_bytes()));
+      EXPECT_TRUE(co_await c.finish());
+      EXPECT_FALSE(c.reusable());
+      EXPECT_TRUE(co_await c.receive());
+      EXPECT_EQ(c.response().status, 200U);
+      std::string body;
+      for (;;) {
+        const auto part = co_await c.read_body();
+        EXPECT_TRUE(part);
+        if (!part || part->empty()) {
+          break;
+        }
+        body += str(string_view::from_bytes(*part));
+      }
+      EXPECT_EQ(body, "PUT /x HTTP/1.1\r\nHost: a\r\nContent-Length: 6\r\n\r\nabcdef");
+      EXPECT_TRUE(c.reusable());
+    }
+  };
+  ASSERT_TRUE(io::spawn(r, run(r, to)));
+  ASSERT_TRUE(r.run());
+}
+
+TEST(IoHttpClientThreads, ManyAtOnce) {
+  const server s([](const std::string &q) { return ok(q); });
+  shared_reactor r;
+  ASSERT_TRUE(r.open());
+  io::blocking_pool pool;
+  ASSERT_TRUE(pool.start(2));
+  const io::tcp_dialer<shared_reactor> dialer(r, pool);
+  const io::http_client<io::tcp_dialer<shared_reactor>> client(r, dialer);
+  std::atomic<int> fetched{0};
+  const std::string url = s.url("/");
+  const auto run = [](const io::http_client<io::tcp_dialer<shared_reactor>> &c, const std::string &u,
+                      std::atomic<int> &n) -> reloco::task<void> {
+    for (int i = 0; i < 25; ++i) {
+      io::http_request request;
+      request.url = sv(u);
+      const auto got = co_await c.fetch(request);
+      EXPECT_TRUE(got) << reloco::error_name(got ? error{} : got.error());
+      n += got && got->ok() ? 1 : 0;
+    }
+  };
+  for (int i = 0; i < 12; ++i) {
+    ASSERT_TRUE(io::spawn(r, run(client, url, fetched)));
+  }
+  std::vector<std::thread> threads;
+  for (int i = 0; i < 4; ++i) {
+    threads.emplace_back([&r]() noexcept { EXPECT_TRUE(r.run()); });
+  }
+  for (auto &t : threads) {
+    t.join();
+  }
+  EXPECT_EQ(fetched, 300);
+  EXPECT_LT(s.connections, 100);
+  EXPECT_LE(client.idle_connections(), 8U);
+}
+
+#endif // RELOCO_HAS_COROUTINES
+
+} // namespace
+
+#endif // RELOCO_IO_HAS_DEFAULT_PLATFORM && RELOCO_IO_HAS_SOCKETS

@@ -621,15 +621,24 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
+        tests/test_io_tracer.cpp
         tests/test_io_stream.cpp
         tests/test_io_unix_sockets.cpp
         tests/test_io_file.cpp
         tests/test_io_http.cpp
+        tests/test_io_http_client.cpp
+        tests/test_io_http_server.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp
         tests/test_io_uring_stream.cpp
         tests/test_codecs.cpp
+        tests/test_digest.cpp
+        tests/test_http_router.cpp
+        tests/test_url.cpp
+        tests/test_civil_time.cpp
+        tests/test_command_options.cpp
+        tests/test_deflate.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp
         tests/test_toml.cpp
@@ -679,6 +688,43 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         gtest_discover_tests(jplcz_reloco_codec_interop_tests)
     endif()
 
+    # digest.hpp with each crypto library that is installed. Only these tests look for one: jplcz_reloco itself never
+    # finds or links a library, which is up to the program that wants it.
+    function(jplcz_reloco_add_digest_tests macro name includes libraries)
+        string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
+        add_executable(${target} tests/test_digest.cpp tests/test_websocket.cpp)
+        target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
+        target_include_directories(${target} SYSTEM PRIVATE ${includes})
+        target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")
+        jplcz_reloco_enable_warnings(${target})
+        gtest_discover_tests(${target} TEST_PREFIX "${macro}.")
+        message(STATUS "Digest tests with ${name}")
+    endfunction()
+    if(WIN32)
+        jplcz_reloco_add_digest_tests(CNG "Windows CNG" "" bcrypt)
+    elseif(APPLE)
+        jplcz_reloco_add_digest_tests(COMMONCRYPTO "CommonCrypto" "" "")
+    endif()
+    if(NOT CMAKE_CROSSCOMPILING)
+        find_package(OpenSSL 1.1.1 QUIET COMPONENTS Crypto)
+        if(TARGET OpenSSL::Crypto)
+            jplcz_reloco_add_digest_tests(OPENSSL "OpenSSL" "" OpenSSL::Crypto)
+        endif()
+        function(jplcz_reloco_find_crypto macro name header suffixes)
+            find_path(JPLCZ_RELOCO_${macro}_INCLUDE_DIR NAMES ${header} PATH_SUFFIXES ${suffixes})
+            find_library(JPLCZ_RELOCO_${macro}_LIBRARY NAMES ${ARGN})
+            mark_as_advanced(JPLCZ_RELOCO_${macro}_INCLUDE_DIR JPLCZ_RELOCO_${macro}_LIBRARY)
+            if(JPLCZ_RELOCO_${macro}_INCLUDE_DIR AND JPLCZ_RELOCO_${macro}_LIBRARY)
+                jplcz_reloco_add_digest_tests(${macro} "${name}"
+                    "${JPLCZ_RELOCO_${macro}_INCLUDE_DIR}" "${JPLCZ_RELOCO_${macro}_LIBRARY}")
+            endif()
+        endfunction()
+        jplcz_reloco_find_crypto(MBEDTLS "Mbed TLS" psa/crypto.h "" tfpsacrypto mbedcrypto)
+        jplcz_reloco_find_crypto(BOTAN "Botan" botan/ffi.h "botan-3;botan-2" botan-3 botan-2)
+        jplcz_reloco_find_crypto(WOLFSSL "wolfSSL" wolfssl/options.h "" wolfssl)
+        jplcz_reloco_find_crypto(GCRYPT "libgcrypt" gcrypt.h "" gcrypt)
+    endif()
+
     # The RELOCO_ENABLE_FLOAT path of json_stream.hpp/json.hpp: the macro must be the same in every translation
     # unit that includes those headers, so it gets its own executable.
     add_executable(jplcz_reloco_json_float_tests tests/test_json_float.cpp)
@@ -722,10 +768,13 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
+        tests/test_io_tracer.cpp
         tests/test_io_stream.cpp
         tests/test_io_unix_sockets.cpp
         tests/test_io_file.cpp
         tests/test_io_http.cpp
+        tests/test_io_http_client.cpp
+        tests/test_io_http_server.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp

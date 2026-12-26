@@ -20,7 +20,7 @@
 
 namespace reloco::io::detail {
 
-template <typename Reactor, typename Operation, typename Start> class [[nodiscard]] RELOCO_POINTER operation_awaiter {
+template <typename Reactor, typename Operation, typename Start> class [[nodiscard]] RELOCO_OWNER operation_awaiter {
 public:
   using value_type = typename Operation::value_type;
 

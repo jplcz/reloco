@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- HTTP servers and clients: `serve_http` with routes, limits and a clean shutdown; `http_client` with connection reuse,
+  redirects and a time limit. Both work on any stream.
+- `connect_host` connects by name. UDP multicast, and many datagrams per call.
+- `stall_detector` finds slow handlers and stuck operations of a reactor.
+- `deflate.hpp`: DEFLATE, zlib and gzip compression.
+- `digest.hpp`: SHA-256, SHA-1 and HMAC, by the crypto library you choose with a macro or by reloco itself.
+- `url.hpp`, `civil_time.hpp` (RFC 3339 and HTTP dates) and `command_options.hpp` (declared options and `--help`).
+
 ## v0.10.0
 
 reloco now follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/reloco-tidy-rules.md`), and its I/O

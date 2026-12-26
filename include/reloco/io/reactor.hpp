@@ -97,9 +97,11 @@
 #include "../intrusive_rbtree.hpp"
 #include "../lifetime.hpp"
 #include "../optional.hpp"
+#include "../optional_ref.hpp"
 #include "../send_sync.hpp"
 #include "../value_ptr.hpp"
 #include "events.hpp"
+#include "tracer.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -198,6 +200,12 @@ template <typename Platform, typename Threading> struct sync_for {
 template <typename Platform> struct sync_for<Platform, multi_threaded> {
   using type = typename Platform::sync;
 };
+
+/** @brief The descriptor of a platform's `watch_data`, for a tracer; -1 if it has none. */
+template <typename Data> [[nodiscard]] auto descriptor_of(const Data &d, int) noexcept -> decltype(int{d.fd}) {
+  return d.fd;
+}
+template <typename Data> [[nodiscard]] int descriptor_of(const Data &, long) noexcept { return -1; }
 
 template <typename P, typename = void> struct delivers_in_wait : std::true_type {};
 template <typename P>
@@ -308,6 +316,7 @@ protected:
     bool (*prepare)(ready_node &, std::uint32_t pending) noexcept; // false: nothing to run (a disarmed watch)
     void (*invoke)(ready_node &) noexcept;                         // the callback; may destroy the node
     void (*finish)(ready_node &) noexcept;                         // after the callback, if not destroyed
+    traced_kind kind{traced_kind::other};                          // for a tracer
   };
 
   constexpr explicit ready_node(const node_ops &ops RELOCO_LIFETIMEBOUND) noexcept : ops_(&ops) {}
@@ -626,6 +635,7 @@ private:
       if (self.trigger_ == trigger::oneshot) {
         self.armed_ = false;
         self.core_->remove_work();
+        self.reactor_->trace_wait_end(self);
       }
       self.events_ = events;
       return true;
@@ -647,7 +657,7 @@ private:
       }
     }
   }
-  static constexpr node_ops ops{&io_watch::prepare, &io_watch::invoke, &io_watch::finish};
+  static constexpr node_ops ops{&io_watch::prepare, &io_watch::invoke, &io_watch::finish, traced_kind::watch};
 
   RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
                 "callback protocol")
@@ -766,7 +776,8 @@ private:
     }
   }
   static void finish(detail::ready_node &) noexcept {}
-  static constexpr node_ops ops{&io_completion::prepare, &io_completion::invoke, &io_completion::finish};
+  static constexpr node_ops ops{&io_completion::prepare, &io_completion::invoke, &io_completion::finish,
+                                traced_kind::completion};
 
   RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
                 "callback protocol")
@@ -902,7 +913,7 @@ private:
     }
   }
   static void finish(detail::ready_node &) noexcept {}
-  static constexpr node_ops ops{&io_timer::prepare, &io_timer::invoke, &io_timer::finish};
+  static constexpr node_ops ops{&io_timer::prepare, &io_timer::invoke, &io_timer::finish, traced_kind::timer};
 
   RELOCO_UNSAFE("the timer's schedule: changed only under the reactor's lock (a no-op lock on a single-threaded "
                 "reactor, which runs on one thread)")
@@ -1017,7 +1028,7 @@ private:
       }
     }
   }
-  static constexpr node_ops ops{&io_poller::prepare, &io_poller::invoke, &io_poller::finish};
+  static constexpr node_ops ops{&io_poller::prepare, &io_poller::invoke, &io_poller::finish, traced_kind::poller};
 
   RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
                 "callback protocol")
@@ -1303,7 +1314,8 @@ private:
     }
   }
   static void finish(detail::ready_node &) noexcept {}
-  static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish};
+  static constexpr node_ops ops{&io_cancel_slot::prepare, &io_cancel_slot::invoke, &io_cancel_slot::finish,
+                                traced_kind::cancel_slot};
 
   RELOCO_UNSAFE("replaced only by the non-const setters; the reactor runs it one invocation at a time, under its "
                 "callback protocol")
@@ -1471,6 +1483,10 @@ public:
   [[nodiscard]] bool is_open() const noexcept { return open_; }
 
   [[nodiscard]] reloco::instant now() const noexcept { return Platform::now(backend_); }
+
+  /** @brief Tells @p tracer about handlers and waits from now on (`tracer.hpp`); it must outlive the reactor. Before
+   * anything is armed, and before any thread runs the reactor. */
+  void set_tracer(const reactor_tracer &tracer RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept { tracer_ = tracer; }
 
   // --- running ---
 
@@ -1725,6 +1741,37 @@ private:
     }
   }
 
+  // ---- tracing ----
+
+  void invoke_traced(node &n) const noexcept {
+    RELOCO_UNSAFE("the tracer is what set_tracer() captured, which outlives the reactor; n is the live node that "
+                  "dispatch_one runs, and only its address is used after its handler, which may destroy it") {
+      const reactor_tracer &to = *tracer_;
+      const traced_kind kind = n.ops_->kind;
+      const auto object = reinterpret_cast<std::uintptr_t>(std::addressof(n));
+      const reloco::instant began = now();
+      to.handler_begins(kind, object, began);
+      n.ops_->invoke(n);
+      const reloco::instant ended = now();
+      to.handler_ends(traced_handler{kind, object, ended.duration_since(began)}, ended);
+    }
+  }
+  void trace_wait_begin(const watch &w) const noexcept {
+    if (tracer_.has_value()) {
+      RELOCO_UNSAFE("only the address is used") {
+        tracer_->wait_begins(reinterpret_cast<std::uintptr_t>(std::addressof(static_cast<const node &>(w))),
+                             detail::descriptor_of(w.data_, 0), now());
+      }
+    }
+  }
+  void trace_wait_end(const watch &w) const noexcept {
+    if (tracer_.has_value()) {
+      RELOCO_UNSAFE("only the address is used") {
+        tracer_->wait_ends(reinterpret_cast<std::uintptr_t>(std::addressof(static_cast<const node &>(w))));
+      }
+    }
+  }
+
   /** @brief Runs the oldest dispatchable node. Returns whether a callback ran. Lock held on entry and exit. */
   bool dispatch_one(guard &g) const noexcept {
     while (head_ != nullptr) {
@@ -1762,7 +1809,11 @@ private:
           }
         }
         g.unlock();
-        n.ops_->invoke(n); // may destroy n
+        if (tracer_.has_value()) {
+          invoke_traced(n);
+        } else {
+          n.ops_->invoke(n); // may destroy n
+        }
         g.lock();
         --running_;
         if (!f.destroyed) {
@@ -1913,6 +1964,7 @@ private:
       core_.remove_work();
       return r;
     }
+    trace_wait_begin(w);
     return {};
   }
 
@@ -1929,6 +1981,7 @@ private:
     if (!w.armed_) {
       w.armed_ = true;
       core_.add_work();
+      trace_wait_begin(w);
     }
     return Platform::modify(backend_, w, what, w.trigger_);
   }
@@ -1944,6 +1997,7 @@ private:
     const bool was_armed = w.armed_;
     if (w.armed_) {
       core_.remove_work();
+      trace_wait_end(w);
     }
     w.armed_ = false;
     w.attached_ = false;
@@ -2527,6 +2581,7 @@ private:
                 "reactor, which runs on one thread)")
   mutable bool polling_{false}; // a thread is in Platform::wait
   bool open_{false};
+  optional<const reactor_tracer &> tracer_{}; // set before the reactor runs
 };
 
 /** @brief Stops a reactor from any thread (see `basic_reactor::stopper()`). */

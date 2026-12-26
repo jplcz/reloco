@@ -3,6 +3,7 @@
 | Header | What |
 |---|---|
 | `inflate.hpp` | DEFLATE decompression (RFC 1951), zlib (RFC 1950) and gzip (RFC 1952) containers |
+| `deflate.hpp` | DEFLATE compression into the same containers |
 | `lz4.hpp` | LZ4 block compression and decompression, LZ4 frame and legacy formats |
 | `adler32.hpp` | Adler-32, the zlib checksum |
 | `xxhash.hpp` | `xxh32`, the LZ4 frame checksum (and `xxh64`) |
@@ -47,6 +48,23 @@ The tests check it against zlib at every level and strategy, with raw,
 zlib and gzip framing, and on corrupted streams (the same verdict and
 output as zlib).
 
+## Deflate
+
+```cpp
+static reloco::deflate_workspace work; // about 164 KiB: static, a member, or allocated
+
+// ... get an output buffer of reloco::deflate_bound(data.size()) bytes ...
+auto size = reloco::gzip_compress(data, buffer, work, reloco::deflate_level::balanced);
+```
+
+- `deflate`, `zlib_compress` and `gzip_compress` write one whole stream. A buffer that turns out too small is
+  `error::capacity_exceeded`; `deflate_bound` is always enough.
+- The levels are `fastest`, `balanced` (sizes within about 0.1% of zlib's level 6 in our tests) and `smallest`.
+- `basic_deflate_workspace<Bits>` looks back 2^`Bits` bytes, from 9 to 15 (the default). 12 takes 24 KiB, 10 takes
+  11 KiB, and compresses less.
+
+The tests and a fuzzer read everything back with `inflate.hpp` and with zlib.
+
 ## LZ4
 
 ```cpp
@@ -82,12 +100,12 @@ tests compare blocks and frames with liblz4 in both directions.
 
 ## Interop tests
 
-`tests/test_codecs.cpp` uses published vectors and streams made with zlib
+`tests/test_codecs.cpp` and `tests/test_deflate.cpp` use published vectors and streams made with zlib
 and liblz4. When CMake finds the libraries, the
 `jplcz_reloco_codec_interop_tests` target compares against them live.
 
 ## Shared builds
 
 The codec bodies are `RELOCO_API` functions in `base64.ipp`,
-`inflate.ipp` and `lz4.ipp`. Header-only builds inline them. A
+`deflate.ipp`, `inflate.ipp` and `lz4.ipp`. Header-only builds inline them. A
 `RELOCO_SHARED` build emits them once, through `reloco_compile.hpp`.

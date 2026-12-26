@@ -4344,6 +4344,65 @@ DEFLATE decompression with zlib and gzip framing:
 
 See [Compression and checksums](compression.md).
 
+## `deflate.hpp`
+
+`include/reloco/deflate.hpp`
+
+- `deflate(in, out, work)`, `zlib_compress` and `gzip_compress` write a whole stream and return its size. A last argument
+  picks `deflate_level::fastest`, `balanced` or `smallest`.
+- `deflate_bound(size)` is always enough room; with less, the result may be `error::capacity_exceeded`.
+- `work` is a `deflate_workspace` (about 164 KiB) or a smaller `basic_deflate_workspace<Bits>`.
+
+See [Compression and checksums](compression.md).
+
+## `digest.hpp`
+
+`include/reloco/digest.hpp`
+
+SHA-256, SHA-1 and HMAC:
+
+- **`sha256(bytes)`, `sha1(bytes)`, `hmac_sha256(key, bytes)`, `hmac_sha1(key, bytes)`:** a `result` with the digest.
+- **`sha256_hasher` and the like:** piece by piece, with `update` and `finish`.
+
+Compare tags with `ct_eq` (`constant_time.hpp`). SHA-1 is broken: it is there for protocols such as WebSocket.
+
+reloco has its own implementation, which needs nothing but was not reviewed as a crypto library is. To use your
+program's library instead, define one macro in the whole program and link the library: `RELOCO_CRYPTO_OPENSSL`, `_MBEDTLS`,
+`_BOTAN`, `_WOLFSSL`, `_GCRYPT`, `_CNG`, `_COMMONCRYPTO`, or `RELOCO_CRYPTO_CUSTOM_HEADER` for anything else, such as a
+kernel's. reloco never looks for a library by itself. `crypto_library()` names the one in use.
+
+## `url.hpp`
+
+`include/reloco/url.hpp`
+
+- **`url_view::parse(text)`:** the parts of a URL as views: `scheme`, `host`, `port_or_default`, `path`, `query_pairs`
+  and so on, as written.
+- **`percent_decode`, `form_decode`, `percent_encode`:** escapes. Split first and decode afterwards.
+- **`resolve_url(base, reference)`:** what a link or a redirect's `Location` means.
+
+Parsing is strict (RFC 3986) and normalizes nothing.
+
+## `civil_time.hpp`
+
+`include/reloco/civil_time.hpp`
+
+`civil_time` is a date and time of day in UTC, for the years 0 to 9999.
+
+- **`now()`, `from_unix(seconds, nanos)`, `from_parts(year, month, day, ...)`**, and back with `unix_seconds()`, `year()`
+  and so on. `now()` is not available in a kernel.
+- **`parse_rfc3339`, `to_rfc3339`:** `2026-12-26T17:21:14Z`. **`parse_http_date`, `to_http_date`:** the dates of HTTP
+  headers.
+
+## `command_options.hpp`
+
+`include/reloco/command_options.hpp`
+
+`command_options` has a program's options declared once, as an array of `{"--rows", "-r", "N", "How many rows"}`:
+
+- **`has(name)`, `value_of(name)`, `integer_of<T>(name)`, `positional(n)`:** look them up in a `command_line`.
+- **`problem()`:** the first word that is wrong, with a message for the user.
+- **`try_help(arguments, about)`:** the text of `--help`.
+
 ## `lz4.hpp`
 
 `include/reloco/lz4.hpp`
@@ -4466,6 +4525,9 @@ HTTP/1.1 messages in the caller's memory. It allocates nothing and does no I/O; 
 The parser refuses whatever two programs could read differently: bare `\n`, folded headers, a space before `:`, a
 `Content-Length` that is repeated or comes with a `Transfer-Encoding`. Transfer codings other than `chunked` are
 `unsupported_operation`.
+
+`http_router.hpp` matches paths against patterns: `match_path("/users/:id", path, params)`. Whole servers and clients
+are in [the I/O reactor](io-reactor.md#http-servers).
 
 ## `websocket.hpp`
 

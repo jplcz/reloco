@@ -29,8 +29,10 @@
 #include <reloco/checked.hpp>
 #include <reloco/checked_value.hpp>
 #include <reloco/circular_list.hpp>
+#include <reloco/civil_time.hpp>
 #include <reloco/collection_view.hpp>
 #include <reloco/command_line.hpp>
+#include <reloco/command_options.hpp>
 #include <reloco/commit.hpp>
 #include <reloco/concepts.hpp>
 #include <reloco/condvar.hpp>
@@ -41,6 +43,8 @@
 #include <reloco/crc.hpp>
 #include <reloco/def_function_ref.hpp>
 #include <reloco/default_allocator.hpp>
+#include <reloco/deflate.hpp>
+#include <reloco/digest.hpp>
 #include <reloco/digraph.hpp>
 #include <reloco/duration.hpp>
 #include <reloco/endian.hpp>
@@ -94,6 +98,8 @@
 #include <reloco/io/fd_ops.hpp>
 #include <reloco/io/file.hpp>
 #include <reloco/io/http.hpp>
+#include <reloco/io/http_client.hpp>
+#include <reloco/io/http_server.hpp>
 #include <reloco/io/interval.hpp>
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/kqueue_platform.hpp>
@@ -110,6 +116,7 @@
 #include <reloco/io/sockets.hpp>
 #include <reloco/io/stream.hpp>
 #include <reloco/io/task_group.hpp>
+#include <reloco/io/tracer.hpp>
 #include <reloco/io/unix_sockets.hpp>
 #include <reloco/io/uring_platform.hpp>
 #include <reloco/io/websocket.hpp>
@@ -185,6 +192,7 @@
 #include <reloco/uninit.hpp>
 #include <reloco/unique_polymorphic_ptr.hpp>
 #include <reloco/unique_ptr.hpp>
+#include <reloco/url.hpp>
 #include <reloco/utf.hpp>
 #include <reloco/value_ptr.hpp>
 #include <reloco/value_ref.hpp>
@@ -237,6 +245,7 @@
 #include <reloco/gdb_printers.hpp>
 #include <reloco/hash.hpp>
 #include <reloco/http.hpp>
+#include <reloco/http_router.hpp>
 #include <reloco/inline_vec_deque.hpp>
 #include <reloco/intrusive_ptr.hpp>
 #include <reloco/intrusive_rbtree.hpp>

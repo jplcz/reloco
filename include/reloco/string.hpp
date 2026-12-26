@@ -686,9 +686,9 @@ public:
     }
   }
 
-  [[nodiscard]] const_pointer data() const & noexcept RELOCO_LIFETIMEBOUND { return data_ ? data_ : &empty_char(); }
+  [[nodiscard]] const_pointer data() const & noexcept RELOCO_LIFETIMEBOUND { return data_ ? data_ : empty_char(); }
 
-  [[nodiscard]] pointer data() & noexcept RELOCO_LIFETIMEBOUND { return data_ ? data_ : &empty_char(); }
+  [[nodiscard]] pointer data() & noexcept RELOCO_LIFETIMEBOUND { return data_ ? data_ : empty_char(); }
 
   /**
    * @brief Returns a null-terminated pointer suitable for C-string interop.
@@ -699,7 +699,7 @@ public:
    */
   [[nodiscard]] RELOCO_UNSAFE("callers do not use the pointer after the string changes or is destroyed") const_pointer
       unsafe_c_str() const & noexcept RELOCO_LIFETIMEBOUND {
-    return data_ ? data_ : &empty_char();
+    return data_ ? data_ : empty_char();
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers do not use the pointer after the string changes or is destroyed") const_pointer
@@ -766,12 +766,10 @@ public:
   // Comparison operators: see detail::string_ops_base (transparent across every string type).
 
 private:
-  static CharT &empty_char() noexcept {
+  /** @brief The shared terminator of every empty string: checked access stops before it (size 0). */
+  static CharT *empty_char() noexcept {
     static CharT value{};
-    RELOCO_UNSAFE("value is the shared terminator of every empty string: only data() reaches it, a raw pointer whose "
-                  "writes are unsafe code, and checked access stops before it (size 0)") {
-      return value;
-    }
+    return &value;
   }
 
   /**

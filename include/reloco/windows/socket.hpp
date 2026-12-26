@@ -39,6 +39,7 @@
 #include "../lifetime.hpp"
 #include "../net/address.hpp"
 #include "../net/detail/raw_address.hpp"
+#include "../net/detail/udp_extras.hpp"
 #include "../optional.hpp"
 #include "../span.hpp"
 #include "../string.hpp"
@@ -489,8 +490,8 @@ private:
   explicit tcp_listener(owned_socket &&s) noexcept : socket_base(std::move(s)) {}
 };
 
-/** @brief A UDP socket. */
-class udp_socket : public detail::socket_base {
+/** @brief A UDP socket. Multicast and broadcast options are in `net/detail/udp_extras.hpp`. */
+class udp_socket : public detail::socket_base, public net::detail::udp_options<udp_socket> {
 public:
   /** @brief What `receive_from` got. */
   struct datagram {
@@ -500,22 +501,12 @@ public:
 
   /** @brief A socket receiving at @p address; port 0 picks a free one. */
   [[nodiscard]] static result<udp_socket> bind(const socket_address &address) noexcept {
-    const detail::raw_address raw(address);
-    result<owned_socket> s = detail::make_socket(raw.family(), SOCK_DGRAM);
-    if (!s) {
-      return reloco::unexpected(s.error());
-    }
-    // Otherwise a datagram sent to where nobody listens makes a later receive fail with connection_reset.
-    BOOL report = FALSE;
-    DWORD bytes = 0;
-    RELOCO_UNSAFE("the call reads the BOOL it is given the size of, and writes bytes") {
-      (void)::WSAIoctl(s->borrow().as_raw(), report_unreachable, &report, sizeof(report), nullptr, 0, &bytes, nullptr,
-                       nullptr); // a refinement: older systems lack it
-    }
-    if (const result<void> r = detail::bind_to(s->borrow(), raw); !r) {
-      return reloco::unexpected(r.error());
-    }
-    return udp_socket(std::move(*s));
+    return bind_to(address, false);
+  }
+  /** @brief The same, sharing the port with other sockets that ask for it in this way: each gets what is sent to a
+   * multicast group, but only one what is sent to the port otherwise. */
+  [[nodiscard]] static result<udp_socket> bind_shared(const socket_address &address) noexcept {
+    return bind_to(address, true);
   }
 
   /** @brief Sends @p bytes as one datagram; `error::message_too_large` if they do not fit. */
@@ -552,9 +543,83 @@ public:
     return datagram{*size, *sender};
   }
 
+  /**
+   * @brief Receives up to `out.size()` datagrams, each into its own buffer: waits for the first, if the socket may, and
+   * takes those that are there already with it. Gives their number, at least 1 unless @p out is empty.
+   */
+  result<std::size_t> receive_many(span<net::incoming_datagram> out) const noexcept {
+    if (out.empty()) {
+      return std::size_t{0};
+    }
+    const result<datagram> got = receive_from(out[0].buffer);
+    if (!got) {
+      return reloco::unexpected(got.error());
+    }
+    out[0].size = got->size;
+    out[0].sender = got->sender;
+    return 1 + receive_waiting(out.subspan(1));
+  }
+  /** @brief The same, but only what is there already: maybe nothing. An error ends it, and is lost. */
+  std::size_t receive_waiting(span<net::incoming_datagram> out) const noexcept {
+    std::size_t n = 0;
+    for (; n < out.size(); ++n) {
+      u_long waiting = 0; // Windows has no flag for a call that does not wait
+      RELOCO_UNSAFE("FIONREAD writes the u_long it is given") {
+        if (::ioctlsocket(borrow().as_raw(), FIONREAD, &waiting) != 0 || waiting == 0) {
+          break;
+        }
+      }
+      const result<datagram> got = receive_from(out[n].buffer);
+      if (!got) {
+        break;
+      }
+      out[n].size = got->size;
+      out[n].sender = got->sender;
+    }
+    return n;
+  }
+
+  /** @brief Sends @p all in order, and gives how many went: fewer if a later one failed or would have to wait. The
+   * error is that of the first. */
+  result<std::size_t> send_many(span<const net::outgoing_datagram> all) const noexcept {
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      if (const result<std::size_t> n = send_to(all[i].bytes, all[i].to); !n) {
+        return i == 0 ? n : result<std::size_t>(i);
+      }
+    }
+    return all.size();
+  }
+
   [[nodiscard]] result<socket_address> local_address() const noexcept { return detail::local_address_of(borrow()); }
 
 private:
+  friend class net::detail::udp_options<udp_socket>;
+  template <typename Value> result<void> set_udp_option(int level, int option, const Value &value) const noexcept {
+    return detail::set_option(borrow(), level, option, value);
+  }
+  [[nodiscard]] static result<udp_socket> bind_to(const socket_address &address, bool shared) noexcept {
+    const detail::raw_address raw(address);
+    result<owned_socket> s = detail::make_socket(raw.family(), SOCK_DGRAM);
+    if (!s) {
+      return reloco::unexpected(s.error());
+    }
+    // Otherwise a datagram sent to where nobody listens makes a later receive fail with connection_reset.
+    BOOL report = FALSE;
+    DWORD bytes = 0;
+    RELOCO_UNSAFE("the call reads the BOOL it is given the size of, and writes bytes") {
+      (void)::WSAIoctl(s->borrow().as_raw(), report_unreachable, &report, sizeof(report), nullptr, 0, &bytes, nullptr,
+                       nullptr); // a refinement: older systems lack it
+    }
+    if (shared) {
+      if (const result<void> r = detail::set_option(s->borrow(), SOL_SOCKET, SO_REUSEADDR, BOOL{TRUE}); !r) {
+        return reloco::unexpected(r.error());
+      }
+    }
+    if (const result<void> r = detail::bind_to(s->borrow(), raw); !r) {
+      return reloco::unexpected(r.error());
+    }
+    return udp_socket(std::move(*s));
+  }
   static constexpr DWORD report_unreachable = 0x9800000CU; // SIO_UDP_CONNRESET, which not every SDK declares
   explicit udp_socket(owned_socket &&s) noexcept : socket_base(std::move(s)) {}
 };

@@ -139,6 +139,82 @@ TEST_F(IoSocketsTest, Datagrams) {
   EXPECT_EQ(from, where(*a));
 }
 
+TEST_F(IoSocketsTest, ManyDatagrams) {
+  const auto a = io::udp_bind(loopback());
+  const auto b = io::udp_bind(loopback());
+  ASSERT_TRUE(a && b);
+  io::receive_many_operation<reactor> receive(r);
+  reloco::array<reloco::array<std::byte, 4>, 20> room{};
+  std::vector<net::incoming_datagram> in(room.size());
+  std::vector<net::outgoing_datagram> out;
+  for (std::size_t i = 0; i < room.size(); ++i) {
+    in[i].buffer = room[i].as_span();
+    out.push_back({string_view("abc").as_bytes().first(i % 4), where(*b)});
+  }
+  result<std::size_t> got = std::size_t{0};
+  io::async_receive_many(receive, *b, {in.data(), in.size()}, [&](result<std::size_t> n) noexcept { got = n; });
+  ASSERT_TRUE(r.poll());
+  EXPECT_EQ(*got, 0U);
+  const auto sent = a->send_many({out.data(), 18});
+  ASSERT_TRUE(sent);
+  ASSERT_EQ(*sent, 18U);
+  std::size_t n = 0;
+  for (;;) {
+    ASSERT_TRUE(r.run());
+    ASSERT_TRUE(got);
+    ASSERT_GE(*got, 1U);
+    for (std::size_t i = n; i < n + *got; ++i) {
+      EXPECT_EQ(in[i].size, i % 4);
+      EXPECT_EQ(in[i].sender, where(*a));
+    }
+    n += *got;
+    if (n >= 18) {
+      break;
+    }
+    io::async_receive_many(receive, *b, {in.data() + n, in.size() - n},
+                           [&](result<std::size_t> m) noexcept { got = m; });
+  }
+  EXPECT_EQ(n, 18U);
+}
+
+TEST_F(IoSocketsTest, ConnectsToAHost) {
+  io::blocking_pool pool;
+  ASSERT_TRUE(pool.start(1));
+  const auto l = listener();
+  io::host_connector<reactor> c(r, pool);
+  reactor::cancel_signal stop(r);
+  bool connected = false;
+  error e{};
+  const auto on_end = [&](result<net::tcp_stream> s) noexcept {
+    connected = s.has_value();
+    e = s ? error{} : s.error();
+  };
+  const auto go = [&](const char *host, std::uint16_t port) {
+    auto name = reloco::string::try_create(host);
+    ASSERT_TRUE(name);
+    c.start(std::move(*name), port, on_end, stop);
+    EXPECT_TRUE(c.busy());
+  };
+  go("localhost", where(l).port());
+  ASSERT_TRUE(r.run());
+  EXPECT_TRUE(connected);
+  EXPECT_FALSE(c.busy());
+  go("127.0.0.1", refusing().port());
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::connection_refused);
+  go("", 1);
+  ASSERT_TRUE(r.run());
+  EXPECT_FALSE(connected);
+  go("127.0.0.1", where(l).port());
+  c.cancel();
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+  stop.emit(); // before it starts
+  go("127.0.0.1", where(l).port());
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(e, error::operation_canceled);
+}
+
 TEST_F(IoSocketsTest, Resolves) {
   io::blocking_pool pool;
   ASSERT_TRUE(pool.start(1));

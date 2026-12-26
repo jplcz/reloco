@@ -34,7 +34,8 @@
 
 #include "array.hpp"
 #include "base64.hpp"
-#include "detail/sha1.hpp"
+#include "detail/crypto/soft_hash.hpp"
+#include "digest.hpp"
 #include "error.hpp"
 #include "expected.hpp"
 #include "http.hpp"

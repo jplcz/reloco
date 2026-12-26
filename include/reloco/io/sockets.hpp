@@ -184,6 +184,34 @@ private:
   span<std::byte> buf_;
 };
 
+/** @brief Waits for the first datagram, and takes those that are there already with it. */
+class RELOCO_POINTER receive_many_op {
+public:
+  using value_type = std::size_t;
+  static constexpr io_events wanted = io_events::readable();
+
+  receive_many_op(const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                  span<reloco::net::incoming_datagram> into RELOCO_LIFETIMEBOUND
+                      RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : socket_(std::addressof(s)), into_(into) {}
+  [[nodiscard]] int fd() const noexcept {
+    RELOCO_UNSAFE("socket_ is the caller's socket, borrowed for the operation") { return socket_->borrow().as_raw(); }
+  }
+  [[nodiscard]] optional<result<value_type>> attempt() noexcept {
+    RELOCO_UNSAFE("socket_ is the caller's socket, borrowed for the operation") {
+      result<value_type> got = socket_->receive_many(into_);
+      if (!got && got.error() == error::try_again) {
+        return nullopt;
+      }
+      return got;
+    }
+  }
+
+private:
+  value_ptr<const reloco::net::udp_socket> socket_;
+  span<reloco::net::incoming_datagram> into_;
+};
+
 class RELOCO_POINTER send_to_op {
 public:
   using value_type = std::size_t;
@@ -342,6 +370,41 @@ private:
   iocp_sender sender_{};
 };
 
+/** @brief Waits for the first datagram, and takes those that are there already with it. */
+class RELOCO_POINTER receive_many_op {
+public:
+  using value_type = std::size_t;
+
+  receive_many_op(const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                  span<reloco::net::incoming_datagram> into RELOCO_LIFETIMEBOUND
+                      RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : socket_(std::addressof(s)), into_(into), first_(s, into.empty() ? span<std::byte>() : into[0].buffer) {}
+
+  [[nodiscard]] optional<result<value_type>> advance(const optional<result<std::size_t>> &last) noexcept {
+    if (into_.empty()) {
+      return optional<result<value_type>>(std::size_t{0});
+    }
+    const auto got = first_.advance(last);
+    if (!got.has_value()) {
+      return nullopt;
+    }
+    if (!*got) {
+      return optional<result<value_type>>(reloco::unexpected(got->error()));
+    }
+    into_[0].size = (*got)->size;
+    into_[0].sender = (*got)->sender;
+    RELOCO_UNSAFE("socket_ is the caller's socket, borrowed for the operation") {
+      return optional<result<value_type>>(1 + socket_->receive_waiting(into_.subspan(1)));
+    }
+  }
+  [[nodiscard]] iocp_request next() noexcept { return first_.next(); }
+
+private:
+  value_ptr<const reloco::net::udp_socket> socket_;
+  span<reloco::net::incoming_datagram> into_;
+  receive_from_op first_;
+};
+
 class RELOCO_POINTER send_to_op {
 public:
   using value_type = std::size_t;
@@ -384,6 +447,8 @@ using unix_accept_operation = fd_operation<Reactor, detail::fd::accept_socket_op
 template <typename Reactor> using tcp_connect_operation = fd_operation<Reactor, detail::fd::tcp_connect_op>;
 /** @brief Runs `async_receive_from`. */
 template <typename Reactor> using receive_from_operation = fd_operation<Reactor, detail::fd::receive_from_op>;
+/** @brief Runs `async_receive_many`. */
+template <typename Reactor> using receive_many_operation = fd_operation<Reactor, detail::fd::receive_many_op>;
 /** @brief Runs `async_send_to`. */
 template <typename Reactor> using send_to_operation = fd_operation<Reactor, detail::fd::send_to_op>;
 
@@ -433,6 +498,18 @@ void async_receive_from(
     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
   op.start(detail::fd::receive_from_op(s, buf), std::forward<Handler>(handler), cancel.as_ptr());
+}
+
+/** @brief Receives at least one datagram and up to `into.size()` that are waiting, each into its own buffer: their
+ * number (see `udp_socket::receive_many`). */
+template <typename Reactor, typename Handler>
+void async_receive_many(
+    receive_many_operation<Reactor> &op, const reloco::net::udp_socket &s RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<reloco::net::incoming_datagram> into RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  op.start(detail::fd::receive_many_op(s, into), std::forward<Handler>(handler), cancel.as_ptr());
 }
 
 /** @brief Sends @p data as one datagram: its size. */
@@ -708,6 +785,107 @@ private:
   typename Reactor::cancel_slot slot_{};
 };
 
+/**
+ * @brief Connects to a server by name: looks it up on a thread of a `blocking_pool` and connects to whichever of its
+ * addresses answers first (`resolve_operation`, then `tcp_connector`). One connection at a time.
+ *
+ * A lookup that has begun cannot be interrupted: a cancellation, or the destructor, waits until the system's resolver
+ * gives up.
+ */
+template <typename Reactor> class host_connector {
+public:
+  using stream = reloco::net::tcp_stream;
+  using handler_type = inplace_function<void(result<stream>), RELOCO_IO_HANDLER_CAPACITY>;
+  using cancel_signal = typename Reactor::cancel_signal;
+
+  host_connector(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND) noexcept
+      : stop_(r), done_(r), connector_(r), lookup_(r, pool) {
+    // The handlers reach this connector through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("a connector does not move, and what holds its handlers dies with it, so they never run on a dead "
+                  "one") {
+      const detail::pinned_self<host_connector> self(this);
+      done_.on_run([self]() noexcept { self->deliver(); });
+      slot_.on_cancel([self]() noexcept { (void)self->stop_.emit(); });
+    }
+  }
+  host_connector(const host_connector &) = delete;
+  host_connector &operator=(const host_connector &) = delete;
+  ~host_connector() = default;
+
+  /** @brief Connects to @p port of @p host, a name or an IP address; @p handler gets the `result<tcp_stream>` on the
+   * reactor: `not_found` if there is no such name. Not while `busy()`. Ends with `operation_canceled` when @p cancel is
+   * emitted. */
+  template <typename Handler>
+  void start(string host RELOCO_LIFETIME_CAPTURE_BY_THIS, std::uint16_t port,
+             Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+             optional<const cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS = nullopt) noexcept {
+    begin(std::move(host), port, std::forward<Handler>(handler), cancel.as_ptr());
+  }
+  /** @brief Ends it with `operation_canceled`, unless there is a connection already. Any thread. */
+  void cancel() const noexcept {
+    if (busy()) {
+      (void)stop_.emit();
+    }
+  }
+  /** @brief Started, and its handler not yet called. */
+  [[nodiscard]] bool busy() const noexcept { return busy_.load(std::memory_order_acquire); }
+
+private:
+  template <typename Handler>
+  void begin(string &&host, std::uint16_t port, Handler &&handler, value_ptr<const cancel_signal> cancel) noexcept {
+    static_assert(std::is_nothrow_invocable_v<Handler &, result<stream>>,
+                  "io: the handler must be callable noexcept with result<tcp_stream>");
+    RELOCO_ASSERT(!busy(), "io: operation started while the previous one is still running");
+    handler_ = std::forward<Handler>(handler);
+    stop_.reset();
+    busy_.store(true, std::memory_order_release);
+    RELOCO_UNSAFE("as in the constructor; cancel is null or the signal start() captured, which outlives this, and the "
+                  "slot disconnects when it ends or dies") {
+      if (cancel) {
+        slot_.connect(*cancel);
+      }
+      const detail::pinned_self<host_connector> self(this);
+      lookup_.start(
+          std::move(host), port,
+          [self](result<vector<reloco::net::socket_address>> to) noexcept { self->found(std::move(to)); }, stop_);
+    }
+  }
+
+  void found(result<vector<reloco::net::socket_address>> &&to) noexcept {
+    if (!to) {
+      end(reloco::unexpected(to.error()));
+      return;
+    }
+    RELOCO_UNSAFE("as in the constructor") {
+      const detail::pinned_self<host_connector> self(this);
+      connector_.start(std::move(*to), [self](result<stream> s) noexcept { self->end(std::move(s)); }, stop_);
+    }
+  }
+
+  void end(result<stream> &&s) noexcept {
+    outcome_.emplace(std::move(s));
+    (void)done_.post(); // nothing of *this after this line
+  }
+
+  /** @brief Not in a handler of a member, so that the caller's may destroy this. */
+  void deliver() noexcept {
+    (void)slot_.disconnect();
+    optional<result<stream>> outcome = std::exchange(outcome_, nullopt);
+    handler_type handler = std::exchange(handler_, handler_type{});
+    busy_.store(false, std::memory_order_release);
+    handler(std::move(*outcome));
+  }
+
+  handler_type handler_{};
+  optional<result<stream>> outcome_{};
+  std::atomic<bool> busy_{false};
+  cancel_signal stop_; // destroyed after everything that waits for it
+  typename Reactor::completion done_;
+  typename Reactor::cancel_slot slot_{};
+  tcp_connector<Reactor> connector_;
+  resolve_operation<Reactor> lookup_;
+};
+
 } // namespace reloco::io
 
 namespace reloco {
@@ -727,6 +905,14 @@ struct RELOCO_UNSAFE(
 template <typename Platform>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
     is_sync<io::tcp_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE(
+    "a lookup and a tcp_connector, both Send, that run one after the other, each step begun by the last "
+    "one's handler; the handler is Send (start requires it)")
+    is_send<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("shared access only reads busy(), an atomic, and emits a signal")
+    is_sync<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 
 } // namespace reloco
 
@@ -775,6 +961,17 @@ async_receive_from(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp
                    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
   detail::fd::check_reactor<Reactor>();
   return {r, detail::fd::receive_from_op(s, buf), cancel.as_ptr()};
+}
+
+/** @brief Receives at least one datagram and up to `into.size()` that are waiting, each into its own buffer: their
+ * number (see `udp_socket::receive_many`). */
+template <typename Reactor>
+fd_awaiter<Reactor, detail::fd::receive_many_op>
+async_receive_many(const Reactor &r RELOCO_LIFETIMEBOUND, const reloco::net::udp_socket &s RELOCO_LIFETIMEBOUND,
+                   span<reloco::net::incoming_datagram> into RELOCO_LIFETIMEBOUND,
+                   optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  detail::fd::check_reactor<Reactor>();
+  return {r, detail::fd::receive_many_op(s, into), cancel.as_ptr()};
 }
 
 /** @brief Sends @p data as one datagram: its size. */
@@ -857,6 +1054,67 @@ connect_any(const Reactor &r RELOCO_LIFETIMEBOUND, vector<reloco::net::socket_ad
   return connect_any_awaiter<Reactor>(r, std::move(to), cancel.as_ptr());
 }
 
+/** @brief Awaitable of `connect_host`: one run of a `host_connector`. */
+template <typename Reactor> class [[nodiscard]] RELOCO_OWNER connect_host_awaiter {
+public:
+  using stream = reloco::net::tcp_stream;
+
+  connect_host_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND,
+                       string host, std::uint16_t port,
+                       value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
+      : host_(std::move(host)), port_(port), cancel_(cancel), connector_(r, pool) {}
+  connect_host_awaiter(const connect_host_awaiter &) = delete;
+  connect_host_awaiter &operator=(const connect_host_awaiter &) = delete;
+
+  [[nodiscard]] bool await_ready() const noexcept { return false; }
+
+  bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
+                         RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
+    sync_.set_handle(h);
+    // The handler reaches this awaiter through a raw pointer, as connector_ holds it (Rust: Pin + Drop).
+    RELOCO_UNSAFE(
+        "this awaiter does not move while suspended (its coroutine frame holds it), and connector_, destroyed "
+        "first, drops the handler, so it never runs on a dead awaiter; cancel_ outlives it") {
+      const detail::pinned_self<connect_host_awaiter> self(this);
+      auto handler = [self](result<stream> s) noexcept { self->finish(std::move(s)); };
+      if (cancel_) {
+        connector_.start(std::move(host_), port_, handler, *cancel_);
+      } else {
+        connector_.start(std::move(host_), port_, handler);
+      }
+    }
+    return sync_.finish_setup(); // nothing of *this after this line
+  }
+
+  [[nodiscard]] result<stream> await_resume() noexcept {
+    optional<result<stream>> outcome = std::exchange(outcome_, nullopt);
+    return std::move(*outcome);
+  }
+
+private:
+  void finish(result<stream> &&s) noexcept {
+    outcome_.emplace(std::move(s));
+    sync_.complete(); // may resume, and so destroy, *this
+  }
+
+  string host_;
+  std::uint16_t port_;
+  value_ptr<const typename Reactor::cancel_signal> cancel_;
+  optional<result<stream>> outcome_{};
+  detail::wait_sync sync_{};
+  host_connector<Reactor> connector_; // destroyed first
+};
+
+/** @brief `co_await`: connects to @p port of @p host, a name or an IP address, looked up on a thread of @p pool (see
+ * `host_connector`). Yields a `tcp_stream`. Ends with `operation_canceled` when @p cancel is emitted. */
+template <typename Reactor>
+connect_host_awaiter<Reactor>
+connect_host(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND, string host,
+             std::uint16_t port,
+             optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return connect_host_awaiter<Reactor>(r, pool, std::move(host), port, cancel.as_ptr());
+}
+
 } // namespace reloco::io
 
 namespace reloco {
@@ -866,6 +1124,9 @@ struct RELOCO_UNSAFE("a tcp_connector, which is Send, whose handler runs once an
                      "wait_sync's countdown; the coroutine it resumes was checked Send where it suspended "
                      "(await_suspend requires it, rule T4)")
     is_send<io::connect_any_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform>
+struct RELOCO_UNSAFE("a host_connector, which is Send; otherwise as connect_any_awaiter")
+    is_send<io::connect_host_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
 
 } // namespace reloco
 

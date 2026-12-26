@@ -40,9 +40,9 @@ reported. Then pick the container or primitive you need.
 - [Deque containers](deque-containers.md)
 - [Ring buffers](ring-buffer.md) and [lock-free SPSC ring buffers](atomic-ring-buffer.md)
 - [Lock-free MPMC queue](mpmc-queue.md)
-- [Compression and checksums](compression.md): inflate (zlib, gzip), LZ4, Adler-32, base64, hex
+- [Compression and checksums](compression.md): deflate and inflate (zlib, gzip), LZ4, Adler-32, base64, hex
 - [CBOR and JSON](cbor-json.md): streaming CBOR and JSON readers and writers, an nlohmann-style `json` value, and class serialization
-- [I/O reactor](io-reactor.md): an event loop over readiness, timers and posted work, on epoll, kqueue, poll, select, `io_uring`, IOCP or a kernel's own primitives ([FreeBSD and Haiku kernel ports](io-kernel-ports.md))
+- [I/O reactor](io-reactor.md): an event loop over readiness, timers and posted work, on epoll, kqueue, poll, select, `io_uring`, IOCP or a kernel's own primitives, with sockets, HTTP servers and clients ([FreeBSD and Haiku kernel ports](io-kernel-ports.md))
 - [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md), [B-tree containers](btree.md),
   [flat hash containers](flat-hash-containers.md)
 - [Linked containers](linked-containers.md)
@@ -65,6 +65,7 @@ reported. Then pick the container or primitive you need.
 - [Fault injection](fault-injection.md), [coroutines](coroutine.md), [executor and timers](executor.md)
 
 ### Binary data and utilities
+- [Hashes, URLs, dates and program options](reference.md#digesthpp)
 - [Byte cursors](byte-cursor.md), [endian](endian.md), [call location](call_location.md)
 - [Reflection support](reflection.md)
 

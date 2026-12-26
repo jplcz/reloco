@@ -36,6 +36,7 @@
 #include "../optional.hpp"
 #include "../span.hpp"
 #include "../vector.hpp"
+#include <algorithm>
 #include <arpa/inet.h>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,7 @@
 #include <utility>
 
 #include "../net/detail/raw_address.hpp"
+#include "../net/detail/udp_extras.hpp"
 
 namespace reloco::posix {
 
@@ -532,8 +534,8 @@ private:
   explicit tcp_listener(owned_c_fd &&fd) noexcept : socket_base(std::move(fd)) {}
 };
 
-/** @brief A UDP socket. */
-class udp_socket : public detail::socket_base {
+/** @brief A UDP socket. Multicast and broadcast options are in `net/detail/udp_extras.hpp`. */
+class udp_socket : public detail::socket_base, public net::detail::udp_options<udp_socket> {
 public:
   /** @brief What `receive_from` got. */
   struct datagram {
@@ -543,15 +545,12 @@ public:
 
   /** @brief A socket receiving at @p address; port 0 picks a free one. */
   [[nodiscard]] static result<udp_socket> bind(const socket_address &address) noexcept {
-    const detail::raw_address raw(address);
-    result<owned_c_fd> fd = detail::make_socket(raw.family(), SOCK_DGRAM);
-    if (!fd) {
-      return reloco::unexpected(fd.error());
-    }
-    if (const result<void> r = detail::bind_to(fd->borrow(), raw); !r) {
-      return reloco::unexpected(r.error());
-    }
-    return udp_socket(std::move(*fd));
+    return bind_to(address, false);
+  }
+  /** @brief The same, sharing the port with other sockets that ask for it in this way: each gets what is sent to a
+   * multicast group, but only one what is sent to the port otherwise. */
+  [[nodiscard]] static result<udp_socket> bind_shared(const socket_address &address) noexcept {
+    return bind_to(address, true);
   }
 
   /** @brief Sends @p bytes as one datagram; `error::message_too_large` if they do not fit. */
@@ -567,12 +566,80 @@ public:
   }
 
   /** @brief Receives one datagram; what does not fit in @p out is lost. */
-  [[nodiscard]] result<datagram> receive_from(span<std::byte> out) const noexcept {
+  [[nodiscard]] result<datagram> receive_from(span<std::byte> out) const noexcept { return receive_from(out, 0); }
+
+  /**
+   * @brief Receives up to `out.size()` datagrams, each into its own buffer: waits for the first, if the socket may, and
+   * takes those that are there already with it. Gives their number, at least 1 unless @p out is empty.
+   */
+  result<std::size_t> receive_many(span<net::incoming_datagram> out) const noexcept {
+#if defined(MSG_WAITFORONE)
+    return in_batches(out.size(), [&](std::size_t from, std::size_t count) noexcept {
+      return receive_batch(out.subspan(from, count), from == 0 ? MSG_WAITFORONE : MSG_DONTWAIT);
+    });
+#else
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      const result<datagram> got = receive_from(out[i].buffer, i == 0 ? 0 : MSG_DONTWAIT);
+      if (!got) {
+        return i == 0 ? result<std::size_t>(reloco::unexpected(got.error())) : result<std::size_t>(i);
+      }
+      out[i].size = got->size;
+      out[i].sender = got->sender;
+    }
+    return out.size();
+#endif
+  }
+
+  /** @brief Sends @p all in order, and gives how many went: fewer if a later one failed or would have to wait. The
+   * error is that of the first. */
+  result<std::size_t> send_many(span<const net::outgoing_datagram> all) const noexcept {
+#if defined(MSG_WAITFORONE)
+    return in_batches(
+        all.size(), [&](std::size_t from, std::size_t count) noexcept { return send_batch(all.subspan(from, count)); });
+#else
+    for (std::size_t i = 0; i < all.size(); ++i) {
+      if (const result<std::size_t> n = send_to(all[i].bytes, all[i].to); !n) {
+        return i == 0 ? n : result<std::size_t>(i);
+      }
+    }
+    return all.size();
+#endif
+  }
+
+  [[nodiscard]] result<socket_address> local_address() const noexcept { return detail::local_address_of(borrow()); }
+
+private:
+  friend class net::detail::udp_options<udp_socket>;
+  template <typename Value> result<void> set_udp_option(int level, int option, const Value &value) const noexcept {
+    return detail::set_option(borrow(), level, option, value);
+  }
+  [[nodiscard]] static result<udp_socket> bind_to(const socket_address &address, bool shared) noexcept {
+    const detail::raw_address raw(address);
+    result<owned_c_fd> fd = detail::make_socket(raw.family(), SOCK_DGRAM);
+    if (!fd) {
+      return reloco::unexpected(fd.error());
+    }
+    if (shared) {
+#if defined(__linux__) || !defined(SO_REUSEPORT)
+      constexpr int share = SO_REUSEADDR;
+#else
+      constexpr int share = SO_REUSEPORT; // the BSDs share a port of any address only so
+#endif
+      if (const result<void> r = detail::set_option(fd->borrow(), SOL_SOCKET, share, 1); !r) {
+        return reloco::unexpected(r.error());
+      }
+    }
+    if (const result<void> r = detail::bind_to(fd->borrow(), raw); !r) {
+      return reloco::unexpected(r.error());
+    }
+    return udp_socket(std::move(*fd));
+  }
+  [[nodiscard]] result<datagram> receive_from(span<std::byte> out, int flags) const noexcept {
     detail::raw_address raw;
     const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
       return raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {
         RELOCO_UNSAFE("recvfrom writes at most out.size() bytes of out and *length bytes of address") {
-          return ::recvfrom(borrow().as_raw(), out.data(), out.size(), 0, address, length);
+          return ::recvfrom(borrow().as_raw(), out.data(), out.size(), flags, address, length);
         }
       });
     }));
@@ -585,10 +652,82 @@ public:
     }
     return datagram{*n, *sender};
   }
+#if defined(MSG_WAITFORONE)                     // recvmmsg and sendmmsg
+  static constexpr std::size_t batch_size = 16; // about 2 KiB of stack
 
-  [[nodiscard]] result<socket_address> local_address() const noexcept { return detail::local_address_of(borrow()); }
+  template <typename Batch> static result<std::size_t> in_batches(std::size_t all, Batch batch) noexcept {
+    std::size_t done = 0;
+    while (done < all) {
+      const std::size_t count = std::min(all - done, batch_size);
+      const result<std::size_t> n = batch(done, count);
+      if (!n) {
+        return done == 0 ? n : result<std::size_t>(done);
+      }
+      done += *n;
+      if (*n < count) {
+        break;
+      }
+    }
+    return done;
+  }
 
-private:
+  result<std::size_t> receive_batch(span<net::incoming_datagram> out, int flags) const noexcept {
+    array<struct mmsghdr, batch_size> headers{};
+    array<struct iovec, batch_size> parts{};
+    array<struct sockaddr_in6, batch_size> senders{}; // the larger of the two kinds
+    RELOCO_UNSAFE("each header names a buffer and an address with their sizes, all of which outlive the call; "
+                  "in_batches passes no more than batch_size datagrams") {
+      for (std::size_t i = 0; i < out.size(); ++i) {
+        parts[i].iov_base = out[i].buffer.data();
+        parts[i].iov_len = out[i].buffer.size();
+        headers[i].msg_hdr.msg_iov = &parts[i];
+        headers[i].msg_hdr.msg_iovlen = 1;
+        headers[i].msg_hdr.msg_name = &senders[i];
+        headers[i].msg_hdr.msg_namelen = sizeof(senders[i]);
+      }
+      const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
+        return static_cast<ssize_t>(
+            ::recvmmsg(borrow().as_raw(), headers.data(), static_cast<unsigned>(out.size()), flags, nullptr));
+      }));
+      for (std::size_t i = 0; n && i < *n; ++i) {
+        const result<socket_address> sender =
+            detail::raw_address(reinterpret_cast<const struct sockaddr *>(&senders[i]), headers[i].msg_hdr.msg_namelen)
+                .to_socket_address();
+        if (!sender) {
+          return reloco::unexpected(sender.error());
+        }
+        out[i].size = headers[i].msg_len;
+        out[i].sender = *sender;
+      }
+      return n;
+    }
+  }
+
+  result<std::size_t> send_batch(span<const net::outgoing_datagram> all) const noexcept {
+    array<struct mmsghdr, batch_size> headers{};
+    array<struct iovec, batch_size> parts{};
+    array<struct sockaddr_in6, batch_size> to{};
+    RELOCO_UNSAFE("as in receive_batch; the call only reads the bytes, although iovec is not const, and an IP address "
+                  "of either kind fits in a sockaddr_in6") {
+      for (std::size_t i = 0; i < all.size(); ++i) {
+        parts[i].iov_base = const_cast<std::byte *>(all[i].bytes.data());
+        parts[i].iov_len = all[i].bytes.size();
+        headers[i].msg_hdr.msg_iov = &parts[i];
+        headers[i].msg_hdr.msg_iovlen = 1;
+        headers[i].msg_hdr.msg_name = &to[i];
+        headers[i].msg_hdr.msg_namelen =
+            detail::raw_address(all[i].to).pass([&](const struct sockaddr *address, socklen_t length) noexcept {
+              std::memcpy(&to[i], address, length);
+              return length;
+            });
+      }
+      return detail::byte_count(detail::retry([&]() noexcept {
+        return static_cast<ssize_t>(
+            ::sendmmsg(borrow().as_raw(), headers.data(), static_cast<unsigned>(all.size()), detail::send_flags));
+      }));
+    }
+  }
+#endif
   explicit udp_socket(owned_c_fd &&fd) noexcept : socket_base(std::move(fd)) {}
 };
 

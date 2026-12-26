@@ -58,14 +58,6 @@ std::string frame(opcode op, std::string data, bool final = true, bool masked = 
   return str(ws::frame_prefix(h).bytes()) + data;
 }
 
-TEST(WebSocketTest, Sha1) {
-  const auto of = [](const std::string &s) { return hex(reloco::detail::sha1(sv(s).as_bytes()).as_span()); };
-  EXPECT_EQ(of(""), "da39a3ee5e6b4b0d3255bfef95601890afd80709");
-  EXPECT_EQ(of("abc"), "a9993e364706816aba3e25717850c26c9cd0d89d");
-  EXPECT_EQ(of("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), "84983e441c3bd26ebaae4aa1f95129e5e54670f1");
-  EXPECT_EQ(of(std::string(1000, 'a')), "291e9a6c66994949b57ba5e650361e98fc36b1ba");
-}
-
 TEST(WebSocketTest, Handshake) {
   const string_view sample("dGhlIHNhbXBsZSBub25jZQ=="); // the example of RFC 6455
   EXPECT_EQ(str(string_view(ws::accept_for(sample).as_span())), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");

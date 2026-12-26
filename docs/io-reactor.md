@@ -592,15 +592,18 @@ auto frame = co_await io::async_read_frame(r, peer, in, io::length_prefix(4));
 `<reloco/io/sockets.hpp>` runs the sockets of `net/socket.hpp`, which are the same on POSIX and Windows, on a reactor:
 
 ```cpp
-auto addresses = co_await io::resolve(r, pool, std::move(host), 443);   // on a thread of a blocking_pool
-auto all = co_await std::move(addresses);
-auto server = co_await io::connect_any(r, std::move(all));              // result<net::tcp_stream>
+auto server = co_await io::connect_host(r, pool, std::move(host), 443, stop);   // result<net::tcp_stream>
 ```
 
-`connect_any` (in C++17, `tcp_connector`) tries the addresses in turn, alternating between IPv6 and IPv4. It starts the
+`connect_host` (in C++17, `host_connector`) looks the name up on a thread of a `blocking_pool` (`resolve`) and connects
+to one of its addresses (`connect_any`, `tcp_connector`). That tries the addresses in turn, alternating between IPv6 and IPv4. It starts the
 next one when one fails or has not answered for 250 ms, up to four at a time. The first connection wins and the others
-are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need. On Windows a socket works only with the first reactor that
-uses it.
+are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need. On
+Windows a socket works only with the first reactor that uses it.
+
+`async_receive_many` waits for datagrams and takes all that are there, up to the number of your buffers, in one system
+call where there is one for it (`recvmmsg`). `udp_socket::send_many` is the same for sending. `bind_shared`,
+`join_group` and the `set_multicast_` functions are for multicast.
 
 ### Unix sockets
 
@@ -668,7 +671,7 @@ io::memory_stream_pair<reactor> pair(r);                                // <relo
 ### HTTP and WebSocket
 
 `<reloco/io/http.hpp>` and `<reloco/io/websocket.hpp>` read the messages of `http.hpp` and `websocket.hpp` from a
-descriptor or a stream. They are the parts of a server or client, not one: routing, redirects and TLS are not included.
+descriptor or a stream. They are the parts of a server or client; for whole ones see the next two sections.
 
 ```cpp
 auto head = co_await io::async_read_head(r, peer, in);                  // result<optional<span<const std::byte>>>
@@ -685,6 +688,69 @@ auto m = co_await io::async_read_message(r, peer, in, messages);        // resul
   body is only as long as you go on reading: count it.
 - Give every wait a `cancel_signal` or a `with_timeout`; a peer that sends nothing otherwise keeps its connection.
 - Write with a `write_buffer`: `append` the bytes of a `head_writer`, then `append_chunk` or `append_message`.
+
+### HTTP servers
+
+`<reloco/io/http_server.hpp>` serves HTTP/1.1 on `serve`:
+
+```cpp
+using connection = io::http_connection_of<reactor>;
+
+io::http_router<connection> routes;
+(void)routes.add("GET", "/users/:id", [](connection &c, const http::path_params &params) -> reloco::task<void> {
+  const auto id = params.find("id");                          // still percent-encoded
+  co_await co_await c.respond(200, headers, id->as_bytes());
+});
+
+io::http_server_options options;
+options.max_body = 64 * 1024;
+auto ended = co_await io::serve_http(r, listener, options, routes, shutdown);
+```
+
+- The handler may be any coroutine that takes a connection; `http_router` is one. It answers 404, 405 and HEAD by itself.
+- `c.request()` is the head. `read_all` reads the body into a vector, `read_body` piece by piece.
+- `respond` sends a whole response; `begin_response`, `write` and `finish` one that is made as it goes, in chunks if its
+  length is not known. A handler that gives no response has the client told 500.
+- Limits: the size of heads and bodies, how long a connection may be idle, and how long each step may take. What
+  breaks them is answered with 431, 413 or 408, and closed.
+- On `shutdown` the requests that have begun are finished, within `options.connections.grace`.
+- `run_http_session` serves one connection on any stream. In C++17, `http_server_connection` has the steps with handlers.
+
+### HTTP client
+
+`<reloco/io/http_client.hpp>` fetches URLs:
+
+```cpp
+const io::tcp_dialer<reactor> dialer(r, pool);
+const io::http_client client(r, dialer);                      // for many requests, also at once
+
+io::http_request request;
+request.url = "http://example.org/items?page=2";
+auto got = co_await client.fetch(request, stop);              // result<http_response>: status(), headers(), body()
+```
+
+- Connections are kept and used again. The server may close one at any time, so a request that must not be sent twice
+  (POST and PATCH, unless you say `repeatable`) gets a new one, and others are sent again if that happens.
+- It follows up to 10 redirects. `Authorization` and `Cookie` do not go along to another server.
+- `http_client_options` has the limits: 60 s for everything, 16 MiB for a body.
+- In C++17, `http_fetch` does the same with a handler. For a body that is too large for memory, use
+  `http_client_connection`: `send`, `receive`, `read_body`.
+
+There is no TLS in reloco. For `https`, give the client a dialer that makes encrypted streams with your TLS library; the
+file comment says what it needs. The server's part takes any stream too.
+
+### Tracing
+
+`<reloco/io/tracer.hpp>` finds what holds a reactor up:
+
+```cpp
+io::stall_detector<256> stalls(reloco::duration::from_millis(20));
+stalls.on_slow_handler([](const io::traced_handler &h) noexcept { log(h.object, h.took); });
+r.set_tracer(stalls);                                         // before the reactor runs
+```
+
+`for_each_wait` lists the operations that have waited longer than you say, and `for_each_handler` the handlers that run
+now, from a timer or another thread. A `reactor_tracer` of your own gets every event.
 
 ### Things to know
 
