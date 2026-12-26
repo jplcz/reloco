@@ -752,7 +752,8 @@ template <typename Reactor> using send_file_operation = fd_operation<Reactor, de
 /**
  * @brief Sends @p length bytes of @p file, from @p offset on, to the socket @p to; the handler gets how many: fewer if
  * the file ends before. The kernel reads the file itself, which can block the reactor's thread if it is not in memory.
- * The file's own position is neither used nor changed on Unix.
+ * The file's own position is neither used nor changed on Unix. Windows moves that of a file opened without
+ * `FILE_FLAG_OVERLAPPED`: nothing else may use such a handle until the operation ends.
  */
 template <typename Reactor, typename Handler>
 void async_send_file(send_file_operation<Reactor> &op, fd_arg to RELOCO_LIFETIME_CAPTURE_BY(op),

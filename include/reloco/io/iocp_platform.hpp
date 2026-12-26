@@ -191,7 +191,8 @@ public:
     }
   }
   /** @brief Sends up to @p count bytes of @p file, from @p offset on, on a connected socket. Not beyond the file's end,
-   * where it fails. */
+   * where it fails. Moves the position of a file opened without `FILE_FLAG_OVERLAPPED`: nothing else may use that
+   * handle meanwhile. */
   [[nodiscard]] static iocp_request transmit(SOCKET s, HANDLE file RELOCO_LIFETIMEBOUND, std::uint64_t offset,
                                              std::size_t count) noexcept {
     iocp_request r(op::transmit, to_handle(s), nullptr, clamp(count), offset, 0);

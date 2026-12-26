@@ -289,6 +289,9 @@ public:
   [[nodiscard]] HANDLE get() const { return reinterpret_cast<HANDLE>(::_get_osfhandle(::_fileno(f_))); }
 #endif
 
+  /** @brief Moves the file's own position. */
+  void seek(long to) const { EXPECT_EQ(std::fseek(f_, to, SEEK_SET), 0); }
+
 private:
   std::FILE *f_;
 };
@@ -301,9 +304,13 @@ TEST_F(IoCopyTest, SendsPartOfAFile) {
     std::uint64_t offset;
     std::uint64_t length;
     std::size_t expected;
+    long position; // the file's own, which does not matter
   };
-  for (const part p : {part{0, 2'000'000, 2'000'000}, part{12'345, 1'000'000, 1'000'000}, part{1'999'990, 500, 10},
-                       part{3'000'000, 5, 0}, part{0, 0, 0}}) {
+  for (const part p : {part{0, 2'000'000, 2'000'000, 2'000'000}, part{0, 1'000, 1'000, 0}, part{0, 1'000, 1'000, 777},
+                       part{12'345, 1'000'000, 1'000'000, 0}, part{1'999'990, 500, 10, 5}, part{3'000'000, 5, 0, 0},
+                       part{0, 0, 0, 0}}) {
+    SCOPED_TRACE(::testing::Message() << p.length << " from " << p.offset << ", position " << p.position);
+    f.seek(p.position);
     link a = connected();
     std::vector<std::byte> got;
     std::thread receiver([&] { got = receive_all(a.outside); });
