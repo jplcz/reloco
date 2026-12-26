@@ -148,8 +148,10 @@ private:
   }
   RELOCO_UNSAFE("w is linked into this semaphore, and the caller holds lock_")
   void unlink(semaphore_waiter<Reactor> &w) const noexcept {
-    (w.prev_ != nullptr ? w.prev_->next_ : first_) = w.next_;
-    (w.next_ != nullptr ? w.next_->prev_ : last_) = w.prev_;
+    RELOCO_UNSAFE("linked waiters are alive, and their links change only under lock_") {
+      (w.prev_ != nullptr ? w.prev_->next_ : first_) = w.next_;
+      (w.next_ != nullptr ? w.next_->prev_ : last_) = w.prev_;
+    }
     w.prev_ = nullptr;
     w.next_ = nullptr;
     w.linked_ = false;

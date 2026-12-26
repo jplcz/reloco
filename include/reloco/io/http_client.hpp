@@ -22,8 +22,8 @@
  *
  * A status such as 404 is a response, not an error. In C++17 `http_fetch` does the same with a handler.
  *
- * There is no TLS here: `tcp_dialer` knows `http` only, and gives `protocol_not_supported` for `https`. A dialer of
- * your own can make encrypted connections. It is a class with
+ * `tcp_dialer` knows `http` only, and gives `protocol_not_supported` for `https`; `tls_dialer` (`https.hpp`) adds that. A
+ * dialer of your own can make other connections. It is a class with
  *
  * @code
  * using reactor_type = ...;

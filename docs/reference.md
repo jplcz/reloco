@@ -206,6 +206,8 @@ where, not a tutorial.
 | `io/stream.hpp` | `io::is_async_reader_v`, `is_async_writer_v`, `stream_operation`, `socket_stream`, `async_finish` | What a type needs so that reads, writes, messages and copies work on it as on a descriptor |
 | `io/memory_stream.hpp` | `io::memory_stream`, `memory_stream_pair` | Two connected streams in memory (tokio's `duplex`), for tests and between tasks |
 | `io/http.hpp` | `io::async_read_head`, `async_read_body`, `append_chunk`, `http_head_format` | HTTP/1.1 messages from a descriptor or a stream |
+| `io/tls.hpp`, `io/tls_openssl.hpp`, `io/tls_mbedtls.hpp` | `io::tls_stream`, `io::async_handshake`, `io::openssl_tls`, `io::mbedtls_tls` | TLS on any stream, by OpenSSL, Mbed TLS or a session type of your own; include the header of the library you link |
+| `io/https.hpp` | `io::tls_dialer`, `io::serve_https`, `io::https_connection_of` | `https` for `http_client`, and an HTTPS server |
 | `io/websocket.hpp` | `io::async_read_message`, `append_message` | WebSocket messages from a descriptor or a stream |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |

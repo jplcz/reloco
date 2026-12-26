@@ -58,7 +58,7 @@ RELOCO_UNSAFE("callers pass a new descriptor that nothing else closes, or a nega
   if (fd < 0) {
     return reloco::unexpected(from_errno(errno));
   }
-  return owned_c_fd::from_raw(fd);
+  RELOCO_UNSAFE("the caller passes a descriptor that nothing else closes") { return owned_c_fd::from_raw(fd); }
 }
 
 /** @brief Marks a descriptor close-on-exec, for systems whose creating call cannot. */

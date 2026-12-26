@@ -108,6 +108,23 @@ TEST_F(IoStreamTest, ReadsAndWrites) {
   EXPECT_EQ(e, error::broken_pipe);
 }
 
+TEST_F(IoStreamTest, OpensAgainEmpty) {
+  io::stream_write_operation<stream> write(r);
+  io::stream_read_some_operation<stream> read(r);
+  const auto put = [&](const char *what) {
+    io::async_write(write, pair.first(), string_view(what).as_bytes(), [](result<std::size_t>) noexcept {});
+    ASSERT_TRUE(r.run());
+  };
+  put("unread");
+  ASSERT_TRUE(pair.open(3));
+  put("new");
+  std::vector<std::byte> got(10);
+  io::async_read_some(read, pair.second(), room(got),
+                      [&got](result<std::size_t> n) noexcept { got.resize(n ? *n : 0); });
+  ASSERT_TRUE(r.run());
+  EXPECT_EQ(text(view(got)), "new");
+}
+
 TEST_F(IoStreamTest, CancelsAndDrops) {
   const stream a = pair.first();
   const stream b = pair.second();

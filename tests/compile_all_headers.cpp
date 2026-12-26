@@ -100,6 +100,7 @@
 #include <reloco/io/http.hpp>
 #include <reloco/io/http_client.hpp>
 #include <reloco/io/http_server.hpp>
+#include <reloco/io/https.hpp>
 #include <reloco/io/interval.hpp>
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/kqueue_platform.hpp>
@@ -116,6 +117,7 @@
 #include <reloco/io/sockets.hpp>
 #include <reloco/io/stream.hpp>
 #include <reloco/io/task_group.hpp>
+#include <reloco/io/tls.hpp>
 #include <reloco/io/tracer.hpp>
 #include <reloco/io/unix_sockets.hpp>
 #include <reloco/io/uring_platform.hpp>

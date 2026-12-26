@@ -736,8 +736,40 @@ auto got = co_await client.fetch(request, stop);              // result<http_res
 - In C++17, `http_fetch` does the same with a handler. For a body that is too large for memory, use
   `http_client_connection`: `send`, `receive`, `read_body`.
 
-There is no TLS in reloco. For `https`, give the client a dialer that makes encrypted streams with your TLS library; the
-file comment says what it needs. The server's part takes any stream too.
+For `https`, see the next part. A dialer of your own can make any other kind of connection; the file comment says what it
+needs.
+
+### TLS and HTTPS
+
+`<reloco/io/tls.hpp>` has `tls_stream`, which encrypts any stream. The TLS library is your choice: include the header for
+it and link the library yourself. reloco never looks for one.
+
+| Header | Library |
+|---|---|
+| `io/tls_openssl.hpp` | OpenSSL 1.1.1 or later, LibreSSL; wolfSSL through its OpenSSL functions |
+| `io/tls_mbedtls.hpp` | Mbed TLS 3.6 or later |
+| your own | anything that can work on memory; the comment in `tls.hpp` lists the few functions a session needs |
+
+```cpp
+auto tls = io::openssl_tls::client();                         // trusts the system's certificates
+const io::tcp_dialer<io::reactor> tcp(r, pool);
+const io::tls_dialer dialer(tcp, *tls);                       // <reloco/io/https.hpp>: http and https
+const io::http_client client(r, dialer);
+
+auto server = io::openssl_tls::server(chain_pem, key_pem);
+io::http_router<io::https_connection_of<io::reactor, io::openssl_tls>> routes;
+auto ended = co_await io::serve_https(r, listener, *server, {}, routes, shutdown);
+```
+
+- A client always checks the server's certificate and name; a wrong one is `security_violation`. `failure()` of the stream
+  says what was wrong. Only TLS 1.2 and later are allowed.
+- Mbed TLS does not know the system's certificates: give its `client` the ones to trust.
+- The end of a stream is real: a connection cut without TLS's goodbye gives `connection_reset`, not the end.
+- Settings: `trust`, `set_certificate` (also for clients), `require_client_certificate`, `set_protocols` (ALPN), and
+  `native()` for the library's own functions. Set them before the first connection. The settings must outlive the streams.
+- Each stream has two buffers of 17 KiB, or what `tls_stream_options` says.
+- For other protocols, make a `tls_stream` yourself. The handshake comes with the first read or write, or on its own with
+  `async_handshake`.
 
 ### Tracing
 

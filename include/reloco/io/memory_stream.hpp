@@ -64,6 +64,8 @@ public:
       return reloco::unexpected(bytes.error());
     }
     bytes_ = std::move(*bytes);
+    at_ = 0;
+    size_ = 0;
     finished_ = false;
     closed_ = false;
     return {};
