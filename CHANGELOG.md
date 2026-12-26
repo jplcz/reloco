@@ -2,166 +2,100 @@
 
 ## Unreleased
 
-reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/reloco-tidy-rules.md`).
+reloco now follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/reloco-tidy-rules.md`), and its I/O
+library has grown from an event loop into files, networking, HTTP and WebSocket.
 
 ### Breaking
 
-- Unsafe operations need `RELOCO_UNSAFE("reason")` blocks or functions: raw pointer dereferences, C calls taking
-  raw pointers, plain `mutable` fields, unchecked enum conversions, inline assembly, `setjmp`/`longjmp`, `va_arg`.
-  Now unsafe as well: `value_ptr`/`value_ref` dereference, raw `unlock()`, adopting a raw pointer,
-  `unsafe_invoke()`, `*_for_overwrite`, `thread::try_spawn`, and declaring a type Send, Sync or trivially
-  relocatable.
-- Promise macros take a reason (`RELOCO_ASSUME_ALIGNED(alignment, reason)`, ...). `RELOCO_ASSERT` always checks
-  (`RELOCO_DEBUG_ASSERT` does not in release builds). Arithmetic UB traps (`JPLCZ_RELOCO_TRAP_UB`, on by default).
-- `spawn` needs `Send + 'static`; threads that borrow run in a `thread_scope`. `allocator_ref` is made only from a
-  Sync context; `function`/`function_ref` are not Send.
-- Shared objects work through `const` members: locks, condition variables, semaphores, latches, barriers,
-  `mpmc_queue`, TLSF and arena contexts, io objects, `ref_cell::borrow_mut()`.
-- io: callbacks receive their own handle; on a `multi_threaded` reactor they must be Send. `work_guard` is
-  `io_work_guard<Reactor>`. Tasks read their waker with `current_waker(handle)`; `sleep_until` takes no waker.
-  `manual_platform`'s idle hook is lent per call (`with_idle`). `async_accept` on a descriptor gives an `owned_c_fd`
-  instead of an `int`.
-- Reference results are `result<T &>`/`optional<T &>` instead of `reference_wrapper` or raw pointers
-  (`any::downcast_ref`, `optional::as_deref`, `variant::as<T>`, ...): drop `.get()` after `value()` and `->`.
-  `as_deref` works on smart pointers only, not on raw pointers.
-- `once_cell`/`once_lock` `get()`/`get_mut()` are `try_get()`/`try_get_mut()`, and `get_or_init` gives `const T &`.
-  `lazy_cell`/`lazy_lock` `get()` gives `const T &` instead of a pointer; `get_if_initialized()` is
-  `try_get_if_initialized()`.
-- `list`, `slist`, `tailq` and `stailq` have no members that take a position any more (`try_insert`, `erase`,
-  `try_splice`, their `_after` forms): edit through a cursor (`cursor_front()`).
-- An allocator with a context takes it as `value_ref<const context_type>` in `allocate`, `deallocate`, `reallocate` and
-  `expand_in_place`: keep what changes in cells, atomics or behind a lock.
-- `any` holds only values that borrow nothing. Writable byte views (`as_writable_bytes`, `cast_to`) need
-  `is_from_bytes_v`. `flatten()`/`flat_map()` over ranges held by value yield values.
-- `optional`/`expected` are forward-declared only through their headers (a hidden template parameter).
-- Consuming methods are `&&`-qualified, called as `std::move(x).commit(n)` (Rust: `self`): ring transactions'
-  `commit`/`consume`, `isolated_node_tx::relink_to`/`release_to`, `tx_guard::commit`/`rollback`,
-  `shadow_tx::commit`, `checkpoint_guard::commit`, `scope_guard::cancel`.
-- Iterator callbacks that consume items (`map`, `for_each`, `fold`, `try_fold`, `filter_map`, ...) receive owned
-  items as rvalues, so they can take them by value.
-- Smart pointers deref as Rust's: `rc`, `shared_ptr` and `intrusive_ptr` give `const T &` (mutate through
-  `try_get_mut`/`try_make_mut` while unique, or through cells, locks or atomics in `T`); `unique_ptr` gives
-  `const T &` through a `const` pointer. `try_get()` returns `result<const T &>`, `try_get_mut()` `result<T &>`,
-  `get()` a `const T *`. `intrusive_from_this()` is `const`. `once::call_once` and the channel ends' operations
-  are `const`.
+**Unsafe code**
+
+- Unsafe operations need a `RELOCO_UNSAFE("reason")` block or function. It replaces `RELOCO_BEGIN_UNSAFE_CODE`,
+  `RELOCO_UNSAFE_BUFFER_USAGE`, `RELOCO_CHECKED` and the like.
+- Promise macros take a reason, such as `RELOCO_ASSUME_ALIGNED(alignment, reason)`.
+- `RELOCO_ASSERT` checks in every build; `RELOCO_DEBUG_ASSERT` does not in release builds.
+- Undefined arithmetic traps. Turn it off with `JPLCZ_RELOCO_TRAP_UB=OFF`.
+
+**References and pointers**
+
+- Functions return `result<T &>` and `optional<T &>`, not `reference_wrapper` or pointers: drop the extra `.get()`.
+- `rc`, `shared_ptr` and `intrusive_ptr` give `const T &`. To change the value, use `try_get_mut`, `try_make_mut`, or a
+  cell, lock or atomic inside it.
+- `once_cell` and `once_lock`: `get()` is now `try_get()`. `lazy_cell` and `lazy_lock`: `get()` returns a reference.
+- `as_deref` works on smart pointers only.
+- `any` holds only values that borrow nothing.
+- `as_writable_bytes` and `cast_to` need a type that any bytes are valid for (`is_from_bytes_v`).
+
+**Containers and allocators**
+
+- `list`, `slist`, `tailq` and `stailq` are edited through `cursor_front()`; `erase`, `try_insert` and `try_splice` at a
+  position are gone.
+- Methods that use up their object are called on an rvalue: `std::move(tx).commit(n)`, `std::move(guard).cancel()`.
+- Iterator callbacks such as `map` and `for_each` get owned items as rvalues.
+- Allocators receive their context as `value_ref<const context_type>`.
+
+**Threads and I/O**
+
+- `spawn` needs `Send + 'static`; use `thread_scope` for threads that borrow.
+- `function` and `function_ref` are not Send.
+- `allocator_ref` needs a Sync context.
+- I/O callbacks receive their own handle, and must be Send on a `multi_threaded` reactor.
+- `async_accept` on a descriptor gives an `owned_c_fd`, not an `int`.
+- `work_guard` is now `io_work_guard<Reactor>`, and `manual_platform`'s idle hook is `with_idle`.
+- Tasks get their waker from `current_waker(handle)`, not from the executor; `sleep_until` takes none.
 
 ### Added
 
-- `unsafe_cell<T>`, `cells_of(span)`, `typed_arena<T>`, `pin_list<T, &T::hook>` (immovable, self-unlinking
-  nodes), `static_ref<T>`/`static_ptr<T>`, `optional<T &>`/`expected<T &, E>`, `optional::as_ref()`/`as_mut()`.
-- `ref_cell` guards' `map` into `cell_ref<P>`/`cell_ref_mut<P>` (Rust's `Ref::map`/`RefMut::map`): a borrow of
-  one field, or of a view such as a `string_view`. `cell_ref<P>::unborrowed(value)` lends a value from no cell;
-  `ref_cell(std::in_place, args...)` builds a value that cannot move.
-- Rust's cell APIs: `cell` `swap`, `update`, `get_mut`, `into_inner`, `as_ptr`, `from_mut`; `ref_cell` `replace`,
-  `replace_with`, `swap`, `take`, `into_inner`, `as_ptr`, `try_borrow_unguarded` (unsafe); guards' `clone` and
-  `map_split`; `once_cell`/`once_lock` `into_inner`, `once_lock::wait`; `lazy_cell`/`lazy_lock` `get_mut`
-  (`force_mut`) and `try_get_mut_if_initialized`; `lazy_lock::try_get_if_initialized`; `unsafe_cell::from_mut`.
-- Byte views: `is_from_bytes_v`/`RELOCO_FROM_BYTES`, `from_ref`, `bytes_of_mut`, `read_from_prefix<T>`.
-- `ptr.hpp` (Rust's `core::ptr`): `ptr::from_mut`/`from_ref` take a raw pointer in safe code; `read`, `write`,
-  `replace`, `swap`, `drop_in_place`, `copy`, `copy_nonoverlapping`, `write_bytes`, `as_mut`/`as_ref` are unsafe.
-- Lifetime and thread annotations in `lifetime.hpp` (`RELOCO_SHARED_OWNER`, `RELOCO_PHANTOM_BORROW`,
-  `RELOCO_STAYS_ON_THREAD`, ...); `local_task<T>`, a task that stays on its thread.
-- io: `reactor::poller`, `reactor::event`/`wait_event`, `io::task_handle`, `io_completion::poster()`,
-  `basic_reactor::stopper()`, `RELOCO_IO_PLATFORM_HEADER`.
-- io: `task_group`, `try_when_all` (stop at the first error), `semaphore`, `async_mutex`.
-- io: `uring_platform` (Linux `io_uring`) and `iocp_platform` (Windows, the default there). `io_op` and `submit` run
-  whole operations on them, regular files included.
-- io: `blocking_pool` and `run_blocking` (work that blocks), `async_wait_child` (child processes) and `wait_handle`
-  (Windows handles), `file_watcher` (inotify, kqueue, `ReadDirectoryChangesW`).
-- io, on `io_uring`: `uring_acceptor` and `uring_receiver` (multishot, with a `uring_buffer_pool`), registered files
-  (`uring_file_table`), and `uring_request::send_zero_copy`.
-- io: `async_channel`, `async_watch`, `async_broadcast` (channels for callbacks and coroutines; `blocking_send` and
-  `blocking_receive` for threads).
-- io: `buffered.hpp` (lines, delimiters, length-prefixed frames, exact reads and buffered writes) and `sockets.hpp`
-  (accept, connect, UDP, name lookup, and `tcp_connector`, which races a server's addresses).
-- io on Windows: `fd_ops.hpp`, `async_fd.hpp`, `buffered.hpp` and `sockets.hpp` work on sockets with `iocp_platform`.
-- io: `serve` and `accept_loop` (servers with a connection limit and an orderly end), `async_copy`, `async_copy_both`
-  and `async_send_file` (with `splice` and `sendfile`), and `interval` (periodic ticks, and what to do about missed ones).
-- io: `unix_sockets.hpp` (connecting, datagrams, passing descriptors), `file.hpp` (files, through `io_uring`, IOCP or a
-  `blocking_pool`), and `stream.hpp`: reads, writes, messages and copies on any stream, with `memory_stream_pair` for
-  tests.
-- `http.hpp` (HTTP/1.1) and `websocket.hpp`: parsers and writers without allocation, and `io/http.hpp` and
-  `io/websocket.hpp` to use them on a reactor.
-- `posix::unix_datagram`, and abstract socket names written `@name` (Linux).
-- `reloco::net`: addresses, and blocking TCP and UDP sockets that are the same on POSIX and Windows.
-- `toml.hpp`: reads TOML 1.1 into `json` values or your own types.
-- io: a cancel signal may be an `optional<const cancel_signal &>`, so generic code can pass one on.
-- io: the descriptor operations take sockets and `owned_c_fd` directly, not only numbers.
-- `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
-- `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
-  capacity.
-- `c_fd`: `read_at`, `write_at`, `seek`, `metadata`, `set_size`, `sync_all`, `sync_data`, `try_clone`, ...
-- `memory_map.hpp`: `memory_map`, `memory_map_mut`, and `shared_memory_map(_mut)`, which map files safely.
-- `reloco/posix/`: sockets, addresses, name lookup and descriptor passing, child processes, directories, shared and
-  sealed memory, file locks, pipes, terminal modes, locked memory for secrets, and system random bytes.
-- `posix::confined_directory` (paths that cannot leave a directory) and `posix::dynamic_library`.
-- `posix::temporary_file`, `atomic_file` and `replace_file`: files that appear whole or not at all.
-- `path_view`/`path_buf` (Rust's `Path`/`PathBuf`), and `histogram`: lock-free recording in fixed memory, percentiles.
-- `vec_deque` `pop_front`, `pop_back`; `string::truncate`.
-- `buf_reader`/`buf_writer`: buffered I/O with `next_line`, `read_until`, `read_exact`.
-- `untrusted<T>`/`untrusted_bytes`, `secret<T>` and constant-time operations (`ct_eq`, `ct_select`, ...).
-- `watch_channel` and `broadcast_channel`; `arc_swap<T>`; epoch reclamation (`epoch_collector`, `epoch_ptr<T>`).
-- `command_line` (Rust's `std::env::args`): `main`'s `argv` as string views, with `has`, `value_of`,
-  `integer_of<T>` (checked) and `positional`.
-- `shared_ptr` `try_get_mut`, `try_make_mut`, `try_unwrap`, `into_inner`, `unwrap_or_clone`,
-  `try_allocate_cyclic_shared` (Rust's `Arc`); `unique_ptr` `try_get`, `try_get_mut`, `into_inner`;
-  `rc::into_inner`; `rw_lock` `get_mut`, `into_inner`; `once::wait`; `join_handle::is_finished`;
-  `available_parallelism()` (from the thread backend); `receiver::iter()`.
-- `vector` `pop`, `pop_if`, `try_extract_if`, `try_resize_with`, `try_shrink_to`, `try_append(vector&&)`;
-  `binary_heap` `try_peek_mut`, `from_vec`, `into_vec`, `as_slice`, `retain`, `try_append`, `try_drain`,
-  `try_shrink_to_fit`; maps `keys`, `values`, `contains_key`, `try_get_key_value`, `try_entry_or_default`;
-  `flat_hash_map::get_disjoint_mut`.
-- `span` `split_inclusive`, `rsplit_inclusive`, `rsplitn`, `rchunks_exact`, `select_nth_unstable_by_key`,
-  `try_get_disjoint_mut`, `try_concat`, `try_join`, `trim_ascii*`, `escape_ascii`; `as_flattened`.
-- `string_view` `rmatches`, `rmatch_indices`, `rsplit_terminator`, `split_ascii_whitespace`, `trim_ascii*`,
-  `char_indices`, `encode_utf16`, `escape_default`, `escape_unicode`, `floor_char_boundary`,
-  `ceil_char_boundary`; `string` `try_insert_str`, `try_insert_char`, `try_push_char`, `pop_char`,
-  `try_remove_char`, `try_shrink_to`, `try_from_utf8`.
-- Iterators: `scan`, `inspect`, `by_ref`, `cloned`, `copied`, `position`, `partition`, `reduce`, `max_by`,
-  `min_by`, `is_sorted*`, `cmp`, `eq`/`ne`/`lt`/`le`/`gt`/`ge`, `try_rfold`; `peekable` `next_if`, `next_if_eq`,
-  `peek_mut`.
-- `result` `ok`, `err`, `copied`; `optional` `get_or_insert_default`, `unzip`, `optional<T &>::copied`;
-  `non_zero` checked/saturating arithmetic and bit queries; `duration::from_mins`, `from_hours`.
-- `cursor_front()` on owning lists; `flat_map`/`flat_set` `lower_bound`, `upper_bound`, `try_pop_first`,
-  `try_pop_last`, `retain`; `spsc_ring_buffer::split()`; `sink::to<&T::write>(object)`.
+**I/O**
+
+- Backends: `io_uring` on Linux and completion ports on Windows (the default there).
+- Files, TCP, UDP and Unix sockets, name lookup, child processes, file watching, and `serve` for whole servers.
+- HTTP/1.1 and WebSocket, for servers and clients, without allocation.
+- Buffered reads and writes, copying between streams, sending files, and your own stream types.
+  `memory_stream_pair` tests them without sockets.
+- Channels, `semaphore`, `async_mutex`, `task_group`, `try_when_all`, `interval`, and `blocking_pool` for work that
+  blocks.
+
+**System**
+
+- `reloco::net`: addresses, and blocking TCP and UDP sockets on POSIX and Windows.
+- `reloco/posix/`: processes, directories, shared memory, file locks, atomic file replacement, `confined_directory` and
+  more.
+- `c_fd`, `c_file`, `memory_map`, `path_view`/`path_buf` and `command_line`.
+
+**Data and memory**
+
+- `toml.hpp` reads TOML 1.1 into `json` values or your own types.
+- `optional<T &>`, `unsafe_cell`, `typed_arena`, `pin_list`, `ptr.hpp` and safe byte views (`from_bytes.hpp`).
+- `secret`, `untrusted` and constant-time operations.
+- `arc_swap`, `watch_channel`, `broadcast_channel`, epoch reclamation and `histogram`.
+- Many methods Rust has on cells, smart pointers, containers, strings, slices and iterators; see `docs/reference.md`.
 
 ### Changed
 
-- `string_view` and spans of Sync elements are Send and Sync; `optional` of a trivially copyable type is
-  trivially copyable and `constexpr`.
-- Hosted POSIX builds mix system random bytes into the masking cookies of `masked_pointer`, `masked_byte_region` and
-  the tamper-protected values, whose cookies are now all different.
-- `lz4_decompress_block` rejects a block ending in fewer than five literals; `json_reader` reads `-0` as 0.
+- `string_view` and spans of Sync elements are Send and Sync. `optional` of a trivially copyable type is trivially
+  copyable.
+- Masking cookies (`masked_pointer` and others) differ from each other and use system randomness on hosted POSIX.
+- `lz4_decompress_block` rejects blocks ending in fewer than five literals. `json_reader` reads `-0` as 0.
 
 ### Removed
 
-- The old unsafe-region macros (`RELOCO_BEGIN_UNSAFE_CODE`, `RELOCO_UNSAFE_BUFFER_USAGE`, ...) and
-  `RELOCO_CHECKED`: use `RELOCO_UNSAFE("reason")`. The CMake option `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE`.
-- reloco-tidy v1 (`tools/tidy`) and its annotations (`RELOCO_LOCK_IMPL`, `RELOCO_ACQUIRES`, `RELOCO_COPYABLE`,
-  `RELOCO_SAFE_MATH`, ...).
-- `static_executor::current_waker()`, `poll_task`'s `waker_slot`.
-- The typestate macros (`RELOCO_CONSUMABLE`, `RELOCO_CALLABLE_WHEN`, `RELOCO_SET_TYPESTATE`,
-  `RELOCO_RETURN_TYPESTATE`, `RELOCO_TEST_TYPESTATE`), the `as_known()` helpers and `-Wconsumed`: reloco-tidy
-  reports use after move for every type that is not Copy.
+- reloco-tidy v1 with its annotations, the typestate macros and `as_known()`.
+- The CMake option `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE`.
 
 ### Fixed
 
-- MinGW: the POSIX io platforms are no longer selected, and a `tls_provider` slot whose type needs a constructor links
-  when several files use it. Timed waits no longer expire at once. `shared_mutex` no longer fails when several threads
-  use it for the first time at once.
-- A destroyed `optional` left its storage poisoned for ASan, so reusing it (as coroutine frames do) was reported.
-- Memory errors: `join_handle::detach()`, `thread_scope` closures outliving `scope()`, moved-from `bytes`,
-  failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,
-  storage-less `ring_buffer`, moved `flatten`/`flat_map`, `co_await` on a `result`.
-- `expected` turned a `false` `result<bool>` into `true` on gcc 11/12.
-- Copying a borrowed `ref_cell` copied its borrow count, leaving the copy borrowed for ever; a copy is now a fresh
-  cell (Rust's `RefCell::clone`), and moving one that is borrowed traps.
-- `string::try_append_all` of nothing to an empty string wrote through a null pointer.
-- Growth on allocators without `reallocate`; `vec_deque::clear()`; narrow `wrapping_mul`; string padding,
-  replacement and growth; `token_bucket` overflow; `ring_buffer::align_write_head`; `shuffle`;
-  `lru_cache::try_put` errors; `json_serialize` of empty byte sequences.
-- `basic_reactor::poll` runs each object at most once per pass; `json_reader`/`cbor_reader` errors are final.
-- Builds on gcc 11/12, clang 13 to 19 and 21, macOS, MSVC, and on FreeBSD with the pthread backend.
+- Memory errors in `join_handle::detach()`, `thread_scope`, moved-from `bytes`, `sso_vector`, `spsc_ring_buffer`,
+  storage-less `ring_buffer`, `flatten`, `malloc_allocator::expand_in_place`, `string::try_append_all` and `co_await` on
+  a `result`.
+- `expected` turned a `false` `result<bool>` into `true` on GCC 11 and 12.
+- A copy of a borrowed `ref_cell` stayed borrowed for ever.
+- Growth on allocators without `reallocate`, `vec_deque::clear()`, string padding and replacement, `token_bucket`
+  overflow, `shuffle`, narrow `wrapping_mul`, `ring_buffer::align_write_head`, `lru_cache::try_put` errors, and
+  serializing empty byte sequences to JSON.
+- `basic_reactor::poll` runs each object at most once per pass. Errors of `json_reader` and `cbor_reader` are final.
+- ASan reports when reusing the storage of a destroyed `optional`.
+- MinGW: timed waits, `shared_mutex`, `tls_provider`, and the choice of I/O platform.
+- Builds on GCC 11 and 12, Clang 13 to 19 and 21, macOS, MSVC and FreeBSD.
 
 ## v0.9.0
 
