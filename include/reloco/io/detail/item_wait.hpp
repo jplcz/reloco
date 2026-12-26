@@ -41,13 +41,14 @@ public:
 
   item_wait(const Reactor &r RELOCO_LIFETIMEBOUND, Source &source RELOCO_LIFETIMEBOUND) noexcept
       : source_(std::addressof(source)), done_(r) {
-    // The handlers reach this wait through a raw pointer, as its members hold them (Rust: Pin + Drop).
-    RELOCO_UNSAFE("this wait does not move, and its completion and slot die with it, so their handlers never run on a "
-                  "dead one") {
-      const pinned_self<item_wait> self(this);
-      done_.on_run([self]() noexcept { self->deliver(); });
-      slot_.on_cancel([self]() noexcept { self->look_again(); });
-    }
+    init();
+  }
+  /** @brief The handler runs on @p s. */
+  item_wait(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::strand &s RELOCO_LIFETIMEBOUND,
+            Source &source RELOCO_LIFETIMEBOUND) noexcept
+      : source_(std::addressof(source)), done_(r, s) {
+    slot_.set_strand(s);
+    init();
   }
   item_wait(const item_wait &) = delete;
   item_wait &operator=(const item_wait &) = delete;
@@ -105,6 +106,16 @@ public:
   }
 
 private:
+  void init() noexcept {
+    // The handlers reach this wait through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("this wait does not move, and its completion and slot die with it, so their handlers never run on a "
+                  "dead one") {
+      const pinned_self<item_wait> self(this);
+      done_.on_run([self]() noexcept { self->deliver(); });
+      slot_.on_cancel([self]() noexcept { self->look_again(); });
+    }
+  }
+
   struct pending {
     handler_type handler;
     value_ptr<const cancel_signal> cancel;

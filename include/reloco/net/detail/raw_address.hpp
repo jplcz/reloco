@@ -58,9 +58,30 @@ public:
   }
 
 #if defined(RELOCO_HAS_POSIX_OS) && RELOCO_HAS_POSIX_OS
-  /** @brief A Unix socket's path; `error::name_too_long` past about 100 bytes, which is all the system takes. */
+  /** @brief A Unix socket's path, or `@` and a name in Linux's abstract namespace, where the system has a zero byte
+   * instead of the `@`. `error::name_too_long` past about 100 bytes, which is all the system takes. */
   [[nodiscard]] static result<raw_address> from_path(string_view path) noexcept {
     struct sockaddr_un un = {};
+    if (!path.empty() && path[0] == '@') {
+#if defined(__linux__)
+      const string_view name = path.substr(1);
+      if (name.empty()) {
+        return reloco::unexpected(error::invalid_argument);
+      }
+      if (path.size() > sizeof(un.sun_path)) {
+        return reloco::unexpected(error::name_too_long);
+      }
+      un.sun_family = AF_UNIX;
+      RELOCO_UNSAFE("the zero byte and the name fit in sun_path") {
+        std::memcpy(&un.sun_path[1], name.data(), name.size());
+      }
+      raw_address out;
+      out.store(un, offsetof(struct sockaddr_un, sun_path) + path.size()); // the length tells where the name ends
+      return out;
+#else
+      return reloco::unexpected(error::unsupported_operation); // and not a file of that name
+#endif
+    }
     if (!reloco::posix::detail::is_c_text(path)) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -74,6 +95,34 @@ public:
     raw_address out;
     out.store(un, sizeof(un));
     return out;
+  }
+
+  /** @brief Copies a Unix socket's path, in the form `from_path` takes, to @p out and returns its length; 0 for a
+   * socket without one. */
+  [[nodiscard]] std::size_t copy_path(array<char, sizeof(sockaddr_un::sun_path)> &out) const noexcept {
+    constexpr std::size_t before = offsetof(struct sockaddr_un, sun_path);
+    const auto length = static_cast<std::size_t>(length_);
+    if (storage_.ss_family != AF_UNIX || length <= before) {
+      return 0;
+    }
+    struct sockaddr_un un = {};
+    const std::size_t most = length - before < out.size() ? length - before : out.size();
+    RELOCO_UNSAFE("storage_ holds an address of length_ bytes, of which most are the path's, and out has room for "
+                  "them") {
+      std::memcpy(&un, &storage_, before + most);
+      std::memcpy(out.data(), un.sun_path, most);
+    }
+#if defined(__linux__)
+    if (out[0] == '\0' && most > 1) {
+      out[0] = '@';
+      return most; // may hold zero bytes
+    }
+#endif
+    std::size_t size = 0;
+    while (size < most && out[size] != '\0') {
+      ++size;
+    }
+    return size;
   }
 #endif
 

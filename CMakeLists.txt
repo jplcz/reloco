@@ -522,6 +522,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_posix_process.cpp
         tests/test_posix_socket.cpp
         tests/test_net_address.cpp
+        tests/test_http.cpp
+        tests/test_websocket.cpp
         tests/test_net_socket.cpp
         tests/test_command_line.cpp
         tests/test_bulk_append.cpp
@@ -619,6 +621,10 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
+        tests/test_io_stream.cpp
+        tests/test_io_unix_sockets.cpp
+        tests/test_io_file.cpp
+        tests/test_io_http.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp
@@ -716,6 +722,10 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp
         tests/test_io_server.cpp
+        tests/test_io_stream.cpp
+        tests/test_io_unix_sockets.cpp
+        tests/test_io_file.cpp
+        tests/test_io_http.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp
@@ -1231,5 +1241,12 @@ if(JPLCZ_RELOCO_BUILD_BENCHMARKS)
     target_link_libraries(jplcz_reloco_container_bench PRIVATE jplcz_reloco)
     target_compile_options(jplcz_reloco_container_bench PRIVATE -O2)
     set_target_properties(jplcz_reloco_container_bench PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+
+    find_package(Threads REQUIRED)
+    add_executable(jplcz_reloco_io_bench benchmarks/io/bench_reactor.cpp)
+    target_link_libraries(jplcz_reloco_io_bench PRIVATE jplcz_reloco Threads::Threads)
+    target_compile_options(jplcz_reloco_io_bench PRIVATE -O2)
+    set_target_properties(jplcz_reloco_io_bench PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 endif()

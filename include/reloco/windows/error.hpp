@@ -41,6 +41,9 @@ namespace reloco::windows {
   case ERROR_FILE_NOT_FOUND:
   case ERROR_PATH_NOT_FOUND:
     return error::not_found;
+  case ERROR_FILE_EXISTS:
+  case ERROR_ALREADY_EXISTS:
+    return error::already_exists;
   case ERROR_DIRECTORY:
     return error::not_a_directory;
   case ERROR_ACCESS_DENIED:

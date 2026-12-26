@@ -99,23 +99,25 @@ TEST(NetAddressTest, SocketAddresses) {
 }
 
 #if RELOCO_HAS_POSIX_OS
-#if defined(__OpenBSD__)
-bool has_leading_zero(const std::string &text) {
-  const auto digit = [&text](std::size_t i) { return i < text.size() && text[i] >= '0' && text[i] <= '9'; };
-  for (std::size_t i = text.rfind(':') + 1; i < text.size(); ++i) { // from 0 without a ':'
+/** Whether a number has zeros before it. The inet_pton of macOS and OpenBSD takes those, macOS even beyond four digits
+ * of a group; ours does not, because some programs read them as octal. */
+[[maybe_unused]] bool has_leading_zero(const std::string &text) {
+  const auto digit = [&text](std::size_t i) {
+    return i < text.size() && std::string("0123456789abcdefABCDEF").find(text[i]) != std::string::npos;
+  };
+  for (std::size_t i = 0; i < text.size(); ++i) {
     if (text[i] == '0' && digit(i + 1) && (i == 0 || !digit(i - 1))) {
       return true;
     }
   }
   return false;
 }
-#endif
 
 template <typename Address, std::size_t Size> void compare(int family, const std::string &text) {
   std::uint8_t octets[Size] = {};
   const bool valid = ::inet_pton(family, text.c_str(), octets) == 1;
   const auto mine = Address::parse(view(text));
-#if defined(__OpenBSD__) // its inet_pton takes leading zeros in the decimal numbers
+#if defined(__OpenBSD__) || defined(__APPLE__)
   if (valid && !mine && has_leading_zero(text)) {
     return;
   }

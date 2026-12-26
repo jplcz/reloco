@@ -27,6 +27,12 @@ public:
   operation_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, Start start RELOCO_LIFETIMEBOUND,
                     value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
       : start_(std::move(start)), cancel_(cancel), operation_(r) {}
+  /** @brief For an operation made with the reactor and @p with, such as a `blocking_pool`. */
+  template <typename With>
+  operation_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, const With &with RELOCO_LIFETIMEBOUND,
+                    Start start RELOCO_LIFETIMEBOUND,
+                    value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
+      : start_(std::move(start)), cancel_(cancel), operation_(r, with) {}
   operation_awaiter(const operation_awaiter &) = delete;
   operation_awaiter &operator=(const operation_awaiter &) = delete;
 

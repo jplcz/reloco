@@ -110,9 +110,11 @@ where, not a tutorial.
 | `posix/pipe.hpp` | `posix::make_pipe`, `pipe_ends` | A pipe as two owned descriptors |
 | `posix/process.hpp` | `posix::command`, `child`, `child_stdio`, `exit_status`, `child_output` | Child processes, after Rust's `std::process` |
 | `posix/shared_memory.hpp` | `posix::create_shared_memory`, `open_shared_memory`, `unlink_shared_memory`, `create_memory_file`, `sealed_memory` | Memory shared by name or descriptor. `sealed_memory` (Linux, FreeBSD) cannot change any more, so it maps as spans in safe code |
-| `posix/socket.hpp` | `posix::tcp_listener`, `tcp_stream`, `udp_socket`, `unix_listener`, `unix_stream`, `socket_address`, `ipv4_address`, `ipv6_address`, `resolve` | Blocking sockets, typed addresses and host name lookup, after Rust's `std::net`. `unix_stream` also passes descriptors between processes |
+| `posix/socket.hpp` | `posix::tcp_listener`, `tcp_stream`, `udp_socket`, `unix_listener`, `unix_stream`, `unix_datagram`, `unix_address`, `socket_address`, `ipv4_address`, `ipv6_address`, `resolve` | Blocking sockets, typed addresses and host name lookup, after Rust's `std::net`. `unix_stream` also passes descriptors between processes; on Linux, a path `@name` is an abstract name |
 | `net/address.hpp` | `net::socket_address`, `ipv4_address`, `ipv6_address` | Addresses, parsed and written without the system |
 | `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
+| `http.hpp` | `http::parse_request`, `parse_response`, `find_head`, `framing_of`, `body_decoder`, `head_writer`, `chunk_header` | HTTP/1.1 messages, parsed and written in the caller's memory |
+| `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames and messages in the caller's memory |
 | `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
 | `windows/error.hpp` | `windows::from_code` | The `error` for a Windows or Winsock error code |
 | `posix/terminal.hpp` | `posix::terminal_mode`, `is_terminal`, `get_terminal_size` | Raw or no-echo mode, undone by the destructor |
@@ -200,8 +202,14 @@ where, not a tutorial.
 | `io/async_sync.hpp` | `io::semaphore`, `semaphore_permit`, `semaphore_waiter`, `io::async_mutex`, `async_mutex_guard`, `async_mutex_waiter`, `io::acquire`, `io::lock` | Semaphore and mutex that callbacks and coroutines wait for (tokio's `Semaphore` and `Mutex`) |
 | `io/async_channel.hpp` | `io::async_channel`, `async_watch`, `async_broadcast`, `io::send`, `receive`, `changed`, `async_send`, `async_receive`, `async_changed` | Channels that callbacks and coroutines wait on (tokio's `mpsc`, `watch` and `broadcast`) |
 | `io/blocking_channel.hpp` | `io::blocking_send`, `io::blocking_receive` | The same `async_channel` from a thread that runs no reactor |
-| `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor, and messages split by a delimiter or a length |
+| `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor or a stream, and messages split by a delimiter or a length |
+| `io/stream.hpp` | `io::is_async_reader_v`, `is_async_writer_v`, `stream_operation`, `socket_stream`, `async_finish` | What a type needs so that reads, writes, messages and copies work on it as on a descriptor |
+| `io/memory_stream.hpp` | `io::memory_stream`, `memory_stream_pair` | Two connected streams in memory (tokio's `duplex`), for tests and between tasks |
+| `io/http.hpp` | `io::async_read_head`, `async_read_body`, `append_chunk`, `http_head_format` | HTTP/1.1 messages from a descriptor or a stream |
+| `io/websocket.hpp` | `io::async_read_message`, `append_message` | WebSocket messages from a descriptor or a stream |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
+| `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
+| `io/file.hpp` | `io::file`, `async_open`, `async_read_at`, `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size`, `async_set_file_size`, `async_read_file` | Files on a reactor: requests on `io_uring` and IOCP, a `blocking_pool` elsewhere |
 | `io/server.hpp` | `io::serve`, `server_options`, `server_signals`, `accept_loop` | Accepts connections up to a limit, pauses when descriptors run out, and lets open connections finish at the end |
 | `io/copy.hpp` | `io::copy`, `copy_both`, `send_file`, `splice_pipe`, `async_copy`, `async_copy_both`, `async_send_file` | Copies between streams, one or both ways, and sends files |
 | `io/interval.hpp` | `io::interval`, `tick`, `missed_ticks`, `interval_schedule` | Ticks at a steady rate, and what to do about missed ones (tokio's `interval`) |
@@ -4441,6 +4449,38 @@ Reads TOML 1.1 (and 1.0) configuration files.
   for its `data_event`s.
 
 See [CBOR and JSON](cbor-json.md#toml).
+
+## `http.hpp`
+
+`include/reloco/http.hpp`
+
+HTTP/1.1 messages in the caller's memory. It allocates nothing and does no I/O; `io/http.hpp` connects it to a reactor.
+
+- **`find_head(bytes, searched)`:** where the first head ends, once it is all there.
+- **`parse_request(head, storage)`, `parse_response(head, storage)`:** views into the bytes; `storage` limits the
+  number of headers. `headers.find(name)`, `count(name)` and `has_token(name, token)` ignore case.
+- **`framing_of(head)`, `body_decoder`:** how long the body is, and its data without the chunk framing.
+- **`keeps_alive`, `expects_continue`:** what the headers say about the connection.
+- **`head_writer`:** writes a head, and refuses values that would add a line. `chunk_header` frames a chunk.
+
+The parser refuses whatever two programs could read differently: bare `\n`, folded headers, a space before `:`, a
+`Content-Length` that is repeated or comes with a `Transfer-Encoding`. Transfer codings other than `chunked` are
+`unsupported_operation`.
+
+## `websocket.hpp`
+
+`include/reloco/websocket.hpp`
+
+WebSocket (RFC 6455) in the caller's memory, for servers and clients; `io/websocket.hpp` connects it to a reactor.
+
+- **`check_request`, `write_response`; `make_key`, `write_request`, `check_response`:** the handshake, on the heads of
+  `http.hpp`. A server that trusts cookies has to check `Origin` itself.
+- **`message_reader`:** puts messages together from frames, up to the size of its storage. It checks masking, order,
+  lengths and UTF-8; `close_code_for(error)` says what to close with.
+- **`frame_prefix`, `apply_mask`, `close_data`, `parse_close`:** the parts, for writing frames.
+
+A client needs a new mask for every frame, from a secure generator such as `posix::fill_random`. Extensions
+(compression) are not supported.
 
 ## `bit_reader<Order>` / `bit_writer<Order>`
 

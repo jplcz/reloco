@@ -22,6 +22,8 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_net_address` | `ipv4_address`, `ipv6_address`, `socket_address` | Text round-trips; **differential against `inet_pton` and `inet_ntop`** |
 | `fuzz_path` | `path_view`, `path_buf` | Against a model that splits at `/`: components from both ends, parents, names, extensions, prefixes, joining, normalizing |
 | `fuzz_framing` | the formats of `io/buffered.hpp` (lines, delimiters, length prefixes), `append_frame` | However the stream is cut, the messages and the final error are those of a model that sees it whole |
+| `fuzz_http` | `http.hpp`: heads, body framing, `body_decoder`, `head_writer`, `chunk_header` | However the stream is cut, the messages and the final error are the same; a parsed head is written and parsed back; a body sent in chunks is read back |
+| `fuzz_websocket` | `websocket.hpp`: `message_reader`, `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |
 | `fuzz_maps` | `map`, `tree_map`, `btree_map` (B = 2 and default), `flat_map`, `sso_flat_map`, `inline_flat_map`, `flat_hash_map` | Compared with `std::map` after every operation, with injected allocation failures; no element leaked or destroyed twice |

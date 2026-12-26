@@ -168,7 +168,7 @@ TEST_F(IoChannelTest, CancelAndDestroyLoseNothing) {
   EXPECT_EQ(got, 6);
 
   for (int i = 0; i < 4; ++i) {
-    ASSERT_TRUE(c.try_send(int(i)));
+    ASSERT_TRUE(c.try_send(+i)); // a temporary: for MSVC, int(i) is still i
   }
   io::send_operation<reactor, int> s(r);
   io::async_send(s, c, 9, [&e](result<void> v) noexcept { e = error_of(v); });
@@ -200,7 +200,7 @@ TEST_F(IoChannelTest, AHandlerStartsTheNextReceive) {
   sink s{c, io::receive_operation<reactor, int>(r)};
   s.go();
   for (int i = 1; i <= 100; ++i) {
-    while (!c.try_send(int(i))) {
+    while (!c.try_send(+i)) {
       ASSERT_TRUE(r.poll());
     }
   }
@@ -268,7 +268,7 @@ TEST_F(IoChannelTest, BroadcastReachesEverybody) {
 
 // Threads that block on one side, handlers of a reactor run by two threads on the other.
 TEST(IoChannelThreadsTest, WorkersAndHandlers) {
-  constexpr int each = 2000;
+  static constexpr int each = 2000;
   shared_reactor r;
   ASSERT_TRUE(r.open());
   io::async_channel<shared_reactor, int> requests(r);

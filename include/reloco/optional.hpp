@@ -798,13 +798,13 @@ public:
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") T &unsafe_value() & noexcept RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
-    return value_;
+    RELOCO_UNSAFE("the caller ensures that a value is present, so value_ is the active member") { return value_; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T &unsafe_value() const & noexcept
       RELOCO_LIFETIMEBOUND {
     RELOCO_DEBUG_ASSERT(has_value_, "optional has no value");
-    return value_;
+    RELOCO_UNSAFE("the caller ensures that a value is present, so value_ is the active member") { return value_; }
   }
 
   [[nodiscard]] RELOCO_UNSAFE("callers ensure a value is present") const T &unsafe_value() const && = delete;

@@ -6,7 +6,8 @@
 
 /** @file socket.hpp
  * @brief Blocking sockets, after Rust's `std::net` and `std::os::unix::net`: `tcp_listener`, `tcp_stream`,
- * `udp_socket`, `unix_listener`, `unix_stream`, and the addresses they use. Empty unless `RELOCO_HAS_POSIX_OS`.
+ * `udp_socket`, `unix_listener`, `unix_stream`, `unix_datagram`, and the addresses they use. Empty unless
+ * `RELOCO_HAS_POSIX_OS`.
  *
  * @code
  * using namespace reloco::posix;
@@ -15,6 +16,10 @@
  * auto accepted = listener->accept(); // {stream, peer}
  * auto ok = client->write_all(bytes);
  * @endcode
+ *
+ * The path of a Unix socket is a file, except that `@name` is a name in Linux's abstract namespace: there is no file,
+ * and the name is free again once the socket is closed. Elsewhere `@name` is `error::unsupported_operation`. A file
+ * whose name begins with `@` is `./@name`.
  *
  * Descriptors are close-on-exec, and writing to a closed peer fails with `error::broken_pipe` instead of raising
  * `SIGPIPE`. For io/fd_ops.hpp, call `set_nonblocking(true)` and pass `borrow().as_raw()`.
@@ -131,6 +136,41 @@ template <typename Value>
     return reloco::unexpected(from_errno(failure));
   }
   return {};
+}
+
+/** @brief Begins to connect without waiting; `take_error` tells the outcome once @p fd is ready for writing. */
+[[nodiscard]] inline result<void> start_connect_to(c_fd fd, const raw_address &address) noexcept {
+  const int r = address.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
+    RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(fd.as_raw(), to, length); }
+  });
+  if (r != 0 && errno != EINPROGRESS && errno != EINTR) { // interrupted, it goes on in the background
+    return reloco::unexpected(from_errno(errno));
+  }
+  return {};
+}
+
+/** @brief Two Unix sockets of @p type connected to each other. */
+[[nodiscard]] inline result<std::pair<owned_c_fd, owned_c_fd>> make_socket_pair(int type) noexcept {
+#if defined(SOCK_CLOEXEC)
+  type |= SOCK_CLOEXEC;
+#endif
+  array<int, 2> fds{};
+  RELOCO_UNSAFE("socketpair fills fds with two new descriptors, each owned once here") {
+    if (::socketpair(AF_UNIX, type, 0, fds.data()) != 0) {
+      return reloco::unexpected(from_errno(errno));
+    }
+    owned_c_fd first = owned_c_fd::from_raw(fds[0]);
+    owned_c_fd second = owned_c_fd::from_raw(fds[1]);
+    result<owned_c_fd> a = prepare(std::move(first));
+    result<owned_c_fd> b = prepare(std::move(second));
+    if (!a) {
+      return reloco::unexpected(a.error());
+    }
+    if (!b) {
+      return reloco::unexpected(b.error());
+    }
+    return std::pair<owned_c_fd, owned_c_fd>(std::move(*a), std::move(*b));
+  }
 }
 
 [[nodiscard]] inline result<owned_c_fd> accept_from(c_fd fd, raw_address &peer) noexcept {
@@ -405,11 +445,8 @@ public:
     if (const result<void> r = stream.set_nonblocking(true); !r) {
       return reloco::unexpected(r.error());
     }
-    const int r = raw.pass([&](const struct sockaddr *to, socklen_t length) noexcept {
-      RELOCO_UNSAFE("to is an address of length bytes") { return ::connect(stream.borrow().as_raw(), to, length); }
-    });
-    if (r != 0 && errno != EINPROGRESS && errno != EINTR) { // interrupted, it goes on in the background
-      return reloco::unexpected(from_errno(errno));
+    if (const result<void> r = detail::start_connect_to(stream.borrow(), raw); !r) {
+      return reloco::unexpected(r.error());
     }
     return stream;
   }
@@ -573,6 +610,19 @@ public:
    * `error::invalid_argument` if @p bytes is empty, `error::capacity_exceeded` for more than `max_fds`.
    */
   result<void> write_all_with_fds(span<const std::byte> bytes, span<const c_fd> fds) const noexcept {
+    const result<std::size_t> sent = write_with_fds(bytes, fds);
+    if (!sent) {
+      return reloco::unexpected(sent.error());
+    }
+    if (*sent == 0) {
+      return reloco::unexpected(error::io_error);
+    }
+    return write_all(bytes.subspan(*sent)); // the descriptors went with the first part
+  }
+
+  /** @brief One write: gives how many of @p bytes went, at least one, and with them all of @p fds. The errors are those
+   * of `write_all_with_fds`; after one, none of the descriptors were sent. */
+  result<std::size_t> write_with_fds(span<const std::byte> bytes, span<const c_fd> fds) const noexcept {
     if (bytes.empty()) {
       return reloco::unexpected(error::invalid_argument);
     }
@@ -580,7 +630,7 @@ public:
       return reloco::unexpected(error::capacity_exceeded);
     }
     if (fds.empty()) {
-      return write_all(bytes);
+      return write(bytes);
     }
     array<int, max_fds> numbers{};
     for (std::size_t i = 0; i < fds.size(); ++i) {
@@ -606,14 +656,7 @@ public:
       std::memcpy(CMSG_DATA(rights), numbers.data(), payload);
       n = detail::retry([&]() noexcept { return ::sendmsg(borrow().as_raw(), &header, detail::send_flags); });
     }
-    const result<std::size_t> sent = detail::byte_count(n);
-    if (!sent) {
-      return reloco::unexpected(sent.error());
-    }
-    if (*sent == 0) {
-      return reloco::unexpected(error::io_error);
-    }
-    return write_all(bytes.subspan(*sent)); // the descriptors went with the first part
+    return detail::byte_count(n);
   }
 
   /**
@@ -685,30 +728,34 @@ public:
     return unix_stream(std::move(*fd));
   }
 
+  /** @brief Begins to connect without waiting, as `tcp_stream::start_connect`. If the listener's queue is full, some
+   * systems (Linux) fail with `error::try_again` instead of waiting for room. */
+  [[nodiscard]] static result<unix_stream> start_connect(string_view path) noexcept {
+    const result<detail::raw_address> raw = detail::raw_address::from_path(path);
+    if (!raw) {
+      return reloco::unexpected(raw.error());
+    }
+    result<owned_c_fd> fd = detail::make_socket(AF_UNIX, SOCK_STREAM);
+    if (!fd) {
+      return reloco::unexpected(fd.error());
+    }
+    unix_stream stream(std::move(*fd));
+    if (const result<void> r = stream.set_nonblocking(true); !r) {
+      return reloco::unexpected(r.error());
+    }
+    if (const result<void> r = detail::start_connect_to(stream.borrow(), *raw); !r) {
+      return reloco::unexpected(r.error());
+    }
+    return stream;
+  }
+
   /** @brief Two sockets connected to each other. */
   [[nodiscard]] static result<std::pair<unix_stream, unix_stream>> make_pair() noexcept {
-#if defined(SOCK_CLOEXEC)
-    constexpr int type = SOCK_STREAM | SOCK_CLOEXEC;
-#else
-    constexpr int type = SOCK_STREAM;
-#endif
-    array<int, 2> fds{};
-    RELOCO_UNSAFE("socketpair fills fds with two new descriptors, each owned once here") {
-      if (::socketpair(AF_UNIX, type, 0, fds.data()) != 0) {
-        return reloco::unexpected(from_errno(errno));
-      }
-      owned_c_fd first = owned_c_fd::from_raw(fds[0]);
-      owned_c_fd second = owned_c_fd::from_raw(fds[1]);
-      result<owned_c_fd> a = detail::prepare(std::move(first));
-      result<owned_c_fd> b = detail::prepare(std::move(second));
-      if (!a) {
-        return reloco::unexpected(a.error());
-      }
-      if (!b) {
-        return reloco::unexpected(b.error());
-      }
-      return std::pair<unix_stream, unix_stream>(unix_stream(std::move(*a)), unix_stream(std::move(*b)));
+    result<std::pair<owned_c_fd, owned_c_fd>> fds = detail::make_socket_pair(SOCK_STREAM);
+    if (!fds) {
+      return reloco::unexpected(fds.error());
     }
+    return std::pair<unix_stream, unix_stream>(unix_stream(std::move(fds->first)), unix_stream(std::move(fds->second)));
   }
 
 private:
@@ -740,7 +787,7 @@ class unix_listener : public detail::socket_base {
 public:
   /**
    * @brief Creates a socket file at @p path and listens on it. `error::address_in_use` if the path exists; the file
-   * stays when the listener ends, so remove it (`remove_file`).
+   * stays when the listener ends, so remove it (`remove_file`). With `@name` there is no file.
    */
   [[nodiscard]] static result<unix_listener> bind(string_view path, int backlog = 128) noexcept {
     const result<detail::raw_address> raw = detail::raw_address::from_path(path);
@@ -772,6 +819,134 @@ public:
 
 private:
   explicit unix_listener(owned_c_fd &&fd) noexcept : socket_base(std::move(fd)) {}
+};
+
+/** @brief Where a Unix socket is: its path, `@` and a name (see the file comment), or nothing for a socket that was not
+ * bound. */
+class unix_address {
+public:
+  /** @brief Of a socket without a path. */
+  unix_address() noexcept = default;
+  /** @brief `error::name_too_long` past about 100 bytes, which is all the system takes. */
+  [[nodiscard]] static result<unix_address> from_path(string_view path) noexcept {
+    const result<detail::raw_address> raw = detail::raw_address::from_path(path);
+    if (!raw) {
+      return reloco::unexpected(raw.error());
+    }
+    return unix_address(*raw);
+  }
+
+  /** @brief The path; empty without one. */
+  [[nodiscard]] string_view path() const noexcept RELOCO_LIFETIMEBOUND {
+    return string_view(path_.data(), path_.size()).substr(0, size_);
+  }
+  [[nodiscard]] bool is_unnamed() const noexcept { return size_ == 0; }
+
+private:
+  friend class unix_datagram;
+  explicit unix_address(const detail::raw_address &raw) noexcept : size_(raw.copy_path(path_)) {}
+  array<char, sizeof(sockaddr_un::sun_path)> path_{};
+  std::size_t size_{0};
+};
+
+/** @brief A socket for datagrams between processes of one machine. They arrive whole, in order, and none is lost. */
+class unix_datagram : public detail::socket_base {
+public:
+  /** @brief What `receive_from` got. */
+  struct datagram {
+    std::size_t size;
+    unix_address sender; ///< Unnamed if the sender has no path, which cannot be answered.
+  };
+
+  /** @brief A socket receiving at @p path, where it creates a socket file, as `unix_listener::bind` does. */
+  [[nodiscard]] static result<unix_datagram> bind(string_view path) noexcept {
+    const result<detail::raw_address> raw = detail::raw_address::from_path(path);
+    if (!raw) {
+      return reloco::unexpected(raw.error());
+    }
+    result<unix_datagram> s = unbound();
+    if (s) {
+      if (const result<void> r = detail::bind_to(s->borrow(), *raw); !r) {
+        return reloco::unexpected(r.error());
+      }
+    }
+    return s;
+  }
+  /** @brief A socket without a path, for sending. */
+  [[nodiscard]] static result<unix_datagram> unbound() noexcept {
+    result<owned_c_fd> fd = detail::make_socket(AF_UNIX, SOCK_DGRAM);
+    if (!fd) {
+      return reloco::unexpected(fd.error());
+    }
+    return unix_datagram(std::move(*fd));
+  }
+  /** @brief Two sockets connected to each other. */
+  [[nodiscard]] static result<std::pair<unix_datagram, unix_datagram>> make_pair() noexcept {
+    result<std::pair<owned_c_fd, owned_c_fd>> fds = detail::make_socket_pair(SOCK_DGRAM);
+    if (!fds) {
+      return reloco::unexpected(fds.error());
+    }
+    return std::pair<unix_datagram, unix_datagram>(unix_datagram(std::move(fds->first)),
+                                                   unix_datagram(std::move(fds->second)));
+  }
+
+  /** @brief Has `send` go to the socket at @p path, and receives only from it. */
+  result<void> connect(string_view path) const noexcept {
+    const result<detail::raw_address> raw = detail::raw_address::from_path(path);
+    if (!raw) {
+      return reloco::unexpected(raw.error());
+    }
+    return detail::connect_to(borrow(), *raw);
+  }
+
+  /** @brief Sends @p bytes as one datagram to the connected socket; `error::message_too_large` if they do not fit. */
+  result<std::size_t> send(span<const std::byte> bytes) const noexcept {
+    return detail::byte_count(detail::retry([&]() noexcept {
+      RELOCO_UNSAFE("send reads bytes.size() bytes of bytes") {
+        return ::send(borrow().as_raw(), bytes.data(), bytes.size(), detail::send_flags);
+      }
+    }));
+  }
+  /** @brief Sends @p bytes as one datagram to the socket at @p path. */
+  result<std::size_t> send_to(span<const std::byte> bytes, string_view path) const noexcept {
+    const result<detail::raw_address> raw = detail::raw_address::from_path(path);
+    if (!raw) {
+      return reloco::unexpected(raw.error());
+    }
+    return detail::byte_count(detail::retry([&]() noexcept {
+      return raw->pass([&](const struct sockaddr *address, socklen_t length) noexcept {
+        RELOCO_UNSAFE("sendto reads bytes.size() bytes of bytes and length bytes of address") {
+          return ::sendto(borrow().as_raw(), bytes.data(), bytes.size(), detail::send_flags, address, length);
+        }
+      });
+    }));
+  }
+  /** @brief Receives one datagram; what does not fit in @p out is lost. */
+  [[nodiscard]] result<std::size_t> receive(span<std::byte> out) const noexcept {
+    return detail::byte_count(detail::retry([&]() noexcept {
+      RELOCO_UNSAFE("recv writes at most out.size() bytes of out") {
+        return ::recv(borrow().as_raw(), out.data(), out.size(), 0);
+      }
+    }));
+  }
+  /** @brief `receive`, and who sent it. */
+  [[nodiscard]] result<datagram> receive_from(span<std::byte> out) const noexcept {
+    detail::raw_address raw;
+    const result<std::size_t> n = detail::byte_count(detail::retry([&]() noexcept {
+      return raw.receive([&](struct sockaddr *address, socklen_t *length) noexcept {
+        RELOCO_UNSAFE("recvfrom writes at most out.size() bytes of out and *length bytes of address") {
+          return ::recvfrom(borrow().as_raw(), out.data(), out.size(), 0, address, length);
+        }
+      });
+    }));
+    if (!n) {
+      return reloco::unexpected(n.error());
+    }
+    return datagram{*n, unix_address(raw)};
+  }
+
+private:
+  explicit unix_datagram(owned_c_fd &&fd) noexcept : socket_base(std::move(fd)) {}
 };
 
 } // namespace reloco::posix

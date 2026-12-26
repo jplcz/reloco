@@ -696,6 +696,10 @@ public:
 
   explicit channel_operation(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept
       : channel_waiter(&channel_operation::wake), wait_(r, *this) {}
+  /** @brief The handler runs on @p s. */
+  channel_operation(const Reactor &r RELOCO_LIFETIMEBOUND,
+                    const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+      : channel_waiter(&channel_operation::wake), wait_(r, s, *this) {}
   ~channel_operation() { abandon(); }
   channel_operation(const channel_operation &) = delete;
   channel_operation &operator=(const channel_operation &) = delete;

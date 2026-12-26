@@ -156,6 +156,9 @@ TEST_F(IoServerTest, WaitsForDescriptors) {
     EXPECT_EQ(accepted, 0);
     EXPECT_TRUE(loop.busy());
   }
+#if defined(__APPLE__) // it closes a connection that it has no descriptor for, instead of keeping it in the queue
+  const auto again = client(l);
+#endif
   run_for(200);
   EXPECT_EQ(accepted, 1);
 

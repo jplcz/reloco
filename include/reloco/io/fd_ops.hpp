@@ -683,6 +683,7 @@ void async_connect(connect_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAP
 
 } // namespace reloco::io
 
+#if RELOCO_IO_HAS_POSIX
 namespace reloco {
 
 template <typename Platform, typename Op>
@@ -697,5 +698,6 @@ struct RELOCO_UNSAFE("under a multi-threaded reactor the operation's steps run o
     is_sync<io::fd_operation<io::basic_reactor<Platform, io::multi_threaded>, Op>> : std::true_type {};
 
 } // namespace reloco
+#endif
 
 #endif // RELOCO_IO_HAS_FD_OPS

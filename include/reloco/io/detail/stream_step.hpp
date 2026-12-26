@@ -20,6 +20,7 @@
 #include "../../span.hpp"
 
 #include <cstddef>
+#include <utility>
 
 namespace reloco::io::detail::fd {
 
@@ -95,6 +96,40 @@ public:
 private:
   span<const std::byte> data_;
   std::size_t done_{0};
+};
+
+/** @brief Runs a step in parts, as `stepped_operation` wants it (its `advance`). */
+template <typename Step> class RELOCO_POINTER stepper {
+public:
+  using value_type = typename Step::value_type;
+
+  explicit stepper(Step step RELOCO_LIFETIMEBOUND) noexcept : step_(std::move(step)) {}
+
+  [[nodiscard]] optional<result<value_type>> advance(optional<result<std::size_t>> last) noexcept {
+    if (last.has_value()) {
+      if (!*last) {
+        return optional<result<value_type>>(reloco::unexpected(last->error()));
+      }
+      step_.moved(**last);
+    }
+    for (;;) {
+      if (optional<result<value_type>> done = step_.check(); done.has_value() || !bytes().empty()) {
+        return done;
+      }
+      step_.moved(0); // no room, or nothing to write: a part of 0 bytes would wait all the same
+    }
+  }
+  /** @brief Where the next part reads to, or what it writes. */
+  [[nodiscard]] auto bytes() noexcept {
+    if constexpr (Step::reads) {
+      return step_.room();
+    } else {
+      return step_.data();
+    }
+  }
+
+private:
+  Step step_;
 };
 
 } // namespace reloco::io::detail::fd

@@ -39,7 +39,9 @@
 #include "../send_sync.hpp"
 #include "../span.hpp"
 #include "../value_ptr.hpp"
+#include "detail/post_operation.hpp"
 #include "detail/stream_step.hpp"
+#include "stream.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -87,6 +89,7 @@ public:
     return {};
   }
   [[nodiscard]] read_op read(fd_arg from) const noexcept { return read_op(from, fd::read_some_step(buffer_)); }
+  [[nodiscard]] span<std::byte> buffer() const noexcept { return buffer_; }
   [[nodiscard]] write_op write(fd_arg to, std::size_t n) const noexcept {
     return write_op(to, fd::write_all_step(buffer_.first(n)));
   }
@@ -230,17 +233,96 @@ private:
 
 // ---- one way ----------------------------------------------------------------------------------------------------
 
-/** @brief Copies one stream to another, one at a time. @p Relay is what the bytes go through. */
-template <typename Reactor, typename Relay = detail::buffer_relay> class copy_operation {
+namespace detail {
+
+/** @brief One side of a copy: a descriptor, or a stream. */
+template <typename Reactor, typename Relay, typename End> class RELOCO_POINTER copy_end {
+public:
+  using read_operation = typename End::read_operation;
+  using write_operation = stream_write_operation<End>;
+
+  copy_end(const End &s RELOCO_LIFETIMEBOUND) noexcept : stream_(std::addressof(s)) {}
+  template <typename Handler>
+  void read(read_operation &op, const Relay &through, Handler handler,
+            const typename Reactor::cancel_signal &stop) const noexcept {
+    RELOCO_UNSAFE("stream_ is the caller's stream, borrowed for the copy") {
+      stream_->start_read(op, through.buffer(), handler, stop);
+    }
+  }
+  template <typename Handler>
+  void write(write_operation &op, const Relay &through, std::size_t n, Handler handler,
+             const typename Reactor::cancel_signal &stop) const noexcept {
+    RELOCO_UNSAFE("stream_ is the caller's stream, borrowed for the copy") {
+      op.start({*stream_, fd::write_all_step(through.buffer().first(n))}, handler, std::addressof(stop));
+    }
+  }
+
+private:
+  value_ptr<const End> stream_;
+};
+
+template <typename Reactor, typename Relay> class RELOCO_POINTER copy_end<Reactor, Relay, fd_arg> {
+public:
+  using read_operation = fd_operation<Reactor, typename Relay::read_op>;
+  using write_operation = fd_operation<Reactor, typename Relay::write_op>;
+
+  copy_end(fd_arg fd RELOCO_LIFETIMEBOUND) noexcept : fd_(fd) {}
+  template <typename Handler>
+  void read(read_operation &op, const Relay &through, Handler handler,
+            const typename Reactor::cancel_signal &stop) const noexcept {
+    op.start(through.read(fd_), handler, std::addressof(stop));
+  }
+  template <typename Handler>
+  void write(write_operation &op, const Relay &through, std::size_t n, Handler handler,
+             const typename Reactor::cancel_signal &stop) const noexcept {
+    op.start(through.write(fd_, n), handler, std::addressof(stop));
+  }
+
+private:
+  fd_arg fd_;
+};
+
+/** @brief How a copy takes a @p Stream: as it is, or if it is not one (`stream.hpp`), by its descriptor. */
+template <typename Stream>
+using copy_side = std::conditional_t<is_async_reader_v<Stream> || is_async_writer_v<Stream>, Stream, fd_arg>;
+/** @brief `copy_side`, as a parameter. */
+template <typename Side> using side_param = std::conditional_t<std::is_same_v<Side, fd_arg>, fd_arg, const Side &>;
+/** @brief Whether the overloads for streams are meant: one of the two is a stream. */
+template <typename From, typename To>
+inline constexpr bool any_stream = is_async_reader_v<From> || is_async_writer_v<To>;
+
+/** @brief The operation that finishes a @p Stream. A socket needs none. */
+struct no_finish {
+  template <typename Reactor, typename Strand> no_finish(const Reactor &, const Strand &) noexcept {}
+};
+template <typename Reactor, typename Stream, typename = void> struct finish_of {
+  using type = no_finish;
+};
+template <typename Reactor, typename Stream>
+struct finish_of<Reactor, Stream, std::enable_if_t<is_async_writer_v<Stream>>> {
+  using type = typename Stream::finish_operation;
+};
+
+} // namespace detail
+
+/** @brief Copies one stream to another, one at a time. @p Relay is what the bytes go through. @p From and @p To are the
+ * types of streams (`stream.hpp`), or `fd_arg` for descriptors. */
+template <typename Reactor, typename Relay = detail::buffer_relay, typename From = fd_arg, typename To = fd_arg>
+class copy_operation {
+  using source = detail::copy_end<Reactor, Relay, From>;
+  using target = detail::copy_end<Reactor, Relay, To>;
+
 public:
   using value_type = std::uint64_t;
   using handler_type = inplace_function<void(result<value_type>), RELOCO_IO_HANDLER_CAPACITY>;
   using cancel_signal = typename Reactor::cancel_signal;
 
-  explicit copy_operation(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : stop_(r), in_(r), out_(r) { init(); }
+  explicit copy_operation(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : stop_(r), in_(r), out_(r), refused_(r) {
+    init();
+  }
   /** @brief The handler, and the operation's own steps, run on @p s. */
   copy_operation(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
-      : stop_(r), in_(r, s), out_(r, s) {
+      : stop_(r), in_(r, s), out_(r, s), refused_(r, s) {
     slot_.set_strand(s);
     init();
   }
@@ -250,8 +332,8 @@ public:
 
   /** @brief Copies @p from to @p to, until its end; `async_copy` calls this. */
   template <typename Handler>
-  void start(fd_arg from RELOCO_LIFETIME_CAPTURE_BY_THIS, fd_arg to RELOCO_LIFETIME_CAPTURE_BY_THIS,
-             Relay through RELOCO_LIFETIME_CAPTURE_BY_THIS,
+  void start(detail::side_param<From> from RELOCO_LIFETIME_CAPTURE_BY_THIS,
+             detail::side_param<To> to RELOCO_LIFETIME_CAPTURE_BY_THIS, Relay through RELOCO_LIFETIME_CAPTURE_BY_THIS,
              Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
              value_ptr<const cancel_signal> cancel RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept {
     static_assert(std::is_nothrow_invocable_v<Handler &, result<value_type>>,
@@ -273,7 +355,7 @@ public:
     if (auto ok = relay_->ready(); !ok) {
       RELOCO_UNSAFE("as in read()") {
         const detail::pinned_self<copy_operation> self(this);
-        in_.fail([self](result<std::size_t> n) noexcept { self->finish(n.error()); }, ok.error());
+        refused_.start(ok, [self](result<void> r) noexcept { self->finish(r.error()); });
       }
       return;
     }
@@ -304,8 +386,7 @@ private:
   void read() noexcept {
     RELOCO_UNSAFE("this operation does not move, and in_ and out_ drop their handlers when they die with it") {
       const detail::pinned_self<copy_operation> self(this);
-      in_.start(
-          relay_->read(*from_), [self](result<std::size_t> n) noexcept { self->have_read(n); }, std::addressof(stop_));
+      from_->read(in_, *relay_, [self](result<std::size_t> n) noexcept { self->have_read(n); }, stop_);
     }
   }
   void have_read(const result<std::size_t> &n) noexcept {
@@ -315,9 +396,7 @@ private:
     }
     RELOCO_UNSAFE("as in read()") {
       const detail::pinned_self<copy_operation> self(this);
-      out_.start(
-          relay_->write(*to_, *n), [self](result<std::size_t> w) noexcept { self->have_written(w); },
-          std::addressof(stop_));
+      to_->write(out_, *relay_, *n, [self](result<std::size_t> w) noexcept { self->have_written(w); }, stop_);
     }
   }
   void have_written(const result<std::size_t> &n) noexcept {
@@ -338,15 +417,16 @@ private:
     handler(failure.has_value() ? result<value_type>(reloco::unexpected(*failure)) : result<value_type>(n));
   }
 
-  optional<fd_arg> from_{};
-  optional<fd_arg> to_{};
+  optional<source> from_{};
+  optional<target> to_{};
   optional<Relay> relay_{};
   handler_type handler_{};
   std::atomic<std::uint64_t> copied_{0};
   std::atomic<bool> busy_{false};
   cancel_signal stop_; // what cancels in_ and out_: cancel(), or the caller's signal through slot_
-  fd_operation<Reactor, typename Relay::read_op> in_;
-  fd_operation<Reactor, typename Relay::write_op> out_;
+  typename source::read_operation in_;
+  typename target::write_operation out_;
+  detail::post_operation<Reactor> refused_;
   typename Reactor::cancel_slot slot_{};
 };
 
@@ -385,6 +465,22 @@ void async_copy(copy_operation<Reactor, pipe_relay> &op, fd_arg from RELOCO_LIFE
 
 // ---- both ways --------------------------------------------------------------------------------------------------
 
+/** @brief `async_copy` from or to a stream (`stream.hpp`); the other side may be a descriptor. */
+template <typename Reactor, typename From, typename To, typename Handler,
+          std::enable_if_t<detail::any_stream<From, To>, int> = 0>
+void async_copy(
+    copy_operation<Reactor, detail::buffer_relay, detail::copy_side<From>, detail::copy_side<To>> &op,
+    const From &from RELOCO_LIFETIME_CAPTURE_BY(op), const To &to RELOCO_LIFETIME_CAPTURE_BY(op),
+    span<std::byte> buffer RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
+    optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start(from, to, detail::buffer_relay(buffer), std::forward<Handler>(handler), cancel.as_ptr());
+}
+/** @brief Runs `async_copy` between @p From and @p To, of which at least one is a stream. */
+template <typename Reactor, typename From, typename To>
+using stream_copy_operation =
+    copy_operation<Reactor, detail::buffer_relay, detail::copy_side<From>, detail::copy_side<To>>;
+
 /** @brief What `copy_both` moved in each direction. */
 struct copy_totals {
   std::uint64_t a_to_b;
@@ -392,8 +488,9 @@ struct copy_totals {
 };
 
 /**
- * @brief Copies two connected sockets to each other. When one side has finished writing, the other is told so
- * (`shutdown`), and the opposite direction goes on. Ends when both directions have, or at the first error.
+ * @brief Copies two connected sockets, or streams (`stream.hpp`), to each other. When one side has finished writing,
+ * the other is told so (`shutdown`, or the stream's `start_finish`), and the opposite direction goes on. Ends when both
+ * directions have, or at the first error.
  */
 template <typename Reactor, typename StreamA, typename StreamB = StreamA, typename Relay = detail::buffer_relay>
 class copy_both_operation {
@@ -403,7 +500,7 @@ public:
   using cancel_signal = typename Reactor::cancel_signal;
 
   explicit copy_both_operation(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept
-      : stop_(r), strand_(r), up_(r, strand_), down_(r, strand_), done_(r) {
+      : stop_(r), strand_(r), up_(r, strand_), down_(r, strand_), end_a_(r, strand_), end_b_(r, strand_), done_(r) {
     // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE(
         "this operation does not move, and done_ and slot_ die with it, so their handlers never run on a dead "
@@ -441,10 +538,10 @@ public:
       }
       const detail::pinned_self<copy_both_operation> self(this);
       up_.start(
-          a, b, std::move(up), [self](result<std::uint64_t> n) noexcept { self->ended(n, *self->b_); },
+          a, b, std::move(up), [self](result<std::uint64_t> n) noexcept { self->ended(n, *self->b_, self->end_b_); },
           std::addressof(stop_));
       down_.start(
-          b, a, std::move(down), [self](result<std::uint64_t> n) noexcept { self->ended(n, *self->a_); },
+          b, a, std::move(down), [self](result<std::uint64_t> n) noexcept { self->ended(n, *self->a_, self->end_a_); },
           std::addressof(stop_));
     }
   }
@@ -461,15 +558,26 @@ public:
 
 private:
   /** @brief On the strand. */
-  template <typename To> void ended(const result<std::uint64_t> &n, const To &to) noexcept {
-    if (n) {
-      (void)to.shutdown(reloco::net::shutdown_mode::write); // fails if `to` is gone: the other direction will tell
-    } else {
+  template <typename To, typename Finish>
+  void ended(const result<std::uint64_t> &n, const To &to, Finish &finish) noexcept {
+    // Finishing fails if `to` is gone: the other direction will tell.
+    if (!n) {
       if (!failure_.has_value()) {
         failure_ = n.error();
       }
       (void)stop_.emit();
+    } else if constexpr (is_async_writer_v<To>) {
+      RELOCO_UNSAFE("this operation does not move, and finish drops its handler when it dies with it") {
+        const detail::pinned_self<copy_both_operation> self(this);
+        to.start_finish(finish, [self](result<void>) noexcept { self->one_done(); }, stop_);
+      }
+      return;
+    } else {
+      (void)to.shutdown(reloco::net::shutdown_mode::write);
     }
+    one_done();
+  }
+  void one_done() noexcept {
     if (running_.fetch_sub(1, std::memory_order_acq_rel) == 1) {
       (void)done_.post(); // nothing of *this after this line
     }
@@ -493,8 +601,10 @@ private:
   std::atomic<bool> busy_{false};
   cancel_signal stop_;
   typename Reactor::strand strand_; // destroyed after everything that runs on it
-  copy_operation<Reactor, Relay> up_;
-  copy_operation<Reactor, Relay> down_;
+  copy_operation<Reactor, Relay, detail::copy_side<StreamA>, detail::copy_side<StreamB>> up_;
+  copy_operation<Reactor, Relay, detail::copy_side<StreamB>, detail::copy_side<StreamA>> down_;
+  typename detail::finish_of<Reactor, StreamA>::type end_a_;
+  typename detail::finish_of<Reactor, StreamB>::type end_b_;
   typename Reactor::completion done_;
   typename Reactor::cancel_slot slot_{};
 };
@@ -663,14 +773,14 @@ void async_send_file(send_file_operation<Reactor> &op, fd_arg to RELOCO_LIFETIME
 } // namespace reloco::io
 
 namespace reloco {
-template <typename Platform, typename Relay>
+template <typename Platform, typename Relay, typename From, typename To>
 struct RELOCO_UNSAFE(
     "under a multi-threaded reactor its steps run one after another, each begun by the one before; the "
     "handler is Send (start requires it), and what it borrows is used by one step at a time")
-    is_send<io::copy_operation<io::basic_reactor<Platform, io::multi_threaded>, Relay>> : std::true_type {};
-template <typename Platform, typename Relay>
+    is_send<io::copy_operation<io::basic_reactor<Platform, io::multi_threaded>, Relay, From, To>> : std::true_type {};
+template <typename Platform, typename Relay, typename From, typename To>
 struct RELOCO_UNSAFE("shared access only reads busy() and copied(), which are atomics")
-    is_sync<io::copy_operation<io::basic_reactor<Platform, io::multi_threaded>, Relay>> : std::true_type {};
+    is_sync<io::copy_operation<io::basic_reactor<Platform, io::multi_threaded>, Relay, From, To>> : std::true_type {};
 template <typename Platform, typename StreamA, typename StreamB, typename Relay>
 struct RELOCO_UNSAFE("under a multi-threaded reactor its steps run on its strand, which running_ and done_ order with "
                      "its owner; the handler is Send (start requires it), and the sockets are Sync and outlive it")
@@ -711,6 +821,17 @@ template <typename StreamA, typename StreamB, typename Relay> struct RELOCO_POIN
     }
   }
 };
+template <typename From, typename To> struct RELOCO_POINTER start_stream_copy {
+  value_ptr<const From> from;
+  value_ptr<const To> to;
+  buffer_relay through;
+  template <typename Operation, typename Handler, typename Cancel>
+  void operator()(Operation &op, Handler handler, Cancel cancel) const noexcept {
+    RELOCO_UNSAFE("what copy() took by lifetimebound reference, which outlives the awaiter") {
+      op.start(*from, *to, through, handler, cancel);
+    }
+  }
+};
 template <typename Reactor, typename Relay>
 using copy_awaiter = operation_awaiter<Reactor, copy_operation<Reactor, Relay>, start_copy<Relay>>;
 template <typename Reactor, typename StreamA, typename StreamB>
@@ -732,6 +853,14 @@ copy(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg from RELOCO_LIFETIMEBOUND, fd
      span<std::byte> buffer RELOCO_LIFETIMEBOUND,
      const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   return {r, {from, to, detail::buffer_relay(buffer)}, std::addressof(cancel)};
+}
+/** @brief `copy` from or to a stream (`stream.hpp`); the other side may be a descriptor. */
+template <typename Reactor, typename From, typename To, std::enable_if_t<detail::any_stream<From, To>, int> = 0>
+detail::operation_awaiter<Reactor, stream_copy_operation<Reactor, From, To>, detail::start_stream_copy<From, To>>
+copy(const Reactor &r RELOCO_LIFETIMEBOUND, const From &from RELOCO_LIFETIMEBOUND, const To &to RELOCO_LIFETIMEBOUND,
+     span<std::byte> buffer RELOCO_LIFETIMEBOUND,
+     optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {std::addressof(from), std::addressof(to), detail::buffer_relay(buffer)}, cancel.as_ptr()};
 }
 #if RELOCO_IO_HAS_SPLICE
 /** @brief `copy` through @p pipe, inside the kernel. */

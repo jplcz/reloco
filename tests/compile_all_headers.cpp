@@ -92,10 +92,13 @@
 #include <reloco/io/epoll_platform.hpp>
 #include <reloco/io/events.hpp>
 #include <reloco/io/fd_ops.hpp>
+#include <reloco/io/file.hpp>
+#include <reloco/io/http.hpp>
 #include <reloco/io/interval.hpp>
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
+#include <reloco/io/memory_stream.hpp>
 #include <reloco/io/op.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
@@ -105,8 +108,11 @@
 #include <reloco/io/server.hpp>
 #include <reloco/io/signals.hpp>
 #include <reloco/io/sockets.hpp>
+#include <reloco/io/stream.hpp>
 #include <reloco/io/task_group.hpp>
+#include <reloco/io/unix_sockets.hpp>
 #include <reloco/io/uring_platform.hpp>
+#include <reloco/io/websocket.hpp>
 #include <reloco/iterator.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/latch.hpp>
@@ -230,6 +236,7 @@
 #include <reloco/function_ptr_adapter.hpp>
 #include <reloco/gdb_printers.hpp>
 #include <reloco/hash.hpp>
+#include <reloco/http.hpp>
 #include <reloco/inline_vec_deque.hpp>
 #include <reloco/intrusive_ptr.hpp>
 #include <reloco/intrusive_rbtree.hpp>
@@ -281,6 +288,7 @@
 
 #ifndef _MSC_VER
 #include <reloco/speculation_defense.hpp>
+#include <reloco/websocket.hpp>
 #endif
 
 // The kernel framework requires C++20 or newer.

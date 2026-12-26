@@ -68,6 +68,12 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - io on Windows: `fd_ops.hpp`, `async_fd.hpp`, `buffered.hpp` and `sockets.hpp` work on sockets with `iocp_platform`.
 - io: `serve` and `accept_loop` (servers with a connection limit and an orderly end), `copy`, `copy_both` and
   `send_file` (with `splice` and `sendfile`), and `interval` (periodic ticks, and what to do about missed ones).
+- io: `unix_sockets.hpp` (connecting, datagrams, passing descriptors), `file.hpp` (files, through `io_uring`, IOCP or a
+  `blocking_pool`), and `stream.hpp`: reads, writes, messages and copies on any stream, with `memory_stream_pair` for
+  tests.
+- `http.hpp` (HTTP/1.1) and `websocket.hpp`: parsers and writers without allocation, and `io/http.hpp` and
+  `io/websocket.hpp` to use them on a reactor.
+- `posix::unix_datagram`, and abstract socket names written `@name` (Linux).
 - `reloco::net`: addresses, and blocking TCP and UDP sockets that are the same on POSIX and Windows.
 - `toml.hpp`: reads TOML 1.1 into `json` values or your own types.
 - io: the descriptor operations take sockets and `owned_c_fd` directly, not only numbers.

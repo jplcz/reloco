@@ -38,12 +38,8 @@
  *
  * A format for `async_read_frame` is a class with a `value_type`, `parse` and `view`; see `length_prefix`.
  *
- * Empty unless `RELOCO_IO_HAS_FD_OPS`.
+ * What works on descriptors exists only where `RELOCO_IO_HAS_FD_OPS`; the rest also takes streams (`stream.hpp`).
  */
-
-#include "fd_ops.hpp"
-
-#if RELOCO_IO_HAS_FD_OPS
 
 #include "../allocator.hpp"
 #include "../array.hpp"
@@ -57,6 +53,8 @@
 #include "../value_ptr.hpp"
 #include "../vector.hpp"
 #include "detail/stream_step.hpp"
+#include "fd_ops.hpp"
+#include "stream.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -507,6 +505,12 @@ private:
 
 } // namespace detail::fd
 
+} // namespace reloco::io
+
+#if RELOCO_IO_HAS_FD_OPS
+
+namespace reloco::io {
+
 /** @brief Runs `async_read_frame` for frames of @p Format. */
 template <typename Reactor, typename Format>
 using read_frame_operation = fd_operation<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<Format>>>;
@@ -796,3 +800,176 @@ async_flush(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, write_buffer &out 
 #endif // RELOCO_HAS_COROUTINES
 
 #endif // RELOCO_IO_HAS_FD_OPS
+
+// ---- on streams (stream.hpp) ------------------------------------------------------------------------------------
+
+namespace reloco::io {
+
+/** @brief Runs `async_read_frame` on a stream. */
+template <typename Stream, typename Format>
+using stream_read_frame_operation = stream_operation<Stream, detail::fd::read_frame_step<Format>>;
+/** @brief Runs `async_read_line` on a stream. */
+template <typename Stream>
+using stream_read_line_operation = stream_operation<Stream, detail::fd::read_frame_step<line_format>>;
+/** @brief Runs `async_read_until` on a stream. */
+template <typename Stream>
+using stream_read_until_operation = stream_operation<Stream, detail::fd::read_frame_step<delimiter_format>>;
+/** @brief Runs `async_fill` on a stream. */
+template <typename Stream> using stream_fill_operation = stream_operation<Stream, detail::fd::fill_step>;
+/** @brief Runs `async_read_exact` on a stream. */
+template <typename Stream> using stream_read_exact_operation = stream_operation<Stream, detail::fd::read_exact_step>;
+/** @brief Runs `async_write_buffered` and `async_flush` on a stream. */
+template <typename Stream>
+using stream_write_buffered_operation = stream_operation<Stream, detail::fd::write_buffered_step>;
+
+/** @brief The next message of @p format, an `optional<Format::value_type>`: nothing at the end of the stream. */
+template <typename Stream, typename Format, typename Handler>
+void async_read_frame(stream_read_frame_operation<Stream, Format> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                      read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), Format format RELOCO_LIFETIME_CAPTURE_BY(op),
+                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                      optional<const typename Stream::reactor_type::cancel_signal &> cancel
+                          RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start({s, detail::fd::read_frame_step<Format>(in, std::move(format))}, std::forward<Handler>(handler),
+           cancel.as_ptr());
+}
+
+/** @brief The next line, without its `\n` or `\r\n`: an `optional<string_view>`, nothing at the end of the stream. */
+template <typename Stream, typename Handler>
+void async_read_line(stream_read_line_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                     read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op),
+                     Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                     optional<const typename Stream::reactor_type::cancel_signal &> cancel
+                         RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start({s, detail::fd::read_frame_step<line_format>(in, line_format())}, std::forward<Handler>(handler),
+           cancel.as_ptr());
+}
+
+/** @brief The bytes up to the next @p delimiter, without it: an `optional<span<const std::byte>>`, nothing at the end.
+ */
+template <typename Stream, typename Handler>
+void async_read_until(stream_read_until_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                      read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), std::byte delimiter,
+                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                      optional<const typename Stream::reactor_type::cancel_signal &> cancel
+                          RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start({s, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))},
+           std::forward<Handler>(handler), cancel.as_ptr());
+}
+
+/** @brief Waits until at least @p count bytes are buffered, and gives all that are, without consuming them; fewer only
+ * at the end. */
+template <typename Stream, typename Handler>
+void async_fill(stream_fill_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), std::size_t count,
+                Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) =
+                    nullopt) noexcept {
+  op.start({s, detail::fd::fill_step(in, count)}, std::forward<Handler>(handler), cancel.as_ptr());
+}
+
+/** @brief Fills @p to, from the buffer first; `out_of_bounds` if the stream ends before. */
+template <typename Stream, typename Handler>
+void async_read_exact(stream_read_exact_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                      read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), span<std::byte> to RELOCO_LIFETIME_CAPTURE_BY(op),
+                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                      optional<const typename Stream::reactor_type::cancel_signal &> cancel
+                          RELOCO_LIFETIME_CAPTURE_BY(op) = nullopt) noexcept {
+  op.start({s, detail::fd::read_exact_step(in, to)}, std::forward<Handler>(handler), cancel.as_ptr());
+}
+
+/** @brief Adds @p data to the buffer, writing out what was in it if there is no room. */
+template <typename Stream, typename Handler>
+void async_write_buffered(
+    stream_write_buffered_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+    write_buffer &out RELOCO_LIFETIME_CAPTURE_BY(op), span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
+    Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) =
+        nullopt) noexcept {
+  op.start({s, detail::fd::write_buffered_step(out, data, false)}, std::forward<Handler>(handler), cancel.as_ptr());
+}
+
+/** @brief Writes what is in the buffer. If it is cancelled or fails, what was not written is still there. */
+template <typename Stream, typename Handler>
+void async_flush(stream_write_buffered_operation<Stream> &op, const Stream &s RELOCO_LIFETIME_CAPTURE_BY(op),
+                 write_buffer &out RELOCO_LIFETIME_CAPTURE_BY(op),
+                 Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<typename Stream::reactor_type>),
+                 optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIME_CAPTURE_BY(op) =
+                     nullopt) noexcept {
+  op.start({s, detail::fd::write_buffered_step(out, span<const std::byte>(), true)}, std::forward<Handler>(handler),
+           cancel.as_ptr());
+}
+
+} // namespace reloco::io
+
+#if RELOCO_HAS_COROUTINES
+
+namespace reloco::io {
+
+/** @brief The next message of @p format, an `optional<Format::value_type>`: nothing at the end of the stream. */
+template <typename Stream, typename Format, std::enable_if_t<is_async_reader_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::read_frame_step<Format>> async_read_frame(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    read_buffer &in RELOCO_LIFETIMEBOUND, Format format RELOCO_LIFETIMEBOUND,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::read_frame_step<Format>(in, std::move(format))}}, cancel.as_ptr()};
+}
+
+/** @brief The next line, without its `\n` or `\r\n`: an `optional<string_view>`, nothing at the end of the stream. */
+template <typename Stream, std::enable_if_t<is_async_reader_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::read_frame_step<line_format>> async_read_line(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    read_buffer &in RELOCO_LIFETIMEBOUND,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::read_frame_step<line_format>(in, line_format())}}, cancel.as_ptr()};
+}
+
+/** @brief The bytes up to the next @p delimiter, without it: an `optional<span<const std::byte>>`, nothing at the end.
+ */
+template <typename Stream, std::enable_if_t<is_async_reader_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::read_frame_step<delimiter_format>> async_read_until(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    read_buffer &in RELOCO_LIFETIMEBOUND, std::byte delimiter,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))}}, cancel.as_ptr()};
+}
+
+/** @brief Waits until at least @p count bytes are buffered, and gives all that are, without consuming them; fewer only
+ * at the end. */
+template <typename Stream, std::enable_if_t<is_async_reader_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::fill_step> async_fill(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    read_buffer &in RELOCO_LIFETIMEBOUND, std::size_t count,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::fill_step(in, count)}}, cancel.as_ptr()};
+}
+
+/** @brief Fills @p to, from the buffer first; `out_of_bounds` if the stream ends before. */
+template <typename Stream, std::enable_if_t<is_async_reader_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::read_exact_step> async_read_exact(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    read_buffer &in RELOCO_LIFETIMEBOUND, span<std::byte> to RELOCO_LIFETIMEBOUND,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::read_exact_step(in, to)}}, cancel.as_ptr()};
+}
+
+/** @brief Adds @p data to the buffer, writing out what was in it if there is no room. */
+template <typename Stream, std::enable_if_t<is_async_writer_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::write_buffered_step> async_write_buffered(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    write_buffer &out RELOCO_LIFETIMEBOUND, span<const std::byte> data RELOCO_LIFETIMEBOUND,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::write_buffered_step(out, data, false)}}, cancel.as_ptr()};
+}
+
+/** @brief Writes what is in the buffer. If it is cancelled or fails, what was not written is still there. */
+template <typename Stream, std::enable_if_t<is_async_writer_v<Stream>, int> = 0>
+stream_awaiter<Stream, detail::fd::write_buffered_step> async_flush(
+    const typename Stream::reactor_type &r RELOCO_LIFETIMEBOUND, const Stream &s RELOCO_LIFETIMEBOUND,
+    write_buffer &out RELOCO_LIFETIMEBOUND,
+    optional<const typename Stream::reactor_type::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
+  return {r, {{s, detail::fd::write_buffered_step(out, span<const std::byte>(), true)}}, cancel.as_ptr()};
+}
+
+} // namespace reloco::io
+
+#endif // RELOCO_HAS_COROUTINES

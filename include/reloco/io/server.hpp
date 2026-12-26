@@ -21,7 +21,8 @@
  * In C++17, `accept_loop` hands each connection to a handler, with a permit that keeps its place under the limit.
  *
  * At the limit, new connections wait in the listener's queue; they are not refused. Running out of descriptors or
- * memory does not end the server: it tries again after a pause that grows from 5 ms to 1 s.
+ * memory does not end the server: it tries again after a pause that grows from 5 ms to 1 s. (macOS closes
+ * the connection it had no descriptor for; elsewhere it stays in the queue.)
  *
  * Empty unless `RELOCO_IO_HAS_SOCKETS`.
  */

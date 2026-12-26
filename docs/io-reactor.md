@@ -354,6 +354,24 @@ auto v = co_await io::run_blocking(r, pool, [&]() noexcept { return slow(); }, s
   operation or the coroutine waits for work that runs. So the work may borrow from the coroutine that awaits it.
 - `pool.stop()`, which the destructor calls, runs what is queued and ends the threads.
 
+## Files
+
+A disk file is always "ready", so waiting for readiness does not keep a read from blocking. `<reloco/io/file.hpp>` has
+one set of operations for every platform: they are requests on `io_uring` and IOCP where the system has one, and run on
+a `blocking_pool` otherwise. Pass a pool that is running in either case:
+
+```cpp
+auto f = co_await io::async_open(r, pool, std::move(path), reloco::fd_open_options::read_only());
+auto n = co_await io::async_read_at(r, pool, *f, offset, buf);          // buf.size(), or fewer at the end
+auto all = co_await io::async_read_file(r, pool, std::move(name), limit);   // vector<std::byte>
+```
+
+- Every read and write names its offset, so several can run on one file at the same time. Files opened to append are
+  refused.
+- `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size` and `async_set_file_size` complete the set.
+  In C++17 each has an operation object made from the reactor and the pool, such as `read_at_operation<reactor>`.
+- On Windows a file works only with the first reactor that uses it.
+
 ## Child processes
 
 `<reloco/io/child.hpp>` (C++17, POSIX) waits for a `posix::child` to end.
@@ -584,6 +602,18 @@ next one when one fails or has not answered for 250 ms, up to four at a time. Th
 are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need. On Windows a socket works only with the first reactor that
 uses it.
 
+### Unix sockets
+
+`<reloco/io/unix_sockets.hpp>` (POSIX) adds what is special to Unix sockets: `async_unix_connect`, datagrams
+(`async_send`, `async_send_to`, `async_receive_from`), and `async_write_with_fds`/`async_read_with_fds`, which pass open
+descriptors to another process. Everything else works on a `unix_stream` as on any descriptor.
+
+On Linux, a path that begins with `@` is a name in the abstract namespace: no file, and gone with its socket. A file
+whose name begins with `@` is `./@name`. Elsewhere `@name` is `unsupported_operation`.
+
+`async_send_to` gives `try_again` when the receiver's queue is full, because the system cannot wait for that. A
+connected socket can: use `async_send`.
+
 ### Servers
 
 `<reloco/io/server.hpp>` accepts connections until it is told to stop:
@@ -611,6 +641,50 @@ direction. On Linux `copy` also takes a `splice_pipe` instead of the buffer, and
 `async_send_file`.
 
 `splice` and `sendfile` raise `SIGPIPE` when the peer is gone: ignore it in a program that uses them.
+
+Either side of a copy may also be a stream.
+
+### Streams
+
+What reads, writes, splits messages and copies also takes a *stream* in place of the descriptor: any type with the
+functions that `<reloco/io/stream.hpp>` lists, such as an encrypted or a compressed connection. So one function
+template serves them all:
+
+```cpp
+template <typename Reactor, typename Stream>
+reloco::task<void> session(const Reactor &r, const Stream &peer);       // a net::tcp_stream, or a stream
+
+io::memory_stream_pair<reactor> pair(r);                                // <reloco/io/memory_stream.hpp>
+(void)pair.open(4096);
+(void)io::spawn(r, session(r, pair.first()));                           // a test without sockets
+```
+
+- `memory_stream_pair` is two connected streams in memory. A small capacity makes everything arrive in pieces, which
+  finds code that expects whole messages.
+- `socket_stream` makes a socket a stream, for a type that wraps another stream.
+- `async_finish` tells the other side that nothing more will come, as `shutdown` does on a socket.
+- In C++17 the operation objects are named for the stream: `stream_read_line_operation<Stream>`.
+
+### HTTP and WebSocket
+
+`<reloco/io/http.hpp>` and `<reloco/io/websocket.hpp>` read the messages of `http.hpp` and `websocket.hpp` from a
+descriptor or a stream. They are the parts of a server or client, not one: routing, redirects and TLS are not included.
+
+```cpp
+auto head = co_await io::async_read_head(r, peer, in);                  // result<optional<span<const std::byte>>>
+reloco::array<http::header, 32> storage{};
+auto request = http::parse_request(**head, storage.as_span());          // views into `in`, until the next read
+http::body_decoder body(*framing);                                      // from http::framing_of(*request)
+auto part = co_await io::async_read_body(r, peer, in, body);            // empty at the end
+
+websocket::message_reader messages(websocket::role::server, longest);   // after the handshake, with the same `in`
+auto m = co_await io::async_read_message(r, peer, in, messages);        // result<optional<websocket::message>>
+```
+
+- The `read_buffer` limits the head, the header storage their number, and the `message_reader`'s storage a message. A
+  body is only as long as you go on reading: count it.
+- Give every wait a `cancel_signal` or a `with_timeout`; a peer that sends nothing otherwise keeps its connection.
+- Write with a `write_buffer`: `append` the bytes of a `head_writer`, then `append_chunk` or `append_message`.
 
 ### Things to know
 
