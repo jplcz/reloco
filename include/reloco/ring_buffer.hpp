@@ -44,6 +44,7 @@
 #include "span.hpp"
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <type_traits>
 
 namespace reloco {
