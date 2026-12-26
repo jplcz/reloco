@@ -111,6 +111,10 @@ where, not a tutorial.
 | `posix/process.hpp` | `posix::command`, `child`, `child_stdio`, `exit_status`, `child_output` | Child processes, after Rust's `std::process` |
 | `posix/shared_memory.hpp` | `posix::create_shared_memory`, `open_shared_memory`, `unlink_shared_memory`, `create_memory_file`, `sealed_memory` | Memory shared by name or descriptor. `sealed_memory` (Linux, FreeBSD) cannot change any more, so it maps as spans in safe code |
 | `posix/socket.hpp` | `posix::tcp_listener`, `tcp_stream`, `udp_socket`, `unix_listener`, `unix_stream`, `socket_address`, `ipv4_address`, `ipv6_address`, `resolve` | Blocking sockets, typed addresses and host name lookup, after Rust's `std::net`. `unix_stream` also passes descriptors between processes |
+| `net/address.hpp` | `net::socket_address`, `ipv4_address`, `ipv6_address` | Addresses, parsed and written without the system |
+| `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
+| `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
+| `windows/error.hpp` | `windows::from_code` | The `error` for a Windows or Winsock error code |
 | `posix/terminal.hpp` | `posix::terminal_mode`, `is_terminal`, `get_terminal_size` | Raw or no-echo mode, undone by the destructor |
 | `path.hpp` | `path_view`, `path_buf`, `path_components` | Paths as text, after Rust's `Path` and `PathBuf`: parent, file name, extension, joining, components. Never touches the disk |
 | `phantom_borrow.hpp` | `phantom_borrow<T>` | Zero-size borrow of a `T` (Rust's `PhantomData<&'a T>`), for handles to resources that are not memory |
@@ -197,7 +201,10 @@ where, not a tutorial.
 | `io/async_channel.hpp` | `io::async_channel`, `async_watch`, `async_broadcast`, `io::send`, `receive`, `changed`, `async_send`, `async_receive`, `async_changed` | Channels that callbacks and coroutines wait on (tokio's `mpsc`, `watch` and `broadcast`) |
 | `io/blocking_channel.hpp` | `io::blocking_send`, `io::blocking_receive` | The same `async_channel` from a thread that runs no reactor |
 | `io/buffered.hpp` | `io::read_buffer`, `write_buffer`, `length_prefix`, `async_read_line`, `async_read_until`, `async_read_frame`, `async_read_exact`, `async_fill`, `async_write_buffered`, `async_flush` | Buffered reads and writes on a descriptor, and messages split by a delimiter or a length |
-| `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `posix/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
+| `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
+| `io/server.hpp` | `io::serve`, `server_options`, `server_signals`, `accept_loop` | Accepts connections up to a limit, pauses when descriptors run out, and lets open connections finish at the end |
+| `io/copy.hpp` | `io::copy`, `copy_both`, `send_file`, `splice_pipe`, `async_copy`, `async_copy_both`, `async_send_file` | Copies between streams, one or both ways, and sends files |
+| `io/interval.hpp` | `io::interval`, `tick`, `missed_ticks`, `interval_schedule` | Ticks at a steady rate, and what to do about missed ones (tokio's `interval`) |
 | `io/task_group.hpp` | `io::task_group`, `io::try_when_all` | C++20 structured concurrency: tasks that stop at the first error and all end before the group does |
 | `io/posix.hpp` | `io::posix_wakeup`, `io::posix_sync` | Async-signal-safe wakeup (eventfd or pipe) and the pthread locks the user-space platforms give `multi_threaded` |
 | `io/manual_platform.hpp` | `io::manual_platform`, `io::manual_source` | Simulated-time platform with software wait objects, for testing reactor code |
@@ -4420,6 +4427,20 @@ Class serialization in the style of nlohmann::json:
   the document's.
 
 See [CBOR and JSON](cbor-json.md#your-own-types).
+
+## `toml.hpp`
+
+`include/reloco/toml.hpp`
+
+Reads TOML 1.1 (and 1.0) configuration files.
+
+- **`read_toml(text, v)`:** into any type `json_serialize.hpp` converts; with a `data_path`, says which value did not
+  fit.
+- **`parse_toml(text)`:** as a `json` object.
+- **`toml_document::parse(text, alloc, where)`:** also gives the line and column of an error; `to_json`, or `reader()`
+  for its `data_event`s.
+
+See [CBOR and JSON](cbor-json.md#toml).
 
 ## `bit_reader<Order>` / `bit_writer<Order>`
 

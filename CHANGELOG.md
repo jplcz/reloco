@@ -65,6 +65,11 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `blocking_receive` for threads).
 - io: `buffered.hpp` (lines, delimiters, length-prefixed frames, exact reads and buffered writes) and `sockets.hpp`
   (accept, connect, UDP, name lookup, and `tcp_connector`, which races a server's addresses).
+- io on Windows: `fd_ops.hpp`, `async_fd.hpp`, `buffered.hpp` and `sockets.hpp` work on sockets with `iocp_platform`.
+- io: `serve` and `accept_loop` (servers with a connection limit and an orderly end), `copy`, `copy_both` and
+  `send_file` (with `splice` and `sendfile`), and `interval` (periodic ticks, and what to do about missed ones).
+- `reloco::net`: addresses, and blocking TCP and UDP sockets that are the same on POSIX and Windows.
+- `toml.hpp`: reads TOML 1.1 into `json` values or your own types.
 - io: the descriptor operations take sockets and `owned_c_fd` directly, not only numbers.
 - `c_file`/`owned_c_file` and `c_fd`/`owned_c_fd` (`RELOCO_DISABLE_STDIO`, `RELOCO_DISABLE_POSIX_FD`).
 - `c_file::read_to_end` / `c_fd::read_to_end` (Rust's `Read::read_to_end`): read straight into a vector's spare
@@ -139,6 +144,7 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `expected` turned a `false` `result<bool>` into `true` on gcc 11/12.
 - Copying a borrowed `ref_cell` copied its borrow count, leaving the copy borrowed for ever; a copy is now a fresh
   cell (Rust's `RefCell::clone`), and moving one that is borrowed traps.
+- `string::try_append_all` of nothing to an empty string wrote through a null pointer.
 - Growth on allocators without `reallocate`; `vec_deque::clear()`; narrow `wrapping_mul`; string padding,
   replacement and growth; `token_bucket` overflow; `ring_buffer::align_write_head`; `shuffle`;
   `lru_cache::try_put` errors; `json_serialize` of empty byte sequences.

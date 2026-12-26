@@ -63,14 +63,14 @@ public:
   using handler_type = inplace_function<void(result<std::size_t>), RELOCO_IO_HANDLER_CAPACITY>;
 
   explicit io_op(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept : reactor_(std::addressof(r)), completion_(r) {
-    // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
-    RELOCO_UNSAFE("an io_op does not move, and its watch, completion and slot die with it, so their handlers never run "
-                  "on a dead operation") {
-      const detail::pinned_self<io_op> self(this);
-      watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
-      completion_.on_run([self]() noexcept { self->deliver(); });
-      slot_.on_cancel([self]() noexcept { self->cancel(); });
-    }
+    init();
+  }
+  /** @brief The handler, and the operation's own steps, run on @p s. */
+  io_op(const Reactor &r RELOCO_LIFETIMEBOUND, const typename Reactor::strand &s RELOCO_LIFETIMEBOUND) noexcept
+      : reactor_(std::addressof(r)), completion_(r, s) {
+    watch_.set_strand(s);
+    slot_.set_strand(s);
+    init();
   }
   ~io_op() = default;
   io_op(const io_op &) = delete;
@@ -110,6 +110,17 @@ public:
 private:
   // early: the end came while start() was still arming, which then finishes the operation itself.
   enum : int { starting, running, early, done };
+
+  void init() noexcept {
+    // The handlers reach this operation through a raw pointer, as its members hold them (Rust: Pin + Drop).
+    RELOCO_UNSAFE("an io_op does not move, and its watch, completion and slot die with it, so their handlers never run "
+                  "on a dead operation") {
+      const detail::pinned_self<io_op> self(this);
+      watch_.on_ready([self](io_events) noexcept { self->on_ready(); });
+      completion_.on_run([self]() noexcept { self->deliver(); });
+      slot_.on_cancel([self]() noexcept { self->cancel(); });
+    }
+  }
 
   template <typename Handler>
   void begin(request_type &&request, Handler &&handler,

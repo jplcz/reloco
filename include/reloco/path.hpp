@@ -84,16 +84,11 @@ namespace detail {
 /** @brief @p text, which follows a component, from the next component on. */
 [[nodiscard]] constexpr string_view trim_path_start(string_view text RELOCO_LIFETIMEBOUND) noexcept {
   std::size_t at = 0;
-  for (;;) {
-    while (at < text.size() && text[at] == '/') {
-      ++at;
-    }
-    if (at < text.size() && text[at] == '.' && (at + 1 == text.size() || text[at + 1] == '/')) {
-      ++at;
-      continue;
-    }
-    return text.substr(at);
+  // Not an endless loop with the return inside, which MSVC takes to reach the end of the function.
+  while (at < text.size() && (text[at] == '/' || (text[at] == '.' && (at + 1 == text.size() || text[at + 1] == '/')))) {
+    ++at;
   }
+  return text.substr(at);
 }
 
 } // namespace detail

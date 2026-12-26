@@ -9,8 +9,9 @@
  * `iocp_request`: a whole operation (read, write, send, receive, accept, connect) that Windows carries out and
  * reports when it is done. Start them with `io_op` or, in a coroutine, `submit` (`op.hpp`).
  *
- * A completion port knows nothing of readiness, so there is no watching a handle for `readable`, and `wait_ready`,
- * `fd_ops.hpp` and `async_fd.hpp` are not available. Timers, events, signals, tasks and everything else are.
+ * A completion port knows nothing of readiness, so there is no watching a handle for `readable`, and no `wait_ready`.
+ * Timers, events, signals, tasks and everything else are there. `fd_ops.hpp`, `async_fd.hpp`, `buffered.hpp` and
+ * `sockets.hpp` work on sockets, through requests.
  *
  * - Handles must be opened for overlapped I/O: files and pipes with `FILE_FLAG_OVERLAPPED`, sockets with
  *   `WSA_FLAG_OVERLAPPED` (which `socket()` sets). The program calls `WSAStartup` itself.
@@ -48,6 +49,8 @@
 
 #include <windows.h>
 #include <ws2tcpip.h>
+
+#include "../windows/error.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -119,13 +122,18 @@ struct iocp_block {
 };
 
 namespace windows {
-/** @brief The `reloco::error` for a `GetLastError()` or `WSAGetLastError()` code. */
-[[nodiscard]] RELOCO_API error from_code(DWORD code) noexcept;
+using reloco::windows::from_code;
 /** @brief A wait in milliseconds: `INFINITE` for no deadline, otherwise rounded up. */
 [[nodiscard]] RELOCO_API DWORD timeout_ms(reloco::instant now, const optional<reloco::instant> &deadline) noexcept;
 } // namespace windows
 
 } // namespace detail
+
+/** @brief Where `iocp_request::receive_from` puts the sender of a datagram. */
+struct iocp_sender {
+  sockaddr_storage address{};
+  int length{0};
+};
 
 /**
  * @brief One operation for Windows to carry out, and its outcome. Make one with the named functions, then hand it to
@@ -158,6 +166,37 @@ public:
     RELOCO_UNSAFE("a send only reads its buffer, whatever the type WSASend takes") {
       return iocp_request(op::send, to_handle(s), const_cast<std::byte *>(buf.data()), clamp(buf.size()), 0, flags);
     }
+  }
+  /** @brief Receives one datagram into @p buf, and who sent it into @p from, both borrowed until it finishes. What does
+   * not fit is lost. */
+  [[nodiscard]] static iocp_request receive_from(SOCKET s, span<std::byte> buf RELOCO_LIFETIMEBOUND,
+                                                 iocp_sender &from RELOCO_LIFETIMEBOUND) noexcept {
+    iocp_request r(op::receive_from, to_handle(s), buf.data(), clamp(buf.size()), 0, 0);
+    RELOCO_UNSAFE("from is borrowed until the request finishes, as the buffer is") { r.sender_ = std::addressof(from); }
+    return r;
+  }
+  /** @brief Sends @p buf as one datagram to @p to (a `sockaddr_in` or `sockaddr_in6`; copied). */
+  template <typename SockAddr>
+  [[nodiscard]] static iocp_request send_to(SOCKET s, span<const std::byte> buf RELOCO_LIFETIMEBOUND,
+                                            const SockAddr &to) noexcept {
+    static_assert(std::is_same_v<SockAddr, sockaddr_in> || std::is_same_v<SockAddr, sockaddr_in6>,
+                  "io: send_to takes a sockaddr_in or a sockaddr_in6");
+    RELOCO_UNSAFE("a send only reads its buffer, whatever the type WSASendTo takes; addresses_ has room for either "
+                  "address type") {
+      iocp_request r(op::send_to, to_handle(s), const_cast<std::byte *>(buf.data()), clamp(buf.size()), 0, 0);
+      static_assert(sizeof(SockAddr) <= sizeof(r.addresses_));
+      std::memcpy(r.addresses_.data(), std::addressof(to), sizeof(SockAddr));
+      r.address_length_ = static_cast<int>(sizeof(SockAddr));
+      return r;
+    }
+  }
+  /** @brief Sends up to @p count bytes of @p file, from @p offset on, on a connected socket. Not beyond the file's end,
+   * where it fails. */
+  [[nodiscard]] static iocp_request transmit(SOCKET s, HANDLE file RELOCO_LIFETIMEBOUND, std::uint64_t offset,
+                                             std::size_t count) noexcept {
+    iocp_request r(op::transmit, to_handle(s), nullptr, clamp(count), offset, 0);
+    r.file_ = file;
+    return r;
   }
   /** @brief Accepts a connection on an IPv4 or IPv6 stream socket. The outcome is its `SOCKET`, the caller's to
    * close. One that nobody takes is closed with the request. */
@@ -202,7 +241,7 @@ public:
 
 private:
   friend struct iocp_platform;
-  enum class op : std::uint8_t { read, write, recv, send, accept, connect, watch };
+  enum class op : std::uint8_t { read, write, recv, send, receive_from, send_to, transmit, accept, connect, watch };
   enum class stage : std::uint8_t { fresh, started, finished, taken };
 
   iocp_request(op what, HANDLE h RELOCO_LIFETIMEBOUND, std::byte *data RELOCO_LIFETIMEBOUND, DWORD length,
@@ -226,6 +265,7 @@ private:
   RELOCO_API DWORD begin() noexcept;
   RELOCO_API DWORD begin_accept() noexcept;
   RELOCO_API DWORD begin_connect() noexcept;
+  RELOCO_API DWORD begin_transmit() noexcept;
   /** @brief Its completion was collected: works out the outcome. */
   RELOCO_API void complete() noexcept;
   RELOCO_API void finish(DWORD code, DWORD bytes) noexcept;
@@ -239,6 +279,9 @@ private:
   std::uint64_t offset_;
   SOCKET accepted_{INVALID_SOCKET};
   result<std::size_t> outcome_{reloco::unexpected(error::invalid_state)};
+  iocp_sender *sender_{nullptr};
+  HANDLE file_{nullptr};
+  int address_length_{0};
   DWORD length_;
   DWORD flags_;
   op op_;

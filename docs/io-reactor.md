@@ -84,6 +84,10 @@ started. A periodic timer counts its next deadline from the previous one, not fr
 not drift. If the loop was busy and whole periods passed, the timer runs once and `overruns()` says how many
 deadlines it skipped.
 
+`interval` (`<reloco/io/interval.hpp>`) is a periodic timer with a choice of what to do about ticks that were missed:
+`burst` (they all come at once), `delay` (they are dropped, and the next one is a period from now) or `skip` (they are
+dropped, and the next one is when it was planned). It calls a handler, or a coroutine awaits `tick(interval)`.
+
 ### Completions
 
 `post()` queues the completion and wakes the loop. It is one atomic operation and a lock-free push, so it is safe
@@ -247,10 +251,13 @@ Platform costs in `multi_threaded` mode:
 
 ## Reading and writing descriptors
 
-The reactor reports readiness; `<reloco/io/fd_ops.hpp>` (C++17, POSIX) adds the operations that most code wants on
+The reactor reports readiness; `<reloco/io/fd_ops.hpp>` (C++17) adds the operations that most code wants on
 top of it: `async_read_some`, `async_read`, `async_write_some`, `async_write`, `async_accept` and `async_connect`.
 Each is run by an operation object that the caller owns and that holds everything the operation needs: a watch, a
 completion, a cancel slot and the handler. Starting one allocates nothing.
+
+On Windows, with `iocp_platform`, the first four work on sockets in the same way, but hand whole requests to the system
+instead of waiting for readiness; accept and connect through [`sockets.hpp`](#sockets).
 
 ```cpp
 struct session {
@@ -405,6 +412,7 @@ frame, which comes from `default_allocator()` like every `task` frame.
 |---|---|---|
 | `wait_ready(r, source, what[, cancel])` | `result<io_events>` | the source has `what` (or `error`/`hangup`); a oneshot watch |
 | `sleep_until(r, at[, cancel])`, `sleep_for(r, d[, cancel])` | `result<void>` | the deadline passes |
+| `tick(interval[, cancel])` | `result<interval_tick>` | the next tick is due (`<reloco/io/interval.hpp>`) |
 | `schedule(r)` | nothing | the reactor gets to it: moves onto the reactor, or lets queued work run first |
 | `schedule(r, strand)` | nothing | as `schedule(r)`, and the code up to the next suspension runs on the strand |
 | `async_read_some(r, fd, buf[, cancel])`, `async_read`, `async_write_some`, `async_write` | `result<std::size_t>` | as in [Reading and writing descriptors](#reading-and-writing-descriptors) (`<reloco/io/async_fd.hpp>`) |
@@ -433,6 +441,10 @@ frame, which comes from `default_allocator()` like every `task` frame.
 | `async_receive_from(r, socket, buf[, cancel])`, `async_send_to(r, socket, data, to[, cancel])` | `result<datagram>`, `result<std::size_t>` | a datagram has arrived, or is sent |
 | `resolve(r, pool, host, port[, cancel])` | `result<vector<socket_address>>` | the name is looked up |
 | `connect_any(r, addresses[, cancel])` | `result<tcp_stream>` | one of the addresses has answered |
+| `serve(r, listener, options, make, shutdown)` (a `task<void>`) | `result<void>` | the [server](#servers) has shut down (`<reloco/io/server.hpp>`) |
+| `copy(r, from, to, buffer[, cancel])` | `result<std::uint64_t>` | `from` has ended, and [everything is written](#copying) (`<reloco/io/copy.hpp>`) |
+| `copy_both(r, a, b, buffer, buffer[, cancel])` | `result<copy_totals>` | both directions have ended |
+| `send_file(r, socket, file, offset, length[, cancel])` | `result<std::uint64_t>` | that part of the file is sent |
 | `submit(r, request[, cancel])` | `result<std::size_t>` | the kernel has carried out the request (`<reloco/io/op.hpp>`, [io_uring and IOCP](#whole-operations-io_uring-and-iocp) only) |
 
 With a `cancel_signal`, a wait also ends when the signal is emitted, before or during the wait, with
@@ -559,17 +571,46 @@ auto frame = co_await io::async_read_frame(r, peer, in, io::length_prefix(4));
 
 ### Sockets
 
-`<reloco/io/sockets.hpp>` runs the sockets of `posix/socket.hpp` on a reactor:
+`<reloco/io/sockets.hpp>` runs the sockets of `net/socket.hpp`, which are the same on POSIX and Windows, on a reactor:
 
 ```cpp
 auto addresses = co_await io::resolve(r, pool, std::move(host), 443);   // on a thread of a blocking_pool
 auto all = co_await std::move(addresses);
-auto server = co_await io::connect_any(r, std::move(all));              // result<posix::tcp_stream>
+auto server = co_await io::connect_any(r, std::move(all));              // result<net::tcp_stream>
 ```
 
 `connect_any` (in C++17, `tcp_connector`) tries the addresses in turn, alternating between IPv6 and IPv4. It starts the
 next one when one fails or has not answered for 250 ms, up to four at a time. The first connection wins and the others
-are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need.
+are closed (RFC 8305). `tcp_listen` and `udp_bind` make sockets that do not block, which the operations need. On Windows a socket works only with the first reactor that
+uses it.
+
+### Servers
+
+`<reloco/io/server.hpp>` accepts connections until it is told to stop:
+
+```cpp
+reloco::task<void> session(net::tcp_connection peer, io::server_signals<reactor> end);
+
+io::server_options options;
+options.max_connections = 500;                       // more wait in the listener's queue
+options.grace = reloco::duration::from_secs(10);     // for open connections, once `shutdown` is emitted
+auto ended = co_await io::serve(r, listener, options, session, shutdown);
+```
+
+- `end.closing()` is emitted when the shutdown begins: finish the current request. `end.stop()` is emitted when the
+  grace period is over: give it to every wait.
+- When the system is out of descriptors or memory, it tries again after 5 ms, then after longer pauses up to 1 s.
+- In C++17, `accept_loop` does the accepting: it gives a handler each connection with a permit of a `semaphore`.
+
+### Copying
+
+`<reloco/io/copy.hpp>` moves bytes between streams through a buffer of yours: `copy` one way, `copy_both` both ways, as
+a proxy does. When one side of `copy_both` stops writing, it tells the other (`shutdown`) and goes on with the opposite
+direction. On Linux `copy` also takes a `splice_pipe` instead of the buffer, and the bytes never leave the kernel.
+`send_file` has the kernel read the file (`sendfile`, `TransmitFile`). In C++17: `async_copy`, `async_copy_both`,
+`async_send_file`.
+
+`splice` and `sendfile` raise `SIGPIPE` when the peer is gone: ignore it in a program that uses them.
 
 ### Things to know
 
@@ -612,7 +653,7 @@ live inside the reactor, never on the stack. A failed system call is reported as
 
 On these two platforms a watch's source can be a request that the kernel carries out: `uring_request` (`read`,
 `write`, `recv`, `send`, `send_zero_copy`, `accept`, `sync_all`, `sync_data`) or `iocp_request` (`read`, `write`,
-`recv`, `send`, `accept`, `connect`, `watch_directory`). `<reloco/io/op.hpp>` runs them:
+`recv`, `send`, `receive_from`, `send_to`, `transmit`, `accept`, `connect`, `watch_directory`). `<reloco/io/op.hpp>` runs them:
 
 ```cpp
 using request = reactor::platform_type::request_type;
@@ -630,7 +671,7 @@ This is how to read regular files without blocking the loop, which readiness can
 - A request that had finished before it was cancelled reports its real outcome, so data is not lost.
 - On `uring_platform` everything written for descriptors works too: `wait_ready`, `fd_ops.hpp`, `async_fd.hpp`. A
   descriptor that cannot be watched is reported to the callback as `error`, not by `arm`.
-- On `iocp_platform` those three do not compile. Open handles for overlapped I/O, and use each with one reactor only.
+- On `iocp_platform`, `fd_ops.hpp` and `async_fd.hpp` work on sockets, and `wait_ready` does not compile. Open handles for overlapped I/O, and use each with one reactor only.
 - With `multi_threaded`, starting and cancelling wake the waiting thread first, as on poll. One single-threaded
   reactor per thread scales better.
 

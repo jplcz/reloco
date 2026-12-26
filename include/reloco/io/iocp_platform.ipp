@@ -34,82 +34,6 @@ RELOCO_API void windows_sync::condition::notify_all() noexcept {
 
 namespace detail::windows {
 
-RELOCO_API error from_code(DWORD code) noexcept {
-  switch (code) {
-  case ERROR_OPERATION_ABORTED: // also WSA_OPERATION_ABORTED
-    return error::operation_canceled;
-  case ERROR_INVALID_HANDLE:
-    return error::bad_file_descriptor;
-  case ERROR_NOT_ENOUGH_MEMORY:
-  case ERROR_OUTOFMEMORY:
-  case ERROR_NO_SYSTEM_RESOURCES:
-  case ERROR_WORKING_SET_QUOTA:
-  case WSAENOBUFS:
-    return error::resource_exhausted;
-  case ERROR_FILE_NOT_FOUND:
-  case ERROR_PATH_NOT_FOUND:
-    return error::not_found;
-  case ERROR_DIRECTORY:
-    return error::not_a_directory;
-  case ERROR_ACCESS_DENIED:
-  case WSAEACCES:
-    return error::permission_denied;
-  case ERROR_INVALID_PARAMETER:
-  case WSAEINVAL:
-    return error::invalid_argument;
-  case ERROR_NOT_SUPPORTED:
-  case ERROR_INVALID_FUNCTION:
-  case WSAEOPNOTSUPP:
-    return error::unsupported_operation;
-  case ERROR_DISK_FULL:
-  case ERROR_HANDLE_DISK_FULL:
-    return error::no_space;
-  case ERROR_BROKEN_PIPE:
-  case ERROR_NO_DATA:
-  case WSAESHUTDOWN:
-    return error::broken_pipe;
-  case ERROR_PIPE_NOT_CONNECTED:
-  case WSAENOTCONN:
-    return error::not_connected;
-  case ERROR_SEM_TIMEOUT:
-  case WSAETIMEDOUT:
-    return error::timed_out;
-  case ERROR_NETNAME_DELETED: // what a completion port reports for a reset connection
-  case WSAECONNRESET:
-    return error::connection_reset;
-  case ERROR_CONNECTION_REFUSED:
-  case WSAECONNREFUSED:
-    return error::connection_refused;
-  case ERROR_CONNECTION_ABORTED:
-  case WSAECONNABORTED:
-    return error::connection_aborted;
-  case ERROR_NETWORK_UNREACHABLE:
-  case WSAENETUNREACH:
-    return error::network_unreachable;
-  case ERROR_HOST_UNREACHABLE:
-  case WSAEHOSTUNREACH:
-    return error::host_unreachable;
-  case WSAENETDOWN:
-    return error::network_down;
-  case WSAEISCONN:
-    return error::already_connected;
-  case WSAEADDRINUSE:
-    return error::address_in_use;
-  case WSAEADDRNOTAVAIL:
-    return error::address_not_available;
-  case WSAEMSGSIZE:
-    return error::message_too_large;
-  case WSAENOTSOCK:
-    return error::not_a_socket;
-  case WSAEMFILE:
-    return error::too_many_open_files;
-  case WSANOTINITIALISED:
-    return error::not_initialized;
-  default:
-    return error::io_error;
-  }
-}
-
 RELOCO_API DWORD timeout_ms(reloco::instant now, const optional<reloco::instant> &deadline) noexcept {
   if (!deadline.has_value()) {
     return INFINITE;
@@ -128,11 +52,13 @@ RELOCO_API DWORD timeout_ms(reloco::instant now, const optional<reloco::instant>
 
 RELOCO_API iocp_request::iocp_request(iocp_request &&other) noexcept
     : handle_(other.handle_), data_(other.data_), offset_(other.offset_),
-      accepted_(std::exchange(other.accepted_, INVALID_SOCKET)), outcome_(other.outcome_), length_(other.length_),
-      flags_(other.flags_), op_(other.op_), stage_(other.stage_) {
+      accepted_(std::exchange(other.accepted_, INVALID_SOCKET)), outcome_(other.outcome_), sender_(other.sender_),
+      file_(other.file_), address_length_(other.address_length_), length_(other.length_), flags_(other.flags_),
+      op_(other.op_), stage_(other.stage_) {
   RELOCO_ASSERT(stage_ != stage::started, "io: iocp_request moved while Windows uses it");
   RELOCO_UNSAFE("both arrays have the same size") {
-    std::memcpy(addresses_.data(), other.addresses_.data(), sizeof(addresses_)); // connect's destination
+    std::memcpy(addresses_.data(), other.addresses_.data(),
+                sizeof(addresses_)); // the destination of connect and send_to
   }
   other.stage_ = stage::taken;
 }
@@ -165,6 +91,10 @@ RELOCO_API void iocp_request::finish(DWORD code, DWORD bytes) noexcept {
   }
   if (op_ == op::read && (code == ERROR_HANDLE_EOF || code == ERROR_BROKEN_PIPE)) {
     outcome_ = std::size_t{0}; // the end, as read() says it elsewhere
+    return;
+  }
+  if (op_ == op::receive_from && (code == WSAEMSGSIZE || code == ERROR_MORE_DATA)) {
+    outcome_ = static_cast<std::size_t>(length_); // cut off, as recvfrom() does it elsewhere
     return;
   }
   if (op_ == op::watch && code == ERROR_NOTIFY_ENUM_DIR) {
@@ -228,6 +158,19 @@ RELOCO_API DWORD iocp_request::begin() noexcept {
       return ::WSASend(socket(), &buf, 1, nullptr, flags, &block_.overlapped, nullptr) == 0
                  ? 0
                  : static_cast<DWORD>(::WSAGetLastError());
+    case op::receive_from:
+      sender_->length = static_cast<int>(sizeof(sender_->address));
+      return ::WSARecvFrom(socket(), &buf, 1, nullptr, &flags, reinterpret_cast<sockaddr *>(&sender_->address),
+                           &sender_->length, &block_.overlapped, nullptr) == 0
+                 ? 0
+                 : static_cast<DWORD>(::WSAGetLastError());
+    case op::send_to:
+      return ::WSASendTo(socket(), &buf, 1, nullptr, flags, reinterpret_cast<const sockaddr *>(addresses_.data()),
+                         address_length_, &block_.overlapped, nullptr) == 0
+                 ? 0
+                 : static_cast<DWORD>(::WSAGetLastError());
+    case op::transmit:
+      return begin_transmit();
     case op::accept:
       return begin_accept();
     case op::connect:
@@ -300,6 +243,20 @@ RELOCO_API DWORD iocp_request::begin_connect() noexcept {
       return static_cast<DWORD>(::WSAGetLastError());
     }
     return connect_ex(socket(), to, static_cast<int>(length_), nullptr, 0, nullptr, &block_.overlapped) != FALSE
+               ? 0
+               : static_cast<DWORD>(::WSAGetLastError());
+  }
+}
+
+RELOCO_API DWORD iocp_request::begin_transmit() noexcept {
+  const auto transmit_file = detail::windows::extension<LPFN_TRANSMITFILE>(socket(), WSAID_TRANSMITFILE);
+  if (transmit_file == nullptr) {
+    return static_cast<DWORD>(::WSAGetLastError());
+  }
+  RELOCO_UNSAFE(
+      "file_ is borrowed by this request, which stays in place until Windows reports the end; the offset is in "
+      "the OVERLAPPED, and there are no headers") {
+    return transmit_file(socket(), file_, length_, 0, &block_.overlapped, nullptr, 0) != FALSE
                ? 0
                : static_cast<DWORD>(::WSAGetLastError());
   }

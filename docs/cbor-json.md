@@ -478,6 +478,28 @@ auto r = reloco::read_json(R"({"gain":0.1,"load":1.5})", s); // gain.raw() == 65
 - **Floats** read from JSON text go through a 64-byte buffer for `strtod`;
   longer number text is `error::capacity_exceeded`.
 
+## TOML
+
+`<reloco/toml.hpp>` reads TOML 1.1 configuration files into the same types:
+
+```cpp
+struct settings {
+  reloco::string name;
+  std::uint16_t port = 80;
+};
+RELOCO_JSON_FIELDS_WITH_DEFAULTS(settings, name, port)
+
+settings s;
+auto ok = reloco::read_toml("name = 'web'\nport = 8080\n", s);
+auto j = reloco::parse_toml(text);                                  // or a json value
+
+reloco::toml_location where;                                        // or with the place of an error
+auto doc = reloco::toml_document::parse(text, alloc, where);        // where.line, where.column
+```
+
+Dates and times are strings, as written. A key defined twice is `error::already_exists`; any other mistake in the text is
+`error::bad_message`. Fractions need `RELOCO_ENABLE_FLOAT`, or a `fixed_point` field. There is no TOML writer.
+
 ## Floating point
 
 Floating point is off by default, so code built without an FPU

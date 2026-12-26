@@ -9,9 +9,9 @@
 #include <reloco/io/buffered.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/platform.hpp>
-#include <reloco/posix/socket.hpp>
+#include <reloco/io/sockets.hpp>
 
-#if RELOCO_IO_HAS_POSIX && RELOCO_HAS_POSIX_OS
+#if RELOCO_IO_HAS_SOCKETS && RELOCO_IO_HAS_DEFAULT_PLATFORM
 
 #include <string>
 #include <utility>
@@ -23,9 +23,31 @@ using reloco::error;
 using reloco::result;
 using reloco::span;
 using reloco::string_view;
-using reloco::posix::unix_stream;
 namespace io = reloco::io;
 using reactor = io::reactor;
+
+#if RELOCO_IO_HAS_POSIX
+using stream = reloco::posix::unix_stream;
+auto make_pair() { return stream::make_pair(); }
+#else
+using stream = reloco::net::tcp_stream;
+result<std::pair<stream, stream>> make_pair() {
+  auto listener = reloco::net::tcp_listener::bind({reloco::net::ipv4_address::loopback(), 0});
+  if (!listener) {
+    return reloco::unexpected(listener.error());
+  }
+  auto at = listener->local_address();
+  auto a = stream::connect(*at);
+  if (!a) {
+    return reloco::unexpected(a.error());
+  }
+  auto b = listener->accept();
+  if (!b) {
+    return reloco::unexpected(b.error());
+  }
+  return std::pair<stream, stream>(std::move(*a), std::move(b->stream));
+}
+#endif
 
 template <typename T> error error_of(const result<T> &v) noexcept { return v ? error{} : v.error(); }
 std::string text(string_view v) { return std::string(v.begin(), v.end()); }
@@ -46,13 +68,13 @@ class IoBufferedTest : public ::testing::Test {
 protected:
   void SetUp() override {
     ASSERT_TRUE(r.open());
-    auto ends = unix_stream::make_pair();
+    auto ends = make_pair();
     ASSERT_TRUE(ends);
-    near.emplace(std::move(ends->first));
-    far.emplace(std::move(ends->second));
-    ASSERT_TRUE(near->set_nonblocking(true) && far->set_nonblocking(true));
+    mine.emplace(std::move(ends->first));
+    peer.emplace(std::move(ends->second));
+    ASSERT_TRUE(mine->set_nonblocking(true) && peer->set_nonblocking(true));
   }
-  void put(string_view bytes) { ASSERT_TRUE(far->write_all(bytes.as_bytes())); }
+  void put(string_view bytes) { ASSERT_TRUE(peer->write_all(bytes.as_bytes())); }
   void settle() {
     for (int i = 0; i < 10; ++i) {
       ASSERT_TRUE(r.poll());
@@ -80,18 +102,18 @@ protected:
   }
 
   reactor r;
-  reloco::optional<unix_stream> near;
-  reloco::optional<unix_stream> far;
+  reloco::optional<stream> mine;
+  reloco::optional<stream> peer;
 };
 
 std::string failed(error e) { return "error " + std::to_string(static_cast<int>(e)); }
 
 TEST_F(IoBufferedTest, Lines) {
   put("one\r\n\ntwo\nlast");
-  ASSERT_TRUE(far->shutdown(reloco::posix::shutdown_mode::write));
+  ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
   auto in = reader(5); // every line but the first fits only after the buffer has been moved up
   io::read_line_operation<reactor> op(r);
-  const auto got = all(op, [&](auto &o, auto handler) { io::async_read_line(o, *near, in, handler); });
+  const auto got = all(op, [&](auto &o, auto handler) { io::async_read_line(o, *mine, in, handler); });
   EXPECT_EQ(got, (std::vector<std::string>{"one", "", "two", "last", "none"}));
 }
 
@@ -99,7 +121,7 @@ TEST_F(IoBufferedTest, ALineThatDoesNotFit) {
   put("12345678\n");
   auto in = reader(8);
   io::read_line_operation<reactor> op(r);
-  auto start = [&](auto &o, auto handler) { io::async_read_line(o, *near, in, handler); };
+  auto start = [&](auto &o, auto handler) { io::async_read_line(o, *mine, in, handler); };
   EXPECT_EQ(all(op, start), (std::vector<std::string>{failed(error::capacity_exceeded)}));
   EXPECT_EQ(text(in.buffered()), "12345678"); // untouched
 }
@@ -108,7 +130,7 @@ TEST_F(IoBufferedTest, BytesArriveOneByOne) {
   auto in = reader(16);
   std::vector<std::string> got;
   io::read_until_operation<reactor> op(r);
-  io::async_read_until(op, *near, in, std::byte{';'}, [&got](auto item) noexcept { got.push_back(text(**item)); });
+  io::async_read_until(op, *mine, in, std::byte{';'}, [&got](auto item) noexcept { got.push_back(text(**item)); });
   for (const char c : std::string("ab;c")) {
     settle();
     EXPECT_TRUE(got.empty());
@@ -131,7 +153,7 @@ TEST_F(IoBufferedTest, Frames) {
     ASSERT_TRUE(out.append_frame(format, string_view("12345678").as_bytes()));
     io::write_buffered_operation<reactor> flush(r);
     error e = error::busy;
-    io::async_flush(flush, *far, out, [&e](result<void> v) noexcept { e = error_of(v); });
+    io::async_flush(flush, *peer, out, [&e](result<void> v) noexcept { e = error_of(v); });
     ASSERT_TRUE(r.run());
     EXPECT_EQ(e, error{});
     EXPECT_TRUE(out.pending().empty());
@@ -139,7 +161,7 @@ TEST_F(IoBufferedTest, Frames) {
     io::read_frame_operation<reactor, io::length_prefix> op(r);
     std::vector<std::string> got;
     for (int i = 0; i < 3; ++i) {
-      io::async_read_frame(op, *near, in, format, [&got](auto item) noexcept { got.push_back(text(**item)); });
+      io::async_read_frame(op, *mine, in, format, [&got](auto item) noexcept { got.push_back(text(**item)); });
       ASSERT_TRUE(r.run());
     }
     EXPECT_EQ(got, (std::vector<std::string>{"hello", "", "12345678"}));
@@ -151,13 +173,13 @@ TEST_F(IoBufferedTest, Frames) {
 TEST_F(IoBufferedTest, BadFrames) {
   auto in = reader(16);
   io::read_frame_operation<reactor, io::length_prefix> op(r);
-  auto start = [&](auto &o, auto handler) { io::async_read_frame(o, *near, in, io::length_prefix(1), handler); };
+  auto start = [&](auto &o, auto handler) { io::async_read_frame(o, *mine, in, io::length_prefix(1), handler); };
   put(string_view("\x10", 1)); // with the prefix, one more than the buffer holds
   EXPECT_EQ(all(op, start), (std::vector<std::string>{failed(error::message_too_large)}));
   in.consume(1);
   put(string_view("\x03", 1));
   put("ab");
-  ASSERT_TRUE(far->shutdown(reloco::posix::shutdown_mode::write));
+  ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
   EXPECT_EQ(all(op, start), (std::vector<std::string>{failed(error::out_of_bounds)}));
 
   reloco::array<std::byte, 8> number{};
@@ -174,7 +196,7 @@ TEST_F(IoBufferedTest, FillAndExactReads) {
   put("abcdefghijkl");
   std::string got;
   io::fill_operation<reactor> fill(r);
-  io::async_fill(fill, *near, in, 3, [&got](result<span<const std::byte>> v) noexcept { got = text(*v); });
+  io::async_fill(fill, *mine, in, 3, [&got](result<span<const std::byte>> v) noexcept { got = text(*v); });
   ASSERT_TRUE(r.run());
   EXPECT_EQ(got, "abcdefgh");
   in.consume(1);
@@ -185,17 +207,17 @@ TEST_F(IoBufferedTest, FillAndExactReads) {
   }
   error e = error::busy;
   io::read_exact_operation<reactor> exact(r);
-  io::async_read_exact(exact, *near, in, room, [&e](result<void> v) noexcept { e = error_of(v); });
+  io::async_read_exact(exact, *mine, in, room, [&e](result<void> v) noexcept { e = error_of(v); });
   ASSERT_TRUE(r.run());
   EXPECT_EQ(e, error{});
   EXPECT_EQ(big, "bcdefghijkl");
 
   put("x");
-  ASSERT_TRUE(far->shutdown(reloco::posix::shutdown_mode::write));
-  io::async_read_exact(exact, *near, in, room.first(2), [&e](result<void> v) noexcept { e = error_of(v); });
+  ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
+  io::async_read_exact(exact, *mine, in, room.first(2), [&e](result<void> v) noexcept { e = error_of(v); });
   ASSERT_TRUE(r.run());
   EXPECT_EQ(e, error::out_of_bounds);
-  io::async_fill(fill, *near, in, 9, [&e](auto v) noexcept { e = error_of(v); });
+  io::async_fill(fill, *mine, in, 9, [&e](auto v) noexcept { e = error_of(v); });
   ASSERT_TRUE(r.run());
   EXPECT_EQ(e, error::capacity_exceeded);
 }
@@ -206,14 +228,14 @@ TEST_F(IoBufferedTest, CancellingAReadKeepsWhatWasRead) {
   reactor::cancel_signal stop(r);
   error e = error::busy;
   put("hal");
-  io::async_read_line(op, *near, in, [&e](auto v) noexcept { e = error_of(v); }, stop);
+  io::async_read_line(op, *mine, in, [&e](auto v) noexcept { e = error_of(v); }, stop);
   settle();
   stop.emit();
   settle();
   EXPECT_EQ(e, error::operation_canceled);
   put("f\n");
   std::string got;
-  io::async_read_line(op, *near, in, [&got](auto v) noexcept { got = text(**v); });
+  io::async_read_line(op, *mine, in, [&got](auto v) noexcept { got = text(**v); });
   ASSERT_TRUE(r.run());
   EXPECT_EQ(got, "half");
 }
@@ -227,7 +249,7 @@ TEST_F(IoBufferedTest, WritesMoreThanTheBufferOrTheSocketHolds) {
   std::string received;
   auto drain = [&] {
     reloco::array<std::byte, 4096> buf{};
-    while (auto n = near->read(buf)) {
+    while (auto n = mine->read(buf)) {
       if (*n == 0) {
         break;
       }
@@ -237,13 +259,13 @@ TEST_F(IoBufferedTest, WritesMoreThanTheBufferOrTheSocketHolds) {
   for (std::size_t i = 0; i < 60; ++i) {
     const std::string part(i * 397 % 1500 + (i == 30 ? 600000 : 0), static_cast<char>('a' + i % 26));
     all += part;
-    io::async_write_buffered(write, *far, out, string_view(part).as_bytes(), done);
+    io::async_write_buffered(write, *peer, out, string_view(part).as_bytes(), done);
     while (write.busy()) {
       ASSERT_TRUE(r.poll());
       drain();
     }
   }
-  io::async_flush(write, *far, out, done);
+  io::async_flush(write, *peer, out, done);
   ASSERT_TRUE(r.run());
   drain();
   EXPECT_EQ(e, error{});
@@ -252,7 +274,7 @@ TEST_F(IoBufferedTest, WritesMoreThanTheBufferOrTheSocketHolds) {
 
 #if RELOCO_HAS_COROUTINES
 
-reloco::task<void> shout(const reactor &r, const unix_stream &peer) {
+reloco::task<void> shout(const reactor &r, const stream &peer) {
   auto in = reader(64);
   auto out = output(64);
   for (;;) {
@@ -266,16 +288,16 @@ reloco::task<void> shout(const reactor &r, const unix_stream &peer) {
       EXPECT_TRUE(co_await io::async_flush(r, peer, out));
     }
   }
-  EXPECT_TRUE(peer.shutdown(reloco::posix::shutdown_mode::write));
+  EXPECT_TRUE(peer.shutdown(reloco::net::shutdown_mode::write));
 }
 
 TEST_F(IoBufferedTest, Coroutine) {
-  ASSERT_TRUE(io::spawn(r, shout(r, *near)));
+  ASSERT_TRUE(io::spawn(r, shout(r, *mine)));
   put("a\nbc\n");
-  ASSERT_TRUE(far->shutdown(reloco::posix::shutdown_mode::write));
+  ASSERT_TRUE(peer->shutdown(reloco::net::shutdown_mode::write));
   ASSERT_TRUE(r.run());
   reloco::array<std::byte, 64> buf{};
-  auto n = far->read(buf);
+  auto n = peer->read(buf);
   ASSERT_TRUE(n);
   EXPECT_EQ(text(span<const std::byte>(buf).first(*n)), "a!\nbc!\n");
 }
@@ -284,4 +306,4 @@ TEST_F(IoBufferedTest, Coroutine) {
 
 } // namespace
 
-#endif // RELOCO_IO_HAS_POSIX && RELOCO_HAS_POSIX_OS
+#endif // RELOCO_IO_HAS_SOCKETS && RELOCO_IO_HAS_DEFAULT_PLATFORM

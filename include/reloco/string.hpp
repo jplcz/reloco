@@ -341,6 +341,8 @@ public:
         return reloco::unexpected(error::capacity_exceeded);
       total += v.size();
     }
+    if (total == 0)
+      return {}; // an empty string may have no buffer
     bool any_alias = false;
     for (const view_type v : views)
       any_alias = any_alias || aliases(v);

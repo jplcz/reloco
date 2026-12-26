@@ -86,11 +86,13 @@
 #include <reloco/io/async_sync.hpp>
 #include <reloco/io/blocking_channel.hpp>
 #include <reloco/io/buffered.hpp>
+#include <reloco/io/copy.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/detail/fd_table.hpp>
 #include <reloco/io/epoll_platform.hpp>
 #include <reloco/io/events.hpp>
 #include <reloco/io/fd_ops.hpp>
+#include <reloco/io/interval.hpp>
 #include <reloco/io/iocp_platform.hpp>
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
@@ -100,6 +102,7 @@
 #include <reloco/io/posix.hpp>
 #include <reloco/io/reactor.hpp>
 #include <reloco/io/select_platform.hpp>
+#include <reloco/io/server.hpp>
 #include <reloco/io/signals.hpp>
 #include <reloco/io/sockets.hpp>
 #include <reloco/io/task_group.hpp>
@@ -118,6 +121,8 @@
 #include <reloco/masked_byte_region.hpp>
 #include <reloco/masked_pointer.hpp>
 #include <reloco/mutex.hpp>
+#include <reloco/net/address.hpp>
+#include <reloco/net/socket.hpp>
 #include <reloco/obfuscated_string.hpp>
 #include <reloco/once.hpp>
 #include <reloco/once_cell.hpp>
@@ -166,6 +171,7 @@
 #include <reloco/tls_slot_vector.hpp>
 #include <reloco/tlsf_allocator.hpp>
 #include <reloco/token_bucket.hpp>
+#include <reloco/toml.hpp>
 #include <reloco/tree_map.hpp>
 #include <reloco/tree_set.hpp>
 #include <reloco/tuple.hpp>
@@ -181,6 +187,8 @@
 #include <reloco/volatile_cell.hpp>
 #include <reloco/wait_group.hpp>
 #include <reloco/waker.hpp>
+#include <reloco/windows/error.hpp>
+#include <reloco/windows/socket.hpp>
 #include <reloco/xxhash.hpp>
 
 #include <reloco/alignment.hpp>

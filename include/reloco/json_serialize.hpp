@@ -666,6 +666,11 @@ inline result<std::size_t> decode_text(cbor_reader &, const data_event &e, span<
   return cbor_reader::decode_string(e, out.as_writable_bytes());
 }
 
+/** @brief Any other reader of `data_event`s, such as `toml_reader`. */
+template <typename R> result<std::size_t> decode_text(R &, const data_event &e, span<char> out) noexcept {
+  return R::decode_string(e, out);
+}
+
 /** @brief The text of a string event, decoded into @p scratch if needed; empty (matching nothing) if too long. */
 template <typename R, std::size_t N>
 [[nodiscard]] result<string_view> event_text(R &r, const data_event &e,
@@ -701,8 +706,10 @@ template <typename R>
 [[nodiscard]] result<json> json_from_stream(R &r, const data_event &e, allocator_ref a RELOCO_LIFETIMEBOUND) noexcept {
   if constexpr (std::is_same_v<R, cbor_reader>) {
     return json::read_from(r, e, a, json_cbor_tags::ignore);
-  } else {
+  } else if constexpr (std::is_same_v<R, json_reader>) {
     return json::read_from(r, e, a);
+  } else {
+    return r.read_json_value(e, a);
   }
 }
 

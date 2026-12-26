@@ -521,6 +521,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_watch_broadcast.cpp
         tests/test_posix_process.cpp
         tests/test_posix_socket.cpp
+        tests/test_net_address.cpp
+        tests/test_net_socket.cpp
         tests/test_command_line.cpp
         tests/test_bulk_append.cpp
         tests/test_bytes.cpp
@@ -614,6 +616,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_channel.cpp
         tests/test_io_buffered.cpp
         tests/test_io_sockets.cpp
+        tests/test_io_copy.cpp
+        tests/test_io_interval.cpp
+        tests/test_io_server.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp
@@ -621,6 +626,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_codecs.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp
+        tests/test_toml.cpp
         tests/test_digraph.cpp
         tests/test_uninit.cpp
         tests/test_seqlock.cpp
@@ -707,6 +713,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_channel.cpp
         tests/test_io_buffered.cpp
         tests/test_io_sockets.cpp
+        tests/test_io_copy.cpp
+        tests/test_io_interval.cpp
+        tests/test_io_server.cpp
         tests/test_io_blocking.cpp
         tests/test_io_child.cpp
         tests/test_io_file_watch.cpp

@@ -28,7 +28,8 @@ readonly work_dir="${JPLCZ_RELOCO_FUZZ_WORK:-${build_dir}/fuzz-work}"
 all_harnesses=(fuzz_inflate fuzz_lz4 fuzz_data_stream fuzz_json_value fuzz_json_value_float fuzz_text_codecs
   fuzz_byte_cursor fuzz_maps fuzz_sequences fuzz_checksums fuzz_allocators fuzz_json_serialize
   fuzz_json_serialize_float fuzz_numbers fuzz_strings fuzz_sets fuzz_collections fuzz_intrusive fuzz_lists fuzz_time
-  fuzz_reactor fuzz_secure fuzz_shared fuzz_owners fuzz_bytes fuzz_rings fuzz_mpmc fuzz_spsc fuzz_c_lists)
+  fuzz_reactor fuzz_secure fuzz_shared fuzz_owners fuzz_bytes fuzz_rings fuzz_mpmc fuzz_spsc fuzz_c_lists
+  fuzz_toml fuzz_net_address fuzz_path fuzz_framing)
 if (($# > 0)); then
   harnesses=("$@")
 else
@@ -60,6 +61,7 @@ corpus_of() {
 dict_of() {
   case "$1" in
   fuzz_data_stream | fuzz_json_value | fuzz_json_value_float | fuzz_json_serialize | fuzz_json_serialize_float) echo "-dict=${source_dir}/fuzz/dict/json.dict" ;;
+  fuzz_toml) echo "-dict=${source_dir}/fuzz/dict/toml.dict" ;;
   esac
 }
 

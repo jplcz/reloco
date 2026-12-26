@@ -74,6 +74,12 @@ TEST(StringTest, TryAppendAllHandlesAliasingViews) {
   EXPECT_EQ(s->view(), reloco::string_view("abab-ab"));
 }
 
+TEST(StringTest, AppendAllOfNothing) {
+  reloco::string s; // without a buffer
+  ASSERT_TRUE(s.try_append_all(reloco::string_view(), reloco::string_view("")));
+  EXPECT_TRUE(s.empty());
+}
+
 TEST(StringTest, TryJoinInsertsSeparatorsBetweenItems) {
   RELOCO_UNSAFE("test code: fixed test buffers are indexed within their bounds") {
     const reloco::string_view parts[] = {"a", "b", "c"};

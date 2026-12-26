@@ -6,10 +6,11 @@
 
 /** @file buffered.hpp
  * @brief Buffered reads and writes on a reactor, and messages: lines, length-prefixed frames, or a format of your own.
- * The non-blocking counterpart of `buf_io.hpp` (tokio's `BufReader`, `BufWriter` and `codec`). POSIX.
+ * The non-blocking counterpart of `buf_io.hpp` (tokio's `BufReader`, `BufWriter` and `codec`). On descriptors, and on
+ * Windows on sockets.
  *
  * @code
- * reloco::task<void> serve(const reactor &r, const reloco::posix::tcp_stream &peer) {
+ * reloco::task<void> serve(const reactor &r, const reloco::net::tcp_stream &peer) {
  *   auto in = co_await io::read_buffer::try_create(4096);     // also the longest line
  *   auto out = co_await io::write_buffer::try_create(4096);
  *   for (;;) {
@@ -37,12 +38,12 @@
  *
  * A format for `async_read_frame` is a class with a `value_type`, `parse` and `view`; see `length_prefix`.
  *
- * Empty unless `RELOCO_IO_HAS_POSIX`.
+ * Empty unless `RELOCO_IO_HAS_FD_OPS`.
  */
 
-#include "posix.hpp"
+#include "fd_ops.hpp"
 
-#if RELOCO_IO_HAS_POSIX
+#if RELOCO_IO_HAS_FD_OPS
 
 #include "../allocator.hpp"
 #include "../array.hpp"
@@ -55,17 +56,14 @@
 #include "../string_view.hpp"
 #include "../value_ptr.hpp"
 #include "../vector.hpp"
-#include "fd_ops.hpp"
+#include "detail/stream_step.hpp"
 
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
 #include <utility>
-
-#include <unistd.h>
 
 namespace reloco::io {
 
@@ -328,205 +326,180 @@ namespace detail::fd {
 
 /** @brief What the operations do with a buffer's insides. */
 struct buffer_access {
-  /** @brief Reads more into @p in, which must not be full: how much, 0 at the end, nothing if it would block. */
-  [[nodiscard]] static optional<result<std::size_t>> read_more(int fd, read_buffer &in) noexcept {
-    const optional<result<std::size_t>> n = read_some_op(fd, in.space()).attempt();
-    if (n.has_value() && *n) {
-      in.added(**n);
-    }
-    return n;
-  }
-  /** @brief Writes what is pending; nothing if it would block. */
-  [[nodiscard]] static optional<result<void>> flush(writer &to, write_buffer &out) noexcept {
-    while (!out.pending().empty()) {
-      const ssize_t n = to.write(out.pending());
-      if (n >= 0) {
-        out.written(to_count(n));
-      } else if (would_block(errno)) {
-        return nullopt;
-      } else if (errno != EINTR) {
-        return result<void>(reloco::unexpected(detail::posix::last_error()));
-      }
-    }
-    return result<void>();
-  }
+  [[nodiscard]] static span<std::byte> space(read_buffer &in RELOCO_LIFETIMEBOUND) noexcept { return in.space(); }
+  static void added(read_buffer &in, std::size_t n) noexcept { in.added(n); }
+  static void written(write_buffer &out, std::size_t n) noexcept { out.written(n); }
 };
 
-template <typename Format> class RELOCO_POINTER read_frame_op {
+template <typename Format> class RELOCO_POINTER read_frame_step {
 public:
   using value_type = optional<typename Format::value_type>;
-  static constexpr io_events wanted = io_events::readable();
+  static constexpr bool reads = true;
 
-  read_frame_op(int fd, read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, Format format) noexcept
-      : fd_(fd), in_(std::addressof(in)), format_(std::move(format)) {}
-  [[nodiscard]] int fd() const noexcept { return fd_; }
+  read_frame_step(read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, Format format) noexcept
+      : in_(std::addressof(in)), format_(std::move(format)) {}
 
-  [[nodiscard]] optional<result<value_type>> attempt() noexcept {
+  [[nodiscard]] optional<result<value_type>> check() noexcept {
     RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") {
-      for (;;) {
-        const auto bytes = in_->buffered();
-        const result<optional<frame_position>> found =
-            format_.parse(frame_input{bytes, searched_, in_->capacity(), ended_});
-        if (!found) {
-          return result<value_type>(reloco::unexpected(found.error()));
-        }
-        if (found->has_value()) {
-          const frame_position at = **found;
-          RELOCO_ASSERT(at.total <= bytes.size() && at.begin <= at.total && at.size <= at.total - at.begin,
-                        "io: a format gave a message outside of the bytes it got");
-          in_->consume(at.total);
-          return result<value_type>(value_type(Format::view(bytes.subspan(at.begin, at.size))));
-        }
-        if (ended_) {
-          if (bytes.empty()) {
-            return result<value_type>(value_type());
-          }
-          return result<value_type>(reloco::unexpected(error::out_of_bounds));
-        }
-        searched_ = bytes.size();
-        if (searched_ == in_->capacity()) {
-          return result<value_type>(reloco::unexpected(error::capacity_exceeded));
-        }
-        const optional<result<std::size_t>> n = buffer_access::read_more(fd_, *in_);
-        if (!n.has_value()) {
-          return nullopt;
-        }
-        if (!*n) {
-          return result<value_type>(reloco::unexpected(n->error()));
-        }
-        ended_ = **n == 0;
+      const auto bytes = in_->buffered();
+      const result<optional<frame_position>> found =
+          format_.parse(frame_input{bytes, searched_, in_->capacity(), ended_});
+      if (!found) {
+        return result<value_type>(reloco::unexpected(found.error()));
       }
+      if (found->has_value()) {
+        const frame_position at = **found;
+        RELOCO_ASSERT(at.total <= bytes.size() && at.begin <= at.total && at.size <= at.total - at.begin,
+                      "io: a format gave a message outside of the bytes it got");
+        in_->consume(at.total);
+        return result<value_type>(value_type(Format::view(bytes.subspan(at.begin, at.size))));
+      }
+      if (ended_) {
+        if (bytes.empty()) {
+          return result<value_type>(value_type());
+        }
+        return result<value_type>(reloco::unexpected(error::out_of_bounds));
+      }
+      searched_ = bytes.size();
+      if (searched_ == in_->capacity()) {
+        return result<value_type>(reloco::unexpected(error::capacity_exceeded));
+      }
+      return nullopt;
     }
+  }
+  [[nodiscard]] span<std::byte> room() noexcept {
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { return buffer_access::space(*in_); }
+  }
+  void moved(std::size_t n) noexcept {
+    ended_ = n == 0;
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { buffer_access::added(*in_, n); }
   }
 
 private:
-  int fd_;
   value_ptr<read_buffer> in_;
   Format format_;
   std::size_t searched_{0};
   bool ended_{false};
 };
 
-class RELOCO_POINTER fill_op {
+class RELOCO_POINTER fill_step {
 public:
   using value_type = span<const std::byte>;
-  static constexpr io_events wanted = io_events::readable();
+  static constexpr bool reads = true;
 
-  fill_op(int fd, read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t count) noexcept
-      : fd_(fd), in_(std::addressof(in)), count_(count) {}
-  [[nodiscard]] int fd() const noexcept { return fd_; }
+  fill_step(read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS, std::size_t count) noexcept
+      : in_(std::addressof(in)), count_(count) {}
 
-  [[nodiscard]] optional<result<value_type>> attempt() noexcept {
+  [[nodiscard]] optional<result<value_type>> check() noexcept {
     RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") {
       if (count_ > in_->capacity()) {
         return result<value_type>(reloco::unexpected(error::capacity_exceeded));
       }
-      while (in_->buffered().size() < count_) {
-        const optional<result<std::size_t>> n = buffer_access::read_more(fd_, *in_);
-        if (!n.has_value()) {
-          return nullopt;
-        }
-        if (!*n) {
-          return result<value_type>(reloco::unexpected(n->error()));
-        }
-        if (**n == 0) {
-          break;
-        }
+      if (ended_ || in_->buffered().size() >= count_) {
+        return result<value_type>(in_->buffered());
       }
-      return result<value_type>(in_->buffered());
+      return nullopt;
     }
+  }
+  [[nodiscard]] span<std::byte> room() noexcept {
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { return buffer_access::space(*in_); }
+  }
+  void moved(std::size_t n) noexcept {
+    ended_ = n == 0;
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { buffer_access::added(*in_, n); }
   }
 
 private:
-  int fd_;
   value_ptr<read_buffer> in_;
   std::size_t count_;
+  bool ended_{false};
 };
 
-class RELOCO_POINTER read_exact_op {
+class RELOCO_POINTER read_exact_step {
 public:
   using value_type = void;
-  static constexpr io_events wanted = io_events::readable();
+  static constexpr bool reads = true;
 
-  read_exact_op(int fd, read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                span<std::byte> out RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
-      : fd_(fd), in_(std::addressof(in)), out_(out) {}
-  [[nodiscard]] int fd() const noexcept { return fd_; }
+  read_exact_step(read_buffer &in RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                  span<std::byte> out RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS) noexcept
+      : in_(std::addressof(in)), out_(out) {}
 
-  [[nodiscard]] optional<result<void>> attempt() noexcept {
+  [[nodiscard]] optional<result<void>> check() noexcept {
     RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") {
-      while (!out_.empty()) {
-        std::size_t got = std::min(in_->buffered().size(), out_.size());
-        if (got != 0) {
-          const auto from = in_->buffered().first(got);
-          std::copy(from.begin(), from.end(), out_.begin());
-          in_->consume(got);
-        } else {
-          // The rest of a large read goes straight to its place; a small one takes along what comes after it.
-          const bool direct = out_.size() >= in_->capacity();
-          const optional<result<std::size_t>> n =
-              direct ? read_some_op(fd_, out_).attempt() : buffer_access::read_more(fd_, *in_);
-          if (!n.has_value()) {
-            return nullopt;
-          }
-          if (!*n) {
-            return result<void>(reloco::unexpected(n->error()));
-          }
-          if (**n == 0) {
-            return result<void>(reloco::unexpected(error::out_of_bounds));
-          }
-          got = direct ? **n : 0;
-        }
-        out_ = out_.subspan(got);
-      }
+      const auto from = in_->buffered().first(std::min(in_->buffered().size(), out_.size()));
+      std::copy(from.begin(), from.end(), out_.begin());
+      out_ = out_.subspan(from.size());
+      in_->consume(from.size());
+    }
+    if (out_.empty()) {
       return result<void>();
     }
+    if (ended_) {
+      return result<void>(reloco::unexpected(error::out_of_bounds));
+    }
+    return nullopt;
+  }
+  /** @brief The rest of a large read goes straight to its place; a small one takes along what comes after it. */
+  [[nodiscard]] span<std::byte> room() noexcept {
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") {
+      return direct() ? out_ : buffer_access::space(*in_);
+    }
+  }
+  void moved(std::size_t n) noexcept {
+    ended_ = n == 0;
+    if (direct()) {
+      out_ = out_.subspan(n);
+    } else {
+      RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { buffer_access::added(*in_, n); }
+    }
   }
 
 private:
-  int fd_;
+  [[nodiscard]] bool direct() const noexcept {
+    RELOCO_UNSAFE("in_ is the caller's buffer, borrowed for the operation") { return out_.size() >= in_->capacity(); }
+  }
   value_ptr<read_buffer> in_;
   span<std::byte> out_;
+  bool ended_{false};
 };
 
-class RELOCO_POINTER write_buffered_op {
+/** @brief Takes `data` into the buffer, writing what the buffer holds when it does not fit; or only writes that. */
+class RELOCO_POINTER write_buffered_step {
 public:
   using value_type = void;
-  static constexpr io_events wanted = io_events::writable();
+  static constexpr bool reads = false;
 
-  write_buffered_op(int fd, write_buffer &out RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                    span<const std::byte> data RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
-                    bool flush) noexcept
-      : to_(fd), out_(std::addressof(out)), data_(data), flush_(flush) {}
-  [[nodiscard]] int fd() const noexcept { return to_.fd(); }
+  write_buffered_step(write_buffer &out RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                      span<const std::byte> data RELOCO_LIFETIMEBOUND RELOCO_LIFETIME_CAPTURE_BY_THIS,
+                      bool flush) noexcept
+      : out_(std::addressof(out)), data_(data), flush_(flush) {}
 
-  [[nodiscard]] optional<result<void>> attempt() noexcept {
+  [[nodiscard]] optional<result<void>> check() noexcept {
     RELOCO_UNSAFE("out_ is the caller's buffer, borrowed for the operation") {
-      for (;;) {
-        if (!flush_ && out_->append(data_)) {
-          return result<void>();
-        }
-        optional<result<void>> flushed = buffer_access::flush(to_, *out_);
-        if (!flushed.has_value() || !*flushed || data_.empty()) {
-          return flushed;
-        }
-        if (data_.size() <= out_->capacity()) {
-          continue;
-        }
-        const ssize_t n = to_.write(data_); // the buffer, now empty, would only add a copy
-        if (n >= 0) {
-          data_ = data_.subspan(to_count(n));
-        } else if (would_block(errno)) {
-          return nullopt;
-        } else if (errno != EINTR) {
-          return result<void>(reloco::unexpected(detail::posix::last_error()));
-        }
+      if (flush_ ? out_->pending().empty() : out_->append(data_).has_value()) {
+        data_ = {}; // taken: adding nothing again does no harm
+        return result<void>();
+      }
+      return nullopt;
+    }
+  }
+  /** @brief What is pending; once that is written, data too large for the buffer, which would only add a copy. */
+  [[nodiscard]] span<const std::byte> data() noexcept {
+    RELOCO_UNSAFE("out_ is the caller's buffer, borrowed for the operation") {
+      return out_->pending().empty() ? data_ : out_->pending();
+    }
+  }
+  void moved(std::size_t n) noexcept {
+    RELOCO_UNSAFE("out_ is the caller's buffer, borrowed for the operation") {
+      if (out_->pending().empty()) {
+        data_ = data_.subspan(n);
+      } else {
+        buffer_access::written(*out_, n);
       }
     }
   }
 
 private:
-  writer to_;
   value_ptr<write_buffer> out_;
   span<const std::byte> data_;
   bool flush_;
@@ -536,17 +509,19 @@ private:
 
 /** @brief Runs `async_read_frame` for frames of @p Format. */
 template <typename Reactor, typename Format>
-using read_frame_operation = fd_operation<Reactor, detail::fd::read_frame_op<Format>>;
+using read_frame_operation = fd_operation<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<Format>>>;
 /** @brief Runs `async_read_line`. */
 template <typename Reactor> using read_line_operation = read_frame_operation<Reactor, line_format>;
 /** @brief Runs `async_read_until`. */
 template <typename Reactor> using read_until_operation = read_frame_operation<Reactor, delimiter_format>;
 /** @brief Runs `async_fill`. */
-template <typename Reactor> using fill_operation = fd_operation<Reactor, detail::fd::fill_op>;
+template <typename Reactor> using fill_operation = fd_operation<Reactor, detail::fd::stream_op<detail::fd::fill_step>>;
 /** @brief Runs `async_read_exact`. */
-template <typename Reactor> using read_exact_operation = fd_operation<Reactor, detail::fd::read_exact_op>;
+template <typename Reactor>
+using read_exact_operation = fd_operation<Reactor, detail::fd::stream_op<detail::fd::read_exact_step>>;
 /** @brief Runs `async_write_buffered` and `async_flush`. */
-template <typename Reactor> using write_buffered_operation = fd_operation<Reactor, detail::fd::write_buffered_op>;
+template <typename Reactor>
+using write_buffered_operation = fd_operation<Reactor, detail::fd::stream_op<detail::fd::write_buffered_step>>;
 
 // ---- the operations ---------------------------------------------------------------------------------------------
 // The handler is `void(result<T>) noexcept`. Each takes an optional cancel_signal after the handler.
@@ -557,7 +532,8 @@ void async_read_frame(read_frame_operation<Reactor, Format> &op, fd_arg fd RELOC
                       read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), Format format RELOCO_LIFETIME_CAPTURE_BY(op),
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<Format>(fd, in, std::move(format)), std::forward<Handler>(handler), nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<Format>(in, std::move(format))),
+           std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Format, typename Handler>
 void async_read_frame(read_frame_operation<Reactor, Format> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -565,8 +541,8 @@ void async_read_frame(read_frame_operation<Reactor, Format> &op, fd_arg fd RELOC
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                       const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<Format>(fd, in, std::move(format)), std::forward<Handler>(handler),
-           std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<Format>(in, std::move(format))),
+           std::forward<Handler>(handler), std::addressof(cancel));
 }
 
 /** @brief The next line, without its `\n` or `\r\n`: an `optional<string_view>`, nothing at the end of the stream. */
@@ -575,7 +551,8 @@ void async_read_line(read_line_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME
                      read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op),
                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<line_format>(fd, in, line_format()), std::forward<Handler>(handler), nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<line_format>(in, line_format())),
+           std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_read_line(read_line_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -583,8 +560,8 @@ void async_read_line(read_line_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME
                      Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                      const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<line_format>(fd, in, line_format()), std::forward<Handler>(handler),
-           std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<line_format>(in, line_format())),
+           std::forward<Handler>(handler), std::addressof(cancel));
 }
 
 /** @brief The bytes up to the next @p delimiter, without it: an `optional<span<const std::byte>>`, nothing at the end.
@@ -594,7 +571,7 @@ void async_read_until(read_until_operation<Reactor> &op, fd_arg fd RELOCO_LIFETI
                       read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), std::byte delimiter,
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<delimiter_format>(fd, in, delimiter_format(delimiter)),
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))),
            std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
@@ -603,7 +580,7 @@ void async_read_until(read_until_operation<Reactor> &op, fd_arg fd RELOCO_LIFETI
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                       const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_frame_op<delimiter_format>(fd, in, delimiter_format(delimiter)),
+  op.start(detail::fd::stream_op(fd, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))),
            std::forward<Handler>(handler), std::addressof(cancel));
 }
 
@@ -614,7 +591,7 @@ void async_fill(fill_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_B
                 read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), std::size_t count,
                 Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::fill_op(fd, in, count), std::forward<Handler>(handler), nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::fill_step(in, count)), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_fill(fill_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -622,7 +599,8 @@ void async_fill(fill_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_B
                 Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::fill_op(fd, in, count), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::fill_step(in, count)), std::forward<Handler>(handler),
+           std::addressof(cancel));
 }
 
 /** @brief Fills @p to, from the buffer first; `out_of_bounds` if the stream ends before. */
@@ -631,7 +609,7 @@ void async_read_exact(read_exact_operation<Reactor> &op, fd_arg fd RELOCO_LIFETI
                       read_buffer &in RELOCO_LIFETIME_CAPTURE_BY(op), span<std::byte> to RELOCO_LIFETIME_CAPTURE_BY(op),
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_exact_op(fd, in, to), std::forward<Handler>(handler), nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::read_exact_step(in, to)), std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_read_exact(read_exact_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -639,7 +617,8 @@ void async_read_exact(read_exact_operation<Reactor> &op, fd_arg fd RELOCO_LIFETI
                       Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                       const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::read_exact_op(fd, in, to), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::read_exact_step(in, to)), std::forward<Handler>(handler),
+           std::addressof(cancel));
 }
 
 /** @brief Adds @p data to the buffer, writing out what was in it if there is no room. */
@@ -649,7 +628,8 @@ void async_write_buffered(write_buffered_operation<Reactor> &op, fd_arg fd RELOC
                           span<const std::byte> data RELOCO_LIFETIME_CAPTURE_BY(op),
                           Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::write_buffered_op(fd, out, data, false), std::forward<Handler>(handler), nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, data, false)), std::forward<Handler>(handler),
+           nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_write_buffered(write_buffered_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -658,7 +638,8 @@ void async_write_buffered(write_buffered_operation<Reactor> &op, fd_arg fd RELOC
                           Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                           const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::write_buffered_op(fd, out, data, false), std::forward<Handler>(handler), std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, data, false)), std::forward<Handler>(handler),
+           std::addressof(cancel));
 }
 
 /** @brief Writes what is in the buffer. If it is cancelled or fails, what was not written is still there. */
@@ -667,8 +648,8 @@ void async_flush(write_buffered_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIM
                  write_buffer &out RELOCO_LIFETIME_CAPTURE_BY(op),
                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::write_buffered_op(fd, out, span<const std::byte>(), true), std::forward<Handler>(handler),
-           nullptr);
+  op.start(detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, span<const std::byte>(), true)),
+           std::forward<Handler>(handler), nullptr);
 }
 template <typename Reactor, typename Handler>
 void async_flush(write_buffered_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIME_CAPTURE_BY(op),
@@ -676,8 +657,8 @@ void async_flush(write_buffered_operation<Reactor> &op, fd_arg fd RELOCO_LIFETIM
                  Handler &&handler RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>),
                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIME_CAPTURE_BY(op)) noexcept {
   detail::fd::check_reactor<Reactor>();
-  op.start(detail::fd::write_buffered_op(fd, out, span<const std::byte>(), true), std::forward<Handler>(handler),
-           std::addressof(cancel));
+  op.start(detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, span<const std::byte>(), true)),
+           std::forward<Handler>(handler), std::addressof(cancel));
 }
 
 } // namespace reloco::io
@@ -692,120 +673,126 @@ namespace reloco::io {
 
 /** @brief The next message of @p format: an `optional<Format::value_type>`, nothing at the end of the stream. */
 template <typename Reactor, typename Format>
-fd_awaiter<Reactor, detail::fd::read_frame_op<Format>> async_read_frame(const Reactor &r RELOCO_LIFETIMEBOUND,
-                                                                        fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
-                                                                        Format format RELOCO_LIFETIMEBOUND) noexcept {
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<Format>>>
+async_read_frame(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
+                 Format format RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<Format>(fd, in, std::move(format)), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<Format>(in, std::move(format))), nullptr};
 }
 template <typename Reactor, typename Format>
-fd_awaiter<Reactor, detail::fd::read_frame_op<Format>>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<Format>>>
 async_read_frame(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
                  Format format RELOCO_LIFETIMEBOUND,
                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<Format>(fd, in, std::move(format)), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<Format>(in, std::move(format))),
+          std::addressof(cancel)};
 }
 
 /** @brief The next line, without its `\n` or `\r\n`: an `optional<string_view>`, nothing at the end of the stream. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_frame_op<line_format>>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<line_format>>>
 async_read_line(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<line_format>(fd, in, line_format()), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<line_format>(in, line_format())), nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_frame_op<line_format>>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<line_format>>>
 async_read_line(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
                 const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<line_format>(fd, in, line_format()), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<line_format>(in, line_format())),
+          std::addressof(cancel)};
 }
 
 /** @brief The bytes up to the next @p delimiter, without it: an `optional<span<const std::byte>>`, nothing at the end.
  */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_frame_op<delimiter_format>>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<delimiter_format>>>
 async_read_until(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
                  std::byte delimiter) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<delimiter_format>(fd, in, delimiter_format(delimiter)), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))),
+          nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_frame_op<delimiter_format>>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_frame_step<delimiter_format>>>
 async_read_until(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
                  std::byte delimiter, const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_frame_op<delimiter_format>(fd, in, delimiter_format(delimiter)), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_frame_step<delimiter_format>(in, delimiter_format(delimiter))),
+          std::addressof(cancel)};
 }
 
 /** @brief Waits until at least @p count bytes are buffered, and gives all that are, without consuming them; fewer only
  * at the end of the stream. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::fill_op> async_fill(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
-                                                    read_buffer &in RELOCO_LIFETIMEBOUND, std::size_t count) noexcept {
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::fill_step>>
+async_fill(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
+           std::size_t count) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::fill_op(fd, in, count), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::fill_step(in, count)), nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::fill_op>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::fill_step>>
 async_fill(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND, std::size_t count,
            const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::fill_op(fd, in, count), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::fill_step(in, count)), std::addressof(cancel)};
 }
 
 /** @brief Fills @p to, from the buffer first; `out_of_bounds` if the stream ends before. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_exact_op> async_read_exact(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
-                                                                read_buffer &in RELOCO_LIFETIMEBOUND,
-                                                                span<std::byte> to RELOCO_LIFETIMEBOUND) noexcept {
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_exact_step>>
+async_read_exact(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
+                 span<std::byte> to RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_exact_op(fd, in, to), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_exact_step(in, to)), nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::read_exact_op>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::read_exact_step>>
 async_read_exact(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, read_buffer &in RELOCO_LIFETIMEBOUND,
                  span<std::byte> to RELOCO_LIFETIMEBOUND,
                  const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::read_exact_op(fd, in, to), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::read_exact_step(in, to)), std::addressof(cancel)};
 }
 
 /** @brief Adds @p data to the buffer, writing out what was in it if there is no room. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::write_buffered_op>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::write_buffered_step>>
 async_write_buffered(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, write_buffer &out RELOCO_LIFETIMEBOUND,
                      span<const std::byte> data RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::write_buffered_op(fd, out, data, false), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, data, false)), nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::write_buffered_op>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::write_buffered_step>>
 async_write_buffered(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, write_buffer &out RELOCO_LIFETIMEBOUND,
                      span<const std::byte> data RELOCO_LIFETIMEBOUND,
                      const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::write_buffered_op(fd, out, data, false), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, data, false)), std::addressof(cancel)};
 }
 
 /** @brief Writes what is in the buffer. If it is cancelled or fails, what was not written is still there. */
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::write_buffered_op> async_flush(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd,
-                                                               write_buffer &out RELOCO_LIFETIMEBOUND) noexcept {
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::write_buffered_step>>
+async_flush(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, write_buffer &out RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::write_buffered_op(fd, out, span<const std::byte>(), true), nullptr};
+  return {r, detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, span<const std::byte>(), true)), nullptr};
 }
 template <typename Reactor>
-fd_awaiter<Reactor, detail::fd::write_buffered_op>
+fd_awaiter<Reactor, detail::fd::stream_op<detail::fd::write_buffered_step>>
 async_flush(const Reactor &r RELOCO_LIFETIMEBOUND, fd_arg fd, write_buffer &out RELOCO_LIFETIMEBOUND,
             const typename Reactor::cancel_signal &cancel RELOCO_LIFETIMEBOUND) noexcept {
   detail::fd::check_reactor<Reactor>();
-  return {r, detail::fd::write_buffered_op(fd, out, span<const std::byte>(), true), std::addressof(cancel)};
+  return {r, detail::fd::stream_op(fd, detail::fd::write_buffered_step(out, span<const std::byte>(), true)),
+          std::addressof(cancel)};
 }
 
 } // namespace reloco::io
 
 #endif // RELOCO_HAS_COROUTINES
 
-#endif // RELOCO_IO_HAS_POSIX
+#endif // RELOCO_IO_HAS_FD_OPS

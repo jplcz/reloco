@@ -139,11 +139,23 @@ private:
 };
 } // namespace detail
 
+namespace detail {
+// The threading of a reactor. For basic_reactor taken from its name, as asking for its member would need the whole
+// class, which may just be the one being defined.
+template <typename Reactor> struct threading_of {
+  using type = typename Reactor::threading_type;
+};
+template <typename Platform, typename Threading> struct threading_of<basic_reactor<Platform, Threading>> {
+  using type = Threading;
+};
+} // namespace detail
+
 /** @brief Whether @p Reactor's callbacks may run on any of the threads that drive it, so they must be Send (checked
  * by reloco-send-sync through RELOCO_REQUIRE_SEND_IF), as Rust requires `F: Send` of what a multi-threaded runtime
  * runs. */
 template <typename Reactor>
-inline constexpr bool handlers_cross_threads = std::is_same_v<typename Reactor::threading_type, multi_threaded>;
+inline constexpr bool handlers_cross_threads =
+    std::is_same_v<typename detail::threading_of<Reactor>::type, multi_threaded>;
 template <typename Reactor> class io_watch;
 template <typename Reactor> class io_timer;
 template <typename Reactor> class io_poller;

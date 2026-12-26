@@ -6,7 +6,7 @@ SPDX-License-Identifier: BSD-2-Clause
 
 # Fuzzing
 
-reloco parses untrusted bytes (compressed images, JSON and CBOR documents, base64, binary records) and its
+reloco parses untrusted bytes (compressed images, JSON, CBOR and TOML documents, network messages, base64, binary records) and its
 containers promise that a failed operation changes nothing. `fuzz/` holds [libFuzzer](https://llvm.org/docs/LibFuzzer.html)
 harnesses that check both claims on inputs a fuzzer generates, under AddressSanitizer and UndefinedBehaviorSanitizer.
 
@@ -18,6 +18,10 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_lz4` | LZ4 blocks, frames, legacy streams, compression | Exact output sizing; **differential against liblz4** for blocks; reloco's blocks and frames decode with liblz4 and liblz4's blocks with reloco |
 | `fuzz_data_stream` | `json_reader`, `cbor_reader`, `json_writer`, `cbor_writer` | Decoded strings never exceed the input; reader errors are final; `skip()` leaves the container; the events read, written back and read again are the same |
 | `fuzz_json_value`, `fuzz_json_value_float` | `json::parse`, `json::from_cbor`, `dump`, `to_cbor`, `try_clone` (without and with `RELOCO_ENABLE_FLOAT`) | Allocation failures injected at any point; nothing leaks; each conversion fails only in the ways it may; values read back equal |
+| `fuzz_toml` | `toml_document`, `parse_toml`, `read_toml` | Only documented errors, at a place inside the text; no key twice; written back as TOML the document reads the same; allocation failures injected |
+| `fuzz_net_address` | `ipv4_address`, `ipv6_address`, `socket_address` | Text round-trips; **differential against `inet_pton` and `inet_ntop`** |
+| `fuzz_path` | `path_view`, `path_buf` | Against a model that splits at `/`: components from both ends, parents, names, extensions, prefixes, joining, normalizing |
+| `fuzz_framing` | the formats of `io/buffered.hpp` (lines, delimiters, length prefixes), `append_frame` | However the stream is cut, the messages and the final error are those of a model that sees it whole |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |
 | `fuzz_maps` | `map`, `tree_map`, `btree_map` (B = 2 and default), `flat_map`, `sso_flat_map`, `inline_flat_map`, `flat_hash_map` | Compared with `std::map` after every operation, with injected allocation failures; no element leaked or destroyed twice |
