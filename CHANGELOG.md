@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.10.0
+
 reloco now follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/reloco-tidy-rules.md`), and its I/O
 library has grown from an event loop into files, networking, HTTP and WebSocket.
 
