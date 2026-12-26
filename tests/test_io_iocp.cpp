@@ -14,10 +14,13 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <optional>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <io.h>
 
 namespace {
 
@@ -187,6 +190,28 @@ TEST_F(IoIocpTest, AcceptConnectSendReceive) {
   ::closesocket(listener);
   EXPECT_EQ(ok, 2);
   EXPECT_EQ(got, "ping");
+}
+
+TEST_F(IoIocpTest, TransmitsAsMuchAsAsked) {
+  const socket_pair p;
+  std::FILE *const f = std::tmpfile();
+  ASSERT_NE(f, nullptr);
+  EXPECT_GE(std::fputs("abc", f), 0);
+  EXPECT_EQ(std::fflush(f), 0);
+  const HANDLE h = reinterpret_cast<HANDLE>(::_get_osfhandle(::_fileno(f)));
+  for (const std::size_t count : {std::size_t{0}, std::size_t{2}}) { // TransmitFile takes 0 for the whole file
+    io::io_op<reactor> op(r);
+    std::size_t n = 99;
+    op.start(request::transmit(p.a, h, 0, count), [&n](result<std::size_t> v) noexcept { n = v.value_or(98); });
+    EXPECT_TRUE(r.run());
+    EXPECT_EQ(n, count);
+  }
+  std::string got(8, '\0');
+  RELOCO_UNSAFE("recv writes at most got.size() bytes into got") {
+    EXPECT_EQ(::recv(p.b, got.data(), static_cast<int>(got.size()), 0), 2);
+  }
+  EXPECT_EQ(got.substr(0, 2), "ab");
+  std::fclose(f);
 }
 
 TEST_F(IoIocpTest, CancelTakesTheBufferBack) {

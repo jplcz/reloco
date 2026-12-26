@@ -21,7 +21,15 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   `io_work_guard<Reactor>`. Tasks read their waker with `current_waker(handle)`; `sleep_until` takes no waker.
   `manual_platform`'s idle hook is lent per call (`with_idle`).
 - Reference results are `result<T &>`/`optional<T &>` instead of `reference_wrapper` or raw pointers
-  (`any::downcast_ref`, `once_lock::try_get`, `optional::as_deref`, `variant::as<T>`, ...).
+  (`any::downcast_ref`, `optional::as_deref`, `variant::as<T>`, ...): drop `.get()` after `value()` and `->`.
+  `as_deref` works on smart pointers only, not on raw pointers.
+- `once_cell`/`once_lock` `get()`/`get_mut()` are `try_get()`/`try_get_mut()`, and `get_or_init` gives `const T &`.
+  `lazy_cell`/`lazy_lock` `get()` gives `const T &` instead of a pointer; `get_if_initialized()` is
+  `try_get_if_initialized()`.
+- `list`, `slist`, `tailq` and `stailq` have no members that take a position any more (`try_insert`, `erase`,
+  `try_splice`, their `_after` forms): edit through a cursor (`cursor_front()`).
+- An allocator with a context takes it as `value_ref<const context_type>` in `allocate`, `deallocate`, `reallocate` and
+  `expand_in_place`: keep what changes in cells, atomics or behind a lock.
 - `any` holds only values that borrow nothing. Writable byte views (`as_writable_bytes`, `cast_to`) need
   `is_from_bytes_v`. `flatten()`/`flat_map()` over ranges held by value yield values.
 - `optional`/`expected` are forward-declared only through their headers (a hidden template parameter).
@@ -87,16 +95,10 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 - `posix::confined_directory` (paths that cannot leave a directory) and `posix::dynamic_library`.
 - `posix::temporary_file`, `atomic_file` and `replace_file`: files that appear whole or not at all.
 - `path_view`/`path_buf` (Rust's `Path`/`PathBuf`), and `histogram`: lock-free recording in fixed memory, percentiles.
-- `vec_deque` `pop_front`, `pop_back`; `string::truncate`; `tcp_stream::start_connect`; sockets' `take_error`.
+- `vec_deque` `pop_front`, `pop_back`; `string::truncate`.
 - `buf_reader`/`buf_writer`: buffered I/O with `next_line`, `read_until`, `read_exact`.
 - `untrusted<T>`/`untrusted_bytes`, `secret<T>` and constant-time operations (`ct_eq`, `ct_select`, ...).
 - `watch_channel` and `broadcast_channel`; `arc_swap<T>`; epoch reclamation (`epoch_collector`, `epoch_ptr<T>`).
-- `io`: cancelling or destroying an `event_waiter` while another thread sets its event no longer races (it could
-  crash). A waiter and its event must belong to the same reactor.
-- Clang 13 to 19 compile reloco again (`RELOCO_UNSAFE` expands to nothing there), and FreeBSD builds the pthread
-  backend.
-- Hosted POSIX builds mix system random bytes into the masking cookies of `masked_pointer`, `masked_byte_region` and
-  the tamper-protected values, whose cookies are now all different.
 - `command_line` (Rust's `std::env::args`): `main`'s `argv` as string views, with `has`, `value_of`,
   `integer_of<T>` (checked) and `positional`.
 - `shared_ptr` `try_get_mut`, `try_make_mut`, `try_unwrap`, `into_inner`, `unwrap_or_clone`,
@@ -125,12 +127,14 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 - `string_view` and spans of Sync elements are Send and Sync; `optional` of a trivially copyable type is
   trivially copyable and `constexpr`.
+- Hosted POSIX builds mix system random bytes into the masking cookies of `masked_pointer`, `masked_byte_region` and
+  the tamper-protected values, whose cookies are now all different.
 - `lz4_decompress_block` rejects a block ending in fewer than five literals; `json_reader` reads `-0` as 0.
 
 ### Removed
 
 - The old unsafe-region macros (`RELOCO_BEGIN_UNSAFE_CODE`, `RELOCO_UNSAFE_BUFFER_USAGE`, ...) and
-  `RELOCO_CHECKED`.
+  `RELOCO_CHECKED`: use `RELOCO_UNSAFE("reason")`. The CMake option `JPLCZ_RELOCO_ENABLE_UNSAFE_BUFFER_USAGE`.
 - reloco-tidy v1 (`tools/tidy`) and its annotations (`RELOCO_LOCK_IMPL`, `RELOCO_ACQUIRES`, `RELOCO_COPYABLE`,
   `RELOCO_SAFE_MATH`, ...).
 - `static_executor::current_waker()`, `poll_task`'s `waker_slot`.
@@ -140,9 +144,9 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
 
 ### Fixed
 
-- MinGW: the POSIX parts (`c_fd`, io platforms) are no longer selected, and a `tls_provider` slot whose type needs a
-  constructor links when several files use it. Timed waits no longer expire at once, and `available_parallelism()`
-  works. `shared_mutex` no longer fails when several threads use it for the first time at once.
+- MinGW: the POSIX io platforms are no longer selected, and a `tls_provider` slot whose type needs a constructor links
+  when several files use it. Timed waits no longer expire at once. `shared_mutex` no longer fails when several threads
+  use it for the first time at once.
 - A destroyed `optional` left its storage poisoned for ASan, so reusing it (as coroutine frames do) was reported.
 - Memory errors: `join_handle::detach()`, `thread_scope` closures outliving `scope()`, moved-from `bytes`,
   failed `malloc_allocator::expand_in_place`, `sso_vector` relocation, `spsc_ring_buffer::try_peek_object`,
@@ -155,7 +159,7 @@ reloco follows Rust's memory-safety model, checked by reloco-tidy v2 (`docs/relo
   replacement and growth; `token_bucket` overflow; `ring_buffer::align_write_head`; `shuffle`;
   `lru_cache::try_put` errors; `json_serialize` of empty byte sequences.
 - `basic_reactor::poll` runs each object at most once per pass; `json_reader`/`cbor_reader` errors are final.
-- Builds on gcc 11/12, macOS, MSVC and clang 21.
+- Builds on gcc 11/12, clang 13 to 19 and 21, macOS, MSVC, and on FreeBSD with the pthread backend.
 
 ## v0.9.0
 

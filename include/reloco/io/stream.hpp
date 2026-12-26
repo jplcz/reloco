@@ -34,9 +34,12 @@
  * void start_read(read_operation &op, span<std::byte> buf, Handler &&handler,
  *                 optional<const typename reactor_type::cancel_signal &> cancel) const noexcept;
  *
- * // To be written:
- * using write_operation = ...;                                 // start_write(op, span<const std::byte>, handler,
- * cancel) using finish_operation = ...;                                // start_finish(op, handler, cancel)
+ * // To be written, with the same Handler and cancel:
+ * using write_operation = ...;
+ * start_write(write_operation &op, span<const std::byte> data, handler, cancel)
+ *
+ * using finish_operation = ...;
+ * start_finish(finish_operation &op, handler, cancel)
  * @endcode
  *
  * - `start_read` hands the handler a `result<std::size_t>`: at least 1 and at most `buf.size()` bytes, or 0 at the end.

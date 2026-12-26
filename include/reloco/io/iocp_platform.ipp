@@ -256,6 +256,12 @@ RELOCO_API DWORD iocp_request::begin_transmit() noexcept {
   RELOCO_UNSAFE(
       "file_ is borrowed by this request, which stays in place until Windows reports the end; the offset is in "
       "the OVERLAPPED, and there are no headers") {
+    if (length_ == 0) { // TransmitFile would send the whole file
+      WSABUF none{};
+      return ::WSASend(socket(), &none, 1, nullptr, 0, &block_.overlapped, nullptr) == 0
+                 ? 0
+                 : static_cast<DWORD>(::WSAGetLastError());
+    }
     // Windows failed at offset 0 of a file opened without FILE_FLAG_OVERLAPPED whose position was its end.
     if (offset_ == 0 && ::SetFilePointerEx(file_, LARGE_INTEGER{}, nullptr, FILE_BEGIN) == FALSE) {
       return ::GetLastError();

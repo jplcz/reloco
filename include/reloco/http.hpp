@@ -10,7 +10,7 @@
  *
  * @code
  * reloco::array<http::header, 32> storage{};
- * auto at = http::find_head(received);                       // result<optional<head_position>>: nothing yet?
+ * auto at = http::find_head(received);                       // optional<head_position>: nothing until it is all there
  * auto request = http::parse_request(head_bytes, storage.as_span());
  * if (request->method == "GET" && request->target == "/") { ... }
  * auto host = request->headers.find("host");                 // optional<string_view>, any case
