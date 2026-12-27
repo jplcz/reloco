@@ -316,11 +316,11 @@ TYPED_TEST(IoModbus, AsksAndAnswers) {
   io::modbus_server_options o;
   o.unit = std::uint8_t{7};
   const test_cell<int> ended(0);
-  const auto far = this->wire->second();
+  const auto far_end = this->wire->second();
   const reactor::cancel_signal stop(this->r);
   io::modbus_server<memory, TypeParam, tank> server(this->r, o);
   server.start(
-      far, t,
+      far_end, t,
       [&ended](result<void> e) noexcept {
         EXPECT_TRUE(e);
         ++*ended;
@@ -371,11 +371,11 @@ TEST_F(IoModbusRtu, NoiseAndSilence) {
   const tank t{};
   io::modbus_server_options o;
   o.silence = duration::from_millis(5);
-  const auto near = wire->first();
+  const auto near_end = wire->first();
   const test_cell<int> ended(0);
   io::modbus_server<memory, modbus::rtu, tank> server(r, o);
   // The server is at the near end here, and the test at the far one.
-  server.start(near, t, [&ended](result<void>) noexcept { ++*ended; });
+  server.start(near_end, t, [&ended](result<void>) noexcept { ++*ended; });
   reloco::array<std::byte, 40> room{};
   const auto request = modbus::read_holding_registers(0, 1);
   const auto whole = modbus::rtu::write(room.as_span(), 1, request.bytes());
@@ -385,12 +385,12 @@ TEST_F(IoModbusRtu, NoiseAndSilence) {
   const reloco::array<std::byte, 3> noise{std::byte{0x55}, std::byte{0xAA}, std::byte{0x55}};
   put(noise.as_span());
   put(*whole);
-  const auto far = wire->second();
+  const auto far_end = wire->second();
   const test_cell<reloco::array<std::byte, 40>> in{};
   const test_cell<std::size_t> size(0U);
   const reactor::cancel_signal stop(r);
   memory::read_operation read(r);
-  far.start_read(read, in->as_span(), [&size](result<std::size_t> n) noexcept { *size = n ? *n : 0; }, stop);
+  far_end.start_read(read, in->as_span(), [&size](result<std::size_t> n) noexcept { *size = n ? *n : 0; }, stop);
   ASSERT_TRUE(r.run_for(duration::from_millis(3)));
   EXPECT_EQ(*size, 7U);
   server.cancel();
@@ -423,15 +423,15 @@ TEST_F(IoCoap, Coroutines) {
   ASSERT_TRUE(wire->open(1024));
   const tank t{};
   t.write(modbus::table::holding_registers, 4, 1234);
-  const auto far = wire->second();
+  const auto far_end = wire->second();
   io::modbus_server<memory, modbus::tcp, tank> device(r);
-  const auto near = wire->first();
-  device.start(far, t, [](result<void>) noexcept {});
+  const auto near_end = wire->first();
+  device.start(far_end, t, [](result<void>) noexcept {});
   const test_cell<packet> request{};
   packet in{};
   outcome o;
   int value = 0;
-  ASSERT_TRUE(io::spawn(r, converse(r, ours, address(theirs), get(request, "x"), in.as_span(), near, o, value)));
+  ASSERT_TRUE(io::spawn(r, converse(r, ours, address(theirs), get(request, "x"), in.as_span(), near_end, o, value)));
   for (int i = 0; i < 2000 && value == 0; ++i) {
     ASSERT_TRUE(r.run_for(duration::from_millis(1)));
   }

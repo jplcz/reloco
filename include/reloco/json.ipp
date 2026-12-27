@@ -889,6 +889,8 @@ RELOCO_API result<void> json::write(json_writer &w) const noexcept { return deta
 
 RELOCO_API result<void> json::write(cbor_writer &w) const noexcept { return detail::json_impl::write(*this, w); }
 
+RELOCO_API result<void> json::write(msgpack_writer &w) const noexcept { return detail::json_impl::write(*this, w); }
+
 RELOCO_API result<json> json::parse_with(string_view text, allocator_ref alloc,
                                          detail::json_float_parser parse_float) noexcept {
   json_reader r(text);
@@ -921,6 +923,12 @@ RELOCO_API result<json> json::read_from_with(json_reader &r, const data_event &f
 RELOCO_API result<json> json::read_from(cbor_reader &r, const data_event &first, allocator_ref alloc,
                                         json_cbor_tags tags) noexcept {
   auto decode = [](const data_event &e, span<std::byte> out) noexcept { return cbor_reader::decode_string(e, out); };
+  return detail::json_impl::build(r, alloc, nullptr, tags, decode, &first);
+}
+
+RELOCO_API result<json> json::read_from(msgpack_reader &r, const data_event &first, allocator_ref alloc,
+                                        json_cbor_tags tags) noexcept {
+  auto decode = [](const data_event &e, span<std::byte> out) noexcept { return msgpack_reader::decode_string(e, out); };
   return detail::json_impl::build(r, alloc, nullptr, tags, decode, &first);
 }
 

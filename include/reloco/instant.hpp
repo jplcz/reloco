@@ -40,16 +40,10 @@
  *   `clock_gettime`.
  * - **Default otherwise, when `<time.h>`'s `clock_gettime` is
  *   available**: `reloco::posix_clock_tag`, backed by `clock_gettime(3)`
- *   against `CLOCK_MONOTONIC` when the platform's pthread implementation
- *   supports selecting it (POSIX's optional "Clock Selection" feature --
- *   notably absent on Darwin/macOS), falling back to `CLOCK_REALTIME`
- *   otherwise. `RELOCO_MUTEX_NO_MONOTONIC_CLOCK` (see `reloco_config.hpp`)
- *   forces `CLOCK_REALTIME` here too, matching `mutex.hpp`'s own
- *   `condition_variable::wait_for` deadline clock -- the two headers
- *   share the same opt-out macro and detection logic (duplicated rather
- *   than shared via an include, so `instant.hpp` does not have to depend
- *   on `mutex.hpp`) so `instant::now()` and a timed condition-variable
- *   wait agree on which clock "now" means.
+ *   against `CLOCK_MONOTONIC` if `<time.h>` has it, otherwise (and on
+ *   Darwin/macOS) `CLOCK_REALTIME`. `RELOCO_MUTEX_NO_MONOTONIC_CLOCK`
+ *   (see `reloco_config.hpp`) forces `CLOCK_REALTIME` here too. The timed
+ *   waits of `mutex.hpp` take a duration, so they do not depend on this.
  * - **Neither available, and no `RELOCO_INSTANT_CLOCK_TAG` defined**:
  *   `instant::now()`/`instant::elapsed()` are not declared at all --
  *   every other `instant` member (`duration_since`, arithmetic,
@@ -141,14 +135,13 @@
 #endif
 
 #if RELOCO_DETAIL_INSTANT_HAS_POSIX_CLOCK
-// Mirrors mutex.hpp's own CLOCK_MONOTONIC detection/opt-out (see this
-// file's own doc comment above for why it is duplicated rather than
-// shared via an include).
+// Decided by <time.h> alone, which is included above: _POSIX_CLOCK_SELECTION, which mutex.hpp needs for its condition
+// variables, comes from <unistd.h>, so asking for it here would make the clock depend on what else was included.
 #if defined(RELOCO_MUTEX_NO_MONOTONIC_CLOCK)
 #define RELOCO_DETAIL_INSTANT_MONOTONIC_CLOCK 0
 #elif defined(__APPLE__) || defined(__MACH__)
 #define RELOCO_DETAIL_INSTANT_MONOTONIC_CLOCK 0
-#elif defined(_POSIX_CLOCK_SELECTION) && _POSIX_CLOCK_SELECTION >= 0 && defined(CLOCK_MONOTONIC)
+#elif defined(CLOCK_MONOTONIC)
 #define RELOCO_DETAIL_INSTANT_MONOTONIC_CLOCK 1
 #else
 #define RELOCO_DETAIL_INSTANT_MONOTONIC_CLOCK 0

@@ -493,9 +493,16 @@ private:
   public:
     visit_scope(const tls_slot_vector &vector RELOCO_LIFETIMEBOUND, std::size_t index) noexcept
         : vector_(vector), outer_(vector.visits_), index_(index) {
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdangling-pointer" // GCC does not see that the destructor takes it back
+#endif
       RELOCO_UNSAFE("this object leaves the list in its destructor, before the vector or the lock can go") {
         vector.visits_ = this;
       }
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 12
+#pragma GCC diagnostic pop
+#endif
     }
     ~visit_scope() noexcept { vector_.visits_ = outer_; }
     visit_scope(const visit_scope &) = delete;

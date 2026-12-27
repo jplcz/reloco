@@ -41,7 +41,7 @@ reported. Then pick the container or primitive you need.
 - [Ring buffers](ring-buffer.md) and [lock-free SPSC ring buffers](atomic-ring-buffer.md)
 - [Lock-free MPMC queue](mpmc-queue.md)
 - [Compression and checksums](compression.md): deflate and inflate (zlib, gzip), LZ4, Adler-32, base64, hex
-- [CBOR and JSON](cbor-json.md): streaming CBOR and JSON readers and writers, an nlohmann-style `json` value, and class serialization
+- [CBOR, MessagePack and JSON](cbor-json.md): streaming readers and writers, an nlohmann-style `json` value, and class serialization
 - [I/O reactor](io-reactor.md): an event loop over readiness, timers and posted work, on epoll, kqueue, poll, select, `io_uring`, IOCP or a kernel's own primitives, with sockets, HTTP servers and clients ([FreeBSD and Haiku kernel ports](io-kernel-ports.md))
 - [Balanced containers](balanced-containers.md), [tree containers](tree-containers.md), [B-tree containers](btree.md),
   [flat hash containers](flat-hash-containers.md)

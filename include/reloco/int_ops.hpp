@@ -72,6 +72,63 @@ template <typename T> constexpr void assert_supported_int() noexcept {
   static_assert(std::is_integral_v<T> && !std::is_same_v<T, bool>, "int_ops requires a non-bool integral type");
 }
 
+/** @brief Whether a + b does not fit. Not by way of a `result`, which no constant of C++17 can go through. */
+template <typename T> [[nodiscard]] constexpr bool add_overflows(T a, T b) noexcept {
+  if constexpr (std::is_unsigned_v<T>) {
+    if (b > static_cast<T>(std::numeric_limits<T>::max() - a))
+      return true;
+  } else {
+    if (b > 0 && a > static_cast<T>(std::numeric_limits<T>::max() - b))
+      return true;
+    if (b < 0 && a < static_cast<T>(std::numeric_limits<T>::min() - b))
+      return true;
+  }
+  return false;
+}
+/** @brief Whether a - b does not fit. Not by way of a `result`, which no constant of C++17 can go through. */
+template <typename T> [[nodiscard]] constexpr bool sub_overflows(T a, T b) noexcept {
+  if constexpr (std::is_unsigned_v<T>) {
+    if (b > a)
+      return true;
+  } else {
+    if (b < 0 && a > static_cast<T>(std::numeric_limits<T>::max() + b))
+      return true;
+    if (b > 0 && a < static_cast<T>(std::numeric_limits<T>::min() + b))
+      return true;
+  }
+  return false;
+}
+/** @brief Whether a * b does not fit. Not by way of a `result`, which no constant of C++17 can go through. */
+template <typename T> [[nodiscard]] constexpr bool mul_overflows(T a, T b) noexcept {
+  if (a == 0 || b == 0)
+    return false;
+  if constexpr (std::is_unsigned_v<T>) {
+    if (a > static_cast<T>(std::numeric_limits<T>::max() / b))
+      return true;
+  } else {
+    const T max_v = std::numeric_limits<T>::max();
+    const T min_v = std::numeric_limits<T>::min();
+    if (a > 0) {
+      if (b > 0) {
+        if (a > static_cast<T>(max_v / b))
+          return true;
+      } else {
+        if (b < static_cast<T>(min_v / a))
+          return true;
+      }
+    } else {
+      if (b > 0) {
+        if (a < static_cast<T>(min_v / b))
+          return true;
+      } else {
+        if (b < static_cast<T>(max_v / a))
+          return true;
+      }
+    }
+  }
+  return false;
+}
+
 } // namespace detail
 
 /**
@@ -80,15 +137,8 @@ template <typename T> constexpr void assert_supported_int() noexcept {
  */
 template <typename T> [[nodiscard]] constexpr result<T> checked_add(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  if constexpr (std::is_unsigned_v<T>) {
-    if (b > static_cast<T>(std::numeric_limits<T>::max() - a))
-      return reloco::unexpected(error::integer_overflow);
-  } else {
-    if (b > 0 && a > static_cast<T>(std::numeric_limits<T>::max() - b))
-      return reloco::unexpected(error::integer_overflow);
-    if (b < 0 && a < static_cast<T>(std::numeric_limits<T>::min() - b))
-      return reloco::unexpected(error::integer_overflow);
-  }
+  if (detail::add_overflows(a, b))
+    return reloco::unexpected(error::integer_overflow);
   return static_cast<T>(a + b);
 }
 
@@ -98,15 +148,8 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_add(T a, T b) no
  */
 template <typename T> [[nodiscard]] constexpr result<T> checked_sub(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  if constexpr (std::is_unsigned_v<T>) {
-    if (b > a)
-      return reloco::unexpected(error::integer_overflow);
-  } else {
-    if (b < 0 && a > static_cast<T>(std::numeric_limits<T>::max() + b))
-      return reloco::unexpected(error::integer_overflow);
-    if (b > 0 && a < static_cast<T>(std::numeric_limits<T>::min() + b))
-      return reloco::unexpected(error::integer_overflow);
-  }
+  if (detail::sub_overflows(a, b))
+    return reloco::unexpected(error::integer_overflow);
   return static_cast<T>(a - b);
 }
 
@@ -116,32 +159,8 @@ template <typename T> [[nodiscard]] constexpr result<T> checked_sub(T a, T b) no
  */
 template <typename T> [[nodiscard]] constexpr result<T> checked_mul(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  if (a == 0 || b == 0)
-    return static_cast<T>(0);
-  if constexpr (std::is_unsigned_v<T>) {
-    if (a > static_cast<T>(std::numeric_limits<T>::max() / b))
-      return reloco::unexpected(error::integer_overflow);
-  } else {
-    const T max_v = std::numeric_limits<T>::max();
-    const T min_v = std::numeric_limits<T>::min();
-    if (a > 0) {
-      if (b > 0) {
-        if (a > static_cast<T>(max_v / b))
-          return reloco::unexpected(error::integer_overflow);
-      } else {
-        if (b < static_cast<T>(min_v / a))
-          return reloco::unexpected(error::integer_overflow);
-      }
-    } else {
-      if (b > 0) {
-        if (a < static_cast<T>(min_v / b))
-          return reloco::unexpected(error::integer_overflow);
-      } else {
-        if (b < static_cast<T>(max_v / a))
-          return reloco::unexpected(error::integer_overflow);
-      }
-    }
-  }
+  if (detail::mul_overflows(a, b))
+    return reloco::unexpected(error::integer_overflow);
   return static_cast<T>(a * b);
 }
 
@@ -184,9 +203,8 @@ template <typename T> [[nodiscard]] constexpr T wrapping_mul(T a, T b) noexcept 
  */
 template <typename T> [[nodiscard]] constexpr T saturating_add(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  auto checked = checked_add(a, b);
-  if (checked.has_value())
-    return checked.value();
+  if (!detail::add_overflows(a, b))
+    return static_cast<T>(a + b);
   if constexpr (std::is_unsigned_v<T>) {
     return std::numeric_limits<T>::max();
   } else {
@@ -201,9 +219,8 @@ template <typename T> [[nodiscard]] constexpr T saturating_add(T a, T b) noexcep
  */
 template <typename T> [[nodiscard]] constexpr T saturating_sub(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  auto checked = checked_sub(a, b);
-  if (checked.has_value())
-    return checked.value();
+  if (!detail::sub_overflows(a, b))
+    return static_cast<T>(a - b);
   if constexpr (std::is_unsigned_v<T>) {
     return static_cast<T>(0);
   } else {
@@ -218,9 +235,8 @@ template <typename T> [[nodiscard]] constexpr T saturating_sub(T a, T b) noexcep
  */
 template <typename T> [[nodiscard]] constexpr T saturating_mul(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  auto checked = checked_mul(a, b);
-  if (checked.has_value())
-    return checked.value();
+  if (!detail::mul_overflows(a, b))
+    return static_cast<T>(a * b);
   if constexpr (std::is_unsigned_v<T>) {
     return std::numeric_limits<T>::max();
   } else {
@@ -236,7 +252,7 @@ template <typename T> [[nodiscard]] constexpr T saturating_mul(T a, T b) noexcep
  */
 template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_add(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  return {wrapping_add(a, b), !checked_add(a, b).has_value()};
+  return {wrapping_add(a, b), detail::add_overflows(a, b)};
 }
 
 /**
@@ -246,7 +262,7 @@ template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_
  */
 template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_sub(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  return {wrapping_sub(a, b), !checked_sub(a, b).has_value()};
+  return {wrapping_sub(a, b), detail::sub_overflows(a, b)};
 }
 
 /**
@@ -256,7 +272,7 @@ template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_
  */
 template <typename T> [[nodiscard]] constexpr overflowing_result<T> overflowing_mul(T a, T b) noexcept {
   detail::assert_supported_int<T>();
-  return {wrapping_mul(a, b), !checked_mul(a, b).has_value()};
+  return {wrapping_mul(a, b), detail::mul_overflows(a, b)};
 }
 
 /**

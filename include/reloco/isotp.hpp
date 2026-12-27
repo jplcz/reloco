@@ -78,6 +78,14 @@ template <std::size_t MaxMessage = 256> class isotp_link {
 public:
   explicit isotp_link(const isotp_options &options) noexcept : options_(options) {}
 
+  /** @brief Forgets both messages, for a new conversation. */
+  void reset() noexcept {
+    out_state_ = out_state::idle;
+    outcome_ = {};
+    in_wanted_ = 0;
+    reply_ = reply::none;
+  }
+
   /** @brief Takes @p message to be sent. `busy` while the last one is not done, `message_too_large`,
    * `invalid_argument` if it is empty. */
   [[nodiscard]] result<void> send(span<const std::byte> message) noexcept {

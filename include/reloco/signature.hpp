@@ -33,10 +33,6 @@
  * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that
  * fallback.
  *
- * @warning Without a `RELOCO_CRYPTO_*` macro, reloco's own code does this. It is NOT meant for security: nobody
- * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that
- * fallback.
- *
  * The library is chosen as for `digest.hpp`, whose table has the macros. What it cannot do does not compile: Mbed TLS
  * and Windows CNG have no Ed25519, `RELOCO_CRYPTO_CNG` can only verify ECDSA, and `RELOCO_CRYPTO_COMMONCRYPTO` has
  * neither. reloco's own code has Ed25519 only, with 1 KiB of working memory in the object.
@@ -204,5 +200,8 @@ using ed25519_verifier = detail::verifier<detail::pk_kind::ed25519>;
 using ecdsa_p256_public_key = detail::pk_public_key<detail::pk_kind::ecdsa_p256>;
 using ecdsa_p256_signer = detail::signer<detail::pk_kind::ecdsa_p256>;
 using ecdsa_p256_verifier = detail::verifier<detail::pk_kind::ecdsa_p256>;
+
+/** @brief Whether the chosen library has `ecdsa_p256_verifier`, for code that can do without. */
+inline constexpr bool can_verify_ecdsa_p256 = detail::pk_engine<detail::pk_kind::ecdsa_p256>::verifies;
 
 } // namespace reloco

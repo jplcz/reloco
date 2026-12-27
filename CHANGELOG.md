@@ -15,7 +15,12 @@
 - `io/mqtt.hpp` and `mqtt.hpp`: an MQTT client, 3.1.1 and 5, over TCP or TLS.
 - `io/coap.hpp` and `coap.hpp`: CoAP requests and a server over UDP.
 - `io/modbus.hpp` and `modbus.hpp`: Modbus RTU and TCP, both sides.
-- `isotp.hpp`: messages over CAN (ISO-TP).
+- `isotp.hpp` and `io/can.hpp`: CAN frames and messages (ISO-TP), on Linux also on the reactor.
+- `uds.hpp` and `io/uds.hpp`: vehicle diagnostics (ISO 14229), for the tester and the device.
+- `sntp.hpp` and `io/sntp.hpp`: the time from a server.
+- `x509.hpp` and `der.hpp`: reading certificates and other ASN.1; `x509_verify.hpp` checks who issued them.
+- `msgpack.hpp`: MessagePack, also for `json` and your own types.
+- `matrix.hpp` and `kalman.hpp`: small matrices and a Kalman filter, also for fixed point.
 - `io/retry.hpp` and `retry.hpp`: trying an operation again, with pauses, time limits and a circuit breaker.
 - `signature.hpp` (Ed25519, ECDSA P-256) and `key_exchange.hpp` (X25519), by a crypto library of your choice.
 - `firmware_update.hpp`: signed images in two slots of flash, with a way back.
@@ -44,6 +49,9 @@
 - On epoll and kqueue, an operation object kept after its descriptor was closed could stop another one that had got the
   same descriptor number, or fail when it was started again.
 - `accept_loop::stop` could touch the loop after its end handler, on another thread, had destroyed it.
+- `instant::now()` could read the wall clock instead of the monotonic one, depending on which headers came before
+  `instant.hpp`. In a program with both, timers could wait forever.
+- `saturating_*` and `overflowing_*` of `int_ops.hpp` work in constant expressions of C++17.
 - `secure_wipe` of a `span` wiped the span, not what it refers to.
 - `tls_slot_vector`: creating a value while another thread called `clear` could write through a null slot array.
 

@@ -17,7 +17,7 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_inflate` | `inflate`, `zlib_decompress`, `gzip_decompress`, `gzip_uncompressed_size` | A successful decode needs exactly `produced` bytes of output; **differential against zlib** (same result, same bytes); zlib-compressed payloads (every level, strategy, window and container) decode back exactly |
 | `fuzz_deflate` | `deflate`, `zlib_compress`, `gzip_compress` | `deflate_bound` is enough; `inflate.hpp` **and zlib** read the same bytes back; less room is `capacity_exceeded` |
 | `fuzz_lz4` | LZ4 blocks, frames, legacy streams, compression | Exact output sizing; **differential against liblz4** for blocks; reloco's blocks and frames decode with liblz4 and liblz4's blocks with reloco |
-| `fuzz_data_stream` | `json_reader`, `cbor_reader`, `json_writer`, `cbor_writer` | Decoded strings never exceed the input; reader errors are final; `skip()` leaves the container; the events read, written back and read again are the same |
+| `fuzz_data_stream` | `json_reader`, `cbor_reader`, `msgpack_reader`, and the writers | Decoded strings never exceed the input; reader errors are final; `skip()` leaves the container; the events read, written back and read again are the same |
 | `fuzz_json_value`, `fuzz_json_value_float` | `json::parse`, `json::from_cbor`, `dump`, `to_cbor`, `try_clone` (without and with `RELOCO_ENABLE_FLOAT`) | Allocation failures injected at any point; nothing leaks; each conversion fails only in the ways it may; values read back equal |
 | `fuzz_toml` | `toml_document`, `parse_toml`, `read_toml` | Only documented errors, at a place inside the text; no key twice; written back as TOML the document reads the same; allocation failures injected |
 | `fuzz_net_address` | `ipv4_address`, `ipv6_address`, `socket_address` | Text round-trips; **differential against `inet_pton` and `inet_ntop`** |
@@ -32,9 +32,11 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_dns` | `net/dns.hpp` | Any message is read within its bounds and in finite time; queries are accepted as the questions of their answers; any settings text gives usable settings |
 | `fuzz_mqtt` | `mqtt.hpp` | However the stream is cut, the events and the final error are the same; answers and packets of ours are well formed; `topic_matches` against a model |
 | `fuzz_coap` | `coap.hpp` | What reads as a message is written again from its parts and reads the same |
-| `fuzz_fieldbus` | `modbus.hpp`, `isotp.hpp` | A device answers everything and touches only what it allowed; frames in pieces read as whole ones; an ISO-TP message arrives whatever the flow control |
+| `fuzz_fieldbus` | `modbus.hpp`, `isotp.hpp`, `uds.hpp` | A device answers everything and touches only what it allowed; frames in pieces read as whole ones; an ISO-TP message arrives whatever the flow control; an answer of UDS is one to its request |
 | `fuzz_protobuf` | `protobuf.hpp` | What was read is written in `proto_size` bytes and reads as the same again; only documented errors |
 | `fuzz_zstd` | `zstd.hpp` | At once and in steps, the same bytes or an error both times; nothing outside of the output |
+| `fuzz_x509` | `der.hpp`, `x509.hpp` | What a certificate gives lies in its bytes; names and keys read again on their own; an ECDSA signature has one form in DER |
+| `fuzz_sntp` | `sntp.hpp` | Only documented errors; the time is off by at most half of the way there and back; the clock goes on from it exactly |
 | `fuzz_websocket` | `websocket.hpp`: `message_reader` (also with compression), `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |

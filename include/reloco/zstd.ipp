@@ -547,12 +547,12 @@ RELOCO_API result<std::size_t> zstd_decoder::read_counts(span<const std::byte> i
     const unsigned n = detail::zstd::highest_bit(left + 1U) + 1U;
     std::uint32_t v = bits.read(n);
     const std::uint32_t mask = (1U << (n - 1U)) - 1U;
-    const std::uint32_t small = (1U << n) - 1U - (left + 1U);
-    if ((v & mask) < small) {
+    const std::uint32_t short_below = (1U << n) - 1U - (left + 1U);
+    if ((v & mask) < short_below) {
       bits.give_back();
       v &= mask;
     } else if (v > mask) {
-      v -= small;
+      v -= short_below;
     }
     const std::int32_t share = static_cast<std::int32_t>(v) - 1;
     counts[symbols] = static_cast<std::int16_t>(share);
@@ -700,7 +700,7 @@ RELOCO_API result<void> zstd_decoder::run_sequences(span<const std::byte> in, st
     const fse_entry of = offsets_.entries[offset_state];
     const fse_entry ml = match_lengths_.entries[match_state];
     const fse_entry ll = literal_lengths_.entries[literal_state];
-    const std::uint64_t far = (std::uint64_t{1} << of.symbol) + bits->read(of.symbol);
+    const std::uint64_t distance = (std::uint64_t{1} << of.symbol) + bits->read(of.symbol);
     const length_code m = match_length_of(ml.symbol);
     const std::size_t match = m.base + bits->read(m.bits);
     const length_code l = literal_length_of(ll.symbol);
@@ -714,9 +714,9 @@ RELOCO_API result<void> zstd_decoder::run_sequences(span<const std::byte> in, st
       return damaged();
     }
 
-    std::uint64_t offset = far - 3U;
-    if (far <= 3) { // one of the last three; without literals between, the first makes no sense
-      const auto which = static_cast<std::size_t>(far - 1U) + (literals == 0 ? 1U : 0U);
+    std::uint64_t offset = distance - 3U;
+    if (distance <= 3) { // one of the last three; without literals between, the first makes no sense
+      const auto which = static_cast<std::size_t>(distance - 1U) + (literals == 0 ? 1U : 0U);
       offset = which < 3 ? repeated_[which] : repeated_[0] - 1U;
       if (which >= 2) {
         repeated_[2] = repeated_[1];

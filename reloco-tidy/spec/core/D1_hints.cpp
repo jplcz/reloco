@@ -710,3 +710,76 @@ inline d1h::held d1h_marked(int, d1::view v [[clang::lifetimebound]]) {
   out->seen = v;
   return out;
 }
+
+// case: bad store_by_a_method_of_the_result
+namespace d1m {
+class [[gsl::Pointer]] parsed {
+public:
+  static parsed of(int, d1::view v) { // expect: reloco-annotation
+    parsed out;
+    out.read(v);
+    return out;
+  }
+  static parsed marked(int, d1::view v [[clang::lifetimebound]]) {
+    parsed out;
+    if (!out.read_outer(v))
+      return parsed();
+    return out;
+  }
+  // Only looked at, not kept.
+  static parsed other(int, d1::view v) {
+    parsed out;
+    out.look(v);
+    return out;
+  }
+
+private:
+  void read(d1::view v [[clang::lifetime_capture_by(this)]]) { seen_ = v; }
+  bool read_outer(d1::view v [[clang::lifetime_capture_by(this)]]) {
+    read(v);
+    return true;
+  }
+  void look(d1::view v) { used_ = sizeof(v) != 0; }
+  d1::view seen_;
+  bool used_ = false;
+};
+} // namespace d1m
+
+// case: bad mark_on_what_a_method_does_not_keep
+namespace d1n {
+class [[gsl::Pointer]] parsed {
+public:
+  static parsed of(int, d1::view v [[clang::lifetimebound]]) { // expect: reloco-annotation
+    parsed out;
+    out.look(v);
+    return out;
+  }
+
+private:
+  void look(d1::view v) { used_ = sizeof(v) != 0; }
+  d1::view seen_;
+  bool used_ = false;
+};
+} // namespace d1n
+
+// case: good store_by_a_method_through_a_reference_into_the_object
+namespace d1r {
+class [[gsl::Pointer]] slot {
+public:
+  void bind(d1::view v [[clang::lifetime_capture_by(this)]]) { seen_ = v; }
+
+private:
+  d1::view seen_;
+};
+class [[gsl::Pointer]] table {
+public:
+  slot &acquire(d1::view v [[clang::lifetime_capture_by(this)]]) [[clang::lifetimebound]] {
+    slot &s = slot_;
+    s.bind(v);
+    return s;
+  }
+
+private:
+  slot slot_;
+};
+} // namespace d1r

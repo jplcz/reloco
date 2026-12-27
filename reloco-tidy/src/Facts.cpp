@@ -2287,7 +2287,8 @@ static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<c
 }
 
 // What calls store into the local through an argument that refers to it: `init(&local.ctx, page)`, where `init`
-// keeps `page` in what its first parameter points at (the out-parameter form of `local.ctx.page = page`).
+// keeps `page` in what its first parameter points at (the out-parameter form of `local.ctx.page = page`), and
+// `local.set(page)`, where the method does.
 void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
   const auto *fn = llvm::dyn_cast<FunctionDecl>(vd->getDeclContext());
   if (!fn || !fn->getBody())
@@ -2317,8 +2318,21 @@ void Facts::localStores(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
     }
     bool VisitCallExpr(CallExpr *c) {
       const FunctionDecl *fd = c->getDirectCallee();
-      if (!fd || llvm::isa<CXXMemberCallExpr>(c) || llvm::isa<CXXOperatorCallExpr>(c))
+      if (!fd || llvm::isa<CXXOperatorCallExpr>(c))
         return true;
+      // A method that keeps its argument in the local: `out.read(in)` (Rust's `fn read(&mut self, in: &'a [u8])`).
+      // Through a local reference it is kept in what that refers to, which that thing's own hints tell.
+      if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(c)) {
+        if (vd->getType()->isReferenceType())
+          return true;
+        const Expr *object = mc->getImplicitObjectArgument();
+        if (!object || object->getType()->isPointerType() || !local(object))
+          return true;
+        for (unsigned i = 0; i < std::min<unsigned>(c->getNumArgs(), fd->getNumParams()); ++i)
+          if (facts->storesParam(fd, i, false))
+            out->push_back(c->getArg(i));
+        return true;
+      }
       const unsigned n = std::min<unsigned>(c->getNumArgs(), fd->getNumParams());
       for (unsigned j = 0; j < n; ++j) {
         if (!refersToLocal(fd->getParamDecl(j)->getType(), c->getArg(j)))

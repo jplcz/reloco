@@ -121,14 +121,21 @@ where, not a tutorial.
 | `coap.hpp` | `coap::message`, `message_writer`, `token`, `block_option` | CoAP messages (RFC 7252), without I/O |
 | `modbus.hpp` | `modbus::rtu`, `modbus::tcp`, `read_holding_registers`…, `serve`, `registers_in`, `bits_in` | Modbus requests, answers and frames, for both sides, without I/O |
 | `isotp.hpp` | `isotp_link<MaxMessage>`, `can_frame` | Messages of up to 4095 bytes over CAN (ISO 15765-2) |
+| `uds.hpp` | `uds::read_data`…, `check_answer`, `refusal_in`, `answer_writer`, `trouble_codes` | Vehicle diagnostics (ISO 14229), for the tester and the device, without I/O |
+| `posix/can_socket.hpp` | `posix::can_socket`, `can_filter` | A CAN bus on Linux (SocketCAN) |
+| `sntp.hpp` | `sntp::request`, `read_answer`, `clock` | The time from a server (SNTP), without I/O |
 | `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
 | `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
 | `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
+| `der.hpp` | `der::reader`, `read_ecdsa_p256`, `write_ecdsa_p256` | ASN.1 DER, read value by value |
+| `x509.hpp`, `x509_verify.hpp` | `x509_certificate`, `x509_public_key`, `x509_check_issued` | Certificates: what they say, whom they are for, and who issued them |
 | `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
 | `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
 | `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
 | `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
 | `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
+| `matrix.hpp` | `matrix<T, R, C>`, `column<T, N>`, `solve`, `inverse` | Small matrices of a fixed size, for floating and fixed point |
+| `kalman.hpp` | `kalman<T, N>` | A Kalman filter, also for a movement or a sensor that is not linear |
 | `metrics.hpp` | `counter`, `gauge`, `prometheus_writer` | Metrics, and the text that Prometheus collects |
 | `retry.hpp` | `retry_policy`, `circuit_breaker`, `is_transient` | Whether to try again, and when |
 | `net/dns.hpp` | `net::dns::write_query`, `read_response`, `resolver_config` | The messages of DNS that find addresses, and `resolv.conf` |
@@ -241,6 +248,9 @@ where, not a tutorial.
 | `io/mqtt.hpp` | `io::mqtt_client`, `mqtt_run`, `run_mqtt` | An MQTT client over TCP or TLS |
 | `io/coap.hpp` | `io::coap_exchange`, `coap_request`, `coap_server` | CoAP over UDP: a request until it is answered, and a server |
 | `io/modbus.hpp` | `io::modbus_client`, `modbus_call`, `modbus_request`, `modbus_server` | Modbus over TCP, a serial line or any other stream |
+| `io/can.hpp` | `io::can_open`, `async_receive_can`, `async_send_can`, `isotp_exchange`, `isotp_ask`, `isotp_server` | CAN frames, and messages over them (ISO-TP), on Linux |
+| `io/uds.hpp` | `io::uds_exchange`, `uds_options` | A tester's requests over a CAN bus |
+| `io/sntp.hpp` | `io::sntp_query`, `sntp_ask` | Asks a time server |
 | `io/retry.hpp` | `io::retry_operation`, `retry` | Tries an operation again, with pauses, time limits and a circuit breaker |
 | `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
@@ -4608,7 +4618,7 @@ fallible and allocator-aware:
   missing-aware `json_cref` view; `value(key, fallback)`; `try_at` for a
   mutable reference.
 - **Converting:** `parse`, `from_cbor`, `dump`, `to_cbor`, or `write` into
-  either streaming writer.
+  any streaming writer; `read_from` a `msgpack_reader`.
 - **No recursion:** destroying, cloning, comparing and writing are
   iterative.
 - **Your own types:** `try_from(v)`, `get<T>()`, `get_to(v)`, and
@@ -4630,7 +4640,8 @@ Class serialization in the style of nlohmann::json:
   `fixed_point` (exact, no FPU needed), and floats with
   `RELOCO_ENABLE_FLOAT`.
 - **Streaming:** `write_data`/`read_data` with any writer or reader;
-  `write_json`, `write_cbor`, `read_json`, `read_cbor` for whole documents.
+  `write_json`, `write_cbor`, `write_msgpack`, `read_json`, `read_cbor`,
+  `read_msgpack` for whole documents.
   No allocation of their own.
 - **`data_path`:** where a read failed, as a JSON Pointer.
 - **Allocators:** reads take an allocator (`default_allocator()` unless
@@ -4728,6 +4739,23 @@ datagram: `path_is`, `find`, `payload`. Large things go in blocks: `block_option
 One end of a conversation over CAN: `send` takes a message, `transmit(now)` gives the next frame for the bus, and
 `receive(frame, now)` takes one that came. No I/O, no clock and no allocation, so it also works in an interrupt handler.
 
+## `uds.hpp`
+
+`include/reloco/uds.hpp`
+
+`read_data(out, id)`, `control_routine`, `request_download` and the like write a tester's request; `check_answer(request,
+answer)` gives what the device says to it, `permission_denied` if it refuses (`refusal_in` tells why) and `try_again` if it
+needs longer. In a device, `answer_writer` reads the request and writes the answer: `finish(content)` or `refuse(why)`. On
+a reactor, use [`io/uds.hpp`](io-reactor.md#can-iso-tp-and-diagnostics).
+
+## `sntp.hpp`
+
+`include/reloco/sntp.hpp`
+
+`request(random)` makes the question, and `read_answer` gives the time, when that was, and by how much it may be off.
+`sntp::clock` goes on from there. Nobody signs the answer, so do not base security on it. On a reactor, use
+[`io/sntp.hpp`](io-reactor.md#the-time).
+
 ## `protobuf.hpp`
 
 `include/reloco/protobuf.hpp`
@@ -4761,6 +4789,21 @@ program does not compile: there is no silent fallback. Mbed TLS has no Ed25519, 
 **The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
 device's own engine. There is no built-in ECDSA.
 
+## `der.hpp` / `x509.hpp` / `x509_verify.hpp`
+
+`include/reloco/der.hpp`, `include/reloco/x509.hpp`, `include/reloco/x509_verify.hpp`
+
+```cpp
+auto c = reloco::x509_certificate::parse(der);           // views into der; nothing is allocated
+if (c && c->matches_host("api.example.com") && c->is_valid_at(now)) {
+  auto ok = reloco::x509_check_issued(*c, authority);    // by the crypto library of signature.hpp
+}
+```
+
+`der::reader` reads any ASN.1 in DER, value by value. The functions of `x509.hpp` say what a certificate says; whether to
+trust it is for the program, or for the library of its TLS: there is no search for a chain and no revocation.
+`der::read_ecdsa_p256` and `write_ecdsa_p256` turn signatures from the form of X.509 into that of `signature.hpp` and back.
+
 ## `firmware_update.hpp`
 
 `include/reloco/firmware_update.hpp`
@@ -4791,6 +4834,20 @@ sense, such as one with a state that nothing leads to.
 `biquad` (`biquad_lowpass`, `_highpass`, `_bandpass`, `_notch`), `fir` (`fir_lowpass`), `moving_average`,
 `exponential_average`, and `pid`, which does not wind up and does not jump when the wish changes. For `float`, `double` and
 signed `fixed_point` of up to 32 bits; coefficients can be computed by the compiler, so none of it needs an FPU.
+
+## `matrix.hpp` / `kalman.hpp`
+
+`include/reloco/matrix.hpp`, `include/reloco/kalman.hpp`
+
+```cpp
+reloco::kalman<float, 2> f(start, uncertainty);          // place and speed
+f.predict(movement, noise);
+if (auto r = f.correct(sensor, measured, variance); !r) { ... }   // one number, or several at a time
+```
+
+Matrices have a fixed size and live where they are declared. For `float`, `double` and signed `fixed_point`.
+`predict_to` and `correct_by` are for what is not linear (the extended filter), and `surprise` tells a measurement that
+cannot be true.
 
 ## `metrics.hpp`
 

@@ -4,6 +4,7 @@
 |---|---|
 | `data_event.hpp` | The event model the readers return, and the output sinks the writers use |
 | `cbor.hpp` | Streaming CBOR (RFC 8949): `cbor_writer`, `cbor_reader` |
+| `msgpack.hpp` | Streaming MessagePack: `msgpack_writer`, `msgpack_reader` |
 | `json_stream.hpp` | Streaming JSON text (RFC 8259): `json_writer`, `json_reader` |
 | `json.hpp` | `json`: a whole document as a value, in the style of nlohmann::json |
 | `json_serialize.hpp` | Converting your own types to and from all of the above (included by `json.hpp`) |
@@ -71,6 +72,13 @@ Sinks:
 - **Other items:** `tag(n)` tags the next item; there are also `bytes`,
   `undefined` and `simple`.
 - **Sequences:** several top-level items make a CBOR sequence (RFC 8742).
+
+### MessagePack specifics
+
+- `begin_array(count)` and `begin_object(count)` need the number of items, and exactly that many must follow.
+- `extension(type, bytes)` writes bytes with a meaning, and `timestamp(t)` a time. The reader gives an extension as the
+  event `tag`, whose `as_int64()` is the type, and then `bytes`; `msgpack_timestamp` reads a time from them.
+- `write_msgpack`, `read_msgpack`, `json::write(w)` and `json::read_from(r)` do what those of CBOR do.
 
 ### JSON specifics
 

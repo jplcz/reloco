@@ -479,6 +479,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_fallible_singleton.cpp
         tests/test_duration.cpp
         tests/test_instant.cpp
+        tests/test_instant_first.cpp
         tests/test_futex.cpp
         tests/test_tls_provider.cpp
         tests/test_tls_slot.cpp
@@ -660,6 +661,12 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_coap.cpp
         tests/test_modbus.cpp
         tests/test_isotp.cpp
+        tests/test_x509.cpp
+        tests/test_msgpack.cpp
+        tests/test_kalman.cpp
+        tests/test_uds.cpp
+        tests/test_can.cpp
+        tests/test_sntp.cpp
         tests/test_protobuf.cpp
         tests/test_filter.cpp
         tests/test_metrics.cpp

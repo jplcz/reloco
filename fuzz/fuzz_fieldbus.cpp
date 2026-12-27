@@ -2,16 +2,17 @@
 //
 // SPDX-License-Identifier: BSD-2-Clause
 
-// modbus.hpp and isotp.hpp: what comes over a field bus.
+// modbus.hpp, isotp.hpp and uds.hpp: what comes over a field bus.
 //
 // Checked: a device answers every request with a PDU that `check_answer` takes, and touches only what `check` allowed;
 // a frame reads the same whether it comes whole or in pieces; ISO-TP survives any frames, and between two ends with
-// any block size and separation a message arrives as it was sent.
+// any block size and separation a message arrives as it was sent; an answer of UDS to any request is one to it.
 
 #include "fuzz_common.hpp"
 
 #include <reloco/isotp.hpp>
 #include <reloco/modbus.hpp>
+#include <reloco/uds.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -143,6 +144,43 @@ void talk(reloco_fuzz::input &in) {
   RELOCO_FUZZ_CHECK(false); // it never came
 }
 
+/** @brief 0x40 is what tells an answer, so no service has it; and the answer to 0x3F would seem to refuse. */
+bool is_service(std::byte b) { return (b & std::byte{0x40}) == std::byte{0} && b != std::byte{0x3F}; }
+
+void diagnose(reloco_fuzz::input &in) {
+  namespace uds = reloco::uds;
+  const std::size_t size = in.take_byte() % 32U;
+  const span<const std::byte> all = in.bytes();
+  const span<const std::byte> request = all.first(size < all.size() ? size : all.size());
+  const span<const std::byte> rest = all.subspan(request.size());
+
+  if (const auto content = uds::check_answer(request, rest); content) {
+    (void)uds::block_size_in(*content);
+    const uds::trouble_codes codes(*content);
+    for (std::size_t i = 0; i < codes.size(); ++i) {
+      (void)codes[i].text();
+    }
+  }
+  std::vector<std::byte> room(rest.size() + 4U);
+  const uds::answer_writer w({room.data(), room.size()}, request);
+  (void)w.id();
+  RELOCO_FUZZ_CHECK(w.data().size() <= request.size());
+  const auto no = w.refuse(uds::refusal::out_of_range);
+  RELOCO_FUZZ_CHECK_OK(no);
+  if (!request.empty()) {
+    RELOCO_FUZZ_CHECK(uds::check_answer(request, *no).error() == reloco::error::permission_denied);
+  }
+  const auto yes = w.finish(rest);
+  RELOCO_FUZZ_CHECK_OK(yes);
+  if (yes->empty()) {
+    RELOCO_FUZZ_CHECK(!uds::wants_answer(request));
+  } else if (uds::refusal_in(*yes) == uds::refusal::none && is_service(request[0])) {
+    const auto content = uds::check_answer(request, *yes);
+    RELOCO_FUZZ_CHECK_OK(content);
+    RELOCO_FUZZ_CHECK(content->equals(rest));
+  }
+}
+
 } // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size) {
@@ -150,7 +188,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     return 0;
   }
   reloco_fuzz::input in(data, size);
-  switch (in.take_byte() % 6U) {
+  switch (in.take_byte() % 7U) {
   case 0:
     framed<modbus::rtu>(in.bytes(), true);
     break;
@@ -165,6 +203,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
     break;
   case 4:
     nonsense(in);
+    break;
+  case 5:
+    diagnose(in);
     break;
   default:
     talk(in);

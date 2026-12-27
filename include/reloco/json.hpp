@@ -58,6 +58,7 @@
 #include "error.hpp"
 #include "expected.hpp"
 #include "json_stream.hpp"
+#include "msgpack.hpp"
 #include "span.hpp"
 #include "string.hpp"
 #include "string_view.hpp"
@@ -382,6 +383,7 @@ public:
   /** @brief Streams the value into @p w (which can carry more around it), returning `w.status()`. */
   RELOCO_API result<void> write(json_writer &w) const noexcept;
   RELOCO_API result<void> write(cbor_writer &w) const noexcept;
+  RELOCO_API result<void> write(msgpack_writer &w) const noexcept;
 
   /** @brief JSON text, compact or with @p indent spaces per level, using this value's allocator. */
   [[nodiscard]] result<string> dump(int indent = -1) const noexcept { return dump(alloc_, indent); }
@@ -451,6 +453,9 @@ public:
     return read_from_with(r, first, alloc, detail::json_default_float_parser);
   }
   [[nodiscard]] static RELOCO_API result<json> read_from(cbor_reader &r, const data_event &first,
+                                                         allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
+                                                         json_cbor_tags tags = json_cbor_tags::error) noexcept;
+  [[nodiscard]] static RELOCO_API result<json> read_from(msgpack_reader &r, const data_event &first,
                                                          allocator_ref alloc RELOCO_LIFETIMEBOUND = default_allocator(),
                                                          json_cbor_tags tags = json_cbor_tags::error) noexcept;
   [[nodiscard]] static RELOCO_API result<json> read_from_with(json_reader &r, const data_event &first,

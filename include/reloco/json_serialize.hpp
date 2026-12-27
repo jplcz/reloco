@@ -5,7 +5,7 @@
 #pragma once
 
 /** @file json_serialize.hpp
- * @brief Class serialization for `json`, `json_writer`/`json_reader` and `cbor_writer`/`cbor_reader`, in the
+ * @brief Class serialization for `json` and for the streams of JSON, CBOR and MessagePack, in the
  * style of nlohmann::json: describe a type once and convert it to and from a `json` value, JSON text or CBOR. Also
  * reachable through `json.hpp`.
  *
@@ -32,7 +32,8 @@
  * **Converting.**
  * - Value: `json::try_from(v)`, `j.get<T>()`, `j.get_to(v)`, `j.try_set(key, v)`, `j.try_push_back(v)`.
  * - Streams, no `json` in between: `write_data(writer, v)`, `read_data(reader, v)`, and for whole documents
- *   `write_json(v, out)`, `write_cbor(v, out)`, `read_json(text, v)`, `read_cbor(bytes, v)`. With fixed-capacity
+ *   `write_json(v, out)`, `write_cbor(v, out)`, `read_json(text, v)`, `read_cbor(bytes, v)`, and `write_msgpack`,
+ *   `read_msgpack`. With fixed-capacity
  *   members (`inline_string`, `inline_vector`, `array`) these never allocate, so a kernel can load a configuration
  *   straight into a struct.
  * - Passing a `data_path` to the reading functions records where a failure happened, as a JSON Pointer
@@ -657,6 +658,10 @@ inline result<std::size_t> decode_text(cbor_reader &, const data_event &e, span<
   return cbor_reader::decode_string(e, out.as_writable_bytes());
 }
 
+inline result<std::size_t> decode_text(msgpack_reader &, const data_event &e, span<char> out) noexcept {
+  return msgpack_reader::decode_string(e, out.as_writable_bytes());
+}
+
 /** @brief Any other reader of `data_event`s, such as `toml_reader`. */
 template <typename R> result<std::size_t> decode_text(R &, const data_event &e, span<char> out) noexcept {
   return R::decode_string(e, out);
@@ -695,7 +700,7 @@ template <typename R> [[nodiscard]] result<void> skip_value(R &r, data_event e) 
 
 template <typename R>
 [[nodiscard]] result<json> json_from_stream(R &r, const data_event &e, allocator_ref a RELOCO_LIFETIMEBOUND) noexcept {
-  if constexpr (std::is_same_v<R, cbor_reader>) {
+  if constexpr (std::is_same_v<R, cbor_reader> || std::is_same_v<R, msgpack_reader>) {
     return json::read_from(r, e, a, json_cbor_tags::ignore);
   } else if constexpr (std::is_same_v<R, json_reader>) {
     return json::read_from(r, e, a);
@@ -1888,8 +1893,8 @@ template <typename T> result<void> json::get_to(T &out, data_path &where, alloca
 // ---- streams ------------------------------------------------------------------------------------------------------
 
 /**
- * @brief Writes @p v to a `json_writer` or `cbor_writer`; returns the writer's status. @p work is for the temporary
- * `json` of a type with only `to_json`/`from_json` hooks.
+ * @brief Writes @p v to a `json_writer`, `cbor_writer` or `msgpack_writer`; returns the writer's status. @p work is for
+ * the temporary `json` of a type with only `to_json`/`from_json` hooks.
  */
 template <typename W, typename T>
 [[nodiscard]] result<void> write_data(W &w, const T &v, allocator_ref work = default_allocator()) noexcept {
@@ -1929,11 +1934,12 @@ template <typename T>
   return end ? result<void>{} : result<void>(reloco::unexpected(end.error()));
 }
 
-template <typename T>
-[[nodiscard]] result<void> read_cbor_bytes(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
-                                           optional<data_path &> where,
-                                           allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
-  cbor_reader r(bytes);
+/** @brief With a `cbor_reader` or a `msgpack_reader`. */
+template <typename R, typename T>
+[[nodiscard]] result<void> read_item(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+                                     optional<data_path &> where,
+                                     allocator_ref a RELOCO_LIFETIME_CAPTURE_BY(v)) noexcept {
+  R r(bytes);
   if (auto s = read_top(r, v, where, a); !s) {
     return s;
   }
@@ -1943,8 +1949,8 @@ template <typename T>
 } // namespace detail::json_ser
 
 /**
- * @brief Reads the next value from a `json_reader` or `cbor_reader` into @p v. Everything the read allocates in @p v
- * comes from @p alloc (see the file comment).
+ * @brief Reads the next value from a `json_reader`, `cbor_reader` or `msgpack_reader` into @p v. Everything the read
+ * allocates in @p v comes from @p alloc (see the file comment).
  */
 template <typename R, typename T>
 [[nodiscard]] result<void> read_data(R &r, T &v,
@@ -1974,12 +1980,26 @@ template <typename T>
 template <typename T>
 [[nodiscard]] result<void> read_cbor(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
                                      allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
-  return detail::json_ser::read_cbor_bytes(bytes, v, nullopt, alloc);
+  return detail::json_ser::read_item<cbor_reader>(bytes, v, nullopt, alloc);
 }
 template <typename T>
 [[nodiscard]] result<void> read_cbor(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v, data_path &where,
                                      allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
-  return detail::json_ser::read_cbor_bytes(bytes, v, where, alloc);
+  return detail::json_ser::read_item<cbor_reader>(bytes, v, where, alloc);
+}
+
+/** @brief Reads the single MessagePack item @p bytes into @p v (trailing bytes are `error::bad_message`). */
+template <typename T>
+[[nodiscard]] result<void>
+read_msgpack(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v,
+             allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_item<msgpack_reader>(bytes, v, nullopt, alloc);
+}
+template <typename T>
+[[nodiscard]] result<void>
+read_msgpack(span<const std::byte> bytes RELOCO_LIFETIME_CAPTURE_BY(v), T &v, data_path &where,
+             allocator_ref alloc RELOCO_LIFETIME_CAPTURE_BY(v) = default_allocator()) noexcept {
+  return detail::json_ser::read_item<msgpack_reader>(bytes, v, where, alloc);
 }
 
 /** @brief Writes @p v as JSON text into @p out; returns its length. @p work: see `write_data`. */
@@ -2015,6 +2035,21 @@ template <typename T>
                                              allocator_ref work = default_allocator()) noexcept {
   buffer_sink sink(out);
   cbor_writer w(sink);
+  if (auto r = write_data(w, v, work); !r) {
+    return reloco::unexpected(r.error());
+  }
+  if (auto r = w.finish(); !r) {
+    return reloco::unexpected(r.error());
+  }
+  return sink.size();
+}
+
+/** @brief Writes @p v as MessagePack into @p out; returns its length. @p work: see `write_data`. */
+template <typename T>
+[[nodiscard]] result<std::size_t> write_msgpack(const T &v, span<std::byte> out,
+                                                allocator_ref work = default_allocator()) noexcept {
+  buffer_sink sink(out);
+  msgpack_writer w(sink);
   if (auto r = write_data(w, v, work); !r) {
     return reloco::unexpected(r.error());
   }

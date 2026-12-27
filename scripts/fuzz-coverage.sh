@@ -43,7 +43,7 @@ all_harnesses=(fuzz_inflate fuzz_lz4 fuzz_data_stream fuzz_json_value fuzz_json_
   fuzz_reactor fuzz_secure fuzz_shared fuzz_owners fuzz_bytes fuzz_rings fuzz_mpmc fuzz_spsc fuzz_c_lists
   fuzz_toml fuzz_url fuzz_deflate fuzz_net_address fuzz_path fuzz_framing fuzz_http fuzz_websocket
   fuzz_cobs fuzz_flash_store fuzz_error_codes fuzz_serial_link fuzz_dns fuzz_mqtt
-  fuzz_coap fuzz_fieldbus fuzz_protobuf fuzz_zstd)
+  fuzz_coap fuzz_fieldbus fuzz_protobuf fuzz_zstd fuzz_x509 fuzz_sntp)
 if (($# > 0)); then
   harnesses=("$@")
 else

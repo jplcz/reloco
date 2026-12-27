@@ -167,6 +167,7 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "lz4.hpp"
 #include "masked_byte_region.hpp"
 #include "masked_pointer.hpp"
+#include "msgpack.hpp"
 #include "mutex.hpp"
 #include "park.hpp"
 #include "ring_buffer.hpp"
@@ -178,4 +179,5 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "toml.hpp"
 #include "url.hpp"
 #include "websocket.hpp"
+#include "x509.hpp"
 #include "zstd.hpp"

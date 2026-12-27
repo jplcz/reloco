@@ -757,6 +757,37 @@ server.start(stream, my_pump, on_end, shutdown);
 
 In C++17, `coap_exchange` and `modbus_call` do what the coroutines do, with a handler.
 
+### CAN, ISO-TP and diagnostics
+
+`<reloco/io/can.hpp>`, on Linux, has the frames of a CAN bus, and messages of up to 4095 bytes over them:
+
+```cpp
+auto bus = io::can_open("can0");
+io::isotp_options_for<> options;
+options.link.send_id = 0x7E0;
+options.link.receive_id = 0x7E8;
+auto answer = co_await io::isotp_ask(r, options, *bus, question, buffer);       // a span within buffer
+
+io::isotp_server<reactor, 512> server(r, options_of_the_device);
+server.start(*bus, [&](span<const std::byte> question, span<std::byte> out) noexcept -> std::size_t {
+  auto a = my_device.answer(uds::answer_writer(out, question));                 // reloco/uds.hpp
+  return a ? a->size() : 0;
+}, on_end, shutdown);
+```
+
+With `io::uds_options` (`<reloco/io/uds.hpp>`), `isotp_ask` knows vehicle diagnostics: it waits on while the device says
+"response pending", and does not wait after a request that wants no answer. In C++17, `isotp_exchange` and `uds_exchange`
+do the same with a handler. Give each exchange that runs at the same time a socket of its own, and set filters.
+
+### The time
+
+```cpp
+auto a = co_await io::sntp_ask(r, socket, server, random);                      // <reloco/io/sntp.hpp>
+if (a) { sntp::clock clock(*a); log(clock.at(r.now())); }
+```
+
+`random` is any 64 bits that nobody can guess. In C++17, use `sntp_query`.
+
 ### Trying again
 
 `<reloco/io/retry.hpp>` starts an operation again until it succeeds, after growing pauses:
