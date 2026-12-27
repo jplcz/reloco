@@ -95,6 +95,19 @@
 #define RELOCO_HAS_CPP_ATTRIBUTE(attribute) 0
 #endif
 
+/**
+ * @def RELOCO_TIDY_ANNOTATIONS
+ * @brief 1 where reloco-tidy's annotations are attributes, 0 where they are nothing. Only the analyzer reads them, and
+ * clang-tidy defines `__clang_analyzer__`. A compiler would keep them: Clang writes the text of an annotation on a
+ * function or a field (the reason a RELOCO_UNSAFE gives) into the object file, and hides accesses to an annotated
+ * field from its optimizer.
+ */
+#if defined(__clang_analyzer__) && RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#define RELOCO_TIDY_ANNOTATIONS 1
+#else
+#define RELOCO_TIDY_ANNOTATIONS 0
+#endif
+
 #if defined(__has_attribute)
 #define RELOCO_HAS_ATTRIBUTE(attribute) __has_attribute(attribute)
 #else

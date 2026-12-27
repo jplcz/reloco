@@ -10,13 +10,13 @@
  * functions (per-CPU data), and the scopes that establish atomic context (interrupts or preemption disabled, a
  * spinlock held).
  *
- * All macros compile to nothing outside Clang. They only feed the static checker; they change no behaviour.
+ * All macros compile to nothing outside reloco-tidy. They only feed the static checker; they change no behaviour.
  * See docs/atomic-context.md for the full rule set and examples.
  */
 
 #include "detail/compat.hpp"
 
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 
 /**
  * @def RELOCO_MIGHT_SLEEP

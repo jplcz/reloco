@@ -4,7 +4,8 @@
 
 ### Fixed
 
-- `optional<T &>` is Send and Sync when `T` is Sync.
+- `optional<T &>` is Send and Sync when `T` is Sync, and `value_ref<T>` follows Rust's references.
+- Clang builds no longer contain the text of reloco-tidy's annotations, such as the reasons given to `RELOCO_UNSAFE`.
 - `RELOCO_SHARED` libraries lacked the code of HTTP, WebSocket, TOML, `bytes`, ring buffers, trees and `io::file`, and
   did not build on Windows with `http.hpp` or `websocket.hpp`.
 

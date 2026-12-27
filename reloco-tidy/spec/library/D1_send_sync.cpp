@@ -25,6 +25,7 @@
 #include <reloco/span.hpp>
 #include <reloco/string_view.hpp>
 #include <reloco/thread.hpp>
+#include <reloco/value_ref.hpp>
 #include <reloco/vector.hpp>
 
 #include <atomic>
@@ -266,4 +267,35 @@ void bad_span_of_cells_shared_with_a_scoped_thread() {
     sink(all[0].get());
   });
   sink(r.has_value() ? 1 : 0);
+}
+
+// case: good value_ref_to_sync_shared_across_threads run tsan
+// value_ref<const T> is Rust's &T: Send when T is Sync, so an object that keeps one is Sync too.
+struct shared_hits {
+  explicit shared_hits(const std::atomic<int> &hits RELOCO_LIFETIMEBOUND) noexcept : hits_(hits) {}
+  void hit() const noexcept { hits_->load(std::memory_order_relaxed); }
+
+private:
+  reloco::value_ref<const std::atomic<int>> hits_;
+};
+
+void good_value_ref_to_sync_shared_across_threads() {
+  const std::atomic<int> hits{0};
+  const shared_hits shared(hits);
+  auto r = reloco::scope([&shared](reloco::thread_scope &s) noexcept {
+    auto h = s.spawn([&shared]() noexcept { shared.hit(); });
+    shared.hit();
+  });
+  sink(r.has_value());
+}
+
+// case: bad value_ref_to_cell_moved_to_thread
+// A cell is not Sync: a shared reference to it stays on its thread.
+void bad_value_ref_to_cell_moved_to_thread() {
+  const reloco::cell<int> count{0};
+  auto r = reloco::scope([&count](reloco::thread_scope &s) noexcept {
+    const reloco::value_ref<const reloco::cell<int>> ref(count);
+    auto h = s.spawn([ref]() noexcept { ref->set(1); }); // expect: reloco-send-sync
+  });
+  sink(r.has_value());
 }

@@ -8,6 +8,7 @@
  * @brief Safe non-null reference wrapper rejecting rvalues and temporaries. */
 
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 #include "value_ptr.hpp"
 #include <memory>
 #include <type_traits>
@@ -69,5 +70,23 @@ private:
 };
 
 template <typename T> value_ref(T &) -> value_ref<T>;
+
+// Send and Sync as the reference it is: Rust's `&T` is Send when T is Sync, its `&mut T` when T is Send, and sharing
+// either shares the T.
+
+/** @brief A read-only reference may move to another thread when its referent may be shared between threads. */
+template <typename T>
+struct RELOCO_UNSAFE("a shared reference: the other thread reaches the T as this one does, and only to read it")
+    is_send<value_ref<const T>> : is_sync<T> {};
+
+/** @brief A mutable reference may move to another thread when its referent may. */
+template <typename T>
+struct RELOCO_UNSAFE("an exclusive reference: the thread it moved to is the only one that reaches the T")
+    is_send<value_ref<T>> : is_send<T> {};
+
+/** @brief Sharing a reference shares its referent. */
+template <typename T>
+struct RELOCO_UNSAFE("through a shared value_ref every thread reaches the T, which is Sync") is_sync<value_ref<T>>
+    : is_sync<std::remove_const_t<T>> {};
 
 } // namespace reloco

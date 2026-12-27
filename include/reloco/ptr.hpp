@@ -34,7 +34,7 @@
 #include <type_traits>
 #include <utility>
 
-#if defined(__clang__)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_DETAIL_RAW_ADDRESS [[clang::annotate("reloco_raw_address")]]
 #else
 #define RELOCO_DETAIL_RAW_ADDRESS

@@ -125,7 +125,7 @@
  * requires one on a declaration whose definition is in another file (a library's source) when the result borrows
  * only what the object borrows, unless RELOCO_LIFETIMEBOUND (the object, a stricter claim) is written instead.
  * A written name binds callers as a Rust signature does: it can only add a borrow. `reloco-annotation` checks
- * names against a body it sees and reports a name no `RELOCO_LT_RETURN` uses. Compiles to nothing for GCC/MSVC.
+ * names against a body it sees and reports a name no `RELOCO_LT_RETURN` uses. Compiles to nothing outside reloco-tidy.
  */
 /**
  * @def RELOCO_LT_RETURN
@@ -148,7 +148,7 @@
  * @brief Tags the receiver (`*this`) of a member function with lifetime `a`, so that RELOCO_LT_RETURN(a) makes the
  * result borrow the object as well. Place it at the start of the declaration.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_LT(name) [[clang::annotate("reloco_lt:" #name)]]
 #define RELOCO_LT_RETURN(name) [[clang::annotate("reloco_lt_return:" #name)]]
 #define RELOCO_LT_THIS(name) [[clang::annotate("reloco_lt_this:" #name)]]
@@ -165,9 +165,9 @@
  * @brief Declares a class a phantom borrow, like Rust's `PhantomData<&'a T>`: it stores nothing, yet reloco-tidy
  * treats it as borrowing what its constructor takes by reference. A class that holds a non-memory resource it
  * borrows (a descriptor number, a handle) keeps one as a field to carry that lifetime. Use `phantom_borrow<T>`
- * (`phantom_borrow.hpp`) rather than marking classes directly. Compiles to nothing for GCC/MSVC.
+ * (`phantom_borrow.hpp`) rather than marking classes directly. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_PHANTOM_BORROW [[clang::annotate("reloco_phantom_borrow")]]
 #else
 #define RELOCO_PHANTOM_BORROW
@@ -180,9 +180,9 @@
  * that other object. What it hands out (`get()`, `operator*`) still borrows it, as `Rc`'s `Deref` does.
  * reloco-tidy's `reloco-annotation` checks the shape behind the promise: some copy from a shared owner acts on the
  * shared state (a count, a retain call), and the destructor releases. Place it after the class key, next to
- * `RELOCO_OWNER`. Compiles to nothing for GCC/MSVC.
+ * `RELOCO_OWNER`. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_SHARED_OWNER [[clang::annotate("reloco_shared_owner")]]
 #else
 #define RELOCO_SHARED_OWNER
@@ -194,9 +194,9 @@
  * cannot move, and it unlinks itself as it goes, so its pointer members never outlive what they point at. Storing
  * into its links keeps no borrow of the node linked. reloco-tidy's `reloco-annotation` checks the shape behind the
  * promise: copy and move are deleted, and the destructor unlinks. `reloco::pin_list_hook` is the one reloco declares;
- * place it after the class key. Compiles to nothing for GCC/MSVC.
+ * place it after the class key. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_PIN_LINK [[clang::annotate("reloco_pin_link")]]
 #else
 #define RELOCO_PIN_LINK
@@ -209,9 +209,9 @@
  * visible body; the declaration is for callers that see only it, such as a function defined in a source file.
  * `reloco-annotation` requires it on such a declaration and reports it where the body frees nothing. Place it first,
  * before the declaration's specifiers: `RELOCO_FREES(0) static void deallocate(void *ptr, std::size_t);`.
- * Compiles to nothing for GCC/MSVC.
+ * Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_FREES(...) [[clang::annotate("reloco_frees", __VA_ARGS__)]]
 #else
 #define RELOCO_FREES(...)
@@ -241,9 +241,9 @@
  * @brief Marks a class as safe to move to another thread (Rust's `Send`), overriding the structural
  * rule of `reloco-send-sync` (a class is Send when all members and bases are Send, owners are Send when
  * their template arguments are, and raw pointers, references and views are not). Place after the class key:
- * `struct RELOCO_SEND channel_end { ... };`. Compiles to nothing for GCC/MSVC.
+ * `struct RELOCO_SEND channel_end { ... };`. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_SEND [[clang::annotate("reloco_send")]]
 #else
 #define RELOCO_SEND
@@ -252,9 +252,9 @@
 /**
  * @def RELOCO_NOT_SEND
  * @brief Marks a class as never movable to another thread (thread-affine handles, TLS-backed state), even if
- * its members look Send. Place after the class key. Compiles to nothing for GCC/MSVC.
+ * its members look Send. Place after the class key. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_NOT_SEND [[clang::annotate("reloco_not_send")]]
 #else
 #define RELOCO_NOT_SEND
@@ -265,9 +265,9 @@
  * @brief Marks a class as safe to share by reference between threads (Rust's `Sync`): it is immutable,
  * atomic, or guards all mutation with a mutex. Without it, `reloco-send-sync` accepts types that are atomic, a
  * mutex, all-const, or a mutex owner whose other members are guarded. Place after the class key.
- * Compiles to nothing for GCC/MSVC.
+ * Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_SYNC [[clang::annotate("reloco_sync")]]
 #else
 #define RELOCO_SYNC
@@ -280,7 +280,7 @@
  * value and Send. Place after the parameter name: `void spawn(F fn RELOCO_REQUIRE_SEND);`. Compiles to nothing
  * for GCC/MSVC.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_REQUIRE_SEND [[clang::annotate("reloco_require_send")]]
 #else
 #define RELOCO_REQUIRE_SEND
@@ -291,9 +291,9 @@
  * @brief RELOCO_REQUIRE_SEND where the constant @p cond holds, for a parameter of a template that crosses threads
  * only in some instantiations: a multi-threaded reactor's callbacks run on whichever thread drives it
  * (`void on_ready(F &&f RELOCO_REQUIRE_SEND_IF(Reactor::multi));`), as Rust bounds a generic impl with
- * `where F: Send`. `reloco-send-sync` reads @p cond in each instantiation. Compiles to nothing for GCC/MSVC.
+ * `where F: Send`. `reloco-send-sync` reads @p cond in each instantiation. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_REQUIRE_SEND_IF(cond) [[clang::annotate("reloco_require_send", cond)]]
 #else
 #define RELOCO_REQUIRE_SEND_IF(cond)
@@ -307,7 +307,7 @@
  * `RELOCO_MAY_MIGRATE_IF(cond)` states it where a constant holds (a coroutine over a multi-threaded reactor),
  * `RELOCO_STAYS_ON_THREAD` that it never does. Compile to nothing for GCC/MSVC.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_MAY_MIGRATE [[clang::annotate("reloco_may_migrate", true)]]
 #define RELOCO_MAY_MIGRATE_IF(cond) [[clang::annotate("reloco_may_migrate", cond)]]
 #define RELOCO_STAYS_ON_THREAD [[clang::annotate("reloco_may_migrate", false)]]
@@ -322,9 +322,9 @@
  * @brief On a task class: where @p cond holds, every coroutine returning it stays on the thread that resumes it, as a
  * Rust future that is not Send runs on one thread (rule T4). reloco-tidy checks each such coroutine's body, and relies
  * on it where a coroutine awaits one it cannot see (through a function pointer or a vtable). `reloco::local_task` is
- * `task` with it set. Compiles to nothing for GCC/MSVC.
+ * `task` with it set. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_STAYS_ON_THREAD_IF(cond) [[clang::annotate("reloco_stays_on_thread", cond)]]
 #else
 #define RELOCO_STAYS_ON_THREAD_IF(cond)
@@ -336,9 +336,9 @@
  * argument itself is moved somewhere the analyzer cannot follow (a thread the object waits for): what the argument
  * borrows must outlive the object, as Rust's `Scope::spawn<F: 'scope>`. Unlike `lifetime_capture_by(this)` it says
  * nothing about the argument itself (a temporary closure may die at once). reloco-borrow honors it; it can only
- * make the analysis stricter. Compiles to nothing for GCC/MSVC.
+ * make the analysis stricter. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_KEEPS_BORROWS [[clang::annotate("reloco_keeps_borrows")]]
 #else
 #define RELOCO_KEEPS_BORROWS
@@ -349,9 +349,9 @@
  * @brief Marks a parameter whose argument may outlive every scope of the caller (handed to a thread that is not
  * joined before the caller returns, stored for the rest of the program): it must borrow nothing that dies before
  * the program ends (Rust's `'static` bound, as in `thread::spawn<F: Send + 'static>`). reloco-borrow reports a
- * borrow of a local or of what a parameter refers to flowing into it. Compiles to nothing for GCC/MSVC.
+ * borrow of a local or of what a parameter refers to flowing into it. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_REQUIRE_STATIC [[clang::annotate("reloco_require_static")]]
 #else
 #define RELOCO_REQUIRE_STATIC
@@ -360,9 +360,9 @@
 /**
  * @def RELOCO_REQUIRE_SYNC
  * @brief Marks a reference/pointer parameter whose referent is shared between threads and must be Sync
- * (`void share(const T &v RELOCO_REQUIRE_SYNC);`). Compiles to nothing for GCC/MSVC.
+ * (`void share(const T &v RELOCO_REQUIRE_SYNC);`). Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_REQUIRE_SYNC [[clang::annotate("reloco_require_sync")]]
 #else
 #define RELOCO_REQUIRE_SYNC
@@ -376,9 +376,9 @@
  * assigned across tags or cast between tags. Only a function marked `RELOCO_NS_TRANSLATOR` may turn it into a real
  * pointer. Enforced by `reloco-ns-pointer`. Place it after the `*` it qualifies:
  * `long sys_read(int fd, char *RELOCO_NS(user) buf, size_t n);` or in an alias
- * `using user_ptr = char *RELOCO_NS(user);`. Compiles to nothing for GCC/MSVC.
+ * `using user_ptr = char *RELOCO_NS(user);`. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate_type)
+#if RELOCO_TIDY_ANNOTATIONS && RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate_type)
 #define RELOCO_NS(tag) [[clang::annotate_type("reloco_ns", #tag)]]
 #else
 #define RELOCO_NS(tag)
@@ -390,9 +390,9 @@
  * (a string literal, or storage that lives for the whole program), so it can never dangle. `reloco-no-raw-pointer`
  * accepts such a pointer; any other `const char *` must be a `reloco::string_view`. `reloco-static-string` verifies
  * that every value returned or passed through a RELOCO_STATIC_STR declaration really is static. Place it after the `*`:
- * `const char *RELOCO_STATIC_STR name() const noexcept;`. Compiles to nothing for GCC/MSVC.
+ * `const char *RELOCO_STATIC_STR name() const noexcept;`. Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate_type)
+#if RELOCO_TIDY_ANNOTATIONS && RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate_type)
 #define RELOCO_STATIC_STR [[clang::annotate_type("reloco_static_str")]]
 #else
 #define RELOCO_STATIC_STR
@@ -403,9 +403,9 @@
  * @brief Marks a function allowed to convert `RELOCO_NS` pointers: its body may dereference and cast them, and it
  * hands back a real pointer or copies the data out. Place it first in the declaration:
  * `RELOCO_NS_TRANSLATOR const char *translate(const char *RELOCO_NS(user) p, size_t n) noexcept;`.
- * Compiles to nothing for GCC/MSVC.
+ * Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_NS_TRANSLATOR [[clang::annotate("reloco_ns_translator")]]
 #else
 #define RELOCO_NS_TRANSLATOR
@@ -419,9 +419,9 @@
  * be constant-initialised (`constexpr` or `constinit`), so the compiler emits it into `.data`/`.rodata` and no
  * dynamic initialiser or `atexit` registration is generated. Place it after the class key:
  * `struct RELOCO_EARLY_STATIC uart_regs { constexpr uart_regs() noexcept = default; };`.
- * Compiles to nothing for GCC/MSVC.
+ * Compiles to nothing outside reloco-tidy.
  */
-#if RELOCO_HAS_CPP_ATTRIBUTE(clang::annotate)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_EARLY_STATIC [[clang::annotate("reloco_early_static")]]
 #else
 #define RELOCO_EARLY_STATIC
@@ -443,7 +443,7 @@
  * the operation it vouches for, and keep raw pointers behind safe wrappers (unique_ptr, rc, intrusive_ptr, span).
  */
 // Clang takes annotate on a statement since version 20, the oldest that reloco-tidy supports too.
-#if defined(__clang__) && __clang_major__ >= 20
+#if RELOCO_TIDY_ANNOTATIONS && __clang_major__ >= 20
 #define RELOCO_UNSAFE(reason) [[clang::annotate("reloco_unsafe", reason)]]
 #else
 #define RELOCO_UNSAFE(reason)
@@ -454,9 +454,9 @@
  * @brief Marks an unsafe function whose result borrows nothing (Rust's lifetime transmute, or `slice::from_raw_parts`
  * with an unbounded lifetime): reloco-tidy ties it to none of the arguments. Only on a RELOCO_UNSAFE function, whose
  * callers then vouch for what the result refers to; reloco-annotation refuses it elsewhere. `reloco::unsafe_unbound`
- * (mem.hpp) is the one reloco declares. Compiles to nothing for GCC/MSVC.
+ * (mem.hpp) is the one reloco declares. Compiles to nothing outside reloco-tidy.
  */
-#if defined(__clang__)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_UNBOUND_RESULT [[clang::annotate("reloco_unbound")]]
 #else
 #define RELOCO_UNBOUND_RESULT
@@ -618,9 +618,9 @@
  * @brief The reason a promise attribute holds, as Rust 2024's unsafe attributes (`#[unsafe(no_mangle)]`). A
  * promise attribute tells the optimizer something about a function (its result is aligned, not null, the size of
  * an allocation) that it does not check: if it is false the behaviour is undefined. Each reloco macro for one takes
- * the reason, and reloco-tidy reports such an attribute without one. Compiles to nothing outside Clang.
+ * the reason, and reloco-tidy reports such an attribute without one. Compiles to nothing outside reloco-tidy.
  */
-#if defined(__clang__)
+#if RELOCO_TIDY_ANNOTATIONS
 #define RELOCO_UNSAFE_ATTR(reason) __attribute__((annotate("reloco_unsafe_attr", reason)))
 #else
 #define RELOCO_UNSAFE_ATTR(reason)

@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/cell.hpp>
+#include <reloco/send_sync.hpp>
 #include <reloco/value_ptr.hpp>
 #include <reloco/value_ref.hpp>
 
@@ -40,6 +42,13 @@ static_assert(std::is_constructible_v<reloco::value_ptr<const int>, int *>);
 static_assert(!std::is_constructible_v<reloco::value_ptr<int>, const int *>);
 static_assert(std::is_constructible_v<reloco::value_ptr<base_value>, derived_value *>);
 static_assert(std::is_constructible_v<reloco::value_ptr<void>, derived_value *>);
+
+// Send and Sync as Rust's references: a cell is Send but not Sync.
+static_assert(reloco::is_send_v<reloco::value_ref<const int>> && reloco::is_sync_v<reloco::value_ref<const int>>);
+static_assert(!reloco::is_send_v<reloco::value_ref<const reloco::cell<int>>>);
+static_assert(reloco::is_send_v<reloco::value_ref<reloco::cell<int>>>);
+static_assert(!reloco::is_sync_v<reloco::value_ref<reloco::cell<int>>>);
+static_assert(!reloco::is_sync_v<reloco::value_ref<const reloco::cell<int>>>);
 
 TEST(ValueRef, PreservesMutableReferencedObjectIdentity) {
   RELOCO_UNSAFE("test code: unsafe APIs are called under their documented contracts, on objects the test owns") {
