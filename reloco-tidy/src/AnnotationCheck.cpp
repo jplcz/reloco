@@ -342,7 +342,11 @@ void AnnotationCheck::function(const FunctionDecl *fd, bool hints) {
         carried = false;
     const bool frees = facts_.releasesParam(fd, i);
     Hint &r = h.releases[i];
-    note(frees && apart, frees, Facts::declaredFrees(fd, i).value_or(false), r.needed, r.justified, r.written, r.seen);
+    // Operator delete is the language's release, declared implicitly: every caller knows what it frees.
+    const OverloadedOperatorKind op = fd->getOverloadedOperator();
+    const bool known = op == OO_Delete || op == OO_Array_Delete;
+    note(frees && apart && !known, frees, Facts::declaredFrees(fd, i).value_or(false), r.needed, r.justified, r.written,
+         r.seen);
     // A raw pointer in an unsafe function's signature carries no lifetime, as in Rust (Box::from_raw): what the
     // function does with it (adopting it) is its callers' duty. What it frees is its interface, checked above.
     if (!hints || (rawHandle(pt) && inUnsafeTier(fd)))

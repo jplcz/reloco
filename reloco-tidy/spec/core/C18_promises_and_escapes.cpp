@@ -27,6 +27,7 @@
 #include <csetjmp>
 #include <cstdarg>
 #include <memory>
+#include <new>
 #include <utility>
 
 using rules::sink;
@@ -123,6 +124,31 @@ first() {
 } // namespace c18_attr2
 void good_promise_attribute_with_a_reason() {
   RULES_UNSAFE("first() points into pool") { sink(*c18_attr2::first()); }
+}
+
+// case: good replaced_global_allocation_functions
+// They redeclare what the compiler declares implicitly, with promises of its own (returns_nonnull, alloc_size) and a
+// release every caller knows: there is no declaration to mark.
+namespace c18_alloc {
+RULES_UNSAFE("operator new's contract: the caller owns the block") inline void *take(std::size_t n) {
+  RULES_UNSAFE("exits rather than return null") {
+    if (void *p = std::malloc(n == 0 ? 1 : n))
+      return p;
+    std::abort();
+  }
+}
+} // namespace c18_alloc
+void *operator new(std::size_t n) {
+  RULES_UNSAFE("operator new's contract") { return c18_alloc::take(n); }
+}
+void *operator new(std::size_t n, const std::nothrow_t &) noexcept { // declared, with promises, in <new>
+  RULES_UNSAFE("operator new's contract") { return std::malloc(n == 0 ? 1 : n); }
+}
+void operator delete(void *p) noexcept {
+  RULES_UNSAFE("operator delete's contract: p is null or from operator new") { std::free(p); }
+}
+void operator delete(void *p, std::size_t) noexcept {
+  RULES_UNSAFE("operator delete's contract: p is null or from operator new") { std::free(p); }
 }
 
 // case: bad exported_symbols_without_a_reason

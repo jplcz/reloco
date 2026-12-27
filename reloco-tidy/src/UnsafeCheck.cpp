@@ -1168,6 +1168,20 @@ void UnsafeCheck::check(const MatchFinder::MatchResult &result) {
     for (const auto *an : fd->specific_attrs<AnnotateAttr>())
       if (an->getAnnotation() == "reloco_unsafe_attr")
         why = an;
+    // A definition of the global operator new inherits the promises of its implicit declaration, which are the
+    // language's own (Rust's GlobalAlloc states them in the trait), or <new>'s: an inherited promise is judged where it
+    // is written.
+    bool written = false;
+    auto look = [&](const Decl *d) {
+      for (const Attr *a : d->attrs())
+        written |= llvm::isa<AssumeAlignedAttr, ReturnsNonNullAttr, AllocSizeAttr, AllocAlignAttr, NonNullAttr>(a) &&
+                   !a->isImplicit() && !a->isInherited() && a->getLocation().isValid();
+    };
+    look(fd);
+    for (const ParmVarDecl *p : fd->parameters())
+      look(p);
+    if (!written)
+      return;
     const SourceLocation at = fd->getLocation();
     if ((why && !unsafeReason(why).empty()) || sm.isInSystemHeader(sm.getExpansionLoc(at)) ||
         !reported_.insert({sm.getExpansionLoc(at).getRawEncoding(), 6U}).second)
