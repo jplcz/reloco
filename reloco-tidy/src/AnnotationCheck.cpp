@@ -871,7 +871,9 @@ void AnnotationCheck::record(const CXXRecordDecl *rd) {
     const auto *dtorBody = llvm::dyn_cast_or_null<CompoundStmt>(dtor ? bodyOrPattern(dtor) : nullptr);
     h.pinSeen = true;
     h.pinMovable |= movable;
-    h.pinUnlinks |= dtorBody && !dtorBody->body_empty();
+    // A destructor declared here and defined in another file (a shared library's): its own file is held to this.
+    const bool unseen = dtor && dtor->isUserProvided() && !dtorBody;
+    h.pinUnlinks |= unseen || (dtorBody && !dtorBody->body_empty());
   }
   // Owner tells clang that references handed out die with the object: true of inline storage (an array member)
   // as well; it is required only where the memory is reached indirectly.

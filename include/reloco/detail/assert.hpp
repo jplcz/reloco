@@ -69,11 +69,19 @@ inline void set_assert_handler(assert_handler_t new_handler) {
 // platforms. This keeps the failure path free of runtime dispatch and lets
 // the port route straight into its own panic/log facility.
 #if defined(RELOCO_KERNEL)
-#define RELOCO_DETAIL_ASSERT_FAIL(cond, ...) RELOCO_KERNEL_PANIC(#cond, __FILE__, __LINE__, "" __VA_ARGS__)
-#define RELOCO_DETAIL_ASSERT_FAIL_MSG(cond, msg_expr) RELOCO_KERNEL_PANIC(#cond, __FILE__, __LINE__, (msg_expr))
-#define RELOCO_DETAIL_ASSERT_FAIL_LOC(cond, file, line, ...) RELOCO_KERNEL_PANIC(#cond, (file), (line), "" __VA_ARGS__)
+#define RELOCO_DETAIL_KERNEL_PANIC(expression, file, line, message)                                                    \
+  RELOCO_UNSAFE("the port's panic function reads these NUL-terminated strings and keeps none of them") {               \
+    RELOCO_KERNEL_PANIC(expression, file, line, message);                                                              \
+  }
+#define RELOCO_DETAIL_ASSERT_FAIL(cond, ...) RELOCO_DETAIL_KERNEL_PANIC(#cond, __FILE__, __LINE__, "" __VA_ARGS__)
+#define RELOCO_DETAIL_ASSERT_FAIL_MSG(cond, msg_expr)                                                                  \
+  const char *const reloco_assert_message = (msg_expr);                                                                \
+  RELOCO_DETAIL_KERNEL_PANIC(#cond, __FILE__, __LINE__, reloco_assert_message)
+#define RELOCO_DETAIL_ASSERT_FAIL_LOC(cond, file, line, ...)                                                           \
+  RELOCO_DETAIL_KERNEL_PANIC(#cond, (file), (line), "" __VA_ARGS__)
 #define RELOCO_DETAIL_ASSERT_FAIL_MSG_LOC(cond, file, line, msg_expr)                                                  \
-  RELOCO_KERNEL_PANIC(#cond, (file), (line), (msg_expr))
+  const char *const reloco_assert_message = (msg_expr);                                                                \
+  RELOCO_DETAIL_KERNEL_PANIC(#cond, (file), (line), reloco_assert_message)
 #else
 #define RELOCO_DETAIL_ASSERT_FAIL(cond, ...)                                                                           \
   ::reloco::detail::get_handler_ptr()(#cond, __FILE__, __LINE__, "" __VA_ARGS__)

@@ -162,6 +162,20 @@ void bad_pin_link_that_never_unlinks() {
   sink(a.next_ == nullptr);
 }
 
+// case: good pin_link_destructor_defined_elsewhere
+namespace e1_pin_declared {
+// As a shared library's users see it: the file that defines the destructor is where its body is checked.
+class RELOCO_PIN_LINK link {
+public:
+  link() = default;
+  link(const link &) = delete;
+  link &operator=(const link &) = delete;
+  ~link();
+  link *next_ = nullptr;
+};
+} // namespace e1_pin_declared
+void good_pin_link_destructor_defined_elsewhere(const e1_pin_declared::link &a) { sink(a.next_ == nullptr); }
+
 // case: good raw_back_link_store_after_redeclaration run
 namespace e1_link {
 // A raw link type declared again after its definition, as a header that only names it does: the analyzer must still
