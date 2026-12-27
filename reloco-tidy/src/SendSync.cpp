@@ -457,6 +457,20 @@ bool SendSync::deduce(QualType written, QualType actual, Bindings &bind) {
   if (!written->isDependentType())
     return written.getCanonicalType().getUnqualifiedType() == actual.getUnqualifiedType();
   const QualType wc = written.getCanonicalType();
+  // `const T`, `T &` and `T *` (`optional<T &>`), as the compiler matches them.
+  if (wc.isLocalConstQualified()) {
+    if (!actual.isConstQualified())
+      return false;
+    actual.removeLocalConst();
+  }
+  if (const auto *ref = wc->getAs<ReferenceType>()) {
+    const auto *to = actual->getAs<ReferenceType>();
+    return to && to->getTypeClass() == ref->getTypeClass() && deduce(ref->getPointeeType(), to->getPointeeType(), bind);
+  }
+  if (const auto *ptr = wc->getAs<PointerType>()) {
+    const auto *to = actual->getAs<PointerType>();
+    return to && deduce(ptr->getPointeeType(), to->getPointeeType(), bind);
+  }
   if (const auto *parm = wc->getAs<TemplateTypeParmType>()) {
     const Type *key = QualType(parm, 0).getCanonicalType().getTypePtr();
     if (auto it = bind.find(key); it != bind.end())

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- `optional<T &>` is Send and Sync when `T` is Sync.
+
 ## v0.10.1
 
 ### Added

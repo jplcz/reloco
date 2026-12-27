@@ -29,6 +29,7 @@
 #include "detail/nullopt.hpp"
 #include "detail/optional_fwd.hpp"
 #include "lifetime.hpp"
+#include "send_sync.hpp"
 
 #include <memory>
 #include <type_traits>
@@ -109,5 +110,16 @@ private:
 
 /** @brief Another name for `optional<T &>`: a reference to a `T`, or nothing. */
 template <typename T> using optional_ref = optional<T &>;
+
+/**
+ * @brief A reference shares what it refers to, as Rust's `Option<&T>`: Send and Sync when `T` is Sync. One to a
+ * non-const `T` asks the same, which is stricter than Rust's `Option<&mut T>` (Send when `T` is Send).
+ */
+template <typename T>
+struct RELOCO_UNSAFE("a borrow of a T, or nothing: moving it shares the T, which its Sync allows")
+    is_send<optional<T &>> : is_sync<std::remove_const_t<T>> {};
+template <typename T>
+struct RELOCO_UNSAFE("a borrow of a T, or nothing: sharing it shares the T, which its Sync allows")
+    is_sync<optional<T &>> : is_sync<std::remove_const_t<T>> {};
 
 } // namespace reloco

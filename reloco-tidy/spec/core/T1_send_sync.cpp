@@ -112,6 +112,17 @@ template <typename Traits> struct domain {
   void read() const { sink(state.v); }
 };
 
+// A reference that may be missing: specialized on the reference, as `Option<&T>` is Send when `T` is Sync.
+template <typename T> struct maybe;
+template <typename T> class [[gsl::Pointer]] maybe<T &> {
+public:
+  explicit maybe(T &t [[clang::lifetimebound]]) : at_(&t) {}
+  bool some() const { return at_ != nullptr; }
+
+private:
+  T *at_;
+};
+
 template <typename Policy, typename F>
 void async_wait(event_loop<Policy> &loop, F &&f [[clang::annotate("reloco_require_send", event_loop<Policy>::multi)]]) {
   loop.on_event(std::forward<F>(f));
@@ -129,6 +140,9 @@ struct RULES_UNSAFE("only the thread that holds it pushes, and the counter is no
     is_send<t1::pusher> : std::true_type {};
 template <> struct is_sync<t1::pusher> : std::false_type {};
 template <typename T> inline constexpr bool is_sync_v = is_sync<T>::value;
+template <typename T>
+struct RULES_UNSAFE("a borrow of a T: moving it shares the T, which is Sync")
+    is_send<t1::maybe<T &>> : is_sync<std::remove_const_t<T>> {};
 template <> struct is_sync<t1::unsync_cell> : std::false_type {};
 template <> struct is_sync<t1::no_lock> : std::false_type {};
 template <typename Traits>
@@ -160,6 +174,24 @@ void bad_type_erased_callable_to_thread() {
   toy::fn<void()> f([]() { sink(1); });
   std::thread t([f = std::move(f)]() { f(); }); // expect: reloco-send-sync
   t.join();
+}
+
+// case: good optional_reference_to_sync_moved
+// `Option<&i32>` is Send: the trait's specialization names a reference (`is_send<maybe<T &>>`).
+void good_optional_reference_to_sync_moved() {
+  const int n = 4;
+  const t1::maybe<const int &> m(n);
+  toy::thread_scope([&](const toy::scope &s) { s.spawn([m]() { sink(m.some()); }); });
+}
+
+// case: bad optional_reference_to_unsync_moved
+// `Option<&Cell<i32>>` is not: Cell is not Sync.
+void bad_optional_reference_to_unsync_moved() {
+  const t1::unsync_cell c;
+  const t1::maybe<const t1::unsync_cell &> m(c);
+  toy::thread_scope([&](const toy::scope &s) {
+    s.spawn([m]() { sink(m.some()); }); // expect: reloco-send-sync
+  });
 }
 
 // case: bad unsynchronized_mutable_shared

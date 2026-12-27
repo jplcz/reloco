@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <reloco/cell.hpp>
 #include <reloco/optional.hpp>
 #include <reloco/optional_ref.hpp>
 #include <reloco/value_ptr.hpp>
@@ -24,6 +25,10 @@ struct derived : base {
 };
 
 constexpr int k_answer = 42;
+
+static_assert(reloco::is_send_v<optional_ref<int>> && reloco::is_sync_v<optional_ref<const int>>);
+static_assert(!reloco::is_send_v<optional_ref<reloco::cell<int>>>);
+static_assert(!reloco::is_sync_v<optional_ref<const reloco::cell<int>>>);
 
 } // namespace
 
