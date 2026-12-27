@@ -5,8 +5,10 @@
 // Rule D3: a function whose body the analyzer cannot see has the signature its declaration states, as an extern
 // function's does in Rust. Its clang hints say what its result refers to (lifetimebound) and what the object keeps
 // (lifetime_capture_by(this)); RELOCO_FREES(i) says it frees what parameter i points to. The C library's
-// releases (fclose, closedir, freeaddrinfo, ...) are known without a declaration. With no hint at all, the analyzer
-// assumes the worst of what it can: the result borrows every argument, a non-const member keeps them.
+// releases (fclose, closedir, freeaddrinfo, ...) are known without a declaration. With no hint, Rust's elision holds:
+// a method keeps none of its arguments and its result borrows only the object, a constructed object borrows what its
+// constructor is given, and a free function's result borrows every argument (Rust rejects that signature when several
+// could be meant). A library that keeps more without saying so takes a facts entry (rule F1).
 //
 // Where the body is visible, the facts come from it, and reloco-annotation checks the declaration against it:
 // RELOCO_FREES must be true, and is required where a declaration stands apart from the definition (a header
@@ -21,6 +23,7 @@
 #include "rules.hpp"
 
 #include <cstdio>
+#include <memory>
 
 // No case runs: the functions declared without a body below are the point, so the file does not link.
 
@@ -175,4 +178,110 @@ void good_fresh_blob_outlives_the_handle_that_made_it() {
     b = r.fresh();
   }
   d3::blob_free(b);
+}
+
+namespace d3 {
+// Defined elsewhere, without hints, as Rust's elided signatures.
+class recorder {
+public:
+  recorder();
+  void feed(const blob &b);          // fn feed(&mut self, b: &Blob)
+  const int *last(const blob &like); // fn last(&mut self, like: &Blob) -> &i32: borrows self
+  void keep(const blob &b [[clang::lifetime_capture_by(this)]]);
+
+private:
+  const blob *kept_;
+};
+class wrapper {
+public:
+  explicit wrapper(const blob &b); // fn new(b: &Blob) -> Wrapper<'_>
+  int read() const;
+
+private:
+  const blob *b_;
+};
+const int *either(const blob &a, const blob &b); // Rust wants a named lifetime here
+} // namespace d3
+
+// case: good elided_method_keeps_no_argument
+void good_elided_method_keeps_no_argument() {
+  d3::recorder r;
+  for (int i = 0; i < 2; ++i) {
+    d3::blob b;
+    r.feed(b);
+    b.value = i;
+  }
+  r.feed(d3::blob{});
+}
+
+// case: good elided_method_result_borrows_no_argument
+void good_elided_method_result_borrows_no_argument() {
+  d3::recorder r;
+  const int *v = r.last(d3::blob{});
+  sink(*v);
+}
+
+// case: bad elided_method_result_borrows_the_object
+void bad_elided_method_result_borrows_the_object() {
+  const int *v = nullptr;
+  {
+    d3::recorder r;
+    v = r.last(d3::blob{}); // expect: reloco-borrow
+  }
+  sink(*v);
+}
+
+// case: bad declared_capture_keeps_the_argument
+void bad_declared_capture_keeps_the_argument() {
+  d3::recorder r;
+  {
+    const d3::blob b;
+    r.keep(b); // expect: reloco-borrow
+  }
+  r.feed(d3::blob{});
+}
+
+// case: bad elided_constructor_borrows_its_argument
+void bad_elided_constructor_borrows_its_argument() {
+  const d3::wrapper w(d3::blob{}); // expect: reloco-borrow
+  sink(w.read());
+}
+
+// case: bad elided_free_function_borrows_every_argument
+void bad_elided_free_function_borrows_every_argument() {
+  const d3::blob a;
+  const int *v = d3::either(a, d3::blob{}); // expect: reloco-borrow
+  sink(*v);
+}
+
+namespace d3 {
+// A node that unlinks itself as it goes, and a class whose declaration takes one: Rust's
+// `fn new(at: Pin<&Node>) -> Watcher`, with no lifetime.
+class [[clang::annotate("reloco_pin_link")]] node {
+public:
+  node();
+  node(const node &) = delete;
+  node &operator=(const node &) = delete;
+  ~node();
+
+private:
+  node *next_;
+};
+class watcher {
+public:
+  explicit watcher(const node &at);
+  ~watcher();
+  bool linked() const;
+
+private:
+  const node *at_;
+};
+} // namespace d3
+
+// case: good elided_constructor_links_a_pinned_node
+void good_elided_constructor_links_a_pinned_node() {
+  auto n = std::make_unique<d3::node>();
+  const d3::watcher w(*n);
+  n.reset();
+  sink(w.linked());
 }

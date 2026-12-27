@@ -52,7 +52,7 @@ What reloco-tidy v2 enforces. The cases use small types written for the spec (`s
 | [C19](#core-c19-interior-mutability) | A `mutable` field is unsafe code. | unsafe | 3 bad, 4 good | 7 of 7 |
 | [D1](#core-d1-hints) | The lifetime hints other tools read say what the code does. | annotation | 21 bad, 29 good | 50 of 50 |
 | [D2](#core-d2-shared-owner) | A class declared a shared owner (RELOCO_SHARED_OWNER) co-owns what it points to, as Rust's Rc does: its raw pointer carries no lifetime, and a shared owner built or assigned from another is another owner, not a borrow of it. | borrow, annotation | 2 bad, 3 good | 5 of 5 |
-| [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 7 bad, 4 good | 11 of 11 |
+| [D3](#core-d3-frees) | A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. | borrow, annotation | 11 bad, 7 good | 18 of 18 |
 | [D4](#core-d4-named-lifetimes) | Named lifetimes say what a signature borrows where clang's lifetimebound cannot: a result that borrows what the object borrows (its input), not the object, as Rust's `fn next(&mut self) -> Event<'input>`. | annotation, borrow | 10 bad, 10 good | 20 of 20 |
 | [D5](#core-d5-phantom-borrow) | A class declared a phantom borrow (RELOCO_PHANTOM_BORROW) stores nothing, yet borrows what its constructor takes by reference, as Rust's PhantomData<&'a T> does. | borrow, annotation | 2 bad, 2 good | 4 of 4 |
 | [F1](#core-f1-facts) | Code reloco-tidy does not check (a third-party header) is held to what its facts entries say, or, where it has none, to what its visible bodies do, as Rust holds callers to an extern block's signatures. | borrow, send-sync, static-string, uninit, unsafe | 4 bad, 3 good | 7 of 7 |
@@ -1016,7 +1016,7 @@ All cases: bad: `pointer_from_last_owner_outlives_reset`, `copy_that_does_not_re
 
 ### D3: Frees
 
-A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. Its clang hints say what its result refers to (lifetimebound) and what the object keeps (lifetime_capture_by(this)); RELOCO_FREES(i) says it frees what parameter i points to. The C library's releases (fclose, closedir, freeaddrinfo, ...) are known without a declaration. With no hint at all, the analyzer assumes the worst of what it can: the result borrows every argument, a non-const member keeps them.
+A function whose body the analyzer cannot see has the signature its declaration states, as an extern function's does in Rust. Its clang hints say what its result refers to (lifetimebound) and what the object keeps (lifetime_capture_by(this)); RELOCO_FREES(i) says it frees what parameter i points to. The C library's releases (fclose, closedir, freeaddrinfo, ...) are known without a declaration. With no hint, Rust's elision holds: a method keeps none of its arguments and its result borrows only the object, a constructed object borrows what its constructor is given, and a free function's result borrows every argument (Rust rejects that signature when several could be meant). A library that keeps more without saying so takes a facts entry (rule F1).
 
 Where the body is visible, the facts come from it, and reloco-annotation checks the declaration against it: RELOCO_FREES must be true, and is required where a declaration stands apart from the definition (a header declares what a source file defines), since that declaration is all other callers see.
 
@@ -1048,7 +1048,7 @@ void good_stream_within_file_scope() {
 }
 ```
 
-All cases: bad: `blob_outlives_box_that_frees_it`, `stream_outlives_file_that_closes_it`, `hinted_signature_borrows_what_it_names`, `free_apart_from_its_declaration_not_declared`, `declared_free_that_frees_nothing`, `free_index_past_the_parameters`, `blob_outlives_box_that_frees_it_through_a_handle`; good: `stream_within_file_scope`, `hinted_signature_borrows_only_what_it_names`, `free_declared_where_callers_see_it`, `fresh_blob_outlives_the_handle_that_made_it`.
+All cases: bad: `blob_outlives_box_that_frees_it`, `stream_outlives_file_that_closes_it`, `hinted_signature_borrows_what_it_names`, `free_apart_from_its_declaration_not_declared`, `declared_free_that_frees_nothing`, `free_index_past_the_parameters`, `blob_outlives_box_that_frees_it_through_a_handle`, `elided_method_result_borrows_the_object`, `declared_capture_keeps_the_argument`, `elided_constructor_borrows_its_argument`, `elided_free_function_borrows_every_argument`; good: `stream_within_file_scope`, `hinted_signature_borrows_only_what_it_names`, `free_declared_where_callers_see_it`, `fresh_blob_outlives_the_handle_that_made_it`, `elided_method_keeps_no_argument`, `elided_method_result_borrows_no_argument`, `elided_constructor_links_a_pinned_node`.
 
 <a id="core-d4-named-lifetimes"></a>
 

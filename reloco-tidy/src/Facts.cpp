@@ -3307,11 +3307,12 @@ bool Facts::storesParam(const FunctionDecl *fd, unsigned i, bool itself, bool sa
       !et->isPointerType() && carrier(et))
     return true;
   const FunctionDecl *def = definitionOf(fd);
-  // Its hints are its signature, as an extern declaration's are in Rust; without any, assume the worst. A pure
-  // virtual is a trait method: its declaration is the contract every override is held to (reloco-annotation
-  // reports an override that keeps more), so it keeps only what it declares, as a trait fn's elided lifetimes do.
+  // Its hints are its signature, as an extern declaration's are in Rust: a method keeps only what it declares (an
+  // elided lifetime of `&mut self, p: &T` ties p to nothing), and reloco-annotation holds the body to it where it is
+  // seen, a pure virtual's overrides included. A constructor without hints is `fn new(p: &T) -> S<'_>`: elision ties
+  // the object to what it is given, except to a pinned link, which unlinks itself (`p: Pin<&Node>`).
   if (!def)
-    return hinted(fd) || md->isPureVirtual() ? paramCapturedByThis(fd, i) : !md->isConst();
+    return paramCapturedByThis(fd, i) || (llvm::isa<CXXConstructorDecl>(fd) && !hinted(fd) && !pinned);
   if (depth_ > maxDepth)
     return cutoff(false);
   // Keys apart from storesParamInto's and storesThisInto's (top bits): bit 29 for safeOnly.
@@ -3449,12 +3450,13 @@ bool Facts::paramFlows(const FunctionDecl *fd, unsigned i, bool itself) {
   // refers to the argument itself, a value parameter carries what the argument carries.
   if (def && llvm::isa_and_nonnull<CoroutineBodyStmt>(def->getBody()))
     return !itself || fd->getParamDecl(i)->getType()->isReferenceType();
-  // Its hints are its signature; without any, assume the worst. A pure virtual is a trait method: its result
-  // borrows only what its declaration marks, and with no marks only the object (Rust's elision with `&self`);
-  // reloco-annotation reports an override whose result refers to more.
+  // Its hints are its signature. A method's result borrows only what its declaration marks, and with no marks only
+  // the object (Rust's elision with `&self`); reloco-annotation reports a body or an override whose result refers to
+  // more. A free function has no such rule: Rust rejects the signature when several inputs could be meant, so
+  // without a hint the result borrows them all.
   if (!def) {
     const auto *md = llvm::dyn_cast<CXXMethodDecl>(fd);
-    return hinted(fd) || (md && md->isPureVirtual())
+    return hinted(fd) || (md && md->isInstance())
                ? paramBound(fd, i) || (itself ? namedParamOuter(fd, i) : namedParamFlows(fd, i))
                : true;
   }
