@@ -24,8 +24,12 @@
  */
 template <typename T> class test_cell {
 public:
+  /** Built in place: AppleClang 21 copied a default-built list, which points into itself, out of make(). */
+  test_cell() : value_() {}
   /** The value built from @p args, or the one that a function returns (for an aggregate with nested braces). */
-  template <typename... Args> explicit test_cell(Args &&...args) : value_(make(std::forward<Args>(args)...)) {}
+  template <typename Arg, typename... Args>
+  explicit test_cell(Arg &&arg, Args &&...args)
+      : value_(make(std::forward<Arg>(arg), std::forward<Args>(args)...)) {}
   test_cell(const test_cell &) = delete;
   test_cell &operator=(const test_cell &) = delete;
 

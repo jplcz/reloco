@@ -17,7 +17,7 @@
  * Both registries are shared, program-wide instances reached
  * concurrently by every worker thread (unlike `tls_local_slots_demo.cpp`,
  * where each thread only ever touches its *own* private storage) --
- * `get_or_create`/`set` mutate the same underlying `intrusive_hash_table`
+ * `with_or_create`/`set` mutate the same underlying `intrusive_hash_table`
  * bucket chains no matter which key is involved, so both need a real
  * `Lock`, not the default `null_mutex`. The two registries deliberately
  * use *different* lock types, matching a real kernel port:
@@ -30,22 +30,22 @@
  *   preemption disabled specifically so the calling context cannot
  *   migrate CPUs mid-access, and blocking while preemption is disabled
  *   is illegal on most kernels -- see `keyed_intrusive_registry.hpp`'s
- *   own "Locking" section. `get_or_create`'s built-in "unlock, allocate,
+ *   own "Locking" section. `with_or_create`'s built-in "unlock, allocate,
  *   relock" discipline already keeps the allocator call itself outside
  *   this spinlock; a genuine preemption-disabled port additionally needs
- *   to re-enable preemption around any `get_or_create` call that might
+ *   to re-enable preemption around any `with_or_create` call that might
  *   allocate (i.e. any call outside a `try_find`-only fast path), retrying
  *   the fast path once preemption is disabled again -- this demo, being
  *   hosted and never actually disabling preemption, does not need that
  *   outer retry loop, but the inner one (already inside
- *   `get_or_create`) is exactly the same shape it would take.
+ *   `with_or_create`) is exactly the same shape it would take.
  *
  * Each worker is pinned to exactly one simulated CPU (`kNumWorkers ==
  * kNumCpus`), matching how real per-CPU counters are actually kept
  * race-free in a kernel: at most one execution context ever observes a
- * given CPU id at a time (via affinity/preemption-disable), so bumping a
- * per-CPU counter needs no atomics beyond what `keyed_intrusive_registry`
- * itself already provides for the lookup/insert.
+ * given CPU id at a time (via affinity/preemption-disable). The demo bumps
+ * the counters inside `with_or_create`, under the registry's lock; a port that
+ * relies on that rule instead uses `get_or_create_unguarded`.
  */
 
 #include "print.hpp"
@@ -81,34 +81,24 @@ using thread_registry = reloco::keyed_intrusive_registry<std::size_t, std::size_
 // illegal -- see the file-level doc comment.
 using cpu_registry = reloco::keyed_intrusive_registry<std::size_t, std::size_t, cpu_owner_tag, reloco::spin_lock>;
 
-// Both registries lock their tables, but the values they hand out are used outside the lock.
-struct RELOCO_SEND RELOCO_UNSAFE("each worker uses only its own keys and none erases one, so no two threads reach the "
-                                 "same value, and the tables change only under their locks") shared_registries {
-  thread_registry &threads;
-  cpu_registry &cpus;
-};
-
-void handle_requests(std::size_t worker_id, const shared_registries &shared) {
-  auto &[threads, cpus] = shared;
+void handle_requests(std::size_t worker_id, const thread_registry &threads, const cpu_registry &cpus) {
   std::size_t cpu_id = worker_id; // this worker's pinned simulated CPU, see file docs.
 
   for (std::size_t request = 0; request < kRequestsPerWorker; ++request) {
-    auto thread_count = threads.get_or_create(worker_id, reloco::default_allocator(), std::size_t{0});
+    auto thread_count = threads.with_or_create(worker_id, reloco::default_allocator(), std::size_t{0},
+                                               [](std::size_t &count) noexcept { ++count; });
     if (!thread_count) {
-      demo::complain("worker ", worker_id, ": thread_registry::get_or_create failed");
+      demo::complain("worker ", worker_id, ": thread_registry::with_or_create failed");
       return;
     }
-    thread_count.value() += 1;
 
-    // Simulates one interrupt/request serviced "on" this CPU -- safe
-    // without an atomic increment only because this worker is the sole
-    // context ever using cpu_id, exactly like the file docs describe.
-    auto cpu_count = cpus.get_or_create(cpu_id, reloco::default_allocator(), std::size_t{0});
+    // Simulates one interrupt/request serviced "on" this CPU.
+    auto cpu_count = cpus.with_or_create(cpu_id, reloco::default_allocator(), std::size_t{0},
+                                         [](std::size_t &count) noexcept { ++count; });
     if (!cpu_count) {
-      demo::complain("worker ", worker_id, ": cpu_registry::get_or_create failed");
+      demo::complain("worker ", worker_id, ": cpu_registry::with_or_create failed");
       return;
     }
-    cpu_count.value() += 1;
   }
 }
 
@@ -121,12 +111,12 @@ int main() {
   std::array<cpu_registry::node *, 16> cpu_buckets{};
   cpu_registry cpus(reloco::span<cpu_registry::node *>(cpu_buckets.data(), cpu_buckets.size()));
 
-  const shared_registries shared{threads, cpus};
   auto scope_result = reloco::scope([&](reloco::thread_scope &s) {
     std::vector<reloco::scoped_join_handle<void>> handles;
 
     for (std::size_t worker_id = 0; worker_id < kNumWorkers; ++worker_id) {
-      auto spawn_result = s.spawn([worker_id, shared]() noexcept { handle_requests(worker_id, shared); });
+      auto spawn_result =
+          s.spawn([worker_id, &threads, &cpus]() noexcept { handle_requests(worker_id, threads, cpus); });
 
       if (!spawn_result) {
         demo::complain("failed to spawn worker ", worker_id);

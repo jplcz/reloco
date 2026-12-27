@@ -28,12 +28,12 @@ conan profile detect --force
 conan create . --build=missing
 ```
 
-The resulting reference is `jplcz_reloco/0.1.0`. A consuming
+The resulting reference is `jplcz_reloco/<version>`. A consuming
 `conanfile.txt` can request it and generate CMake integration:
 
 ```ini
 [requires]
-jplcz_reloco/0.1.0
+jplcz_reloco/0.11.0
 
 [generators]
 CMakeDeps

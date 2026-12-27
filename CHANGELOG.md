@@ -6,6 +6,9 @@
 
 - `event`, `auto_reset_event`, `blocking_pool` and `task_group::spawn` work through `const` (shared) access, so threads
   can share them without mutable references.
+- Threads can share a `keyed_intrusive_registry`: `with` and `with_or_create` lend a value while the lock is held. The
+  references of `try_find` and `get_or_create` outlive the lock, so these now need exclusive access; ports that give
+  each context its own key use the unsafe `try_find_unguarded` and `get_or_create_unguarded`.
 - `unique_lock` and `shared_lock` also lock a `const` mutex. For reloco's mutexes `mutex()` and `release()` return a
   pointer to `const`. A reactor's `backend()` is `const` too.
 

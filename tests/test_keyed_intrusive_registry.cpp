@@ -5,9 +5,13 @@
 #include <gtest/gtest.h>
 #include <reloco/default_allocator.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
+#include <reloco/send_sync.hpp>
 #include <reloco/spin_lock.hpp>
 
+#include "scoped_threads.hpp"
+
 #include <array>
+#include <atomic>
 #include <string>
 
 namespace {
@@ -146,4 +150,61 @@ TEST(KeyedIntrusiveRegistryTest, UsableWithASpinLock) {
   auto found = registry.try_find(1);
   ASSERT_TRUE(found.has_value());
   EXPECT_EQ(found.value(), 7);
+}
+
+using shared_registry = reloco::keyed_intrusive_registry<int, int, int_tag, reloco::spin_lock>;
+static_assert(reloco::is_sync_v<shared_registry>);
+static_assert(!reloco::is_sync_v<reloco::keyed_intrusive_registry<int, int, int_tag>>); // null_mutex locks nothing
+
+TEST(KeyedIntrusiveRegistryTest, WithRunsUnderTheLock) {
+  std::array<shared_registry::node *, 8> buckets{};
+  const shared_registry registry(reloco::span<shared_registry::node *>(buckets.data(), buckets.size()));
+
+  auto missing = registry.with(1, [](int &) noexcept {});
+  ASSERT_FALSE(missing.has_value());
+  EXPECT_EQ(missing.error(), reloco::error::not_found);
+
+  ASSERT_TRUE(registry.with_or_create(1, reloco::default_allocator(), 5, [](int &v) noexcept { ++v; }).has_value());
+  ASSERT_TRUE(registry.with_or_create(1, reloco::default_allocator(), 9, [](int &v) noexcept { ++v; }).has_value());
+  EXPECT_EQ(registry.with(1, [](int &v) noexcept { return v; }).value(), 7);
+  EXPECT_EQ(registry.size(), 1u);
+}
+
+TEST(KeyedIntrusiveRegistryTest, ThreadsShareIt) {
+  constexpr int rounds = 2000;
+  std::array<shared_registry::node *, 4> buckets{};
+  const shared_registry registry(reloco::span<shared_registry::node *>(buckets.data(), buckets.size()));
+  std::atomic<int> failures{0};
+  with_threads([&](scoped_threads &threads) {
+    for (int t = 0; t < 4; ++t) {
+      threads.spawn([&registry, &failures] {
+        for (int i = 0; i < rounds; ++i) {
+          // Key 0 only grows; key 1 is created and erased all the time, so creators race each other and erase.
+          if (!registry.with_or_create(0, reloco::default_allocator(), 0, [](int &v) noexcept { ++v; }) ||
+              !registry.with_or_create(1, reloco::default_allocator(), 0, [](int &v) noexcept { ++v; }))
+            failures.fetch_add(1, std::memory_order_relaxed);
+          auto erased = registry.erase(1);
+          static_cast<void>(erased); // another thread may have been first
+        }
+      });
+    }
+  });
+  EXPECT_EQ(failures.load(), 0);
+  EXPECT_EQ(registry.with(0, [](int &v) noexcept { return v; }).value(), 4 * rounds);
+}
+
+TEST(KeyedIntrusiveRegistryDeathTest, UsingItInsideWithIsCaught) {
+  using registry_type = reloco::keyed_intrusive_registry<int, int, int_tag>;
+  std::array<registry_type::node *, 4> buckets{};
+  const registry_type registry(reloco::span<registry_type::node *>(buckets.data(), buckets.size()));
+  ASSERT_TRUE(registry.set(1, 1).has_value());
+  EXPECT_DEATH(
+      {
+        auto r = registry.with(1, [&registry](int &) noexcept {
+          auto erased = registry.erase(1);
+          static_cast<void>(erased);
+        });
+        static_cast<void>(r);
+      },
+      "");
 }
