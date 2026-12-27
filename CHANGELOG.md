@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.11.0
+
 ### Changed
 
 - `event`, `auto_reset_event`, `blocking_pool` and `task_group::spawn` work through `const` (shared) access, so threads
