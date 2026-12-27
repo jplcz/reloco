@@ -608,3 +608,58 @@ inline void good_capture_by_kept_by_some_instantiations(const int &x [[clang::li
   d1c::put<d1c::keeps>(x, h);
   d1c::put<d1c::drops>(y, h);
 }
+
+// case: good operator_on_this_copies_the_borrow
+// `*this + n` is a call on the object itself, as `operator+(n)` is: what a view's own operator gives is another view
+// of the same thing, and borrows what the view borrows, not the view.
+namespace d1i {
+struct [[gsl::Pointer]] step {
+  const int *at;
+  explicit step(const int *p [[clang::lifetimebound]]) : at(p) {}
+  step operator+(int n) const {
+    RULES_UNSAFE("the caller stays within the array") { return step(at + n); }
+  }
+  step operator-(int n) const { return *this + (-n); }
+};
+} // namespace d1i
+inline int good_operator_on_this_copies_the_borrow(const int (&all)[3]) {
+  RULES_UNSAFE("within the array") { return *(d1i::step(&all[2]) - 1).at; }
+}
+
+// case: good pointer_template_that_holds_an_owner_for_some_arguments
+// A Pointer template stays a Pointer when one instantiation holds an owning value inline (Rust: `Ref<'b, Box<T>>`):
+// Owner is not asked for, and its accessor says what it lends.
+namespace d1p {
+struct [[gsl::Owner]] box {
+  RULES_UNSAFE("owned, and never null") int *p;
+  explicit box(int v) : p(new int(v)) {}
+  box(box &&other) noexcept : p(other.p) { other.p = nullptr; }
+  box(const box &) = delete;
+  box &operator=(const box &) = delete;
+  ~box() {
+    RULES_UNSAFE("made by the constructor, freed once") { delete p; }
+  }
+};
+template <typename T> class [[gsl::Pointer]] lent {
+  using stored = std::conditional_t<std::is_lvalue_reference_v<T>, std::remove_reference_t<T> *, T>;
+
+public:
+  lent(int &count [[clang::lifetimebound]], stored value) : count_(&count), value_(static_cast<stored &&>(value)) {}
+  lent(const lent &) = delete;
+  lent &operator=(const lent &) = delete;
+  ~lent() {
+    RULES_UNSAFE("count_ is the constructor's argument, which outlives this") { --*count_; }
+  }
+  const stored &get() const [[clang::lifetimebound]] { return value_; }
+
+private:
+  int *count_;
+  stored value_;
+};
+} // namespace d1p
+inline bool good_pointer_template_that_holds_an_owner_for_some_arguments() {
+  int count = 2;
+  const d1p::lent<int> plain(count, 1);
+  const d1p::lent<d1p::box> owning(count, d1p::box(1));
+  return plain.get() == 1 && owning.get().p != nullptr;
+}

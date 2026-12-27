@@ -353,3 +353,15 @@ t4_local::local_task bad_thread_bound_task_hops(const pool &p) { // expect: relo
 
 // case: good thread_bound_task_stays
 t4_local::local_task good_thread_bound_task_stays(const local_loop &l) { co_await to_loop{l}; }
+
+// Runs a task on the calling thread, which it must finish on.
+template <bool Local> void run_here(t4_local::basic_task<Local> t STAYS_ON_THREAD) { sink(t.await_ready() ? 1 : 0); }
+
+// case: good thread_bound_task_passed_on
+// A parameter of a thread-bound type needs no mark of its own to be passed on: whatever made it, its type says it.
+void good_thread_bound_task_passed_on(t4_local::local_task t) { run_here(std::move(t)); }
+
+// case: bad plain_task_passed_on
+void bad_plain_task_passed_on(t4_local::any_task t) {
+  run_here(std::move(t)); // expect: reloco-send-sync
+}

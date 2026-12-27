@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 #
 # Builds the reloco-tidy image (ci/tidy.Dockerfile), runs the whole spec suite (spec/core, spec/library,
-# spec/rustc) against the plugin it ships, and only then pushes it to GHCR as ghcr.io/<owner>/reloco/tidy:latest.
+# spec/rustc) against the plugin it ships, checks reloco's own headers, tests and demos with it (.clang-tidy, no
+# reports allowed), and only then pushes it to GHCR as ghcr.io/<owner>/reloco/tidy:latest.
 # Downstream projects run their strict tidy jobs in that image, so a plugin change reaches them
 # when it lands here, and a plugin that fails its specs never does.
 #
@@ -17,12 +18,22 @@ on:
     paths:
       - "reloco-tidy/**"
       - "include/**" # spec/library checks reloco's own headers
+      - "tests/**"
+      - "demos/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - ".clang-tidy"
       - "ci/tidy.Dockerfile"
       - ".github/workflows/tidy-image.yml"
   pull_request:
     paths:
       - "reloco-tidy/**"
       - "include/**"
+      - "tests/**"
+      - "demos/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - ".clang-tidy"
       - "ci/tidy.Dockerfile"
       - ".github/workflows/tidy-image.yml"
   schedule:
@@ -76,6 +87,18 @@ jobs:
                 --plugin "$RELOCO_TIDY_PLUGIN" --clang "clang++-$CLANG_VERSION" --include include \
                 --report "spec-$set-report.md" $rules
             done'
+
+      - name: Run reloco-tidy on reloco (strict, .clang-tidy)
+        # Every translation unit of this repository (the header checks are some), with the plugin just built from it.
+        # The checkout is mounted as .../reloco: .clang-tidy's HeaderFilterRegex names that directory.
+        run: |
+          docker run --rm -v "$PWD:/work/reloco" -w /work/reloco reloco-tidy:candidate sh -euc '
+            git config --global --add safe.directory "*"
+            cmake -S . -B build-tidy -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+              "-DCMAKE_CXX_COMPILER=clang++-$CLANG_VERSION" "-DCMAKE_C_COMPILER=clang-$CLANG_VERSION"
+            "run-clang-tidy-$CLANG_VERSION" -clang-tidy-binary "clang-tidy-$CLANG_VERSION" \
+              -load "$RELOCO_TIDY_PLUGIN" -config-file .clang-tidy -p build-tidy -quiet -j "$(nproc)" \
+              "^$PWD/(?!build-tidy/_deps/).*[.]cpp$"'
 
       - name: Keep the spec reports
         if: always()

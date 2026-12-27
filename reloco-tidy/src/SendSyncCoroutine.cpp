@@ -581,6 +581,8 @@ void SendSyncCheck::staysArgument(const FunctionDecl *fd, unsigned param, const 
   const std::optional<bool> declared = paramMigrates(fd->getParamDecl(param));
   if (!declared || *declared)
     return; // nothing required of where the task finishes
+  if (typeStays(arg->getType()))
+    return; // its type says so, wherever it came from, as for an awaited one
   const SourceLocation loc = arg->getBeginLoc();
   if (loc.isInvalid() || sm.isInSystemHeader(sm.getExpansionLoc(loc)))
     return;
