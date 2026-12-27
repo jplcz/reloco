@@ -24,7 +24,7 @@
  */
 template <typename T> class test_cell {
 public:
-  /** Built in place: AppleClang 21 copied a default-built list, which points into itself, out of make(). */
+  /** Built in place, not by make(): on AppleClang 21 a list, which points into itself, arrived from there as a copy. */
   test_cell() : value_() {}
   /** The value built from @p args, or the one that a function returns (for an aggregate with nested braces). */
   template <typename Arg, typename... Args>

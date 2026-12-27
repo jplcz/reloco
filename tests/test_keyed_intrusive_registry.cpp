@@ -171,7 +171,7 @@ TEST(KeyedIntrusiveRegistryTest, WithRunsUnderTheLock) {
 }
 
 TEST(KeyedIntrusiveRegistryTest, ThreadsShareIt) {
-  constexpr int rounds = 2000;
+  static constexpr int rounds = 2000;
   std::array<shared_registry::node *, 4> buckets{};
   const shared_registry registry(reloco::span<shared_registry::node *>(buckets.data(), buckets.size()));
   std::atomic<int> failures{0};
