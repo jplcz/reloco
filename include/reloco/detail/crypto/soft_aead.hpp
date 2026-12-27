@@ -6,7 +6,13 @@
 
 /** @file soft_aead.hpp
  * @brief ChaCha20-Poly1305 (RFC 8439) in portable code, for `aead.hpp` without a crypto library. It has no tables and
- * no branches that depend on secrets. AES cannot be written like that without being very slow, so it is not here. */
+ * no branches that depend on secrets. AES cannot be written like that without being very slow, so it is not here.
+ *
+ * @warning This code is NOT meant for security. Nobody reviewed it, and it is not hardened against side channels or
+ * faults. It is there for tests, for bringing up a system, and for uses where nothing depends on it being secure. A
+ * product must use a proper crypto library instead of this fallback: define one of the `RELOCO_CRYPTO_*` macros (see
+ * `digest.hpp`).
+ */
 
 #include "../../array.hpp"
 #include "../../constant_time.hpp"

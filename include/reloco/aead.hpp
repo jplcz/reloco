@@ -26,6 +26,10 @@
  * - A tag does not say when: number the messages, in the nonce or in the header, to notice repeated and missing ones.
  * - Messages and headers have at most 1 GiB each (`message_too_large`).
  *
+ * @warning Without a `RELOCO_CRYPTO_*` macro, reloco's own code does this. It is NOT meant for security: nobody
+ * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that
+ * fallback.
+ *
  * The library is chosen as for `digest.hpp`, whose table has the macros. Without one only `chacha20_poly1305` compiles:
  * AES in portable code is either slow or leaks its key through the caches. The same goes for
  * `RELOCO_CRYPTO_COMMONCRYPTO`, whose C interface has no AEAD.

@@ -706,7 +706,7 @@ auto m = co_await io::async_read_message(r, peer, in, messages);        // resul
 
 ### MQTT
 
-`<reloco/io/mqtt.hpp>` is an MQTT 3.1.1 client over any stream:
+`<reloco/io/mqtt.hpp>` is an MQTT client, 3.1.1 or 5, over any stream:
 
 ```cpp
 io::mqtt_client<reactor> client;
@@ -723,6 +723,55 @@ auto end = co_await io::run_mqtt(r, client, server, options, on_event);         
 - Acknowledgements and pings are sent for you. A server that is silent for `keep_alive` ends the run with `timed_out`.
 - After the run, connect again and run the same client: it knows which messages have to go to `publish_again`.
 - In C++17, `mqtt_run` does this with a handler.
+
+### CoAP and Modbus
+
+`<reloco/io/coap.hpp>` sends CoAP requests until they are answered, and answers them:
+
+```cpp
+coap::message_writer w(request);
+w.begin(coap::type::confirmable, coap::code::get, id, coap::token::of(random));
+w.uri_path("sensors/temperature");
+auto m = co_await io::coap_request(r, socket, server, *w.finish(), buffer);     // m->payload() is in buffer
+
+io::coap_server<reactor> server(r);
+server.start(socket, [&](io::coap_call &c) noexcept {
+  if (!c.request().path_is("sensors/temperature")) return c.respond(coap::code::not_found);
+  auto &out = c.begin(coap::code::content);
+  if (auto n = write_cbor(reading, out.payload_room())) c.finish(*n);
+}, on_end, shutdown);
+```
+
+The server gives its last answers again to whoever asks twice, so a request is done once. There is no DTLS.
+
+`<reloco/io/modbus.hpp>` works on any stream, with `modbus::tcp` or, for a serial line, `modbus::rtu`:
+
+```cpp
+const io::modbus_client<modbus::tcp> client;                                    // one for each stream
+auto a = co_await io::modbus_request(r, client, stream, unit, modbus::read_holding_registers(100, 4));
+if (a) use(modbus::registers_in(a->bytes(), 4));
+
+io::modbus_server<transport, modbus::tcp, pump> server(r);                      // one for each connection
+server.start(stream, my_pump, on_end, shutdown);
+```
+
+In C++17, `coap_exchange` and `modbus_call` do what the coroutines do, with a handler.
+
+### Trying again
+
+`<reloco/io/retry.hpp>` starts an operation again until it succeeds, after growing pauses:
+
+```cpp
+reloco::retry_options options;
+options.attempt_timeout = reloco::duration::from_secs(2);
+options.deadline = reloco::duration::from_secs(20);                             // for all attempts together
+auto stream = co_await io::retry(r, options, [&](const auto &stop) noexcept {
+  return io::async_tcp_connect(r, address, stop);
+}, shutdown, breaker);                                                          // optional: a circuit_breaker
+```
+
+Only errors that may go away count (`is_transient`, or `options.should_retry`). In C++17, `retry_operation` gives each
+attempt a handle to say what came of it.
 
 ### HTTP servers
 

@@ -178,3 +178,4 @@ RELOCO_TYPE_INSTANCE(reloco::basic_sso_string<char>);
 #include "toml.hpp"
 #include "url.hpp"
 #include "websocket.hpp"
+#include "zstd.hpp"

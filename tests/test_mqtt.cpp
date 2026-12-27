@@ -123,6 +123,8 @@ struct talk {
         event = *r->event;
         event.topic = {};
         event.data = {};
+        event.properties = event.correlation = {};
+        event.client_id = event.text = event.content_type = event.response_topic = {};
         events.push_back(copy_of(*r->event));
         EXPECT_EQ(write(last, [&own = s, &e = *r->event](span<std::byte> out) { return own.answer(out, e); }), error{});
       }
@@ -358,6 +360,189 @@ TEST(MqttTest, BadPackets) {
     EXPECT_EQ(r->consumed, 0U);
     EXPECT_FALSE(r->event.has_value());
   }
+}
+
+/** A packet of MQTT 5 with properties: @p head, their size, and they, then @p rest. */
+std::string with(const std::string &head, const std::string &properties, const std::string &rest = "") {
+  return head + static_cast<char>(properties.size()) + properties + rest;
+}
+mqtt::connect_options five() {
+  mqtt::connect_options o;
+  o.version = mqtt::version::v5;
+  return o;
+}
+const std::string welcome5 = packet(0x20, with("\0\0"s, ""));
+
+TEST(MqttTest, FiveGreeting) {
+  talk t;
+  EXPECT_EQ(t.connect(five()), error{});
+  EXPECT_EQ(t.last, packet(0x10, field("MQTT") + with("\x05\x02\x00\x3C"s, "\x21\x00\x03"s, field(""))));
+  mqtt::connect_options o = five();
+  o.clean_session = false; // no need for a name, and kept for ever
+  o.max_packet = 4096;
+  const std::string last_words = "x";
+  o.will = mqtt::will_message{"w", raw(last_words), quality::at_most_once, false, 7};
+  EXPECT_EQ(t.connect(o), error{});
+  EXPECT_EQ(t.last, packet(0x10, field("MQTT") +
+                                     with("\x05\x04\x00\x3C"s, "\x11\xFF\xFF\xFF\xFF\x21\x00\x03\x27\x00\x00\x10\x00"s,
+                                          field("")) +
+                                     with("", "\x18\x00\x00\x00\x07"s, field("w") + field("x"))));
+
+  const std::string in =
+      packet(0x20, with("\1\0"s, "\x12"s + field("made-up") + "\x13\x00\x0A\x11\x00\x00\x00\x09\x26"s + field("k") +
+                                     field("v")));
+  mqtt::session<2> s;
+  std::vector<std::byte> out(200);
+  ASSERT_TRUE(s.connect({out.data(), out.size()}, five()));
+  const auto r = s.receive(raw(in));
+  ASSERT_TRUE(r && r->event.has_value());
+  EXPECT_EQ(r->event->kind, event_kind::connected);
+  EXPECT_TRUE(r->event->session_present);
+  EXPECT_TRUE(r->event->client_id == "made-up");
+  EXPECT_EQ(r->event->keep_alive.value_or(0), 10);
+  EXPECT_EQ(r->event->expiry.value_or(0), 9U);
+  int users = 0;
+  mqtt::for_each_user_property(*r->event, [&users](const mqtt::user_property &u) noexcept {
+    users += u.name == "k" && u.value == "v" ? 1 : 100;
+  });
+  EXPECT_EQ(users, 1);
+}
+
+TEST(MqttTest, FiveNotLetIn) {
+  const auto why = [](const std::string &in) {
+    talk t;
+    EXPECT_EQ(t.connect(five()), error{});
+    EXPECT_TRUE(t.receive(in).empty());
+    EXPECT_FALSE(t.s.connected());
+    return std::pair<error, int>(t.refused, t.s.refusal());
+  };
+  using p = std::pair<error, int>;
+  EXPECT_EQ(why(packet(0x20, with("\0\x87"s, ""))), p(error::permission_denied, 0x87));
+  EXPECT_EQ(why(packet(0x20, with("\0\x89"s, "\x1F"s + field("busy")))), p(error::try_again, 0x89));
+  EXPECT_EQ(why("\x20\x02\x00\x01"s), p(error::protocol_not_supported, 1)); // it only knows 3.1.1
+  EXPECT_EQ(why(packet(0x20, with("\0\x9C"s, ""))), p(error::protocol_error, 0x9C));
+  EXPECT_EQ(why(packet(0x20, "\0\0\5x"s)).first, error::bad_message);
+  EXPECT_EQ(why(packet(0x20, with("\0\0"s, "\x21\0\0"s))).first, error::protocol_error); // no messages at all
+}
+
+TEST(MqttTest, FivePublishing) {
+  talk t;
+  EXPECT_EQ(t.connect(five()), error{});
+  // 2 at a time, 1 alias, exactly_once not, no more than 60 bytes, nothing retained
+  EXPECT_EQ(
+      t.receive(packet(0x20, with("\0\0"s, "\x21\x00\x02\x22\x00\x01\x24\x01\x27\x00\x00\x00\x3C\x25\x00"s))).size(),
+      1U);
+  EXPECT_EQ(t.s.room(), 2U);
+
+  mqtt::publish_options o;
+  o.alias = true;
+  EXPECT_EQ(t.publish("long/topic", "x", o), 0);
+  EXPECT_EQ(t.last, packet(0x30, field("long/topic") + with("", "\x23\0\1"s, "x")));
+  EXPECT_EQ(t.publish("long/topic", "y", o), 0);
+  EXPECT_EQ(t.last, packet(0x30, field("") + with("", "\x23\0\1"s, "y")));
+  EXPECT_EQ(t.publish("other", "z", o), 0); // no alias is left for it
+  EXPECT_EQ(t.last, packet(0x30, field("other") + with("", "", "z")));
+
+  const mqtt::user_property user{"n", "v"};
+  mqtt::publish_options all;
+  all.qos = quality::at_least_once;
+  all.expiry = 5U;
+  all.content_type = "c";
+  all.response_topic = "r";
+  const std::string which = "i";
+  all.correlation = raw(which);
+  all.properties = {&user, 1};
+  const int id = t.publish("t", "d", all);
+  EXPECT_EQ(t.last, packet(0x32, field("t") + number(id) +
+                                     with("",
+                                          "\2\0\0\0\5\3"s + field("c") + "\x08" + field("r") + "\x09" + field("i") +
+                                              "\x26" + field("n") + field("v"),
+                                          "d")));
+  EXPECT_NE(t.publish("t", "d", {quality::at_least_once}), 0);
+  EXPECT_EQ(t.publish("t", "d", {quality::at_least_once}), 0); // the server's limit, not ours
+  EXPECT_EQ(t.refused, error::capacity_exceeded);
+  EXPECT_EQ(t.subscribe("a/#"), error{}); // which that is not about
+  EXPECT_EQ(t.receive(packet(0x40, number(id) + "\x10")), just(event_kind::published, id));
+  EXPECT_EQ(t.event.reason, 0x10);
+  EXPECT_FALSE(t.event.refused);
+  EXPECT_EQ(t.s.room(), 1U); // one of the two is done; the subscription does not count for the server
+  EXPECT_EQ(t.publish("t", "d", {quality::exactly_once}), 0);
+  EXPECT_EQ(t.refused, error::unsupported_operation);
+  EXPECT_EQ(t.publish("t", "d", {quality::at_most_once, true}), 0);
+  EXPECT_EQ(t.refused, error::unsupported_operation);
+  EXPECT_EQ(t.publish("t", std::string(60, 'x')), 0);
+  EXPECT_EQ(t.refused, error::message_too_large);
+  all.response_topic = "r/#";
+  EXPECT_EQ(t.publish("t", "d", all), 0);
+  EXPECT_EQ(t.refused, error::invalid_argument);
+
+  EXPECT_EQ(t.connect(five()), error{}); // the aliases belong to one connection
+  EXPECT_EQ(t.receive(packet(0x20, with("\0\0"s, "\x22\x00\x05"s))).size(), 1U);
+  EXPECT_EQ(t.publish("long/topic", "x", o), 0);
+  EXPECT_EQ(t.last, packet(0x30, field("long/topic") + with("", "\x23\0\1"s, "x")));
+}
+
+TEST(MqttTest, FiveRefusals) {
+  talk t;
+  EXPECT_EQ(t.connect(five()), error{});
+  EXPECT_EQ(t.receive(welcome5).size(), 1U);
+  int id = t.publish("t", "d", {quality::exactly_once});
+  EXPECT_EQ(t.receive(packet(0x50, number(id) + "\x87")), just(event_kind::published, id)); // which ends it
+  EXPECT_TRUE(t.event.refused && t.event.reason == 0x87);
+  EXPECT_EQ(t.last, "");
+  EXPECT_FALSE(t.s.unacknowledged(static_cast<std::uint16_t>(id)));
+  id = t.publish("t", "d", {quality::exactly_once});
+  EXPECT_EQ(t.receive(packet(0x50, with(number(id) + "\0"s, "\x1F"s + field("fine")))), just(event_kind::received, id));
+  EXPECT_EQ(t.last, packet(0x62, number(id)));
+  EXPECT_EQ(t.receive(packet(0x70, number(id))), just(event_kind::published, id));
+
+  EXPECT_EQ(t.subscribe("a/#", quality::exactly_once), error{});
+  id = 3;
+  EXPECT_EQ(t.last, packet(0x82, number(id) + "\0"s + field("a/#") + "\2"));
+  EXPECT_EQ(t.receive(packet(0x90, with(number(id), "", "\x87"))), just(event_kind::subscribed, id));
+  EXPECT_TRUE(t.event.refused);
+  EXPECT_EQ(t.subscribe("a/#", quality::exactly_once), error{});
+  EXPECT_EQ(t.receive(packet(0x90, with(number(4), "", "\1"))), just(event_kind::subscribed, 4));
+  EXPECT_TRUE(!t.event.refused && t.event.qos == quality::at_least_once);
+
+  EXPECT_EQ(t.receive(packet(0xE0, with("\x8B", ""))), just(event_kind::closing));
+  EXPECT_EQ(t.event.reason, 0x8B);
+  EXPECT_EQ(t.receive(packet(0xE0, "")), just(event_kind::closing));
+}
+
+TEST(MqttTest, FiveReceiving) {
+  talk t;
+  EXPECT_EQ(t.connect(five()), error{});
+  EXPECT_EQ(t.receive(welcome5).size(), 1U);
+  const std::string properties =
+      "\1\1\2\0\0\0\7\x0B\x80\1\3"s + field("text") + "\x08" + field("back") + "\x09" + field("42");
+  const std::string in = packet(0x32, field("a") + number(9) + with("", properties, "data"));
+  mqtt::session<2> s;
+  std::vector<std::byte> out(200);
+  ASSERT_TRUE(s.connect({out.data(), out.size()}, five()));
+  ASSERT_TRUE(s.receive(raw(welcome5)));
+  const auto r = s.receive(raw(in));
+  ASSERT_TRUE(r && r->event.has_value());
+  EXPECT_EQ(text(r->event->data), "data");
+  EXPECT_EQ(text(r->event->content_type) + text(r->event->response_topic) + text(r->event->correlation), "textback42");
+  EXPECT_EQ(r->event->expiry.value_or(0), 7U);
+
+  const auto refused = [](const std::string &p) {
+    talk x;
+    EXPECT_EQ(x.connect(five()), error{});
+    (void)x.receive(welcome5);
+    EXPECT_TRUE(x.receive(p).empty());
+    return x.refused;
+  };
+  EXPECT_EQ(refused(packet(0x30, field("a"))), error::bad_message); // no properties
+  EXPECT_EQ(refused(packet(0x30, field("a") + "\x05x")), error::bad_message);
+  EXPECT_EQ(refused(packet(0x30, field("a") + with("", "\x7F\1"))), error::bad_message); // unknown
+  EXPECT_EQ(refused(packet(0x30, field("a") + with("", "\2\1"))), error::bad_message);   // cut off
+  EXPECT_EQ(refused(packet(0x30, field("a") + with("", "\3\0\7x"s))), error::bad_message);
+  EXPECT_EQ(refused(packet(0x30, field("a") + with("", "\x23\0\1"s))), error::protocol_error); // we allow no alias
+  EXPECT_EQ(refused(packet(0x40, number(0) + "\0"s)), error::bad_message);
+  EXPECT_EQ(refused(packet(0x90, number(1) + "\0"s)), error::bad_message); // no answer in it
+  EXPECT_EQ(refused(packet(0xF0, "")), error::bad_message);
 }
 
 TEST(MqttTest, Topics) {

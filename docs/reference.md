@@ -117,7 +117,20 @@ where, not a tutorial.
 | `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
 | `http.hpp` | `http::parse_request`, `parse_response`, `find_head`, `framing_of`, `body_decoder`, `head_writer`, `chunk_header` | HTTP/1.1 messages, parsed and written in the caller's memory |
 | `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames, messages and compression in the caller's memory |
-| `mqtt.hpp` | `mqtt::session<InFlight, Incoming>`, `mqtt::event`, `topic_matches` | The client's side of MQTT 3.1.1, without I/O |
+| `mqtt.hpp` | `mqtt::session<InFlight, Incoming>`, `mqtt::event`, `topic_matches`, `for_each_user_property` | The client's side of MQTT 3.1.1 and 5, without I/O |
+| `coap.hpp` | `coap::message`, `message_writer`, `token`, `block_option` | CoAP messages (RFC 7252), without I/O |
+| `modbus.hpp` | `modbus::rtu`, `modbus::tcp`, `read_holding_registers`…, `serve`, `registers_in`, `bits_in` | Modbus requests, answers and frames, for both sides, without I/O |
+| `isotp.hpp` | `isotp_link<MaxMessage>`, `can_frame` | Messages of up to 4095 bytes over CAN (ISO 15765-2) |
+| `protobuf.hpp` | `RELOCO_PROTO_FIELDS`, `read_proto`, `write_proto`, `proto_size`, `proto_reader`, `proto_writer` | Protocol Buffers by a list of fields, without a `.proto` compiler |
+| `zstd.hpp` | `zstd_decoder`, `zstd_read_header`, `zstd_window_size` | Zstandard decompression, at once or in steps with a window of the caller |
+| `signature.hpp` | `ed25519_signer`, `ed25519_verifier`, `ecdsa_p256_signer`, `ecdsa_p256_verifier` | Signatures, by the crypto library of `digest.hpp`; the built-in Ed25519 is not meant for security |
+| `key_exchange.hpp` | `x25519` | A shared secret with whoever has the other key; the built-in one is not meant for security |
+| `firmware_update.hpp` | `firmware_slots<Flash, Verifier>`, `make_firmware_header`, `read_firmware_header` | Two signed images in flash, resumed downloads, and a way back if the new one does not work |
+| `flash_settings.hpp` | `save_setting`, `load_setting`, `for_each_setting` | Typed settings in a `flash_store` |
+| `state_machine.hpp` | `state_chart`, `state_machine` | Hierarchical state machines from a table that the compiler checks |
+| `filter.hpp` | `biquad`, `fir`, `moving_average`, `exponential_average`, `pid` | Digital filters and a PID controller, for floating and fixed point |
+| `metrics.hpp` | `counter`, `gauge`, `prometheus_writer` | Metrics, and the text that Prometheus collects |
+| `retry.hpp` | `retry_policy`, `circuit_breaker`, `is_transient` | Whether to try again, and when |
 | `net/dns.hpp` | `net::dns::write_query`, `read_response`, `resolver_config` | The messages of DNS that find addresses, and `resolv.conf` |
 | `uuid.hpp` | `uuid`, `uuid_namespace` | UUIDs (RFC 9562): text, versions 4, 5 and 7, and the byte order of GUIDs |
 | `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
@@ -150,8 +163,8 @@ where, not a tutorial.
 | `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
 | `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
 | `bch.hpp` | `bch<M, T>` | Corrects up to `T` wrong bits, as for NAND flash |
-| `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library or reloco's own code |
-| `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library or (ChaCha20-Poly1305) reloco's own code |
+| `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library (reloco's own code is not for security) |
+| `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library (reloco's own code is not for security) |
 | `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
@@ -226,6 +239,9 @@ where, not a tutorial.
 | `io/https.hpp` | `io::tls_dialer`, `io::serve_https`, `io::https_connection_of` | `https` for `http_client`, and an HTTPS server |
 | `io/websocket.hpp` | `io::async_read_message`, `append_message`, `append_compressed_message` | WebSocket messages from a descriptor or a stream |
 | `io/mqtt.hpp` | `io::mqtt_client`, `mqtt_run`, `run_mqtt` | An MQTT client over TCP or TLS |
+| `io/coap.hpp` | `io::coap_exchange`, `coap_request`, `coap_server` | CoAP over UDP: a request until it is answered, and a server |
+| `io/modbus.hpp` | `io::modbus_client`, `modbus_call`, `modbus_request`, `modbus_server` | Modbus over TCP, a serial line or any other stream |
+| `io/retry.hpp` | `io::retry_operation`, `retry` | Tries an operation again, with pauses, time limits and a circuit breaker |
 | `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
@@ -4473,10 +4489,13 @@ SHA-256, SHA-1 and HMAC:
 
 Compare tags with `ct_eq` (`constant_time.hpp`). SHA-1 is broken: it is there for protocols such as WebSocket.
 
-reloco has its own implementation, which needs nothing but was not reviewed as a crypto library is. To use your
-program's library instead, define one macro in the whole program and link the library: `RELOCO_CRYPTO_OPENSSL`, `_MBEDTLS`,
-`_BOTAN`, `_WOLFSSL`, `_GCRYPT`, `_CNG`, `_COMMONCRYPTO`, or `RELOCO_CRYPTO_CUSTOM_HEADER` for anything else, such as a
-kernel's. reloco never looks for a library by itself. `crypto_library()` names the one in use.
+> **Warning:** without a crypto library, reloco's own code does this. That code is **not meant for security**: nobody
+> reviewed it, and it is not hardened. Whatever needs to be secure must use a proper crypto library instead of the
+> fallback. The same goes for `aead.hpp`, `hkdf.hpp`, `signature.hpp` and `key_exchange.hpp`.
+
+To use your program's library, define one macro in the whole program and link the library: `RELOCO_CRYPTO_OPENSSL`,
+`_MBEDTLS`, `_BOTAN`, `_WOLFSSL`, `_GCRYPT`, `_CNG`, `_COMMONCRYPTO`, or `RELOCO_CRYPTO_CUSTOM_HEADER` for anything else,
+such as a kernel's. reloco never looks for a library by itself. `crypto_library()` names the one in use.
 
 Mbed TLS is used through PSA. For a build of it without PSA (2.x and 3.x), define `RELOCO_CRYPTO_MBEDTLS_DIRECT` instead,
 which calls its older functions; `io/tls_mbedtls.hpp` then does without PSA too, with TLS 1.2 only.
@@ -4492,7 +4511,7 @@ auto ok = cipher.open(nonce, message, header, *tag);          // or an error, an
 ```
 
 - A nonce must never be used twice with the same key: that gives the messages away. `nonce_sequence` counts them.
-- The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only: AES without the processor's help
+- The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only, and not for security: AES without the processor's help
   leaks its key through timing.
 - `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
 
@@ -4674,11 +4693,123 @@ It compares, orders and hashes (`hash.hpp`).
 
 `include/reloco/mqtt.hpp`
 
-The client's side of MQTT 3.1.1 in memory. Each function of `mqtt::session` writes one packet; `receive` takes one and
+The client's side of MQTT 3.1.1 and 5 in memory. Each function of `mqtt::session` writes one packet; `receive` takes one and
 gives an `event`, which is then `answer`ed. On a reactor, use [`io/mqtt.hpp`](io-reactor.md#mqtt) instead.
 
 For `at_least_once` and `exactly_once`, keep the message until the event `published`, and give it to `publish_again` on
 the next connection. `topic_matches(filter, topic)` tells which subscription a message belongs to.
+
+With `connect_options::version = version::v5`, messages can expire, name their type and say where the answer goes
+(`publish_options`), a topic is sent once per connection and then as a number (`alias`), and the server gives its reasons
+(`event::reason`, `refusal()`) and limits.
+
+## `coap.hpp`
+
+`include/reloco/coap.hpp`
+
+HTTP's methods for small devices, over UDP. `message_writer` writes a message into a buffer: `begin`, options in the order
+of their numbers, `payload_room` for `write_cbor` or anything else, `finish`. `message::parse` gives views into a
+datagram: `path_is`, `find`, `payload`. Large things go in blocks: `block_option`. On a reactor, use
+[`io/coap.hpp`](io-reactor.md#coap-and-modbus).
+
+## `modbus.hpp`
+
+`include/reloco/modbus.hpp`
+
+`read_holding_registers(first, count)` and the like make a request, `rtu::write` or `tcp::write` put it into a frame, and
+`registers_in` and `bits_in` read the answer. A device is a type with three functions, `check`, `read` and `write`;
+`serve(request, device, out)` does what the request asks, as a whole or not at all. On a reactor, use
+[`io/modbus.hpp`](io-reactor.md#coap-and-modbus).
+
+## `isotp.hpp`
+
+`include/reloco/isotp.hpp`
+
+One end of a conversation over CAN: `send` takes a message, `transmit(now)` gives the next frame for the bus, and
+`receive(frame, now)` takes one that came. No I/O, no clock and no allocation, so it also works in an interrupt handler.
+
+## `protobuf.hpp`
+
+`include/reloco/protobuf.hpp`
+
+```cpp
+struct point { std::int32_t x = 0; std::int32_t y = 0; };
+RELOCO_PROTO_FIELDS(point, (1, x), (2, y))
+
+auto n = reloco::write_proto(p, buffer);                 // result<std::size_t>
+auto ok = reloco::read_proto(bytes, p, alloc);           // result<void>
+```
+
+`proto_sint`, `proto_fixed`, `proto_float` and `proto_double` choose the other ways to write a number; `vector` is
+`repeated`, `optional` is `optional`, and a type with fields of its own is a message. No `map`, `oneof` or groups.
+
+## `zstd.hpp`
+
+`include/reloco/zstd.hpp`
+
+`zstd_decoder::decompress(in, out)` takes a whole frame. `begin()` and `next(in, window)` take it block by block with
+a window of the caller, which has to have `zstd_window_size(info)` bytes; for a small device, compress with a small one
+(`zstd --zstd=wlog=14`). The decoder has about 10 KiB of tables: keep it off the stack. No dictionaries.
+
+## `signature.hpp` / `key_exchange.hpp`
+
+`include/reloco/signature.hpp`, `include/reloco/key_exchange.hpp`
+
+Ed25519, ECDSA with P-256, and X25519, by the crypto library that `digest.hpp` uses. If that library lacks one of them, the
+program does not compile: there is no silent fallback. Mbed TLS has no Ed25519, and CNG only verifies P-256.
+
+**The built-in Ed25519 and X25519, used when no library is chosen, are not meant for security.** Choose a library, or a
+device's own engine. There is no built-in ECDSA.
+
+## `firmware_update.hpp`
+
+`include/reloco/firmware_update.hpp`
+
+`firmware_slots<Flash, Verifier>` keeps two signed images in flash. A download can go on after a loss of power (`missing`);
+the boot loader's `choose` takes the newest good one, gives it a limited number of tries, and goes back to the other unless
+the program says `confirm`.
+
+## `flash_settings.hpp`
+
+`include/reloco/flash_settings.hpp`
+
+Typed values in a [`flash_store`](#flash_storeflash), as CBOR: `save_setting(store, "net/port", port, work)`,
+`load_setting`, which leaves the default if there is none, and `for_each_setting(store, "net/", f)` for a group.
+
+## `state_machine.hpp`
+
+`include/reloco/state_machine.hpp`
+
+A `state_chart` is a `constexpr` list of states, which can be within each other and have actions for entering and leaving,
+and of transitions with guards and actions. `state_machine<Chart>` runs it. The compiler refuses a chart that makes no
+sense, such as one with a state that nothing leads to.
+
+## `filter.hpp`
+
+`include/reloco/filter.hpp`
+
+`biquad` (`biquad_lowpass`, `_highpass`, `_bandpass`, `_notch`), `fir` (`fir_lowpass`), `moving_average`,
+`exponential_average`, and `pid`, which does not wind up and does not jump when the wish changes. For `float`, `double` and
+signed `fixed_point` of up to 32 bits; coefficients can be computed by the compiler, so none of it needs an FPU.
+
+## `metrics.hpp`
+
+`include/reloco/metrics.hpp`
+
+`counter` and `gauge` are one atomic number each. `prometheus_writer` writes them, and `histogram`s, as the text that
+Prometheus collects, into a buffer; as a route of `io::http_server`:
+
+```cpp
+co_await co_await c.respond(200, reloco::prometheus_writer::content_type, *text);
+```
+
+## `retry.hpp`
+
+`include/reloco/retry.hpp`
+
+`retry_policy::next(error, now)` gives the pause before the next attempt, or nothing if the error will not go away
+(`should_retry`), the attempts are used up, or the deadline is too near. A `circuit_breaker` keeps everybody from asking a
+server that does not answer. On a reactor, use [`io/retry.hpp`](io-reactor.md#trying-again).
 
 ## `websocket.hpp`
 

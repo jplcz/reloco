@@ -19,9 +19,12 @@
  * Compare a tag with `ct_eq` (`constant_time.hpp`), not with `==`, which tells an attacker how much of a guess is
  * right. SHA-1 is broken: use it only where a protocol asks for it, as WebSocket does.
  *
- * reloco brings no crypto library with it and never looks for one. Without a choice of yours it computes the hashes
- * itself, which needs nothing and suits a kernel or firmware, but was not reviewed or hardened as a crypto library is.
- * To use the library your program has, define its macro, the same in the whole program, and link it yourself:
+ * @warning Without a `RELOCO_CRYPTO_*` macro, reloco's own code does this. It is NOT meant for security: nobody
+ * reviewed it, and it is not hardened. Whatever needs to be secure must choose a proper crypto library instead of that
+ * fallback.
+ *
+ * reloco brings no crypto library with it and never looks for one. To use the one your program has, define its macro,
+ * the same in the whole program, and link it yourself:
  *
  * | Macro                          | Library                                                    |
  * |--------------------------------|------------------------------------------------------------|
@@ -37,7 +40,9 @@
  * |                                | unit: the name of a header that defines                    |
  * |                                | `reloco::crypto_custom_engine`, a class as described in    |
  * |                                | `detail/crypto/engine.hpp`, and for `aead.hpp`             |
- * |                                | `crypto_custom_aead_engine` (`aead_engine.hpp`)            |
+ * |                                | `crypto_custom_aead_engine` (`aead_engine.hpp`), and for   |
+ * |                                | `signature.hpp` and `key_exchange.hpp`                     |
+ * |                                | `crypto_custom_pk_engine` (`pk_engine.hpp`)                |
  */
 
 #include "array.hpp"

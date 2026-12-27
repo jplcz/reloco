@@ -42,6 +42,7 @@
 #include <reloco/checked_value.hpp>
 #include <reloco/circular_list.hpp>
 #include <reloco/civil_time.hpp>
+#include <reloco/coap.hpp>
 #include <reloco/cobs.hpp>
 #include <reloco/collection_view.hpp>
 #include <reloco/command_line.hpp>
@@ -74,8 +75,11 @@
 #include <reloco/external_vector.hpp>
 #include <reloco/fault_injection.hpp>
 #include <reloco/fault_injection_patterns.hpp>
+#include <reloco/filter.hpp>
+#include <reloco/firmware_update.hpp>
 #include <reloco/fixed_int.hpp>
 #include <reloco/fixed_point.hpp>
+#include <reloco/flash_settings.hpp>
 #include <reloco/flash_store.hpp>
 #include <reloco/flat_hash_map.hpp>
 #include <reloco/flat_hash_set.hpp>
@@ -113,6 +117,7 @@
 #include <reloco/io/async_sync.hpp>
 #include <reloco/io/blocking_channel.hpp>
 #include <reloco/io/buffered.hpp>
+#include <reloco/io/coap.hpp>
 #include <reloco/io/copy.hpp>
 #include <reloco/io/coroutine.hpp>
 #include <reloco/io/detail/fd_claims.hpp>
@@ -131,12 +136,14 @@
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/memory_stream.hpp>
+#include <reloco/io/modbus.hpp>
 #include <reloco/io/mqtt.hpp>
 #include <reloco/io/op.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
 #include <reloco/io/posix.hpp>
 #include <reloco/io/reactor.hpp>
+#include <reloco/io/retry.hpp>
 #include <reloco/io/select_platform.hpp>
 #include <reloco/io/server.hpp>
 #include <reloco/io/signals.hpp>
@@ -148,10 +155,12 @@
 #include <reloco/io/unix_sockets.hpp>
 #include <reloco/io/uring_platform.hpp>
 #include <reloco/io/websocket.hpp>
+#include <reloco/isotp.hpp>
 #include <reloco/iterator.hpp>
 #include <reloco/json.hpp>
 #include <reloco/json_serialize.hpp>
 #include <reloco/json_stream.hpp>
+#include <reloco/key_exchange.hpp>
 #include <reloco/keyed_intrusive_registry.hpp>
 #include <reloco/latch.hpp>
 #include <reloco/lazy_cell.hpp>
@@ -166,6 +175,8 @@
 #include <reloco/masked_byte_region.hpp>
 #include <reloco/masked_pointer.hpp>
 #include <reloco/memory_map.hpp>
+#include <reloco/metrics.hpp>
+#include <reloco/modbus.hpp>
 #include <reloco/mpmc_queue.hpp>
 #include <reloco/mqtt.hpp>
 #include <reloco/mutex.hpp>
@@ -189,9 +200,11 @@
 #include <reloco/poll.hpp>
 #include <reloco/poll_task.hpp>
 #include <reloco/pool_allocator.hpp>
+#include <reloco/protobuf.hpp>
 #include <reloco/radix_map.hpp>
 #include <reloco/reed_solomon.hpp>
 #include <reloco/relocatable.hpp>
+#include <reloco/retry.hpp>
 #include <reloco/rvalue_safety.hpp>
 #include <reloco/rw_lock.hpp>
 #include <reloco/scope.hpp>
@@ -205,6 +218,7 @@
 #include <reloco/serial_link.hpp>
 #include <reloco/set.hpp>
 #include <reloco/shared_ptr.hpp>
+#include <reloco/signature.hpp>
 #include <reloco/siphash.hpp>
 #include <reloco/slist.hpp>
 #include <reloco/slot_map.hpp>
@@ -213,6 +227,7 @@
 #include <reloco/spin_lock.hpp>
 #include <reloco/stack_allocator.hpp>
 #include <reloco/stailq.hpp>
+#include <reloco/state_machine.hpp>
 #include <reloco/static_ref.hpp>
 #include <reloco/string.hpp>
 #include <reloco/string_interner.hpp>
@@ -345,6 +360,7 @@
 #ifndef _MSC_VER
 #include <reloco/speculation_defense.hpp>
 #include <reloco/websocket.hpp>
+#include <reloco/zstd.hpp>
 #endif
 
 // The kernel framework requires C++20 or newer.

@@ -52,6 +52,7 @@
 #include "detail/operation_awaiter.hpp"
 #include "stream.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -267,7 +268,11 @@ private:
       return reloco::unexpected(error::busy);
     }
     RELOCO_RETURN_IF_ERROR(c.state_.queue.try_resize(c.options_.send_buffer));
-    const auto n = c.state_.said.connect(span<std::byte>(c.state_.queue), options);
+    mqtt::connect_options ours = options;
+    if (ours.max_packet == 0) {
+      ours.max_packet = static_cast<std::uint32_t>(std::min<std::size_t>(c.options_.receive_buffer, 268'435'460U));
+    }
+    const auto n = c.state_.said.connect(span<std::byte>(c.state_.queue), ours);
     if (!n) {
       return reloco::unexpected(n.error());
     }
@@ -362,8 +367,11 @@ private:
         const mqtt::event &e = *got->event;
         const bool begun = e.kind == mqtt::event_kind::connected;
         on_event_(e);
-        answer_.emplace(without_views(e));
+        remember(e, answer_.emplace());
         if (begun) {
+          if (e.keep_alive.has_value()) { // the server's word counts (MQTT 5)
+            pause_ = duration::from_millis(std::uint64_t{*e.keep_alive} * 500U);
+          }
           restart_timer();
         }
       }
@@ -374,13 +382,12 @@ private:
       }
     }
   }
-  /** @brief What an answer needs of @p e, which refers to the buffer. */
-  [[nodiscard]] static mqtt::event without_views(const mqtt::event &e) noexcept {
-    mqtt::event out;
+  /** @brief Keeps in @p out, a new event, what an answer needs of @p e, which refers to the buffer. */
+  static void remember(const mqtt::event &e, mqtt::event &out) noexcept {
     out.kind = e.kind;
     out.qos = e.qos;
     out.id = e.id;
-    return out;
+    out.refused = e.refused;
   }
   /** @brief Whether the answer to the last event is in the queue. */
   [[nodiscard]] bool answer() noexcept {

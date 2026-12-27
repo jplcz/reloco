@@ -4,7 +4,7 @@
 
 // mqtt.hpp: a server that sends anything.
 //
-// Input: [size of the pieces] [size of a topic] topic, stream.
+// Input: [size of the pieces] [size of a topic; its highest bit: MQTT 5] topic, stream.
 // Checked: however the stream is cut, the events and the final error are the same; every answer is a packet; what is
 // published reads as a message; `topic_matches` is what a recursive model says.
 
@@ -42,19 +42,23 @@ struct story {
   }
 };
 
-void begin(session &s, story &t) {
+void begin(session &s, story &t, bool five) {
   bytes out(300);
-  RELOCO_FUZZ_CHECK_OK(s.connect(room(out), {}));
+  mqtt::connect_options o;
+  o.version = five ? mqtt::version::v5 : mqtt::version::v3_1_1;
+  RELOCO_FUZZ_CHECK_OK(s.connect(room(out), o));
   (void)t;
 }
 
-story listen(span<const std::byte> stream, std::size_t piece) {
+story listen(span<const std::byte> stream, std::size_t piece, bool five) {
   session s;
   story t;
-  begin(s, t);
+  begin(s, t, five);
   bytes in;
   bytes out(300);
-  const mqtt::publish_options exact{mqtt::quality::exactly_once, false};
+  mqtt::publish_options exact;
+  exact.qos = mqtt::quality::exactly_once;
+  exact.alias = true;
   std::size_t at = 0;
   for (;;) {
     const auto got = s.receive({in.data(), in.size()});
@@ -78,11 +82,16 @@ story listen(span<const std::byte> stream, std::size_t piece) {
       t.add(static_cast<std::size_t>(e.kind) << 16U | e.id);
       t.add(e.topic.as_bytes());
       t.add(e.data);
+      t.add(static_cast<std::size_t>(e.reason) << 1U | (e.refused ? 1U : 0U));
+      t.add(e.content_type.as_bytes());
+      t.add(e.correlation);
+      mqtt::for_each_user_property(e, [&t](const mqtt::user_property &u) noexcept { t.add(u.name.as_bytes()); });
       const auto n = s.answer(room(out), e);
       RELOCO_FUZZ_CHECK(n && (*n == 0 || *n == 4));
       t.add(span<const std::byte>(out.data(), *n));
       if (e.kind == mqtt::event_kind::connected || e.kind == mqtt::event_kind::message) {
-        if (const auto p = s.publish(room(out), "t", {}, exact)) { // so that there is something to acknowledge
+        if (const auto p = s.publish(room(out), e.kind == mqtt::event_kind::message ? "t" : "u", {},
+                                     exact)) { // so that there is something to acknowledge
           t.add(p->id);
         }
         if (const auto p = s.subscribe(room(out), "t")) {
@@ -129,12 +138,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
   }
   reloco_fuzz::input in(data, size);
   const std::size_t piece = std::size_t{in.take_byte()} + 1U;
-  const std::size_t topic_size = in.take_byte();
+  const std::size_t second = in.take_byte();
+  const bool five = second >= 0x80;
+  const std::size_t topic_size = second & 0x7FU;
   const string_view text = in.text();
   const string_view topic = text.substr(0, std::min(topic_size, text.size()));
   const string_view rest = text.substr(topic.size());
-  const story whole = listen(rest.as_bytes(), size + 1);
-  RELOCO_FUZZ_CHECK(whole == listen(rest.as_bytes(), piece));
+  const story whole = listen(rest.as_bytes(), size + 1, five);
+  RELOCO_FUZZ_CHECK(whole == listen(rest.as_bytes(), piece, five));
 
   session s;
   bytes out(300);

@@ -75,7 +75,8 @@ public:
   using end_handler = inplace_function<void(result<void>), RELOCO_IO_HANDLER_CAPACITY>;
 
   explicit accept_loop(const Reactor &r RELOCO_LIFETIMEBOUND) noexcept
-      : reactor_(std::addressof(r)), stop_(r), strand_(r), turn_(r), accept_(r, strand_), go_on_(r, strand_), done_(r) {
+      : reactor_(std::addressof(r)), stop_(r), strand_(r), turn_(r), accept_(r, strand_), go_on_(r, strand_),
+        quit_(r, strand_), done_(r) {
     // The handlers reach this loop through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("an accept_loop does not move, and what holds its handlers dies with it, so they never run on a dead "
                   "one") {
@@ -85,6 +86,7 @@ public:
         (void)self->go_on_.post(); // onto the strand
       });
       go_on_.on_run([self]() noexcept { self->accept(); });
+      quit_.on_run([self]() noexcept { (void)self->stop_.emit(); });
       pause_.set_strand(strand_);
       pause_.on_expiry([self]() noexcept { self->accept(); });
       stopped_.set_strand(strand_);
@@ -118,6 +120,7 @@ public:
     on_end_ = std::forward<OnEnd>(on_end);
     failure_ = result<void>();
     pauses_ = detail::accept_pause();
+    (void)quit_.cancel();
     stop_.reset();
     busy_.store(true, std::memory_order_release);
     active_.store(true, std::memory_order_release);
@@ -128,7 +131,7 @@ public:
   /** @brief Accepts no more connections. Those handed over go on. Any thread. */
   void stop() const noexcept {
     if (busy()) {
-      (void)stop_.emit();
+      (void)quit_.post(); // that alone, as the end handler may destroy the loop as soon as anything can be seen
     }
   }
   /** @brief Started, and its end handler not yet called. */
@@ -213,6 +216,7 @@ private:
   semaphore_waiter<Reactor> turn_;
   fd_operation<Reactor, accept_op> accept_;
   typename Reactor::completion go_on_;
+  typename Reactor::completion quit_; // emits stop_ on the strand
   typename Reactor::completion done_;
   typename Reactor::timer pause_{};
   typename Reactor::cancel_slot stopped_{};
@@ -235,7 +239,7 @@ struct RELOCO_UNSAFE("under a multi-threaded reactor its callbacks run one at a 
                      "it), and the reactor, listener and semaphore are Sync and outlive it")
     is_send<io::accept_loop<io::basic_reactor<Platform, io::multi_threaded>, Listener>> : std::true_type {};
 template <typename Platform, typename Listener>
-struct RELOCO_UNSAFE("shared access only reads busy() and emits a signal, both safe from any thread")
+struct RELOCO_UNSAFE("shared access only reads busy() and posts a completion, both safe from any thread")
     is_sync<io::accept_loop<io::basic_reactor<Platform, io::multi_threaded>, Listener>> : std::true_type {};
 } // namespace reloco
 

@@ -6,7 +6,12 @@
 
 /** @file soft_hash.hpp
  * @brief SHA-1 and SHA-256 (FIPS 180-4) and HMAC (RFC 2104) in plain C++: the engine of `digest.hpp` where no
- * crypto library is chosen. Not hardened beyond having no data-dependent branch or table.
+ * crypto library is chosen. It has no data-dependent branch or table.
+ *
+ * @warning This code is NOT meant for security. Nobody reviewed it, and it is not hardened against side channels or
+ * faults. It is there for tests, for bringing up a system, and for uses where nothing depends on it being secure. A
+ * product must use a proper crypto library instead of this fallback: define one of the `RELOCO_CRYPTO_*` macros (see
+ * `digest.hpp`).
  */
 
 #include "../../array.hpp"

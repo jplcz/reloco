@@ -654,6 +654,18 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_aead.cpp
         tests/test_serial_link.cpp
         tests/test_mqtt.cpp
+        tests/test_signature.cpp
+        tests/test_firmware_update.cpp
+        tests/test_state_machine.cpp
+        tests/test_coap.cpp
+        tests/test_modbus.cpp
+        tests/test_isotp.cpp
+        tests/test_protobuf.cpp
+        tests/test_filter.cpp
+        tests/test_metrics.cpp
+        tests/test_retry.cpp
+        tests/test_io_field.cpp
+        tests/test_zstd.cpp
         tests/test_io_dns.cpp
         tests/test_toml_writer.cpp
         tests/test_toml.cpp
@@ -707,7 +719,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # finds or links a library, which is up to the program that wants it.
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
-        add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_websocket.cpp)
+        add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_signature.cpp
+            tests/test_websocket.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")
@@ -846,6 +859,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_buffered.cpp
         tests/test_io_dns.cpp
         tests/test_mqtt.cpp
+        tests/test_io_field.cpp
+        tests/test_retry.cpp
         tests/test_io_sockets.cpp
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp

@@ -31,6 +31,10 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_serial_link` | `serial_link.hpp` | Two ends over a line that loses, damages and invents bytes: packets come once and in order, and all of them once the line is good |
 | `fuzz_dns` | `net/dns.hpp` | Any message is read within its bounds and in finite time; queries are accepted as the questions of their answers; any settings text gives usable settings |
 | `fuzz_mqtt` | `mqtt.hpp` | However the stream is cut, the events and the final error are the same; answers and packets of ours are well formed; `topic_matches` against a model |
+| `fuzz_coap` | `coap.hpp` | What reads as a message is written again from its parts and reads the same |
+| `fuzz_fieldbus` | `modbus.hpp`, `isotp.hpp` | A device answers everything and touches only what it allowed; frames in pieces read as whole ones; an ISO-TP message arrives whatever the flow control |
+| `fuzz_protobuf` | `protobuf.hpp` | What was read is written in `proto_size` bytes and reads as the same again; only documented errors |
+| `fuzz_zstd` | `zstd.hpp` | At once and in steps, the same bytes or an error both times; nothing outside of the output |
 | `fuzz_websocket` | `websocket.hpp`: `message_reader` (also with compression), `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |

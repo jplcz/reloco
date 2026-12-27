@@ -12,7 +12,19 @@
 - `aead.hpp` (AES-GCM, ChaCha20-Poly1305) and `hkdf.hpp`, by the same crypto library as `digest.hpp`.
 - `RELOCO_CRYPTO_MBEDTLS_DIRECT`: Mbed TLS without PSA, also for TLS.
 - `io/dns.hpp`: name lookup on the reactor, without threads; `connect_host` and `tcp_dialer` take it too.
-- `io/mqtt.hpp` and `mqtt.hpp`: an MQTT 3.1.1 client over TCP or TLS.
+- `io/mqtt.hpp` and `mqtt.hpp`: an MQTT client, 3.1.1 and 5, over TCP or TLS.
+- `io/coap.hpp` and `coap.hpp`: CoAP requests and a server over UDP.
+- `io/modbus.hpp` and `modbus.hpp`: Modbus RTU and TCP, both sides.
+- `isotp.hpp`: messages over CAN (ISO-TP).
+- `io/retry.hpp` and `retry.hpp`: trying an operation again, with pauses, time limits and a circuit breaker.
+- `signature.hpp` (Ed25519, ECDSA P-256) and `key_exchange.hpp` (X25519), by a crypto library of your choice.
+- `firmware_update.hpp`: signed images in two slots of flash, with a way back.
+- `flash_settings.hpp`: typed values in a `flash_store`.
+- `protobuf.hpp`: Protocol Buffers by a list of fields.
+- `zstd.hpp`: Zstandard decompression in fixed memory.
+- `state_machine.hpp`: hierarchical state machines, checked by the compiler.
+- `filter.hpp`: biquad and FIR filters, averages, and a PID controller, also for fixed point.
+- `metrics.hpp`: counters, gauges, and the text format of Prometheus.
 - `write_toml`.
 - `uuid.hpp`: reading, writing and making UUIDs.
 - WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
@@ -24,11 +36,14 @@
 - `tls_slot_vector` and `tls_local_slots` lend values to a function: `with` and `with_or_create`. The vector's
   `try_find` and `get_or_create` need exclusive access, and `tls_local_slots` has only the unsafe `*_unguarded` forms.
 
+- The built-in hashes and ciphers now say that they are not meant for security: choose a crypto library.
+
 ### Fixed
 
 - On epoll, a read and a write could not wait for the same descriptor at once: the second failed with `already_exists`.
 - On epoll and kqueue, an operation object kept after its descriptor was closed could stop another one that had got the
   same descriptor number, or fail when it was started again.
+- `accept_loop::stop` could touch the loop after its end handler, on another thread, had destroyed it.
 - `secure_wipe` of a `span` wiped the span, not what it refers to.
 - `tls_slot_vector`: creating a value while another thread called `clear` could write through a null slot array.
 
