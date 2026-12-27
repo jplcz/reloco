@@ -17,8 +17,8 @@
  * Like Rust's `Instant`, a value returned by `instant::now()` carries no
  * defined epoch or meaning by itself -- only the *difference* between two
  * `instant` values (`duration_since`/`elapsed`/subtraction) is meaningful.
- * `instant` is therefore not for wall-clock/calendar timekeeping (there is
- * no `reloco::system_time` counterpart yet); it exists to measure elapsed
+ * `instant` is therefore not for wall-clock/calendar timekeeping (see
+ * `civil_time::now()` for that); it exists to measure elapsed
  * time and compute timeouts/deadlines against a clock that (ideally) never
  * runs backward.
  *
