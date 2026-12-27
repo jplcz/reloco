@@ -18,6 +18,23 @@
 
 namespace reloco::detail {
 
+/** @brief Initializes the library once, unless the program did so. */
+[[nodiscard]] inline bool gcrypt_ready() noexcept {
+  RELOCO_UNSAFE("the library allows these calls before any other, and the initialization of a static runs once") {
+    static const bool ready = [] {
+      if (::gcry_control(::GCRYCTL_INITIALIZATION_FINISHED_P) == 0) {
+        if (::gcry_check_version(nullptr) == nullptr) {
+          return false;
+        }
+        (void)::gcry_control(::GCRYCTL_DISABLE_SECMEM, 0);
+        (void)::gcry_control(::GCRYCTL_INITIALIZATION_FINISHED, 0);
+      }
+      return true;
+    }();
+    return ready;
+  }
+}
+
 class gcrypt_engine {
 public:
   static constexpr const char *name = "libgcrypt";
@@ -51,18 +68,9 @@ public:
 
 private:
   [[nodiscard]] bool open(hash_kind kind, unsigned flags) noexcept {
-    RELOCO_UNSAFE("the library is initialized once, unless the program did so; hash_ is null on failure") {
-      static const bool ready = [] {
-        if (::gcry_control(::GCRYCTL_INITIALIZATION_FINISHED_P) == 0) {
-          if (::gcry_check_version(nullptr) == nullptr) {
-            return false;
-          }
-          (void)::gcry_control(::GCRYCTL_DISABLE_SECMEM, 0);
-          (void)::gcry_control(::GCRYCTL_INITIALIZATION_FINISHED, 0);
-        }
-        return true;
-      }();
-      return ready && ::gcry_md_open(&hash_, kind == hash_kind::sha1 ? ::GCRY_MD_SHA1 : ::GCRY_MD_SHA256, flags) == 0;
+    RELOCO_UNSAFE("hash_ is null on failure") {
+      return gcrypt_ready() &&
+             ::gcry_md_open(&hash_, kind == hash_kind::sha1 ? ::GCRY_MD_SHA1 : ::GCRY_MD_SHA256, flags) == 0;
     }
   }
 

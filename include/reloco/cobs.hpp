@@ -158,13 +158,18 @@ template <typename Crc = crc32> [[nodiscard]] constexpr std::size_t frame_bound(
   return cobs_bound(size + sizeof(typename Crc::value_type)) + 1U;
 }
 
-/** @brief Writes @p packet and its CRC in COBS, and the zero that ends it; the bytes written, or `capacity_exceeded`.
- * @p out must not overlap @p packet. */
+/** @brief Writes a packet, @p head and then @p packet, and its CRC in COBS, and the zero that ends it; the bytes
+ * written, or `capacity_exceeded`. @p out must not overlap the others. */
 template <typename Crc = crc32>
-[[nodiscard]] result<std::size_t> write_frame(span<const std::byte> packet, span<std::byte> out) noexcept {
+[[nodiscard]] result<std::size_t> write_frame(span<const std::byte> head, span<const std::byte> packet,
+                                              span<std::byte> out) noexcept {
   detail::cobs_writer w(out);
+  w.put(head);
   w.put(packet);
-  const std::uint64_t sum = Crc::compute(packet);
+  Crc crc;
+  crc.update(head);
+  crc.update(packet);
+  const std::uint64_t sum = crc.value();
   for (std::size_t i = 0; i < sizeof(typename Crc::value_type); ++i) {
     w.put(static_cast<std::byte>(sum >> (8U * i) & 0xFFU));
   }
@@ -176,11 +181,83 @@ template <typename Crc = crc32>
   return *size + 1U;
 }
 
+/** @brief A frame of @p packet alone. */
+template <typename Crc = crc32>
+[[nodiscard]] result<std::size_t> write_frame(span<const std::byte> packet, span<std::byte> out) noexcept {
+  return write_frame<Crc>(span<const std::byte>(), packet, out);
+}
+
 /** @brief What `frame_reader::next` made of its input. */
 struct RELOCO_POINTER frame_part {
   std::size_t consumed{0}; ///< The bytes of the input that are done with.
   optional<span<const std::byte>> packet{};
 };
+
+namespace detail {
+
+/** @brief `frame_reader` without its storage, which every call gets, always the same. */
+template <typename Crc> class frame_scanner {
+public:
+  static constexpr std::size_t crc_size = sizeof(typename Crc::value_type);
+
+  [[nodiscard]] constexpr frame_part next(span<const std::byte> in,
+                                          span<std::byte> storage RELOCO_LIFETIMEBOUND) noexcept {
+    std::size_t at = 0;
+    while (at < in.size()) {
+      const std::byte b = in[at];
+      ++at;
+      if (b != std::byte{0}) {
+        begun_ = true;
+        if (const optional<std::byte> got = state_.take(b); got.has_value()) {
+          append(*got, storage);
+        }
+        continue;
+      }
+      const bool begun = begun_; // zeros may also fill an idle line
+      const span<const std::byte> all = span<const std::byte>(storage).first(size_);
+      const bool good = state_.complete() && !too_long_ && size_ >= crc_size && sum_matches(all);
+      restart();
+      if (good) {
+        return {at, all.first(all.size() - crc_size)};
+      }
+      dropped_ += begun ? 1U : 0U;
+    }
+    return {at, nullopt};
+  }
+  [[nodiscard]] constexpr std::size_t dropped() const noexcept { return dropped_; }
+
+private:
+  constexpr void append(std::byte b, span<std::byte> storage) noexcept {
+    if (size_ == storage.size()) {
+      too_long_ = true;
+      return;
+    }
+    storage[size_] = b;
+    ++size_;
+  }
+  [[nodiscard]] static constexpr bool sum_matches(span<const std::byte> all) noexcept {
+    const std::size_t size = all.size() - crc_size;
+    std::uint64_t sent = 0;
+    for (std::size_t i = 0; i < crc_size; ++i) {
+      sent |= std::to_integer<std::uint64_t>(all[size + i]) << (8U * i);
+    }
+    return Crc::compute(all.first(size)) == sent;
+  }
+  constexpr void restart() noexcept {
+    state_ = {};
+    size_ = 0;
+    too_long_ = false;
+    begun_ = false;
+  }
+
+  std::size_t size_{0};
+  std::size_t dropped_{0};
+  cobs_state state_{};
+  bool too_long_{false};
+  bool begun_{false};
+};
+
+} // namespace detail
 
 /** @brief Finds the packets of `write_frame` in what a line receives. */
 template <typename Crc = crc32> class RELOCO_POINTER frame_reader {
@@ -195,62 +272,15 @@ public:
    * the next call.
    */
   [[nodiscard]] constexpr frame_part next(span<const std::byte> in) noexcept RELOCO_LIFETIMEBOUND {
-    std::size_t at = 0;
-    while (at < in.size()) {
-      const std::byte b = in[at];
-      ++at;
-      if (b != std::byte{0}) {
-        begun_ = true;
-        if (const optional<std::byte> got = state_.take(b); got.has_value()) {
-          append(*got);
-        }
-        continue;
-      }
-      const bool begun = begun_; // zeros may also fill an idle line
-      const bool good = state_.complete() && !too_long_ && size_ >= crc_size && sum_matches();
-      const std::size_t size = size_;
-      restart();
-      if (good) {
-        return {at, span<const std::byte>(storage_).first(size - crc_size)};
-      }
-      dropped_ += begun ? 1U : 0U;
-    }
-    return {at, nullopt};
+    return scanner_.next(in, storage_);
   }
 
   /** @brief How many frames were damaged or too long. */
-  [[nodiscard]] constexpr std::size_t dropped() const noexcept { return dropped_; }
+  [[nodiscard]] constexpr std::size_t dropped() const noexcept { return scanner_.dropped(); }
 
 private:
-  constexpr void append(std::byte b) noexcept {
-    if (size_ == storage_.size()) {
-      too_long_ = true;
-      return;
-    }
-    storage_[size_] = b;
-    ++size_;
-  }
-  [[nodiscard]] constexpr bool sum_matches() const noexcept {
-    const span<const std::byte> all = span<const std::byte>(storage_).first(size_);
-    std::uint64_t sent = 0;
-    for (std::size_t i = 0; i < crc_size; ++i) {
-      sent |= std::to_integer<std::uint64_t>(all[size_ - crc_size + i]) << (8U * i);
-    }
-    return Crc::compute(all.first(size_ - crc_size)) == sent;
-  }
-  constexpr void restart() noexcept {
-    state_ = {};
-    size_ = 0;
-    too_long_ = false;
-    begun_ = false;
-  }
-
   span<std::byte> storage_;
-  std::size_t size_{0};
-  std::size_t dropped_{0};
-  detail::cobs_state state_{};
-  bool too_long_{false};
-  bool begun_{false};
+  detail::frame_scanner<Crc> scanner_{};
 };
 
 } // namespace reloco

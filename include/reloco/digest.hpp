@@ -23,19 +23,21 @@
  * itself, which needs nothing and suits a kernel or firmware, but was not reviewed or hardened as a crypto library is.
  * To use the library your program has, define its macro, the same in the whole program, and link it yourself:
  *
- * | Macro                         | Library                                                    |
- * |-------------------------------|------------------------------------------------------------|
- * | `RELOCO_CRYPTO_OPENSSL`       | OpenSSL 1.1.1 or later, LibreSSL, BoringSSL, AWS-LC        |
- * | `RELOCO_CRYPTO_MBEDTLS`       | Mbed TLS 3 or later, or another PSA Crypto API             |
- * | `RELOCO_CRYPTO_BOTAN`         | Botan 2 or 3 (its C interface)                             |
- * | `RELOCO_CRYPTO_WOLFSSL`       | wolfSSL                                                    |
- * | `RELOCO_CRYPTO_GCRYPT`        | libgcrypt                                                  |
- * | `RELOCO_CRYPTO_CNG`           | Windows CNG (`bcrypt`)                                     |
- * | `RELOCO_CRYPTO_COMMONCRYPTO`  | CommonCrypto, in the system library of Apple's systems     |
- * | `RELOCO_CRYPTO_CUSTOM_HEADER` | anything else, such as a kernel's crypto API or a hardware |
- * |                               | unit: the name of a header that defines                    |
- * |                               | `reloco::crypto_custom_engine`, a class as described in    |
- * |                               | `detail/crypto/engine.hpp`                                 |
+ * | Macro                          | Library                                                    |
+ * |--------------------------------|------------------------------------------------------------|
+ * | `RELOCO_CRYPTO_OPENSSL`        | OpenSSL 1.1.1 or later, LibreSSL, BoringSSL, AWS-LC        |
+ * | `RELOCO_CRYPTO_MBEDTLS`        | Mbed TLS 3 or later, or another PSA Crypto API             |
+ * | `RELOCO_CRYPTO_MBEDTLS_DIRECT` | Mbed TLS 2 or 3 by its own functions, without PSA          |
+ * | `RELOCO_CRYPTO_BOTAN`          | Botan 2 or 3 (its C interface)                             |
+ * | `RELOCO_CRYPTO_WOLFSSL`        | wolfSSL                                                    |
+ * | `RELOCO_CRYPTO_GCRYPT`         | libgcrypt                                                  |
+ * | `RELOCO_CRYPTO_CNG`            | Windows CNG (`bcrypt`)                                     |
+ * | `RELOCO_CRYPTO_COMMONCRYPTO`   | CommonCrypto, in the system library of Apple's systems     |
+ * | `RELOCO_CRYPTO_CUSTOM_HEADER`  | anything else, such as a kernel's crypto API or a hardware |
+ * |                                | unit: the name of a header that defines                    |
+ * |                                | `reloco::crypto_custom_engine`, a class as described in    |
+ * |                                | `detail/crypto/engine.hpp`, and for `aead.hpp`             |
+ * |                                | `crypto_custom_aead_engine` (`aead_engine.hpp`)            |
  */
 
 #include "array.hpp"

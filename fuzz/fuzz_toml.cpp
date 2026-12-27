@@ -13,6 +13,7 @@
 //   stays within data_max_depth.
 // - Written back as TOML (inline tables, every string escaped) and read again, the document has the same events.
 // - `to_json` gives the same document as reading it into a `json` member, and fails only for floats or memory.
+// - `write_toml` writes that document, and what it wrote is read as one of the same size, which it writes the same.
 // - Everything allocated is freed.
 
 #include "fuzz_alloc.hpp"
@@ -177,6 +178,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t *data, std::size_t size
       const auto copy = reloco::toml_document::parse(string_view(again.data(), again.size()), alloc.ref());
       RELOCO_FUZZ_CHECK_OK(copy);
       RELOCO_FUZZ_CHECK(events_of(*copy) == events);
+      if (j) {
+        reloco::string written(alloc.ref());
+        RELOCO_FUZZ_CHECK_OK(reloco::write_toml(*j, written, alloc.ref()));
+        const auto back = reloco::parse_toml(written.view(), alloc.ref());
+        RELOCO_FUZZ_CHECK_OK(back);
+        reloco::string twice(alloc.ref());
+        RELOCO_FUZZ_CHECK_OK(reloco::write_toml(*back, twice, alloc.ref()));
+        RELOCO_FUZZ_CHECK(written.view() == twice.view());
+        const auto before = j->to_cbor(alloc.ref());
+        const auto after = back->to_cbor(alloc.ref());
+        RELOCO_FUZZ_CHECK(before.has_value() && after.has_value() && before->size() == after->size());
+      }
       reloco::json direct(alloc.ref());
       const auto read = reloco::read_toml(text, direct, alloc.ref());
       if (j) {

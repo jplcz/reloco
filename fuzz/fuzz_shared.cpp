@@ -112,11 +112,16 @@ struct shared_family {
     default: {
       // Adopted: the deleter destroys it; on failure ownership stays here.
       obj *raw = new obj();
-      auto r = reloco::try_adopt_shared(heap.ref(), raw, [](obj *p) noexcept { delete p; });
-      if (!r) {
-        delete raw;
+      reloco::error e{};
+      {
+        auto r = reloco::try_adopt_shared(heap.ref(), raw, [](obj *p) noexcept { delete p; });
+        if (r) {
+          return r;
+        }
+        e = r.error();
       }
-      return r;
+      delete raw;
+      return reloco::unexpected(e);
     }
     }
   }

@@ -650,6 +650,12 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_deflate.cpp
         tests/test_cbor_json.cpp
         tests/test_json_serialize.cpp
+        tests/test_error_codes.cpp
+        tests/test_aead.cpp
+        tests/test_serial_link.cpp
+        tests/test_mqtt.cpp
+        tests/test_io_dns.cpp
+        tests/test_toml_writer.cpp
         tests/test_toml.cpp
         tests/test_digraph.cpp
         tests/test_uninit.cpp
@@ -701,7 +707,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     # finds or links a library, which is up to the program that wants it.
     function(jplcz_reloco_add_digest_tests macro name includes libraries)
         string(TOLOWER "jplcz_reloco_digest_${macro}_tests" target)
-        add_executable(${target} tests/test_digest.cpp tests/test_websocket.cpp)
+        add_executable(${target} tests/test_digest.cpp tests/test_aead.cpp tests/test_websocket.cpp)
         target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main ${libraries})
         target_include_directories(${target} SYSTEM PRIVATE ${includes})
         target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_${macro}=1 "RELOCO_TEST_CRYPTO_LIBRARY=\"${name}\"")
@@ -729,6 +735,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
             endif()
         endfunction()
         jplcz_reloco_find_crypto(MBEDTLS "Mbed TLS" psa/crypto.h "" tfpsacrypto mbedcrypto)
+        jplcz_reloco_find_crypto(MBEDTLS_DIRECT "Mbed TLS" mbedtls/gcm.h "" mbedcrypto) # not in Mbed TLS 4
         jplcz_reloco_find_crypto(BOTAN "Botan" botan/ffi.h "botan-3;botan-2" botan-3 botan-2)
         jplcz_reloco_find_crypto(WOLFSSL "wolfSSL" wolfssl/options.h "" wolfssl)
         jplcz_reloco_find_crypto(GCRYPT "libgcrypt" gcrypt.h "" gcrypt)
@@ -756,8 +763,14 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
     endif()
     # On Windows also with SChannel, which is always there.
     if(WIN32 OR TARGET OpenSSL::SSL OR JPLCZ_RELOCO_HAS_MBEDTLS_SSL OR JPLCZ_RELOCO_HAS_BOTAN_TLS)
-        foreach(standard 17 20)
-            set(target jplcz_reloco_io_tls_cxx${standard}_tests)
+        # Mbed TLS also by its own functions, without PSA.
+        set(variants 17 20)
+        if(JPLCZ_RELOCO_HAS_MBEDTLS_SSL AND JPLCZ_RELOCO_MBEDTLS_DIRECT_INCLUDE_DIR)
+            list(APPEND variants 17_direct)
+        endif()
+        foreach(variant ${variants})
+            string(REPLACE "_direct" "" standard ${variant})
+            set(target jplcz_reloco_io_tls_cxx${variant}_tests)
             add_executable(${target} tests/test_io_tls.cpp)
             target_link_libraries(${target} PRIVATE jplcz_reloco GTest::gtest_main)
             set_target_properties(${target} PROPERTIES
@@ -771,6 +784,9 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
                 target_link_libraries(${target} PRIVATE ${JPLCZ_RELOCO_MBEDTLS_SSL_LIBRARY}
                     ${JPLCZ_RELOCO_MBEDTLS_X509_LIBRARY} ${JPLCZ_RELOCO_MBEDTLS_LIBRARY})
                 target_compile_definitions(${target} PRIVATE RELOCO_TEST_TLS_MBEDTLS=1)
+                if(NOT variant STREQUAL standard)
+                    target_compile_definitions(${target} PRIVATE RELOCO_CRYPTO_MBEDTLS_DIRECT=1)
+                endif()
             endif()
             if(standard EQUAL 20 AND JPLCZ_RELOCO_HAS_BOTAN_TLS)
                 target_include_directories(${target} SYSTEM PRIVATE ${JPLCZ_RELOCO_BOTAN_INCLUDE_DIR})
@@ -785,7 +801,7 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
                 target_link_libraries(${target} PRIVATE "-framework Security" "-framework CoreFoundation")
             endif()
             jplcz_reloco_enable_warnings(${target})
-            gtest_discover_tests(${target} TEST_PREFIX "Cxx${standard}.")
+            gtest_discover_tests(${target} TEST_PREFIX "Cxx${variant}.")
         endforeach()
     endif()
 
@@ -828,6 +844,8 @@ if(JPLCZ_RELOCO_BUILD_TESTS)
         tests/test_io_iocp.cpp
         tests/test_io_channel.cpp
         tests/test_io_buffered.cpp
+        tests/test_io_dns.cpp
+        tests/test_mqtt.cpp
         tests/test_io_sockets.cpp
         tests/test_io_copy.cpp
         tests/test_io_interval.cpp

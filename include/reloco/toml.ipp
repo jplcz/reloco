@@ -920,3 +920,317 @@ RELOCO_API result<json> toml_reader::read_json_value_with(const data_event &firs
   };
   return detail::json_impl::build(*this, alloc, parse_float, json_cbor_tags::error, decode, &first);
 }
+
+// ---- writer -------------------------------------------------------------------------------------------------------
+
+namespace detail {
+
+/** @brief Writes a document from a `json` object. It walks the tree along its links, without recursion or a stack. */
+class RELOCO_POINTER toml_printer {
+public:
+  toml_printer(data_sink out RELOCO_LIFETIMEBOUND, json_float_formatter format_float) noexcept
+      : out_(out), format_float_(format_float) {}
+
+  [[nodiscard]] result<void> document(const json &root) noexcept {
+    body(root);
+    // Where the walk is: a table whose own lines are written, or an array of tables.
+    value_ptr<const json> at(std::addressof(root));
+    RELOCO_UNSAFE("at is always root or an entry under it, none of which changes meanwhile") {
+      while (status_) {
+        value_ptr<const json> next(table_from(json_impl::first_in(*at)).as_ptr());
+        while (!next && at.get() != std::addressof(root)) {
+          next = table_from(json_impl::next_after(*at)).as_ptr();
+          if (!next) {
+            at = json_impl::container_of(*at);
+          }
+        }
+        if (!next) {
+          break;
+        }
+        at = next;
+        if (at->is_object()) {
+          header(root, *at);
+          body(*at);
+        }
+      }
+    }
+    return status_;
+  }
+
+private:
+  /** @brief An array that is written as `[[...]]`. */
+  [[nodiscard]] static bool is_table_array(const json &v) noexcept {
+    if (!v.is_array() || v.empty()) {
+      return false;
+    }
+    for (const json &e : v) {
+      if (!e.is_object()) {
+        return false;
+      }
+    }
+    return true;
+  }
+  /** @brief The first value from @p v on that gets a header of its own. */
+  [[nodiscard]] static optional<const json &> table_from(optional<const json &> v RELOCO_LIFETIMEBOUND) noexcept {
+    while (v && !v->is_object() && !is_table_array(*v)) {
+      v = json_impl::next_after(*v);
+    }
+    return v;
+  }
+  [[nodiscard]] static bool in_array(const json &v) noexcept {
+    RELOCO_UNSAFE("callers pass an entry of a live value") { return json_impl::container_of(v)->is_array(); }
+  }
+
+  void emit(string_view text) noexcept {
+    if (status_) {
+      status_ = out_(text.as_bytes());
+    }
+  }
+  void fail(error e) noexcept {
+    if (status_) {
+      status_ = reloco::unexpected(e);
+    }
+  }
+
+  /** @brief The lines of a table: all of it that has no header of its own. */
+  void body(const json &table) noexcept {
+    for (auto e = json_impl::first_in(table); e && status_; e = json_impl::next_after(*e)) {
+      if (e->is_null() || e->is_object() || is_table_array(*e)) {
+        continue;
+      }
+      key(json_impl::key_of(*e));
+      emit(" = ");
+      value(*e);
+      emit("\n");
+      empty_ = false;
+    }
+  }
+
+  /** @brief `[a.b]` or `[[a.b]]`, unless the tables in it say all there is to say. */
+  void header(const json &root, const json &table) noexcept {
+    const bool element = in_array(table);
+    if (!element) {
+      bool lines = false;
+      for (auto e = json_impl::first_in(table); e; e = json_impl::next_after(*e)) {
+        lines = lines || !(e->is_null() || e->is_object() || is_table_array(*e));
+      }
+      if (!lines && table_from(json_impl::first_in(table))) {
+        return;
+      }
+    }
+    emit(empty_ ? "" : "\n");
+    emit(element ? "[[" : "[");
+    // The links lead upwards: count the keys, then climb again for each one.
+    std::size_t depth = 0;
+    RELOCO_UNSAFE("table is an entry under root, so the climb ends there") {
+      for (value_ptr<const json> v(std::addressof(table)); v.get() != std::addressof(root);
+           v = json_impl::container_of(*v)) {
+        depth += in_array(*v) ? 0U : 1U;
+      }
+      for (std::size_t up = depth; up != 0; --up) {
+        std::size_t left = up;
+        value_ptr<const json> v(std::addressof(table));
+        while (in_array(*v) || --left != 0) {
+          v = json_impl::container_of(*v);
+        }
+        key(json_impl::key_of(*v));
+        emit(up == 1 ? "" : ".");
+      }
+    }
+    emit(element ? "]]\n" : "]\n");
+    empty_ = false;
+  }
+
+  /** @brief @p top on one line. */
+  void value(const json &top) noexcept {
+    value_ptr<const json> at(std::addressof(top));
+    RELOCO_UNSAFE("at is always top or an entry under it, none of which changes meanwhile") {
+      for (;;) {
+        begin(*at);
+        value_ptr<const json> next(entry(json_impl::first_in(*at)).as_ptr());
+        const bool first = static_cast<bool>(next);
+        while (!next && status_) {
+          end(*at);
+          if (at.get() == std::addressof(top)) {
+            return;
+          }
+          next = entry(json_impl::next_after(*at)).as_ptr();
+          if (!next) {
+            at = json_impl::container_of(*at);
+          }
+        }
+        if (!status_) {
+          return;
+        }
+        if (!first) {
+          emit(", ");
+        }
+        at = next;
+        if (!in_array(*at)) {
+          key(json_impl::key_of(*at));
+          emit(" = ");
+        }
+      }
+    }
+  }
+  /** @brief The first entry from @p v on that can be written. */
+  [[nodiscard]] optional<const json &> entry(optional<const json &> v RELOCO_LIFETIMEBOUND) noexcept {
+    while (v && v->is_null()) {
+      if (in_array(*v)) {
+        fail(error::unsupported_operation);
+        return nullopt;
+      }
+      v = json_impl::next_after(*v);
+    }
+    return v;
+  }
+  void begin(const json &v) noexcept {
+    switch (v.type()) {
+    case json_type::boolean:
+      emit(v.get<bool>().value_or(false) ? "true" : "false");
+      break;
+    case json_type::number_integer:
+    case json_type::number_unsigned:
+      integer(v);
+      break;
+    case json_type::number_float:
+      floating(v.float_bits().value_or(0));
+      break;
+    case json_type::text:
+      quoted(v.get<string_view>().value_or(string_view()));
+      break;
+    case json_type::binary:
+      bytes(v.get<span<const std::byte>>().value_or(span<const std::byte>()));
+      break;
+    case json_type::array:
+      emit("[");
+      break;
+    case json_type::object:
+      emit("{");
+      break;
+    default:
+      break;
+    }
+  }
+  void end(const json &v) noexcept { emit(v.is_array() ? "]" : v.is_object() ? "}" : ""); }
+
+  void integer(const json &v) noexcept {
+    const bool negative = !v.is_number_unsigned() && v.get<std::int64_t>().value_or(0) < 0;
+    std::uint64_t left = negative ? 0U - static_cast<std::uint64_t>(v.get<std::int64_t>().value_or(0))
+                                  : v.get<std::uint64_t>().value_or(0);
+    array<char, 20> digits{};
+    std::size_t at = digits.size();
+    do {
+      --at;
+      digits[at] = static_cast<char>('0' + left % 10U);
+      left /= 10U;
+    } while (left != 0);
+    emit(negative ? "-" : "");
+    emit(string_view(digits.as_span().subspan(at)));
+  }
+  void floating(std::uint64_t bits) noexcept {
+    constexpr std::uint64_t infinity = 0x7FF0000000000000ULL;
+    if ((bits & infinity) == infinity) {
+      emit(bits << 12U != 0 ? "nan" : bits >> 63U != 0 ? "-inf" : "inf");
+      return;
+    }
+    array<char, json_int_float_chars> text{};
+    const auto size = format_float_ == nullptr ? json_format_double_int(bits, text.as_span())
+                                               : result<std::size_t>(format_float_(bits, text.as_span()));
+    if (!size || *size == 0 || *size > text.size()) {
+      fail(size ? error::capacity_exceeded : size.error());
+      return;
+    }
+    emit(string_view(text.as_span().first(*size)));
+  }
+  void bytes(span<const std::byte> data) noexcept {
+    emit("\"");
+    array<char, 64> chunk{};
+    while (!data.empty() && status_) {
+      const span<const std::byte> piece = data.first(data.size() < 48 ? data.size() : 48);
+      const auto written = base64_encode(piece, chunk.as_span(), base64_variant::url_unpadded);
+      if (!written) {
+        fail(written.error());
+        return;
+      }
+      emit(string_view(chunk.as_span().first(*written)));
+      data = data.subspan(piece.size());
+    }
+    emit("\"");
+  }
+
+  void key(string_view k) noexcept {
+    bool bare = !k.empty();
+    for (const char c : k) {
+      bare = bare && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-');
+    }
+    if (bare) {
+      emit(k);
+    } else {
+      quoted(k);
+    }
+  }
+  void quoted(string_view s) noexcept {
+    if (!s.is_valid_utf8()) {
+      fail(error::invalid_argument);
+      return;
+    }
+    emit("\"");
+    std::size_t begin = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+      const auto c = static_cast<unsigned char>(s[i]);
+      if (c >= 0x20 && c != 0x7F && c != '"' && c != '\\') {
+        continue;
+      }
+      emit(s.substr(begin, i - begin));
+      begin = i + 1U;
+      escaped(c);
+    }
+    emit(s.substr(begin));
+    emit("\"");
+  }
+  void escaped(unsigned char c) noexcept {
+    constexpr string_view hex("0123456789abcdef");
+    array<char, 6> out{'\\', 'u', '0', '0', hex[c >> 4U], hex[c & 15U]};
+    std::size_t size = 2;
+    switch (c) {
+    case '"':
+    case '\\':
+      out[1] = static_cast<char>(c);
+      break;
+    case '\b':
+      out[1] = 'b';
+      break;
+    case '\t':
+      out[1] = 't';
+      break;
+    case '\n':
+      out[1] = 'n';
+      break;
+    case '\f':
+      out[1] = 'f';
+      break;
+    case '\r':
+      out[1] = 'r';
+      break;
+    default:
+      size = 6;
+    }
+    emit(string_view(out.as_span().first(size)));
+  }
+
+  data_sink out_;
+  json_float_formatter format_float_;
+  result<void> status_{};
+  bool empty_{true}; ///< Nothing was written yet.
+};
+
+RELOCO_API result<void> write_toml_document(const json &root, data_sink out,
+                                            json_float_formatter format_float) noexcept {
+  if (!root.is_object()) {
+    return reloco::unexpected(error::invalid_argument);
+  }
+  return toml_printer(out, format_float).document(root);
+}
+
+} // namespace detail

@@ -13,8 +13,13 @@
  * auto server = io::mbedtls_tls::server(chain_pem, key_pem);
  * @endcode
  *
- * It needs `MBEDTLS_PSA_CRYPTO_C`, and for a multi-threaded reactor `MBEDTLS_THREADING_C`. For any setting not here,
- * use the library's own functions on `native()`.
+ * It uses the library's PSA functions, unless the library was built without `MBEDTLS_PSA_CRYPTO_C` or the program
+ * defines `RELOCO_CRYPTO_MBEDTLS_DIRECT` (`digest.hpp`). Then it needs `MBEDTLS_CTR_DRBG_C` and `MBEDTLS_ENTROPY_C`,
+ * and goes no further than TLS 1.2, as the library's TLS 1.3 is built on PSA. Mbed TLS 4, and `MBEDTLS_USE_PSA_CRYPTO`,
+ * always mean PSA.
+ *
+ * A multi-threaded reactor needs `MBEDTLS_THREADING_C`. For any setting not here, use the library's own functions on
+ * `native()`.
  */
 
 #include "../allocator.hpp"
@@ -35,7 +40,15 @@
 #include <mbedtls/ssl.h>
 #include <mbedtls/version.h>
 #include <mbedtls/x509_crt.h>
+#if MBEDTLS_VERSION_NUMBER < 0x04000000 && !defined(MBEDTLS_USE_PSA_CRYPTO) &&                                         \
+    (defined(RELOCO_CRYPTO_MBEDTLS_DIRECT) || !defined(MBEDTLS_PSA_CRYPTO_C))
+#define RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA 0
+#include <mbedtls/ctr_drbg.h>
+#include <mbedtls/entropy.h>
+#else
+#define RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA 1
 #include <psa/crypto.h>
+#endif
 #if defined(MBEDTLS_ERROR_C)
 #include <mbedtls/error.h>
 #endif
@@ -256,9 +269,9 @@ public:
       const auto *const bytes = reinterpret_cast<const unsigned char *>(text->data());
 #if MBEDTLS_VERSION_NUMBER < 0x04000000
       const int read =
-          ::mbedtls_pk_parse_key(&state_->key, bytes, text->size() + 1, nullptr, 0, &random_bytes, nullptr);
+          ::mbedtls_pk_parse_key(&state_->key, bytes, text->size() + 1, nullptr, 0, &random_bytes, state_.get());
       const int pair =
-          read != 0 ? read : ::mbedtls_pk_check_pair(&state_->own.pk, &state_->key, &random_bytes, nullptr);
+          read != 0 ? read : ::mbedtls_pk_check_pair(&state_->own.pk, &state_->key, &random_bytes, state_.get());
 #else
       const int read = ::mbedtls_pk_parse_key(&state_->key, bytes, text->size() + 1, nullptr, 0);
       const int pair = read != 0 ? read : ::mbedtls_pk_check_pair(&state_->own.pk, &state_->key);
@@ -351,6 +364,10 @@ private:
         ::mbedtls_x509_crt_init(&trusted);
         ::mbedtls_x509_crt_init(&own);
         ::mbedtls_pk_init(&key);
+#if !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+        ::mbedtls_entropy_init(&entropy);
+        ::mbedtls_ctr_drbg_init(&random);
+#endif
       }
     }
     state(const state &) = delete;
@@ -361,12 +378,30 @@ private:
         ::mbedtls_x509_crt_free(&trusted);
         ::mbedtls_x509_crt_free(&own);
         ::mbedtls_pk_free(&key);
+#if !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+        ::mbedtls_ctr_drbg_free(&random);
+        ::mbedtls_entropy_free(&entropy);
+#endif
       }
+    }
+    /** @brief Makes the library ready for use. */
+    [[nodiscard]] bool begin() noexcept {
+#if RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+      RELOCO_UNSAFE("may be called again") { return ::psa_crypto_init() == PSA_SUCCESS; }
+#else
+      RELOCO_UNSAFE("they are this object's own, which does not move") {
+        return ::mbedtls_ctr_drbg_seed(&random, &::mbedtls_entropy_func, &entropy, nullptr, 0) == 0;
+      }
+#endif
     }
     ::mbedtls_ssl_config config{};
     ::mbedtls_x509_crt trusted{};
     ::mbedtls_x509_crt own{};
     ::mbedtls_pk_context key{};
+#if !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+    ::mbedtls_entropy_context entropy{};
+    ::mbedtls_ctr_drbg_context random{};
+#endif
     allocator_ref alloc;
     vector<string> names;
     array<const char *, 9> protocols{}; // null after the last one
@@ -384,25 +419,35 @@ private:
     (*s)->server = server;
     RELOCO_UNSAFE("the configuration is the state's own") {
       ::mbedtls_ssl_config *const c = &(*s)->config;
-      if (::psa_crypto_init() != PSA_SUCCESS ||
+      if (!(*s)->begin() ||
           ::mbedtls_ssl_config_defaults(c, server ? MBEDTLS_SSL_IS_SERVER : MBEDTLS_SSL_IS_CLIENT,
                                         MBEDTLS_SSL_TRANSPORT_STREAM, MBEDTLS_SSL_PRESET_DEFAULT) != 0) {
         return reloco::unexpected(error::allocation_failed);
       }
 #if MBEDTLS_VERSION_NUMBER < 0x04000000
-      ::mbedtls_ssl_conf_rng(c, &random_bytes, nullptr);
+      ::mbedtls_ssl_conf_rng(c, &random_bytes, s->get());
 #endif
       ::mbedtls_ssl_conf_min_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
+#if !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+      ::mbedtls_ssl_conf_max_tls_version(c, MBEDTLS_SSL_VERSION_TLS1_2);
+#endif
       ::mbedtls_ssl_conf_authmode(c, server ? MBEDTLS_SSL_VERIFY_NONE : MBEDTLS_SSL_VERIFY_REQUIRED);
     }
     return mbedtls_tls(std::move(*s));
   }
 
 #if MBEDTLS_VERSION_NUMBER < 0x04000000 // later versions do this themselves
-  static int random_bytes(void *, unsigned char *out, std::size_t size) noexcept {
+  /** @brief @p of is the `state`, which outlives all that asks for random bytes. */
+  static int random_bytes([[maybe_unused]] void *of, unsigned char *out, std::size_t size) noexcept {
+#if RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
     RELOCO_UNSAFE("the library calls this with room for size bytes") {
       return ::psa_generate_random(out, size) == PSA_SUCCESS ? 0 : MBEDTLS_ERR_SSL_INTERNAL_ERROR;
     }
+#else
+    RELOCO_UNSAFE("the library calls this with the state and room for size bytes, and locks the generator itself") {
+      return ::mbedtls_ctr_drbg_random(&static_cast<state *>(of)->random, out, size);
+    }
+#endif
   }
 #endif
 

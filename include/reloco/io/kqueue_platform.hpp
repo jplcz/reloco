@@ -14,14 +14,16 @@
  * `EV_EOF` is reported as `hangup`, `EV_ERROR` as `error`. Wakeups use `EVFILT_USER` where the system has it, a
  * pipe otherwise.
  *
- * One watch per descriptor (a second one would replace the first's registration). Cancel a watch before
- * closing its descriptor.
+ * One watch per descriptor and filter, so a read and a write may wait at the same time (another watch for the same
+ * filter would replace the first's registration). Cancel an armed watch before closing its descriptor. A oneshot watch
+ * that has fired may stay.
  *
  * `basic_kqueue_platform<MaxEvents>` takes up to `MaxEvents` events per `kevent`; the buffer lives in the
  * reactor, not on the stack.
  */
 
 #include "../array.hpp"
+#include "detail/fd_claims.hpp"
 #include "posix.hpp"
 #include "reactor.hpp"
 
@@ -107,12 +109,13 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
 #else
     posix_wakeup wakeup{};
 #endif
+    detail::fd_claims claims{};
     array<struct ::kevent, MaxEvents> events{};
   };
 
   struct watch_data {
     int fd{-1};
-    interest registered{}; // the filters currently in the kqueue
+    array<detail::fd_claim, 3> filters{}; // those currently in the kqueue: reading, writing, priority
     trigger how{trigger::level};
   };
 
@@ -159,7 +162,6 @@ template <std::size_t MaxEvents = RELOCO_IO_MAX_EVENTS> struct basic_kqueue_plat
     }
     watch_data &d = w.platform_data();
     d.fd = fd;
-    d.registered = interest();
     d.how = how;
     if (auto r = update(b, w, what, how); !r) {
       remove_all(b, d);
@@ -247,33 +249,31 @@ private:
     return rc;
   }
 
-  /** @brief One filter: add/enable it if wanted, delete it if registered and no longer wanted. */
+  /** @brief One filter, the one numbered @p at: add/enable it if wanted, delete it if registered and no longer
+   * wanted. */
   template <typename Watch>
-  static result<void> set_filter(backend_type &b, Watch &w, int filter, unsigned fflags, io_events bit, interest what,
+  static result<void> set_filter(backend_type &b, Watch &w, std::size_t at, int filter, unsigned fflags, bool want,
                                  trigger how) noexcept {
     watch_data &d = w.platform_data();
-    const bool want = what.any_of(bit);
-    const bool have = d.registered.any_of(bit);
-    if (!want && !have) {
+    detail::fd_claim &claim = d.filters[at];
+    if (!want) {
+      remove(b, d, at, filter);
       return {};
     }
-    unsigned flags = EV_DELETE;
-    if (want) {
-      flags = EV_ADD | EV_ENABLE;
-      if (how == trigger::edge) {
-        flags |= EV_CLEAR;
-      } else if (how == trigger::oneshot) {
-        flags |= EV_DISPATCH;
-      }
+    unsigned flags = EV_ADD | EV_ENABLE;
+    if (how == trigger::edge) {
+      flags |= EV_CLEAR;
+    } else if (how == trigger::oneshot) {
+      flags |= EV_DISPATCH;
     }
 
     const struct ::kevent ev =
         detail::kq::make_event(detail::kq::fd_ident(d.fd), filter, flags, fflags, static_cast<watch_base *>(&w));
 
-    if (apply(b, ev) != 0 && (want || errno != ENOENT)) {
+    if (apply(b, ev) != 0) {
       return reloco::unexpected(detail::posix::last_error());
     }
-    d.registered = want ? (d.registered | bit) : d.registered.without(bit);
+    b.claims.take(claim, d.fd, static_cast<unsigned>(at));
     return {};
   }
 
@@ -283,27 +283,27 @@ private:
       return reloco::unexpected(error::unsupported_operation);
     }
 #endif
-    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_READ, 0, io_events::readable(), what, how));
-    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_WRITE, 0, io_events::writable(), what, how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, 0, EVFILT_READ, 0, what.any_of(io_events::readable()), how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, 1, EVFILT_WRITE, 0, what.any_of(io_events::writable()), how));
 #if defined(EVFILT_EXCEPT) && defined(NOTE_OOB)
-    RELOCO_RETURN_IF_ERROR(set_filter(b, w, EVFILT_EXCEPT, NOTE_OOB, io_events::priority(), what, how));
+    RELOCO_RETURN_IF_ERROR(set_filter(b, w, 2, EVFILT_EXCEPT, NOTE_OOB, what.any_of(io_events::priority()), how));
 #endif
     return {};
   }
 
+  static void remove(backend_type &b, watch_data &d, std::size_t at, int filter) noexcept {
+    if (d.filters[at].held()) {
+      b.claims.drop(d.filters[at]);
+      // EBADF/ENOENT: already gone
+      (void)apply(b, detail::kq::make_event(detail::kq::fd_ident(d.fd), filter, EV_DELETE, 0, nullptr));
+    }
+  }
   static void remove_all(backend_type &b, watch_data &d) noexcept {
-    const auto drop = [&b, &d](int filter, io_events bit) noexcept {
-      if (d.registered.any_of(bit)) {
-        // EBADF/ENOENT: already gone
-        (void)apply(b, detail::kq::make_event(detail::kq::fd_ident(d.fd), filter, EV_DELETE, 0, nullptr));
-      }
-    };
-    drop(EVFILT_READ, io_events::readable());
-    drop(EVFILT_WRITE, io_events::writable());
+    remove(b, d, 0, EVFILT_READ);
+    remove(b, d, 1, EVFILT_WRITE);
 #if defined(EVFILT_EXCEPT) && defined(NOTE_OOB)
-    drop(EVFILT_EXCEPT, io_events::priority());
+    remove(b, d, 2, EVFILT_EXCEPT);
 #endif
-    d.registered = interest();
   }
 
   [[nodiscard]] static io_events from_kevent(const struct ::kevent &ev) noexcept {

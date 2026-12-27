@@ -480,7 +480,7 @@ auto r = reloco::read_json(R"({"gain":0.1,"load":1.5})", s); // gain.raw() == 65
 
 ## TOML
 
-`<reloco/toml.hpp>` reads TOML 1.1 configuration files into the same types:
+`<reloco/toml.hpp>` reads TOML 1.1 configuration files into the same types, and writes them:
 
 ```cpp
 struct settings {
@@ -498,7 +498,11 @@ auto doc = reloco::toml_document::parse(text, alloc, where);        // where.lin
 ```
 
 Dates and times are strings, as written. A key defined twice is `error::already_exists`; any other mistake in the text is
-`error::bad_message`. Fractions need `RELOCO_ENABLE_FLOAT`, or a `fixed_point` field. There is no TOML writer.
+`error::bad_message`. Fractions need `RELOCO_ENABLE_FLOAT`, or a `fixed_point` field.
+
+`write_toml(s, out)` writes a type or a `json` object as TOML 1.0: simple values first, then `[tables]` and `[[arrays of
+tables]]`. TOML has no null: such members are left out, and one in an array is `error::unsupported_operation`. Comments of
+a file that was read are not kept.
 
 ## Floating point
 

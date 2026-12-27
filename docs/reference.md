@@ -117,6 +117,8 @@ where, not a tutorial.
 | `net/socket.hpp` | `net::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The sockets of the system being built for: `posix/socket.hpp` or `windows/socket.hpp` |
 | `http.hpp` | `http::parse_request`, `parse_response`, `find_head`, `framing_of`, `body_decoder`, `head_writer`, `chunk_header` | HTTP/1.1 messages, parsed and written in the caller's memory |
 | `websocket.hpp` | `websocket::message_reader`, `check_request`, `write_response`, `write_request`, `check_response`, `frame_prefix`, `close_data` | WebSocket handshake, frames, messages and compression in the caller's memory |
+| `mqtt.hpp` | `mqtt::session<InFlight, Incoming>`, `mqtt::event`, `topic_matches` | The client's side of MQTT 3.1.1, without I/O |
+| `net/dns.hpp` | `net::dns::write_query`, `read_response`, `resolver_config` | The messages of DNS that find addresses, and `resolv.conf` |
 | `uuid.hpp` | `uuid`, `uuid_namespace` | UUIDs (RFC 9562): text, versions 4, 5 and 7, and the byte order of GUIDs |
 | `windows/socket.hpp` | `windows::tcp_listener`, `tcp_stream`, `udp_socket`, `resolve` | The same sockets on Winsock, which starts by itself |
 | `windows/error.hpp` | `windows::from_code` | The `error` for a Windows or Winsock error code |
@@ -142,6 +144,15 @@ where, not a tutorial.
 | `hash.hpp` | `hash_one<H>(x)`, `hash_with(hasher, x)`, `hash_value(h, x)`, `hash_traits<T>`, `fnv1a_hasher`, `mix_hasher`, `hash<T, H>` | Rust `Hash`/`Hasher`: type-feeds-hasher split without `std::hash`; deterministic, not HashDoS-resistant (keyed SipHash: `siphash.hpp`), see [hash.md](hash.md) |
 | `crc.hpp` | `crc<Params, Mode>`, `crc_params<...>`, `crc_mode`, `crc8`, `crc16_ccitt_false`, `crc16_xmodem`, `crc16_modbus`, `crc32`, `crc32c`, `crc32_mpeg2`, `crc64_xz`, `crc64_ecma182` | `constexpr` CRC engine for any catalogue CRC of 8-64 bits, bitwise or table-driven, with incremental `update` and zlib-style `resume` |
 | `cobs.hpp` | `cobs_encode`, `cobs_decode`, `write_frame`, `frame_reader<Crc>` | Packets over a serial line: COBS and a CRC, back in step after lost bytes |
+| `serial_link.hpp` | `serial_link<MaxPacket, Window, Crc>` | Packets over a serial line that loses and damages bytes, each delivered once and in order |
+| `galois.hpp` | `gf256<Poly, Generator, Mode>`, `gf_mode` | Arithmetic in GF(2^8), with tables or without |
+| `reed_solomon.hpp` | `reed_solomon<Parity, Field, FirstRoot>` | Corrects damaged bytes, twice as many if it is known where they are |
+| `erasure_code.hpp` | `erasure_encode`, `erasure_update`, `erasure_rebuild`, `erasure_workspace` | Blocks that are lost come back from the others, as in RAID |
+| `secded.hpp` | `secded_encode`, `secded_decode`, `secded_state` | One wrong bit of a word is corrected and two are noticed, as in ECC memory |
+| `bch.hpp` | `bch<M, T>` | Corrects up to `T` wrong bits, as for NAND flash |
+| `digest.hpp` | `sha256`, `sha1`, `hmac_sha256`, `hmac_sha1` and their hashers, `crypto_library` | Digests and HMAC, by your crypto library or reloco's own code |
+| `aead.hpp` | `aes_128_gcm`, `aes_256_gcm`, `chacha20_poly1305`, `nonce_sequence` | Encryption that notices changes, by your crypto library or (ChaCha20-Poly1305) reloco's own code |
+| `hkdf.hpp` | `hkdf_sha256`, `hkdf_extract`, `hkdf_expand` | Keys from a shared secret (RFC 5869) |
 | `random.hpp` | `splitmix64`, `xoshiro256ss`, `pcg32`, `next_u64`, `uniform_below`, `uniform_in`, `uniform_unit`, `bernoulli`, `shuffle` | Small deterministic non-cryptographic generators (UniformRandomBitGenerator-compatible) and unbiased range helpers |
 | `siphash.hpp` | `siphash13_hasher`, `siphash24_hasher`, `basic_siphash_hasher<C, D>`, `siphash_key` | Keyed SipHash hashers for hash tables fed untrusted keys (HashDoS resistance) |
 | `xxhash.hpp` | `xxh64_hasher`, `xxh64(bytes, seed)` | XXH64, bit-identical to the reference xxHash; fast on long inputs |
@@ -214,6 +225,8 @@ where, not a tutorial.
 | `io/tls.hpp`, `io/tls_openssl.hpp`, `io/tls_mbedtls.hpp`, `io/tls_botan.hpp`, `io/tls_schannel.hpp`, `io/tls_keychain.hpp` | `io::tls_stream`, `io::async_handshake`, `io::openssl_tls`, `io::mbedtls_tls`, `io::botan_tls`, `io::schannel_tls`, `io::keychain_client` | TLS on any stream, by OpenSSL, Mbed TLS, Botan, Windows or a session type of your own; include the header of the library you link |
 | `io/https.hpp` | `io::tls_dialer`, `io::serve_https`, `io::https_connection_of` | `https` for `http_client`, and an HTTPS server |
 | `io/websocket.hpp` | `io::async_read_message`, `append_message`, `append_compressed_message` | WebSocket messages from a descriptor or a stream |
+| `io/mqtt.hpp` | `io::mqtt_client`, `mqtt_run`, `run_mqtt` | An MQTT client over TCP or TLS |
+| `io/dns.hpp` | `io::system_resolver`, `dns_lookup`, `resolve`; `connect_host` and `tcp_dialer` with a `resolver_config` | Name lookup on the reactor itself, without threads |
 | `io/sockets.hpp` | `io::tcp_listen`, `udp_bind`, `async_accept`, `async_tcp_connect`, `async_receive_from`, `async_send_to`, `resolve_operation`, `resolve`, `tcp_connector`, `connect_any` | The sockets of `net/socket.hpp` on a reactor, name lookup on a `blocking_pool`, and connecting to whichever address answers first |
 | `io/unix_sockets.hpp` | `io::unix_listen`, `unix_datagram_bind`, `async_unix_connect`, `async_write_with_fds`, `async_read_with_fds`, `async_receive_from`, `async_send`, `async_send_to` | Unix sockets on a reactor: connecting, datagrams, and passing descriptors |
 | `io/file.hpp` | `io::file`, `async_open`, `async_read_at`, `async_write_at`, `async_sync_all`, `async_sync_data`, `async_file_size`, `async_set_file_size`, `async_read_file` | Files on a reactor: requests on `io_uring` and IOCP, a `blocking_pool` elsewhere |
@@ -4374,6 +4387,35 @@ otherwise.
 
 `cobs_encode` and `cobs_decode` are the coding alone.
 
+## `serial_link<MaxPacket, Window, Crc>`
+
+`include/reloco/serial_link.hpp`
+
+The frames of `cobs.hpp` with numbers and acknowledgements: what a serial line loses or damages is sent again, so each
+packet arrives once and in order, in both directions. Give `receive` what the line gave, write what `transmit` makes to
+the line, and call it again at `next_timeout()`. It does no I/O and holds up to `Window` packets of `MaxPacket` bytes.
+
+`send` gives `try_again` while the window is full. When the other end restarts, `receive` says `restarted`, and what it
+had not acknowledged is gone. `attempts()` tells how often the link has tried in vain.
+
+## Error correction
+
+| Header | For | Undoes |
+|---|---|---|
+| `reed_solomon.hpp` | messages of up to 255 bytes with their parity | `Parity / 2` wrong bytes, or `Parity` at known places |
+| `erasure_code.hpp` | many equal blocks: disks, packets | as many lost blocks as there are parity blocks |
+| `bch.hpp` | pages of flash memory | `T` wrong bits |
+| `secded.hpp` | single words in memory | one wrong bit; notices two |
+
+```cpp
+auto parity = reloco::reed_solomon<16>::encode(data);                    // send both
+auto fixed = reloco::reed_solomon<16>::decode(data, parity.as_span());   // result<std::size_t>: how many were wrong
+```
+
+`decode` corrects data and parity in place, and leaves them alone if there is too much damage. Damage beyond the limit can
+also look like a different valid message: add a CRC where that matters. `galois.hpp` has the arithmetic; with
+`gf_mode::bitwise` it needs no tables.
+
 ## `flash_store<Flash>`
 
 `include/reloco/flash_store.hpp`
@@ -4435,6 +4477,24 @@ reloco has its own implementation, which needs nothing but was not reviewed as a
 program's library instead, define one macro in the whole program and link the library: `RELOCO_CRYPTO_OPENSSL`, `_MBEDTLS`,
 `_BOTAN`, `_WOLFSSL`, `_GCRYPT`, `_CNG`, `_COMMONCRYPTO`, or `RELOCO_CRYPTO_CUSTOM_HEADER` for anything else, such as a
 kernel's. reloco never looks for a library by itself. `crypto_library()` names the one in use.
+
+Mbed TLS is used through PSA. For a build of it without PSA (2.x and 3.x), define `RELOCO_CRYPTO_MBEDTLS_DIRECT` instead,
+which calls its older functions; `io/tls_mbedtls.hpp` then does without PSA too, with TLS 1.2 only.
+
+## `aead.hpp`, `hkdf.hpp`
+
+`include/reloco/aead.hpp`, `include/reloco/hkdf.hpp`
+
+```cpp
+reloco::chacha20_poly1305 cipher(key);                        // or aes_256_gcm, with a crypto library
+auto tag = cipher.seal(nonce, message, header);               // encrypts message in place; header is only protected
+auto ok = cipher.open(nonce, message, header, *tag);          // or an error, and message is wiped
+```
+
+- A nonce must never be used twice with the same key: that gives the messages away. `nonce_sequence` counts them.
+- The library is the one of `digest.hpp`. reloco itself has ChaCha20-Poly1305 only: AES without the processor's help
+  leaks its key through timing.
+- `hkdf_sha256(salt, secret, purpose, out)` makes a key from a shared secret; use another `purpose` for each key.
 
 ## `url.hpp`
 
@@ -4564,13 +4624,14 @@ See [CBOR and JSON](cbor-json.md#your-own-types).
 
 `include/reloco/toml.hpp`
 
-Reads TOML 1.1 (and 1.0) configuration files.
+Reads TOML 1.1 (and 1.0) configuration files, and writes 1.0.
 
 - **`read_toml(text, v)`:** into any type `json_serialize.hpp` converts; with a `data_path`, says which value did not
   fit.
 - **`parse_toml(text)`:** as a `json` object.
 - **`toml_document::parse(text, alloc, where)`:** also gives the line and column of an error; `to_json`, or `reader()`
   for its `data_event`s.
+- **`write_toml(v, out)`:** writes a type or a `json` object, to a `string` or a `span<char>`.
 
 See [CBOR and JSON](cbor-json.md#toml).
 
@@ -4608,6 +4669,16 @@ A UUID (RFC 9562), 16 bytes in the order of its text.
 - **`from_guid_bytes`, `to_guid_bytes`:** the order that EFI, GPT and Windows store.
 
 It compares, orders and hashes (`hash.hpp`).
+
+## `mqtt.hpp`
+
+`include/reloco/mqtt.hpp`
+
+The client's side of MQTT 3.1.1 in memory. Each function of `mqtt::session` writes one packet; `receive` takes one and
+gives an `event`, which is then `answer`ed. On a reactor, use [`io/mqtt.hpp`](io-reactor.md#mqtt) instead.
+
+For `at_least_once` and `exactly_once`, keep the message until the event `published`, and give it to `publish_again` on
+the next connection. `topic_matches(filter, topic)` tells which subscription a message belongs to.
 
 ## `websocket.hpp`
 

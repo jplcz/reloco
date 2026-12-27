@@ -5,7 +5,8 @@
 #pragma once
 
 /** @file toml.hpp
- * @brief Reads TOML 1.1 configuration files (and so TOML 1.0) into a `json` value, or straight into your own types.
+ * @brief Reads TOML 1.1 configuration files (and so TOML 1.0) into a `json` value, or straight into your own types, and
+ * writes them.
  *
  * @code
  * struct settings {
@@ -22,6 +23,9 @@
  * if (!doc)
  *   log("line %zu, column %zu: %s", where.line, where.column, reloco::error_name(doc.error()));
  * auto config = doc->to_json(alloc);
+ *
+ * reloco::string text(alloc);
+ * auto saved = reloco::write_toml(s, text, alloc);                       // for people to read, and TOML 1.0
  * @endcode
  *
  * - Tables become objects, in the order in which they first appear. Dates and times become strings, as they are
@@ -34,9 +38,20 @@
  * Errors: `error::bad_message` for text that is not TOML, `error::already_exists` for a key or table defined twice,
  * `error::out_of_range` for an integer over 64 bits, `error::capacity_exceeded` for nesting deeper than
  * `data_max_depth` or a text of 4 GiB. Nothing recurses. Memory comes only from the allocator given.
+ *
+ * `write_toml` writes a type or a `json` object as TOML 1.0: simple values first, then `[tables]` and `[[arrays of
+ * tables]]`, in their order. Arrays with anything but tables in them go on one line.
+ *
+ * - TOML has no null: an entry that is null, such as an empty `optional`, is left out. In an array it is
+ *   `error::unsupported_operation`.
+ * - Bytes become base64url text, as in JSON. Dates that were read come back as strings.
+ * - Comments and layout of a file that was read are not kept.
+ * - Integers over 2^63 - 1 are written, and read by reloco, but other programs may refuse them.
  */
 
 #include "allocator.hpp"
+#include "array.hpp"
+#include "base64.hpp"
 #include "data_event.hpp"
 #include "default_allocator.hpp"
 #include "error.hpp"
@@ -54,6 +69,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 #include <utility>
 
 namespace reloco {
@@ -221,6 +237,44 @@ template <typename T>
   }
   toml_reader r = detail::reader_of_text(*doc);
   return read_data(r, v, where, alloc);
+}
+
+namespace detail {
+[[nodiscard]] RELOCO_API result<void> write_toml_document(const json &root, data_sink out,
+                                                          json_float_formatter format_float) noexcept;
+
+template <typename T> [[nodiscard]] result<void> write_toml_to(const T &v, data_sink out, allocator_ref work) noexcept {
+  if constexpr (std::is_same_v<T, json>) {
+    return write_toml_document(v, out, json_default_float_formatter);
+  } else {
+    const auto tree = json::try_from(v, work);
+    if (!tree) {
+      return reloco::unexpected(tree.error());
+    }
+    return write_toml_document(*tree, out, json_default_float_formatter);
+  }
+}
+} // namespace detail
+
+/**
+ * @brief Appends @p v, a `json` object or a type `json_serialize.hpp` can convert to one, to @p out as a TOML document.
+ * `invalid_argument` if it is not an object, or has text that is not UTF-8. For a type, @p work holds a `json` of it
+ * meanwhile.
+ */
+template <typename T>
+[[nodiscard]] result<void> write_toml(const T &v, string &out, allocator_ref work = default_allocator()) noexcept {
+  string_sink sink(out);
+  return detail::write_toml_to(v, sink, work);
+}
+/** @brief Writes it into @p out; its length, or `capacity_exceeded`. */
+template <typename T>
+[[nodiscard]] result<std::size_t> write_toml(const T &v, span<char> out,
+                                             allocator_ref work = default_allocator()) noexcept {
+  buffer_sink sink(out.as_writable_bytes());
+  if (auto r = detail::write_toml_to(v, sink, work); !r) {
+    return reloco::unexpected(r.error());
+  }
+  return sink.size();
 }
 
 #if RELOCO_SHARED_PROVIDE_DEFINITIONS

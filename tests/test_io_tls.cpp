@@ -535,6 +535,12 @@ TYPED_TEST(IoTlsTest, CutAndGarbage) {
     this->pair.first().start_read(
         read, buf, [&n](result<std::size_t> g) noexcept { *n = g ? *g : 0; }, reloco::nullopt);
     EXPECT_TRUE(this->r.run());
+#if defined(RELOCO_TEST_TLS_MBEDTLS) && !RELOCO_DETAIL_MBEDTLS_TLS_HAS_PSA
+    if (std::is_same_v<typename TypeParam::server, io::mbedtls_tls>) {
+      EXPECT_EQ(*n, 0U); // Mbed TLS says nothing here when it goes no further than TLS 1.2
+      return;
+    }
+#endif
     EXPECT_EQ(*n, 7U);
     EXPECT_EQ(buf[0], std::byte{21}); // an alert
   }

@@ -18,9 +18,12 @@
 
 #include <atomic>
 #include <cstddef>
+#include <memory>
 #include <thread>
+#include <vector>
 
 #include <fcntl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 namespace {
@@ -401,6 +404,92 @@ TEST(IoEpollPlatform, OneWatchPerDescriptor) {
   p.put();
   EXPECT_EQ(ran(r.poll()), 1U);
   (void)a.cancel();
+}
+#endif
+
+#if RELOCO_IO_HAS_POSIX
+// A read and a write that wait for one descriptor at the same time.
+TYPED_TEST(IoPlatformTest, BothDirections) {
+  RELOCO_UNSAFE("test code: descriptors and buffers are live and sized for the calls") {
+    auto &r = this->reactor_;
+    reloco::array<int, 2> ends{};
+    ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM, 0, ends.data()), 0);
+    const int here = ends[0];
+    const int there = ends[1];
+    for (const int fd : {here, there}) {
+      ASSERT_EQ(::fcntl(fd, F_SETFL, O_NONBLOCK), 0);
+    }
+    std::vector<char> bytes(1U << 16U, 'x');
+    while (::write(here, bytes.data(), bytes.size()) > 0) {
+    }
+    {
+      const test_cell<int> reads{0};
+      const test_cell<int> writes{0};
+      typename TestFixture::reactor::watch in, out;
+      in.on_ready([&reads](io_events) noexcept { ++*reads; });
+      out.on_ready([&writes](io_events) noexcept { ++*writes; });
+      ASSERT_TRUE(in.arm(r, here, readable, trigger::oneshot));
+      ASSERT_TRUE(out.arm(r, here, writable, trigger::oneshot));
+      ASSERT_TRUE(r.poll());
+      EXPECT_EQ(*reads + *writes, 0);
+      ASSERT_EQ(::write(there, "x", 1), 1);
+      ASSERT_TRUE(r.run_one());
+      EXPECT_EQ(*reads, 1);
+      EXPECT_EQ(*writes, 0);
+      while (::read(there, bytes.data(), bytes.size()) > 0) {
+      }
+      ASSERT_TRUE(r.run_one());
+      EXPECT_EQ(*writes, 1);
+      // The other way around, by rearming.
+      (void)out.cancel();
+      ASSERT_TRUE(in.rearm(writable, trigger::oneshot));
+      ASSERT_TRUE(r.run_one());
+      EXPECT_EQ(*reads, 2);
+    }
+    (void)::close(here);
+    (void)::close(there);
+  }
+}
+
+// A oneshot watch that has fired may stay while its descriptor is closed and the number is used again.
+TYPED_TEST(IoPlatformTest, ReusedDescriptor) {
+  RELOCO_UNSAFE("test code: descriptors and buffers are live and sized for the calls") {
+    auto &r = this->reactor_;
+    const test_cell<int> runs{0};
+    auto old = std::make_unique<typename TestFixture::reactor::watch>();
+    auto again = std::make_unique<typename TestFixture::reactor::watch>();
+    typename TestFixture::reactor::watch fresh;
+    for (auto *w : {old.get(), again.get(), &fresh}) {
+      w->on_ready([&runs](io_events) noexcept { ++*runs; });
+    }
+    int number = -1;
+    {
+      test_pipe p;
+      number = p.rd;
+      p.put();
+      ASSERT_TRUE(old->arm(r, p.rd, readable, trigger::oneshot));
+      ASSERT_TRUE(r.run_one());
+    }
+    {
+      test_pipe p;
+      ASSERT_EQ(p.rd, number);
+      ASSERT_TRUE(again->arm(r, p.rd, readable, trigger::oneshot));
+      p.put();
+      ASSERT_TRUE(r.run_one());
+    }
+    test_pipe p;
+    ASSERT_EQ(p.rd, number);
+    ASSERT_TRUE(again->rearm(readable, trigger::oneshot)); // means the new pipe
+    p.put();
+    ASSERT_TRUE(r.run_one());
+    EXPECT_EQ(*runs, 3);
+    (void)again->cancel();
+    ASSERT_TRUE(fresh.arm(r, p.rd, readable, trigger::level));
+    old.reset(); // takes away nothing of fresh
+    again.reset();
+    EXPECT_EQ(ran(r.poll()), 1U);
+    (void)fresh.cancel();
+  }
 }
 #endif
 

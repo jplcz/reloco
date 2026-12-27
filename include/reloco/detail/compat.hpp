@@ -585,3 +585,11 @@
 #else
 #define RELOCO_ATTR_ALLOC_ALIGN(pos, reason) RELOCO_UNSAFE_ATTR(reason)
 #endif
+
+/** @def RELOCO_NOINLINE
+ * @brief Keeps a function's locals out of the stack frame of its caller. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define RELOCO_NOINLINE __declspec(noinline)
+#else
+#define RELOCO_NOINLINE __attribute__((noinline))
+#endif

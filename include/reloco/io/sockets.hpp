@@ -786,21 +786,31 @@ private:
   typename Reactor::strand_closer closer_{strand_}; // destroyed first: the callbacks use several members
 };
 
+namespace detail {
+/** @brief The operation that looks up names with a @p Source: `resolve_operation`, or that of `dns.hpp`. */
+template <typename Reactor, typename Source> struct lookup_with;
+template <typename Reactor> struct lookup_with<Reactor, blocking_pool> {
+  using type = resolve_operation<Reactor>;
+};
+} // namespace detail
+
 /**
- * @brief Connects to a server by name: looks it up on a thread of a `blocking_pool` and connects to whichever of its
- * addresses answers first (`resolve_operation`, then `tcp_connector`). One connection at a time.
+ * @brief Connects to a server by name: looks it up and connects to whichever of its addresses answers first
+ * (`tcp_connector`). One connection at a time.
  *
- * A lookup that has begun cannot be interrupted: a cancellation, or the destructor, waits until the system's resolver
- * gives up.
+ * With a `blocking_pool`, a thread of it asks the system's resolver (`resolve_operation`). A lookup that has begun
+ * cannot be interrupted: a cancellation, or the destructor, waits until the resolver gives up. With a
+ * `net::dns::resolver_config`, the reactor asks the servers itself (`dns_lookup` of `dns.hpp`, to be included), which
+ * needs no thread and ends at once.
  */
-template <typename Reactor> class host_connector {
+template <typename Reactor, typename Source = blocking_pool> class host_connector {
 public:
   using stream = reloco::net::tcp_stream;
   using handler_type = inplace_function<void(result<stream>), RELOCO_IO_HANDLER_CAPACITY>;
   using cancel_signal = typename Reactor::cancel_signal;
 
-  host_connector(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND) noexcept
-      : stop_(r), done_(r), connector_(r), lookup_(r, pool) {
+  host_connector(const Reactor &r RELOCO_LIFETIMEBOUND, const Source &names RELOCO_LIFETIMEBOUND) noexcept
+      : stop_(r), done_(r), connector_(r), lookup_(r, names) {
     // The handlers reach this connector through a raw pointer, as its members hold them (Rust: Pin + Drop).
     RELOCO_UNSAFE("a connector does not move, and what holds its handlers dies with it, so they never run on a dead "
                   "one") {
@@ -884,7 +894,7 @@ private:
   typename Reactor::completion done_;
   typename Reactor::cancel_slot slot_{};
   tcp_connector<Reactor> connector_;
-  resolve_operation<Reactor> lookup_;
+  typename detail::lookup_with<Reactor, Source>::type lookup_;
 };
 
 } // namespace reloco::io
@@ -906,14 +916,14 @@ struct RELOCO_UNSAFE(
 template <typename Platform>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic")
     is_sync<io::tcp_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform>
+template <typename Platform, typename Source>
 struct RELOCO_UNSAFE(
     "a lookup and a tcp_connector, both Send, that run one after the other, each step begun by the last "
     "one's handler; the handler is Send (start requires it)")
-    is_send<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform>
+    is_send<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>, Source>> : std::true_type {};
+template <typename Platform, typename Source>
 struct RELOCO_UNSAFE("shared access only reads busy(), an atomic, and emits a signal")
-    is_sync<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+    is_sync<io::host_connector<io::basic_reactor<Platform, io::multi_threaded>, Source>> : std::true_type {};
 
 } // namespace reloco
 
@@ -1055,45 +1065,45 @@ connect_any(const Reactor &r RELOCO_LIFETIMEBOUND, vector<reloco::net::socket_ad
   return connect_any_awaiter<Reactor>(r, std::move(to), cancel.as_ptr());
 }
 
-/** @brief Awaitable of `connect_host`: one run of a `host_connector`. */
-template <typename Reactor> class [[nodiscard]] RELOCO_OWNER connect_host_awaiter {
+/** @brief Awaitable of `connect_host`, and of `resolve` with DNS: one run of an @p Operation, a `host_connector` or a
+ * `dns_lookup`, which yields a @p Value. */
+template <typename Reactor, typename Operation, typename Source, typename Value>
+class [[nodiscard]] RELOCO_OWNER host_awaiter {
 public:
-  using stream = reloco::net::tcp_stream;
-
-  connect_host_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND,
-                       string host, std::uint16_t port,
-                       value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
-      : host_(std::move(host)), port_(port), cancel_(cancel), connector_(r, pool) {}
-  connect_host_awaiter(const connect_host_awaiter &) = delete;
-  connect_host_awaiter &operator=(const connect_host_awaiter &) = delete;
+  host_awaiter(const Reactor &r RELOCO_LIFETIMEBOUND, const Source &names RELOCO_LIFETIMEBOUND, string host,
+               std::uint16_t port,
+               value_ptr<const typename Reactor::cancel_signal> cancel RELOCO_LIFETIMEBOUND) noexcept
+      : host_(std::move(host)), port_(port), cancel_(cancel), operation_(r, names) {}
+  host_awaiter(const host_awaiter &) = delete;
+  host_awaiter &operator=(const host_awaiter &) = delete;
 
   [[nodiscard]] bool await_ready() const noexcept { return false; }
 
   bool await_suspend(std::coroutine_handle<> h RELOCO_LIFETIME_CAPTURE_BY_THIS
                          RELOCO_REQUIRE_SEND_IF(handlers_cross_threads<Reactor>)) noexcept {
     sync_.set_handle(h);
-    // The handler reaches this awaiter through a raw pointer, as connector_ holds it (Rust: Pin + Drop).
+    // The handler reaches this awaiter through a raw pointer, as operation_ holds it (Rust: Pin + Drop).
     RELOCO_UNSAFE(
-        "this awaiter does not move while suspended (its coroutine frame holds it), and connector_, destroyed "
+        "this awaiter does not move while suspended (its coroutine frame holds it), and operation_, destroyed "
         "first, drops the handler, so it never runs on a dead awaiter; cancel_ outlives it") {
-      const detail::pinned_self<connect_host_awaiter> self(this);
-      auto handler = [self](result<stream> s) noexcept { self->finish(std::move(s)); };
+      const detail::pinned_self<host_awaiter> self(this);
+      auto handler = [self](result<Value> s) noexcept { self->finish(std::move(s)); };
       if (cancel_) {
-        connector_.start(std::move(host_), port_, handler, *cancel_);
+        operation_.start(std::move(host_), port_, handler, *cancel_);
       } else {
-        connector_.start(std::move(host_), port_, handler);
+        operation_.start(std::move(host_), port_, handler);
       }
     }
     return sync_.finish_setup(); // nothing of *this after this line
   }
 
-  [[nodiscard]] result<stream> await_resume() noexcept {
-    optional<result<stream>> outcome = std::exchange(outcome_, nullopt);
+  [[nodiscard]] result<Value> await_resume() noexcept {
+    optional<result<Value>> outcome = std::exchange(outcome_, nullopt);
     return std::move(*outcome);
   }
 
 private:
-  void finish(result<stream> &&s) noexcept {
+  void finish(result<Value> &&s) noexcept {
     outcome_.emplace(std::move(s));
     sync_.complete(); // may resume, and so destroy, *this
   }
@@ -1101,19 +1111,20 @@ private:
   string host_;
   std::uint16_t port_;
   value_ptr<const typename Reactor::cancel_signal> cancel_;
-  optional<result<stream>> outcome_{};
+  optional<result<Value>> outcome_{};
   detail::wait_sync sync_{};
-  host_connector<Reactor> connector_; // destroyed first
+  Operation operation_; // destroyed first
 };
 
-/** @brief `co_await`: connects to @p port of @p host, a name or an IP address, looked up on a thread of @p pool (see
- * `host_connector`). Yields a `tcp_stream`. Ends with `operation_canceled` when @p cancel is emitted. */
-template <typename Reactor>
-connect_host_awaiter<Reactor>
-connect_host(const Reactor &r RELOCO_LIFETIMEBOUND, const blocking_pool &pool RELOCO_LIFETIMEBOUND, string host,
+/** @brief `co_await`: connects to @p port of @p host, a name or an IP address. @p names, a `blocking_pool` or a
+ * `net::dns::resolver_config`, says how it is looked up (see `host_connector`). Yields a `tcp_stream`. Ends with
+ * `operation_canceled` when @p cancel is emitted. */
+template <typename Reactor, typename Source>
+host_awaiter<Reactor, host_connector<Reactor, Source>, Source, reloco::net::tcp_stream>
+connect_host(const Reactor &r RELOCO_LIFETIMEBOUND, const Source &names RELOCO_LIFETIMEBOUND, string host,
              std::uint16_t port,
              optional<const typename Reactor::cancel_signal &> cancel RELOCO_LIFETIMEBOUND = nullopt) noexcept {
-  return connect_host_awaiter<Reactor>(r, pool, std::move(host), port, cancel.as_ptr());
+  return {r, names, std::move(host), port, cancel.as_ptr()};
 }
 
 } // namespace reloco::io
@@ -1125,9 +1136,10 @@ struct RELOCO_UNSAFE("a tcp_connector, which is Send, whose handler runs once an
                      "wait_sync's countdown; the coroutine it resumes was checked Send where it suspended "
                      "(await_suspend requires it, rule T4)")
     is_send<io::connect_any_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
-template <typename Platform>
-struct RELOCO_UNSAFE("a host_connector, which is Send; otherwise as connect_any_awaiter")
-    is_send<io::connect_host_awaiter<io::basic_reactor<Platform, io::multi_threaded>>> : std::true_type {};
+template <typename Platform, typename Operation, typename Source, typename Value>
+struct RELOCO_UNSAFE("the operation has to be Send; otherwise as connect_any_awaiter")
+    is_send<io::host_awaiter<io::basic_reactor<Platform, io::multi_threaded>, Operation, Source, Value>>
+    : is_send<Operation> {};
 
 } // namespace reloco
 

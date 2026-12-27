@@ -663,3 +663,50 @@ inline bool good_pointer_template_that_holds_an_owner_for_some_arguments() {
   const d1p::lent<d1p::box> owning(count, d1p::box(1));
   return plain.get() == 1 && owning.get().p != nullptr;
 }
+
+// case: bad store_through_an_accessor_reaches_the_result
+// What is stored through `->`, `*` or a reference to what a local holds is in the local, as in `held.seen = v`: the
+// result carries what `v` borrows.
+namespace d1h {
+struct [[gsl::Pointer]] entry {
+  d1::view seen;
+};
+template <typename T> class [[gsl::Pointer]] holder {
+public:
+  T *operator->() [[clang::lifetimebound]] { return &value_; }
+  T &operator*() [[clang::lifetimebound]] { return value_; }
+  T &value() [[clang::lifetimebound]] { return value_; }
+
+private:
+  T value_{};
+};
+using held = holder<entry>;
+} // namespace d1h
+inline d1h::held d1h_arrow(int, d1::view v) { // expect: reloco-annotation
+  d1h::held out;
+  out->seen = v;
+  return out;
+}
+inline d1h::held d1h_star(int, d1::view v) { // expect: reloco-annotation
+  d1h::held out;
+  (*out).seen = v;
+  return out;
+}
+inline d1h::held d1h_call(int, d1::view v) { // expect: reloco-annotation
+  d1h::held out;
+  out.value().seen = v;
+  return out;
+}
+inline d1h::held d1h_reference(int, d1::view v) { // expect: reloco-annotation
+  d1h::held out;
+  d1h::entry &inside = *out;
+  inside.seen = v;
+  return out;
+}
+
+// case: good store_through_an_accessor_with_hints
+inline d1h::held d1h_marked(int, d1::view v [[clang::lifetimebound]]) {
+  d1h::held out;
+  out->seen = v;
+  return out;
+}

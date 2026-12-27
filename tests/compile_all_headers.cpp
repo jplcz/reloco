@@ -6,6 +6,7 @@
 // Used by RELOCO_BUILD_HEADER_CHECKS and scripts/check-unsafe-buffer-usage.sh.
 
 #include <reloco/adler32.hpp>
+#include <reloco/aead.hpp>
 #include <reloco/allocator.hpp>
 #include <reloco/any.hpp>
 #include <reloco/arc_swap.hpp>
@@ -17,6 +18,7 @@
 #include <reloco/backoff.hpp>
 #include <reloco/barrier.hpp>
 #include <reloco/base64.hpp>
+#include <reloco/bch.hpp>
 #include <reloco/bit_ops.hpp>
 #include <reloco/bit_stream.hpp>
 #include <reloco/bloom_filter.hpp>
@@ -63,6 +65,7 @@
 #include <reloco/endian.hpp>
 #include <reloco/epoch.hpp>
 #include <reloco/epoch_reclaim.hpp>
+#include <reloco/erasure_code.hpp>
 #include <reloco/error.hpp>
 #include <reloco/error_std.hpp>
 #include <reloco/event.hpp>
@@ -82,11 +85,13 @@
 #include <reloco/function.hpp>
 #include <reloco/function_ref.hpp>
 #include <reloco/futex.hpp>
+#include <reloco/galois.hpp>
 #include <reloco/guarded_mutex.hpp>
 #include <reloco/heap_allocator.hpp>
 #include <reloco/hex.hpp>
 #include <reloco/hint.hpp>
 #include <reloco/histogram.hpp>
+#include <reloco/hkdf.hpp>
 #include <reloco/id_allocator.hpp>
 #include <reloco/inflate.hpp>
 #include <reloco/inline_flat_map.hpp>
@@ -110,7 +115,9 @@
 #include <reloco/io/buffered.hpp>
 #include <reloco/io/copy.hpp>
 #include <reloco/io/coroutine.hpp>
+#include <reloco/io/detail/fd_claims.hpp>
 #include <reloco/io/detail/fd_table.hpp>
+#include <reloco/io/dns.hpp>
 #include <reloco/io/epoll_platform.hpp>
 #include <reloco/io/events.hpp>
 #include <reloco/io/fd_ops.hpp>
@@ -124,6 +131,7 @@
 #include <reloco/io/kqueue_platform.hpp>
 #include <reloco/io/manual_platform.hpp>
 #include <reloco/io/memory_stream.hpp>
+#include <reloco/io/mqtt.hpp>
 #include <reloco/io/op.hpp>
 #include <reloco/io/platform.hpp>
 #include <reloco/io/poll_platform.hpp>
@@ -159,8 +167,10 @@
 #include <reloco/masked_pointer.hpp>
 #include <reloco/memory_map.hpp>
 #include <reloco/mpmc_queue.hpp>
+#include <reloco/mqtt.hpp>
 #include <reloco/mutex.hpp>
 #include <reloco/net/address.hpp>
+#include <reloco/net/dns.hpp>
 #include <reloco/net/socket.hpp>
 #include <reloco/obfuscated_string.hpp>
 #include <reloco/once.hpp>
@@ -180,16 +190,19 @@
 #include <reloco/poll_task.hpp>
 #include <reloco/pool_allocator.hpp>
 #include <reloco/radix_map.hpp>
+#include <reloco/reed_solomon.hpp>
 #include <reloco/relocatable.hpp>
 #include <reloco/rvalue_safety.hpp>
 #include <reloco/rw_lock.hpp>
 #include <reloco/scope.hpp>
+#include <reloco/secded.hpp>
 #include <reloco/secret.hpp>
 #include <reloco/secure_vector.hpp>
 #include <reloco/secure_wipe.hpp>
 #include <reloco/semaphore.hpp>
 #include <reloco/send_sync.hpp>
 #include <reloco/seqlock.hpp>
+#include <reloco/serial_link.hpp>
 #include <reloco/set.hpp>
 #include <reloco/shared_ptr.hpp>
 #include <reloco/siphash.hpp>

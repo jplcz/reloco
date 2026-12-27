@@ -7,7 +7,13 @@
 - `flash_store.hpp`: named settings in flash memory that survive a loss of power at any moment, with wear levelling.
 - `radix_map.hpp`: a sparse map from integers to values that threads read without a lock.
 - `id_allocator.hpp`: small unique integers, such as handles and interrupt numbers, from a lock-free bitmap.
-- `cobs.hpp`: packets with a CRC over a serial line.
+- `cobs.hpp`: packets with a CRC over a serial line; `serial_link.hpp`: the same with acknowledgements, so none is lost.
+- Error correction: `reed_solomon.hpp`, `erasure_code.hpp`, `bch.hpp`, `secded.hpp`, and `galois.hpp` under them.
+- `aead.hpp` (AES-GCM, ChaCha20-Poly1305) and `hkdf.hpp`, by the same crypto library as `digest.hpp`.
+- `RELOCO_CRYPTO_MBEDTLS_DIRECT`: Mbed TLS without PSA, also for TLS.
+- `io/dns.hpp`: name lookup on the reactor, without threads; `connect_host` and `tcp_dialer` take it too.
+- `io/mqtt.hpp` and `mqtt.hpp`: an MQTT 3.1.1 client over TCP or TLS.
+- `write_toml`.
 - `uuid.hpp`: reading, writing and making UUIDs.
 - WebSocket compression (`permessage-deflate`), if both sides agree to it; `deflate_message` and `inflate_message`.
 
@@ -20,6 +26,10 @@
 
 ### Fixed
 
+- On epoll, a read and a write could not wait for the same descriptor at once: the second failed with `already_exists`.
+- On epoll and kqueue, an operation object kept after its descriptor was closed could stop another one that had got the
+  same descriptor number, or fail when it was started again.
+- `secure_wipe` of a `span` wiped the span, not what it refers to.
 - `tls_slot_vector`: creating a value while another thread called `clear` could write through a null slot array.
 
 ## v0.11.0

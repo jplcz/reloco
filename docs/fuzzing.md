@@ -27,6 +27,10 @@ harnesses that check both claims on inputs a fuzzer generates, under AddressSani
 | `fuzz_http` | `http.hpp`: heads, body framing, `body_decoder`, `head_writer`, `chunk_header` | However the stream is cut, the messages and the final error are the same; a parsed head is written and parsed back; a body sent in chunks is read back |
 | `fuzz_cobs` | `cobs.hpp` | What is encoded has no zeros and is decoded to the same; however a noisy line is cut, the packets are the same, and a good one after the noise is found |
 | `fuzz_flash_store` | `flash_store.hpp` | Against a `std::map`, with the power going at any step; no unit is programmed twice between erases; opens and works with anything in the memory |
+| `fuzz_error_codes` | `reed_solomon.hpp`, `bch.hpp`, `secded.hpp`, `erasure_code.hpp` | Damage within the limits is undone; beyond them the result is an error with the data as it was, or a codeword; lost blocks come back |
+| `fuzz_serial_link` | `serial_link.hpp` | Two ends over a line that loses, damages and invents bytes: packets come once and in order, and all of them once the line is good |
+| `fuzz_dns` | `net/dns.hpp` | Any message is read within its bounds and in finite time; queries are accepted as the questions of their answers; any settings text gives usable settings |
+| `fuzz_mqtt` | `mqtt.hpp` | However the stream is cut, the events and the final error are the same; answers and packets of ours are well formed; `topic_matches` against a model |
 | `fuzz_websocket` | `websocket.hpp`: `message_reader` (also with compression), `parse_frame_header`, `frame_prefix`, `apply_mask`, close data | However the stream is cut, the messages and the final error are the same; text is UTF-8 and nothing exceeds the storage; a fragmented message is read back |
 | `fuzz_text_codecs` | base64, hex, UTF-8/UTF-16 transcoding | Strict base64 has one encoding per byte string; too-small buffers fail cleanly and stay untouched; valid text round-trips |
 | `fuzz_byte_cursor` | `byte_reader`, LEB128 in `byte_writer` | Failed reads never move the cursor; successful ones move it by exactly what they read |

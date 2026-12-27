@@ -46,6 +46,7 @@
  */
 
 #include "lifetime.hpp"
+#include "span.hpp"
 
 #include <cstddef>
 #include <cstring>
@@ -103,6 +104,16 @@ template <typename T> void secure_wipe(T &object) noexcept {
   RELOCO_UNSAFE("object is a live T that is trivially copyable (static_assert above), so overwriting its sizeof(T) "
                 "bytes is defined") {
     secure_wipe(static_cast<void *>(std::addressof(object)), sizeof(T));
+  }
+}
+
+/** @brief Wipes the elements that @p memory views, which are trivially copyable, and not the view itself. */
+template <typename T> void secure_wipe(span<T> memory) noexcept {
+  static_assert(!std::is_const_v<T>, "secure_wipe: a span of const elements cannot be wiped");
+  static_assert(std::is_trivially_copyable_v<T>,
+                "secure_wipe: byte-wise overwrite of a non-trivially-copyable object is undefined behaviour");
+  RELOCO_UNSAFE("memory views live elements that are trivially copyable (static_assert above)") {
+    secure_wipe(static_cast<void *>(memory.data()), memory.size() * sizeof(T));
   }
 }
 

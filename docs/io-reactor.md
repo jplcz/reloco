@@ -605,6 +605,20 @@ Windows a socket works only with the first reactor that uses it.
 call where there is one for it (`recvmmsg`). `udp_socket::send_many` is the same for sending. `bind_shared`,
 `join_group` and the `set_multicast_` functions are for multicast.
 
+#### Names without threads
+
+`<reloco/io/dns.hpp>` asks DNS servers from the reactor itself, so a lookup needs no thread and can be cancelled at once:
+
+```cpp
+const auto names = io::system_resolver();                                       // once: /etc/resolv.conf, /etc/hosts
+auto server = co_await io::connect_host(r, *names, std::move(host), 443);
+const io::tcp_dialer dialer(r, *names);                                         // for http_client
+```
+
+Give it where a `blocking_pool` would go; `resolve` (in C++17, `dns_lookup`) gives only the addresses. It knows search
+domains, several servers with timeouts, aliases, and TCP for long answers. It does not know mDNS (`.local`),
+`nsswitch.conf` or DNSSEC, and remembers nothing. Elsewhere than on POSIX, fill in a `net::dns::resolver_config`.
+
 ### Unix sockets
 
 `<reloco/io/unix_sockets.hpp>` (POSIX) adds what is special to Unix sockets: `async_unix_connect`, datagrams
@@ -690,6 +704,26 @@ auto m = co_await io::async_read_message(r, peer, in, messages);        // resul
 - Write with a `write_buffer`: `append` the bytes of a `head_writer`, then `append_chunk` or `append_message`.
 - WebSocket messages can be compressed: see [`websocket.hpp`](reference.md#websockethpp).
 
+### MQTT
+
+`<reloco/io/mqtt.hpp>` is an MQTT 3.1.1 client over any stream:
+
+```cpp
+io::mqtt_client<reactor> client;
+const auto on_event = [&client](const mqtt::event &e) noexcept {
+  if (e.kind == mqtt::event_kind::connected) (void)client.subscribe("greenhouse/3/set/#");
+  if (e.kind == mqtt::event_kind::message) apply(e.topic, e.data);
+};
+auto end = co_await io::run_mqtt(r, client, server, options, on_event);          // as long as the connection lasts
+
+(void)client.publish("greenhouse/3/temperature", "21.5");                       // meanwhile, from anywhere
+```
+
+- `publish` and `subscribe` only put a packet in a buffer. `capacity_exceeded`: try again after the next `published`.
+- Acknowledgements and pings are sent for you. A server that is silent for `keep_alive` ends the run with `timed_out`.
+- After the run, connect again and run the same client: it knows which messages have to go to `publish_again`.
+- In C++17, `mqtt_run` does this with a handler.
+
 ### HTTP servers
 
 `<reloco/io/http_server.hpp>` serves HTTP/1.1 on `serve`:
@@ -748,7 +782,7 @@ it and link the library yourself. reloco never looks for one.
 | Header | Library |
 |---|---|
 | `io/tls_openssl.hpp` | OpenSSL 1.1.1 or later, LibreSSL; wolfSSL through its OpenSSL functions |
-| `io/tls_mbedtls.hpp` | Mbed TLS 3.6 or later |
+| `io/tls_mbedtls.hpp` | Mbed TLS 3.6 or later; TLS 1.2 only if it is built without PSA |
 | `io/tls_botan.hpp` | Botan 3; needs C++20 and exceptions, and uses the global heap |
 | `io/tls_schannel.hpp` | Windows itself (SChannel); link `secur32` and `crypt32` |
 | your own | anything that can work on memory; the comment in `tls.hpp` lists the few functions a session needs |
@@ -815,8 +849,8 @@ now, from a timer or another thread. A `reactor_tracer` of your own gets every e
 
 | Platform | Header | Triggers | Notes |
 | --- | --- | --- | --- |
-| `epoll_platform` | `epoll_platform.hpp` | level, edge, oneshot | Linux. One watch per descriptor. Woken through an `eventfd`. |
-| `kqueue_platform` | `kqueue_platform.hpp` | level, edge, oneshot | BSDs, macOS. One watch per descriptor. Woken through `EVFILT_USER`, or a pipe on older systems. `priority` needs `EVFILT_EXCEPT`. |
+| `epoll_platform` | `epoll_platform.hpp` | level, edge, oneshot | Linux. One watch for `writable` and one for the rest per descriptor. Woken through an `eventfd`. |
+| `kqueue_platform` | `kqueue_platform.hpp` | level, edge, oneshot | BSDs, macOS. One watch per descriptor and filter. Woken through `EVFILT_USER`, or a pipe on older systems. `priority` needs `EVFILT_EXCEPT`. |
 | `poll_platform` | `poll_platform.hpp` | level, oneshot | Any Unix. A fixed table of `RELOCO_IO_POLL_CAPACITY` (64) watches; then `capacity_exceeded`. |
 | `select_platform` | `select_platform.hpp` | level, oneshot | Descriptors below `FD_SETSIZE` only. Errors and hangups show up as readable or writable. |
 | `uring_platform` | `uring_platform.hpp` | level, edge, oneshot | Linux 5.13 or later, no liburing. Watches descriptors and runs whole operations. Often forbidden in containers: `open` then fails. |

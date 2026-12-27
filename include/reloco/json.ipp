@@ -96,6 +96,23 @@ struct json_impl {
     }
   }
 
+  /** @brief The first entry of the array or object @p j, if any. */
+  [[nodiscard]] static optional<const json &> first_in(const json &j RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("block_ is null or the block this value owns, whose first is null or a live node") {
+      return has_entries(j) ? optional<const json &>(j.block_->first->value) : nullopt;
+    }
+  }
+  /** @brief The entry after @p j, an entry itself, if any. */
+  [[nodiscard]] static optional<const json &> next_after(const json &j RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("callers pass an entry, whose home_ is the node that holds it") {
+      return j.home_->next != nullptr ? optional<const json &>(j.home_->next->value) : nullopt;
+    }
+  }
+  /** @brief The key of @p j, an entry of an object. */
+  [[nodiscard]] static string_view key_of(const json &j RELOCO_LIFETIMEBOUND) noexcept {
+    RELOCO_UNSAFE("callers pass an entry, whose home_ is the node that holds it") { return j.home_->key(); }
+  }
+
   RELOCO_UNSAFE("callers pass a node linked into c") static void unlink(json &c, json_node *n) noexcept { RELOCO_UNSAFE("callers pass a node linked into c") {
     (n->prev != nullptr ? n->prev->next : c.block_->first) = n->next;
     (n->next != nullptr ? n->next->prev : c.block_->last) = n->prev;

@@ -42,6 +42,11 @@ using hash_engine = openssl_engine;
 namespace reloco::detail {
 using hash_engine = psa_engine;
 }
+#elif defined(RELOCO_CRYPTO_MBEDTLS_DIRECT)
+#include "mbedtls_md.hpp"
+namespace reloco::detail {
+using hash_engine = mbedtls_md_engine;
+}
 #elif defined(RELOCO_CRYPTO_BOTAN)
 #include "botan.hpp"
 namespace reloco::detail {

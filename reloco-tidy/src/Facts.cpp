@@ -1422,7 +1422,7 @@ bool Facts::writesVia(const Stmt *body, const ValueDecl *root, int) {
   return v.found;
 }
 
-static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out);
+static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out);
 static const VarDecl *throughReferenceLocals(const VarDecl *vd);
 static void fieldValues(const VarDecl *vd, const FieldDecl *fd, llvm::SmallVectorImpl<const Expr *> &out);
 
@@ -1505,7 +1505,7 @@ static bool valueRefersToObject(Facts &facts, const Expr *e, int depth) {
   if (const auto *dr = llvm::dyn_cast<DeclRefExpr>(e))
     if (const auto *vd = llvm::dyn_cast<VarDecl>(dr->getDecl()); vd && vd->isLocalVarDecl() && !vd->isStaticLocal()) {
       llvm::SmallVector<const Expr *, 4> values;
-      localValues(vd, values);
+      localValues(&facts, vd, values);
       for (const Expr *v : values)
         if (valueRefersToObject(facts, v, depth + 1))
           return true;
@@ -2123,7 +2123,7 @@ bool Facts::viewOfItself(const Expr *obj, const Origin &o, int depth) {
     if (!vd || llvm::isa<ParmVarDecl>(vd) || !vd->hasLocalStorage())
       return false;
     llvm::SmallVector<const Expr *, 4> values;
-    localValues(vd, values);
+    localValues(this, vd, values);
     for (const Expr *v : values)
       if (viewOfItself(v, o, depth + 1))
         return true;
@@ -2151,8 +2151,6 @@ bool Facts::viewOfItself(const Expr *obj, const Origin &o, int depth) {
   return false;
 }
 
-// The local variable's value: its initialiser and every assignment to it, or to a member of it (`e.key = k`: the
-// local then carries what `k` borrows), in its function.
 // The variable a reference local stands for (`auto &dst = out;`, Rust's reborrow `let dst = &mut out;`): a reference
 // is never rebound, so writes through it are writes to `out`.
 static const VarDecl *throughReferenceLocals(const VarDecl *vd) {
@@ -2207,13 +2205,34 @@ static void fieldValues(const VarDecl *vd, const FieldDecl *fd, llvm::SmallVecto
   v.TraverseStmt(fn->getBody());
 }
 
-static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
+// The object whose own memory the accessor call @p e names a part of (`*opt`, `opt->`, `vec[i]`, `res.value()`), or
+// null: a view's accessor names what the view refers to, not the view.
+static const Expr *accessedObject(Facts &facts, const Expr *e) {
+  const CXXMethodDecl *md = nullptr;
+  const Expr *object = nullptr;
+  if (const auto *mc = llvm::dyn_cast<CXXMemberCallExpr>(e)) {
+    md = mc->getMethodDecl();
+    object = mc->getImplicitObjectArgument();
+  } else if (const auto *oc = llvm::dyn_cast<CXXOperatorCallExpr>(e); oc && oc->getNumArgs() > 0) {
+    md = llvm::dyn_cast_or_null<CXXMethodDecl>(oc->getDirectCallee());
+    object = oc->getArg(0);
+  }
+  if (!md || !object || !md->isInstance() || object->getType()->isPointerType() ||
+      !(md->getReturnType()->isReferenceType() || md->getReturnType()->isPointerType()))
+    return nullptr;
+  return static_cast<int>(facts.memberResult(md)) & static_cast<int>(Facts::ResultFrom::object) ? object : nullptr;
+}
+
+// The local variable's value: its initialiser and every assignment to it, or to a member of it (`e.key = k`: the
+// local then carries what `k` borrows), in its function. With @p facts, also what is stored through its accessors.
+static void localValues(Facts *facts, const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &out) {
   if (const Expr *init = vd->getInit())
     out.push_back(init);
   const auto *fn = llvm::dyn_cast<FunctionDecl>(vd->getDeclContext());
   if (!fn || !fn->getBody())
     return;
   struct V : RecursiveASTVisitor<V> {
+    Facts *facts;
     const VarDecl *vd;
     llvm::SmallVectorImpl<const Expr *> *out;
     bool target(const Expr *lhs) const {
@@ -2224,14 +2243,31 @@ static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
         if (t->isArithmeticType() || t->isEnumeralType())
           return false;
       }
-      while (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
-        if (me->isArrow())
-          return false; // through a pointer: not the local's own memory
-        e = me->getBase()->IgnoreParenImpCasts();
+      // Down to the variable: past members, and past accessors to what it holds (`opt->key = k`, `(*opt).key = k`,
+      // also through a reference to that: `auto &h = *opt; h.key = k`).
+      for (int depth = 0; depth < 12; ++depth) {
+        if (const auto *me = llvm::dyn_cast<MemberExpr>(e)) {
+          const Expr *base = me->getBase()->IgnoreParenImpCasts();
+          if (me->isArrow() && !llvm::isa<CXXOperatorCallExpr>(base))
+            return false; // through a pointer: not the local's own memory
+          e = base;
+          continue;
+        }
+        if (const auto *dre = llvm::dyn_cast<DeclRefExpr>(e)) {
+          const auto *v = llvm::dyn_cast<VarDecl>(dre->getDecl());
+          if (v == vd)
+            return true;
+          if (!v || !v->isLocalVarDecl() || !v->getType()->isLValueReferenceType() || !v->getInit())
+            return false;
+          e = v->getInit()->IgnoreParenImpCasts();
+          continue;
+        }
+        const Expr *object = facts && llvm::isa<CallExpr>(e) ? accessedObject(*facts, e) : nullptr;
+        if (!object)
+          return false;
+        e = object->IgnoreParenImpCasts();
       }
-      const auto *dre = llvm::dyn_cast<DeclRefExpr>(e);
-      const auto *v = dre ? llvm::dyn_cast<VarDecl>(dre->getDecl()) : nullptr;
-      return v && (v == vd || (v != vd && throughReferenceLocals(v) == vd && v->getType()->isReferenceType()));
+      return false;
     }
     bool VisitBinaryOperator(BinaryOperator *b) {
       if (b->isAssignmentOp() && target(b->getLHS()))
@@ -2244,6 +2280,7 @@ static void localValues(const VarDecl *vd, llvm::SmallVectorImpl<const Expr *> &
       return true;
     }
   } v;
+  v.facts = facts;
   v.vd = vd;
   v.out = &out;
   v.TraverseStmt(fn->getBody());
@@ -2405,7 +2442,7 @@ bool Facts::flows(const Expr *e, const Origin &o, int depth) {
     if (!vd->getType()->isReferenceType() && !carrier(vd->getType()))
       return false;
     llvm::SmallVector<const Expr *, 4> values;
-    localValues(vd, values);
+    localValues(this, vd, values);
     localStores(vd, values);
     for (const Expr *v : values)
       if (flows(v, o, depth + 1))
@@ -3559,7 +3596,7 @@ int Facts::levelOf(const Expr *e, const Origin &o, int depth) {
     if (!vd->getType()->isReferenceType() && !carrier(vd->getType())) // see flows
       return noLevel;
     llvm::SmallVector<const Expr *, 4> values;
-    localValues(vd, values);
+    localValues(this, vd, values);
     int best = noLevel;
     for (const Expr *v : values) {
       const int l = levelOf(v, o, depth + 1);
