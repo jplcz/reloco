@@ -219,7 +219,7 @@ TEST_F(IoSntp, Ends) {
 // Answers, ends of the wait and cancellation meet on any thread.
 TEST(IoSntpThreads, ManyQueries) {
   using shared_reactor = io::basic_reactor<io::default_platform, io::multi_threaded>;
-  constexpr int rounds = 60;
+  static constexpr int rounds = 60;
   shared_reactor r;
   ASSERT_TRUE(r.open());
   std::atomic<int> answered{0};
